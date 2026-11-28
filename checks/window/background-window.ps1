@@ -159,8 +159,8 @@ try {
     $ws | ConvertTo-Json -Depth 5 | Set-Content -Encoding ascii "$Out\state-b\workspace.json"
     $named = @{ claude_background = ($List -replace '\\', '/') }
     $named | ConvertTo-Json -Depth 5 | Set-Content -Encoding ascii "$Out\state-b\config.json"
-    $listFile = "$Outg-list.json"
-    Set-Content -Encoding ascii -NoNewline $listFile '[]'
+    $listFile = "$Out\bg-list.json"
+    [IO.File]::WriteAllText($listFile, '[]')
     $env:BG_STANDIN_FILE = $listFile
     $env:PATH = $basePath
     Open-Lillignode "$Out\state-b"
@@ -173,12 +173,12 @@ try {
     $two = '[{"cwd":"C:/w/site","id":"67c8f026","kind":"background","name":"tests","state":"working","status":"busy"},' +
         '{"cwd":"C:/w/site","id":"b431a6e9","kind":"background","name":"docs","state":"blocked","status":"waiting","waitingFor":"permission prompt"},' +
         '{"cwd":"C:/w/other","kind":"interactive","pid":3,"name":"talk","status":"idle"}]'
-    Set-Content -Encoding ascii -NoNewline $listFile $two
+    [IO.File]::WriteAllText($listFile, $two)
     $s = Wait-Text 'Needs you: permission' 15
     Save-Look 'two'
     Step 'two sessions by name, the one that needs you with its reason' ($s.Contains('tests') -and $s.Contains('Working') -and $s.Contains('docs') -and -not $s.Contains('talk')) ''
     Step 'the heading counts it as needing you' $s.Contains('1 NEEDS YOU') ''
-    Set-Content -Encoding ascii -NoNewline $listFile 'this is not a list'
+    [IO.File]::WriteAllText($listFile, 'this is not a list')
     $end = (Get-Date).AddSeconds(15)
     do { Frame; $s = Read-Screen; Start-Sleep -Milliseconds 150 } while ($s.Contains('Needs you: permission') -and (Get-Date) -lt $end)
     Save-Look 'unknown'
@@ -190,8 +190,7 @@ try {
 }
 catch { Step 'run' $false $_.Exception.Message }
 finally {
-    $results | ConvertTo-Json | Set-Content -Encoding utf8 "$Out
-esults.json"
+    $results | ConvertTo-Json | Set-Content -Encoding utf8 "$Out\results.json"
     Get-Process lillignode, WindowsTerminal -ErrorAction SilentlyContinue | Where-Object { $before -notcontains $_.Id } | Stop-Process -Force -ErrorAction SilentlyContinue
 }
 if ($results | Where-Object { -not $_.ok }) { exit 1 }
