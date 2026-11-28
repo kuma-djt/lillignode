@@ -127,6 +127,11 @@ fn handoff_command(state_dir: &Result<std::path::PathBuf, String>, config: &Conf
         "Use: lillignode handoff --to <agent> [--from <agent>] --text <words>   (--text - reads them \
                  from standard input). lillignode crew lists the agents.";
     let args: Vec<String> = std::env::args().skip(2).collect();
+    if args.iter().any(|a| a == "--help" || a == "-h") {
+        println!("{usage}
+It writes the hand-off beside the workspace; nothing is typed into the agent until the person approves its card on Lillignode's page.");
+        return ExitCode::SUCCESS;
+    }
     let (mut to, mut from, mut text) = (None, None, None);
     let mut i = 0;
     while i < args.len() {
