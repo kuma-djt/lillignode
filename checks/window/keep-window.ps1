@@ -151,6 +151,16 @@ function Close-Lillignode {
     Get-Process WindowsTerminal -ErrorAction SilentlyContinue | Where-Object { $before -notcontains $_.Id } | Stop-Process -Force -ErrorAction SilentlyContinue
     Start-Sleep -Seconds 1
 }
+# Windows Terminal can hand a new tab's content to a window other than the
+# first one seen: until the screen can be read, the window is looked for again.
+function Find-Readable {
+    foreach ($i in 1..40) {
+        if ((Read-Screen).Trim().Length -gt 0) { return }
+        Start-Sleep -Milliseconds 500
+        $w = Find-Window
+        if ($w) { $script:window = $w; $script:hwnd = [IntPtr]$w.Current.NativeWindowHandle }
+    }
+}
 try {
     New-Item -ItemType Directory -Force "$Out\state-k", "$Out\work" | Out-Null
     $ws = @{ version = 1; focused = 0; agents = @(
@@ -159,6 +169,7 @@ try {
     [IO.File]::WriteAllText("$Out\state-k\config.json", '{"keep_running": true}')
     $env:PATH = $basePath
     Open-Lillignode "$Out\state-k"
+    Find-Readable
     $s = Wait-Text 'STANDIN READY echo-plain' 40
     Step 'the stand-in starts' $true ''
     foreach ($c in 'typed before closing'.ToCharArray()) { Press ([string]$c) }
@@ -174,6 +185,7 @@ try {
     Step 'the host outlived the window' ([bool](Get-Process -Id $hostPid -ErrorAction SilentlyContinue)) "pid $hostPid"
     $before = @(Get-Process WindowsTerminal, lillignode -ErrorAction SilentlyContinue | ForEach-Object Id)
     Open-Lillignode "$Out\state-k"
+    Find-Readable
     $s = Wait-Text '(still running)' 30
     $s = Wait-Text 'typed before closing' 10
     Save-Look 'back'
