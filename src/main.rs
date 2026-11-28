@@ -46,7 +46,10 @@ Usage: lillignode            open your workspace
 
 Inside Lillignode, typing goes to the agent in front. Press {keys} for
 Lillignode's own menu: switch agents, read back history, new agent, close, quit,
-and v for two agents side by side (in a window at least 109 columns wide).
+v for two agents side by side (in a window at least 109 columns wide), and t
+for saved teams: a new name saves the agents open now, a saved name starts
+them again (each asks first). Teams are kept in teams.json beside your
+workspace.
 
 To change the menu keys, put this in the settings file (see --where):
   {{ \"menu_keys\": [\"ctrl+q\", \"f12\"] }}
@@ -70,6 +73,26 @@ type to your agents.
 The page's Board shows cards from board.json beside your workspace. Add
 \"page_can_act\": true and its cards get buttons; what you press is added to
 board-outbox.jsonl there. Lillignode never writes to board.json.
+\"board_adapter\": {{ \"command\": \"...\", \"args\": [], \"env\": [] }} names a
+program that keeps the Board instead, from a service of yours. The variables
+in its \"env\" are given to it alone and taken out of every agent's
+environment.
+
+More for the page (the first two are off unless you add them):
+  \"page_can_start\": true   start a saved team from the page
+  \"page_notify\": true      a browser notification when an agent needs you
+  \"page_look\": \"cards\"     or \"soft\", \"bold\", \"plain\"
+A faces folder beside your workspace holds pictures (PNG, JPEG or WebP, at
+most 512 KB) named after an agent or its kind, shown on the page in place of
+its initials.
+
+\"helper\": {{ \"command\": \"...\", \"args\": [], \"env\": [] }} names a program
+Lillignode asks what an agent that reports nothing seems to be doing. It is
+sent that agent's screen; its answers are shown as guesses. It does not need
+the page. \"welcome_look\": \"wide\" (or \"beside\", \"stacked\") chooses the first
+screen.
+
+The README says what each setting sends, keeps and can do.
 
 Each agent uses its own account. Lillignode does not ask for your keys and
 sends nothing anywhere.",
@@ -425,4 +448,37 @@ fn main() -> ExitCode {
         eprintln!("Earlier, on starting: {problem}");
     }
     ExitCode::SUCCESS
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every setting a person may put in the settings file is named in
+    /// `--help`, with what is kept beside the workspace.
+    #[test]
+    fn help_names_every_setting_and_what_is_kept_beside_the_workspace() {
+        let said = help(&Config::default());
+        for setting in [
+            "menu_keys",
+            "cost",
+            "page",
+            "page_port",
+            "page_can_type",
+            "page_can_act",
+            "page_can_start",
+            "page_notify",
+            "page_look",
+            "board_adapter",
+            "helper",
+            "welcome_look",
+        ] {
+            assert!(said.contains(&format!("\"{setting}\"")), "--help names {setting}");
+        }
+        for kept in ["teams.json", "board.json", "board-outbox.jsonl", "faces folder"] {
+            assert!(said.contains(kept), "--help names {kept}");
+        }
+        assert!(said.contains("then w"), "the menu key for a new address");
+        assert!(said.contains(" t\nfor saved teams") || said.contains("t for saved teams"), "{said}");
+    }
 }

@@ -386,6 +386,7 @@ name = "lillignode"
 version = "0.3.0"
 dependencies = [
  "crossterm",
+ "libc",
  "portable-pty",
  "ratatui",
  "serde",
@@ -393,6 +394,7 @@ dependencies = [
  "unicode-width",
  "uuid",
  "vt100",
+ "windows-sys",
  "winresource",
 ]
 

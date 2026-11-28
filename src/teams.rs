@@ -204,6 +204,11 @@ pub fn read(folder: Option<&Path>) -> Result<Vec<Team>, String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         _ => {}
     }
+    // A team is a list of commands to run: one someone else could have
+    // written is not started.
+    if let Some(why) = crate::private::others_can_change(&path) {
+        return Err(format!("{FILE} was not read, so no team in it is started: {why}"));
+    }
     let text = match std::fs::read_to_string(&path) {
         Ok(text) => text,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -311,6 +316,33 @@ mod tests {
     fn write(dir: &Path, teams: &[Team]) {
         std::fs::write(dir.join(FILE), serde_json::to_string(&TeamsFile { teams: teams.to_vec() }).unwrap())
             .unwrap();
+    }
+
+    #[test]
+    fn a_file_others_can_change_is_not_read_and_says_why() {
+        let dir = folder("others");
+        let team = Team { name: "pair".into(), agents: vec![agent("Shell", "/work")] };
+        write(&dir, std::slice::from_ref(&team));
+        assert_eq!(read(Some(&dir)).unwrap(), vec![team.clone()], "as this user writes it, it is read");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(dir.join(FILE), std::fs::Permissions::from_mode(0o666)).unwrap();
+        }
+        #[cfg(windows)]
+        crate::private::system_tool(
+            "icacls.exe",
+            &[dir.join(FILE).into(), "/grant".into(), "*S-1-5-11:(M)".into()],
+        )
+        .unwrap();
+        // Changed since it was read (an answer is kept while a file stays
+        // the same size and age).
+        write(&dir, &[team.clone(), Team { name: "two".into(), ..team }]);
+        let why = read(Some(&dir)).unwrap_err();
+        assert!(why.starts_with("teams.json was not read, so no team in it is started: "), "{why}");
+        #[cfg(windows)]
+        assert!(why.contains("Windows lets every signed-in account change it."), "{why}");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

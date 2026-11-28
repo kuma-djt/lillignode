@@ -9,8 +9,9 @@
 //! is read once, and again only when what is in it changes.
 
 use std::collections::HashMap;
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
 /// The folder's name, beside the workspace.
@@ -28,10 +29,13 @@ pub struct Face {
     pub kind: &'static str,
 }
 
+/// A file's name, size and time, for each plain file in the folder.
+type Seen = Vec<(String, u64, Option<SystemTime>)>;
+
 /// What the folder held when it was last read.
 pub struct Faces {
     folder: Option<PathBuf>,
-    seen: Vec<(String, u64, Option<SystemTime>)>,
+    seen: Seen,
     faces: HashMap<String, Arc<Face>>,
     looked: Option<Instant>,
 }
@@ -83,50 +87,26 @@ impl Faces {
     /// Read the folder again if what is in it has changed: names, sizes or
     /// times. At most once every two seconds.
     pub fn refresh(&mut self) {
+        let Some((folder, seen)) = self.due() else { return };
+        let listed = list(&folder);
+        if listed != seen {
+            let faces = read_all(&folder, &listed);
+            self.take(listed, faces);
+        }
+    }
+
+    /// The folder and what it last held, if it is time to look again.
+    fn due(&mut self) -> Option<(PathBuf, Seen)> {
         if self.looked.is_some_and(|t| t.elapsed() < LOOK_EVERY) {
-            return;
+            return None;
         }
         self.looked = Some(Instant::now());
-        let Some(folder) = &self.folder else { return };
-        let mut now: Vec<(String, u64, Option<SystemTime>)> = match std::fs::read_dir(folder) {
-            Ok(entries) => entries
-                .filter_map(Result::ok)
-                .filter_map(|e| {
-                    // A link is not followed: only a file that is itself here.
-                    let meta = std::fs::symlink_metadata(e.path()).ok()?;
-                    meta.is_file().then(|| {
-                        (e.file_name().to_string_lossy().to_string(), meta.len(), meta.modified().ok())
-                    })
-                })
-                .collect(),
-            Err(_) => Vec::new(),
-        };
-        now.sort();
-        if now == self.seen {
-            return;
-        }
-        self.faces.clear();
-        for (file, len, _) in &now {
-            if self.faces.len() >= MOST_FILES {
-                break;
-            }
-            let path = Path::new(file);
-            let (Some(name), Some(extension)) = (path.file_stem(), path.extension()) else { continue };
-            let (name, Some(named)) =
-                (stem(&name.to_string_lossy()), kind_named(&extension.to_string_lossy()))
-            else {
-                continue;
-            };
-            if !plain(&name) || *len > MOST_BYTES || self.faces.contains_key(&name) {
-                continue;
-            }
-            let Ok(bytes) = std::fs::read(folder.join(file)) else { continue };
-            if bytes.len() as u64 > MOST_BYTES || kind_of(&bytes) != Some(named) {
-                continue;
-            }
-            self.faces.insert(name, Arc::new(Face { bytes, kind: named }));
-        }
-        self.seen = now;
+        Some((self.folder.clone()?, self.seen.clone()))
+    }
+
+    fn take(&mut self, listed: Seen, faces: HashMap<String, Arc<Face>>) {
+        self.seen = listed;
+        self.faces = faces;
     }
 
     /// The picture for an agent: by its name first, then by its kind.
@@ -138,6 +118,91 @@ impl Faces {
     pub fn get(&self, stem: &str) -> Option<Arc<Face>> {
         self.faces.get(stem).cloned()
     }
+}
+
+/// As `Faces::refresh`, for pictures shared between threads: the folder is
+/// read with the lock let go, so no other reader waits on a slow file.
+pub fn refresh(shared: &Mutex<Faces>) {
+    let lock = || shared.lock().unwrap_or_else(|p| p.into_inner());
+    let Some((folder, seen)) = lock().due() else { return };
+    let listed = list(&folder);
+    if listed != seen {
+        let faces = read_all(&folder, &listed);
+        lock().take(listed, faces);
+    }
+}
+
+/// The plain files in the folder. The folder itself must be a folder
+/// there, not a link to one elsewhere; a link inside it is not followed.
+fn list(folder: &Path) -> Seen {
+    if !std::fs::symlink_metadata(folder).is_ok_and(|m| m.is_dir()) {
+        return Vec::new();
+    }
+    let mut listed: Seen = match std::fs::read_dir(folder) {
+        Ok(entries) => entries
+            .filter_map(Result::ok)
+            .filter_map(|e| {
+                let meta = std::fs::symlink_metadata(e.path()).ok()?;
+                meta.is_file()
+                    .then(|| (e.file_name().to_string_lossy().to_string(), meta.len(), meta.modified().ok()))
+            })
+            .collect(),
+        Err(_) => Vec::new(),
+    };
+    listed.sort();
+    listed
+}
+
+/// Every picture that may be taken from what was listed.
+fn read_all(folder: &Path, listed: &Seen) -> HashMap<String, Arc<Face>> {
+    let mut faces = HashMap::new();
+    for (file, len, _) in listed {
+        if faces.len() >= MOST_FILES {
+            break;
+        }
+        let path = Path::new(file);
+        let (Some(name), Some(extension)) = (path.file_stem(), path.extension()) else { continue };
+        let (name, Some(named)) = (stem(&name.to_string_lossy()), kind_named(&extension.to_string_lossy()))
+        else {
+            continue;
+        };
+        if !plain(&name) || *len > MOST_BYTES || faces.contains_key(&name) {
+            continue;
+        }
+        let Some(bytes) = read_picture(&folder.join(file)) else { continue };
+        if kind_of(&bytes) != Some(named) {
+            continue;
+        }
+        faces.insert(name, Arc::new(Face { bytes, kind: named }));
+    }
+    faces
+}
+
+/// A file's bytes, at most `MOST_BYTES`, if it is a plain file there
+/// itself. It is opened once and judged by what was opened: a link put in
+/// its place is not followed, and a pipe is not waited on.
+fn read_picture(path: &Path) -> Option<Vec<u8>> {
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // FILE_FLAG_OPEN_REPARSE_POINT: a link or junction is opened as
+        // itself, and so is not a plain file below.
+        options.custom_flags(0x0020_0000);
+    }
+    let file = options.open(path).ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut bytes = Vec::new();
+    file.take(MOST_BYTES + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= MOST_BYTES).then_some(bytes)
 }
 
 #[cfg(test)]
@@ -192,6 +257,68 @@ mod tests {
             assert!(faces.get(refused).is_none(), "{refused}");
         }
         assert!(faces.get("night-runner").is_some());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn pictures_shared_between_threads_are_read_the_same_way() {
+        let dir = folder("shared");
+        std::fs::write(dir.join(FOLDER).join("a.png"), PNG).unwrap();
+        let shared = Mutex::new(Faces::beside(Some(&dir)));
+        refresh(&shared);
+        assert!(shared.lock().unwrap().get("a").is_some());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A pipe named as a picture is not waited on, and a link in a
+    /// picture's place, or in the folder's, is not followed.
+    #[cfg(unix)]
+    #[test]
+    fn a_pipe_or_a_link_is_never_read() {
+        use std::os::unix::ffi::OsStrExt;
+        let dir = folder("pipe");
+        let faces_dir = dir.join(FOLDER);
+        let pipe = std::ffi::CString::new(faces_dir.join("pipe.png").as_os_str().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(pipe.as_ptr(), 0o600) }, 0);
+        std::fs::write(dir.join("elsewhere.png"), PNG).unwrap();
+        std::os::unix::fs::symlink(dir.join("elsewhere.png"), faces_dir.join("linked.png")).unwrap();
+        std::fs::write(faces_dir.join("plain.png"), PNG).unwrap();
+        // Read on another thread: a reader that waited on the pipe would
+        // never answer.
+        let (tx, rx) = std::sync::mpsc::channel();
+        let looking = dir.clone();
+        std::thread::spawn(move || {
+            let mut faces = Faces::beside(Some(&looking));
+            faces.refresh();
+            let _ = tx.send(faces);
+        });
+        let faces = rx.recv_timeout(Duration::from_secs(10)).expect("the folder was read without waiting");
+        assert!(faces.get("pipe").is_none() && faces.get("linked").is_none());
+        assert!(faces.get("plain").is_some());
+        // Swapped in after the listing, a pipe is judged by what is opened.
+        assert!(read_picture(&faces_dir.join("pipe.png")).is_none());
+        assert!(read_picture(&faces_dir.join("linked.png")).is_none());
+        // The folder itself as a link: nothing is read through it.
+        let other = folder("pipe-other");
+        std::fs::remove_dir_all(other.join(FOLDER)).unwrap();
+        std::os::unix::fs::symlink(&faces_dir, other.join(FOLDER)).unwrap();
+        let mut through = Faces::beside(Some(&other));
+        through.refresh();
+        assert!(through.get("plain").is_none());
+        std::fs::remove_dir_all(&dir).ok();
+        std::fs::remove_dir_all(&other).ok();
+    }
+
+    #[test]
+    fn a_picture_is_read_only_up_to_its_limit() {
+        let dir = folder("cap");
+        let mut big = PNG.to_vec();
+        big.resize(MOST_BYTES as usize + 10, 0);
+        std::fs::write(dir.join("big.png"), &big).unwrap();
+        assert!(read_picture(&dir.join("big.png")).is_none());
+        std::fs::write(dir.join("small.png"), PNG).unwrap();
+        assert_eq!(read_picture(&dir.join("small.png")).unwrap(), PNG);
+        assert!(read_picture(&dir.join(FOLDER)).is_none(), "a folder is not a picture");
         std::fs::remove_dir_all(&dir).ok();
     }
 

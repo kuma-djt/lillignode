@@ -45,7 +45,7 @@
 //! This file is a reader: it names nothing of the engine, and is given
 //! only a folder to read and write in (`tests/boundaries.rs`).
 
-use std::io::{Read, Write};
+use std::io::{Read, Seek, Write};
 use std::path::Path;
 use std::time::{Duration, SystemTime};
 
@@ -75,6 +75,10 @@ pub const NOTE_MAX: usize = 280;
 
 /// A file larger than this is not read.
 const MAX_BYTES: u64 = 1024 * 1024;
+
+/// An outbox larger than this is neither added to nor read: whatever picks
+/// it up has stopped taking it, or another program has filled it.
+pub const OUTBOX_MOST: u64 = 1024 * 1024;
 
 /// No more cards than this are read; the rest are counted.
 const MAX_CARDS: usize = 500;
@@ -403,6 +407,13 @@ fn read_file(path: &Path) -> Result<Option<String>, String> {
 /// Read the Board in `folder`. No folder or no file: an empty Board.
 pub fn read(folder: Option<&Path>) -> Board {
     let Some(folder) = folder else { return Board::default() };
+    // Its cards are acted on: a Board someone else could have written is
+    // not shown.
+    if folder.join(FILE).exists() {
+        if let Some(why) = private::others_can_change(&folder.join(FILE)) {
+            return unreadable(&why);
+        }
+    }
     match read_file(&folder.join(FILE)) {
         Ok(Some(text)) => from_text(&text),
         Ok(None) => Board { no_file: true, ..Board::default() },
@@ -694,11 +705,27 @@ fn add_line(folder: &Path, line: &str) -> std::io::Result<()> {
         return Err(not_private(OUTBOX));
     }
     let mut file = std::fs::OpenOptions::new().read(true).append(true).open(&path)?;
-    let mut whole = Vec::new();
-    file.read_to_end(&mut whole)?;
-    let start = if whole.is_empty() || whole.ends_with(b"\n") { "" } else { "\n" };
+    let size = file.metadata()?.len();
+    if size > OUTBOX_MOST {
+        return Err(too_full());
+    }
+    // Only its last character is read: whether a line is to be ended first.
+    let mut last = [0u8; 1];
+    if size > 0 {
+        file.seek(std::io::SeekFrom::End(-1))?;
+        file.read_exact(&mut last)?;
+    }
+    let start = if size == 0 || last == *b"\n" { "" } else { "\n" };
     file.write_all(format!("{start}{line}\n").as_bytes())?;
     file.sync_all()
+}
+
+fn too_full() -> std::io::Error {
+    std::io::Error::other(format!(
+        "the outbox, {OUTBOX}, is over {} MB: whatever picks it up has not taken it. Check the program that \
+         picks it up, or move the file away",
+        OUTBOX_MOST / (1024 * 1024)
+    ))
 }
 
 /// Take exactly `line` out of the outbox, once. False: it is not there,
@@ -714,6 +741,9 @@ fn take_line(folder: &Path, line: &str) -> std::io::Result<bool> {
         Err(e) => return Err(e),
     }
     let taken = (|| {
+        if std::fs::metadata(&mine)?.len() > OUTBOX_MOST {
+            return Err(too_full());
+        }
         let text = std::fs::read_to_string(&mine)?;
         let mut lines: Vec<&str> = text.lines().collect();
         let found = lines.iter().rposition(|l| *l == line);
@@ -1709,5 +1739,51 @@ mod tests {
         for d in [dir, dir2, dir3] {
             let _ = std::fs::remove_dir_all(&d);
         }
+    }
+
+    #[test]
+    fn a_board_others_can_change_is_not_shown_and_says_why() {
+        let dir = folder("others", vec![card("a", "x", "decide", "now", "queued")]);
+        assert_eq!(read(Some(&dir)).decide.len(), 1, "as this user writes it, it is shown");
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(dir.join(FILE), std::fs::Permissions::from_mode(0o666)).unwrap();
+        }
+        #[cfg(windows)]
+        private::system_tool("icacls.exe", &[dir.join(FILE).into(), "/grant".into(), "*S-1-1-0:(M)".into()])
+            .unwrap();
+        std::fs::write(dir.join(FILE), json!({ "cards": [card("a", "x", "decide", "now", "queued"), card("b", "x", "decide", "now", "queued")] }).to_string()).unwrap();
+        let shown = read(Some(&dir));
+        assert!(shown.decide.is_empty(), "no card of it is shown");
+        let why = shown.problem.unwrap();
+        assert!(why.starts_with("The Board's file, board.json, was not read: "), "{why}");
+        assert!(why.ends_with("Nothing else is affected."), "{why}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn an_outbox_over_its_limit_is_neither_added_to_nor_read_to_undo() {
+        let cards =
+            vec![card("a", "x", "decide", "now", "queued"), card("b", "x", "decide", "now", "queued")];
+        let dir = folder("outbox-full", cards);
+        act_seen(&dir, "a", "approve", "", at(0)).unwrap();
+        let line = std::fs::read_to_string(dir.join(OUTBOX)).unwrap();
+        // Filled past its limit by something else, after a's line.
+        let full = format!("{line}{}\n", "x".repeat(OUTBOX_MOST as usize));
+        private::write_whole(&dir, OUTBOX, &full).unwrap();
+        let refused = act_seen(&dir, "b", "hold", "", at(1)).unwrap_err();
+        assert!(refused.contains("is over 1 MB") && refused.ends_with("Nothing was sent."), "{refused}");
+        assert_eq!(std::fs::read_to_string(dir.join(OUTBOX)).unwrap(), full, "nothing was added");
+        let not_undone = undo(Some(&dir), "a", at(2)).unwrap_err();
+        assert!(not_undone.contains("is over 1 MB"), "{not_undone}");
+        assert_eq!(std::fs::read_to_string(dir.join(OUTBOX)).unwrap(), full, "and it is back as it was");
+        // Under the limit, a line is still added after one that was not ended.
+        private::write_whole(&dir, OUTBOX, line.trim_end()).unwrap();
+        act_seen(&dir, "b", "hold", "", at(3)).unwrap();
+        let text = std::fs::read_to_string(dir.join(OUTBOX)).unwrap();
+        assert_eq!(text.lines().count(), 2, "{text}");
+        assert!(text.ends_with('\n'));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

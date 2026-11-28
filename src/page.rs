@@ -391,6 +391,75 @@ impl Serving {
     }
 }
 
+/// Listen on this machine's own address, and on Windows alone: no other
+/// program, even one running as this user, may listen on the same port
+/// and take the page's requests (`SO_EXCLUSIVEADDRUSE`). Elsewhere the
+/// system already refuses a second listener there.
+fn listen_alone(port: u16) -> std::io::Result<TcpListener> {
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::FromRawSocket;
+        use windows_sys::Win32::Networking::WinSock as ws;
+        let failed = || std::io::Error::from_raw_os_error(unsafe { ws::WSAGetLastError() });
+        // Sockets are set up once for the program; std does the same, and
+        // a second start is counted, not repeated.
+        let mut data: ws::WSADATA = unsafe { std::mem::zeroed() };
+        let started = unsafe { ws::WSAStartup(0x0202, &mut data) };
+        if started != 0 {
+            return Err(std::io::Error::from_raw_os_error(started));
+        }
+        let socket = unsafe {
+            ws::WSASocketW(
+                ws::AF_INET as i32,
+                ws::SOCK_STREAM,
+                ws::IPPROTO_TCP,
+                std::ptr::null(),
+                0,
+                ws::WSA_FLAG_OVERLAPPED | ws::WSA_FLAG_NO_HANDLE_INHERIT,
+            )
+        };
+        if socket == ws::INVALID_SOCKET {
+            return Err(failed());
+        }
+        // Owned from here: closed if anything below fails.
+        let listener = unsafe { TcpListener::from_raw_socket(socket as u64) };
+        let yes: i32 = 1;
+        let set = unsafe {
+            ws::setsockopt(
+                socket,
+                ws::SOL_SOCKET,
+                ws::SO_EXCLUSIVEADDRUSE,
+                (&yes as *const i32).cast(),
+                std::mem::size_of::<i32>() as i32,
+            )
+        };
+        if set != 0 {
+            return Err(failed());
+        }
+        let address = ws::SOCKADDR_IN {
+            sin_family: ws::AF_INET,
+            sin_port: port.to_be(),
+            sin_addr: ws::IN_ADDR { S_un: ws::IN_ADDR_0 { S_addr: u32::from(Ipv4Addr::LOCALHOST).to_be() } },
+            sin_zero: [0; 8],
+        };
+        let bound = unsafe {
+            ws::bind(
+                socket,
+                (&address as *const ws::SOCKADDR_IN).cast(),
+                std::mem::size_of::<ws::SOCKADDR_IN>() as i32,
+            )
+        };
+        if bound != 0 || unsafe { ws::listen(socket, ws::SOMAXCONN as i32) } != 0 {
+            return Err(failed());
+        }
+        Ok(listener)
+    }
+    #[cfg(not(windows))]
+    {
+        TcpListener::bind((Ipv4Addr::LOCALHOST, port))
+    }
+}
+
 /// Start answering on this machine at `port` (0: any free port). With no
 /// way to send (`ways`), the page is read only, under the word kept in
 /// `folder`, or a new one kept there from now on. With any, the page may
@@ -405,7 +474,7 @@ pub fn serve(
 ) -> Result<Served, String> {
     let Ways { typing, acting, adapter, starting, look, notify } = ways.into();
     let sends = typing.is_some() || acting.is_some() || starting.is_some();
-    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port)).map_err(|e| e.to_string())?;
+    let listener = listen_alone(port).map_err(|e| e.to_string())?;
     let address = listener.local_addr().map_err(|e| e.to_string())?;
     let (word, word_not_kept) = if sends { (new_word(), None) } else { kept_word(folder) };
     let word = Arc::new(Mutex::new(word));
@@ -1078,8 +1147,10 @@ fn state_json(
     faces: &Mutex<crate::faces::Faces>,
 ) -> Value {
     let state = &published.state;
-    let mut faces = faces.lock().unwrap_or_else(|p| p.into_inner());
-    faces.refresh();
+    // The folder is read with no lock held, so a slow file holds up no
+    // other request.
+    crate::faces::refresh(faces);
+    let faces = faces.lock().unwrap_or_else(|p| p.into_inner());
     let agents: Vec<Value> = state
         .agents
         .iter()
@@ -1217,6 +1288,56 @@ fn screen_json(key: u64, screen: &ScreenCopy) -> Value {
 mod tests {
     use super::*;
     use crate::snapshot::{channel, EventCopy, Publisher, StateCopy};
+
+    /// Windows: whether a socket that asks to share an address in use
+    /// (`SO_REUSEADDR`) may listen on 127.0.0.1 at `port`.
+    #[cfg(windows)]
+    fn may_share(port: u16) -> bool {
+        use std::os::windows::io::FromRawSocket;
+        use windows_sys::Win32::Networking::WinSock as ws;
+        unsafe {
+            let socket =
+                ws::WSASocketW(ws::AF_INET as i32, ws::SOCK_STREAM, ws::IPPROTO_TCP, std::ptr::null(), 0, 0);
+            assert_ne!(socket, ws::INVALID_SOCKET);
+            let _closed_after = TcpListener::from_raw_socket(socket as u64);
+            let yes: i32 = 1;
+            let set =
+                ws::setsockopt(socket, ws::SOL_SOCKET, ws::SO_REUSEADDR, (&yes as *const i32).cast(), 4);
+            assert_eq!(set, 0);
+            let address = ws::SOCKADDR_IN {
+                sin_family: ws::AF_INET,
+                sin_port: port.to_be(),
+                sin_addr: ws::IN_ADDR {
+                    S_un: ws::IN_ADDR_0 { S_addr: u32::from(Ipv4Addr::LOCALHOST).to_be() },
+                },
+                sin_zero: [0; 8],
+            };
+            ws::bind(
+                socket,
+                (&address as *const ws::SOCKADDR_IN).cast(),
+                std::mem::size_of::<ws::SOCKADDR_IN>() as i32,
+            ) == 0
+        }
+    }
+
+    #[test]
+    fn the_pages_port_is_its_own_and_nothing_else_can_listen_there() {
+        let page = listen_alone(0).unwrap();
+        let port = page.local_addr().unwrap().port();
+        assert!(TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_err(), "a plain listener is refused");
+        #[cfg(windows)]
+        {
+            // Whether an ordinary listener can be shared so depends on the
+            // version of Windows (a recent one refuses it too); the page's
+            // must never be.
+            let plain = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            let _ = may_share(plain.local_addr().unwrap().port());
+            assert!(!may_share(port), "the page's port cannot be shared");
+        }
+        // And it answers: a connection reaches it.
+        let _client = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).unwrap();
+        assert!(page.accept().is_ok());
+    }
 
     fn published(as_of: u64) -> Published {
         Published {

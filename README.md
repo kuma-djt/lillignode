@@ -145,7 +145,7 @@ Put `"page": true` in the settings file and Lillignode also serves a page for a 
 - **It says how fresh it is.** The header says when the page last heard from Lillignode, and says so plainly when it has lost contact; what is on the page then is marked as old, and it keeps trying.
 - **The header** is the name, one dot with when Lillignode was last heard, how many cards wait on the Board, and `?`. What the page can do (read, type, act, start teams, a helper) is said in a note on the first visit, kept in your browser so it is said once, and behind `?` after that.
 - **On a phone** the page is one thing at a time: the agents, one agent (its terminal above, the message box at the bottom), or the Board. Tabs at the bottom switch between Agents and the Board, with the count of cards to act on beside "Board".
-- **Who can read it.** It listens on this machine only, never on the network, and answers only at its address with the word: anything else gets nothing of the page. Anyone with the address can read every agent's name, folder, status and screen; a page on another web site cannot. It is the one way an agent's screen leaves Lillignode's own window, which is why it is off unless you ask. The word is in your browser's history and in a file of yours, so a program running as you can find it. A page left open while Lillignode is closed keeps asking for its address: a program on this machine that took the port meanwhile would be told the word. If you think it has got out, the menu key, then `w`.
+- **Who can read it.** It listens on this machine only, never on the network, and on Windows no other program may listen on its port beside it, and answers only at its address with the word: anything else gets nothing of the page. Anyone with the address can read every agent's name, folder, status and screen; a page on another web site cannot. It is the one way an agent's screen leaves Lillignode's own window, which is why it is off unless you ask. The word is in your browser's history and in a file of yours, so a program running as you can find it. A page left open while Lillignode is closed keeps asking for its address: a program on this machine that took the port meanwhile would be told the word. If you think it has got out, the menu key, then `w`.
 
 ### Typing to an agent from the page (off unless you ask, apart from the page)
 
@@ -162,7 +162,7 @@ Add `"page_can_type": true` beside `"page": true` and the page gets a box under 
 
 ### The Board
 
-The page's third column shows cards from a file you keep beside your workspace, `board.json` (`lillignode --where` says where). Nothing is fetched from anywhere else; without the file the Board says "Nothing on the Board."
+The page's third column shows cards from a file you keep beside your workspace, `board.json` (`lillignode --where` says where). Nothing is fetched from anywhere else; without the file the Board says "Nothing on the Board." A `board.json` that others on this machine could change is not shown: the Board says why and what to do. On Windows that is a file or folder that everyone, every signed-in account, every account on the machine, guests or every app may change (a folder under `C:\` made by hand often is; the one under AppData is not); on macOS and Linux, one its group or everyone may write, or that is another account's. A right given to one named account is not looked for.
 
 ```json
 { "cards": [ { "id": "c1", "owner": "Codex (web)", "kind": "decide", "tier": "now",
@@ -194,7 +194,7 @@ Add `"page_can_act": true` beside `"page": true` and cards get buttons: **Approv
 - **Picking lines up.** Whatever reads the outbox takes the whole file, by renaming it, and reads that; it never edits the outbox in place. Undo does the same, so a line is never in two places.
 - **Lillignode keeps its own record.** It remembers every line it wrote to the outbox while it runs. Nothing outside Lillignode can ask it yet which lines are yours, so the file alone must never be taken as your word: any program running as you, an agent among them, can write a line to it. (A program that keeps the Board, below, is sent only actions Lillignode itself wrote.)
 - **An agent running as you can do what you can do on this machine.** That includes reading the page's address, writing to the outbox, and anything else your account can do. The page keeps out other web sites and other people; it cannot keep out your own agents. Give an agent only the work you would do yourself.
-- **The outbox and the record of what waits are yours alone.** Lillignode makes both so that no other account on the machine can read or write them, on Windows as elsewhere, and refuses to act through either if someone else could.
+- **The outbox and the record of what waits are yours alone.** Lillignode makes both so that no other account on the machine can read or write them, on Windows as elsewhere, and refuses to act through either if someone else could. An outbox over 1 MB is neither added to nor undone from: whatever picks it up has stopped taking it, and the card says so.
 - **Not yet checked by a person.** Checked by script and in a browser with no window. Nothing picks the outbox up yet.
 
 ### A program that keeps the Board
@@ -221,7 +221,7 @@ Instead of the two files, Lillignode can start one program of your choosing and 
 Make a folder `faces` beside your workspace (`lillignode --where` says where) and put a picture in it named after an agent's name or its kind: `bartlebey.png` for an agent you named Bartlebey, `claude-code.png` for every Claude Code. The page shows it in that agent's round slot; an agent with no picture keeps its initials.
 
 - **PNG, JPEG or WebP, at most 512 KB each,** whose first bytes say they are what their name says; anything else in the folder is left alone. A name is matched in lower case, with spaces as hyphens.
-- **Read from the folder only:** never fetched from the web, and the page may show pictures from its own address only. The folder is read when the page first asks and again when what is in it changes.
+- **Read from the folder only:** never fetched from the web, and the page may show pictures from its own address only. The folder is read when the page first asks and again when what is in it changes. A link, in the folder or as the folder, is not followed, and anything that is not a plain file is not opened.
 
 ### A notification when an agent needs you (off unless you ask)
 
@@ -238,7 +238,7 @@ A team is a named set of agents: each one's program, kind, options and folder. T
 - **A saved name** starts it, after asking: "Start the team "web": 2 agents, in new conversations? y / n / s", followed by what each agent runs and in which folder. `s` saves over it with the agents running now. If the file changes between the question and `y`, nothing is started.
 - **No conversation is kept with a team.** Its agents start new conversations; continuing a conversation is the workspace's job.
 - **Nothing is started twice.** An agent of the team that is already running, with the same program, options and folder, is left as it is, and said. One whose folder is not there is not started, and named.
-- **Kept in `teams.json`** beside your workspace (`lillignode --where` says where), written whole and private. A file that cannot be read, or holds what Lillignode would not write (a folder that is not a full path, a hidden character, more than 50 teams or 20 agents a team), is said, never started from and never written over.
+- **Kept in `teams.json`** beside your workspace (`lillignode --where` says where), written whole and private. A file that cannot be read, or holds what Lillignode would not write (a folder that is not a full path, a hidden character, more than 50 teams or 20 agents a team), is said, never started from and never written over. So is one that others on this machine could change, by the same rule as `board.json`: a team is a list of commands to run.
 - **On the page** the saved teams are listed under the agents. Add `"page_can_start": true` beside `"page": true` and each has a Start button, on the same terms as typing and acting: under the word, from this machine, with the page's token, for this run of Lillignode. The page shows what each agent runs before you press Start; the agent in front stays in front; a start is refused while Lillignode's window is asking you something. While the page can start teams, its address is new each time Lillignode starts. Saving a team is done in Lillignode's own window only.
 
 ## Settings

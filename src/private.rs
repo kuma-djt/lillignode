@@ -39,6 +39,202 @@ pub fn is_private(path: &Path) -> bool {
     }
 }
 
+/// Why others on this machine can change the file at `path`, or put another
+/// in its place, if they can; with what to do about it. None: they cannot.
+///
+/// For a file the user keeps, such as the Board or the saved teams, which
+/// may be readable by others but must be changed by this user alone. On
+/// macOS and Linux: neither the file nor its folder may be written by its
+/// group or by everyone (a shared folder that only lets each keep their own
+/// files, as `/tmp` does, is allowed), and the file must be this user's. On
+/// Windows: neither may be changed by everyone, by every signed-in account,
+/// by every account on the machine, by guests or by every app; a right
+/// given to one named account is not looked for. Not being able to tell is
+/// a reason too.
+pub fn others_can_change(path: &Path) -> Option<String> {
+    let folder = match path.parent() {
+        Some(p) if !p.as_os_str().is_empty() => p,
+        _ => Path::new("."),
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let fix = format!("To trust it, run: chmod go-w \"{}\" \"{}\"", path.display(), folder.display());
+        let (Ok(file), Ok(dir)) = (std::fs::metadata(path), std::fs::metadata(folder)) else {
+            return Some("who may change it could not be told".to_string());
+        };
+        if file.uid() != unsafe { libc::geteuid() } {
+            return Some(
+                "it belongs to another account on this machine. Replace it with a copy of your own".into(),
+            );
+        }
+        if file.mode() & 0o022 != 0 {
+            return Some(format!(
+                "others on this machine may change it (its mode is {:o}). {fix}",
+                file.mode() & 0o777
+            ));
+        }
+        if dir.mode() & 0o022 != 0 && dir.mode() & 0o1000 == 0 {
+            return Some(format!(
+                "others on this machine may put another file in its place (its folder's mode is {:o}). {fix}",
+                dir.mode() & 0o777
+            ));
+        }
+        None
+    }
+    #[cfg(windows)]
+    {
+        windows_change::checked(path, folder)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = folder;
+        Some("who may change it cannot be told on this system".to_string())
+    }
+}
+
+/// Windows: reading who may change a file from the list the system keeps.
+#[cfg(windows)]
+mod windows_change {
+    use std::collections::HashMap;
+    use std::path::{Path, PathBuf};
+    use std::sync::Mutex;
+    use std::time::{Duration, Instant, SystemTime};
+
+    /// A file's right to have its contents written or added to, or its
+    /// list of who may use it or its owner changed.
+    const CHANGES_FILE: u32 = 0x2 | 0x4 | 0x4_0000 | 0x8_0000 | 0x1000_0000 | 0x4000_0000 | 0x0200_0000;
+    /// A folder's right to have a file made or taken away in it, or its
+    /// list or owner changed.
+    const CHANGES_FOLDER: u32 = CHANGES_FILE | 0x40;
+
+    /// The groups that hold more than this user: everyone, every signed-in
+    /// account, the machine's users, guests, anyone at this machine or over
+    /// the network, anyone not signed in, every app package, and a domain's
+    /// users and guests.
+    fn broad(who: &str) -> Option<&'static str> {
+        Some(match who {
+            "WD" | "S-1-1-0" => "everyone",
+            "AU" | "S-1-5-11" => "every signed-in account",
+            "BU" | "S-1-5-32-545" => "every account on this machine",
+            "BG" | "S-1-5-32-546" | "DG" => "guests",
+            "IU" | "S-1-5-4" => "anyone signed in at this machine",
+            "NU" | "S-1-5-2" => "anyone over the network",
+            "AN" | "S-1-5-7" => "anyone not signed in",
+            "AC" | "S-1-15-2-1" => "every app package",
+            "DU" => "every account in the domain",
+            _ => return None,
+        })
+    }
+
+    /// What one right in the system's plain form allows, as a number.
+    /// A right not known here is taken to allow everything.
+    fn rights(text: &str) -> u32 {
+        if let Some(hex) = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
+            return u32::from_str_radix(hex, 16).unwrap_or(u32::MAX);
+        }
+        if !text.len().is_multiple_of(2) {
+            return u32::MAX;
+        }
+        let mut all = 0;
+        for code in text.as_bytes().chunks(2) {
+            all |= match code {
+                b"GA" => 0x1000_0000,
+                b"GR" => 0x8000_0000,
+                b"GW" => 0x4000_0000,
+                b"GX" => 0x2000_0000,
+                b"RC" => 0x2_0000,
+                b"SD" => 0x1_0000,
+                b"WD" => 0x4_0000,
+                b"WO" => 0x8_0000,
+                b"RP" => 0x10,
+                b"WP" => 0x20,
+                b"CC" => 0x1,
+                b"DC" => 0x2,
+                b"LC" => 0x4,
+                b"SW" => 0x8,
+                b"LO" => 0x80,
+                b"DT" => 0x40,
+                b"CR" => 0x100,
+                b"FA" => 0x1F_01FF,
+                b"FR" => 0x12_0089,
+                b"FW" => 0x12_0116,
+                b"FX" => 0x12_00A0,
+                b"KA" => 0xF_003F,
+                b"KR" | b"KX" => 0x2_0019,
+                b"KW" => 0x2_0006,
+                _ => u32::MAX,
+            };
+        }
+        all
+    }
+
+    /// The broad group the list lets do any of `what`, if one. `list` is
+    /// as `who_may_use` gives it: `AI(A;ID;FA;;;SY)(A;ID;0x1301bf;;;AU)`.
+    pub(super) fn broad_writer(list: &str, what: u32) -> Option<&'static str> {
+        let entries = list.split_once('(')?.1.trim_end_matches(')');
+        for entry in entries.split(")(") {
+            let parts: Vec<&str> = entry.split(';').collect();
+            let (Some(kind), Some(flags), Some(right), Some(who)) =
+                (parts.first(), parts.get(1), parts.get(2), parts.last())
+            else {
+                continue;
+            };
+            let Some(named) = broad(who) else { continue };
+            // Only handed down to what is made inside, or a refusal.
+            if flags.contains("IO") || kind.starts_with('D') || kind.starts_with("OD") {
+                continue;
+            }
+            // An allowing entry of a kind not read here counts as allowing all.
+            let allowed = if *kind == "A" { rights(right) } else { u32::MAX };
+            if allowed & what != 0 {
+                return Some(named);
+            }
+        }
+        None
+    }
+
+    /// The list of who may use `path` can only be had by asking a tool of
+    /// the system's, so each answer is kept a few seconds, and for no
+    /// longer than the file stays the same size and age.
+    type Kept = HashMap<PathBuf, (Instant, u64, Option<SystemTime>, Option<String>)>;
+    static KEPT: Mutex<Option<Kept>> = Mutex::new(None);
+    const KEEP_FOR: Duration = Duration::from_secs(5);
+
+    pub(super) fn checked(path: &Path, folder: &Path) -> Option<String> {
+        let meta = std::fs::metadata(path).ok();
+        let (len, at) = (meta.as_ref().map_or(0, |m| m.len()), meta.as_ref().and_then(|m| m.modified().ok()));
+        let mut kept = KEPT.lock().unwrap_or_else(|p| p.into_inner());
+        let kept = kept.get_or_insert_with(HashMap::new);
+        if let Some((when, l, t, answer)) = kept.get(path) {
+            if when.elapsed() < KEEP_FOR && *l == len && *t == at {
+                return answer.clone();
+            }
+        }
+        let answer = ask(path, folder);
+        kept.insert(path.to_path_buf(), (Instant::now(), len, at, answer.clone()));
+        answer
+    }
+
+    fn ask(path: &Path, folder: &Path) -> Option<String> {
+        let fix = "Keep Lillignode's folder where only you can change it, as the folder it uses unless told \
+                   otherwise (in AppData) is, or take that right away in the folder's Security settings";
+        let Some(file) = super::who_may_use(path) else {
+            return Some("Windows could not say who may change it".to_string());
+        };
+        if let Some(who) = broad_writer(&file, CHANGES_FILE) {
+            return Some(format!("Windows lets {who} change it. {fix}"));
+        }
+        let Some(dir) = super::who_may_use(folder) else {
+            return Some("Windows could not say who may change its folder".to_string());
+        };
+        if let Some(who) = broad_writer(&dir, CHANGES_FOLDER) {
+            return Some(format!("Windows lets {who} put another file in its place. {fix}"));
+        }
+        None
+    }
+}
+
 /// Put `text` in `folder`/`name`, whole or not at all, in a file only this
 /// user can read and write: at no moment is there a file with a letter of
 /// it that anyone else could open. Whatever was at that name is replaced.
@@ -214,5 +410,79 @@ mod tests {
         assert!(!is_private(&dir.join("plain")));
         assert!(!is_private(&dir.join("not there")));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_others_can_change_is_said_and_one_they_can_only_read_is_not() {
+        let dir = scratch("change");
+        std::fs::write(dir.join("kept.json"), "{}").unwrap();
+        // Made as this user makes any file: others may read, not change.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(dir.join("kept.json"), std::fs::Permissions::from_mode(0o644)).unwrap();
+        }
+        assert_eq!(others_can_change(&dir.join("kept.json")), None);
+        std::fs::write(dir.join("open.json"), "{}").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(dir.join("open.json"), std::fs::Permissions::from_mode(0o666)).unwrap();
+            let why = others_can_change(&dir.join("open.json")).unwrap();
+            assert!(why.contains("may change it") && why.contains("chmod go-w"), "{why}");
+            // Its folder open to all, without the rule that keeps each to
+            // their own: another file could be put in its place.
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o777)).unwrap();
+            let why = others_can_change(&dir.join("kept.json")).unwrap();
+            assert!(why.contains("in its place"), "{why}");
+            // With that rule, as /tmp has, it is not.
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o1777)).unwrap();
+            assert_eq!(others_can_change(&dir.join("kept.json")), None);
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        #[cfg(windows)]
+        {
+            // Everyone given the right to change it, by the system's own tool.
+            let open = dir.join("open.json");
+            system_tool("icacls.exe", &[open.clone().into(), "/grant".into(), "*S-1-1-0:(M)".into()])
+                .unwrap();
+            let why = others_can_change(&open).unwrap();
+            assert!(why.starts_with("Windows lets everyone change it."), "{why}");
+            // Everyone given only to read it: not a reason.
+            let read = dir.join("read.json");
+            std::fs::write(&read, "{}").unwrap();
+            system_tool("icacls.exe", &[read.clone().into(), "/grant".into(), "*S-1-1-0:(R)".into()])
+                .unwrap();
+            assert_eq!(others_can_change(&read), None);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_systems_list_is_read_for_broad_groups_that_may_change_a_file() {
+        use windows_change::broad_writer;
+        const FILE: u32 = 0x2;
+        // As a file in the user's own folder: the user, the system, the
+        // administrators, and one other named account that may change it,
+        // as a sandbox tool sets: not a broad group.
+        assert_eq!(
+            broad_writer("AI(A;ID;0x1301bf;;;S-1-5-21-1-2-3-1004)(A;ID;FA;;;SY)(A;ID;FA;;;BA)", FILE),
+            None
+        );
+        // As a file under C:\temp: every signed-in account may change it.
+        assert_eq!(
+            broad_writer("(A;ID;0x1301bf;;;AU)(A;ID;FA;;;SY)(A;ID;0x1200a9;;;BU)", FILE),
+            Some("every signed-in account")
+        );
+        // Users may read and run it only: not a reason.
+        assert_eq!(broad_writer("(A;ID;0x1200a9;;;BU)", FILE), None);
+        // Handed down only to what is made inside, or refused: not a reason.
+        assert_eq!(broad_writer("(A;OICIIOID;SDGXGWGR;;;AU)(D;;FA;;;WD)", FILE), None);
+        // Written as letters, or a right not known here: a reason.
+        assert_eq!(broad_writer("(A;;FW;;;WD)", FILE), Some("everyone"));
+        assert_eq!(broad_writer("(A;;ZZ;;;BG)", FILE), Some("guests"));
+        // An allowing entry of another kind is taken to allow everything.
+        assert_eq!(broad_writer("(XA;;FR;;;WD)", FILE), Some("everyone"));
     }
 }
