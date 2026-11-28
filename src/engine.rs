@@ -1083,14 +1083,17 @@ impl<B: AgentBackend> Engine<B> {
         self.closing
     }
 
-    /// Quit. Every running agent is stopped either way; the user is asked
-    /// first only when one may be stopped in the middle of something. Asked
+    /// Quit. Every running agent is stopped either way, unless they run in
+    /// the background host; the user is asked first only when one may be
+    /// stopped in the middle of something. Asked
     /// again while the question is open, it is the same question.
     pub fn quit(&mut self) -> Result<Outcome, Refused> {
         if let Some(open) = self.open_question(About::Quit)? {
             return Ok(Outcome::Asked(open));
         }
-        if self.unfinished().is_empty() {
+        // Agents that go on running after the window closes are stopped by
+        // nothing here: there is nothing to ask.
+        if self.unfinished().is_empty() || self.ws.keeps_running() {
             self.closing = true;
             return Ok(Outcome::Done);
         }

@@ -74,6 +74,8 @@ jobs:
         run: cargo run --release --locked --example page_check
       - name: The hand checks a script can judge, against the stand-in
         run: cargo run --release --locked --example handcheck
+      - name: Agents that keep running after the window closes, against the stand-in
+        run: cargo run --release --locked --example keep_check
       # A .tar.gz keeps the program's permission to run, which the download
       # of a run does not.
       - name: Pack the macOS build

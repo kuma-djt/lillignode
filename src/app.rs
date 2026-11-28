@@ -481,7 +481,13 @@ pub fn restore_text(report: &RestoreReport) -> Option<String> {
         .restored
         .iter()
         .map(|r| {
-            let how = if r.continuing { "continuing its conversation" } else { "new conversation" };
+            let how = if r.still_running {
+                "still running"
+            } else if r.continuing {
+                "continuing its conversation"
+            } else {
+                "new conversation"
+            };
             format!("{} ({how})", r.label)
         })
         .collect();
@@ -830,6 +836,14 @@ impl<B: AgentBackend> App<B> {
     /// The helper the settings name was started, or not: said once, with
     /// what it is shown, so nobody is surprised that an agent's screen
     /// leaves Lillignode for it.
+    /// The settings ask that agents keep running, and the background host
+    /// could not be reached: said once, and agents run in this window.
+    pub fn host_unreachable(&mut self, why: &str) {
+        self.say_first(format!(
+            "Agents will stop when Lillignode closes: the background host could not be reached ({why}).              They run in this window as before."
+        ));
+    }
+
     pub fn helper_started(&mut self, command: &str, started: Result<(), String>) {
         // Its program's own name, short: the page's address may follow in
         // the same rows. The whole command is in the status report.
@@ -3157,8 +3171,8 @@ mod tests {
         assert_eq!(restore_text(&RestoreReport::default()), None);
         let all = RestoreReport {
             restored: vec![
-                Restored { label: "Claude Code (api)".into(), continuing: true },
-                Restored { label: "cmd (web)".into(), continuing: false },
+                Restored { label: "Claude Code (api)".into(), continuing: true, still_running: false },
+                Restored { label: "cmd (web)".into(), continuing: false, still_running: false },
             ],
             not_restored: vec![],
         };
@@ -3167,7 +3181,11 @@ mod tests {
             "Restored 2 agents: Claude Code (api) (continuing its conversation), cmd (web) (new conversation)."
         );
         let some = RestoreReport {
-            restored: vec![Restored { label: "Claude Code (api)".into(), continuing: true }],
+            restored: vec![Restored {
+                label: "Claude Code (api)".into(),
+                continuing: true,
+                still_running: false,
+            }],
             not_restored: vec![("codex (web)".into(), "\"codex\" is not installed or not on PATH".into())],
         };
         let text = restore_text(&some).unwrap();
@@ -3185,7 +3203,11 @@ mod tests {
         let refused = format!("its name holds a control character. {}", crate::agent::FIX_IN_THE_FILE);
         let missing = "\"codex\" is not installed or not on PATH".to_string();
         let only_refused = RestoreReport {
-            restored: vec![Restored { label: "Claude Code (api)".into(), continuing: true }],
+            restored: vec![Restored {
+                label: "Claude Code (api)".into(),
+                continuing: true,
+                still_running: false,
+            }],
             not_restored: vec![("bell (web)".into(), refused.clone())],
         };
         let text = restore_text(&only_refused).unwrap();

@@ -102,6 +102,8 @@ jobs:
           if ($LASTEXITCODE -ne 0) { $failed = $true }
           powershell -ExecutionPolicy Bypass -File checks\window\background-window.ps1 -Seat ci -Program C:\rig\lg\lillignode.exe -Standin C:\rig\lg\standin.exe -List C:\rig\lg\bg_standin.exe -Terminal $t -Out C:\rig\out\background
           if ($LASTEXITCODE -ne 0) { $failed = $true }
+          powershell -ExecutionPolicy Bypass -File checks\window\keep-window.ps1 -Seat ci -Program C:\rig\lg\lillignode.exe -Standin C:\rig\lg\standin.exe -Terminal $t -Out C:\rig\out\keep
+          if ($LASTEXITCODE -ne 0) { $failed = $true }
           if ($failed) { exit 1 }
       - name: Keep what was seen
         if: always()

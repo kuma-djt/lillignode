@@ -346,6 +346,9 @@ pub struct Restored {
     pub label: String,
     /// True if it was asked to continue its earlier conversation.
     pub continuing: bool,
+    /// True if it was still running, kept by the background host, and was
+    /// taken back rather than started.
+    pub still_running: bool,
 }
 
 /// True when the reason an agent was not started is its saved entry, so
@@ -628,6 +631,11 @@ impl<B: AgentBackend> Workspace<B> {
         (entry, continuing)
     }
 
+    /// Whether agents go on running after this window closes.
+    pub fn keeps_running(&self) -> bool {
+        self.backend.keeps_running()
+    }
+
     /// Reopen every saved agent. Each one ends up Running or NotStarted with
     /// its reason; none is skipped.
     pub fn restore(&mut self, saved: SavedWorkspace) -> RestoreReport {
@@ -639,7 +647,10 @@ impl<B: AgentBackend> Workspace<B> {
             let (entry, continuing) = self.open(key, agent);
             match &entry.status {
                 Status::NotStarted(why) => report.not_restored.push((entry.label(), why.clone())),
-                _ => report.restored.push(Restored { label: entry.label(), continuing }),
+                _ => {
+                    let still_running = entry.id.is_some_and(|id| self.backend.was_running(id));
+                    report.restored.push(Restored { label: entry.label(), continuing, still_running })
+                }
             }
             self.entries.push(entry);
         }
@@ -1019,10 +1030,15 @@ impl<B: AgentBackend> Workspace<B> {
     }
 
     /// Stop every agent. Used at quit.
+    /// Stops every running agent, unless they run in the background host:
+    /// then each is let go, and goes on running there.
     pub fn stop_all(&mut self) {
+        let keep = self.backend.keeps_running();
         for entry in &mut self.entries {
             if let Some(id) = entry.id.take() {
-                self.backend.close(id);
+                if !keep {
+                    self.backend.close(id);
+                }
             }
         }
     }
@@ -1037,6 +1053,27 @@ impl<B: AgentBackend> Workspace<B> {
 /// The line printed when Lillignode closes. Every agent it stops is named
 /// and counted. One whose program had already ended is named apart, so
 /// the count is of what was stopped and no agent goes unmentioned.
+/// The line said on closing when agents go on running in the background
+/// host: those left running, and those that had already ended.
+pub fn closing_line_kept(running: &[String], ended: &[String]) -> String {
+    let mut line = match running {
+        [] => "Lillignode closed.".to_string(),
+        [one] => format!("Lillignode closed. 1 agent keeps running in the background: {one}."),
+        many => format!(
+            "Lillignode closed. {} agents keep running in the background: {}.",
+            many.len(),
+            many.join(", ")
+        ),
+    };
+    if !ended.is_empty() {
+        line += &format!(" Already ended: {}.", ended.join(", "));
+    }
+    if !running.is_empty() {
+        line += " Start lillignode again to see them.";
+    }
+    line
+}
+
 pub fn closing_line(stopped: &[String], ended: &[String]) -> String {
     let mut line = match stopped {
         [] => "Lillignode closed.".to_string(),
@@ -1052,6 +1089,16 @@ pub fn closing_line(stopped: &[String], ended: &[String]) -> String {
 #[cfg(test)]
 mod closing_tests {
     use super::closing_line;
+
+    #[test]
+    fn with_a_background_host_the_closing_line_says_they_keep_running() {
+        let s = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            super::closing_line_kept(&s(&["Codex (work)"]), &[]),
+            "Lillignode closed. 1 agent keeps running in the background: Codex (work). Start lillignode again to see them."
+        );
+        assert_eq!(super::closing_line_kept(&[], &[]), "Lillignode closed.");
+    }
 
     #[test]
     fn the_closing_line_names_every_agent_and_counts_only_those_it_stopped() {
@@ -1147,7 +1194,10 @@ mod tests {
             Some(1),
         ));
 
-        assert_eq!(report.restored, vec![Restored { label: "Claude Code (api)".into(), continuing: true }]);
+        assert_eq!(
+            report.restored,
+            vec![Restored { label: "Claude Code (api)".into(), continuing: true, still_running: false }]
+        );
         assert_eq!(report.not_restored.len(), 2);
         assert_eq!(report.not_restored[0].0, "aider (web)");
         assert!(report.not_restored[0].1.contains("not installed"), "{:?}", report.not_restored[0]);
@@ -2016,8 +2066,8 @@ mod tests {
         assert_eq!(
             report.restored,
             vec![
-                Restored { label: "Claude Code (api)".into(), continuing: false },
-                Restored { label: "Claude Code (web)".into(), continuing: false },
+                Restored { label: "Claude Code (api)".into(), continuing: false, still_running: false },
+                Restored { label: "Claude Code (web)".into(), continuing: false, still_running: false },
             ]
         );
         assert_eq!(log(&ws), ["start 1 ", "start 2 "]);
@@ -2040,7 +2090,10 @@ mod tests {
 
         // Started, with nothing added to its arguments and not asked to
         // continue: this Lillignode does not know how that kind does it.
-        assert_eq!(report.restored, vec![Restored { label: "Claude Code (api)".into(), continuing: false }]);
+        assert_eq!(
+            report.restored,
+            vec![Restored { label: "Claude Code (api)".into(), continuing: false, still_running: false }]
+        );
         assert_eq!(log(&ws), ["start 1 "]);
         let entry = ws.focused().unwrap();
         assert_eq!(entry.kind(), AgentKind::Program);
@@ -2158,7 +2211,10 @@ mod tests {
         let mut ws = Workspace::new(Fake::default(), SIZE);
         let report = ws.restore(saved(vec![codex_agent("web")], Some(0)));
         // Started as typed: nothing added, and not asked to continue.
-        assert_eq!(report.restored, vec![Restored { label: "Codex (web)".into(), continuing: false }]);
+        assert_eq!(
+            report.restored,
+            vec![Restored { label: "Codex (web)".into(), continuing: false, still_running: false }]
+        );
         assert_eq!(log(&ws), ["start 1 "]);
         assert_eq!(ws.focused().unwrap().reported(), Some(AgentStatus::Starting));
 

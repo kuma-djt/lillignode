@@ -11,6 +11,7 @@ use lillignode::app::App;
 use lillignode::config::{self, Config};
 use lillignode::input::{self, Input};
 use lillignode::local::LocalAgents;
+use lillignode::remote::Agents;
 use lillignode::{page, snapshot, state, ui};
 
 /// A copy for the page is published no more often than this, however fast
@@ -98,6 +99,10 @@ own list says each is doing, read with claude agents --json --all every 3 second
 Claude Code calls that list a research preview; when it cannot be read, each
 session says Unknown. Name a program in place of true to ask another claude.
 
+\"keep_running\": true keeps agents running after Lillignode closes, in a
+background Lillignode of its own; start lillignode again and they are back, with
+their screens. Not after the machine restarts: then they start again as before.
+
 The README says what each setting sends, keeps and can do.
 
 Each agent uses its own account. Lillignode does not ask for your keys and
@@ -124,6 +129,22 @@ fn main() -> ExitCode {
         Some("--version" | "-V") => {
             println!("Lillignode {}", env!("CARGO_PKG_VERSION"));
             return ExitCode::SUCCESS;
+        }
+        // The background host, started by a window: not for a person to run.
+        Some("--host") => {
+            return match &state_dir {
+                Ok(dir) => match lillignode::host::serve(dir, config.withheld_from_agents()) {
+                    Ok(()) => ExitCode::SUCCESS,
+                    Err(why) => {
+                        eprintln!("The background host stopped: {why}.");
+                        ExitCode::FAILURE
+                    }
+                },
+                Err(why) => {
+                    eprintln!("The background host has nowhere to keep its address: {why}.");
+                    ExitCode::FAILURE
+                }
+            };
         }
         Some("--where") => {
             return match &state_dir {
@@ -218,7 +239,20 @@ fn main() -> ExitCode {
 
     let (tx, rx) = mpsc::channel::<Msg>();
     // What the Board's program and the helper are given is theirs alone.
-    let backend = LocalAgents::new(tx.clone()).withholding(config.withheld_from_agents());
+    // Agents run in this window, or, when the settings ask, in the
+    // background host, so they go on running when it closes. A host that
+    // cannot be reached is said, and agents run here as before.
+    let mut host_problem = None;
+    let backend = match (&state_dir, config.keep_running) {
+        (Ok(dir), true) => match lillignode::remote::RemoteAgents::attach(dir, tx.clone()) {
+            Ok(remote) => Agents::Host(remote),
+            Err(why) => {
+                host_problem = Some(why);
+                Agents::Here(LocalAgents::new(tx.clone()).withholding(config.withheld_from_agents()))
+            }
+        },
+        _ => Agents::Here(LocalAgents::new(tx.clone()).withholding(config.withheld_from_agents())),
+    };
     // Where the page's word is kept: beside the workspace.
     let page_folder = state_dir.as_ref().ok().cloned();
     let mut app =
@@ -256,6 +290,9 @@ fn main() -> ExitCode {
             }
             Err(why) => app.helper_started(&named.command, Err(why)),
         }
+    }
+    if let Some(why) = host_problem {
+        app.host_unreachable(&why);
     }
     // Claude Code's own background sessions, if the settings ask: its own
     // list, read every few seconds on a thread of its own.
@@ -447,7 +484,11 @@ fn main() -> ExitCode {
     if let Some(e) = draw_error {
         eprintln!("Lillignode could not draw to this terminal ({e}) and closed.");
     }
-    println!("{}", lillignode::workspace::closing_line(&stopped, &ended));
+    if app.engine.ws.keeps_running() {
+        println!("{}", lillignode::workspace::closing_line_kept(&stopped, &ended));
+    } else {
+        println!("{}", lillignode::workspace::closing_line(&stopped, &ended));
+    }
     let remembered = app.engine.ws.entries().len();
     match saved {
         Ok(()) if remembered > 0 => {
@@ -484,6 +525,7 @@ mod tests {
             "board_adapter",
             "helper",
             "claude_background",
+            "keep_running",
             "welcome_look",
         ] {
             assert!(said.contains(&format!("\"{setting}\"")), "--help names {setting}");

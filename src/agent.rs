@@ -107,4 +107,16 @@ pub trait AgentBackend {
 
     /// Stop an agent and release everything it holds. Safe to call twice.
     fn close(&mut self, id: AgentId);
+
+    /// Whether `start` gave back an agent that was already running, kept
+    /// by a process that outlived an earlier window, rather than starting
+    /// it anew.
+    fn was_running(&self, _id: AgentId) -> bool {
+        false
+    }
+
+    /// Whether agents go on running after this window ends.
+    fn keeps_running(&self) -> bool {
+        false
+    }
 }

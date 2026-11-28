@@ -279,7 +279,7 @@ The first screen, before any agent is open, is laid out `"wide"`: down the left,
 
 The page's look is `"cards"`: each agent a card with a round picture slot holding its initials, its state as a badge, and touch-sized buttons. `"page_look"` can name another: `"soft"`, `"bold"`, or `"plain"` (the page as it was in 0.2). Each changes only how the page looks; the colours keep their meanings.
 
-All are optional, and a change takes effect the next time Lillignode is started. `billing` does nothing without `cost`, and `cost_warning_tokens` without it is reported as a mistake; so is `page_port`, `page_can_type`, `page_can_act`, `page_can_start`, `page_notify` or `board_adapter` without `page`. `helper` and `claude_background` do not need the page. A Lillignode older than the page does not know `"page"` and treats it as a mistake in the file.
+All are optional, and a change takes effect the next time Lillignode is started. `billing` does nothing without `cost`, and `cost_warning_tokens` without it is reported as a mistake; so is `page_port`, `page_can_type`, `page_can_act`, `page_can_start`, `page_notify` or `board_adapter` without `page`. `helper`, `claude_background` and `keep_running` do not need the page. A Lillignode older than the page does not know `"page"` and treats it as a mistake in the file.
 
 **The file is strict.** One mistake in it and none of it is used: every setting is at its default until it is fixed. Lillignode never changes the file. It tells you when it starts, beginning with how to fix it ("To fix your settings file: ...") and naming the line and column where it can.
 
@@ -329,6 +329,21 @@ Any program that speaks those lines can be the helper, including a small languag
 - **It must answer within 3 seconds,** or its answer is not shown. A model on the CPU that is asked only about the last part of a screen can; check yours: Lillignode's status report says when the helper is late or has stopped.
 - **It is sent the screen of any agent that reports nothing.** A model that runs on this machine keeps it here; one that calls a service sends it there.
 - **Its guesses are guesses,** marked as such, never a reason to ring or to show an agent as needing you. In a trial of one such small model against recorded screens, it was right about a question waiting on screen and about an agent busy working, and too often said "waiting?" about an idle prompt. Not part of the download: you bring the program and the model.
+
+### Agents that keep running after Lillignode closes (off unless you ask)
+
+```json
+{ "keep_running": true }
+```
+
+With this, Lillignode starts a second, background Lillignode of its own the first time it needs one, and every agent runs there:
+
+- **Quit, or close the terminal window: the agents go on running.** Quitting asks nothing, because nothing is stopped; the line Lillignode leaves says which agents keep running.
+- **Start Lillignode again: they are back,** each with its screen as it is now, and the restore notice says "(still running)". What scrolled off their screens while no window was open is not kept.
+- **Closing an agent (x) still stops it.** When no agent is running and no window has been open for 10 seconds, the background Lillignode ends itself.
+- **After the computer restarts, nothing is still running.** The background Lillignode is gone with everything else; your agents start again as they always have (Claude Code continuing its conversation, the others starting fresh).
+- It listens on this machine only (127.0.0.1), and answers only a window that gives the key in `host.json` beside the workspace, a file readable by you alone. Anything running as you that can read that file can drive your agents, as anything running as you can already.
+- What the agents print is kept in that background Lillignode's memory, never on disk.
 
 ### Claude Code's own background sessions (off unless you ask)
 
@@ -434,6 +449,7 @@ These are known and not yet fixed. Please do not report them as security problem
 - Only if you switch the page on, it listens on this machine (127.0.0.1) and shows agents' status and screens to a browser here that has its address. It opens no port otherwise. While the page only shows, it keeps one small file of its own, the word in that address; while it can type, act or start teams, the word is new each start and kept nowhere. Only if you also switch typing on can text be sent to an agent from the page, and only with starting on can the page start a saved team.
 - It keeps `teams.json` beside the workspace once you save a team; with acting on, the Board's outbox (`board-outbox.jsonl`) and what waits (`board-sent.json`), both readable by you alone.
 - It reads pictures from a `faces` folder beside the workspace only if you make one.
+- Only if you switch `keep_running` on, it starts a background Lillignode that keeps your agents running after the window closes, listening on 127.0.0.1 with a key kept in `host.json`, readable by you alone; it ends itself when no agent runs and no window is open.
 - Only if you switch `claude_background` on, it runs `claude agents --json --all` every 3 seconds and reads what it prints.
 - Only if you name them, it starts a program that keeps the Board and a helper; the helper is sent the screen of any agent that reports nothing. Each is given only the environment variables you list, and those are taken out of every agent's environment.
 - **A team's commands are shown on the page in full,** with their folders, to anyone with its address: do not put a key in a team's arguments.

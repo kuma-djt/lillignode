@@ -176,6 +176,9 @@ pub struct Config {
     /// --json --all`: the program to ask. Off unless
     /// `"claude_background": true` (then `claude`) or a program is named.
     pub claude_background: Option<String>,
+    /// Agents keep running after the window closes, in a background host.
+    /// Off unless `"keep_running": true`.
+    pub keep_running: bool,
     /// How the first screen is laid out: "wide" (down the left) unless the
     /// settings name "beside" or "stacked".
     pub welcome_look: WelcomeLook,
@@ -274,6 +277,7 @@ impl Default for Config {
             board_adapter: None,
             helper: None,
             claude_background: None,
+            keep_running: false,
             welcome_look: WelcomeLook::Wide,
             page_look: PageLook::Cards,
         }
@@ -327,6 +331,7 @@ struct File {
     board_adapter: Option<BoardAdapter>,
     helper: Option<BoardAdapter>,
     claude_background: Option<OnOrProgram>,
+    keep_running: Option<bool>,
     welcome_look: Option<String>,
     page_look: Option<String>,
 }
@@ -425,6 +430,7 @@ fn parse(text: &str) -> Result<Config, String> {
         }
         Some(OnOrProgram::Program(p)) => Some(p),
     };
+    config.keep_running = file.keep_running.unwrap_or(false);
     // In any case: "Stacked" is meant as "stacked".
     config.welcome_look = match file.welcome_look.as_deref().map(str::to_lowercase).as_deref() {
         Some("beside") => WelcomeLook::Beside,
@@ -594,6 +600,8 @@ mod tests {
     fn the_page_notifies_only_when_asked_and_only_with_the_page() {
         assert!(!Config::default().page_notify);
         assert_eq!(Config::default().claude_background, None);
+        assert!(!Config::default().keep_running);
+        assert!(parse(r#"{"keep_running": true}"#).unwrap().keep_running);
         assert_eq!(
             parse(r#"{"claude_background": true}"#).unwrap().claude_background.as_deref(),
             Some("claude")
