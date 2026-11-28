@@ -31,6 +31,14 @@ pub const EVERY: Duration = Duration::from_secs(3);
 /// A list that takes longer than this is no answer.
 pub const ANSWER_WITHIN: Duration = Duration::from_secs(10);
 
+/// A list older than this is not shown as known.
+pub const STALE: Duration = Duration::from_secs(EVERY.as_secs() + ANSWER_WITHIN.as_secs() + 2);
+
+/// After a list that did not answer in time, the next is asked for only
+/// after this, so a program that hangs each time is not started again
+/// every few seconds.
+pub const AFTER_NO_ANSWER: Duration = Duration::from_secs(30);
+
 /// More output than this is not read as a list.
 const MOST_BYTES: usize = 1024 * 1024;
 
@@ -160,6 +168,9 @@ pub fn read(out: &[u8]) -> Reading {
                 "Claude Code said \"{}\"",
                 other.chars().take(24).collect::<String>()
             )),
+            None if item.get("state").is_some() => {
+                BgState::Unknown("Claude Code's state was not a word".into())
+            }
             None => BgState::Unknown("Claude Code gave no state".into()),
         };
         sessions.push(BgSession {
@@ -202,10 +213,31 @@ impl BgList {
         }
     }
 
+    /// The list as it stands at `now`. One not read for longer than
+    /// `STALE` (a reader that has stopped, or a machine that slept) is said
+    /// to be unknown, every session in it with it: what it last said is not
+    /// shown as if it were still so.
+    pub fn as_of(&self, now: SystemTime) -> BgList {
+        let mut list = self.clone();
+        let late = list.read_at.and_then(|at| now.duration_since(at).ok()).is_some_and(|age| age > STALE);
+        // One already Unknown keeps its own reason.
+        if late && list.unknown.is_none() {
+            let why = "not read for a while".to_string();
+            for s in &mut list.sessions {
+                s.state = BgState::Unknown(why.clone());
+            }
+            list.unknown = Some(why);
+        }
+        list
+    }
+
     pub fn needing_you(&self) -> usize {
         self.sessions.iter().filter(|s| s.state.needs_you()).count()
     }
 }
+
+const NO_ANSWER: &str = "Claude Code did not answer in time";
+const NOT_FINISHED: &str = "Claude Code's list did not finish";
 
 /// Runs the list command once, with a time limit, and reads what it said.
 pub fn ask(program: &Path) -> Reading {
@@ -239,7 +271,7 @@ pub fn ask(program: &Path) -> Reading {
     // joining the reader would then wait for ever. That reader ends when
     // the pipe does.
     let Some(status) = status else {
-        return Reading::Unknown("Claude Code did not answer in time".into());
+        return Reading::Unknown(NO_ANSWER.into());
     };
     // Ended: what is left in the pipe comes within a moment, unless a
     // child it left behind still holds it.
@@ -248,7 +280,7 @@ pub fn ask(program: &Path) -> Reading {
         std::thread::sleep(Duration::from_millis(10));
     }
     if !reader.is_finished() {
-        return Reading::Unknown("Claude Code's list did not finish".into());
+        return Reading::Unknown(NOT_FINISHED.into());
     }
     let out = reader.join().unwrap_or_default();
     if !status.success() {
@@ -286,8 +318,10 @@ impl Watcher {
             .name("claude-background".into())
             .spawn(move || loop {
                 let reading = ask(&w.program);
+                let slow =
+                    matches!(&reading, Reading::Unknown(why) if why == NO_ANSWER || why == NOT_FINISHED);
                 w.list.lock().unwrap_or_else(|p| p.into_inner()).take(reading, SystemTime::now());
-                std::thread::sleep(EVERY);
+                std::thread::sleep(if slow { AFTER_NO_ANSWER } else { EVERY });
             })
             .expect("a thread for the background list");
         watcher
@@ -302,8 +336,9 @@ impl Watcher {
         self.list.lock().unwrap_or_else(|p| p.into_inner()).take(reading, at);
     }
 
+    /// The list as it stands now; see `BgList::as_of`.
     pub fn list(&self) -> BgList {
-        self.list.lock().unwrap_or_else(|p| p.into_inner()).clone()
+        self.list.lock().unwrap_or_else(|p| p.into_inner()).as_of(SystemTime::now())
     }
 
     pub fn program(&self) -> &Path {
@@ -408,6 +443,18 @@ mod tests {
         list.take(read(SEEN.as_bytes()), SystemTime::UNIX_EPOCH);
         assert_eq!(list.unknown, None);
         assert_eq!(list.needing_you(), 1);
+    }
+
+    #[test]
+    fn a_list_not_read_for_a_while_is_unknown_never_its_last_state() {
+        let mut list = BgList::default();
+        let at = SystemTime::UNIX_EPOCH + Duration::from_secs(1000);
+        list.take(read(SEEN.as_bytes()), at);
+        assert_eq!(list.as_of(at + EVERY).needing_you(), 1, "fresh");
+        let late = list.as_of(at + STALE + Duration::from_secs(1));
+        assert_eq!(late.needing_you(), 0);
+        assert!(late.sessions.iter().all(|s| matches!(s.state, BgState::Unknown(_))));
+        assert_eq!(late.unknown.as_deref(), Some("not read for a while"));
     }
 
     #[test]

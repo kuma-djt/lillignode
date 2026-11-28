@@ -94,7 +94,7 @@ screen.
 
 \"claude_background\": true shows Claude Code's own background sessions (those
 started with claude --bg) under the agents and on the page: what Claude Code's
-own list says each is doing, read with claude agents --json every 3 seconds.
+own list says each is doing, read with claude agents --json --all every 3 seconds.
 Claude Code calls that list a research preview; when it cannot be read, each
 session says Unknown. Name a program in place of true to ask another claude.
 

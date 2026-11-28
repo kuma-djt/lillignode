@@ -271,6 +271,13 @@ fn background_rows(list: &BgList, width: usize, room: usize, p: Palette) -> Vec<
         };
         rows.push(plain(text, p.dim()));
     } else {
+        // Why, once, under the heading, when the list could not be read.
+        let mut room = room;
+        if let Some(why) = &list.unknown {
+            rows.push(plain(format!("{indent}Unknown, because"), p.dim()));
+            rows.push(plain(format!("{indent}{why}"), p.dim()));
+            room = room.saturating_sub(2);
+        }
         // Two rows each, as an agent has: its name, then what it is doing.
         let fits = room.saturating_sub(1) / 2;
         let hidden = list.sessions.len().saturating_sub(fits);
@@ -322,18 +329,25 @@ fn draw_sidebar<B: AgentBackend>(frame: &mut Frame, area: Rect, app: &App<B>, st
     let per = if state.cost_on { 3 } else { 2 };
     let total = app.cost_total();
     let room = (area.height as usize).saturating_sub(1);
+    // Claude Code's background sessions take what they need below the
+    // agents, up to half the sidebar, and never less than their heading
+    // and one row while there is room for them; first, so the total at the
+    // foot never covers them.
+    let background = state.background.as_ref().map(|list| {
+        let want = 3 + 2 * list.sessions.len().max(1);
+        background_rows(list, row, want.min((room / 2).max(2)), p)
+    });
+    let room = room.saturating_sub(background.as_ref().map_or(0, |b| b.len() + 1));
     let total_fits = entries.len() * per + total.len() <= room;
     // With no room for the total, one dim row at the foot says where it is.
     let pointer = !total.is_empty() && !total_fits;
-    let agent_room = if pointer { room.saturating_sub(1) } else { room };
-    // Claude Code's background sessions take what they need below the
-    // agents, up to half the sidebar, and never less than their heading
-    // and one row while there is room for them.
-    let background = state.background.as_ref().map(|list| {
-        let want = 1 + 2 * list.sessions.len().max(1);
-        background_rows(list, row, want.min((agent_room / 2).max(2)), p)
-    });
-    let agent_room = agent_room.saturating_sub(background.as_ref().map_or(0, |b| b.len() + 1));
+    let agent_room = if pointer {
+        room.saturating_sub(1)
+    } else if total_fits {
+        room.saturating_sub(total.len())
+    } else {
+        room
+    };
     let needs: Vec<bool> = entries.iter().map(|e| e.needs_you.is_some()).collect();
     let front = state.front_index().unwrap_or(0);
     // With two on screen, the one beside the agent in front.
@@ -1195,9 +1209,11 @@ mod tests {
         assert_eq!(rows[3].trim(), "docs");
         assert_eq!(rows[4].trim(), "Needs you: permission");
         list.take(Reading::Unknown("the list was not JSON".into()), SystemTime::UNIX_EPOCH);
-        let rows = background_texts(&list, 5);
-        assert_eq!(rows[2].trim(), "Unknown");
+        let rows = background_texts(&list, 7);
+        assert_eq!(rows[1].trim(), "Unknown, because");
+        assert_eq!(rows[2].trim(), "the list was not JSON");
         assert_eq!(rows[4].trim(), "Unknown");
+        assert_eq!(rows[6].trim(), "Unknown");
         list.take(read(b"[]"), SystemTime::UNIX_EPOCH);
         assert_eq!(background_texts(&list, 5)[1].trim(), "none");
         list.take(Reading::Unknown("no claude".into()), SystemTime::UNIX_EPOCH);
