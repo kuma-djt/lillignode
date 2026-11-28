@@ -341,6 +341,7 @@ li.gone .agent-name { color: var(--cream-quiet); }
 .background-row.needs-you { border-left-color: var(--orange); }
 .background-row.needs-you .background-state { color: var(--orange); font-weight: 700; }
 .background-row.unknown .background-state { color: var(--cream-quiet); }
+.background-row.failed .background-state { font-weight: 700; text-decoration: underline; }
 .reporting-line { margin: 2px 0 0; font-size: 12px; color: var(--cream-quiet); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* The Board's keeper cannot be reached, or its Board is old: said plainly. */
 #board-note.board-trouble { color: var(--cream); font-weight: 700; border-left: 3px solid var(--cream-quiet); padding-left: 8px; }

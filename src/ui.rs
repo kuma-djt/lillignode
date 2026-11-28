@@ -259,7 +259,15 @@ fn background_rows(list: &BgList, width: usize, room: usize, p: Palette) -> Vec<
     if room == 0 {
         return Vec::new();
     }
-    let mut rows = vec![Line::from(Span::styled(clip(" Claude Code, background", width), p.dim()))];
+    // Its own count of what needs you, apart from the agents': answered in
+    // Claude Code, not here.
+    let mut rows = vec![match list.needing_you() {
+        0 => Line::from(Span::styled(clip(" Claude Code sessions", width), p.dim())),
+        n => Line::from(vec![
+            Span::styled(" Claude Code: ", p.dim()),
+            Span::styled(clip(&format!("{n} NEEDS YOU"), width.saturating_sub(14)), p.needs_you_text()),
+        ]),
+    }];
     let indent = " ".repeat(DETAIL_AT);
     let plain = |text: String, style: Style| Line::from(Span::styled(clip(&text, width), style));
     if list.read_at.is_none() {
@@ -275,6 +283,8 @@ fn background_rows(list: &BgList, width: usize, room: usize, p: Palette) -> Vec<
         let mut room = room;
         if let Some(why) = &list.unknown {
             rows.push(plain(format!("{indent}Unknown, because"), p.dim()));
+            // Under a heading that already says Claude Code.
+            let why = why.trim_start_matches("Claude Code's ");
             rows.push(plain(format!("{indent}{why}"), p.dim()));
             room = room.saturating_sub(2);
         }
@@ -286,9 +296,8 @@ fn background_rows(list: &BgList, width: usize, room: usize, p: Palette) -> Vec<
             rows.push(plain(format!("{indent}{}", session.title()), Style::default()));
             let text = format!("{indent}  {}", session.state.words());
             rows.push(match &session.state {
-                BgState::NeedsYou(_) => {
-                    Line::from(Span::styled(fit::pad(&clip(&text, width), width), p.needs_you_block()))
-                }
+                BgState::NeedsYou(_) => plain(text, p.needs_you_text()),
+                BgState::Failed => plain(text, Style::default().add_modifier(Modifier::BOLD)),
                 BgState::Unknown(_) => plain(text, p.dim()),
                 _ => plain(text, Style::default()),
             });
@@ -300,7 +309,7 @@ fn background_rows(list: &BgList, width: usize, room: usize, p: Palette) -> Vec<
                 0 => format!("{indent}{more} more"),
                 n => format!("{indent}{more} more, {n} NEED YOU"),
             };
-            rows.push(plain(text, if waiting > 0 { p.needs_you_block() } else { p.dim() }));
+            rows.push(plain(text, if waiting > 0 { p.needs_you_text() } else { p.dim() }));
         }
     }
     rows.truncate(room);
@@ -314,8 +323,7 @@ fn draw_sidebar<B: AgentBackend>(frame: &mut Frame, area: Rect, app: &App<B>, st
 
     let mut heading = vec![Span::styled(" Lillignode", p.copper())];
     // Shown even when the row of the agent that needs you is off screen.
-    let waiting = state.agents.iter().filter(|a| a.needs_you.is_some()).count()
-        + state.background.as_ref().map_or(0, BgList::needing_you);
+    let waiting = state.agents.iter().filter(|a| a.needs_you.is_some()).count();
     if waiting > 0 {
         heading.push(Span::raw("  "));
         heading.push(Span::styled(format!("{waiting} NEEDS YOU"), p.needs_you_text()));
@@ -1203,15 +1211,15 @@ mod tests {
                       {"kind":"background","id":"b2","name":"docs","state":"blocked","waitingFor":"permission prompt"}]"#;
         list.take(read(two.as_bytes()), SystemTime::UNIX_EPOCH);
         let rows = background_texts(&list, 5);
-        assert_eq!(rows[0], " Claude Code, background");
+        assert_eq!(rows[0], " Claude Code: 1 NEEDS YOU");
         assert_eq!(rows[1].trim(), "tests");
         assert_eq!(rows[2].trim(), "Working");
         assert_eq!(rows[3].trim(), "docs");
         assert_eq!(rows[4].trim(), "Needs you: permission");
-        list.take(Reading::Unknown("the list was not JSON".into()), SystemTime::UNIX_EPOCH);
+        list.take(Reading::Unknown("Claude Code's list could not be read".into()), SystemTime::UNIX_EPOCH);
         let rows = background_texts(&list, 7);
         assert_eq!(rows[1].trim(), "Unknown, because");
-        assert_eq!(rows[2].trim(), "the list was not JSON");
+        assert_eq!(rows[2].trim(), "list could not be read");
         assert_eq!(rows[4].trim(), "Unknown");
         assert_eq!(rows[6].trim(), "Unknown");
         list.take(read(b"[]"), SystemTime::UNIX_EPOCH);

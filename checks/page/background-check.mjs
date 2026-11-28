@@ -172,7 +172,7 @@ try {
 
   console.log("A. None running");
   const none = await until(text("#background"), (t) => (t || "").includes("None"), 10000);
-  check("with the setting on and an empty list, the section says None", (none || "").toLowerCase().includes("claude code, in the background") && (none || "").includes("None"), none);
+  check("with the setting on and an empty list, the section says None", (none || "").toLowerCase().includes("claude code sessions") && (none || "").includes("None"), none);
 
   console.log("B. Two running, one needs you");
   await tell("bglist two", /DONE bglist two/);
@@ -180,7 +180,7 @@ try {
   check("each by its name, with what Claude Code's list says", (two || "").includes("tests") && (two || "").includes("Working") && (two || "").includes("docs") && (two || "").includes("Needs you: permission"), two);
   check("the interactive session is not shown", !(two || "").includes("talk"), two);
   check("the one that needs you is marked as needing you", await evaluate(`[...document.querySelectorAll("#background-list li")].some((li) => li.classList.contains("needs-you") && li.innerText.includes("docs"))`));
-  check("it says it is Claude Code's own list, not Lillignode's agents", (two || "").includes("As Claude Code's own list says. Not running in Lillignode."), two);
+  check("it says what these are, and where to answer one", (two || "").includes("Sessions Claude Code runs on its own") && (two || "").includes("Answer it in Claude Code: claude attach b431a6e9"), two);
   await picture("01-desktop-two");
   const filmed = film(24000);
   await sleep(3000);
@@ -193,7 +193,7 @@ try {
   await sleep(3000);
   await tell("bglist broken", /DONE bglist broken/);
   const broken = await until(text("#background"), (t) => (t || "").includes("Unknown"), 10000);
-  check("a list that cannot be read: Unknown, with why, for each one seen before", (broken || "").includes("Unknown: the list was not JSON") && (broken.match(/Unknown/g) || []).length >= 3, broken);
+  check("a list that cannot be read: Unknown, with why, for each one seen before", (broken || "").includes("Unknown: Claude Code's list could not be read") && (broken.match(/Unknown/g) || []).length >= 3, broken);
   check("never their last state as if still known", !(broken || "").includes("Failed"), broken);
   await picture("03-desktop-unknown");
   await sleep(3000);

@@ -166,7 +166,7 @@ try {
     Open-Lillignode "$Out\state-b"
     $s = Wait-Text 'STANDIN READY echo-plain' 40
     Step 'the stand-in starts' $true ''
-    $s = Wait-Text 'Claude Code, background' 10
+    $s = Wait-Text 'Claude Code sessions' 10
     $s = Wait-Text 'none' 10
     Save-Look 'none'
     Step 'the sidebar has the heading, and none running' $true ''
@@ -177,15 +177,16 @@ try {
     $s = Wait-Text 'Needs you: permission' 15
     Save-Look 'two'
     Step 'two sessions by name, the one that needs you with its reason' ($s.Contains('tests') -and $s.Contains('Working') -and $s.Contains('docs') -and -not $s.Contains('talk')) ''
-    Step 'the heading counts it as needing you' $s.Contains('1 NEEDS YOU') ''
+    Step 'the section counts it, apart from the agents' $s.Contains('Claude Code: 1 NEEDS YOU') ''
     [IO.File]::WriteAllText($listFile, 'this is not a list')
     $end = (Get-Date).AddSeconds(15)
     do { Frame; $s = Read-Screen; Start-Sleep -Milliseconds 150 } while ($s.Contains('Needs you: permission') -and (Get-Date) -lt $end)
     Save-Look 'unknown'
     $sideRows = ($s -split "`r?`n") | ForEach-Object { ($_ -split [regex]::Escape([string][char]0x2502))[0].Trim() }
-    $after = $sideRows[([array]::IndexOf($sideRows, 'Claude Code, background') + 1)..($sideRows.Count - 1)] -join ' '
+    $at = [array]::IndexOf($sideRows, 'Claude Code sessions')
+    $after = $sideRows[($at + 1)..($sideRows.Count - 1)] -join ' '
     Step 'the two under the heading say Unknown' (($after -split 'Unknown').Count -ge 3) $after
-    Step 'a list that cannot be read: each one Unknown, never its last state' (-not $s.Contains('Needs you: permission') -and -not $s.Contains('NEEDS YOU')) ''
+    Step 'a list that cannot be read: each one Unknown, never its last state' (-not $s.Contains('Needs you: permission') -and -not $s.Contains('1 NEEDS YOU')) ''
     Close-Lillignode
 }
 catch { Step 'run' $false $_.Exception.Message }
