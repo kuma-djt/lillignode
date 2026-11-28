@@ -171,7 +171,7 @@ fn same_key(a: &str, b: &str) -> bool {
 
 /// Runs the host until it ends itself. `state` is the folder Lillignode
 /// saves in; `withheld` are the variables no agent is given.
-pub fn serve(state: &Path, withheld: Vec<String>) -> Result<(), String> {
+pub fn serve(state: &Path, withheld: Vec<String>, given: Vec<(String, String)>) -> Result<(), String> {
     // On Windows no other program may listen on the same port and take a
     // window's connection; elsewhere the system already refuses one.
     let listener = crate::page::listen_alone(0).map_err(|e| format!("could not listen ({e})"))?;
@@ -200,7 +200,7 @@ pub fn serve(state: &Path, withheld: Vec<String>) -> Result<(), String> {
         let tx = tx.clone();
         std::thread::spawn(move || accept(listener, key, tx));
     }
-    let mut agents = LocalAgents::new(agent_tx).withholding(withheld);
+    let mut agents = LocalAgents::new(agent_tx).withholding(withheld).giving(given);
     let mut held: HashMap<AgentId, Held> = HashMap::new();
     let mut order: Vec<AgentId> = Vec::new();
     let mut window: Option<TcpStream> = None;

@@ -62,6 +62,7 @@
     <!-- At phone width only: back to the list of agents. -->
     <button type="button" id="back-to-agents" class="phone-only">&larr; All agents</button>
     <h2 id="terminal-title">Terminal<span id="terminal-name"></span></h2>
+    <button type="button" id="make-lead" class="quiet-button" hidden>Make lead</button>
     <p id="terminal-note" class="quiet">Choose an agent to see its terminal.</p>
     <!-- Shown only while Lillignode has no agents: what it is, and the one next step. -->
     <section id="first-run" hidden>
@@ -88,6 +89,23 @@
   </section>
 
   <section id="board" aria-labelledby="board-title">
+    <!-- Shown only where the settings allow hand-offs. -->
+    <section id="handoffs" hidden aria-labelledby="handoffs-title">
+      <h2 id="handoffs-title">Hand-offs</h2>
+      <p class="quiet">Work passed from one agent to another. Nothing is typed into an agent until you approve its card; then you have ten seconds to undo it.</p>
+      <p id="handoffs-said" role="status" hidden></p>
+      <ul id="handoffs-list"></ul>
+      <details id="handoff-new">
+        <summary>Propose a hand-off yourself</summary>
+        <label for="handoff-to">To</label>
+        <select id="handoff-to"></select>
+        <label for="handoff-from">Says it is from</label>
+        <select id="handoff-from"></select>
+        <label for="handoff-words">The exact words to type into it</label>
+        <textarea id="handoff-words" rows="4" spellcheck="false"></textarea>
+        <button type="button" id="handoff-add">Add as a card</button>
+      </details>
+    </section>
     <h2 id="board-title">Board</h2>
     <p id="board-note" class="quiet">Reading the Board.</p>
     <p id="board-said" role="status" hidden></p>

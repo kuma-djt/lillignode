@@ -166,6 +166,26 @@ pub struct Started {
 /// left to pass it to.
 pub type Starting = Arc<dyn Fn(Started) -> bool + Send + Sync>;
 
+/// Something done to a hand-off on the page: approve, undo or dismiss a
+/// card, or propose a new one. The page decides nothing about it.
+pub struct Handed {
+    /// approve, undo, dismiss or propose.
+    pub action: String,
+    /// The card, and the check of its words as the page showed them.
+    pub id: String,
+    pub check: String,
+    /// For a new one: who it is to, who it says it is from, and the words.
+    pub to: String,
+    pub from: String,
+    pub words: String,
+    pub asked: Instant,
+    pub answer: mpsc::Sender<TypedAnswer>,
+}
+
+/// Where the page passes on what was done to a hand-off. False: there was
+/// nowhere left to pass it to.
+pub type Handing = Arc<dyn Fn(Handed) -> bool + Send + Sync>;
+
 /// The ways a page may send something, each only if the user switched it
 /// on. With none, the page is read only.
 #[derive(Default)]
@@ -182,11 +202,13 @@ pub struct Ways {
     /// Whether the page may offer to notify its reader when an agent comes
     /// to need them.
     pub notify: bool,
+    /// Hand-offs, where the settings allow them.
+    pub handing: Option<Handing>,
 }
 
 impl From<Option<Typing>> for Ways {
     fn from(typing: Option<Typing>) -> Self {
-        Ways { typing, acting: None, adapter: None, starting: None, look: None, notify: false }
+        Ways { typing, acting: None, adapter: None, starting: None, look: None, notify: false, handing: None }
     }
 }
 
@@ -375,6 +397,7 @@ struct Serving {
     starting: Option<Starting>,
     look: Option<&'static str>,
     notify: bool,
+    handing: Option<Handing>,
     /// Agents' pictures, from the `faces` folder beside the workspace.
     faces: Mutex<crate::faces::Faces>,
 }
@@ -472,8 +495,8 @@ pub fn serve(
     folder: Option<&Path>,
     ways: impl Into<Ways>,
 ) -> Result<Served, String> {
-    let Ways { typing, acting, adapter, starting, look, notify } = ways.into();
-    let sends = typing.is_some() || acting.is_some() || starting.is_some();
+    let Ways { typing, acting, adapter, starting, look, notify, handing } = ways.into();
+    let sends = typing.is_some() || acting.is_some() || starting.is_some() || handing.is_some();
     let listener = listen_alone(port).map_err(|e| e.to_string())?;
     let address = listener.local_addr().map_err(|e| e.to_string())?;
     let (word, word_not_kept) = if sends { (new_word(), None) } else { kept_word(folder) };
@@ -503,6 +526,7 @@ pub fn serve(
         starting,
         look,
         notify,
+        handing,
         faces: Mutex::new(crate::faces::Faces::beside(folder)),
     });
     let open = Arc::new(AtomicUsize::new(0));
@@ -788,6 +812,9 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
         if let (Some(token), Some("start"), Some(starting)) = (token, rest, &serving.starting) {
             return take_started(stream, &request.body, starting, token);
         }
+        if let (Some(token), Some("handoff"), Some(handing)) = (token, rest, &serving.handing) {
+            return take_handed(stream, &request.body, handing, token);
+        }
         return match (token, rest, &serving.typing, &serving.acting) {
             (Some(token), Some("send"), Some(typing), _) => take_typed(stream, &request.body, typing, token),
             (Some(token), Some("act"), _, Some(acting)) => take_acted(stream, &request.body, acting, token),
@@ -995,6 +1022,50 @@ fn take_started(stream: &TcpStream, body: &[u8], starting: &Starting, token: &st
     said_back(stream, &heard)
 }
 
+/// What the page sends for a hand-off, and nothing else.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct HandoffBody {
+    token: String,
+    action: String,
+    #[serde(default)]
+    id: String,
+    #[serde(default)]
+    check: String,
+    #[serde(default)]
+    to: String,
+    #[serde(default)]
+    from: String,
+    #[serde(default)]
+    words: String,
+}
+
+/// A hand-off acted on from this page: check its token, pass it on, and
+/// say back what became of it. Nothing here decides anything.
+fn take_handed(stream: &TcpStream, body: &[u8], handing: &Handing, token: &str) -> std::io::Result<()> {
+    let Ok(sent) = serde_json::from_slice::<HandoffBody>(body) else {
+        return refuse(stream, "400 Bad Request", "The request could not be read.");
+    };
+    if !same(&sent.token, token) {
+        return refuse(stream, "403 Forbidden", STALE);
+    }
+    let (answer, heard) = mpsc::channel();
+    let handed = Handed {
+        action: sent.action,
+        id: sent.id,
+        check: sent.check,
+        to: sent.to,
+        from: sent.from,
+        words: sent.words,
+        asked: Instant::now(),
+        answer,
+    };
+    if !handing(handed) {
+        return refuse(stream, "503 Service Unavailable", "Lillignode is closing. Nothing was sent.");
+    }
+    said_back(stream, &heard)
+}
+
 /// Wait to be told what became of something passed on, and say it back.
 fn said_back(stream: &TcpStream, heard: &mpsc::Receiver<TypedAnswer>) -> std::io::Result<()> {
     match heard.recv_timeout(ANSWER_WITHIN) {
@@ -1189,9 +1260,37 @@ fn state_json(
         // to need them: only where the settings say so.
         "notify": notify,
         "taken_at": millis(state.taken_at),
+        // The hand-offs, where the settings allow them, with the token their
+        // buttons must carry.
+        "handoffs": state.handoffs.as_ref().map(|cards| json!({
+            "token": tokens.0,
+            "cards": cards.iter().map(handoff_json).collect::<Vec<_>>(),
+            "crew": state.agents.iter().map(|a| json!({ "label": a.label, "lead": a.lead })).collect::<Vec<_>>(),
+        })),
         // Claude Code's own background sessions, only where the settings
         // ask for them: as its list last said.
         "background": state.background.as_ref().map(background_json),
+    })
+}
+
+/// One hand-off as the page reads it: the words whole, as they will be
+/// typed.
+fn handoff_json(h: &crate::snapshot::HandoffCopy) -> Value {
+    use crate::handoff::CardState;
+    let c = &h.card;
+    json!({
+        "id": c.id,
+        "check": h.check,
+        "from": c.from,
+        "to": c.to,
+        "to_label": h.to_label,
+        "words": c.words,
+        "state": c.state.slug(),
+        "made_at": millis(c.made_at),
+        "due": match &c.state { CardState::Held { due } => Some(millis(*due)), _ => None },
+        "sent_at": match &c.state { CardState::Sent { at, .. } => Some(millis(*at)), _ => None },
+        "sent_to": match &c.state { CardState::Sent { to_label, .. } => Some(to_label.clone()), _ => None },
+        "why": match &c.state { CardState::NotSent(why) => Some(why.clone()), _ => None },
     })
 }
 
@@ -1397,6 +1496,7 @@ mod tests {
                 cost_summary: crate::cost::Summary::new(),
                 helper: None,
                 background: None,
+                handoffs: None,
             },
             screens: Vec::new(),
             events: (1..=as_of)
@@ -1933,6 +2033,7 @@ mod tests {
                 starting: None,
                 look: None,
                 notify: false,
+                handing: None,
             },
         )
         .unwrap();
@@ -2096,7 +2197,15 @@ mod tests {
                     reader,
                     0,
                     Some(&folder),
-                    Ways { typing: None, acting, adapter: None, starting: None, look: None, notify: false },
+                    Ways {
+                        typing: None,
+                        acting,
+                        adapter: None,
+                        starting: None,
+                        look: None,
+                        notify: false,
+                        handing: None,
+                    },
                 )
                 .unwrap(),
             )

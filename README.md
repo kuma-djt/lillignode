@@ -330,6 +330,25 @@ Any program that speaks those lines can be the helper, including a small languag
 - **It is sent the screen of any agent that reports nothing.** A model that runs on this machine keeps it here; one that calls a service sends it there.
 - **Its guesses are guesses,** marked as such, never a reason to ring or to show an agent as needing you. In a trial of one such small model against recorded screens, it was right about a question waiting on screen and about an agent busy working, and too often said "waiting?" about an idle prompt. Not part of the download: you bring the program and the model.
 
+### The lead, and hand-offs between agents (hand-offs off unless you ask)
+
+**The lead:** the menu key, then `l`, makes the agent in front the lead (or stops it being one). Its row says "lead", the page shows a Lead badge and opens on it, so a message you type there goes to the lead unless you choose another agent. It is saved with the workspace.
+
+**Hand-offs** pass work from one agent to another, on your yes:
+
+```json
+{ "page": true, "page_can_type": true, "handoffs": true }
+```
+
+- **An agent proposes one by running a command**, the same for Claude Code, Codex, Grok Build or anything else that can run one:
+  `lillignode handoff --to "Codex (api)" --from "Claude Code (web)" --text "Write the tests for parse.rs"`
+  (`--text -` reads the words from standard input; `--to lead` names the lead; `lillignode crew` lists the names.) The command writes one file into `handoffs` beside the workspace and ends. It types into no agent. While hand-offs are on, every agent is started with `LILLIGNODE_EXE`, `LILLIGNODE_STATE_DIR` and Lillignode's folder first on its `PATH`, so the command is found.
+- **Each becomes a card on the page:** who it is to, who it *says* it is from, and the exact words that will be typed, shown whole. You can also propose one yourself there.
+- **Nothing is typed until you press Approve.** Then it waits ten seconds, with Undo; then Lillignode types the words into the receiving agent the way the page's message box does (a paste, then Enter). The card says what became of it, and the window says it too.
+- **What Lillignode vouches for:** only the words on a card you approved are typed, exactly, into the agent the card names; an approval carries a check of the words the page showed, so a card changed since is refused. **What it cannot vouch for:** who proposed it. Any program running as you can write a proposal, so a card says "says it is from".
+- **Refused:** words with control characters (an escape sequence could move the receiving agent's cursor or answer its questions), more than 4000 characters, more than 20 waiting, a file over 8 KB.
+- Read every card before approving it: one agent can propose words meant to steer another.
+
 ### Agents that keep running after Lillignode closes (off unless you ask)
 
 ```json
@@ -451,6 +470,7 @@ These are known and not yet fixed. Please do not report them as security problem
 - Only if you switch the page on, it listens on this machine (127.0.0.1) and shows agents' status and screens to a browser here that has its address. It opens no port otherwise. While the page only shows, it keeps one small file of its own, the word in that address; while it can type, act or start teams, the word is new each start and kept nowhere. Only if you also switch typing on can text be sent to an agent from the page, and only with starting on can the page start a saved team.
 - It keeps `teams.json` beside the workspace once you save a team; with acting on, the Board's outbox (`board-outbox.jsonl`) and what waits (`board-sent.json`), both readable by you alone.
 - It reads pictures from a `faces` folder beside the workspace only if you make one.
+- Only if you switch `handoffs` on, it reads proposals from a `handoffs` folder beside the workspace, and types the words of a card you approved into the agent it names.
 - Only if you switch `keep_running` on, it starts a background Lillignode that keeps your agents running after the window closes, listening on 127.0.0.1 with a key kept in `host.json`, readable by you alone; it ends itself when no agent runs and no window is open.
 - Only if you switch `claude_background` on, it runs `claude agents --json --all` every 3 seconds and reads what it prints.
 - Only if you name them, it starts a program that keeps the Board and a helper; the helper is sent the screen of any agent that reports nothing. Each is given only the environment variables you list, and those are taken out of every agent's environment.

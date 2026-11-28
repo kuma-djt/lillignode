@@ -24,11 +24,19 @@ pub struct LocalAgents<E> {
     /// started with: those the settings name for the Board's program or the
     /// helper, which are for that program alone (a service's key, say).
     withheld: Vec<String>,
+    /// Variables every agent is given, on top of what it inherits.
+    given: Vec<(String, String)>,
 }
 
 impl<E: From<AgentEvent> + Send + 'static> LocalAgents<E> {
     pub fn new(events: Sender<E>) -> Self {
-        Self { next_id: 1, running: HashMap::new(), events, withheld: Vec::new() }
+        Self { next_id: 1, running: HashMap::new(), events, withheld: Vec::new(), given: Vec::new() }
+    }
+
+    /// Give every agent these environment variables.
+    pub fn giving(mut self, given: Vec<(String, String)>) -> Self {
+        self.given = given;
+        self
     }
 
     /// Never give an agent these environment variables.
@@ -254,6 +262,9 @@ impl<E: From<AgentEvent> + Send + 'static> AgentBackend for LocalAgents<E> {
         let pair = native_pty_system().openpty(pty_size(size)).map_err(|e| failed(&e))?;
 
         let mut cmd = without(command_for(&program, &spec.args), &self.withheld);
+        for (name, value) in &self.given {
+            cmd.env(name, value);
+        }
         cmd.cwd(&spec.folder);
         let mut child = pair.slave.spawn_command(cmd).map_err(|e| failed(&e))?;
         // The agent holds its own end now; keeping ours open would stop the

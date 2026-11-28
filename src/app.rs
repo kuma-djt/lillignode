@@ -742,6 +742,15 @@ impl<B: AgentBackend> App<B> {
                         ),
                     }
                 }
+                Event::HandoffProposed { to, from, .. } => {
+                    let from = from.map_or_else(String::new, |f| format!(", saying it is from {f}"));
+                    format!("A hand-off for {to} is waiting{from}. Read it and approve it on the page; nothing is sent until you do.")
+                }
+                Event::HandoffSent { label, .. } => format!("The approved hand-off was typed into {label}."),
+                Event::HandoffNotSent { to, why, .. } => {
+                    format!("An approved hand-off for {to} was not sent: {why}. It waits on the page to be approved again.")
+                }
+                Event::HandoffRefused { why } => format!("{why}. Nothing was sent."),
                 Event::TypedFromPage { label, entered: false, .. } => {
                     format!("The page typed to {label}. Enter was not sent after it: the agent stopped just then.")
                 }
@@ -836,6 +845,34 @@ impl<B: AgentBackend> App<B> {
     /// The helper the settings name was started, or not: said once, with
     /// what it is shown, so nobody is surprised that an agent's screen
     /// leaves Lillignode for it.
+    /// Something done to a hand-off on the page: what became of it, in
+    /// words for the page.
+    pub fn handed_from_page(&mut self, handed: &crate::page::Handed) -> (crate::page::TypedOutcome, String) {
+        use crate::page::TypedOutcome;
+        let outcome = match handed.action.as_str() {
+            "propose" => {
+                let from = Some(handed.from.trim().to_string()).filter(|f| !f.is_empty());
+                self.engine
+                    .propose_handoff(from, handed.to.trim().to_string(), handed.words.clone())
+                    .map(|_| "Added: it waits on its card for you to approve.".to_string())
+            }
+            "lead" => match self.engine.handoff_target(&handed.to) {
+                Some(agent) => {
+                    self.toggle_lead(agent);
+                    Ok(self.notice.clone().unwrap_or_default())
+                }
+                None => Err(format!("no agent is named {}", handed.to)),
+            },
+            action => {
+                self.engine.handoff_act(&handed.id, &handed.check, action, std::time::SystemTime::now())
+            }
+        };
+        match outcome {
+            Ok(words) => (TypedOutcome::Sent, words),
+            Err(why) => (TypedOutcome::Refused, format!("Nothing was sent: {why}.")),
+        }
+    }
+
     /// Makes an agent the lead, or no longer the lead, and says which.
     pub fn toggle_lead(&mut self, agent: AgentKey) {
         if let Some((now, label)) = self.engine.toggle_lead(agent) {

@@ -104,6 +104,18 @@ pub struct StateCopy {
     /// Claude Code's own background sessions, as its list last said, when
     /// the settings ask for them. None when they are not asked for.
     pub background: Option<crate::background::BgList>,
+    /// The hand-offs, oldest first, when the settings allow them.
+    pub handoffs: Option<Vec<HandoffCopy>>,
+}
+
+/// One hand-off, as the page shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HandoffCopy {
+    pub card: crate::handoff::Card,
+    /// The check of its words, which an approval must carry back.
+    pub check: String,
+    /// The agent it names, as sentences name it, if one has that name now.
+    pub to_label: Option<String>,
 }
 
 impl StateCopy {
@@ -291,6 +303,7 @@ mod tests {
                 cost_summary: cost::Summary::new(),
                 helper: None,
                 background: None,
+                handoffs: None,
             },
             screens: Vec::new(),
             events: Vec::new(),

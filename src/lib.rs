@@ -9,6 +9,7 @@ pub mod cost;
 pub mod engine;
 pub mod faces;
 pub mod fit;
+pub mod handoff;
 pub mod helper;
 pub mod host;
 pub mod input;

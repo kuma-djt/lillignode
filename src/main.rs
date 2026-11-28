@@ -27,6 +27,8 @@ enum Msg {
     /// Something done to a card of the Board on the page.
     Acted(page::Acted),
     Started(page::Started),
+    /// Something done to a hand-off on the page.
+    Handed(page::Handed),
 }
 
 impl From<AgentEvent> for Msg {
@@ -103,12 +105,110 @@ session says Unknown. Name a program in place of true to ask another claude.
 background Lillignode of its own; start lillignode again and they are back, with
 their screens. Not after the machine restarts: then they start again as before.
 
+The menu key, then l, makes the agent in front the lead. With \"page\",
+\"page_can_type\" and \"handoffs\": true, an agent can propose passing work to
+another: lillignode handoff --to <agent> --text <words> (lillignode crew lists
+the names). Nothing is typed until you approve its card on the page.
+
 The README says what each setting sends, keeps and can do.
 
 Each agent uses its own account. Lillignode does not ask for your keys and
 sends nothing anywhere.",
         keys = config.menu_keys_label()
     )
+}
+
+/// `lillignode handoff --to <agent> [--from <agent>] --text <words>`
+/// (`--text -` reads them from standard input): writes one proposal beside
+/// the workspace and ends. It types into no agent; the person approves it
+/// on the page.
+fn handoff_command(state_dir: &Result<std::path::PathBuf, String>, config: &Config) -> ExitCode {
+    let usage =
+        "Use: lillignode handoff --to <agent> [--from <agent>] --text <words>   (--text - reads them \
+                 from standard input). lillignode crew lists the agents.";
+    let args: Vec<String> = std::env::args().skip(2).collect();
+    let (mut to, mut from, mut text) = (None, None, None);
+    let mut i = 0;
+    while i < args.len() {
+        let value = args.get(i + 1).cloned();
+        match args[i].as_str() {
+            "--to" => to = value,
+            "--from" => from = value,
+            "--text" => text = value,
+            other => {
+                eprintln!(
+                    "lillignode handoff does not understand \"{other}\". Nothing was proposed.\n{usage}"
+                );
+                return ExitCode::FAILURE;
+            }
+        }
+        i += 2;
+    }
+    let (Some(to), Some(text)) = (to, text) else {
+        eprintln!("Nothing was proposed: --to and --text are both needed.\n{usage}");
+        return ExitCode::FAILURE;
+    };
+    let words = if text == "-" {
+        let mut words = String::new();
+        if std::io::Read::read_to_string(&mut std::io::stdin(), &mut words).is_err() {
+            eprintln!("Nothing was proposed: standard input could not be read.");
+            return ExitCode::FAILURE;
+        }
+        words.trim_end().to_string()
+    } else {
+        text
+    };
+    let dir = match state_dir {
+        Ok(dir) => dir,
+        Err(why) => {
+            eprintln!("Nothing was proposed: Lillignode has nowhere to keep it ({why}).");
+            return ExitCode::FAILURE;
+        }
+    };
+    if !config.handoffs {
+        eprintln!(
+            "Hand-offs are off in this Lillignode. Nothing was proposed. The person can switch them on with \
+             \"handoffs\": true in its settings."
+        );
+        return ExitCode::FAILURE;
+    }
+    match lillignode::handoff::propose(dir, &to, from.as_deref(), &words) {
+        Ok(_) => {
+            println!(
+                "Proposed: a hand-off to {to}. Nothing is typed into it until the person approves it on \
+                 Lillignode's page."
+            );
+            ExitCode::SUCCESS
+        }
+        Err(why) => {
+            eprintln!("Nothing was proposed: {why}.");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `lillignode crew`: the agents in the workspace, by the names a hand-off
+/// takes, and which is the lead.
+fn crew_command(state_dir: &Result<std::path::PathBuf, String>) -> ExitCode {
+    let Ok(dir) = state_dir else {
+        eprintln!("Lillignode has no workspace to read.");
+        return ExitCode::FAILURE;
+    };
+    let saved = lillignode::state::load(dir).workspace;
+    if saved.agents.is_empty() {
+        println!("No agents are saved in this workspace.");
+        return ExitCode::SUCCESS;
+    }
+    let lead = saved.other.get("lead").and_then(|v| v.as_str()).map(str::to_string);
+    for agent in &saved.agents {
+        let folder = agent.folder.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+        let mark = if lead.as_deref() == Some(agent.name.as_str()) { "   (the lead)" } else { "" };
+        println!("{} ({folder}){mark}", agent.name);
+    }
+    if lead.is_some() {
+        println!("--to lead names the lead.");
+    }
+    ExitCode::SUCCESS
 }
 
 fn main() -> ExitCode {
@@ -133,7 +233,11 @@ fn main() -> ExitCode {
         // The background host, started by a window: not for a person to run.
         Some("--host") => {
             return match &state_dir {
-                Ok(dir) => match lillignode::host::serve(dir, config.withheld_from_agents()) {
+                Ok(dir) => match lillignode::host::serve(
+                    dir,
+                    config.withheld_from_agents(),
+                    if config.handoffs { lillignode::handoff::agents_env(dir) } else { Vec::new() },
+                ) {
                     Ok(()) => ExitCode::SUCCESS,
                     Err(why) => {
                         eprintln!("The background host stopped: {why}.");
@@ -146,6 +250,9 @@ fn main() -> ExitCode {
                 }
             };
         }
+        // Run by an agent: propose a hand-off, or list the crew.
+        Some("handoff") => return handoff_command(&state_dir, &config),
+        Some("crew") => return crew_command(&state_dir),
         Some("--where") => {
             return match &state_dir {
                 Ok(dir) => {
@@ -242,6 +349,10 @@ fn main() -> ExitCode {
     // Agents run in this window, or, when the settings ask, in the
     // background host, so they go on running when it closes. A host that
     // cannot be reached is said, and agents run here as before.
+    let given = match (&state_dir, config.handoffs) {
+        (Ok(dir), true) => lillignode::handoff::agents_env(dir),
+        _ => Vec::new(),
+    };
     let mut host_problem = None;
     let mut host_warning = None;
     let backend = match (&state_dir, config.keep_running) {
@@ -262,10 +373,16 @@ fn main() -> ExitCode {
             }
             Err(lillignode::remote::NotAttached::Failed(why)) => {
                 host_problem = Some(why);
-                Agents::Here(LocalAgents::new(tx.clone()).withholding(config.withheld_from_agents()))
+                Agents::Here(
+                    LocalAgents::new(tx.clone())
+                        .withholding(config.withheld_from_agents())
+                        .giving(given.clone()),
+                )
             }
         },
-        _ => Agents::Here(LocalAgents::new(tx.clone()).withholding(config.withheld_from_agents())),
+        _ => Agents::Here(
+            LocalAgents::new(tx.clone()).withholding(config.withheld_from_agents()).giving(given),
+        ),
     };
     // Where the page's word is kept: beside the workspace.
     let page_folder = state_dir.as_ref().ok().cloned();
@@ -304,6 +421,9 @@ fn main() -> ExitCode {
             }
             Err(why) => app.helper_started(&named.command, Err(why)),
         }
+    }
+    if let (Some(dir), true) = (&page_folder, app.config.handoffs) {
+        app.engine.allow_handoffs(dir.clone());
     }
     if let Some(why) = host_problem {
         app.host_unreachable(&why);
@@ -352,7 +472,13 @@ fn main() -> ExitCode {
             lillignode::config::PageLook::Cards => Some("cards"),
             lillignode::config::PageLook::Bold => Some("bold"),
         };
-        let ways = page::Ways { typing, acting, adapter, starting, look, notify: app.config.page_notify };
+        let handing = app.config.handoffs.then(|| {
+            let tx = tx.clone();
+            let pass: page::Handing = std::sync::Arc::new(move |handed| tx.send(Msg::Handed(handed)).is_ok());
+            pass
+        });
+        let ways =
+            page::Ways { typing, acting, adapter, starting, look, notify: app.config.page_notify, handing };
         match page::serve(reader, app.config.page_port, page_folder.as_deref(), ways) {
             Ok(served) => {
                 app.page_serving(served);
@@ -451,6 +577,11 @@ fn main() -> ExitCode {
                         app.start_team_from_page(&started.run, &started.name, &started.shown);
                     let _ = started.answer.send(page::TypedAnswer { outcome, words });
                 }
+                Msg::Handed(handed) if handed.asked.elapsed() > page::ANSWER_WITHIN => {}
+                Msg::Handed(handed) => {
+                    let (outcome, words) = app.handed_from_page(&handed);
+                    let _ = handed.answer.send(page::TypedAnswer { outcome, words });
+                }
                 Msg::Typed(typed) if typed.asked.elapsed() > page::ANSWER_WITHIN => {}
                 Msg::Acted(acted) => {
                     let seen = lillignode::board::Seen {
@@ -543,6 +674,7 @@ mod tests {
             "helper",
             "claude_background",
             "keep_running",
+            "handoffs",
             "welcome_look",
         ] {
             assert!(said.contains(&format!("\"{setting}\"")), "--help names {setting}");

@@ -179,6 +179,9 @@ pub struct Config {
     /// Agents keep running after the window closes, in a background host.
     /// Off unless `"keep_running": true`.
     pub keep_running: bool,
+    /// Hand-offs between agents, approved on the page. Off unless
+    /// `"handoffs": true`, which needs `page_can_type`.
+    pub handoffs: bool,
     /// How the first screen is laid out: "wide" (down the left) unless the
     /// settings name "beside" or "stacked".
     pub welcome_look: WelcomeLook,
@@ -278,6 +281,7 @@ impl Default for Config {
             helper: None,
             claude_background: None,
             keep_running: false,
+            handoffs: false,
             welcome_look: WelcomeLook::Wide,
             page_look: PageLook::Cards,
         }
@@ -332,6 +336,7 @@ struct File {
     helper: Option<BoardAdapter>,
     claude_background: Option<OnOrProgram>,
     keep_running: Option<bool>,
+    handoffs: Option<bool>,
     welcome_look: Option<String>,
     page_look: Option<String>,
 }
@@ -431,6 +436,16 @@ fn parse(text: &str) -> Result<Config, String> {
         Some(OnOrProgram::Program(p)) => Some(p),
     };
     config.keep_running = file.keep_running.unwrap_or(false);
+    config.handoffs = match file.handoffs {
+        // A hand-off is typing into an agent from the page.
+        Some(true) if !config.page_can_type => {
+            return Err(
+                "add \"page\": true and \"page_can_type\": true, or take out \"handoffs\", which needs them"
+                    .to_string(),
+            );
+        }
+        on => on.unwrap_or(false),
+    };
     // In any case: "Stacked" is meant as "stacked".
     config.welcome_look = match file.welcome_look.as_deref().map(str::to_lowercase).as_deref() {
         Some("beside") => WelcomeLook::Beside,
@@ -602,6 +617,9 @@ mod tests {
         assert_eq!(Config::default().claude_background, None);
         assert!(!Config::default().keep_running);
         assert!(parse(r#"{"keep_running": true}"#).unwrap().keep_running);
+        assert!(!Config::default().handoffs);
+        assert!(parse(r#"{"handoffs": true}"#).unwrap_err().contains("page_can_type"));
+        assert!(parse(r#"{"page": true, "page_can_type": true, "handoffs": true}"#).unwrap().handoffs);
         assert_eq!(
             parse(r#"{"claude_background": true}"#).unwrap().claude_background.as_deref(),
             Some("claude")

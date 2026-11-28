@@ -333,6 +333,19 @@ li.gone .agent-name { color: var(--cream-quiet); }
 .reporting-row { padding: 5px 14px 6px; border-top: 1px solid var(--rule); }
 .reporting-agent { font-weight: 600; }
 .reporting-age { font-size: 12px; }
+/* Hand-offs: cards like the Board's, the words shown whole. */
+#handoffs { margin-bottom: 18px; }
+#handoffs-list { list-style: none; padding: 0; margin: 0; }
+.handoff { border: 1px solid var(--rule); border-left: 3px solid var(--cream-quiet); border-radius: 8px; padding: 10px 12px; margin: 8px 0; }
+.handoff.held { border-left-color: var(--teal, #4FB3A9); }
+.handoff.sent, .handoff.dismissed { opacity: 0.7; }
+.handoff .handoff-who { margin: 0 0 4px; font-size: 13px; }
+.handoff .handoff-words { white-space: pre-wrap; word-break: break-word; font: 13px/1.4 Consolas, "Cascadia Mono", monospace; background: rgba(0, 0, 0, 0.25); padding: 8px; border-radius: 6px; margin: 6px 0; }
+.handoff .handoff-state { font-size: 13px; margin: 4px 0; }
+.handoff button { margin: 4px 8px 0 0; min-height: 36px; }
+#handoff-new label { display: block; font-size: 12px; margin-top: 6px; }
+#handoff-new select, #handoff-new textarea { width: 100%; box-sizing: border-box; }
+#make-lead { margin-left: 8px; }
 /* The lead: a quiet badge before its name. */
 .lead-badge { display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; padding: 1px 6px; margin-right: 6px; border: 1px solid var(--cream-quiet); border-radius: 8px; color: var(--cream); }
 /* Claude Code's own background sessions, as its list says: kept apart too. */

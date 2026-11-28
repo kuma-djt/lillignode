@@ -287,6 +287,107 @@
     }));
   }
 
+  // Hand-offs, where the settings allow them: one card each, the words
+  // shown whole, what became of it, and only the buttons its state allows.
+  let handingNow = false;
+  function shownWords(words) {
+    // Every character that is not plain text is shown as what it is.
+    return words.replace(/\t/g, "\u2192").replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]/g, (c) => "[U+" + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0") + "]");
+  }
+  function hand(body, said) {
+    if (handingNow || !state || !state.handoffs) return;
+    handingNow = true;
+    fetch("handoff", {
+      method: "POST",
+      cache: "no-store",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(Object.assign({ token: state.handoffs.token }, body)),
+      signal: AbortSignal.timeout(10000),
+    })
+      .then((answer) => (answer.ok ? answer.json() : answer.text().then((words) => ({ outcome: "refused", words }))))
+      .then((heard) => {
+        handingNow = false;
+        said(heard.words || (heard.outcome === "sent" ? "Done." : "Nothing was sent."), heard.outcome === "sent");
+        draw();
+      })
+      .catch(() => {
+        handingNow = false;
+        said("Lillignode did not answer. Nothing was sent.", false);
+      });
+  }
+  function handSaid(words, good) {
+    const p = el("handoffs-said");
+    p.hidden = false;
+    p.textContent = words;
+    p.classList.toggle("refused", !good);
+  }
+  function drawHandoffs() {
+    const h = state ? state.handoffs : null;
+    el("handoffs").hidden = !h;
+    el("make-lead").hidden = !h;
+    if (!h) return;
+    const list = el("handoffs-list");
+    const cards = h.cards.slice().reverse();
+    list.replaceChildren(...cards.map((c) => {
+      const li = text("li", "handoff " + c.state, "");
+      li.dataset.id = c.id;
+      const to = c.to_label || c.to + " (no agent has this name now)";
+      li.append(text("p", "handoff-who", "To " + to + (c.from ? " · says it is from " + c.from : " · from: not said")));
+      li.append(text("p", "handoff-words", shownWords(c.words)));
+      const st = text("p", "handoff-state", "");
+      if (c.state === "waiting") st.textContent = "Waiting for you. Nothing has been typed.";
+      if (c.state === "held") {
+        const left = Math.max(0, Math.ceil((c.due - Date.now()) / 1000));
+        st.textContent = "Sending in " + left + " s.";
+      }
+      if (c.state === "sent") st.textContent = "Typed into " + c.sent_to + " at " + new Date(c.sent_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" }) + ".";
+      if (c.state === "not-sent") st.textContent = "Not sent: " + c.why + ".";
+      if (c.state === "dismissed") st.textContent = "Dismissed. Nothing was typed.";
+      li.append(st);
+      const act = (action) => () => hand({ action, id: c.id, check: c.check }, handSaid);
+      if (c.state === "waiting" || c.state === "not-sent") {
+        li.append(button(c.state === "waiting" ? "Approve" : "Approve again", "approve", act("approve")));
+        li.append(button("Dismiss", "dismiss", act("dismiss")));
+      }
+      if (c.state === "held") li.append(button("Undo", "undo", act("undo")));
+      return li;
+    }));
+    if (!cards.length) list.replaceChildren(text("li", "quiet", "No hand-offs. An agent proposes one with lillignode handoff; or propose one below."));
+    // The form's choices: the crew by name, the lead first for "To".
+    const to = el("handoff-to");
+    const from = el("handoff-from");
+    const names = h.crew.map((a) => a.label + (a.lead ? " (lead)" : ""));
+    const keep = (select, options) => {
+      const was = select.value;
+      if ([...select.options].map((o) => o.value).join("|") === options.map((o) => o[0]).join("|")) return;
+      select.replaceChildren(...options.map(([value, words]) => {
+        const o = document.createElement("option");
+        o.value = value;
+        o.textContent = words;
+        return o;
+      }));
+      if (options.some((o) => o[0] === was)) select.value = was;
+    };
+    keep(to, h.crew.map((a, i) => [a.label, names[i]]));
+    keep(from, [["", "You"]].concat(h.crew.map((a, i) => [a.label, names[i]])));
+    // Make lead: for the agent the page shows.
+    const shown = state.agents.find((a) => a.key === shownKey());
+    el("make-lead").hidden = !shown;
+    if (shown) el("make-lead").textContent = shown.lead ? "Stop being the lead" : "Make lead";
+  }
+
+  el("handoff-add").addEventListener("click", () => {
+    const words = el("handoff-words").value;
+    hand({ action: "propose", to: el("handoff-to").value, from: el("handoff-from").value, words }, (said, good) => {
+      handSaid(said, good);
+      if (good) el("handoff-words").value = "";
+    });
+  });
+  el("make-lead").addEventListener("click", () => {
+    const shown = state && state.agents.find((a) => a.key === shownKey());
+    if (shown) hand({ action: "lead", to: shown.label }, handSaid);
+  });
+
   function drawBlocking() {
     const waiting = state ? state.agents.filter((s) => s.running && s.needs_you) : [];
     blocking.hidden = waiting.length === 0;
@@ -659,6 +760,7 @@
     drawBlocking();
     drawAgents();
     drawBackground();
+    if (typeof drawHandoffs === "function") drawHandoffs();
     drawPhone();
     drawTerminal();
     drawTyping();

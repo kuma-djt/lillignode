@@ -83,6 +83,14 @@ pub enum Event {
     /// done was undone. `action` is the word the outbox has for it. Every
     /// one, each time.
     CardActed { card: String, title: String, action: &'static str, undone: bool },
+    /// A hand-off came in as a card, for the person to approve or not.
+    HandoffProposed { card: String, to: String, from: Option<String> },
+    /// An approved hand-off was typed into the receiving agent.
+    HandoffSent { card: String, agent: AgentKey, label: String, from: Option<String> },
+    /// An approved hand-off was not typed, and why.
+    HandoffNotSent { card: String, to: String, why: String },
+    /// A proposal was refused on its way in, and why.
+    HandoffRefused { why: String },
 }
 
 /// How many of the latest events are kept for a reader that asks late.
@@ -130,6 +138,10 @@ impl Event {
             // Not about an agent: the card's id stands where a label would.
             Event::CardActed { card, undone: false, .. } => ("card-acted", None, Some(card)),
             Event::CardActed { card, undone: true, .. } => ("card-action-undone", None, Some(card)),
+            Event::HandoffProposed { card, .. } => ("handoff-proposed", None, Some(card)),
+            Event::HandoffSent { agent, label, .. } => ("handoff-sent", Some(*agent), Some(label)),
+            Event::HandoffNotSent { card, .. } => ("handoff-not-sent", None, Some(card)),
+            Event::HandoffRefused { why } => ("handoff-refused", None, Some(why)),
         };
         EventCopy { number, what, agent, label: label.cloned() }
     }
@@ -372,6 +384,10 @@ pub struct Engine<B: AgentBackend> {
     helper: Option<Helper>,
     /// Claude Code's own background sessions, when the settings ask.
     background: Option<crate::background::Watcher>,
+    /// Hand-offs, when the settings allow them: the cards, and the folder
+    /// beside the workspace proposals are read from.
+    handoffs: Option<(crate::handoff::Cards, std::path::PathBuf)>,
+    handoffs_read_at: Option<std::time::Instant>,
     asking: std::collections::HashMap<AgentKey, Asking>,
     asked_count: u64,
     /// The agents at a usage limit when last settled, with the reset time
@@ -410,6 +426,8 @@ impl<B: AgentBackend> Engine<B> {
             limited: Vec::new(),
             helper: None,
             background: None,
+            handoffs: None,
+            handoffs_read_at: None,
             asking: std::collections::HashMap::new(),
             asked_count: 0,
             cost_said: false,
@@ -421,6 +439,177 @@ impl<B: AgentBackend> Engine<B> {
     /// Hands the engine the advisory helper the settings name.
     pub fn set_helper(&mut self, helper: Helper) {
         self.helper = Some(helper);
+    }
+
+    /// Lets hand-offs be proposed, from files in `state`'s hand-off folder
+    /// and from the page, and approved on the page.
+    pub fn allow_handoffs(&mut self, state: std::path::PathBuf) {
+        self.handoffs = Some((crate::handoff::Cards::default(), state));
+    }
+
+    /// The agent a hand-off names: `lead`, an agent's name, or its name
+    /// and folder as sentences give it, in any case.
+    pub fn handoff_target(&self, to: &str) -> Option<AgentKey> {
+        if to.trim().eq_ignore_ascii_case("lead") {
+            return self.ws.lead();
+        }
+        let to = to.trim();
+        let entries = self.ws.entries();
+        entries
+            .iter()
+            .find(|e| e.label().eq_ignore_ascii_case(to))
+            .or_else(|| {
+                let named: Vec<&Entry> =
+                    entries.iter().filter(|e| e.name().eq_ignore_ascii_case(to)).collect();
+                // A name two agents share names neither.
+                (named.len() == 1).then(|| named[0])
+            })
+            .map(Entry::key)
+    }
+
+    /// A hand-off proposed from the page, by the person.
+    pub fn propose_handoff(
+        &mut self,
+        from: Option<String>,
+        to: String,
+        words: String,
+    ) -> Result<String, String> {
+        let Some((cards, _)) = &mut self.handoffs else { return Err("hand-offs are off".into()) };
+        if let Some(why) = crate::handoff::bad_words(&words) {
+            return Err(why);
+        }
+        let card = crate::handoff::Card {
+            id: uuid::Uuid::new_v4().simple().to_string(),
+            from,
+            to,
+            words,
+            made_at: SystemTime::now(),
+            state: crate::handoff::CardState::Waiting,
+        };
+        let (id, to, from) = (card.id.clone(), card.to.clone(), card.from.clone());
+        cards.add(card)?;
+        self.say(Event::HandoffProposed { card: id.clone(), to, from });
+        Ok(id)
+    }
+
+    /// The person approved, undid or dismissed a hand-off on the page.
+    /// `check` is the check of the words the page showed: a card whose
+    /// words are not those is refused. Returns what to say.
+    pub fn handoff_act(
+        &mut self,
+        id: &str,
+        check: &str,
+        action: &str,
+        now: SystemTime,
+    ) -> Result<String, String> {
+        use crate::handoff::CardState;
+        let target = {
+            let Some((cards, _)) = &self.handoffs else { return Err("hand-offs are off".into()) };
+            let card = cards.cards.iter().find(|c| c.id == id).ok_or("there is no such hand-off")?;
+            if card.check() != check {
+                return Err("the hand-off is not the one the page showed; look again".into());
+            }
+            self.handoff_target(&card.to)
+        };
+        let Some((cards, _)) = &mut self.handoffs else { return Err("hand-offs are off".into()) };
+        let card = cards.get_mut(id).ok_or("there is no such hand-off")?;
+        let said = match (action, &card.state) {
+            ("approve", CardState::Waiting | CardState::NotSent(_)) => {
+                if target.is_none() {
+                    return Err(format!("no agent is named {}: nothing was sent", card.to));
+                }
+                card.state = CardState::Held { due: now + crate::handoff::UNDO_FOR };
+                format!("Sending to {} in ten seconds, unless you undo it.", card.to)
+            }
+            ("undo", CardState::Held { .. }) => {
+                card.state = CardState::Waiting;
+                "Undone: nothing was sent.".to_string()
+            }
+            ("dismiss", CardState::Waiting | CardState::NotSent(_)) => {
+                card.state = CardState::Dismissed;
+                "Dismissed: nothing was sent.".to_string()
+            }
+            (_, state) => return Err(format!("that cannot be done to a hand-off that is {}", state.slug())),
+        };
+        cards.finished();
+        Ok(said)
+    }
+
+    /// Takes in proposals from the folder, at most once a second, and
+    /// types each approved hand-off whose ten seconds are up.
+    fn tend_handoffs(&mut self, now: SystemTime, clock: std::time::Instant) {
+        use crate::handoff::CardState;
+        let Some((_, state)) = &self.handoffs else { return };
+        if self
+            .handoffs_read_at
+            .is_none_or(|at| clock.duration_since(at) >= std::time::Duration::from_secs(1))
+        {
+            self.handoffs_read_at = Some(clock);
+            let state = state.clone();
+            for found in crate::handoff::take_in(&state, now) {
+                let added = found.and_then(|card| {
+                    let (id, to, from) = (card.id.clone(), card.to.clone(), card.from.clone());
+                    let Some((cards, _)) = &mut self.handoffs else { return Err("hand-offs are off".into()) };
+                    cards.add(card).map(|()| (id, to, from))
+                });
+                match added {
+                    Ok((card, to, from)) => self.say(Event::HandoffProposed { card, to, from }),
+                    Err(why) => self.say(Event::HandoffRefused { why }),
+                }
+            }
+        }
+        let due: Vec<(String, String, String, Option<String>)> = match &self.handoffs {
+            Some((cards, _)) => cards
+                .cards
+                .iter()
+                .filter(|c| matches!(c.state, CardState::Held { due } if due <= now))
+                .map(|c| (c.id.clone(), c.to.clone(), c.words.clone(), c.from.clone()))
+                .collect(),
+            None => Vec::new(),
+        };
+        for (id, to, words, from) in due {
+            let outcome = self.send_handoff(&to, words);
+            let Some((cards, _)) = &mut self.handoffs else { return };
+            let Some(card) = cards.get_mut(&id) else { continue };
+            match outcome {
+                Ok((agent, label)) => {
+                    card.state = CardState::Sent { at: now, to_label: label.clone() };
+                    self.say(Event::HandoffSent { card: id, agent, label, from });
+                }
+                Err(why) => {
+                    card.state = CardState::NotSent(why.clone());
+                    self.say(Event::HandoffNotSent { card: id, to, why });
+                }
+            }
+        }
+        if let Some((cards, _)) = &mut self.handoffs {
+            cards.finished();
+        }
+    }
+
+    /// Types a hand-off's words into the agent it names, as the page's
+    /// message box does: a paste, then Enter. An agent that does not take
+    /// a paste whole is given it on one line, so no line is sent before
+    /// the rest.
+    fn send_handoff(&mut self, to: &str, words: String) -> Result<(AgentKey, String), String> {
+        let agent = self.handoff_target(to).ok_or_else(|| format!("no agent is named {to}"))?;
+        let entry = self.ws.by_key(agent).ok_or_else(|| format!("no agent is named {to}"))?;
+        let label = entry.label();
+        if !entry.is_running() {
+            return Err(format!("{label} is not running"));
+        }
+        if self.question.is_some() {
+            return Err("a question is open in Lillignode's window; answer it, then approve again".into());
+        }
+        let words = if entry.term.takes_pastes_whole() { words } else { words.replace('\n', " ") };
+        match self.type_from_page(agent, words, Vec::new(), true) {
+            Ok(PageTyped::Sent { entered: true, .. }) => Ok((agent, label)),
+            Ok(PageTyped::Sent { entered: false, .. }) => {
+                Err(format!("{label} stopped before Enter was pressed"))
+            }
+            Ok(_) => Err(format!("{label} was not sent the words")),
+            Err(why) => Err(format!("{label} was not sent the words ({why:?})")),
+        }
     }
 
     /// Hands the engine the reader of Claude Code's background sessions.
@@ -497,6 +686,7 @@ impl<B: AgentBackend> Engine<B> {
     /// a time; a cost could not be read; a cost warning was passed.
     pub fn settle(&mut self) {
         self.consult_helper(SystemTime::now(), std::time::Instant::now());
+        self.tend_handoffs(SystemTime::now(), std::time::Instant::now());
         let mut said = Vec::new();
         for (agent, label) in self.ws.take_began_needing_you_each() {
             said.push(Event::BeganNeedingYou { agent, label });
@@ -657,6 +847,20 @@ impl<B: AgentBackend> Engine<B> {
                 (name, h.stopped().is_some())
             }),
             background: self.background.as_ref().map(crate::background::Watcher::list),
+            handoffs: self.handoffs.as_ref().map(|(cards, _)| {
+                cards
+                    .cards
+                    .iter()
+                    .map(|c| crate::snapshot::HandoffCopy {
+                        card: c.clone(),
+                        check: c.check(),
+                        to_label: self
+                            .handoff_target(&c.to)
+                            .and_then(|k| self.ws.by_key(k))
+                            .map(Entry::label),
+                    })
+                    .collect()
+            }),
         }
     }
 
