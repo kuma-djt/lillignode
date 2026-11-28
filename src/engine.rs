@@ -515,10 +515,10 @@ impl<B: AgentBackend> Engine<B> {
         let card = cards.get_mut(id).ok_or("there is no such hand-off")?;
         let said = match (action, &card.state) {
             ("approve", CardState::Waiting | CardState::NotSent(_)) => {
-                if target.is_none() {
+                let Some(agent) = target else {
                     return Err(format!("no agent is named {}: nothing was sent", card.to));
-                }
-                card.state = CardState::Held { due: now + crate::handoff::UNDO_FOR };
+                };
+                card.state = CardState::Held { due: now + crate::handoff::UNDO_FOR, agent: agent.number() };
                 format!("Sending to {} in ten seconds, unless you undo it.", card.to)
             }
             ("undo", CardState::Held { .. }) => {
@@ -558,17 +558,21 @@ impl<B: AgentBackend> Engine<B> {
                 }
             }
         }
-        let due: Vec<(String, String, String, Option<String>)> = match &self.handoffs {
+        let due: Vec<(String, String, String, Option<String>, u64)> = match &self.handoffs {
             Some((cards, _)) => cards
                 .cards
                 .iter()
-                .filter(|c| matches!(c.state, CardState::Held { due } if due <= now))
-                .map(|c| (c.id.clone(), c.to.clone(), c.words.clone(), c.from.clone()))
+                .filter_map(|c| match c.state {
+                    CardState::Held { due, agent } if due <= now => {
+                        Some((c.id.clone(), c.to.clone(), c.words.clone(), c.from.clone(), agent))
+                    }
+                    _ => None,
+                })
                 .collect(),
             None => Vec::new(),
         };
-        for (id, to, words, from) in due {
-            let outcome = self.send_handoff(&to, words);
+        for (id, to, words, from, agent) in due {
+            let outcome = self.send_handoff(agent, &to, words);
             let Some((cards, _)) = &mut self.handoffs else { return };
             let Some(card) = cards.get_mut(&id) else { continue };
             match outcome {
@@ -591,9 +595,16 @@ impl<B: AgentBackend> Engine<B> {
     /// message box does: a paste, then Enter. An agent that does not take
     /// a paste whole is given it on one line, so no line is sent before
     /// the rest.
-    fn send_handoff(&mut self, to: &str, words: String) -> Result<(AgentKey, String), String> {
-        let agent = self.handoff_target(to).ok_or_else(|| format!("no agent is named {to}"))?;
-        let entry = self.ws.by_key(agent).ok_or_else(|| format!("no agent is named {to}"))?;
+    fn send_handoff(&mut self, agent: u64, to: &str, words: String) -> Result<(AgentKey, String), String> {
+        // The agent the person approved it for, by its key: if that agent has
+        // gone, nothing is sent, even if another now has the name.
+        let entry = self
+            .ws
+            .entries()
+            .iter()
+            .find(|e| e.key().number() == agent)
+            .ok_or_else(|| format!("{to} has been closed"))?;
+        let agent = entry.key();
         let label = entry.label();
         if !entry.is_running() {
             return Err(format!("{label} is not running"));

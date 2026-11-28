@@ -63,8 +63,9 @@ const KEEP_DONE: usize = 20;
 pub enum CardState {
     /// Waiting for the person.
     Waiting,
-    /// Approved: typed at `due`, unless undone first.
-    Held { due: SystemTime },
+    /// Approved: typed at `due` into the agent whose key it was when the
+    /// person approved, unless undone first. Not looked up again by name.
+    Held { due: SystemTime, agent: u64 },
     /// Typed into the receiving agent at this time.
     Sent { at: SystemTime, to_label: String },
     /// Approved, and not typed: why.
@@ -104,7 +105,7 @@ impl Card {
     /// A short check of the words, so an approval is bound to the words the
     /// page showed.
     pub fn check(&self) -> String {
-        check(&self.words)
+        check(&format!("{}\u{0}{}", self.to, self.words))
     }
 }
 
