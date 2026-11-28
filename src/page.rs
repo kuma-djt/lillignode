@@ -1263,6 +1263,8 @@ fn agent_json(agent: &AgentCopy, front: bool) -> Value {
             _ => Value::Null,
         },
         "program_note": program_note,
+        // The one the user marked as the lead.
+        "lead": agent.lead,
     })
 }
 

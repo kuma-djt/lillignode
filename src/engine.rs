@@ -626,6 +626,7 @@ impl<B: AgentBackend> Engine<B> {
                 over_cost_warning: self.ws.over_cost_warning(e),
                 start_again_cannot_help: e.start_again_cannot_help(),
                 guess: self.guess(e.key()),
+                lead: self.ws.lead() == Some(e.key()),
             })
             .collect();
         let key_at = |index: usize| entries.get(index).map(Entry::key);
@@ -701,6 +702,15 @@ impl<B: AgentBackend> Engine<B> {
             Some(folder) => state::save(folder, &self.ws.to_saved()),
             None => Ok(()),
         }
+    }
+
+    /// Makes an agent the lead, or, if it is already, no agent; saved at
+    /// once. Its label, and whether it is the lead now; None if there is no
+    /// such agent.
+    pub fn toggle_lead(&mut self, agent: AgentKey) -> Option<(bool, String)> {
+        let done = self.ws.toggle_lead(agent)?;
+        self.changed();
+        Some(done)
     }
 
     /// Save after a change to what is saved. A failure is an event, each

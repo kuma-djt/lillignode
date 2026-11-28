@@ -68,6 +68,8 @@ pub struct AgentCopy {
     /// What the helper guesses it is doing, while its status is Unknown and
     /// its screen has not changed since. A guess, never its own report.
     pub guess: Option<crate::helper::Guess>,
+    /// It is the one the user marked as the lead.
+    pub lead: bool,
 }
 
 impl AgentCopy {

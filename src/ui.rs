@@ -167,8 +167,19 @@ fn agent_rows(entry: &AgentCopy, focused: bool, width: usize, clock: u64, p: Pal
         Span::styled(look::HAT, p.copper()),
         Span::styled(sign.to_string(), p.tone(tone)),
         Span::raw(" "),
-        Span::styled(clip(&entry.name, room), name_style),
     ]);
+    // The lead says so after its name, with as much of the name as fits.
+    let first = if entry.lead {
+        let name = clip(&entry.name, room.saturating_sub(5));
+        let mut spans = first.spans;
+        spans.push(Span::styled(name, name_style));
+        spans.push(Span::styled(" lead", p.dim()));
+        Line::from(spans)
+    } else {
+        let mut spans = first.spans;
+        spans.push(Span::styled(clip(&entry.name, room), name_style));
+        Line::from(spans)
+    };
 
     // The folder is how agents with the same name are told apart, so some
     // of it is always kept; the status has the rest of the line.

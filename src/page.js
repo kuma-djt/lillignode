@@ -130,6 +130,10 @@
   function shownKey() {
     if (!state) return null;
     if (chosen !== null && state.agents.some((s) => s.key === chosen)) return chosen;
+    // Not chosen yet: the lead, where there is one, so a message goes to
+    // the lead unless another agent is chosen.
+    const lead = state.agents.find((s) => s.lead);
+    if (lead) return lead.key;
     const front = state.agents.find((s) => s.front);
     return front ? front.key : state.agents.length ? state.agents[0].key : null;
   }
@@ -244,6 +248,13 @@
       const button = li.firstChild;
       button.setAttribute("aria-pressed", agent.key === shown ? "true" : "false");
       button.querySelector(".agent-title").textContent = agent.name;
+      let badge = button.querySelector(".lead-badge");
+      if (agent.lead && !badge) {
+        badge = text("span", "lead-badge", "Lead");
+        button.querySelector(".agent-name").prepend(badge);
+      } else if (!agent.lead && badge) {
+        badge.remove();
+      }
       button.querySelector(".agent-folder").textContent = agent.folder ? "  " + agent.folder : "";
       const [word, age] = stateWords(agent);
       button.querySelector(".word").textContent = word;

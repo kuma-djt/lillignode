@@ -29,7 +29,7 @@ use crate::state::{self, LoadOutcome};
 use crate::status::{self, AgentStatus, Reading};
 use crate::terminal::HISTORY_ROWS;
 use crate::ui;
-use crate::workspace::{split_options, Entry, RestoreReport, Status, Workspace};
+use crate::workspace::{split_options, AgentKey, Entry, RestoreReport, Status, Workspace};
 
 pub const DEFAULT_COMMAND: &str = "claude";
 const AGENT_PROMPT: &str = "Agent to start: ";
@@ -836,6 +836,17 @@ impl<B: AgentBackend> App<B> {
     /// The helper the settings name was started, or not: said once, with
     /// what it is shown, so nobody is surprised that an agent's screen
     /// leaves Lillignode for it.
+    /// Makes an agent the lead, or no longer the lead, and says which.
+    pub fn toggle_lead(&mut self, agent: AgentKey) {
+        if let Some((now, label)) = self.engine.toggle_lead(agent) {
+            self.notice = Some(if now {
+                format!("{label} is the lead. Messages to the crew go to it first; the menu key, then l, again to undo.")
+            } else {
+                format!("{label} is no longer the lead. No agent is.")
+            });
+        }
+    }
+
     /// The settings ask that agents keep running, and the background host
     /// could not be reached: said once, and agents run in this window.
     pub fn host_unreachable(&mut self, why: &str) {
@@ -1297,6 +1308,11 @@ impl<B: AgentBackend> App<B> {
             // A bookmark and every open page stop working: asked first.
             KeyCode::Char('w') if self.page.is_some() => self.mode = Mode::Confirm(Confirm::NewAddress),
             KeyCode::Char('w') => self.new_page_address(),
+            // The agent in front becomes the lead, or stops being it.
+            KeyCode::Char('l') => match self.engine.ws.focused().map(Entry::key) {
+                Some(agent) => self.toggle_lead(agent),
+                None => self.refuse("There is no agent to make the lead.".to_string()),
+            },
             KeyCode::Char('v') if self.engine.ws.pair().is_some() => self.act(Action::ShowOne),
             KeyCode::Char('v') => self.act(Action::ShowTwo),
             KeyCode::Char('q') => self.act(Action::Quit),

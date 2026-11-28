@@ -333,6 +333,8 @@ li.gone .agent-name { color: var(--cream-quiet); }
 .reporting-row { padding: 5px 14px 6px; border-top: 1px solid var(--rule); }
 .reporting-agent { font-weight: 600; }
 .reporting-age { font-size: 12px; }
+/* The lead: a quiet badge before its name. */
+.lead-badge { display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; padding: 1px 6px; margin-right: 6px; border: 1px solid var(--cream-quiet); border-radius: 8px; color: var(--cream); }
 /* Claude Code's own background sessions, as its list says: kept apart too. */
 #background { margin-top: 14px; border-top: 1px solid var(--rule); }
 #background > p { font-size: 12px; padding: 0 14px 4px; margin: 0; }
