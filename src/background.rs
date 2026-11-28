@@ -234,12 +234,29 @@ pub fn ask(program: &Path) -> Reading {
             }
         }
     };
+    // A program that did not answer is not waited for again: on Windows a
+    // launcher killed on time can leave its own child holding the pipe, and
+    // joining the reader would then wait for ever. That reader ends when
+    // the pipe does.
+    let Some(status) = status else {
+        return Reading::Unknown("Claude Code did not answer in time".into());
+    };
+    // Ended: what is left in the pipe comes within a moment, unless a
+    // child it left behind still holds it.
+    let end = Instant::now() + Duration::from_secs(2);
+    while !reader.is_finished() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    if !reader.is_finished() {
+        return Reading::Unknown("Claude Code's list did not finish".into());
+    }
     let out = reader.join().unwrap_or_default();
-    match status {
-        None => Reading::Unknown("Claude Code did not answer in time".into()),
-        Some(s) if !s.success() => Reading::Unknown("Claude Code's list ended with an error".into()),
-        Some(_) if out.len() > MOST_BYTES => Reading::Unknown("the list was too long to read".into()),
-        Some(_) => read(&out),
+    if !status.success() {
+        Reading::Unknown("Claude Code's list ended with an error".into())
+    } else if out.len() > MOST_BYTES {
+        Reading::Unknown("the list was too long to read".into())
+    } else {
+        read(&out)
     }
 }
 
