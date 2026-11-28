@@ -395,7 +395,7 @@ impl Serving {
 /// program, even one running as this user, may listen on the same port
 /// and take the page's requests (`SO_EXCLUSIVEADDRUSE`). Elsewhere the
 /// system already refuses a second listener there.
-fn listen_alone(port: u16) -> std::io::Result<TcpListener> {
+pub(crate) fn listen_alone(port: u16) -> std::io::Result<TcpListener> {
     #[cfg(windows)]
     {
         use std::os::windows::io::FromRawSocket;

@@ -35,6 +35,19 @@ pub struct RemoteAgents {
     live: Arc<Mutex<HashSet<AgentId>>>,
     /// How many agents the host held when this window attached.
     pub running_at_attach: usize,
+    /// Said once when the host could not be started outside this window's
+    /// job: closing the terminal may end it, and the agents with it.
+    pub warning: Option<String>,
+    /// The host has ended: every start from now on fails at once.
+    host_gone: bool,
+}
+
+/// Why the window could not attach to the background host.
+pub enum NotAttached {
+    /// Another window is attached: this one must not run the agents itself.
+    Busy(String),
+    /// Nothing usable answered and no host could be started.
+    Failed(String),
 }
 
 impl RemoteAgents {
@@ -43,20 +56,29 @@ impl RemoteAgents {
     pub fn attach<E: From<AgentEvent> + Send + 'static>(
         state: &Path,
         events: Sender<E>,
-    ) -> Result<Self, String> {
-        let address = match Address::read(state) {
-            Some(a) => match Self::connect(&a, events.clone()) {
+    ) -> Result<Self, NotAttached> {
+        // A host file is used only while the process it names still runs
+        // and is this program: otherwise its port may be anyone's now.
+        if let Some(a) = Address::read(state).filter(|a| crate::host::is_running_host(a.pid)) {
+            match Self::connect(&a, events.clone()) {
                 Ok(me) => return Ok(me),
-                // Something answered with another key, or said it was busy:
-                // never start a second host beside it.
-                Err(Refusal::Final(why)) => return Err(why),
-                Err(Refusal::NoAnswer(_)) => crate::host::spawn(state)?,
-            },
-            None => crate::host::spawn(state)?,
-        };
-        Self::connect(&address, events).map_err(|r| match r {
-            Refusal::Final(why) | Refusal::NoAnswer(why) => why,
-        })
+                Err(Refusal::Final(why)) => return Err(NotAttached::Busy(why)),
+                Err(Refusal::NoAnswer(_)) => {}
+            }
+        }
+        let (address, left_job) = crate::host::spawn(state).map_err(NotAttached::Failed)?;
+        let mut me = Self::connect(&address, events).map_err(|r| match r {
+            Refusal::Final(why) => NotAttached::Busy(why),
+            Refusal::NoAnswer(why) => NotAttached::Failed(why),
+        })?;
+        if !left_job {
+            me.warning = Some(
+                "This terminal keeps the background host in its own group of programs: closing the terminal \
+                 may stop the agents too. Quit Lillignode with the menu key, then q, and they keep running."
+                    .into(),
+            );
+        }
+        Ok(me)
     }
 
     fn connect<E: From<AgentEvent> + Send + 'static>(
@@ -134,6 +156,8 @@ impl RemoteAgents {
             gone,
             live,
             running_at_attach,
+            warning: None,
+            host_gone: false,
         })
     }
 
@@ -155,6 +179,9 @@ impl AgentBackend for RemoteAgents {
         if !spec.folder.is_dir() {
             return Err(StartError::FolderMissing(spec.folder.clone()));
         }
+        if self.host_gone {
+            return Err(StartError::Failed("the background host has ended".into()));
+        }
         let request = self.next_request;
         self.next_request += 1;
         self.say(json!({
@@ -168,6 +195,7 @@ impl AgentBackend for RemoteAgents {
                 .recv_timeout(START_WITHIN)
                 .map_err(|_| StartError::Failed("the background host did not answer".into()))?;
             if v["host_gone"] == true {
+                self.host_gone = true;
                 return Err(StartError::Failed("the background host has ended".into()));
             }
             if v["started"].as_u64() == Some(request) {

@@ -26,7 +26,7 @@ vt100 = "0.18"
 libc = "0.2.191"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61.2", features = ["Win32_Networking_WinSock"] }
+windows-sys = { version = "0.61.2", features = ["Win32_Networking_WinSock", "Win32_Foundation", "Win32_System_Threading"] }
 
 # Builds the icon into lillignode.exe; used on Windows only (build.rs).
 [target.'cfg(windows)'.build-dependencies]

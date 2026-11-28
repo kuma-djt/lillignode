@@ -344,6 +344,8 @@ With this, Lillignode starts a second, background Lillignode of its own the firs
 - **After the computer restarts, nothing is still running.** The background Lillignode is gone with everything else; your agents start again as they always have (Claude Code continuing its conversation, the others starting fresh).
 - It listens on this machine only (127.0.0.1), and answers only a window that gives the key in `host.json` beside the workspace, a file readable by you alone. Anything running as you that can read that file can drive your agents, as anything running as you can already.
 - What the agents print is kept in that background Lillignode's memory, never on disk.
+- **Agents started there get the environment of the window that started the background Lillignode** (its `PATH`, its variables). A change to your environment or to the settings reaches new agents only once it has ended itself and been started again.
+- Only one window at a time: a second Lillignode on the same workspace is refused, as it always was. On Windows, a terminal that keeps its programs in a group of its own (some do) may end the background Lillignode when it closes; Lillignode says so when it starts. Quitting with the menu key, then q, always leaves the agents running.
 
 ### Claude Code's own background sessions (off unless you ask)
 

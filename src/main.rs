@@ -243,10 +243,24 @@ fn main() -> ExitCode {
     // background host, so they go on running when it closes. A host that
     // cannot be reached is said, and agents run here as before.
     let mut host_problem = None;
+    let mut host_warning = None;
     let backend = match (&state_dir, config.keep_running) {
         (Ok(dir), true) => match lillignode::remote::RemoteAgents::attach(dir, tx.clone()) {
-            Ok(remote) => Agents::Host(remote),
-            Err(why) => {
+            Ok(mut remote) => {
+                host_warning = remote.warning.take();
+                Agents::Host(remote)
+            }
+            // Another window has the agents: this one must not start them
+            // a second time.
+            Err(lillignode::remote::NotAttached::Busy(why)) => {
+                restore_terminal();
+                eprintln!(
+                    "Lillignode is already open in another window, which has your agents ({why}). Nothing \
+                     was started here. Switch to that window, or quit it and run lillignode again."
+                );
+                return ExitCode::FAILURE;
+            }
+            Err(lillignode::remote::NotAttached::Failed(why)) => {
                 host_problem = Some(why);
                 Agents::Here(LocalAgents::new(tx.clone()).withholding(config.withheld_from_agents()))
             }
@@ -293,6 +307,9 @@ fn main() -> ExitCode {
     }
     if let Some(why) = host_problem {
         app.host_unreachable(&why);
+    }
+    if let Some(warning) = host_warning {
+        app.say_once(warning);
     }
     // Claude Code's own background sessions, if the settings ask: its own
     // list, read every few seconds on a thread of its own.

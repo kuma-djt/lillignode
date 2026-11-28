@@ -847,11 +847,16 @@ impl<B: AgentBackend> App<B> {
         }
     }
 
+    /// A notice said before what is already there.
+    pub fn say_once(&mut self, text: String) {
+        self.say_first(text);
+    }
+
     /// The settings ask that agents keep running, and the background host
     /// could not be reached: said once, and agents run in this window.
     pub fn host_unreachable(&mut self, why: &str) {
         self.say_first(format!(
-            "Agents will stop when Lillignode closes: the background host could not be reached ({why}).              They run in this window as before."
+            "Agents will stop when Lillignode closes: the background host could not be reached ({why}). They run in this window as before."
         ));
     }
 
