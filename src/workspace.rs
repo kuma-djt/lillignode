@@ -1030,10 +1030,10 @@ impl<B: AgentBackend> Workspace<B> {
     }
 
     /// Stop every agent. Used at quit.
-    /// Stops every running agent, unless they run in the background host:
-    /// then each is let go, and goes on running there.
-    pub fn stop_all(&mut self) {
-        let keep = self.backend.keeps_running();
+    /// Stops every running agent, unless they run in the background host
+    /// and `stop` is false: then each is let go, and goes on running there.
+    pub fn stop_all(&mut self, stop: bool) {
+        let keep = self.backend.keeps_running() && !stop;
         for entry in &mut self.entries {
             if let Some(id) = entry.id.take() {
                 if !keep {

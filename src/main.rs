@@ -495,13 +495,14 @@ fn main() -> ExitCode {
     let stopped = app.engine.ws.running_labels();
     let ended = app.engine.ws.ended_labels();
     let saved = app.save();
-    app.engine.ws.stop_all();
+    let stopping = app.engine.stops_agents_on_quit();
+    app.engine.ws.stop_all(stopping);
     restore_terminal();
 
     if let Some(e) = draw_error {
         eprintln!("Lillignode could not draw to this terminal ({e}) and closed.");
     }
-    if app.engine.ws.keeps_running() {
+    if !stopping {
         println!("{}", lillignode::workspace::closing_line_kept(&stopped, &ended));
     } else {
         println!("{}", lillignode::workspace::closing_line(&stopped, &ended));

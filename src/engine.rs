@@ -372,6 +372,9 @@ pub struct Engine<B: AgentBackend> {
     helper: Option<Helper>,
     /// Claude Code's own background sessions, when the settings ask.
     background: Option<crate::background::Watcher>,
+    /// Quitting is to stop every agent, even those the background host
+    /// would keep running: the person asked for that.
+    stop_on_quit: bool,
     asking: std::collections::HashMap<AgentKey, Asking>,
     asked_count: u64,
     /// The agents at a usage limit when last settled, with the reset time
@@ -410,6 +413,7 @@ impl<B: AgentBackend> Engine<B> {
             limited: Vec::new(),
             helper: None,
             background: None,
+            stop_on_quit: false,
             asking: std::collections::HashMap::new(),
             asked_count: 0,
             cost_said: false,
@@ -1093,11 +1097,28 @@ impl<B: AgentBackend> Engine<B> {
         }
         // Agents that go on running after the window closes are stopped by
         // nothing here: there is nothing to ask.
-        if self.unfinished().is_empty() || self.ws.keeps_running() {
+        if self.unfinished().is_empty() || (self.ws.keeps_running() && !self.stop_on_quit) {
             self.closing = true;
             return Ok(Outcome::Done);
         }
         Ok(Outcome::Asked(self.ask(About::Quit)))
+    }
+
+    /// Quit, and stop every agent, even those the background host would
+    /// keep running. Asked first when one may be stopped in the middle of
+    /// something, as quitting without the host is.
+    pub fn quit_and_stop(&mut self) -> Result<Outcome, Refused> {
+        self.stop_on_quit = true;
+        let outcome = self.quit();
+        if outcome.is_err() {
+            self.stop_on_quit = false;
+        }
+        outcome
+    }
+
+    /// Whether quitting now stops the agents.
+    pub fn stops_agents_on_quit(&self) -> bool {
+        !self.ws.keeps_running() || self.stop_on_quit
     }
 
     /// Close an agent. Always asked first: closing takes the agent and its
@@ -1136,6 +1157,10 @@ impl<B: AgentBackend> Engine<B> {
         // A held paste goes with its question, whatever the answer.
         let held = self.held.take();
         if !yes {
+            // A no to quitting and stopping leaves quit as it was.
+            if matches!(question.about, About::Quit) {
+                self.stop_on_quit = false;
+            }
             return Ok(Answered::Nothing);
         }
         Ok(match question.about {
