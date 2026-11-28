@@ -355,7 +355,7 @@ Claude Code can run a session in the background (`claude --bg`), kept alive by a
 { "claude_background": true }
 ```
 
-Lillignode shows them under the agents, in the sidebar and on the page, headed "Claude Code, in the background":
+Lillignode shows them under the agents, in the sidebar and on the page, headed "Claude Code sessions", with a line on the page saying they run on their own and are answered in Claude Code (`claude attach <id>`):
 
 - **Each one's name and what Claude Code's own list says:** Working, Needs you (with the reason it gives: permission, input, sandbox, worker or dialog), Done, Failed or Stopped. Nothing is worked out from a screen.
 - **Unknown when the list cannot be read** (no `claude`, an error, no answer within 10 seconds, or a shape this version does not know), and when it has not been read for 15 seconds: every session already shown stays, marked Unknown, with why. A state word it does not know is Unknown for that session alone. After a list that did not answer, the next is asked for 30 seconds later.

@@ -1788,7 +1788,7 @@ fn background_section(sb: &Sandbox, port: u16, standin: &std::path::Path) {
         state(&page, "")["state"]["background"].is_null(),
         &state(&page, "")["state"]["background"].to_string(),
     );
-    check("and the sidebar has no such heading", !s.flat().contains("Claude Code, background"), &s.flat());
+    check("and the sidebar has no such heading", !s.flat().contains("Claude Code sessions"), &s.flat());
     drop(s.quit("quit", false));
 
     let list = background_settings(sb, port, standin);
@@ -1811,9 +1811,9 @@ fn background_section(sb: &Sandbox, port: u16, standin: &std::path::Path) {
                 .is_some_and(|x| x["words"] == "Needs you: permission" && x["state"] == "needs-you"),
         &shown.to_string(),
     );
-    s.expect("the sidebar has the heading", "Claude Code, background");
+    s.expect("the sidebar has the heading", "Claude Code sessions");
     s.expect("and says the one that needs you, with the reason", "Needs you: permission");
-    s.expect("the sidebar's count of what needs you counts it", "1 NEEDS YOU");
+    s.expect("the section counts it, apart from the agents", "Claude Code: 1 NEEDS YOU");
 
     std::fs::write(&list, bg_list("done")).unwrap();
     let shown = background_until(&page, 10, |b| b["sessions"][1]["words"] == "Failed");
@@ -1827,7 +1827,7 @@ fn background_section(sb: &Sandbox, port: u16, standin: &std::path::Path) {
     let shown = background_until(&page, 10, |b| !b["unknown"].is_null());
     check(
         "a list that cannot be read: each session seen before is Unknown, with why",
-        shown["unknown"] == "the list was not JSON"
+        shown["unknown"] == "Claude Code's list could not be read"
             && shown["sessions"]
                 .as_array()
                 .is_some_and(|a| a.len() == 2 && a.iter().all(|x| x["state"] == "unknown")),
@@ -1843,8 +1843,26 @@ fn background_section(sb: &Sandbox, port: u16, standin: &std::path::Path) {
         &shown.to_string(),
     );
 
+    // A list that does not answer within 10 seconds: Unknown, with why.
+    std::fs::write(
+        &list,
+        format!(
+            "!slow
+{}",
+            bg_list("two")
+        ),
+    )
+    .unwrap();
+    let shown = background_until(&page, 30, |b| b["unknown"] == "Claude Code did not answer in time");
+    check(
+        "a list that does not answer within 10 seconds is Unknown, with why",
+        shown["unknown"] == "Claude Code did not answer in time",
+        &shown.to_string(),
+    );
+
     std::fs::write(&list, bg_list("none")).unwrap();
-    let shown = background_until(&page, 10, |b| b["unknown"].is_null());
+    // After no answer, the next is asked for 30 seconds later.
+    let shown = background_until(&page, 45, |b| b["unknown"].is_null());
     check(
         "an empty list: none, and nothing Unknown",
         shown["unknown"].is_null() && shown["sessions"].as_array().is_some_and(Vec::is_empty),
