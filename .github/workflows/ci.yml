@@ -78,7 +78,7 @@ jobs:
       # of a run does not.
       - name: Pack the macOS build
         if: runner.os == 'macOS' && !cancelled()
-        run: tar -czf lillignode-macos-arm64-untested.tar.gz -C target/release lillignode -C "$GITHUB_WORKSPACE" LICENSE README.md
+        run: tar -czf lillignode-macos-arm64-untested.tar.gz -C target/release lillignode -C "$GITHUB_WORKSPACE" LICENSE NOTICE TRADEMARKS.md README.md
       # Kept whether or not the checks above passed, so a build that fails
       # a check can still be looked at. This is actions/upload-artifact v7.0.2.
       - name: Keep the macOS build

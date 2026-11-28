@@ -12,7 +12,9 @@ One folder, `dist\lillignode-<version>-windows-x64\`, holding everything a Windo
 | `conpty.dll`, `OpenConsole.exe` | Microsoft's newer pseudo-terminal. Without them beside `lillignode.exe`, Claude Code's status cannot reach Lillignode and every agent shows Unknown |
 | `LICENSE-Microsoft-ConPTY.txt` | The MIT notice for those two files, word for word from the Windows Terminal repository at the same release. It says at the top that it does not cover Lillignode |
 | `README.md` | The README |
-| `LICENSE` | Lillignode's own licence, the AGPL-3.0 |
+| `LICENSE` | Lillignode's own licence, the Apache License 2.0 |
+| `NOTICE` | Lillignode's notice, which the Apache License asks to be passed on with it |
+| `TRADEMARKS.md` | That the name and the gnome art are not licensed with the code |
 
 Then a zip of that folder, `dist\lillignode-<version>-windows-x64.zip`, which unpacks into one folder of the same name, and `dist\lillignode-<version>-windows-x64.zip.sha256`, its SHA-256 hash in the form `sha256sum -c` reads. The zip is made only after every check below has passed.
 
@@ -67,7 +69,7 @@ The pin is five values at the top of `scripts\package-windows.ps1`: the release,
 
 ## Not done, not checked
 
-- **The folder holds the program, not its source.** Lillignode is under the AGPL-3.0; anyone given the folder must also be told where the source is. The README in the folder links to it.
+- **The folder holds the program, not its source.** The README in the folder links to the source. Lillignode is under the Apache License 2.0 from 0.3.0; anyone passing the folder on passes on `LICENSE` and `NOTICE` with it.
 - **x64 only.** The package also holds arm64 and x86 files; the script refuses to run on anything but x64.
 - **`lillignode.exe` is not signed.** Windows may warn when a downloaded copy is first run.
 - **No installer and no archive.**

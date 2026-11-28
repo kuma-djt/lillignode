@@ -67,6 +67,9 @@ pub const HAT: &str = "/\\";
 /// The gnome on the welcome screen, after the icon: a tall hat whose tip
 /// curls over to the right, a brim, a round nose, and a soft beard drawn
 /// with rounded characters.
+///
+/// The gnome art is Turnbow Analytics LLC's and is not licensed with the
+/// code (TRADEMARKS.md): a changed version you share draws its own.
 pub const GNOME: [&str; 7] = [
     r"     .--._",
     r"    /    `)",

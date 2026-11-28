@@ -1,25 +1,29 @@
 # Contributing to Lillignode
 
-Thank you for looking. Lillignode is at v0.2 and rough, so bug reports are as welcome as code.
+Thank you for looking. Lillignode is at v0.3 and rough, so bug reports are as welcome as code.
 
 ## Before you write code
 
 - **Open an issue first** for anything bigger than a small fix, so nobody builds something that will not be merged.
 - **Security problems do not go in issues.** See [SECURITY.md](SECURITY.md).
 
-## The contributor licence agreement
+## Sign off every commit
 
-Lillignode is published under the AGPL-3.0, and Turnbow Analytics LLC may also offer commercial licences to people who cannot use the AGPL. That only works if Turnbow Analytics has the right to license every line of the code both ways.
+Lillignode is under the [Apache License 2.0](LICENSE). There is no contributor licence agreement. Instead, **every commit carries a sign-off line**, your name and email at the end of the commit message:
 
-So **every contribution needs a signed contributor licence agreement**, [CLA.md](CLA.md), before it can be merged. In short: you keep the copyright in your contribution, and you give Turnbow Analytics LLC the right to use it and to license it to others under any terms, including commercial ones. Read the whole thing; the summary is not the agreement.
+```
+Signed-off-by: Your Name <you@example.com>
+```
 
-How to sign, until an automated check is set up: add this line, with your own details, as a comment on your first pull request.
+`git commit -s` adds it for you. For commits already made, `git commit --amend -s` signs the last one and `git rebase --signoff main` signs them all.
 
-> I have read the Lillignode Contributor Licence Agreement (CLA.md, version 0.1) and I agree to it. Full name: ___. GitHub user name: ___.
+**What the line means.** By adding it you certify the [Developer Certificate of Origin](DCO), version 1.1, word for word in the file `DCO`. In short: you wrote the change, or otherwise have the right to submit it under the Apache License 2.0; and you understand that the change and your sign-off, name and email included, are public and kept for good. You keep the copyright in what you write. It is contributed under the Apache License 2.0, as section 5 of that licence says, and nothing more is asked of you.
 
-If you are contributing as part of your job, your employer may own what you write. Check that you are allowed to sign, or ask the person who is.
+Use your real name; the line is a statement by a person. If you are contributing as part of your job, your employer may own what you write: check that you are allowed to submit it.
 
-A pull request without a signed agreement will not be merged, however good it is.
+A pull request with a commit that is not signed off will not be merged until it is.
+
+The name Lillignode and the gnome art are not licensed with the code ([TRADEMARKS.md](TRADEMARKS.md)). A contribution that changes the icon or the gnome is welcome, and becomes part of Lillignode's own art.
 
 ## Rules for tests and experiments
 
@@ -43,7 +47,7 @@ cargo run --release --example e2e
 
 If you change `scripts\package-windows.ps1`, also run `scripts\test-package-windows.ps1`.
 
-What these do not prove is listed in [docs/ci-coverage.md](docs/ci-coverage.md). CI runs the build, the unit tests and the lint on Windows and Linux, and the format check on Linux, on every push. It does not run the end-to-end check; run all five yourself.
+What these do not prove is listed in [docs/ci-coverage.md](docs/ci-coverage.md). CI runs the build, the unit tests, the lint and the end-to-end check on Windows, Linux and macOS, and the format check on Linux, on every push; the page is also checked in a browser. Run all five yourself before you open a pull request.
 
 ## What a change should look like
 

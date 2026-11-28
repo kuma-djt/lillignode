@@ -442,10 +442,12 @@ Most of Lillignode's code is written by an AI coding agent, Claude Code, directe
 
 ## Licence
 
-Copyright (C) 2026 Turnbow Analytics LLC.
+Copyright 2026 Turnbow Analytics LLC.
 
-Lillignode is free software under the [GNU Affero General Public License, version 3](LICENSE). It comes with no warranty.
+Lillignode is under the [Apache License 2.0](LICENSE), from version 0.3.0; see also [NOTICE](NOTICE). It comes with no warranty. Versions 0.1.0 to 0.2.1 were published under the GNU Affero General Public License, version 3, and those releases remain under it as published.
 
-If the AGPL does not suit your use, Turnbow Analytics LLC may offer a commercial licence. Contributions are accepted under a contributor licence agreement so that this stays possible; see [CONTRIBUTING.md](CONTRIBUTING.md).
+Contributions need no licence agreement: each commit is signed off under the Developer Certificate of Origin. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
-The two Microsoft files the Windows packaging script downloads are Microsoft's, under the MIT licence: [packaging/windows/LICENSE-Microsoft-ConPTY.txt](packaging/windows/LICENSE-Microsoft-ConPTY.txt). They are not in this repository. The icon in `assets/` is Lillignode's own, under the same licence as the rest.
+**The name Lillignode and the gnome art are not licensed with the code.** They belong to Turnbow Analytics LLC; the icon in `assets/` and the gnome on the first screen are the gnome art. See [TRADEMARKS.md](TRADEMARKS.md).
+
+The two Microsoft files the Windows packaging script downloads are Microsoft's, under the MIT licence: [packaging/windows/LICENSE-Microsoft-ConPTY.txt](packaging/windows/LICENSE-Microsoft-ConPTY.txt). They are not in this repository.

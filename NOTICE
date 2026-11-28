@@ -1,0 +1,10 @@
+Lillignode
+Copyright 2026 Turnbow Analytics LLC
+
+This product includes software developed by Turnbow Analytics LLC.
+
+The name "Lillignode" and the gnome art are Turnbow Analytics LLC's and are
+not licensed under the Apache License with the code. See TRADEMARKS.md.
+
+The Windows release folder also holds conpty.dll and OpenConsole.exe, which
+are Microsoft's, under the MIT licence in LICENSE-Microsoft-ConPTY.txt.

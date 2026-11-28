@@ -6,7 +6,7 @@ Builds the Windows release folder for Lillignode.
 Builds lillignode.exe and puts it in dist\lillignode-<version>-windows-x64\ with
 the two Microsoft pseudo-terminal files Claude Code's status needs on Windows
 (conpty.dll and OpenConsole.exe), the MIT notice for those
-two files, the README and the LICENCE. Then zips that folder into
+two files, the README, the LICENSE, the NOTICE and TRADEMARKS.md. Then zips that folder into
 dist\lillignode-<version>-windows-x64.zip and writes the zip's SHA-256 beside it.
 
 The Microsoft files come from one pinned package on the Windows Terminal
@@ -173,7 +173,9 @@ try {
     $notice = Join-Path $repo "packaging\windows\$NoticeName"
     $readme = Join-Path $repo 'README.md'
     $license = Join-Path $repo 'LICENSE'
-    foreach ($needed in @($notice, $readme, $license)) {
+    $ownNotice = Join-Path $repo 'NOTICE'
+    $marks = Join-Path $repo 'TRADEMARKS.md'
+    foreach ($needed in @($notice, $readme, $license, $ownNotice, $marks)) {
         if (-not (Test-Path -LiteralPath $needed -PathType Leaf) -or (Get-Item -LiteralPath $needed).Length -eq 0) {
             throw "A file that must ship is missing or empty: $needed"
         }
@@ -235,6 +237,8 @@ try {
     Copy-Item -LiteralPath $notice -Destination (Join-Path $staging $NoticeName)
     Copy-Item -LiteralPath $readme -Destination (Join-Path $staging 'README.md')
     Copy-Item -LiteralPath $license -Destination (Join-Path $staging 'LICENSE')
+    Copy-Item -LiteralPath $ownNotice -Destination (Join-Path $staging 'NOTICE')
+    Copy-Item -LiteralPath $marks -Destination (Join-Path $staging 'TRADEMARKS.md')
 
     # The packaged program must start. It is pointed at a throwaway folder so
     # it reads nobody's real workspace or settings.
