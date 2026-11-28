@@ -1188,6 +1188,28 @@ fn state_json(
         // The page may offer its reader a notification when an agent comes
         // to need them: only where the settings say so.
         "notify": notify,
+        "taken_at": millis(state.taken_at),
+        // Claude Code's own background sessions, only where the settings
+        // ask for them: as its list last said.
+        "background": state.background.as_ref().map(background_json),
+    })
+}
+
+/// Claude Code's background sessions as the page reads them: the words
+/// are the engine's, the same as the sidebar's.
+fn background_json(list: &crate::background::BgList) -> Value {
+    use crate::background::BgState;
+    json!({
+        "read_at": list.read_at.map(millis),
+        "unknown": list.unknown,
+        "sessions": list.sessions.iter().map(|s| json!({
+            "id": s.id,
+            "title": s.title(),
+            "folder": s.folder_name(),
+            "state": s.state.slug(),
+            "words": s.state.words(),
+            "why": match &s.state { BgState::Unknown(why) => Some(why.clone()), _ => None },
+        })).collect::<Vec<_>>(),
     })
 }
 
@@ -1339,6 +1361,26 @@ mod tests {
         assert!(page.accept().is_ok());
     }
 
+    #[test]
+    fn background_sessions_reach_the_page_with_the_sidebars_words_and_why_when_unknown() {
+        use crate::background::{read, BgList, Reading};
+        let mut list = BgList::default();
+        let one = r#"[{"kind":"background","id":"b2","name":"docs","cwd":"/w/site","state":"blocked","waitingFor":"input needed"}]"#;
+        list.take(read(one.as_bytes()), SystemTime::UNIX_EPOCH + Duration::from_secs(5));
+        let v = background_json(&list);
+        assert_eq!(v["read_at"], 5000);
+        assert_eq!(v["unknown"], Value::Null);
+        assert_eq!(v["sessions"][0]["title"], "docs");
+        assert_eq!(v["sessions"][0]["state"], "needs-you");
+        assert_eq!(v["sessions"][0]["words"], "Needs you: input");
+        assert_eq!(v["sessions"][0]["why"], Value::Null);
+        list.take(Reading::Unknown("Claude Code did not answer in time".into()), SystemTime::UNIX_EPOCH);
+        let v = background_json(&list);
+        assert_eq!(v["unknown"], "Claude Code did not answer in time");
+        assert_eq!(v["sessions"][0]["state"], "unknown");
+        assert_eq!(v["sessions"][0]["why"], "Claude Code did not answer in time");
+    }
+
     fn published(as_of: u64) -> Published {
         Published {
             state: StateCopy {
@@ -1352,6 +1394,7 @@ mod tests {
                 cost_on: false,
                 cost_summary: crate::cost::Summary::new(),
                 helper: None,
+                background: None,
             },
             screens: Vec::new(),
             events: (1..=as_of)
@@ -2298,7 +2341,9 @@ mod tests {
                 assert!(
                     selector == "#blocking"
                         || selector == "#tabs .badge"
-                        || selector.starts_with("#agents li.needs-you "),
+                        || selector.starts_with("#agents li.needs-you ")
+                        // A Claude Code background session that needs you.
+                        || selector.starts_with(".background-row.needs-you"),
                     "orange used for {selector:?}"
                 );
             }

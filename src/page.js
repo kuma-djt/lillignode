@@ -251,6 +251,29 @@
     });
   }
 
+  // Claude Code's own background sessions, only where the settings ask:
+  // each one's name and what Claude Code's list says, never a guess. A
+  // list that could not be read leaves every session on it Unknown.
+  function drawBackground() {
+    const list = state ? state.background : null;
+    el("background").hidden = !list;
+    if (!list) return;
+    let note = "As Claude Code's own list says. Not running in Lillignode.";
+    if (list.read_at === null) note = "Not read yet.";
+    else if (list.unknown) note = "Unknown: " + list.unknown + ". Read " + ago(Math.max(0, state.taken_at - list.read_at)) + " ago.";
+    el("background-note").textContent = note;
+    const none = list.sessions.length === 0 && list.read_at !== null && !list.unknown;
+    const rows = none ? [{ title: "None", words: "", state: "", folder: null }] : list.sessions;
+    el("background-list").replaceChildren(...rows.map((s) => {
+      const li = text("li", "background-row" + (s.state === "needs-you" ? " needs-you" : s.state === "unknown" ? " unknown" : ""), "");
+      li.append(text("span", "background-title", s.title));
+      if (s.folder) li.append(text("span", "agent-folder", "  " + s.folder));
+      li.append(text("span", "background-state", s.words));
+      if (s.state === "unknown" && s.why) li.append(text("p", "reporting-line", s.why));
+      return li;
+    }));
+  }
+
   function drawBlocking() {
     const waiting = state ? state.agents.filter((s) => s.running && s.needs_you) : [];
     blocking.hidden = waiting.length === 0;
@@ -622,6 +645,7 @@
     drawContact();
     drawBlocking();
     drawAgents();
+    drawBackground();
     drawPhone();
     drawTerminal();
     drawTyping();

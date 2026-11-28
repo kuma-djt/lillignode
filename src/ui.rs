@@ -34,6 +34,7 @@ use ratatui::{Frame, Terminal};
 
 use crate::agent::{AgentBackend, Size};
 use crate::app::{App, BarPart, Mode};
+use crate::background::{BgList, BgState};
 use crate::cost::Cost;
 use crate::fit;
 use crate::look::{self, Palette, Tone};
@@ -250,6 +251,55 @@ pub(crate) fn shown_agents(
     choices.into_iter().min_by_key(|&(a, _)| (a.abs_diff(top), a)).unwrap_or((front, front))
 }
 
+/// Claude Code's own background sessions, under the agents: a heading,
+/// then one row for each, its title and what its list says, in at most
+/// `room` rows. A session that needs you is a yellow block, as an agent's
+/// row is; one whose state is not known is dim and says Unknown.
+fn background_rows(list: &BgList, width: usize, room: usize, p: Palette) -> Vec<Line<'static>> {
+    if room == 0 {
+        return Vec::new();
+    }
+    let mut rows = vec![Line::from(Span::styled(clip(" Claude Code, background", width), p.dim()))];
+    let indent = " ".repeat(DETAIL_AT);
+    let plain = |text: String, style: Style| Line::from(Span::styled(clip(&text, width), style));
+    if list.read_at.is_none() {
+        rows.push(plain(format!("{indent}Unknown: not read yet"), p.dim()));
+    } else if list.sessions.is_empty() {
+        let text = match &list.unknown {
+            Some(why) => format!("{indent}Unknown: {why}"),
+            None => format!("{indent}none"),
+        };
+        rows.push(plain(text, p.dim()));
+    } else {
+        // Two rows each, as an agent has: its name, then what it is doing.
+        let fits = room.saturating_sub(1) / 2;
+        let hidden = list.sessions.len().saturating_sub(fits);
+        let shown = if hidden > 0 { (room.saturating_sub(2)) / 2 } else { fits };
+        for session in list.sessions.iter().take(shown) {
+            rows.push(plain(format!("{indent}{}", session.title()), Style::default()));
+            let text = format!("{indent}  {}", session.state.words());
+            rows.push(match &session.state {
+                BgState::NeedsYou(_) => {
+                    Line::from(Span::styled(fit::pad(&clip(&text, width), width), p.needs_you_block()))
+                }
+                BgState::Unknown(_) => plain(text, p.dim()),
+                _ => plain(text, Style::default()),
+            });
+        }
+        if hidden > 0 {
+            let more = list.sessions.len() - shown;
+            let waiting = list.sessions.iter().skip(shown).filter(|s| s.state.needs_you()).count();
+            let text = match waiting {
+                0 => format!("{indent}{more} more"),
+                n => format!("{indent}{more} more, {n} NEED YOU"),
+            };
+            rows.push(plain(text, if waiting > 0 { p.needs_you_block() } else { p.dim() }));
+        }
+    }
+    rows.truncate(room);
+    rows
+}
+
 fn draw_sidebar<B: AgentBackend>(frame: &mut Frame, area: Rect, app: &App<B>, state: &StateCopy, p: Palette) {
     let panel = p.panel();
     let row = (area.width - 1) as usize;
@@ -257,7 +307,8 @@ fn draw_sidebar<B: AgentBackend>(frame: &mut Frame, area: Rect, app: &App<B>, st
 
     let mut heading = vec![Span::styled(" Lillignode", p.copper())];
     // Shown even when the row of the agent that needs you is off screen.
-    let waiting = state.agents.iter().filter(|a| a.needs_you.is_some()).count();
+    let waiting = state.agents.iter().filter(|a| a.needs_you.is_some()).count()
+        + state.background.as_ref().map_or(0, BgList::needing_you);
     if waiting > 0 {
         heading.push(Span::raw("  "));
         heading.push(Span::styled(format!("{waiting} NEEDS YOU"), p.needs_you_text()));
@@ -275,6 +326,14 @@ fn draw_sidebar<B: AgentBackend>(frame: &mut Frame, area: Rect, app: &App<B>, st
     // With no room for the total, one dim row at the foot says where it is.
     let pointer = !total.is_empty() && !total_fits;
     let agent_room = if pointer { room.saturating_sub(1) } else { room };
+    // Claude Code's background sessions take what they need below the
+    // agents, up to half the sidebar, and never less than their heading
+    // and one row while there is room for them.
+    let background = state.background.as_ref().map(|list| {
+        let want = 1 + 2 * list.sessions.len().max(1);
+        background_rows(list, row, want.min((agent_room / 2).max(2)), p)
+    });
+    let agent_room = agent_room.saturating_sub(background.as_ref().map_or(0, |b| b.len() + 1));
     let needs: Vec<bool> = entries.iter().map(|e| e.needs_you.is_some()).collect();
     let front = state.front_index().unwrap_or(0);
     // With two on screen, the one beside the agent in front.
@@ -312,6 +371,10 @@ fn draw_sidebar<B: AgentBackend>(frame: &mut Frame, area: Rect, app: &App<B>, st
     }
     if last + 1 < entries.len() {
         lines.extend(more_rows(&entries[last + 1..], "below", row, p));
+    }
+    if let Some(background) = background {
+        lines.push(Line::from(""));
+        lines.extend(background);
     }
     frame.render_widget(Paragraph::new(lines).style(panel), Rect { width: area.width - 1, ..area });
     // The total stays at the foot of the sidebar, below every agent row.
@@ -1106,6 +1169,53 @@ mod tests {
         terminal.backend_mut().resize(14, 2);
         assert!(painter.paint(&mut terminal, says("same", None)).unwrap());
         terminal.backend().assert_buffer_lines(["same          ", "              "]);
+    }
+
+    fn background_texts(list: &BgList, room: usize) -> Vec<String> {
+        let p = Palette(crate::config::Depth::None);
+        background_rows(list, 26, room, p)
+            .iter()
+            .map(|l| l.spans.iter().map(|s| s.content.as_ref()).collect::<String>().trim_end().to_string())
+            .collect()
+    }
+
+    #[test]
+    fn claude_codes_background_sessions_are_shown_as_its_list_says_and_unknown_when_it_cannot_be_read() {
+        use crate::background::{read, Reading};
+        use std::time::SystemTime;
+        let mut list = BgList::default();
+        assert_eq!(background_texts(&list, 5)[1].trim(), "Unknown: not read yet");
+        let two = r#"[{"kind":"background","id":"a1","name":"tests","state":"working"},
+                      {"kind":"background","id":"b2","name":"docs","state":"blocked","waitingFor":"permission prompt"}]"#;
+        list.take(read(two.as_bytes()), SystemTime::UNIX_EPOCH);
+        let rows = background_texts(&list, 5);
+        assert_eq!(rows[0], " Claude Code, background");
+        assert_eq!(rows[1].trim(), "tests");
+        assert_eq!(rows[2].trim(), "Working");
+        assert_eq!(rows[3].trim(), "docs");
+        assert_eq!(rows[4].trim(), "Needs you: permission");
+        list.take(Reading::Unknown("the list was not JSON".into()), SystemTime::UNIX_EPOCH);
+        let rows = background_texts(&list, 5);
+        assert_eq!(rows[2].trim(), "Unknown");
+        assert_eq!(rows[4].trim(), "Unknown");
+        list.take(read(b"[]"), SystemTime::UNIX_EPOCH);
+        assert_eq!(background_texts(&list, 5)[1].trim(), "none");
+        list.take(Reading::Unknown("no claude".into()), SystemTime::UNIX_EPOCH);
+        assert_eq!(background_texts(&list, 5)[1].trim(), "Unknown: no claude");
+    }
+
+    #[test]
+    fn background_sessions_that_do_not_fit_are_counted_and_one_that_needs_you_is_said() {
+        use crate::background::read;
+        let mut list = BgList::default();
+        let many = r#"[{"kind":"background","id":"a","state":"done"},{"kind":"background","id":"b","state":"done"},
+                       {"kind":"background","id":"c","state":"done"},{"kind":"background","id":"d","state":"blocked"}]"#;
+        list.take(read(many.as_bytes()), std::time::SystemTime::UNIX_EPOCH);
+        let rows = background_texts(&list, 4);
+        assert_eq!(rows.len(), 4);
+        assert_eq!(rows[1].trim(), "a");
+        assert_eq!(rows[2].trim(), "Done");
+        assert_eq!(rows[3].trim(), "3 more, 1 NEED YOU");
     }
 
     fn wrapped(text: &str, width: usize) -> Vec<String> {

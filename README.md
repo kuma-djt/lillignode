@@ -279,7 +279,7 @@ The first screen, before any agent is open, is laid out `"wide"`: down the left,
 
 The page's look is `"cards"`: each agent a card with a round picture slot holding its initials, its state as a badge, and touch-sized buttons. `"page_look"` can name another: `"soft"`, `"bold"`, or `"plain"` (the page as it was in 0.2). Each changes only how the page looks; the colours keep their meanings.
 
-All are optional, and a change takes effect the next time Lillignode is started. `billing` does nothing without `cost`, and `cost_warning_tokens` without it is reported as a mistake; so is `page_port`, `page_can_type`, `page_can_act`, `page_can_start`, `page_notify` or `board_adapter` without `page`. `helper` does not need the page. A Lillignode older than the page does not know `"page"` and treats it as a mistake in the file.
+All are optional, and a change takes effect the next time Lillignode is started. `billing` does nothing without `cost`, and `cost_warning_tokens` without it is reported as a mistake; so is `page_port`, `page_can_type`, `page_can_act`, `page_can_start`, `page_notify` or `board_adapter` without `page`. `helper` and `claude_background` do not need the page. A Lillignode older than the page does not know `"page"` and treats it as a mistake in the file.
 
 **The file is strict.** One mistake in it and none of it is used: every setting is at its default until it is fixed. Lillignode never changes the file. It tells you when it starts, beginning with how to fix it ("To fix your settings file: ...") and naming the line and column where it can.
 
@@ -329,6 +329,22 @@ Any program that speaks those lines can be the helper, including a small languag
 - **It must answer within 3 seconds,** or its answer is not shown. A model on the CPU that is asked only about the last part of a screen can; check yours: Lillignode's status report says when the helper is late or has stopped.
 - **It is sent the screen of any agent that reports nothing.** A model that runs on this machine keeps it here; one that calls a service sends it there.
 - **Its guesses are guesses,** marked as such, never a reason to ring or to show an agent as needing you. In a trial of one such small model against recorded screens, it was right about a question waiting on screen and about an agent busy working, and too often said "waiting?" about an idle prompt. Not part of the download: you bring the program and the model.
+
+### Claude Code's own background sessions (off unless you ask)
+
+Claude Code can run a session in the background (`claude --bg`), kept alive by a service of its own, and lists them with `claude agents --json`. With
+
+```json
+{ "claude_background": true }
+```
+
+Lillignode shows them under the agents, in the sidebar and on the page, headed "Claude Code, in the background":
+
+- **Each one's name and what Claude Code's own list says:** Working, Needs you (with the reason it gives: permission, input, sandbox, worker or dialog), Done, Failed or Stopped. Nothing is worked out from a screen.
+- **Unknown when the list cannot be read** (no `claude`, an error, no answer within 10 seconds, or a shape this version does not know): every session already shown stays, marked Unknown, with why. A state word it does not know is Unknown for that session alone.
+- **It reads, every 3 seconds, and changes nothing:** each read starts `claude agents --json --all`. It never reads Claude Code's files.
+- **They are every background session of that Claude Code,** not only ones started from Lillignode. Interactive sessions are left out.
+- Claude Code calls this list a research preview; what it prints may change. Put a program's full path in place of `true` to ask another `claude`.
 
 ### Which programs, and how we know
 
@@ -418,6 +434,7 @@ These are known and not yet fixed. Please do not report them as security problem
 - Only if you switch the page on, it listens on this machine (127.0.0.1) and shows agents' status and screens to a browser here that has its address. It opens no port otherwise. While the page only shows, it keeps one small file of its own, the word in that address; while it can type, act or start teams, the word is new each start and kept nowhere. Only if you also switch typing on can text be sent to an agent from the page, and only with starting on can the page start a saved team.
 - It keeps `teams.json` beside the workspace once you save a team; with acting on, the Board's outbox (`board-outbox.jsonl`) and what waits (`board-sent.json`), both readable by you alone.
 - It reads pictures from a `faces` folder beside the workspace only if you make one.
+- Only if you switch `claude_background` on, it runs `claude agents --json --all` every 3 seconds and reads what it prints.
 - Only if you name them, it starts a program that keeps the Board and a helper; the helper is sent the screen of any agent that reports nothing. Each is given only the environment variables you list, and those are taken out of every agent's environment.
 - **A team's commands are shown on the page in full,** with their folders, to anyone with its address: do not put a key in a team's arguments.
 - **"Press Enter in …" on the page presses Enter at whatever the agent shows,** a permission question included, where it takes the highlighted choice.

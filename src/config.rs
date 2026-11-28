@@ -172,6 +172,10 @@ pub struct Config {
     /// nothing seems to be doing. Its answers are shown as guesses. Off
     /// unless named.
     pub helper: Option<BoardAdapter>,
+    /// Claude Code's own background sessions, read from `claude agents
+    /// --json --all`: the program to ask. Off unless
+    /// `"claude_background": true` (then `claude`) or a program is named.
+    pub claude_background: Option<String>,
     /// How the first screen is laid out: "wide" (down the left) unless the
     /// settings name "beside" or "stacked".
     pub welcome_look: WelcomeLook,
@@ -269,6 +273,7 @@ impl Default for Config {
             withheld_anyway: Vec::new(),
             board_adapter: None,
             helper: None,
+            claude_background: None,
             welcome_look: WelcomeLook::Wide,
             page_look: PageLook::Cards,
         }
@@ -296,6 +301,14 @@ pub fn terminal_takes_ctrl_keys(term_program: Option<&str>) -> bool {
     term_program == Some("vscode")
 }
 
+/// A setting that is either switched on or names the program to use.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum OnOrProgram {
+    On(bool),
+    Program(String),
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct File {
@@ -313,6 +326,7 @@ struct File {
     page_notify: Option<bool>,
     board_adapter: Option<BoardAdapter>,
     helper: Option<BoardAdapter>,
+    claude_background: Option<OnOrProgram>,
     welcome_look: Option<String>,
     page_look: Option<String>,
 }
@@ -402,6 +416,14 @@ fn parse(text: &str) -> Result<Config, String> {
             return Err("give \"helper\" a \"command\" to run, or take it out".to_string());
         }
         helper => helper,
+    };
+    config.claude_background = match file.claude_background {
+        None | Some(OnOrProgram::On(false)) => None,
+        Some(OnOrProgram::On(true)) => Some("claude".to_string()),
+        Some(OnOrProgram::Program(p)) if p.trim().is_empty() => {
+            return Err("give \"claude_background\" true or a program to run, or take it out".to_string());
+        }
+        Some(OnOrProgram::Program(p)) => Some(p),
     };
     // In any case: "Stacked" is meant as "stacked".
     config.welcome_look = match file.welcome_look.as_deref().map(str::to_lowercase).as_deref() {
@@ -571,6 +593,17 @@ mod tests {
     #[test]
     fn the_page_notifies_only_when_asked_and_only_with_the_page() {
         assert!(!Config::default().page_notify);
+        assert_eq!(Config::default().claude_background, None);
+        assert_eq!(
+            parse(r#"{"claude_background": true}"#).unwrap().claude_background.as_deref(),
+            Some("claude")
+        );
+        assert_eq!(parse(r#"{"claude_background": false}"#).unwrap().claude_background, None);
+        assert_eq!(
+            parse(r#"{"claude_background": "C:/x/claude.exe"}"#).unwrap().claude_background.as_deref(),
+            Some("C:/x/claude.exe")
+        );
+        assert!(parse(r#"{"claude_background": " "}"#).unwrap_err().contains("claude_background"));
         assert!(parse(r#"{"page": true, "page_notify": true}"#).unwrap().page_notify);
         assert!(parse(r#"{"page_notify": true}"#).unwrap_err().contains("\"page_notify\""));
     }

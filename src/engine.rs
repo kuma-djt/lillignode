@@ -370,6 +370,8 @@ pub struct Engine<B: AgentBackend> {
     /// The advisory helper, if the settings name one, and what it has been
     /// asked about each agent whose status is Unknown.
     helper: Option<Helper>,
+    /// Claude Code's own background sessions, when the settings ask.
+    background: Option<crate::background::Watcher>,
     asking: std::collections::HashMap<AgentKey, Asking>,
     asked_count: u64,
     /// The agents at a usage limit when last settled, with the reset time
@@ -407,6 +409,7 @@ impl<B: AgentBackend> Engine<B> {
             status_said: Vec::new(),
             limited: Vec::new(),
             helper: None,
+            background: None,
             asking: std::collections::HashMap::new(),
             asked_count: 0,
             cost_said: false,
@@ -418,6 +421,11 @@ impl<B: AgentBackend> Engine<B> {
     /// Hands the engine the advisory helper the settings name.
     pub fn set_helper(&mut self, helper: Helper) {
         self.helper = Some(helper);
+    }
+
+    /// Hands the engine the reader of Claude Code's background sessions.
+    pub fn set_background(&mut self, watcher: crate::background::Watcher) {
+        self.background = Some(watcher);
     }
 
     /// The helper's program and, once it has stopped, why.
@@ -647,6 +655,7 @@ impl<B: AgentBackend> Engine<B> {
                     .map_or_else(|| h.command().to_string(), |n| n.to_string_lossy().to_string());
                 (name, h.stopped().is_some())
             }),
+            background: self.background.as_ref().map(crate::background::Watcher::list),
         }
     }
 

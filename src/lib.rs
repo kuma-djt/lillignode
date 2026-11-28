@@ -2,6 +2,7 @@ pub mod action;
 pub mod adapter;
 pub mod agent;
 pub mod app;
+pub mod background;
 pub mod board;
 pub mod config;
 pub mod cost;

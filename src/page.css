@@ -333,6 +333,14 @@ li.gone .agent-name { color: var(--cream-quiet); }
 .reporting-row { padding: 5px 14px 6px; border-top: 1px solid var(--rule); }
 .reporting-agent { font-weight: 600; }
 .reporting-age { font-size: 12px; }
+/* Claude Code's own background sessions, as its list says: kept apart too. */
+#background { margin-top: 14px; border-top: 1px solid var(--rule); }
+#background > p { font-size: 12px; padding: 0 14px 4px; margin: 0; }
+.background-row { padding: 5px 14px 6px; border-top: 1px solid var(--rule); border-left: 3px solid transparent; }
+.background-row .background-state { margin-left: 8px; font-size: 13px; }
+.background-row.needs-you { border-left-color: var(--orange); }
+.background-row.needs-you .background-state { color: var(--orange); font-weight: 700; }
+.background-row.unknown .background-state { color: var(--cream-quiet); }
 .reporting-line { margin: 2px 0 0; font-size: 12px; color: var(--cream-quiet); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* The Board's keeper cannot be reached, or its Board is old: said plainly. */
 #board-note.board-trouble { color: var(--cream); font-weight: 700; border-left: 3px solid var(--cream-quiet); padding-left: 8px; }

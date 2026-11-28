@@ -18,6 +18,7 @@ use std::path::Path;
 const ENGINE: &[&str] = &[
     "action",
     "agent",
+    "background",
     "config",
     "cost",
     "engine",

@@ -99,6 +99,9 @@ pub struct StateCopy {
     /// The helper the settings name, by its program's file name, and
     /// whether it has stopped. None when no helper is named.
     pub helper: Option<(String, bool)>,
+    /// Claude Code's own background sessions, as its list last said, when
+    /// the settings ask for them. None when they are not asked for.
+    pub background: Option<crate::background::BgList>,
 }
 
 impl StateCopy {
@@ -285,6 +288,7 @@ mod tests {
                 cost_on: false,
                 cost_summary: cost::Summary::new(),
                 helper: None,
+                background: None,
             },
             screens: Vec::new(),
             events: Vec::new(),

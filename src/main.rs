@@ -92,6 +92,12 @@ sent that agent's screen; its answers are shown as guesses. It does not need
 the page. \"welcome_look\": \"wide\" (or \"beside\", \"stacked\") chooses the first
 screen.
 
+\"claude_background\": true shows Claude Code's own background sessions (those
+started with claude --bg) under the agents and on the page: what Claude Code's
+own list says each is doing, read with claude agents --json every 3 seconds.
+Claude Code calls that list a research preview; when it cannot be read, each
+session says Unknown. Name a program in place of true to ask another claude.
+
 The README says what each setting sends, keeps and can do.
 
 Each agent uses its own account. Lillignode does not ask for your keys and
@@ -250,6 +256,12 @@ fn main() -> ExitCode {
             }
             Err(why) => app.helper_started(&named.command, Err(why)),
         }
+    }
+    // Claude Code's own background sessions, if the settings ask: its own
+    // list, read every few seconds on a thread of its own.
+    if let Some(named) = app.config.claude_background.clone() {
+        let program = lillignode::local::resolve_command(&named).unwrap_or_else(|| named.clone().into());
+        app.engine.set_background(lillignode::background::Watcher::start(program));
     }
     let publisher = app.config.page.then(snapshot::channel).and_then(|(publisher, reader)| {
         let typing = app.config.page_can_type.then(|| {
@@ -471,6 +483,7 @@ mod tests {
             "page_look",
             "board_adapter",
             "helper",
+            "claude_background",
             "welcome_look",
         ] {
             assert!(said.contains(&format!("\"{setting}\"")), "--help names {setting}");

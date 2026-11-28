@@ -51,6 +51,8 @@ jobs:
         run: node checks/page/notify-check.mjs out/notify
       - name: Agents' faces
         run: node checks/page/faces-check.mjs out/faces
+      - name: Claude Code's background sessions
+        run: node checks/page/background-check.mjs out/background
       - name: Keep the pictures
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -83,7 +85,7 @@ jobs:
           $h = (Get-FileHash C:\rig\wt.zip -Algorithm SHA256).Hash.ToLower()
           if ($h -ne '273d6f1502eca1b5bd95c43f5d4d7ec72cc503df340102f8659717e5bead3437') { throw "wt.zip has hash $h" }
           Expand-Archive C:\rig\wt.zip C:\rig\wt
-          Copy-Item target\release\lillignode.exe, target\release\conpty.dll, target\release\OpenConsole.exe, target\release\examples\standin.exe, target\release\examples\helper_standin.exe C:\rig\lg
+          Copy-Item target\release\lillignode.exe, target\release\conpty.dll, target\release\OpenConsole.exe, target\release\examples\standin.exe, target\release\examples\helper_standin.exe, target\release\examples\bg_standin.exe C:\rig\lg
       - name: Each check in its own window
         shell: powershell
         run: |
@@ -97,6 +99,8 @@ jobs:
           powershell -ExecutionPolicy Bypass -File checks\window\usage-window.ps1 -Seat ci -Program C:\rig\lg\lillignode.exe -Standin C:\rig\lg\standin.exe -Terminal $t -Out C:\rig\out\usage
           if ($LASTEXITCODE -ne 0) { $failed = $true }
           powershell -ExecutionPolicy Bypass -File checks\window\guess-window.ps1 -Seat ci -Program C:\rig\lg\lillignode.exe -Standin C:\rig\lg\standin.exe -Helper C:\rig\lg\helper_standin.exe -Terminal $t -Out C:\rig\out\guess
+          if ($LASTEXITCODE -ne 0) { $failed = $true }
+          powershell -ExecutionPolicy Bypass -File checks\window\background-window.ps1 -Seat ci -Program C:\rig\lg\lillignode.exe -Standin C:\rig\lg\standin.exe -List C:\rig\lg\bg_standin.exe -Terminal $t -Out C:\rig\out\background
           if ($LASTEXITCODE -ne 0) { $failed = $true }
           if ($failed) { exit 1 }
       - name: Keep what was seen

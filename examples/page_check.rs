@@ -277,6 +277,18 @@ fn serve(sb: &Sandbox, port: u16, can_type: bool, can_act: bool) {
         let page = page_on_screen(&mut s, port);
         s.expect("no agents yet", "No agents yet.");
         (s, page)
+    } else if std::env::args().any(|a| a == "--background") {
+        // Claude Code's background sessions from the stand-in, and one
+        // agent of Lillignode's own beside them.
+        let here = std::env::current_exe().unwrap();
+        let list = background_settings(sb, port, &here);
+        std::fs::write(&list, bg_list("none")).unwrap();
+        let list_value = list.to_string_lossy().to_string();
+        let mut s = Session::start_with(sb, &sb.state, &[("BG_STANDIN_FILE", list_value.as_str())]);
+        let page = page_on_screen(&mut s, port);
+        s.new_agent("reporter");
+        s.expect("a reporting stand-in starts", "STANDIN READY status");
+        (s, page)
     } else if std::env::args().any(|a| a == "--helper") {
         // The stand-in helper, and one agent that reports nothing.
         let ext = if cfg!(windows) { ".exe" } else { "" };
@@ -382,6 +394,11 @@ fn serve(sb: &Sandbox, port: u16, can_type: bool, can_act: bool) {
             ("end", _) => {
                 s.raw(&[4]);
                 println!("DONE end");
+            }
+            // What the stand-in for Claude Code's list prints from now on.
+            ("bglist", which) => {
+                std::fs::write(sb.root.join("bg-list.json"), bg_list(which.trim())).unwrap();
+                println!("DONE bglist {}", which.trim());
             }
             ("outbox", _) => {
                 let text =
@@ -1237,6 +1254,9 @@ Host: localhost:{port}
     println!("L. A helper's guess about an agent that says nothing");
     helper_section(&sb, port, &standin);
 
+    println!("M. Claude Code's own background sessions, when the settings ask");
+    background_section(&sb, port, &standin);
+
     let _ = std::fs::remove_dir_all(&sb.root);
     println!("\nAll checks passed.");
 }
@@ -1715,6 +1735,122 @@ fn state_when(page: &Page, ready: impl Fn(&serde_json::Value) -> bool) -> serde_
         }
         std::thread::sleep(Duration::from_millis(100));
     }
+}
+
+/// What the stand-in for `claude agents --json --all` prints, by name.
+fn bg_list(name: &str) -> &'static str {
+    match name {
+        // As Claude Code 2.1.332 printed it, with an interactive session
+        // beside the background ones, which is not shown.
+        "two" => {
+            r#"[{"cwd":"/w/site","id":"67c8f026","kind":"background","name":"tests","pid":1,"sessionId":"x","startedAt":1,"state":"working","status":"busy"},{"cwd":"/w/site","id":"b431a6e9","kind":"background","name":"docs","pid":2,"sessionId":"y","startedAt":2,"state":"blocked","status":"waiting","waitingFor":"permission prompt"},{"cwd":"/w/other","kind":"interactive","pid":3,"sessionId":"z","startedAt":3,"name":"talk","status":"idle"}]"#
+        }
+        "done" => {
+            r#"[{"cwd":"/w/site","id":"67c8f026","kind":"background","name":"tests","state":"done"},{"cwd":"/w/site","id":"b431a6e9","kind":"background","name":"docs","state":"failed"}]"#
+        }
+        "none" => "[]",
+        "broken" => "this is not a list",
+        _ => "",
+    }
+}
+
+/// Settings that ask for Claude Code's background sessions, from the
+/// stand-in, and the file it prints.
+fn background_settings(sb: &Sandbox, port: u16, standin: &std::path::Path) -> std::path::PathBuf {
+    let ext = if cfg!(windows) { ".exe" } else { "" };
+    let program = standin.with_file_name(format!("bg_standin{ext}"));
+    let named = serde_json::json!(program);
+    settings(sb, &format!("{{\"page\": true, \"page_port\": {port}, \"claude_background\": {named}}}"));
+    sb.root.join("bg-list.json")
+}
+
+fn background_until(page: &Page, secs: u64, until: impl Fn(&serde_json::Value) -> bool) -> serde_json::Value {
+    let end = std::time::Instant::now() + Duration::from_secs(secs);
+    loop {
+        let shown = state(page, "")["state"]["background"].clone();
+        if until(&shown) || std::time::Instant::now() >= end {
+            return shown;
+        }
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
+
+fn background_section(sb: &Sandbox, port: u16, standin: &std::path::Path) {
+    for file in ["workspace.json", "workspace.previous.json"] {
+        let _ = std::fs::remove_file(sb.state.join(file));
+    }
+    // Off unless asked for: the page's state says nothing of it.
+    settings(sb, &format!("{{\"page\": true, \"page_port\": {port}}}"));
+    let mut s = Session::start(sb);
+    let page = page_on_screen(&mut s, port);
+    check(
+        "off unless asked for: the page is given no background list",
+        state(&page, "")["state"]["background"].is_null(),
+        &state(&page, "")["state"]["background"].to_string(),
+    );
+    check("and the sidebar has no such heading", !s.flat().contains("Claude Code, background"), &s.flat());
+    drop(s.quit("quit", false));
+
+    let list = background_settings(sb, port, standin);
+    std::fs::write(&list, bg_list("two")).unwrap();
+    let list_value = list.to_string_lossy().to_string();
+    let mut s = Session::start_with(sb, &sb.state, &[("BG_STANDIN_FILE", list_value.as_str())]);
+    let page = page_on_screen(&mut s, port);
+    let shown = background_until(&page, 10, |b| b["sessions"].as_array().is_some_and(|a| a.len() == 2));
+    let sessions = shown["sessions"].as_array().cloned().unwrap_or_default();
+    check(
+        "on: the page is given the two background sessions, not the interactive one",
+        sessions.len() == 2 && sessions.iter().all(|x| x["title"] != "talk"),
+        &shown.to_string(),
+    );
+    check(
+        "each with what Claude Code's list says, the reason included",
+        sessions.first().is_some_and(|x| x["words"] == "Working")
+            && sessions
+                .get(1)
+                .is_some_and(|x| x["words"] == "Needs you: permission" && x["state"] == "needs-you"),
+        &shown.to_string(),
+    );
+    s.expect("the sidebar has the heading", "Claude Code, background");
+    s.expect("and says the one that needs you, with the reason", "Needs you: permission");
+    s.expect("the sidebar's count of what needs you counts it", "1 NEEDS YOU");
+
+    std::fs::write(&list, bg_list("done")).unwrap();
+    let shown = background_until(&page, 10, |b| b["sessions"][1]["words"] == "Failed");
+    check(
+        "a change in the list reaches the page: Done and Failed",
+        shown["sessions"][0]["words"] == "Done" && shown["sessions"][1]["words"] == "Failed",
+        &shown.to_string(),
+    );
+
+    std::fs::write(&list, bg_list("broken")).unwrap();
+    let shown = background_until(&page, 10, |b| !b["unknown"].is_null());
+    check(
+        "a list that cannot be read: each session seen before is Unknown, with why",
+        shown["unknown"] == "the list was not JSON"
+            && shown["sessions"]
+                .as_array()
+                .is_some_and(|a| a.len() == 2 && a.iter().all(|x| x["state"] == "unknown")),
+        &shown.to_string(),
+    );
+    s.expect("the sidebar says Unknown for them", "Unknown");
+
+    let _ = std::fs::remove_file(&list);
+    let shown = background_until(&page, 10, |b| b["unknown"] == "Claude Code's list ended with an error");
+    check(
+        "a list program that fails is Unknown with why",
+        shown["unknown"] == "Claude Code's list ended with an error",
+        &shown.to_string(),
+    );
+
+    std::fs::write(&list, bg_list("none")).unwrap();
+    let shown = background_until(&page, 10, |b| b["unknown"].is_null());
+    check(
+        "an empty list: none, and nothing Unknown",
+        shown["unknown"].is_null() && shown["sessions"].as_array().is_some_and(Vec::is_empty),
+        &shown.to_string(),
+    );
+    drop(s.quit("quit", false));
 }
 
 fn usage_limit_section(sb: &Sandbox, port: u16) {
