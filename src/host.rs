@@ -88,26 +88,10 @@ impl Address {
     }
 }
 
-/// A random key, 32 letters and digits, from the operating system's own
-/// randomness by way of the standard library's hasher seeds.
+/// A random key: 32 hex digits from the operating system's own randomness
+/// (a version 4 UUID's 122 random bits, as conversation ids are made).
 pub fn new_key() -> String {
-    use std::collections::hash_map::RandomState;
-    use std::hash::{BuildHasher, Hasher};
-    const ALPHABET: &[u8] = b"abcdefghijklmnopqrstuvwxyz0123456789";
-    let mut out = String::new();
-    while out.len() < 32 {
-        let mut h = RandomState::new().build_hasher();
-        h.write_u128(
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos(),
-        );
-        let mut n = h.finish();
-        for _ in 0..8 {
-            out.push(ALPHABET[(n % ALPHABET.len() as u64) as usize] as char);
-            n /= ALPHABET.len() as u64;
-        }
-    }
-    out.truncate(32);
-    out
+    uuid::Uuid::new_v4().simple().to_string()
 }
 
 const B64: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
@@ -484,7 +468,7 @@ mod tests {
     fn a_key_is_32_letters_and_digits_and_new_each_time() {
         let (a, b) = (new_key(), new_key());
         assert_eq!(a.len(), 32);
-        assert!(a.bytes().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit()));
+        assert!(a.bytes().all(|c| c.is_ascii_hexdigit()));
         assert_ne!(a, b);
     }
 }
