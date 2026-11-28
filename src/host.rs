@@ -151,17 +151,30 @@ struct Held {
     claimed: bool,
 }
 
+/// What reaches the host's loop. Each window's connection has a number,
+/// so what a connection that is not the attached one says or does is
+/// never taken for the attached window's.
 enum Inbox {
     Agent(AgentEvent),
-    Window(Value),
-    Attached(TcpStream),
-    Gone,
+    Window(u64, Value),
+    Attached(u64, TcpStream),
+    Gone(u64),
+}
+
+/// At most this many connections may be waiting to give the key at once.
+const MOST_WAITING: usize = 8;
+
+/// Compares two keys in a time that does not depend on where they differ.
+fn same_key(a: &str, b: &str) -> bool {
+    a.len() == b.len() && a.bytes().zip(b.bytes()).fold(0u8, |d, (x, y)| d | (x ^ y)) == 0
 }
 
 /// Runs the host until it ends itself. `state` is the folder Lillignode
 /// saves in; `withheld` are the variables no agent is given.
 pub fn serve(state: &Path, withheld: Vec<String>) -> Result<(), String> {
-    let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(|e| format!("could not listen ({e})"))?;
+    // On Windows no other program may listen on the same port and take a
+    // window's connection; elsewhere the system already refuses one.
+    let listener = crate::page::listen_alone(0).map_err(|e| format!("could not listen ({e})"))?;
     let address = Address {
         port: listener.local_addr().map_err(|e| e.to_string())?.port(),
         key: new_key(),
@@ -191,27 +204,33 @@ pub fn serve(state: &Path, withheld: Vec<String>) -> Result<(), String> {
     let mut held: HashMap<AgentId, Held> = HashMap::new();
     let mut order: Vec<AgentId> = Vec::new();
     let mut window: Option<TcpStream> = None;
+    let mut window_number = 0u64;
     let mut alone_since = Some(Instant::now());
     let result = loop {
         let msg = rx.recv_timeout(Duration::from_millis(500));
         match msg {
-            Ok(Inbox::Attached(mut stream)) => {
+            Ok(Inbox::Attached(number, mut stream)) => {
                 if window.is_some() {
                     let _ = writeln!(stream, "{}", json!({ "busy": "another window is attached" }));
+                    // Its reader ends with the connection: nothing more of it.
+                    let _ = stream.shutdown(std::net::Shutdown::Both);
                     continue;
                 }
                 let running = held.len();
                 if writeln!(stream, "{}", json!({ "welcome": VERSION, "running": running })).is_ok() {
                     window = Some(stream);
+                    window_number = number;
                     alone_since = None;
                 }
             }
-            Ok(Inbox::Gone) => {
-                window = None;
-                for h in held.values_mut() {
-                    h.claimed = false;
+            Ok(Inbox::Gone(number)) => {
+                if window.is_some() && number == window_number {
+                    window = None;
+                    for h in held.values_mut() {
+                        h.claimed = false;
+                    }
+                    alone_since = Some(Instant::now());
                 }
-                alone_since = Some(Instant::now());
             }
             Ok(Inbox::Agent(AgentEvent::Output(id, bytes))) => {
                 if let Some(h) = held.get_mut(&id) {
@@ -241,7 +260,9 @@ pub fn serve(state: &Path, withheld: Vec<String>) -> Result<(), String> {
                     }
                 }
             }
-            Ok(Inbox::Window(v)) => {
+            // Only the attached window is heard.
+            Ok(Inbox::Window(number, _)) if window.is_none() || number != window_number => {}
+            Ok(Inbox::Window(_, v)) => {
                 if v["stop"] == "all" {
                     break Ok(());
                 }
@@ -302,7 +323,19 @@ fn handle(
                     && (!same_args || h.spec.args == spec.args)
             })
         };
-        if let Some(id) = free(true).or_else(|| free(false)) {
+        // Any arguments only when exactly one such agent is free: with two
+        // in the same folder, one could be handed back for the other.
+        let loose = || {
+            let mut free_ones = order.iter().filter(|id| {
+                let h = &held[*id];
+                !h.claimed && h.spec.command == spec.command && h.spec.folder == spec.folder
+            });
+            match (free_ones.next(), free_ones.next()) {
+                (Some(&one), None) => Some(one),
+                _ => None,
+            }
+        };
+        if let Some(id) = free(true).or_else(loose) {
             let h = held.get_mut(&id).expect("held");
             h.claimed = true;
             let at = size(v);
@@ -358,6 +391,10 @@ fn handle(
 }
 
 fn accept(listener: TcpListener, key: String, tx: Sender<Inbox>) {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+    let waiting = Arc::new(AtomicUsize::new(0));
+    let mut numbers = 0u64;
     for stream in listener.incoming() {
         let Ok(stream) = stream else { continue };
         let _ = stream.set_nodelay(true);
@@ -366,23 +403,43 @@ fn accept(listener: TcpListener, key: String, tx: Sender<Inbox>) {
         if !stream.peer_addr().is_ok_and(|a| a.ip().is_loopback()) {
             continue;
         }
+        // A connection that has not given the key holds a place; past
+        // `MOST_WAITING` a new one is closed at once.
+        if waiting.load(Ordering::SeqCst) >= MOST_WAITING {
+            continue;
+        }
+        waiting.fetch_add(1, Ordering::SeqCst);
+        numbers += 1;
+        let number = numbers;
         let key = key.clone();
         let tx = tx.clone();
-        std::thread::spawn(move || {
-            let Ok(reader) = stream.try_clone() else { return };
-            let mut lines = BufReader::new(reader);
-            let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-            let mut first = String::new();
-            if (&mut lines).take(4096).read_line(&mut first).is_err() {
-                return;
-            }
-            let hello: Value = serde_json::from_str(first.trim()).unwrap_or_default();
-            if hello["hello"] != VERSION || hello["key"].as_str() != Some(key.as_str()) {
-                return;
-            }
+        let place = waiting.clone();
+        let started = std::thread::Builder::new().spawn(move || {
+            let given = (|| {
+                let reader = stream.try_clone().ok()?;
+                let mut lines = BufReader::new(reader);
+                // The whole first line within 5 seconds, not 5 seconds a byte.
+                let end = Instant::now() + Duration::from_secs(5);
+                let mut first = Vec::new();
+                while !first.ends_with(b"\n") && first.len() < 4096 {
+                    let left = end.checked_duration_since(Instant::now())?;
+                    let _ = stream.set_read_timeout(Some(left.max(Duration::from_millis(1))));
+                    let mut byte = [0u8; 1];
+                    match lines.read(&mut byte) {
+                        Ok(1) => first.push(byte[0]),
+                        _ => return None,
+                    }
+                }
+                let hello: Value = serde_json::from_slice(&first).ok()?;
+                let good =
+                    hello["hello"] == VERSION && hello["key"].as_str().is_some_and(|k| same_key(k, &key));
+                good.then_some(lines)
+            })();
+            place.fetch_sub(1, Ordering::SeqCst);
+            let Some(mut lines) = given else { return };
             let _ = stream.set_read_timeout(None);
             let Ok(window) = stream.try_clone() else { return };
-            if tx.send(Inbox::Attached(window)).is_err() {
+            if tx.send(Inbox::Attached(number, window)).is_err() {
                 return;
             }
             let mut line = String::new();
@@ -393,21 +450,76 @@ fn accept(listener: TcpListener, key: String, tx: Sender<Inbox>) {
                     Ok(_) if !line.ends_with('\n') => break,
                     Ok(_) => {
                         if let Ok(v) = serde_json::from_str::<Value>(line.trim()) {
-                            if tx.send(Inbox::Window(v)).is_err() {
+                            if tx.send(Inbox::Window(number, v)).is_err() {
                                 return;
                             }
                         }
                     }
                 }
             }
-            let _ = tx.send(Inbox::Gone);
+            let _ = tx.send(Inbox::Gone(number));
         });
+        if started.is_err() {
+            waiting.fetch_sub(1, Ordering::SeqCst);
+        }
     }
 }
 
+/// Whether the process `pid` is running and is this same program: a
+/// host file left by a host that has ended names a port anything may now
+/// listen on, and a window must not send that anything its agents' keys.
+pub fn is_running_host(pid: u32) -> bool {
+    let Ok(me) = std::env::current_exe() else { return false };
+    let mine = me.file_name().map(|n| n.to_string_lossy().to_lowercase());
+    match image_of(pid) {
+        Some(path) => Path::new(&path).file_name().map(|n| n.to_string_lossy().to_lowercase()) == mine,
+        None => false,
+    }
+}
+
+#[cfg(windows)]
+fn image_of(pid: u32) -> Option<String> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    // SAFETY: a handle opened here is closed here; the buffer outlives the call.
+    unsafe {
+        let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if handle.is_null() {
+            return None;
+        }
+        let mut buf = [0u16; 1024];
+        let mut len = buf.len() as u32;
+        let ok = QueryFullProcessImageNameW(handle, PROCESS_NAME_WIN32, buf.as_mut_ptr(), &mut len);
+        // A process that has ended but whose handle is still held answers
+        // the name too: its exit code says whether it still runs.
+        let mut code = 0u32;
+        let running =
+            windows_sys::Win32::System::Threading::GetExitCodeProcess(handle, &mut code) != 0 && code == 259; // STILL_ACTIVE
+        CloseHandle(handle);
+        (ok != 0 && running).then(|| String::from_utf16_lossy(&buf[..len as usize]))
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn image_of(pid: u32) -> Option<String> {
+    std::fs::read_link(format!("/proc/{pid}/exe")).ok().map(|p| p.display().to_string())
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+fn image_of(pid: u32) -> Option<String> {
+    // Running, and this user's: kill with no signal says so. Its name is
+    // not asked for here; the port is this user's while it runs.
+    let alive = unsafe { libc::kill(pid as libc::pid_t, 0) } == 0;
+    alive.then(|| std::env::current_exe().ok().map(|p| p.display().to_string())).flatten()
+}
+
 /// Starts a host for this state folder, detached from this window, and
-/// waits up to 5 seconds for it to say where it listens.
-pub fn spawn(state: &Path) -> Result<Address, String> {
+/// waits up to 5 seconds for it to say where it listens. Also whether it
+/// could be started outside the window's job: where it could not, closing
+/// the window's terminal may end it too.
+pub fn spawn(state: &Path) -> Result<(Address, bool), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let before = Address::read(state);
     let mut cmd = std::process::Command::new(exe);
@@ -417,16 +529,18 @@ pub fn spawn(state: &Path) -> Result<Address, String> {
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
     detached(&mut cmd, true);
+    let mut left_job = true;
     if cmd.spawn().is_err() {
         // A job that does not let its processes leave it refuses the first
-        // way; the host then stays in the job, and still outlives the window.
+        // way; the host then stays in the job, and may end with it.
+        left_job = false;
         detached(&mut cmd, false);
         cmd.spawn().map_err(|e| e.to_string())?;
     }
     let end = Instant::now() + Duration::from_secs(5);
     while Instant::now() < end {
         if let Some(a) = Address::read(state).filter(|a| Some(a) != before.as_ref()) {
-            return Ok(a);
+            return Ok((a, left_job || cfg!(not(windows))));
         }
         std::thread::sleep(Duration::from_millis(50));
     }

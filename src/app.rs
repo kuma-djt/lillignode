@@ -836,6 +836,11 @@ impl<B: AgentBackend> App<B> {
     /// The helper the settings name was started, or not: said once, with
     /// what it is shown, so nobody is surprised that an agent's screen
     /// leaves Lillignode for it.
+    /// A notice said before what is already there.
+    pub fn say_once(&mut self, text: String) {
+        self.say_first(text);
+    }
+
     /// The settings ask that agents keep running, and the background host
     /// could not be reached: said once, and agents run in this window.
     pub fn host_unreachable(&mut self, why: &str) {

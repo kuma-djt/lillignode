@@ -94,6 +94,27 @@ fn main() {
     s.keys(b" and after");
     s.expect("typing reaches the same agent", "before quitting and after");
 
+    // A second connection with the right key is turned away, and does not
+    // cut the attached window off when it goes.
+    {
+        use std::io::{BufRead, BufReader, Write};
+        let text = std::fs::read_to_string(host_file(&sb)).unwrap_or_default();
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+        let port = v["port"].as_u64().unwrap_or(0) as u16;
+        let mut other = std::net::TcpStream::connect(("127.0.0.1", port)).expect("the host listens");
+        let _ = writeln!(other, "{}", serde_json::json!({ "hello": 1, "key": v["key"] }));
+        let mut answer = String::new();
+        let _ = other.set_read_timeout(Some(Duration::from_secs(5)));
+        let _ = BufReader::new(&other).read_line(&mut answer);
+        ok(&sb, "a second window is told the host is busy", answer.contains("busy"), &answer);
+        let _ = writeln!(other, "{}", serde_json::json!({ "send": 1, "b": "WFhY" }));
+        drop(other);
+        std::thread::sleep(Duration::from_millis(500));
+    }
+    s.never("what the turned-away connection sent reaches no agent", "XXX");
+    s.keys(b" still");
+    s.expect("the attached window still drives its agent", "before quitting and after still");
+
     println!("D. The window stopped outright: still there");
     kill(&mut s);
     std::thread::sleep(Duration::from_millis(500));
@@ -118,6 +139,25 @@ fn main() {
         !host_file(&sb).exists(),
         "host.json still there after 30 s",
     );
+
+    println!("F. A host file left by a host that has ended is not trusted");
+    // A port nothing listens on and a process that is not Lillignode.
+    let free = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
+    let stale = serde_json::json!({ "version": 1, "port": free, "key": "0".repeat(32), "pid": 1 });
+    std::fs::write(host_file(&sb), stale.to_string()).unwrap();
+    let mut s = Session::start(&sb);
+    s.expect("Lillignode starts", "No agents yet.");
+    s.new_agent("plain");
+    s.expect("an agent starts in a new host", "STANDIN READY echo-plain");
+    let pid = host_pid(&sb);
+    ok(&sb, "a new host was started in its place", pid.is_some_and(|p| p != 1), &format!("{pid:?}"));
+    s.raw(CTRL_Q);
+    s.keys(b"x");
+    s.expect("closing asks", "? y / n");
+    s.keys(b"y");
+    s.expect("it is closed", "No agents yet.");
+    drop(s.quit("quit", false));
+    stop_host(&sb);
 
     let _ = std::fs::remove_dir_all(&sb.root);
     println!("\nAll checks passed.");
