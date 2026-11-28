@@ -136,24 +136,24 @@ fn reason(waiting_for: &str) -> Option<&'static str> {
 /// sessions and are passed over.
 pub fn read(out: &[u8]) -> Reading {
     let Ok(text) = std::str::from_utf8(out) else {
-        return Reading::Unknown("the list was not text".into());
+        return Reading::Unknown("Claude Code's list could not be read".into());
     };
     let Ok(value) = serde_json::from_str::<Value>(text.trim()) else {
-        return Reading::Unknown("the list was not JSON".into());
+        return Reading::Unknown("Claude Code's list could not be read".into());
     };
     let Some(items) = value.as_array() else {
-        return Reading::Unknown("the list was not a list".into());
+        return Reading::Unknown("Claude Code's list could not be read".into());
     };
     let mut sessions = Vec::new();
     for item in items {
         let Some(kind) = item.get("kind").and_then(Value::as_str) else {
-            return Reading::Unknown("an entry had no kind".into());
+            return Reading::Unknown("Claude Code's list is not in a form this version reads".into());
         };
         if kind != "background" {
             continue;
         }
         let Some(id) = item.get("id").and_then(Value::as_str).filter(|id| !id.is_empty()) else {
-            return Reading::Unknown("a background session had no id".into());
+            return Reading::Unknown("Claude Code's list is not in a form this version reads".into());
         };
         let text = |name: &str| item.get(name).and_then(Value::as_str).map(str::to_string);
         let state = match item.get("state").and_then(Value::as_str) {
@@ -222,7 +222,7 @@ impl BgList {
         let late = list.read_at.and_then(|at| now.duration_since(at).ok()).is_some_and(|age| age > STALE);
         // One already Unknown keeps its own reason.
         if late && list.unknown.is_none() {
-            let why = "not read for a while".to_string();
+            let why = "Claude Code's list has not been read for a while".to_string();
             for s in &mut list.sessions {
                 s.state = BgState::Unknown(why.clone());
             }
@@ -286,7 +286,7 @@ pub fn ask(program: &Path) -> Reading {
     if !status.success() {
         Reading::Unknown("Claude Code's list ended with an error".into())
     } else if out.len() > MOST_BYTES {
-        Reading::Unknown("the list was too long to read".into())
+        Reading::Unknown("Claude Code's list was too long to read".into())
     } else {
         read(&out)
     }
@@ -435,11 +435,14 @@ mod tests {
         let mut list = BgList::default();
         list.take(read(SEEN.as_bytes()), SystemTime::UNIX_EPOCH);
         assert_eq!(list.needing_you(), 1);
-        list.take(Reading::Unknown("the list was not JSON".into()), SystemTime::UNIX_EPOCH);
+        list.take(Reading::Unknown("Claude Code's list could not be read".into()), SystemTime::UNIX_EPOCH);
         assert_eq!(list.sessions.len(), 2, "kept");
-        assert!(list.sessions.iter().all(|s| s.state == BgState::Unknown("the list was not JSON".into())));
+        assert!(list
+            .sessions
+            .iter()
+            .all(|s| s.state == BgState::Unknown("Claude Code's list could not be read".into())));
         assert_eq!(list.needing_you(), 0, "not still said to need you");
-        assert_eq!(list.unknown.as_deref(), Some("the list was not JSON"));
+        assert_eq!(list.unknown.as_deref(), Some("Claude Code's list could not be read"));
         list.take(read(SEEN.as_bytes()), SystemTime::UNIX_EPOCH);
         assert_eq!(list.unknown, None);
         assert_eq!(list.needing_you(), 1);
@@ -454,7 +457,7 @@ mod tests {
         let late = list.as_of(at + STALE + Duration::from_secs(1));
         assert_eq!(late.needing_you(), 0);
         assert!(late.sessions.iter().all(|s| matches!(s.state, BgState::Unknown(_))));
-        assert_eq!(late.unknown.as_deref(), Some("not read for a while"));
+        assert_eq!(late.unknown.as_deref(), Some("Claude Code's list has not been read for a while"));
     }
 
     #[test]

@@ -269,18 +269,20 @@
     const list = state ? state.background : null;
     el("background").hidden = !list;
     if (!list) return;
-    let note = "As Claude Code's own list says. Not running in Lillignode.";
+    const read = list.read_at === null ? "" : " Read " + ago(Math.max(0, state.taken_at - list.read_at)) + " ago.";
+    let note = "Sessions Claude Code runs on its own (claude --bg). What its list says; answer one in Claude Code, with claude attach." + read;
     if (list.read_at === null) note = "Not read yet.";
-    else if (list.unknown) note = "Unknown: " + list.unknown + ". Read " + ago(Math.max(0, state.taken_at - list.read_at)) + " ago.";
+    else if (list.unknown) note = "Unknown: " + list.unknown + "." + read + " The names below are from the last time it could be read.";
     el("background-note").textContent = note;
     const none = list.sessions.length === 0 && list.read_at !== null && !list.unknown;
     const rows = none ? [{ title: "None", words: "", state: "", folder: null }] : list.sessions;
     el("background-list").replaceChildren(...rows.map((s) => {
-      const li = text("li", "background-row" + (s.state === "needs-you" ? " needs-you" : s.state === "unknown" ? " unknown" : ""), "");
+      const li = text("li", "background-row" + (s.state === "needs-you" ? " needs-you" : s.state === "unknown" ? " unknown" : s.state === "failed" ? " failed" : ""), "");
       li.append(text("span", "background-title", s.title));
-      if (s.folder) li.append(text("span", "agent-folder", "  " + s.folder));
+      if (s.folder) li.append(text("span", "agent-folder", "  in " + s.folder));
       li.append(text("span", "background-state", s.words));
       if (s.state === "unknown" && s.why) li.append(text("p", "reporting-line", s.why));
+      if (s.state === "needs-you" && s.id) li.append(text("p", "reporting-line", "Answer it in Claude Code: claude attach " + s.id));
       return li;
     }));
   }
