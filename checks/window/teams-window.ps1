@@ -151,6 +151,13 @@ function Close-Lillignode {
 }
 try {
     New-Item -ItemType Directory -Force "$Out\state-t", "$Out\api", "$Out\docs" | Out-Null
+    # Lillignode does not read a teams.json that others on the machine could
+    # change, and a folder made under C:\ lets every signed-in account change
+    # what is in it. The state folder is made this user's (with the system
+    # and the administrators), as the one under AppData is.
+    $me = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
+    & "$env:SystemRoot\System32\icacls.exe" "$Out\state-t" /inheritance:r /grant:r "*${me}:(OI)(CI)F" '*S-1-5-18:(OI)(CI)F' '*S-1-5-32-544:(OI)(CI)F' | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "The state folder could not be made this user's." }
     $ws = @{ version = 1; focused = 0; agents = @(
         @{ name = 'cmd'; command = 'cmd'; kind = 'program'; args = @(); folder = ("$Out\api" -replace '\\', '/') },
         @{ name = 'cmd'; command = 'cmd'; kind = 'program'; args = @(); folder = ("$Out\docs" -replace '\\', '/') }) }

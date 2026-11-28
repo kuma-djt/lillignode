@@ -162,7 +162,7 @@ Add `"page_can_type": true` beside `"page": true` and the page gets a box under 
 
 ### The Board
 
-The page's third column shows cards from a file you keep beside your workspace, `board.json` (`lillignode --where` says where). Nothing is fetched from anywhere else; without the file the Board says "Nothing on the Board." A `board.json` that others on this machine could change is not shown: the Board says why and what to do. On Windows that is a file or folder that everyone, every signed-in account, every account on the machine, guests or every app may change (a folder under `C:\` made by hand often is; the one under AppData is not); on macOS and Linux, one its group or everyone may write, or that is another account's. A right given to one named account is not looked for.
+The page's third column shows cards from a file you keep beside your workspace, `board.json` (`lillignode --where` says where). Nothing is fetched from anywhere else; without the file the Board says "Nothing on the Board." A `board.json` that others on this machine could change is not shown: the Board says why and what to do. On Windows that is a file or folder that everyone, every signed-in account, every account on the machine, guests or every app may change (a folder under `C:\` made by hand often is; the one under AppData is not); on macOS and Linux, a file or folder its group or everyone may write (a shared folder like `/tmp`, where each keeps their own files, is allowed), or a file that is another account's. A right given to one named account is not looked for.
 
 ```json
 { "cards": [ { "id": "c1", "owner": "Codex (web)", "kind": "decide", "tier": "now",

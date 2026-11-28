@@ -122,6 +122,7 @@ mod windows_change {
             "NU" | "S-1-5-2" => "anyone over the network",
             "AN" | "S-1-5-7" => "anyone not signed in",
             "AC" | "S-1-15-2-1" => "every app package",
+            "S-1-15-2-2" => "every restricted app package",
             "DU" => "every account in the domain",
             _ => return None,
         })
@@ -175,19 +176,24 @@ mod windows_change {
         let entries = list.split_once('(')?.1.trim_end_matches(')');
         for entry in entries.split(")(") {
             let parts: Vec<&str> = entry.split(';').collect();
-            let (Some(kind), Some(flags), Some(right), Some(who)) =
-                (parts.first(), parts.get(1), parts.get(2), parts.last())
-            else {
-                continue;
-            };
-            let Some(named) = broad(who) else { continue };
-            // Only handed down to what is made inside, or a refusal.
-            if flags.contains("IO") || kind.starts_with('D') || kind.starts_with("OD") {
+            let (kind, flags) = (parts[0], parts.get(1).copied().unwrap_or(""));
+            // A refusal takes nothing away from what is looked for here.
+            if matches!(kind, "D" | "OD" | "XD") {
                 continue;
             }
-            // An allowing entry of a kind not read here counts as allowing all.
-            let allowed = if *kind == "A" { rights(right) } else { u32::MAX };
-            if allowed & what != 0 {
+            // Only handed down to what is made inside: not about this one.
+            // The flags are two letters each ("CIOI" is not inheriting only).
+            if flags.as_bytes().chunks(2).any(|flag| flag == b"IO") {
+                continue;
+            }
+            // Any other kind of entry (for some objects, or with a condition
+            // whose text hides whom it is for) is not read: it may allow
+            // anyone anything.
+            if kind != "A" || parts.len() != 6 {
+                return Some("someone, by a rule Lillignode does not read,");
+            }
+            let Some(named) = broad(parts[5]) else { continue };
+            if rights(parts[2]) & what != 0 {
                 return Some(named);
             }
         }
@@ -416,10 +422,12 @@ mod tests {
     fn a_file_others_can_change_is_said_and_one_they_can_only_read_is_not() {
         let dir = scratch("change");
         std::fs::write(dir.join("kept.json"), "{}").unwrap();
-        // Made as this user makes any file: others may read, not change.
+        // Made as this user makes any file: others may read, not change
+        // (set, so a system that makes files open to the group does too).
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755)).unwrap();
             std::fs::set_permissions(dir.join("kept.json"), std::fs::Permissions::from_mode(0o644)).unwrap();
         }
         assert_eq!(others_can_change(&dir.join("kept.json")), None);
@@ -479,10 +487,16 @@ mod tests {
         assert_eq!(broad_writer("(A;ID;0x1200a9;;;BU)", FILE), None);
         // Handed down only to what is made inside, or refused: not a reason.
         assert_eq!(broad_writer("(A;OICIIOID;SDGXGWGR;;;AU)(D;;FA;;;WD)", FILE), None);
+        // "CIOI" is two flags, neither inheriting only: it applies here.
+        assert_eq!(broad_writer("(A;CIOI;FA;;;WD)", FILE), Some("everyone"));
+        // A rule with a condition hides whom it is for: never read as safe.
+        assert!(broad_writer("(XA;;FW;;;WD;(@User.x==1))", FILE).is_some());
+        assert!(broad_writer("(OA;;FW;guid;;S-1-5-21-1-2-3-1004)", FILE).is_some());
+        assert_eq!(broad_writer("(A;;FW;;;S-1-15-2-2)", FILE), Some("every restricted app package"));
         // Written as letters, or a right not known here: a reason.
         assert_eq!(broad_writer("(A;;FW;;;WD)", FILE), Some("everyone"));
         assert_eq!(broad_writer("(A;;ZZ;;;BG)", FILE), Some("guests"));
         // An allowing entry of another kind is taken to allow everything.
-        assert_eq!(broad_writer("(XA;;FR;;;WD)", FILE), Some("everyone"));
+        assert_eq!(broad_writer("(XA;;FR;;;WD)", FILE), Some("someone, by a rule Lillignode does not read,"));
     }
 }
