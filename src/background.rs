@@ -352,7 +352,7 @@ mod tests {
 
     /// What Claude Code 2.1.332 printed on 2026-11-28, with the folders
     /// renamed, and one interactive session beside them.
-    const SEEN: &str = r#"[{"cwd":"C:\\w\\site","id":"67c8f026","kind":"background","name":"probe-done","pid":57652,"sessionId":"67c8f026-58b2-41f8-a3b2-7a91edfc9077","startedAt":1795903184177,"state":"done","status":"idle"},{"cwd":"C:\\w\\site","id":"b431a6e9","kind":"background","name":"probe-ask","pid":63744,"sessionId":"b431a6e9-c8d2-49b1-ab39-7f988442fc42","startedAt":1795903184999,"state":"blocked","status":"waiting","waitingFor":"permission prompt"},{"pid":49568,"cwd":"C:\\w\\other","kind":"interactive","startedAt":1795903313548,"sessionId":"505b1195-a9e7-437c-ab8c-f87b813759d0","name":"try-95","status":"waiting","waitingFor":"permission prompt"}]"#;
+    const SEEN: &str = r#"[{"cwd":"/w/site","id":"67c8f026","kind":"background","name":"probe-done","pid":57652,"sessionId":"67c8f026-58b2-41f8-a3b2-7a91edfc9077","startedAt":1795903184177,"state":"done","status":"idle"},{"cwd":"/w/site","id":"b431a6e9","kind":"background","name":"probe-ask","pid":63744,"sessionId":"b431a6e9-c8d2-49b1-ab39-7f988442fc42","startedAt":1795903184999,"state":"blocked","status":"waiting","waitingFor":"permission prompt"},{"pid":49568,"cwd":"/w/other","kind":"interactive","startedAt":1795903313548,"sessionId":"505b1195-a9e7-437c-ab8c-f87b813759d0","name":"try-95","status":"waiting","waitingFor":"permission prompt"}]"#;
 
     fn sessions(r: Reading) -> Vec<BgSession> {
         match r {
