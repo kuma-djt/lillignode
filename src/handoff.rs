@@ -25,12 +25,12 @@ pub fn agents_env(state: &Path) -> Vec<(String, String)> {
     let mut given = vec![("LILLIGNODE_STATE_DIR".to_string(), state.display().to_string())];
     if let Ok(exe) = std::env::current_exe() {
         given.push(("LILLIGNODE_EXE".to_string(), exe.display().to_string()));
-        // Its folder first on PATH, so `lillignode handoff` is found by name.
+        // Its folder last on PATH, so `lillignode handoff` is found by name
+        // and nothing beside it stands in for a program found earlier.
         if let Some(dir) = exe.parent() {
-            let mut paths = vec![dir.to_path_buf()];
-            if let Some(path) = std::env::var_os("PATH") {
-                paths.extend(std::env::split_paths(&path));
-            }
+            let mut paths: Vec<PathBuf> =
+                std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();
+            paths.push(dir.to_path_buf());
             if let Ok(joined) = std::env::join_paths(paths) {
                 given.push(("PATH".to_string(), joined.to_string_lossy().to_string()));
             }
@@ -48,8 +48,12 @@ pub const MOST_WORDS: usize = 4000;
 /// The most cards that may wait for the person at once.
 pub const MOST_WAITING: usize = 20;
 
-/// A proposal file larger than this is refused unread.
-const MOST_FILE: u64 = 8 * 1024;
+/// A proposal file larger than this is refused unread: room for the most
+/// words in any script, and the rest of the file.
+const MOST_FILE: u64 = 4 * MOST_WORDS as u64 + 2048;
+
+/// No more proposal files than this are read at one look.
+const MOST_AT_ONCE: usize = 25;
 
 /// How long an approved hand-off waits before it is typed, for an Undo.
 pub const UNDO_FOR: Duration = Duration::from_secs(10);
@@ -75,6 +79,11 @@ pub enum CardState {
 }
 
 impl CardState {
+    /// Still for the person to act on: waiting, held, or not sent.
+    pub fn open(&self) -> bool {
+        matches!(self, CardState::Waiting | CardState::Held { .. } | CardState::NotSent(_))
+    }
+
     pub fn slug(&self) -> &'static str {
         match self {
             CardState::Waiting => "waiting",
@@ -105,7 +114,7 @@ impl Card {
     /// A short check of the words, so an approval is bound to the words the
     /// page showed.
     pub fn check(&self) -> String {
-        check(&format!("{}\u{0}{}", self.to, self.words))
+        check(&format!("{}\u{0}{}\u{0}{}", self.id, self.to, self.words))
     }
 }
 
@@ -137,7 +146,23 @@ pub fn bad_words(words: &str) -> Option<String> {
             c as u32
         ));
     }
+    if let Some(c) = words.chars().find(|c| hidden(*c)) {
+        return Some(format!(
+            "the words hold a character that does not show (U+{:04X}); only words that can all be read are typed \
+             into an agent",
+            c as u32
+        ));
+    }
     None
+}
+
+/// A character that shows nothing, or changes how what is around it shows:
+/// with one, the words the person reads are not the words typed.
+pub fn hidden(c: char) -> bool {
+    matches!(c as u32,
+        0x00AD | 0x034F | 0x061C | 0x115F | 0x1160 | 0x17B4 | 0x17B5 | 0x180B..=0x180F
+        | 0x200B..=0x200F | 0x2028..=0x202E | 0x2060..=0x206F | 0x3164 | 0xFE00..=0xFE0F
+        | 0xFEFF | 0xFFA0 | 0xFFF0..=0xFFFB | 0xE0000..=0xE0FFF | 0xF0000..=0x10FFFF)
 }
 
 /// The folder proposals go into, beside the workspace.
@@ -161,14 +186,25 @@ pub fn propose(state: &Path, to: &str, from: Option<&str>, words: &str) -> Resul
         return Err(format!("{waiting} hand-offs are already waiting to be read; none was added"));
     }
     let id = uuid::Uuid::new_v4().simple().to_string();
+    let text = json!({ "version": 1, "to": to, "from": from, "words": words }).to_string();
+    if text.len() as u64 > MOST_FILE {
+        return Err("the hand-off is too long to keep; make the words shorter".into());
+    }
+    // Written whole under another name, then named as one to read: the
+    // window never reads half of it.
+    let part = dir.join(format!("{id}.part"));
     let path = dir.join(format!("{id}.json"));
-    let text = json!({ "version": 1, "id": id, "to": to, "from": from, "words": words }).to_string();
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path)
-        .map_err(|e| format!("{} could not be written ({e})", path.display()))?;
-    std::io::Write::write_all(&mut file, text.as_bytes()).map_err(|e| e.to_string())?;
+    let written = (|| {
+        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&part)?;
+        std::io::Write::write_all(&mut file, text.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&part, &path)
+    })();
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(&part);
+        return Err(format!("{} could not be written ({e})", path.display()));
+    }
     Ok(path)
 }
 
@@ -180,17 +216,24 @@ pub fn take_in(state: &Path, now: SystemTime) -> Vec<Result<Card, String>> {
     let Ok(entries) = std::fs::read_dir(&dir) else { return Vec::new() };
     let mut found: Vec<(SystemTime, PathBuf)> = entries
         .filter_map(Result::ok)
-        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file() && !t.is_symlink()))
         .map(|e| (e.metadata().and_then(|m| m.modified()).unwrap_or(now), e.path()))
         .filter(|(_, p)| p.extension().is_some_and(|x| x == "json"))
         .collect();
     found.sort();
+    found.truncate(MOST_AT_ONCE);
     let mut out = Vec::new();
     for (_, path) in found {
-        let read = std::fs::metadata(&path)
-            .ok()
-            .filter(|m| m.len() <= MOST_FILE)
-            .and_then(|_| std::fs::read_to_string(&path).ok());
+        // Looked at without following a link, and read only if still a
+        // plain file of a size that can be a hand-off.
+        let plain =
+            std::fs::symlink_metadata(&path).ok().filter(|m| m.file_type().is_file() && m.len() <= MOST_FILE);
+        let read = plain.and_then(|_| {
+            let file = std::fs::File::open(&path).ok()?;
+            let mut text = String::new();
+            std::io::Read::read_to_string(&mut std::io::Read::take(file, MOST_FILE), &mut text).ok()?;
+            Some(text)
+        });
         let _ = std::fs::remove_file(&path);
         out.push(match read {
             None => Err("a hand-off that was too large, or could not be read, was refused".into()),
@@ -208,11 +251,8 @@ fn card_from(text: &str, now: SystemTime) -> Result<Card, String> {
     if let Some(why) = bad_words(words) {
         return Err(format!("a hand-off for {} was refused: {why}", clip(to)));
     }
-    let id = v["id"]
-        .as_str()
-        .filter(|i| i.len() == 32 && i.bytes().all(|b| b.is_ascii_hexdigit()))
-        .map(str::to_string)
-        .unwrap_or_else(|| uuid::Uuid::new_v4().simple().to_string());
+    // The window's own id, never one from the file.
+    let id = uuid::Uuid::new_v4().simple().to_string();
     Ok(Card {
         id,
         from: v["from"].as_str().filter(|f| !f.trim().is_empty()).map(clip),
@@ -232,8 +272,6 @@ fn clip(text: &str) -> String {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Cards {
     pub cards: Vec<Card>,
-    /// What was refused on the way in, newest last, so it can be said.
-    pub refused: Vec<String>,
 }
 
 impl Cards {
@@ -247,7 +285,7 @@ impl Cards {
     }
 
     pub fn waiting(&self) -> usize {
-        self.cards.iter().filter(|c| matches!(c.state, CardState::Waiting | CardState::Held { .. })).count()
+        self.cards.iter().filter(|c| c.state.open()).count()
     }
 
     pub fn get_mut(&mut self, id: &str) -> Option<&mut Card> {
@@ -256,13 +294,8 @@ impl Cards {
 
     /// Only the newest finished cards are kept.
     fn forget_old(&mut self) {
-        let done: Vec<usize> = self
-            .cards
-            .iter()
-            .enumerate()
-            .filter(|(_, c)| !matches!(c.state, CardState::Waiting | CardState::Held { .. }))
-            .map(|(i, _)| i)
-            .collect();
+        let done: Vec<usize> =
+            self.cards.iter().enumerate().filter(|(_, c)| !c.state.open()).map(|(i, _)| i).collect();
         if done.len() > KEEP_DONE {
             let drop: Vec<usize> = done[..done.len() - KEEP_DONE].to_vec();
             let mut i = 0;
@@ -313,6 +346,25 @@ mod tests {
         assert!(bad_words("an escape \u{1b}[2J").unwrap().contains("U+001B"));
         assert!(bad_words("a carriage\rreturn").is_some());
         assert!(bad_words(&"x".repeat(MOST_WORDS + 1)).unwrap().contains("at most"));
+        for sly in [
+            "run\u{202E}evil",
+            "a\u{2066}b",
+            "tag\u{E0041}",
+            "zero\u{200B}width",
+            "soft\u{AD}hy",
+            "vs\u{FE0F}",
+        ] {
+            assert!(bad_words(sly).unwrap().contains("does not show"), "{sly:?}");
+        }
+        assert!(bad_words("日本語のテスト, émigré, naïve").is_none());
+        let state_cjk = folder_for_test("cjk");
+        assert!(
+            propose(&state_cjk, "a", None, &"語".repeat(MOST_WORDS)).is_ok(),
+            "the most words in any script fit"
+        );
+        assert_eq!(take_in(&state_cjk, SystemTime::now()).len(), 1);
+        assert!(take_in(&state_cjk, SystemTime::now()).is_empty());
+        let _ = std::fs::remove_dir_all(&state_cjk);
         let state = folder_for_test("bad");
         assert!(propose(&state, "a", None, "\u{7}").is_err());
         // Written by something else, past the command: refused on the way in.

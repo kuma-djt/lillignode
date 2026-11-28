@@ -423,9 +423,10 @@ pub struct Workspace<B: AgentBackend> {
     /// Lines of the saved workspace this Lillignode does not know, saved
     /// back as they were read.
     saved_other: serde_json::Map<String, serde_json::Value>,
-    /// The name of the agent marked as the lead, if one is. Saved as
-    /// `"lead"` beside the agents. A name no agent has is no lead.
-    lead: Option<String>,
+    /// The agent marked as the lead, if one is, by its name and folder,
+    /// which together name one agent. Saved as `"lead"` beside the agents.
+    /// One no agent has is no lead.
+    lead: Option<(String, std::path::PathBuf)>,
 }
 
 impl<B: AgentBackend> Workspace<B> {
@@ -447,8 +448,8 @@ impl<B: AgentBackend> Workspace<B> {
 
     /// The agent marked as the lead, if one is.
     pub fn lead(&self) -> Option<AgentKey> {
-        let name = self.lead.as_deref()?;
-        self.entries.iter().find(|e| e.name() == name).map(Entry::key)
+        let (name, folder) = self.lead.as_ref()?;
+        self.entries.iter().find(|e| e.name() == *name && e.saved.folder == *folder).map(Entry::key)
     }
 
     /// Makes this agent the lead, or, if it is already, no agent. Returns
@@ -456,12 +457,12 @@ impl<B: AgentBackend> Workspace<B> {
     /// agent.
     pub fn toggle_lead(&mut self, agent: AgentKey) -> Option<(bool, String)> {
         let entry = self.by_key(agent)?;
-        let (name, label) = (entry.name(), entry.label());
+        let (name, folder, label) = (entry.name(), entry.saved.folder.clone(), entry.label());
         if self.lead() == Some(agent) {
             self.lead = None;
             Some((false, label))
         } else {
-            self.lead = Some(name);
+            self.lead = Some((name, folder));
             Some((true, label))
         }
     }
@@ -683,8 +684,11 @@ impl<B: AgentBackend> Workspace<B> {
         self.focused = saved.focused.filter(|&i| i < self.entries.len()).unwrap_or(0);
         self.saved_other = saved.other;
         self.lead = match self.saved_other.remove("lead") {
-            Some(serde_json::Value::String(name)) => Some(name),
-            _ => None,
+            Some(v) => match (v["name"].as_str(), v["folder"].as_str()) {
+                (Some(name), Some(folder)) => Some((name.to_string(), folder.into())),
+                _ => None,
+            },
+            None => None,
         };
         report
     }
@@ -1056,8 +1060,8 @@ impl<B: AgentBackend> Workspace<B> {
             focused: self.focused_index(),
             other: {
                 let mut other = self.saved_other.clone();
-                if let Some(name) = self.lead.as_ref().filter(|_| self.lead().is_some()) {
-                    other.insert("lead".into(), serde_json::Value::String(name.clone()));
+                if let Some((name, folder)) = self.lead.as_ref().filter(|_| self.lead().is_some()) {
+                    other.insert("lead".into(), serde_json::json!({ "name": name, "folder": folder }));
                 }
                 other
             },

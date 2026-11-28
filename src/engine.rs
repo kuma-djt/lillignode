@@ -455,16 +455,10 @@ impl<B: AgentBackend> Engine<B> {
         }
         let to = to.trim();
         let entries = self.ws.entries();
-        entries
-            .iter()
-            .find(|e| e.label().eq_ignore_ascii_case(to))
-            .or_else(|| {
-                let named: Vec<&Entry> =
-                    entries.iter().filter(|e| e.name().eq_ignore_ascii_case(to)).collect();
-                // A name two agents share names neither.
-                (named.len() == 1).then(|| named[0])
-            })
-            .map(Entry::key)
+        // A label, or a name, that two agents share names neither.
+        let only = |found: Vec<&Entry>| (found.len() == 1).then(|| found[0].key());
+        only(entries.iter().filter(|e| e.label().eq_ignore_ascii_case(to)).collect())
+            .or_else(|| only(entries.iter().filter(|e| e.name().eq_ignore_ascii_case(to)).collect()))
     }
 
     /// A hand-off proposed from the page, by the person.
@@ -478,10 +472,11 @@ impl<B: AgentBackend> Engine<B> {
         if let Some(why) = crate::handoff::bad_words(&words) {
             return Err(why);
         }
+        let clip = |t: String| t.chars().filter(|c| !c.is_control()).take(80).collect::<String>();
         let card = crate::handoff::Card {
             id: uuid::Uuid::new_v4().simple().to_string(),
-            from,
-            to,
+            from: from.map(clip),
+            to: clip(to),
             words,
             made_at: SystemTime::now(),
             state: crate::handoff::CardState::Waiting,

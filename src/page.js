@@ -291,8 +291,9 @@
   // shown whole, what became of it, and only the buttons its state allows.
   let handingNow = false;
   function shownWords(words) {
-    // Every character that is not plain text is shown as what it is.
-    return words.replace(/\t/g, "\u2192").replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u2064\uFEFF]/g, (c) => "[U+" + c.charCodeAt(0).toString(16).toUpperCase().padStart(4, "0") + "]");
+    // Lillignode refuses words with characters that do not show; any that
+    // reach here anyway are shown as what they are.
+    return words.replace(/[\u00AD\u034F\u061C\u115F\u1160\u180B-\u180F\u200B-\u200F\u2028-\u202E\u2060-\u206F\u3164\uFE00-\uFE0F\uFEFF\uFFA0]|[\u{E0000}-\u{E0FFF}]/gu, (c) => "[U+" + c.codePointAt(0).toString(16).toUpperCase().padStart(4, "0") + "]");
   }
   function hand(body, said) {
     if (handingNow || !state || !state.handoffs) return;
@@ -327,8 +328,27 @@
     el("make-lead").hidden = !h;
     if (!h) return;
     const list = el("handoffs-list");
-    const cards = h.cards.slice().reverse();
-    list.replaceChildren(...cards.map((c) => {
+    // Oldest first, and each card kept where it is: a new one is added at
+    // the end, never above the one under the pointer, and a card is drawn
+    // again only when what it says changes.
+    const cards = h.cards;
+    const drawn = new Map([...list.children].filter((li) => li.dataset.id).map((li) => [li.dataset.id, li]));
+    [...list.children].filter((li) => !li.dataset.id).forEach((li) => li.remove());
+    cards.forEach((c) => {
+      const sign = c.state + "|" + c.check + "|" + (c.to_label || "") + "|" + (c.why || "");
+      const old = drawn.get(c.id);
+      drawn.delete(c.id);
+      if (old && old.dataset.sign === sign) {
+        if (c.state === "held") old.querySelector(".handoff-state").textContent = "Sending in " + Math.max(0, Math.ceil((c.due - Date.now()) / 1000)) + " s.";
+        return;
+      }
+      const li = cardItem(c);
+      li.dataset.sign = sign;
+      if (old) old.replaceWith(li);
+      else list.append(li);
+    });
+    drawn.forEach((li) => li.remove());
+    function cardItem(c) {
       const li = text("li", "handoff " + c.state, "");
       li.dataset.id = c.id;
       const to = c.to_label || c.to + " (no agent has this name now)";
@@ -351,7 +371,7 @@
       }
       if (c.state === "held") li.append(button("Undo", "undo", act("undo")));
       return li;
-    }));
+    }
     if (!cards.length) list.replaceChildren(text("li", "quiet", "No hand-offs. An agent proposes one with lillignode handoff; or propose one below."));
     // The form's choices: the crew by name, the lead first for "To".
     const to = el("handoff-to");

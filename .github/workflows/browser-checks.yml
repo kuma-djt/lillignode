@@ -53,6 +53,8 @@ jobs:
         run: node checks/page/faces-check.mjs out/faces
       - name: Claude Code's background sessions
         run: node checks/page/background-check.mjs out/background
+      - name: The lead and hand-offs
+        run: node checks/page/handoff-check.mjs out/handoff
       - name: Keep the pictures
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

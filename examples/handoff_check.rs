@@ -217,7 +217,7 @@ fn main() {
     let saved = std::fs::read_to_string(sb.state.join("workspace.json")).unwrap_or_default();
     check(
         "the lead is saved with the workspace",
-        saved.contains("\"lead\":\"Claude Code\"") || saved.contains("\"lead\": \"Claude Code\""),
+        saved.contains("\"lead\"") && saved.contains("\"name\": \"Claude Code\""),
         &saved,
     );
     let crew = std::process::Command::new(&sb.exe)

@@ -199,10 +199,13 @@ fn crew_command(state_dir: &Result<std::path::PathBuf, String>) -> ExitCode {
         println!("No agents are saved in this workspace.");
         return ExitCode::SUCCESS;
     }
-    let lead = saved.other.get("lead").and_then(|v| v.as_str()).map(str::to_string);
+    let lead = saved.other.get("lead").and_then(|v| {
+        Some((v["name"].as_str()?.to_string(), std::path::PathBuf::from(v["folder"].as_str()?)))
+    });
     for agent in &saved.agents {
         let folder = agent.folder.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        let mark = if lead.as_deref() == Some(agent.name.as_str()) { "   (the lead)" } else { "" };
+        let is_lead = lead.as_ref().is_some_and(|(name, f)| *name == agent.name && *f == agent.folder);
+        let mark = if is_lead { "   (the lead)" } else { "" };
         println!("{} ({folder}){mark}", agent.name);
     }
     if lead.is_some() {

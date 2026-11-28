@@ -395,6 +395,20 @@ fn serve(sb: &Sandbox, port: u16, can_type: bool, can_act: bool) {
                 s.raw(&[4]);
                 println!("DONE end");
             }
+            // A hand-off proposed the way an agent proposes one: the
+            // command, beside this run's workspace. "to|from|words".
+            ("handoff", spec) => {
+                let mut parts = spec.trim().splitn(3, '|');
+                let (to, from, words) =
+                    (parts.next().unwrap_or(""), parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+                let mut cmd = std::process::Command::new(&sb.exe);
+                cmd.args(["handoff", "--to", to, "--text", words]).env("LILLIGNODE_STATE_DIR", &sb.state);
+                if !from.is_empty() {
+                    cmd.args(["--from", from]);
+                }
+                let ok = cmd.output().is_ok_and(|o| o.status.success());
+                println!("DONE handoff {}", if ok { "proposed" } else { "refused" });
+            }
             // What the stand-in for Claude Code's list prints from now on.
             ("bglist", which) => {
                 std::fs::write(sb.root.join("bg-list.json"), bg_list(which.trim())).unwrap();
