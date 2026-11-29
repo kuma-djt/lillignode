@@ -528,7 +528,8 @@ impl<B: AgentBackend> Engine<B> {
         handoff: crate::lead_gnomes::Gnome,
         claude_folder: Option<std::path::PathBuf>,
     ) {
-        self.lead = Some(Lead { reentry: Some(reentry), handoff: Some(handoff), claude_folder, ..Lead::default() });
+        self.lead =
+            Some(Lead { reentry: Some(reentry), handoff: Some(handoff), claude_folder, ..Lead::default() });
     }
 
     /// Why a lead gnome stopped, once one has: said once.
@@ -610,7 +611,8 @@ impl<B: AgentBackend> Engine<B> {
 
         // Hand-off: a checklist for each new card from a Claude Code agent.
         if let (Some(gnome), Some((cards, _))) = (lead.handoff.as_ref(), self.handoffs.as_ref()) {
-            let projects = lead.claude_folder.as_deref().or(self.ws.claude_folder()).map(|f| f.join("projects"));
+            let projects =
+                lead.claude_folder.as_deref().or(self.ws.claude_folder()).map(|f| f.join("projects"));
             for c in &cards.cards {
                 if lead.checklists.contains_key(&c.id) || lead.card_asking.values().any(|(id, _)| *id == c.id)
                 {
