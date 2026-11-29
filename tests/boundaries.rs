@@ -29,6 +29,7 @@ const ENGINE: &[&str] = &[
     "helper",
     "host",
     "kind",
+    "lead_gnomes",
     "local",
     "remote",
     "snapshot",

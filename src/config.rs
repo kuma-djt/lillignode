@@ -162,6 +162,9 @@ pub struct Config {
     /// Show, on the page, the tool servers each agent of yours has, read
     /// without starting them. Off unless `"page_settings": true`.
     pub page_settings: bool,
+    /// The lead gnomes' folder (with reentry/ and handoff/ in it): the
+    /// catch-up line and the hand-off checklist on the page. Off unless named.
+    pub lead_gnomes: Option<std::path::PathBuf>,
     /// The page may offer a notification, with a sound, when an agent comes
     /// to need you. Off unless `"page_notify": true`.
     pub page_notify: bool,
@@ -291,6 +294,7 @@ impl Default for Config {
             page_can_act: false,
             page_can_start: false,
             page_settings: false,
+            lead_gnomes: None,
             page_notify: false,
             withheld_anyway: Vec::new(),
             board_adapter: None,
@@ -351,6 +355,7 @@ struct File {
     page_can_act: Option<bool>,
     page_can_start: Option<bool>,
     page_settings: Option<bool>,
+    lead_gnomes: Option<std::path::PathBuf>,
     page_notify: Option<bool>,
     board_adapter: Option<BoardAdapter>,
     helper: Option<BoardAdapter>,
@@ -439,6 +444,13 @@ fn parse(text: &str) -> Result<Config, String> {
             return Err("add \"page\": true, or take out \"page_settings\", which needs it".to_string());
         }
         on => on.unwrap_or(false),
+    };
+    config.lead_gnomes = match file.lead_gnomes {
+        // What they say is shown only on the page.
+        Some(_) if !config.page => {
+            return Err("add \"page\": true, or take out \"lead_gnomes\", which needs it".to_string());
+        }
+        folder => folder,
     };
     config.board_adapter = match file.board_adapter {
         // The Board is only on the page.

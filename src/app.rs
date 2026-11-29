@@ -2575,6 +2575,10 @@ impl<B: AgentBackend> App<B> {
         for (seat, why) in std::mem::take(&mut self.engine.ws.kit_problems) {
             self.say_first(format!("{seat} was started without the connector: {why}."));
         }
+        // A lead gnome stopped: said once; the page goes on without it.
+        if let Some(why) = self.engine.lead_gnome_stopped() {
+            self.say_first(format!("The lead gnomes: {why}. The page goes on without them; start Lillignode again to start them again."));
+        }
         // The helper stopped: said once, so no one waits for guesses.
         if let (false, Some((command, Some(why)))) = (self.helper_stop_said, self.engine.helper_state()) {
             self.helper_stop_said = true;

@@ -39,6 +39,8 @@ pub struct AgentCopy {
     pub kind: AgentKind,
     /// Its kind as a person reads it ("Grok Build" for a program started as grok).
     pub kind_name: &'static str,
+    /// What the re-entry gnome says it needs now, when the lead gnomes are on.
+    pub catch_up: Option<crate::lead_gnomes::CatchUp>,
     /// Whether its program is running, or how it ended.
     pub program: Status,
     /// What it last said it is doing. None once its program is not
@@ -120,6 +122,8 @@ pub struct HandoffCopy {
     pub to_label: Option<String>,
     /// Approved, and held back by the person's unfinished line in this agent.
     pub waiting_for: Option<String>,
+    /// The hand-off gnome's checklist for this card, when there is one.
+    pub checklist: Option<String>,
 }
 
 impl StateCopy {

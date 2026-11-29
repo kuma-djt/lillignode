@@ -1370,6 +1370,7 @@ fn handoff_json(h: &crate::snapshot::HandoffCopy) -> Value {
         "why": match &c.state { CardState::NotSent(why) => Some(why.clone()), _ => None },
         // Held back by the person's unfinished line in that agent.
         "waiting_for": h.waiting_for,
+        "checklist": h.checklist,
     })
 }
 
@@ -1423,6 +1424,7 @@ fn agent_json(agent: &AgentCopy, front: bool) -> Value {
         "label": agent.label,
         "kind": agent.kind.saved_word(),
         "kind_name": agent.kind_name,
+        "catch_up": agent.catch_up.as_ref().map(|c| json!({ "needs": c.needs, "line": c.line })),
         "running": agent.is_running(),
         "front": front,
         "state": slug,

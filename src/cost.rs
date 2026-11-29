@@ -571,7 +571,7 @@ impl Reader {
 ///
 /// Ok(None) when it is not there, which includes Claude Code having no
 /// projects folder yet. Err when the folder is there and cannot be listed.
-fn find_record(projects: &Path, conversation: &str) -> Result<Option<PathBuf>, String> {
+pub fn find_record(projects: &Path, conversation: &str) -> Result<Option<PathBuf>, String> {
     let name = format!("{conversation}.jsonl");
     let folders = match std::fs::read_dir(projects) {
         Ok(folders) => folders,

@@ -388,6 +388,25 @@ const ENTER_SETTLED: std::time::Duration = std::time::Duration::from_millis(500)
 const ENTER_GIVE_UP: std::time::Duration = std::time::Duration::from_secs(8);
 const ENTER_GIVE_UP_PER_CHAR: std::time::Duration = std::time::Duration::from_millis(3);
 
+/// The lead gnomes and what they have been asked (see `lead_gnomes`).
+#[derive(Default)]
+struct Lead {
+    reentry: Option<crate::lead_gnomes::Gnome>,
+    handoff: Option<crate::lead_gnomes::Gnome>,
+    next_id: u64,
+    /// What each agent was last asked about: its status word and when its text last changed.
+    asked: std::collections::HashMap<AgentKey, (String, SystemTime)>,
+    /// Questions out: id, the agent, when.
+    asking: std::collections::HashMap<u64, (AgentKey, std::time::Instant)>,
+    catch_up: std::collections::HashMap<AgentKey, crate::lead_gnomes::CatchUp>,
+    /// Questions out about cards: id, the card's id, when.
+    card_asking: std::collections::HashMap<u64, (String, std::time::Instant)>,
+    checklists: std::collections::HashMap<String, Result<String, String>>,
+    stop_said: bool,
+    /// Where Claude Code keeps its records, found at start (cost need not be on).
+    claude_folder: Option<std::path::PathBuf>,
+}
+
 pub struct Engine<B: AgentBackend> {
     /// The open agents and what became of each.
     pub ws: Workspace<B>,
@@ -432,6 +451,8 @@ pub struct Engine<B: AgentBackend> {
     connector: Option<std::path::PathBuf>,
     crew_written: Option<std::time::Instant>,
     crew_text: Option<String>,
+    /// The lead gnomes, when the settings name them.
+    lead: Option<Lead>,
     /// Approved hand-offs held back by the person's unfinished line: card id, agent's label.
     draft_waits: std::collections::HashMap<String, String>,
     /// Quitting is to stop every agent, even those the background host
@@ -483,6 +504,7 @@ impl<B: AgentBackend> Engine<B> {
             connector: None,
             crew_written: None,
             crew_text: None,
+            lead: None,
             draft_waits: std::collections::HashMap::new(),
             stop_on_quit: false,
             background_all: false,
@@ -497,6 +519,160 @@ impl<B: AgentBackend> Engine<B> {
     /// Hands the engine the advisory helper the settings name.
     pub fn set_helper(&mut self, helper: Helper) {
         self.helper = Some(helper);
+    }
+
+    /// Hands the engine the lead gnomes (see `lead_gnomes`).
+    pub fn set_lead_gnomes(
+        &mut self,
+        reentry: crate::lead_gnomes::Gnome,
+        handoff: crate::lead_gnomes::Gnome,
+        claude_folder: Option<std::path::PathBuf>,
+    ) {
+        self.lead = Some(Lead { reentry: Some(reentry), handoff: Some(handoff), claude_folder, ..Lead::default() });
+    }
+
+    /// Why a lead gnome stopped, once one has: said once.
+    pub fn lead_gnome_stopped(&mut self) -> Option<String> {
+        let lead = self.lead.as_mut()?;
+        if lead.stop_said {
+            return None;
+        }
+        let why = [&lead.reentry, &lead.handoff].into_iter().find_map(|g| {
+            g.as_ref().and_then(|g| g.stopped().map(|w| format!("the {} gnome stopped: {w}", g.name())))
+        })?;
+        lead.stop_said = true;
+        Some(why)
+    }
+
+    /// Asks the re-entry gnome about each agent whose status or screen has
+    /// settled since it was last asked, and the hand-off gnome about each
+    /// new card from a Claude Code agent; takes the answers that came in time.
+    fn tend_lead(&mut self, now: SystemTime, clock: std::time::Instant) {
+        let Some(lead) = self.lead.as_mut() else { return };
+        let entries = self.ws.entries();
+        // Re-entry: one question per settled status and screen.
+        if let Some(gnome) = lead.reentry.as_ref() {
+            for e in entries.iter().filter(|e| e.is_running()) {
+                let status = match (e.needs_you(), e.own_status()) {
+                    (Some(_), _) => "needs-you",
+                    (None, Some(AgentStatus::Working | AgentStatus::WorkingQuiet(_))) => "working",
+                    (None, Some(AgentStatus::Done)) => "done",
+                    (None, Some(AgentStatus::Idle)) => "idle",
+                    _ => "unknown",
+                };
+                let Some(at) = e.term.text_changed_at() else { continue };
+                let still = now.duration_since(at).unwrap_or_default() >= std::time::Duration::from_secs(1);
+                let seen = (status.to_string(), at);
+                if !still || lead.asked.get(&e.key()) == Some(&seen) {
+                    continue;
+                }
+                lead.next_id += 1;
+                let screen = crate::lead_gnomes::screen_lines(&e.term.screen().contents());
+                gnome.ask(
+                    lead.next_id,
+                    serde_json::json!({ "agent": e.label(), "status": status, "screen": screen }),
+                );
+                lead.asked.insert(e.key(), seen);
+                lead.asking.insert(lead.next_id, (e.key(), clock));
+            }
+            let mut done = Vec::new();
+            for (id, (agent, at)) in &lead.asking {
+                match gnome.answer(*id) {
+                    Some((answer, came)) if came.duration_since(*at) <= crate::lead_gnomes::ANSWER_WITHIN => {
+                        match crate::lead_gnomes::read_catch_up(&answer) {
+                            Some(c) => {
+                                lead.catch_up.insert(*agent, c);
+                            }
+                            None => {
+                                lead.catch_up.remove(agent);
+                            }
+                        }
+                        done.push(*id);
+                    }
+                    Some(_) => done.push(*id),
+                    None if clock.duration_since(*at) > crate::lead_gnomes::ANSWER_WITHIN => {
+                        // Late is no answer: an old line is not kept either.
+                        lead.catch_up.remove(agent);
+                        done.push(*id);
+                    }
+                    None => {}
+                }
+            }
+            for id in done {
+                lead.asking.remove(&id);
+            }
+            let keep: Vec<u64> = lead.asking.keys().copied().collect();
+            gnome.forget_all_but(&keep);
+        }
+        let live: Vec<AgentKey> = entries.iter().filter(|e| e.is_running()).map(|e| e.key()).collect();
+        lead.catch_up.retain(|k, _| live.contains(k));
+        lead.asked.retain(|k, _| live.contains(k));
+
+        // Hand-off: a checklist for each new card from a Claude Code agent.
+        if let (Some(gnome), Some((cards, _))) = (lead.handoff.as_ref(), self.handoffs.as_ref()) {
+            let projects = lead.claude_folder.as_deref().or(self.ws.claude_folder()).map(|f| f.join("projects"));
+            for c in &cards.cards {
+                if lead.checklists.contains_key(&c.id) || lead.card_asking.values().any(|(id, _)| *id == c.id)
+                {
+                    continue;
+                }
+                let Some(from) = c.from.as_deref() else { continue };
+                let Some(e) = entries.iter().find(|e| e.label() == from && e.kind() == AgentKind::ClaudeCode)
+                else {
+                    continue;
+                };
+                let record = match (&projects, e.saved.conversation.as_deref()) {
+                    (Some(p), Some(id)) if id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') => {
+                        crate::cost::find_record(p, id).ok().flatten()
+                    }
+                    _ => None,
+                };
+                let Some(record) = record else {
+                    lead.checklists
+                        .insert(c.id.clone(), Err("its conversation record was not found".to_string()));
+                    continue;
+                };
+                // The stretch since this agent's last hand-off, or all of it.
+                let since = cards
+                    .cards
+                    .iter()
+                    .filter(|o| o.id != c.id && o.from.as_deref() == Some(from) && o.made_at < c.made_at)
+                    .map(|o| o.made_at)
+                    .max()
+                    .map(crate::lead_gnomes::utc_text);
+                lead.next_id += 1;
+                gnome.ask(
+                    lead.next_id,
+                    serde_json::json!({ "agent": from, "record": record.display().to_string(), "since": since }),
+                );
+                lead.card_asking.insert(lead.next_id, (c.id.clone(), clock));
+            }
+            let mut done = Vec::new();
+            for (id, (card, at)) in &lead.card_asking {
+                match gnome.answer(*id) {
+                    Some((answer, came)) if came.duration_since(*at) <= crate::lead_gnomes::ANSWER_WITHIN => {
+                        lead.checklists.insert(card.clone(), crate::lead_gnomes::read_checklist(&answer));
+                        done.push(*id);
+                    }
+                    Some(_) => {
+                        lead.checklists.insert(card.clone(), Err("its answer came too late".to_string()));
+                        done.push(*id);
+                    }
+                    None if clock.duration_since(*at) > crate::lead_gnomes::ANSWER_WITHIN => {
+                        lead.checklists.insert(card.clone(), Err("no answer in time".to_string()));
+                        done.push(*id);
+                    }
+                    None => {}
+                }
+            }
+            for id in done {
+                lead.card_asking.remove(&id);
+            }
+            let keep: Vec<u64> = lead.card_asking.keys().copied().collect();
+            gnome.forget_all_but(&keep);
+            let ids: Vec<&str> = cards.cards.iter().map(|c| c.id.as_str()).collect();
+            lead.checklists.retain(|id, _| ids.contains(&id.as_str()));
+        }
     }
 
     /// Lets hand-offs be proposed, from files in `state`'s hand-off folder
@@ -902,6 +1078,7 @@ impl<B: AgentBackend> Engine<B> {
     /// a time; a cost could not be read; a cost warning was passed.
     pub fn settle(&mut self) {
         self.consult_helper(SystemTime::now(), std::time::Instant::now());
+        self.tend_lead(SystemTime::now(), std::time::Instant::now());
         self.tend_handoffs(SystemTime::now(), std::time::Instant::now());
         self.tend_enters(std::time::Instant::now());
         self.write_crew(std::time::Instant::now());
@@ -1024,6 +1201,7 @@ impl<B: AgentBackend> Engine<B> {
                 label: e.label(),
                 kind: e.kind(),
                 kind_name: e.kind().shown_name(&e.saved.command),
+                catch_up: self.lead.as_ref().and_then(|l| l.catch_up.get(&e.key()).cloned()),
                 program: e.status.clone(),
                 status: e.reported(),
                 needs_you: e.needs_you(),
@@ -1081,6 +1259,11 @@ impl<B: AgentBackend> Engine<B> {
                     .iter()
                     .map(|c| crate::snapshot::HandoffCopy {
                         waiting_for: self.draft_waits.get(&c.id).cloned(),
+                        checklist: self
+                            .lead
+                            .as_ref()
+                            .and_then(|l| l.checklists.get(&c.id))
+                            .and_then(|r| r.as_ref().ok().cloned()),
                         card: c.clone(),
                         check: c.check(),
                         to_label: self

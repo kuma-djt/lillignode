@@ -244,3 +244,8 @@ h1{font-size:30px;line-height:38px;font-weight:600;letter-spacing:-.02em;margin-
   *:not(.bar){animation:none!important;transition:none!important}
   .gnomes{display:none}
 }
+/* The catch-up box: what each agent needs, when you come back. */
+.catchup{border:1px solid rgba(236,236,238,.2);border-radius:8px;padding:12px;margin:8px 8px 12px;display:flex;flex-direction:column;gap:8px}
+.catchup .top{display:flex;align-items:center;gap:8px}
+.catchup .li{display:flex;gap:8px;align-items:flex-start;font-size:13px;line-height:1.4}
+.card .chk{margin:8px 0 0;font-size:12px;line-height:1.45}

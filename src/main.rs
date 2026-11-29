@@ -84,6 +84,7 @@ environment.
 More for the page (the first two are off unless you add them):
   \"page_can_start\": true   start a saved team from the page
   \"page_settings\": true    show the tool servers each agent of yours has (read only)
+  \"lead_gnomes\": \"<folder>\" the catch-up line and hand-off checklist (two scripts, no model)
   \"page_notify\": true      a browser notification when an agent needs you
   \"page_look\": \"cards\"     or \"soft\", \"bold\", \"plain\", \"next\" (the new look, to try)
 A faces folder beside your workspace holds pictures (PNG, JPEG or WebP, at
@@ -468,6 +469,23 @@ fn main() -> ExitCode {
     if let (Some(dir), true) = (&page_folder, app.config.handoffs) {
         app.engine.allow_handoffs(dir.clone());
     }
+    // The lead gnomes, if the settings name their folder: two scripts, run
+    // with this machine's Python. What they say is shown on the page only.
+    if let Some(folder) = app.config.lead_gnomes.clone() {
+        let started = lillignode::lead_gnomes::scripts(&folder).and_then(|(reentry, handoff)| {
+            let python =
+                lillignode::lead_gnomes::find_python().ok_or_else(|| "Python was not found".to_string())?;
+            let r = lillignode::lead_gnomes::Gnome::start("re-entry", &python, &reentry)?;
+            let h = lillignode::lead_gnomes::Gnome::start("hand-off", &python, &handoff)?;
+            Ok((r, h))
+        });
+        match started {
+            Ok((r, h)) => app.engine.set_lead_gnomes(r, h, lillignode::cost::claude_folder_from_env()),
+            Err(why) => app.say_once(format!(
+                "The lead gnomes were not started: {why}. Nothing else changed; the page works without them."
+            )),
+        }
+    }
     if let Some(why) = host_problem {
         app.host_unreachable(&why);
     }
@@ -735,6 +753,7 @@ mod tests {
             "page_can_act",
             "page_can_start",
             "page_settings",
+            "lead_gnomes",
             "page_notify",
             "page_look",
             "board_adapter",

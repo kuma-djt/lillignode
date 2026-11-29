@@ -149,11 +149,44 @@
     if (e.key === "Escape") { if (!$("help").hidden) closeHelp(); else if (!$("review").hidden) closeReview(); }
   });
 
+  // ---------- the catch-up: what each agent needs, when you come back ----------
+  // Lines from the re-entry gnome (a script, no model), only when the lead
+  // gnomes are on. Shown when the page comes back after two minutes away,
+  // and once on load if something needs you; "Got it" puts it away.
+  const catchup = { open: false, hiddenAt: null, shownOnce: false };
+  // A test switch, as ?idle=now: open the catch-up box on load.
+  if (new URLSearchParams(location.search).get("catchup") === "now") catchup.open = true;
+  const AWAY_MS = 120000;
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") { catchup.hiddenAt = Date.now(); return; }
+    if (catchup.hiddenAt && Date.now() - catchup.hiddenAt >= AWAY_MS && state && state.agents.some((a) => a.catch_up)) { catchup.open = true; drawSide(); }
+    catchup.hiddenAt = null;
+  });
+  function catchupBox() {
+    const box = h("section", "catchup");
+    box.setAttribute("aria-label", "While you were away");
+    const top = h("div", "top");
+    top.append(h("span", "h3", "While you were away"), h("span", "grow"), btn("Got it", "qui", () => { catchup.open = false; drawSide(); }));
+    box.append(top);
+    for (const a of state.agents.filter((x) => x.running && x.catch_up)) {
+      const c = a.catch_up;
+      // Unsure: the agent's own status, never a guess.
+      const line = c.needs === "unsure" || !c.line ? (a.words || WORD[stateOf(a)]) : c.line;
+      const row = h("div", "li");
+      row.append(ico(progOf(a), a.lead), h("span", "", a.name + ": " + line));
+      box.append(row);
+    }
+    box.append(h("p", "d", "Read from each agent's screen by a script, not a model."));
+    return box;
+  }
+
   // ---------- the crew ----------
   const side = $("side");
   function drawSide() {
     side.replaceChildren();
     if (!state) { side.append(h("p", "empty", "Waiting for Lillignode.")); return; }
+    if (!catchup.shownOnce && state.agents.some((a) => a.catch_up && (a.catch_up.needs === "permission" || a.catch_up.needs === "answer"))) { catchup.open = true; catchup.shownOnce = true; }
+    if (catchup.open && state.agents.some((a) => a.running && a.catch_up)) side.append(catchupBox());
     let list = state.agents;
     if (filterNeed) list = list.filter((a) => a.running && a.needs_you);
     if (findWords) list = list.filter((a) => (a.label || "").toLowerCase().includes(findWords));
@@ -397,6 +430,8 @@
       return card;
     }
     card.append(h("div", "quote", shownWords(c.words)));
+    // The hand-off gnome's checklist: read from the sender's record by a script.
+    if (c.checklist) card.append(h("p", "d chk", "Checklist, read from its record by a script: " + c.checklist));
     const acts = h("div", "acts");
     if (state.handoffs.token) {
       acts.append(btn(c.state === "not-sent" ? "Approve again" : "Approve", "pri", () => hand({ action: "approve", id: c.id, check: c.check })),
