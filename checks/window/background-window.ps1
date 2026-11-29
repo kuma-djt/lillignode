@@ -157,7 +157,7 @@ try {
     $ws = @{ version = 1; focused = 0; agents = @(
         @{ name = 'plain'; command = ($Standin -replace '\\', '/'); kind = 'program'; args = @('echo-plain'); folder = ("$Out\work" -replace '\\', '/') }) }
     $ws | ConvertTo-Json -Depth 5 | Set-Content -Encoding ascii "$Out\state-b\workspace.json"
-    $named = @{ claude_background = ($List -replace '\\', '/') }
+    $named = @{ claude_background = ($List -replace '\\', '/'); claude_background_all = $true }
     $named | ConvertTo-Json -Depth 5 | Set-Content -Encoding ascii "$Out\state-b\config.json"
     $listFile = "$Out\bg-list.json"
     [IO.File]::WriteAllText($listFile, '[]')

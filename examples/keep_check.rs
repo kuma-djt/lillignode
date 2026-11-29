@@ -162,6 +162,73 @@ fn main() {
     drop(s.quit("quit", false));
     stop_host(&sb);
 
+    println!("G. Claude Code under its own supervisor (a stand-in claude: --bg, attach, stop, its list)");
+    let ext = if cfg!(windows) { ".exe" } else { "" };
+    let fake = standin.with_file_name(format!("bg_standin{ext}"));
+    launcher(&sb.launchers, &fake, "claude", "");
+    let list = sb.root.join("claude-list.json");
+    // One session of someone else's, already there: not Lillignode's, so not shown.
+    std::fs::write(&list, r#"[{"kind":"background","id":"0ther000","name":"not-ours","state":"working"}]"#)
+        .unwrap();
+    std::fs::write(
+        sb.state.join("config.json"),
+        "{\"claude_supervisor\": true, \"claude_background\": true}",
+    )
+    .unwrap();
+    for file in ["workspace.json", "workspace.previous.json"] {
+        let _ = std::fs::remove_file(sb.state.join(file));
+    }
+    let list_value = list.to_string_lossy().to_string();
+    let env = [("BG_STANDIN_FILE", list_value.as_str())];
+    let mut s = Session::start_with(&sb, &sb.state, &env);
+    s.expect("Lillignode starts", "No agents yet.");
+    s.new_agent("claude");
+    s.expect("a new Claude Code agent is started with --bg and shown by attach", "ATTACHED ");
+    let sessions: Vec<serde_json::Value> =
+        serde_json::from_str(&std::fs::read_to_string(&list).unwrap_or_default()).unwrap_or_default();
+    let ours =
+        sessions.iter().find(|x| x["name"].as_str().is_some_and(|n| n.starts_with("lillignode-"))).cloned();
+    ok(
+        &sb,
+        "Claude Code's list has the session, under Lillignode's name",
+        ours.is_some(),
+        &format!("{sessions:?}"),
+    );
+    let id = ours.as_ref().and_then(|o| o["id"].as_str()).unwrap_or("").to_string();
+    s.expect("it attached to that session's id, read from the list", &format!("ATTACHED {id}"));
+    s.expect("the list section shows it", "Claude Code sessions");
+    s.never("and not a session Lillignode did not start", "not-ours");
+    s.keys(b"hello");
+    s.expect("typing reaches the attached session", "hello");
+    let said = s.quit("quit asks nothing: it goes on under Claude Code", false);
+    ok(
+        &sb,
+        "the closing line says it keeps running",
+        said.contains("1 agent keeps running in the background") && !said.contains("stopped"),
+        &said,
+    );
+    let mut s = Session::start_with(&sb, &sb.state, &env);
+    s.expect(
+        "started again, the next start says it kept running",
+        "1 agent kept running while Lillignode was closed",
+    );
+    s.expect("and it attaches to the same session", &format!("ATTACHED {id}"));
+    s.raw(CTRL_Q);
+    s.keys(b"x");
+    s.expect("closing asks", "? y / n");
+    s.keys(b"y");
+    s.expect("it is closed", "No agents yet.");
+    let end = Instant::now() + Duration::from_secs(10);
+    let mut stopped = false;
+    while !stopped && Instant::now() < end {
+        let now: Vec<serde_json::Value> =
+            serde_json::from_str(&std::fs::read_to_string(&list).unwrap_or_default()).unwrap_or_default();
+        stopped = now.iter().any(|x| x["id"] == id.as_str() && x["state"] == "stopped");
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    ok(&sb, "closing it asks Claude Code to stop the session", stopped, "the session was not marked stopped");
+    drop(s.quit("quit", false));
+
     let _ = std::fs::remove_dir_all(&sb.root);
     println!("\nAll checks passed.");
 }

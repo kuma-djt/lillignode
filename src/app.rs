@@ -104,6 +104,14 @@ pub enum Mode {
     /// Asking for a team's name: a saved one starts it, a new one saves
     /// the agents open now.
     TeamName(String),
+    /// The guided setup: one agent's steps, and what its check found.
+    Guide(Guide),
+}
+
+/// The guided setup as it stands: which agent, and its last check.
+pub struct Guide {
+    pub agent: usize,
+    pub checked: Option<crate::guide::Checked>,
 }
 
 /// The new-agent form: the program, its options, the folder, and, when
@@ -491,8 +499,19 @@ pub fn restore_text(report: &RestoreReport) -> Option<String> {
             format!("{} ({how})", r.label)
         })
         .collect();
+    // Said first: what went on running while Lillignode was closed.
+    let kept = report.restored.iter().filter(|r| r.still_running).count();
+    let kept = match kept {
+        0 => String::new(),
+        1 => "1 agent kept running while Lillignode was closed. ".to_string(),
+        n => format!("{n} agents kept running while Lillignode was closed. "),
+    };
     if report.not_restored.is_empty() {
-        return Some(format!("Restored {}: {}.", plural(total, "agent", "agents"), came_back.join(", ")));
+        return Some(format!(
+            "{kept}Restored {}: {}.",
+            plural(total, "agent", "agents"),
+            came_back.join(", ")
+        ));
     }
     let failures: Vec<String> =
         report.not_restored.iter().map(|(label, why)| format!("{label}: {why}")).collect();
@@ -508,7 +527,7 @@ pub fn restore_text(report: &RestoreReport) -> Option<String> {
         "Switch to one, then x to remove it, or fix the cause and r to try again where r can help."
     };
     Some(format!(
-        "Restored {} of {}{restored}. Not restored: {}. Each is still in your workspace. {way_out}",
+        "{kept}Restored {} of {}{restored}. Not restored: {}. Each is still in your workspace. {way_out}",
         report.restored.len(),
         plural(total, "agent", "agents"),
         failures.join("; ")
@@ -525,7 +544,25 @@ impl<B: AgentBackend> App<B> {
         config: Config,
         config_problem: Option<String>,
     ) -> Self {
-        let mut engine = Engine::new(Workspace::new(backend, size));
+        Self::launch_with(backend, size, state_dir, launch_dir, config, config_problem, None)
+    }
+
+    /// As `launch`, with Claude Code agents under Claude Code's own
+    /// supervisor when one is given: set before the workspace is restored.
+    pub fn launch_with(
+        backend: B,
+        size: Size,
+        state_dir: Result<PathBuf, String>,
+        launch_dir: PathBuf,
+        config: Config,
+        config_problem: Option<String>,
+        supervisor: Option<crate::supervisor::Supervisor>,
+    ) -> Self {
+        let mut ws = Workspace::new(backend, size);
+        if let Some(supervisor) = supervisor {
+            ws.supervise_claude(supervisor);
+        }
+        let mut engine = Engine::new(ws);
         let board_folder = state_dir.as_ref().ok().cloned();
         let mut start_problems: Vec<String> = config_problem.iter().cloned().collect();
         let mut said = Vec::new();
@@ -1174,6 +1211,7 @@ impl<B: AgentBackend> App<B> {
             }
             Mode::History => self.history_key(key),
             Mode::StatusReport => self.report_key(key),
+            Mode::Guide(_) => self.guide_key(key),
             Mode::NewAgent(_) => self.new_agent_key(key),
             Mode::TeamName(_) => self.team_name_key(key),
             Mode::Confirm(what) => {
@@ -1347,6 +1385,8 @@ impl<B: AgentBackend> App<B> {
                     self.refuse("There is no agent to show a status report for.".to_string());
                 }
             }
+            // The guided setup, for each agent Lillignode knows by name.
+            KeyCode::Char('g') => self.mode = Mode::Guide(Guide { agent: 0, checked: None }),
             // A bookmark and every open page stop working: asked first.
             KeyCode::Char('w') if self.page.is_some() => self.mode = Mode::Confirm(Confirm::NewAddress),
             KeyCode::Char('w') => self.new_page_address(),
@@ -1359,7 +1399,7 @@ impl<B: AgentBackend> App<B> {
             KeyCode::Char('v') => self.act(Action::ShowTwo),
             KeyCode::Char('q') => self.act(Action::Quit),
             // Quit, and stop the agents the background host would keep.
-            KeyCode::Char('Q') if self.engine.ws.keeps_running() => match self.engine.quit_and_stop() {
+            KeyCode::Char('Q') if self.engine.any_kept_on_quit() => match self.engine.quit_and_stop() {
                 Ok(Outcome::Asked(q)) => self.mode = Mode::Confirm(Confirm::Quit(q.id)),
                 Ok(Outcome::Done) => {}
                 Err(why) => self.refuse(self.refusal(why, "")),
@@ -1598,6 +1638,97 @@ impl<B: AgentBackend> App<B> {
         }
     }
 
+    /// The guided setup's keys: choose the agent, check it, start it, or
+    /// go back. Nothing here asks for or takes a key or password.
+    fn guide_key(&mut self, key: KeyEvent) {
+        let Mode::Guide(guide) = &mut self.mode else { return };
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') => self.mode = Mode::Normal,
+            KeyCode::Char(c @ '1'..='3') => {
+                guide.agent = (c as usize - '1' as usize).min(crate::guide::AGENTS.len() - 1);
+                guide.checked = None;
+            }
+            KeyCode::Right | KeyCode::Tab => {
+                guide.agent = (guide.agent + 1) % crate::guide::AGENTS.len();
+                guide.checked = None;
+            }
+            KeyCode::Left | KeyCode::BackTab => {
+                guide.agent = (guide.agent + crate::guide::AGENTS.len() - 1) % crate::guide::AGENTS.len();
+                guide.checked = None;
+            }
+            KeyCode::Char('c') => {
+                let agent = &crate::guide::AGENTS[guide.agent];
+                guide.checked = Some(crate::guide::check(agent, |command| {
+                    crate::local::resolve_command(command).filter(|p| crate::local::can_run(p))
+                }));
+            }
+            KeyCode::Char('n') => {
+                let command = crate::guide::AGENTS[guide.agent].command.to_string();
+                self.mode = Mode::NewAgent(NewAgent { input: command, ..NewAgent::default() });
+            }
+            _ => {}
+        }
+    }
+
+    /// The guided setup's text, for the agent chosen, in the order to do it.
+    pub fn guide_text(&self) -> Vec<String> {
+        let Mode::Guide(guide) = &self.mode else { return Vec::new() };
+        let agents = crate::guide::AGENTS;
+        let a = &agents[guide.agent];
+        let mut out = vec![
+            "Set up an agent: from nothing to one working agent, on your own account. Lillignode never asks for \
+             your keys or passwords; you sign in inside the agent's own program."
+                .to_string(),
+            String::new(),
+            agents
+                .iter()
+                .enumerate()
+                .map(|(i, x)| if i == guide.agent { format!("[{} {}]", i + 1, x.name) } else { format!(" {} {} ", i + 1, x.name) })
+                .collect::<Vec<_>>()
+                .join("  "),
+            String::new(),
+            format!("{} needs {}. Its own instructions: {}", a.name, a.account, a.docs),
+            String::new(),
+            "1. Install it. In a terminal, type:".to_string(),
+        ];
+        let install = if cfg!(windows) { a.install_windows } else { a.install_unix };
+        out.extend(install.iter().map(|l| format!("     {l}")));
+        out.push("   Then close that terminal and open a new one, so it finds the program.".into());
+        out.push(String::new());
+        out.push("2. Sign in, in its own program:".into());
+        out.extend(a.sign_in.iter().map(|l| format!("   {l}")));
+        out.push(String::new());
+        out.push(
+            "3. Check it: press c. Lillignode looks for it and asks its own version (and sign-in, where it"
+                .into(),
+        );
+        out.push("   can say). It sends nothing and is sent no key.".into());
+        match &guide.checked {
+            None => {}
+            Some(c) => {
+                match &c.installed {
+                    Ok((path, said)) => out.push(format!("   Found: {} ({said}).", path.display())),
+                    Err(why) => out.push(format!("   Not yet: {why}.")),
+                }
+                match &c.signed_in {
+                    Some(Ok(())) => out.push("   Signed in, as it says itself.".into()),
+                    Some(Err(why)) => out.push(format!("   Not signed in yet: {why}. Do step 2, then press c again.")),
+                    None if c.installed.is_ok() => out.push(format!(
+                        "   {} has no check for sign-in that Lillignode can run: step 4 shows it. If it asks you to sign in there, do.",
+                        a.name
+                    )),
+                    None => {}
+                }
+            }
+        }
+        out.push(String::new());
+        out.push(format!(
+            "4. Start it: press n. Lillignode asks which agent ({}), any options and the folder; it opens in a row of its own.",
+            a.command
+        ));
+        out
+    }
+
     /// The status report scrolls with the history keys. Any other key
     /// closes it and is not passed on. A report that fits does not move.
     fn report_key(&mut self, key: KeyEvent) {
@@ -1774,6 +1905,9 @@ impl<B: AgentBackend> App<B> {
                 )
             }
             Mode::Menu => format!("Lillignode's menu is open. Press Esc there to close it, {then}"),
+            Mode::Guide(_) => format!(
+                "Lillignode's window is showing the guided setup. Press Esc there to close it, {then}"
+            ),
             Mode::History => {
                 format!(
                     "Lillignode's window is showing an agent's history. Press Esc there to go back, {then}"
@@ -2137,6 +2271,16 @@ impl<B: AgentBackend> App<B> {
                 mode("STATUS REPORT"),
                 key("Any key"),
                 self.focused_label(),
+            ),
+            Mode::Guide(_) => format!(
+                "{}  {} back  {} {} {} choose the agent  {} check it  {} start it",
+                mode("SETUP"),
+                key("Esc"),
+                key("1"),
+                key("2"),
+                key("3"),
+                key("c"),
+                key("n"),
             ),
             Mode::History => {
                 let back = self.engine.ws.focused().map(|e| e.term.scrolled_back()).unwrap_or(0);
@@ -5198,7 +5342,7 @@ Cost",
         let text = words(&app);
         assert!(text.contains("No agents yet. Press n to start any program by its name."), "{text}");
         assert!(text.contains("No coding agent Lillignode knows by name was found on this"), "{text}");
-        assert!(text.contains("install it and start Lillignode again."), "{text}");
+        assert!(text.contains("g walks you through installing one, signing in and checking it"), "{text}");
         assert!(!text.contains("Press n to start one."), "{text}");
         app.found_agents = Some(vec![("codex", "Codex")]);
         let text = words(&app);

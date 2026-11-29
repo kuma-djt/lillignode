@@ -179,6 +179,13 @@ pub struct Config {
     /// Agents keep running after the window closes, in a background host.
     /// Off unless `"keep_running": true`.
     pub keep_running: bool,
+    /// Claude Code agents run under Claude Code's own supervisor (`claude
+    /// --bg`), shown with `claude attach`. Off unless
+    /// `"claude_supervisor": true`.
+    pub claude_supervisor: bool,
+    /// Every Claude Code background session in the list, not only those
+    /// Lillignode started. Off unless `"claude_background_all": true`.
+    pub claude_background_all: bool,
     /// Hand-offs between agents, approved on the page. Off unless
     /// `"handoffs": true`, which needs `page_can_type`.
     pub handoffs: bool,
@@ -282,6 +289,8 @@ impl Default for Config {
             claude_background: None,
             keep_running: false,
             handoffs: false,
+            claude_supervisor: false,
+            claude_background_all: false,
             welcome_look: WelcomeLook::Wide,
             page_look: PageLook::Cards,
         }
@@ -337,6 +346,8 @@ struct File {
     claude_background: Option<OnOrProgram>,
     keep_running: Option<bool>,
     handoffs: Option<bool>,
+    claude_supervisor: Option<bool>,
+    claude_background_all: Option<bool>,
     welcome_look: Option<String>,
     page_look: Option<String>,
 }
@@ -436,6 +447,16 @@ fn parse(text: &str) -> Result<Config, String> {
         Some(OnOrProgram::Program(p)) => Some(p),
     };
     config.keep_running = file.keep_running.unwrap_or(false);
+    config.claude_supervisor = file.claude_supervisor.unwrap_or(false);
+    config.claude_background_all = match file.claude_background_all {
+        Some(true) if config.claude_background.is_none() => {
+            return Err(
+                "add \"claude_background\": true, or take out \"claude_background_all\", which needs it"
+                    .to_string(),
+            );
+        }
+        all => all.unwrap_or(false),
+    };
     config.handoffs = match file.handoffs {
         // A hand-off is typing into an agent from the page.
         Some(true) if !config.page_can_type => {
@@ -618,6 +639,14 @@ mod tests {
         assert!(!Config::default().keep_running);
         assert!(parse(r#"{"keep_running": true}"#).unwrap().keep_running);
         assert!(!Config::default().handoffs);
+        assert!(!Config::default().claude_supervisor && !Config::default().claude_background_all);
+        assert!(parse(r#"{"claude_supervisor": true}"#).unwrap().claude_supervisor);
+        assert!(parse(r#"{"claude_background_all": true}"#).unwrap_err().contains("claude_background"));
+        assert!(
+            parse(r#"{"claude_background": true, "claude_background_all": true}"#)
+                .unwrap()
+                .claude_background_all
+        );
         assert!(parse(r#"{"handoffs": true}"#).unwrap_err().contains("page_can_type"));
         assert!(parse(r#"{"page": true, "page_can_type": true, "handoffs": true}"#).unwrap().handoffs);
         assert_eq!(

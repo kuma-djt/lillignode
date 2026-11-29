@@ -226,6 +226,12 @@ fn folder_name(folder: &Path) -> String {
 
 /// The kind of a saved agent: what was saved with it, or, for one saved
 /// before kinds were recorded, what its command says.
+/// The Claude Code session a saved agent runs in under Claude Code's own
+/// supervisor, if it does.
+fn session_of(saved: &SavedAgent) -> Option<&str> {
+    saved.other.get(crate::supervisor::SESSION).and_then(serde_json::Value::as_str).filter(|s| !s.is_empty())
+}
+
 fn kind_of(saved: &SavedAgent) -> AgentKind {
     AgentKind::of_saved(saved.kind.as_deref(), &saved.command)
 }
@@ -427,6 +433,8 @@ pub struct Workspace<B: AgentBackend> {
     /// which together name one agent. Saved as `"lead"` beside the agents.
     /// One no agent has is no lead.
     lead: Option<(String, std::path::PathBuf)>,
+    /// Claude Code under its own supervisor, when the settings ask.
+    supervisor: Option<crate::supervisor::Supervisor>,
 }
 
 impl<B: AgentBackend> Workspace<B> {
@@ -443,7 +451,74 @@ impl<B: AgentBackend> Workspace<B> {
             cost_warning: None,
             saved_other: serde_json::Map::new(),
             lead: None,
+            supervisor: None,
         }
+    }
+
+    /// Claude Code agents are started under Claude Code's own supervisor
+    /// from now on (`claude --bg`), and shown with `claude attach`.
+    pub fn supervise_claude(&mut self, supervisor: crate::supervisor::Supervisor) {
+        self.supervisor = Some(supervisor);
+    }
+
+    /// The ids of the Claude Code sessions Lillignode started under Claude
+    /// Code's supervisor, for every agent in the workspace.
+    pub fn supervised_ids(&self) -> Vec<String> {
+        self.entries.iter().filter_map(|e| session_of(&e.saved).map(str::to_string)).collect()
+    }
+
+    /// Whether this agent runs under Claude Code's supervisor, so quitting
+    /// Lillignode leaves it running.
+    pub fn is_supervised(&self, key: AgentKey) -> bool {
+        self.supervisor.is_some() && self.by_key(key).is_some_and(|e| session_of(&e.saved).is_some())
+    }
+
+    /// Running agents that go on after Lillignode quits, by label: every
+    /// running one under the background host, else those under Claude
+    /// Code's supervisor.
+    pub fn kept_on_quit(&self) -> Vec<String> {
+        self.entries
+            .iter()
+            .filter(|e| e.is_running() && (self.backend.keeps_running() || self.is_supervised(e.key)))
+            .map(Entry::label)
+            .collect()
+    }
+
+    /// What to start for this saved agent: itself, or, for Claude Code
+    /// under its supervisor, `claude attach` to its session, started with
+    /// `--bg` first if it has none (or it has gone). Also whether it was
+    /// already running.
+    fn spec_for(
+        &mut self,
+        saved: &mut SavedAgent,
+        conversation: Conversation,
+    ) -> Result<(AgentSpec, bool), String> {
+        let plain = AgentSpec {
+            command: saved.command.clone(),
+            args: launch_args(saved, conversation),
+            folder: saved.folder.clone(),
+        };
+        let Some(supervisor) = self.supervisor.clone().filter(|_| kind_of(saved) == AgentKind::ClaudeCode)
+        else {
+            return Ok((plain, false));
+        };
+        let attach = |id: &str| AgentSpec {
+            command: saved.command.clone(),
+            args: vec!["attach".into(), id.to_string()],
+            folder: saved.folder.clone(),
+        };
+        if let Some(id) = session_of(saved).map(str::to_string) {
+            if supervisor.still_there(&id) {
+                return Ok((attach(&id), true));
+            }
+            // Gone from Claude Code's list: started again, continuing its
+            // conversation where it has one.
+            saved.other.remove(crate::supervisor::SESSION);
+        }
+        let name = crate::supervisor::new_name();
+        let id = supervisor.start(&saved.command, &plain.args, &saved.folder, &name)?;
+        saved.other.insert(crate::supervisor::SESSION.into(), serde_json::Value::String(id.clone()));
+        Ok((attach(&id), false))
     }
 
     /// The agent marked as the lead, if one is.
@@ -582,7 +657,7 @@ impl<B: AgentBackend> Workspace<B> {
         (2..).map(|n| format!("{name} {n}")).find(|c| !taken(c)).expect("some number is free")
     }
 
-    fn try_start(&mut self, saved: &SavedAgent, conversation: Conversation) -> (Status, Option<AgentId>) {
+    fn try_start(&mut self, saved: &mut SavedAgent, conversation: Conversation) -> (Status, Option<AgentId>) {
         // Checked before the backend sees it: a saved entry is outside data.
         if let Some(why) = not_as_written(saved) {
             return (Status::NotStarted(why), None);
@@ -599,10 +674,9 @@ impl<B: AgentBackend> Workspace<B> {
                 None,
             );
         }
-        let spec = AgentSpec {
-            command: saved.command.clone(),
-            args: launch_args(saved, conversation),
-            folder: saved.folder.clone(),
+        let (spec, _) = match self.spec_for(saved, conversation) {
+            Ok(spec) => spec,
+            Err(why) => return (Status::NotStarted(why), None),
         };
         match self.backend.start(&spec, self.size) {
             Ok(id) => (Status::Running, Some(id)),
@@ -640,7 +714,7 @@ impl<B: AgentBackend> Workspace<B> {
             saved.conversation = Some(new_conversation_id());
         }
         let how = if continuing { Conversation::Continue } else { Conversation::New };
-        let (status, id) = self.try_start(&saved, how);
+        let (status, id) = self.try_start(&mut saved, how);
         let resuming_since = (continuing && id.is_some()).then(Instant::now);
         let (term, track) = terminal_and_track(&saved, self.size);
         let entry = Entry {
@@ -670,11 +744,15 @@ impl<B: AgentBackend> Workspace<B> {
             // A workspace saved before names were numbered may hold twins.
             agent.name = self.distinct_name(&agent.name, &agent.folder);
             let key = self.new_key();
+            let session_before = session_of(&agent).map(str::to_string).filter(|_| self.supervisor.is_some());
             let (entry, continuing) = self.open(key, agent);
+            // Under Claude Code's supervisor: the same session, attached again.
+            let reattached =
+                session_before.is_some() && session_before.as_deref() == session_of(&entry.saved);
             match &entry.status {
                 Status::NotStarted(why) => report.not_restored.push((entry.label(), why.clone())),
                 _ => {
-                    let still_running = entry.id.is_some_and(|id| self.backend.was_running(id));
+                    let still_running = entry.id.is_some_and(|id| self.backend.was_running(id)) || reattached;
                     report.restored.push(Restored { label: entry.label(), continuing, still_running })
                 }
             }
@@ -747,7 +825,7 @@ impl<B: AgentBackend> Workspace<B> {
         if let Some(why) = self.start_problem(command, &args, kind) {
             return Err(StartError::Refused(why));
         }
-        let saved = SavedAgent {
+        let mut saved = SavedAgent {
             name: self.distinct_name(&kind.name(command), &folder),
             command: command.to_string(),
             kind: Some(kind.saved_word().to_string()),
@@ -756,8 +834,7 @@ impl<B: AgentBackend> Workspace<B> {
             conversation: kind.keeps_conversations().then(new_conversation_id),
             other: Default::default(),
         };
-        let spec =
-            AgentSpec { command: command.to_string(), args: launch_args(&saved, Conversation::New), folder };
+        let (spec, _) = self.spec_for(&mut saved, Conversation::New).map_err(StartError::Failed)?;
         let id = self.backend.start(&spec, self.size)?;
         let key = self.new_key();
         let (term, track) = terminal_and_track(&saved, self.size);
@@ -824,6 +901,10 @@ impl<B: AgentBackend> Workspace<B> {
         let entry = self.entries.remove(removed);
         if let Some(id) = entry.id {
             self.backend.close(id);
+        }
+        // Closed for good: Claude Code is asked to stop its session too.
+        if let (Some(supervisor), Some(session)) = (&self.supervisor, session_of(&entry.saved)) {
+            supervisor.stop(session);
         }
         if removed < self.focused {
             self.focused -= 1;
@@ -997,7 +1078,7 @@ impl<B: AgentBackend> Workspace<B> {
                 // rather than leave a dead agent.
                 let mut saved = entry.saved.clone();
                 saved.conversation = Some(new_conversation_id());
-                let (status, id) = self.try_start(&saved, Conversation::New);
+                let (status, id) = self.try_start(&mut saved, Conversation::New);
                 let entry = &mut self.entries[index];
                 match status {
                     Status::Running => {
@@ -1076,8 +1157,15 @@ impl<B: AgentBackend> Workspace<B> {
         for entry in &mut self.entries {
             if let Some(id) = entry.id.take() {
                 if !keep {
+                    // For Claude Code under its supervisor this ends only
+                    // the attach; the session goes on unless asked to stop.
                     self.backend.close(id);
                 }
+            }
+            if let (true, Some(supervisor), Some(session)) =
+                (stop, &self.supervisor, session_of(&entry.saved))
+            {
+                supervisor.stop(session);
             }
         }
     }
@@ -1111,6 +1199,24 @@ pub fn closing_line_kept(running: &[String], ended: &[String]) -> String {
         line += " Start lillignode again to see them.";
     }
     line
+}
+
+/// The line said on closing: what was stopped, and what keeps running.
+pub fn closing_line_both(stopped: &[String], kept: &[String], ended: &[String]) -> String {
+    match (stopped.is_empty(), kept.is_empty()) {
+        (_, true) => closing_line(stopped, ended),
+        (true, false) => closing_line_kept(kept, ended),
+        (false, false) => {
+            let line = closing_line(stopped, ended);
+            let n = kept.len();
+            let agents = if n == 1 { "1 agent keeps" } else { "agents keep" };
+            let count = if n == 1 { String::new() } else { format!("{n} ") };
+            format!(
+                "{line} {count}{agents} running in the background: {}. Start lillignode again to see them.",
+                kept.join(", ")
+            )
+        }
+    }
 }
 
 pub fn closing_line(stopped: &[String], ended: &[String]) -> String {

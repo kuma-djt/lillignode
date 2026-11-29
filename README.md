@@ -55,6 +55,10 @@ The bottom line always starts with the menu keys. After them it says where your 
 
 You need [Claude Code](https://claude.com/claude-code) installed and signed in. The program is not signed, so Windows may warn you the first time you run it.
 
+## New to coding agents: the guided setup
+
+On the first screen (or the menu key, then `g`), **g** opens a guided setup for Claude Code, Codex or Grok Build (`1`, `2`, `3`): what to type to install it, where to sign in, and a check Lillignode runs itself (`c`), which looks for the program and asks its own version and, where it can say, whether it is signed in (`claude auth status`, `codex login status`). `n` then starts it. You sign in inside the agent's own program, on your own plan or key; Lillignode never asks for, keeps or sees a key or password. After installing, open a new terminal: one opened before the install does not see the new program.
+
 ## Using it
 
 **On Windows, use Windows Terminal.** In the classic console window, pasting into Claude Code does not work (with or without Lillignode). In VS Code's terminal Ctrl+Q belongs to VS Code, so use F12.
@@ -357,7 +361,7 @@ Any program that speaks those lines can be the helper, including a small languag
 
 With this, Lillignode starts a second, background Lillignode of its own the first time it needs one, and every agent runs there:
 
-- **Quit, or close the terminal window: the agents go on running.** Quitting asks nothing, because nothing is stopped; the line Lillignode leaves says which agents keep running.
+- **Quit, or close the terminal window: the agents go on running.** Quitting asks nothing, because nothing is stopped; the line Lillignode leaves names how many keep running, and the next start says how many kept running while it was closed. **The menu key, then Shift+Q, quits and stops them**, after asking.
 - **Start Lillignode again: they are back,** each with its screen as it is now, and the restore notice says "(still running)". What scrolled off their screens while no window was open is not kept.
 - **Closing an agent (x) still stops it.** When no agent is running and no window has been open for 10 seconds, the background Lillignode ends itself.
 - **After the computer restarts, nothing is still running.** The background Lillignode is gone with everything else; your agents start again as they always have (Claude Code continuing its conversation, the others starting fresh).
@@ -365,6 +369,19 @@ With this, Lillignode starts a second, background Lillignode of its own the firs
 - What the agents print is kept in that background Lillignode's memory, never on disk.
 - **Agents started there get the environment of the window that started the background Lillignode** (its `PATH`, its variables). A change to your environment or to the settings reaches new agents only once it has ended itself and been started again.
 - Only one window at a time: a second Lillignode on the same workspace is refused, as it always was. On Windows, a terminal that keeps its programs in a group of its own (some do) may end the background Lillignode when it closes; Lillignode says so when it starts. Quitting with the menu key, then q, always leaves the agents running.
+
+### Claude Code under its own background service (off unless you ask)
+
+```json
+{ "claude_supervisor": true }
+```
+
+Each Claude Code agent is then started the way Claude Code runs a session in the background, `claude --bg`, under a name of Lillignode's, and shown in its row with `claude attach`. Lillignode reads the session's id back from Claude Code's own list (`claude agents --json`) by that name and keeps it with the agent.
+
+- **Quitting Lillignode leaves it running:** only the attach ends. The closing line and the next start say so; starting again attaches to the same session.
+- **After the computer restarts,** Claude Code's own service says its sessions stopped; Lillignode starts the agent again under it, continuing its conversation. (Claude Code's docs say a session can be started again from its saved conversation within 48 hours.)
+- **Closing the agent (x) asks Claude Code to stop the session.** The menu key, then Shift+Q, quits and stops them all.
+- Claude Code calls background sessions a research preview; this follows what it does. Lillignode does not read Claude Code's files.
 
 ### Claude Code's own background sessions (off unless you ask)
 
@@ -379,7 +396,7 @@ Lillignode shows them under the agents, in the sidebar and on the page, headed "
 - **Each one's name and what Claude Code's own list says:** Working, Needs you (with the reason it gives: permission, input, sandbox, worker or dialog), Done, Failed or Stopped. Nothing is worked out from a screen.
 - **Unknown when the list cannot be read** (no `claude`, an error, no answer within 10 seconds, or a shape this version does not know), and when it has not been read for 15 seconds: every session already shown stays, marked Unknown, with why. A state word it does not know is Unknown for that session alone. After a list that did not answer, the next is asked for 30 seconds later.
 - **It reads, every 3 seconds, and changes nothing:** each read starts `claude agents --json --all`. It never reads Claude Code's files.
-- **They are every background session of that Claude Code,** not only ones started from Lillignode. Interactive sessions are left out.
+- **Only the sessions Lillignode started are listed** (with `claude_supervisor`, below). `"claude_background_all": true` lists every background session of that Claude Code. Interactive sessions are left out. One that needs you counts in the page's Blocking banner.
 - Claude Code calls this list a research preview; what it prints may change. Put a program's full path in place of `true` to ask another `claude`.
 
 ### Which programs, and how we know

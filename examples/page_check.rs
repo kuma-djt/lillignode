@@ -1774,7 +1774,12 @@ fn background_settings(sb: &Sandbox, port: u16, standin: &std::path::Path) -> st
     let ext = if cfg!(windows) { ".exe" } else { "" };
     let program = standin.with_file_name(format!("bg_standin{ext}"));
     let named = serde_json::json!(program);
-    settings(sb, &format!("{{\"page\": true, \"page_port\": {port}, \"claude_background\": {named}}}"));
+    // Every session in the list, not only those Lillignode started: these
+    // are the stand-in's own.
+    settings(
+        sb,
+        &format!("{{\"page\": true, \"page_port\": {port}, \"claude_background\": {named}, \"claude_background_all\": true}}"),
+    );
     sb.root.join("bg-list.json")
 }
 
@@ -1825,9 +1830,9 @@ fn background_section(sb: &Sandbox, port: u16, standin: &std::path::Path) {
                 .is_some_and(|x| x["words"] == "Needs you: permission" && x["state"] == "needs-you"),
         &shown.to_string(),
     );
-    s.expect("the sidebar has the heading", "Claude Code sessions");
+    // The heading is "Claude Code sessions", or its count while one needs you.
+    s.expect("the sidebar has the heading, with its count of what needs you", "Claude Code: 1 NEEDS YOU");
     s.expect("and says the one that needs you, with the reason", "Needs you: permission");
-    s.expect("the section counts it, apart from the agents", "Claude Code: 1 NEEDS YOU");
 
     std::fs::write(&list, bg_list("done")).unwrap();
     let shown = background_until(&page, 10, |b| b["sessions"][1]["words"] == "Failed");

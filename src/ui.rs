@@ -722,8 +722,10 @@ fn first_agent_lines<B: AgentBackend>(app: &App<B>, p: Palette) -> Vec<Line<'sta
                 Span::styled("n", p.key()),
                 Span::raw(
                     " to start any program by its name. No coding agent Lillignode knows by name was found on this \
-                     machine; to use one, for example Claude Code, install it and start Lillignode again.",
+                     machine. ",
                 ),
+                Span::styled("g", p.key()),
+                Span::raw(" walks you through installing one, signing in and checking it, step by step."),
             ]));
             return lines;
         }
@@ -752,6 +754,10 @@ fn first_agent_lines<B: AgentBackend>(app: &App<B>, p: Palette) -> Vec<Line<'sta
         "n asks which agent ({which}), any options for it (Enter alone: none), and the folder it \
          works in (Enter alone: {folder}). Esc stops at any point."
     ))));
+    lines.push(Line::from(vec![
+        Span::styled("g", p.key()),
+        Span::raw(": a guided setup for Claude Code, Codex or Grok Build: install, sign in, check, start."),
+    ]));
     lines
 }
 
@@ -828,6 +834,11 @@ fn pair_shown(state: &StateCopy, window: Rect) -> Option<(usize, usize)> {
 fn draw_agent<B: AgentBackend>(frame: &mut Frame, area: Rect, app: &App<B>, state: &StateCopy, p: Palette) {
     if matches!(app.mode, Mode::StatusReport) {
         draw_report(frame, area, app, p);
+        return;
+    }
+    if matches!(app.mode, Mode::Guide(_)) {
+        let rows: Vec<Line> = app.guide_text().into_iter().map(Line::from).collect();
+        frame.render_widget(Paragraph::new(rows).wrap(ratatui::widgets::Wrap { trim: false }), padded(area));
         return;
     }
     let Some(front) = app.engine.ws.focused() else {

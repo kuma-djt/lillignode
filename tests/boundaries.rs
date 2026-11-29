@@ -22,6 +22,7 @@ const ENGINE: &[&str] = &[
     "config",
     "cost",
     "engine",
+    "guide",
     "handoff",
     "helper",
     "host",
@@ -31,6 +32,7 @@ const ENGINE: &[&str] = &[
     "snapshot",
     "state",
     "status",
+    "supervisor",
     "terminal",
     "workspace",
 ];

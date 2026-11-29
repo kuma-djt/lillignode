@@ -105,6 +105,12 @@ session says Unknown. Name a program in place of true to ask another claude.
 background Lillignode of its own; start lillignode again and they are back, with
 their screens. Not after the machine restarts: then they start again as before.
 
+\"claude_supervisor\": true starts each Claude Code agent under Claude Code's own
+background service (claude --bg) and shows it with claude attach: quitting
+Lillignode leaves it running, and Claude Code can start it again after the
+machine restarts. With \"claude_background\" on, only the sessions Lillignode
+started are listed; \"claude_background_all\": true lists every one.
+
 The menu key, then l, makes the agent in front the lead. With \"page\",
 \"page_can_type\" and \"handoffs\": true, an agent can propose passing work to
 another: lillignode handoff --to <agent> --text <words> (lillignode crew lists
@@ -357,6 +363,10 @@ fn main() -> ExitCode {
     // Agents run in this window, or, when the settings ask, in the
     // background host, so they go on running when it closes. A host that
     // cannot be reached is said, and agents run here as before.
+    let supervisor = config.claude_supervisor.then(|| lillignode::supervisor::Supervisor {
+        program: lillignode::local::resolve_command("claude").unwrap_or_else(|| "claude".into()),
+        withheld: config.withheld_from_agents(),
+    });
     let given = match (&state_dir, config.handoffs) {
         (Ok(dir), true) => lillignode::handoff::agents_env(dir),
         _ => Vec::new(),
@@ -394,8 +404,15 @@ fn main() -> ExitCode {
     };
     // Where the page's word is kept: beside the workspace.
     let page_folder = state_dir.as_ref().ok().cloned();
-    let mut app =
-        App::launch(backend, ui::agent_size(window, false), state_dir, launch_dir, config, config_problem);
+    let mut app = App::launch_with(
+        backend,
+        ui::agent_size(window, false),
+        state_dir,
+        launch_dir,
+        config,
+        config_problem,
+        supervisor,
+    );
     app.set_window(window);
     // For the first screen: which agents are on this machine (looked for,
     // not started), and whether there is a settings file at all.
@@ -440,10 +457,12 @@ fn main() -> ExitCode {
         app.say_once(warning);
     }
     // Claude Code's own background sessions, if the settings ask: its own
-    // list, read every few seconds on a thread of its own.
+    // list, read every few seconds on a thread of its own. Only those
+    // Lillignode started are shown, unless the settings ask for all.
     if let Some(named) = app.config.claude_background.clone() {
         let program = lillignode::local::resolve_command(&named).unwrap_or_else(|| named.clone().into());
         app.engine.set_background(lillignode::background::Watcher::start(program));
+        app.engine.show_all_background(app.config.claude_background_all);
     }
     let publisher = app.config.page.then(snapshot::channel).and_then(|(publisher, reader)| {
         let typing = app.config.page_can_type.then(|| {
@@ -634,18 +653,17 @@ fn main() -> ExitCode {
     let stopped = app.engine.ws.running_labels();
     let ended = app.engine.ws.ended_labels();
     let saved = app.save();
-    let stopping = app.engine.stops_agents_on_quit();
-    app.engine.ws.stop_all(stopping);
+    let everything = app.engine.stops_everything_on_quit();
+    // Those that go on: under the background host, or Claude Code's own.
+    let kept = if everything { Vec::new() } else { app.engine.ws.kept_on_quit() };
+    let stopped: Vec<String> = stopped.into_iter().filter(|l| !kept.contains(l)).collect();
+    app.engine.ws.stop_all(everything);
     restore_terminal();
 
     if let Some(e) = draw_error {
         eprintln!("Lillignode could not draw to this terminal ({e}) and closed.");
     }
-    if !stopping {
-        println!("{}", lillignode::workspace::closing_line_kept(&stopped, &ended));
-    } else {
-        println!("{}", lillignode::workspace::closing_line(&stopped, &ended));
-    }
+    println!("{}", lillignode::workspace::closing_line_both(&stopped, &kept, &ended));
     let remembered = app.engine.ws.entries().len();
     match saved {
         Ok(()) if remembered > 0 => {
@@ -684,6 +702,8 @@ mod tests {
             "claude_background",
             "keep_running",
             "handoffs",
+            "claude_supervisor",
+            "claude_background_all",
             "welcome_look",
         ] {
             assert!(said.contains(&format!("\"{setting}\"")), "--help names {setting}");

@@ -410,7 +410,7 @@
 
   function drawBlocking() {
     const waiting = state ? state.agents.filter((s) => s.running && s.needs_you) : [];
-    blocking.hidden = waiting.length === 0;
+    const bgWaiting = state && state.background ? state.background.sessions.filter((s) => s.state === "needs-you") : [];
     blockingTitle.textContent = lostAt === null ? "Blocking now" : "Blocking when last heard";
     blockingList.replaceChildren(
       ...waiting.map((agent) => {
@@ -426,8 +426,13 @@
         li.append(open);
         return li;
       }),
+      // Claude Code's background sessions shown below that need you: counted
+      // here too, and answered in Claude Code.
+      ...bgWaiting.map((s) => text("li", "blocking-background", s.title + " (Claude Code session) needs you" + (s.words.includes(":") ? ": " + s.words.split(": ")[1] : "") + ". Answer it in Claude Code: claude attach " + s.id + ".")),
     );
-    document.title = waiting.length ? "(" + waiting.length + " need you) Lillignode" : "Lillignode";
+    const count = waiting.length + bgWaiting.length;
+    blocking.hidden = count === 0;
+    document.title = count ? "(" + count + " need you) Lillignode" : "Lillignode";
   }
 
   function drawTerminal() {

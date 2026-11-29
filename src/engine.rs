@@ -391,6 +391,8 @@ pub struct Engine<B: AgentBackend> {
     /// Quitting is to stop every agent, even those the background host
     /// would keep running: the person asked for that.
     stop_on_quit: bool,
+    /// Every background session is listed, not only Lillignode's.
+    background_all: bool,
     asking: std::collections::HashMap<AgentKey, Asking>,
     asked_count: u64,
     /// The agents at a usage limit when last settled, with the reset time
@@ -432,6 +434,7 @@ impl<B: AgentBackend> Engine<B> {
             handoffs: None,
             handoffs_read_at: None,
             stop_on_quit: false,
+            background_all: false,
             asking: std::collections::HashMap::new(),
             asked_count: 0,
             cost_said: false,
@@ -620,6 +623,12 @@ impl<B: AgentBackend> Engine<B> {
             Ok(_) => Err(format!("{label} was not sent the words")),
             Err(why) => Err(format!("{label} was not sent the words ({why:?})")),
         }
+    }
+
+    /// Lists every Claude Code background session, not only those
+    /// Lillignode started.
+    pub fn show_all_background(&mut self, all: bool) {
+        self.background_all = all;
     }
 
     /// Hands the engine the reader of Claude Code's background sessions.
@@ -856,7 +865,14 @@ impl<B: AgentBackend> Engine<B> {
                     .map_or_else(|| h.command().to_string(), |n| n.to_string_lossy().to_string());
                 (name, h.stopped().is_some())
             }),
-            background: self.background.as_ref().map(crate::background::Watcher::list),
+            background: self.background.as_ref().map(|w| {
+                let mut list = w.list();
+                if !self.background_all {
+                    let ours = self.ws.supervised_ids();
+                    list.sessions.retain(|s| ours.contains(&s.id));
+                }
+                list
+            }),
             handoffs: self.handoffs.as_ref().map(|(cards, _)| {
                 cards
                     .cards
@@ -1341,6 +1357,17 @@ impl<B: AgentBackend> Engine<B> {
         !self.ws.keeps_running() || self.stop_on_quit
     }
 
+    /// Whether the person asked that quitting stop every agent, those that
+    /// would go on included.
+    pub fn stops_everything_on_quit(&self) -> bool {
+        self.stop_on_quit
+    }
+
+    /// Whether any agent would go on after quitting.
+    pub fn any_kept_on_quit(&self) -> bool {
+        !self.ws.kept_on_quit().is_empty()
+    }
+
     /// Close an agent. Always asked first: closing takes the agent and its
     /// conversation out of the workspace, and it does not come back.
     pub fn close(&mut self, agent: AgentKey) -> Result<Outcome, Refused> {
@@ -1420,7 +1447,11 @@ impl<B: AgentBackend> Engine<B> {
     /// Idle or Error. Those that need you come first, then the rest, each
     /// in the order of the list.
     pub fn unfinished(&self) -> Vec<Unfinished> {
-        let unfinished = |e: &&Entry| e.is_running() && !e.is_settled();
+        // An agent that goes on after quitting (under Claude Code's own
+        // supervisor) is not interrupted by it, unless quitting stops all.
+        let unfinished = |e: &&Entry| {
+            e.is_running() && !e.is_settled() && (self.stop_on_quit || !self.ws.is_supervised(e.key()))
+        };
         let of = |e: &Entry| Unfinished {
             label: e.label(),
             status: e.reported(),

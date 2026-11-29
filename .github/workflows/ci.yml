@@ -78,6 +78,8 @@ jobs:
         run: cargo run --release --locked --example keep_check
       - name: The lead and hand-offs, against the stand-in
         run: cargo run --release --locked --example handoff_check
+      - name: The guided setup, timed, against the stand-in
+        run: cargo run --release --locked --example guide_check
       # A .tar.gz keeps the program's permission to run, which the download
       # of a run does not.
       - name: Pack the macOS build
