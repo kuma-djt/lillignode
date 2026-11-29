@@ -563,6 +563,12 @@ impl<B: AgentBackend> App<B> {
             ws.supervise_claude(supervisor);
         }
         let mut engine = Engine::new(ws);
+        // The connector, before any agent is started, so restored agents are given it too.
+        if let (Ok(dir), true) = (&state_dir, config.connector && config.handoffs) {
+            if let Ok(exe) = std::env::current_exe() {
+                engine.use_connector(dir.clone(), exe);
+            }
+        }
         let board_folder = state_dir.as_ref().ok().cloned();
         let mut start_problems: Vec<String> = config_problem.iter().cloned().collect();
         let mut said = Vec::new();
@@ -577,6 +583,10 @@ impl<B: AgentBackend> App<B> {
                 // The engine saves at once: restoring may have given agents
                 // new conversation ids.
                 said.extend(restore_text(&engine.restore(loaded.workspace)));
+                // Where the connector could not be given to an agent, said with why.
+                for (seat, why) in std::mem::take(&mut engine.ws.kit_problems) {
+                    said.push(format!("{seat} was started without the connector: {why}."));
+                }
             }
             Err(why) => said.push(format!(
                 "Lillignode has nowhere to save your workspace ({why}). It works, but nothing will \
@@ -1350,7 +1360,12 @@ impl<B: AgentBackend> App<B> {
         // knows what is shown); every other rule is the engine's.
         let agent = self.engine.ws.focused().map(Entry::key);
         let outcome = match (&self.mode, agent) {
-            (Mode::Normal, Some(agent)) if !self.too_small => self.engine.paste(agent, text, left_out).ok(),
+            (Mode::Normal, Some(agent)) if !self.too_small => {
+                // The person's own paste is an unfinished line until an Enter (the draft wait).
+                let pasted = self.engine.paste(agent, text, left_out).ok();
+                self.engine.ws.mark_draft(agent);
+                pasted
+            }
             _ => None,
         };
         self.notice = Some(match outcome {

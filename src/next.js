@@ -359,7 +359,7 @@
       const [first, ...rest] = shownWords(c.words).split("\n");
       const ti = h("div", "ti"); ti.append(sign("need"), h("span", "", first)); card.append(ti);
       const body = rest.join("\n").trim(); if (body) card.append(h("div", "rec", body));
-      card.append(h("div", "meta", (from ? from.name : c.from || "Unknown") + " · " + short(since(c.made_at))));
+      card.append(h("div", "meta", (c.from ? "says it is from " + c.from : "sender not said") + " · " + short(since(c.made_at))));
       if (state.handoffs.token) { const acts = h("div", "acts"); acts.append(h("span", "grow"), btn("Got it", "sec", () => hand({ action: "dismiss", id: c.id, check: c.check }))); card.append(acts); }
       return card;
     }
@@ -378,7 +378,7 @@
     const card = h("div", "card"); card.tabIndex = 0; card.dataset.id = c.id;
     const ti = h("div", "ti"); ti.append(sign("need"), h("span", "", "Send this to " + (to ? to.name : c.to) + "?"));
     const who = h("div", "who");
-    who.append(from ? ico(progOf(from), from.lead) : h("span", "dim", "?"), h("span", "", c.from || "Unknown sender"), h("span", "arr", "→"), to ? ico(progOf(to), to.lead) : h("span"), h("span", "", to ? to.name : c.to), h("span", "age", short(since(c.made_at))));
+    who.append(from ? ico(progOf(from), from.lead) : h("span", "dim", "?"), h("span", "", c.from ? "says it is from " + c.from : "sender not said"), h("span", "arr", "→"), to ? ico(progOf(to), to.lead) : h("span"), h("span", "", to ? to.name : c.to), h("span", "age", short(since(c.made_at))));
     card.append(ti, who);
     if (c.state === "not-sent") card.append(h("p", "rec", "Not sent: " + c.why + "."));
     if (revising === "hand:" + c.id) {

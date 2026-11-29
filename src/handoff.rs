@@ -56,6 +56,9 @@ const MOST_FILE: u64 = 4 * MOST_WORDS as u64 + 2048;
 const MOST_AT_ONCE: usize = 25;
 
 /// How long an approved hand-off waits before it is typed, for an Undo.
+/// At most this many cards raised for the person wait at once.
+pub const MOST_FOR_YOU: usize = 5;
+
 pub const UNDO_FOR: Duration = Duration::from_secs(10);
 
 /// How many cards that are finished with are kept, to say what became of
@@ -280,6 +283,14 @@ pub struct Cards {
 
 impl Cards {
     pub fn add(&mut self, card: Card) -> Result<(), String> {
+        // Cards raised for the person have a small limit of their own, so no
+        // agent can fill the Board and keep hand-offs out.
+        let for_you = |c: &Card| c.to.trim().eq_ignore_ascii_case("you");
+        if for_you(&card)
+            && self.cards.iter().filter(|c| for_you(c) && c.state.open()).count() >= MOST_FOR_YOU
+        {
+            return Err(format!("{MOST_FOR_YOU} cards for you are already waiting; this one was not added"));
+        }
         if self.waiting() >= MOST_WAITING {
             return Err(format!("{MOST_WAITING} hand-offs are already waiting; this one was not added"));
         }
@@ -325,6 +336,24 @@ impl Cards {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cards_for_the_person_stop_at_their_own_limit_and_leave_room_for_hand_offs() {
+        let card = |i: usize, to: &str| Card {
+            id: format!("c{i}"),
+            from: Some("agent".into()),
+            to: to.into(),
+            words: "w".into(),
+            made_at: SystemTime::now(),
+            state: CardState::Waiting,
+        };
+        let mut cards = Cards::default();
+        for i in 0..MOST_FOR_YOU {
+            cards.add(card(i, "you")).unwrap();
+        }
+        assert!(cards.add(card(99, "You")).unwrap_err().contains("for you"), "the limit, in any case");
+        assert!(cards.add(card(100, "tests")).is_ok(), "hand-offs still get in");
+    }
 
     fn folder_for_test(tag: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("lillignode-handoff-{tag}-{}", std::process::id()));

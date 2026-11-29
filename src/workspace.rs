@@ -1098,13 +1098,21 @@ impl<B: AgentBackend> Workspace<B> {
                 if let Some(entry) = self.entries.iter_mut().find(|e| e.key == key) {
                     let ends = bytes.iter().any(|b| matches!(b, b'\r' | b'\n' | 0x03 | 0x15));
                     let typed = bytes.iter().any(|b| *b >= 0x20 && *b != 0x7f);
+                    // Refreshed on every key: the wait is a minute from the last one.
                     if ends {
                         entry.typed_since = None;
-                    } else if typed && entry.typed_since.is_none() {
+                    } else if typed {
                         entry.typed_since = Some(Instant::now());
                     }
                 }
             }
+        }
+    }
+
+    /// A paste of the person's into this agent: unfinished until an Enter.
+    pub fn mark_draft(&mut self, key: AgentKey) {
+        if let Some(entry) = self.entries.iter_mut().find(|e| e.key == key) {
+            entry.typed_since = Some(Instant::now());
         }
     }
 

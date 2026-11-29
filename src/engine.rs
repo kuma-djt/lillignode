@@ -431,6 +431,7 @@ pub struct Engine<B: AgentBackend> {
     /// The folder the crew's file is written in, while the connector is on.
     connector: Option<std::path::PathBuf>,
     crew_written: Option<std::time::Instant>,
+    crew_text: Option<String>,
     /// Approved hand-offs held back by the person's unfinished line: card id, agent's label.
     draft_waits: std::collections::HashMap<String, String>,
     /// Quitting is to stop every agent, even those the background host
@@ -481,6 +482,7 @@ impl<B: AgentBackend> Engine<B> {
             enter_due: Vec::new(),
             connector: None,
             crew_written: None,
+            crew_text: None,
             draft_waits: std::collections::HashMap::new(),
             stop_on_quit: false,
             background_all: false,
@@ -527,7 +529,17 @@ impl<B: AgentBackend> Engine<B> {
             })
             .collect();
         let text = crate::connector::crew_text(&seats, self.handoffs_waiting(), self.handoffs.is_some());
-        let _ = crate::private::write_whole(&state, crate::connector::CREW_FILE, &text);
+        let path = state.join(crate::connector::CREW_FILE);
+        // The same as last time: only its time is moved (cheap), so it does not go stale.
+        if self.crew_text.as_deref() == Some(text.as_str()) {
+            if let Ok(f) = std::fs::File::options().write(true).open(&path) {
+                let _ = f.set_modified(now);
+                return;
+            }
+        }
+        if crate::private::write_whole(&state, crate::connector::CREW_FILE, &text).is_ok() {
+            self.crew_text = Some(text);
+        }
     }
 
     pub fn allow_handoffs(&mut self, state: std::path::PathBuf) {
@@ -603,7 +615,7 @@ impl<B: AgentBackend> Engine<B> {
         let card = cards.get_mut(id).ok_or("there is no such hand-off")?;
         let said = match (action, &card.state) {
             // A card an agent raised for the person is read, never typed anywhere.
-            ("approve", _) if card.to == crate::connector::TO_YOU => {
+            ("approve", _) if card.to.trim().eq_ignore_ascii_case(crate::connector::TO_YOU) => {
                 return Err(
                     "this card is for you to read; there is no one to send it to. Dismiss it once read"
                         .into(),
@@ -617,10 +629,12 @@ impl<B: AgentBackend> Engine<B> {
                 format!("Sending to {} in ten seconds, unless you undo it.", card.to)
             }
             ("undo", CardState::Held { .. }) => {
+                self.draft_waits.remove(id);
                 card.state = CardState::Waiting;
                 "Undone: nothing was sent.".to_string()
             }
             ("dismiss", CardState::Waiting | CardState::NotSent(_)) => {
+                self.draft_waits.remove(id);
                 card.state = CardState::Dismissed;
                 "Dismissed: nothing was sent.".to_string()
             }
