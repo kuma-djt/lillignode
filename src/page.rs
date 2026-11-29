@@ -953,8 +953,13 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
             ),
             Some((read, last)) => {
                 // One read at a time: a press while one runs is told so, not queued.
-                let Ok(mut last) = last.try_lock() else {
-                    return refuse(stream, "409 Conflict", "Still reading; try again in a moment.");
+                let mut last = match last.try_lock() {
+                    Ok(last) => last,
+                    // A read that failed part way does not lock Show for good.
+                    Err(std::sync::TryLockError::Poisoned(p)) => p.into_inner(),
+                    Err(std::sync::TryLockError::WouldBlock) => {
+                        return refuse(stream, "409 Conflict", "Still reading; try again in a moment.");
+                    }
                 };
                 let fresh = matches!(&*last, Some((at, _)) if at.elapsed() < Duration::from_secs(5));
                 if !fresh {

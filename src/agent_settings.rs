@@ -78,7 +78,11 @@ pub fn read_all(folder: &Path) -> Vec<Listing> {
     }
     if let Some(path) = crate::local::resolve_command("grok") {
         let agent = "Grok Build";
-        let mut servers = listed(&path, folder).and_then(|text| from_list(agent, &text));
+        // Run away from the folder Lillignode started in: a program started
+        // there could load what that folder holds. So its project servers are
+        // not read; said beside the list.
+        let neutral = std::env::temp_dir();
+        let mut servers = listed(&path, &neutral).and_then(|text| from_list(agent, &text));
         // The project file Lillignode wrote for its own runs of Grok Build
         // is Lillignode's, not the person's.
         if lillignode_wrote_grok_file(folder) {
@@ -89,7 +93,7 @@ pub fn read_all(folder: &Path) -> Vec<Listing> {
         all.push(Listing {
             agent,
             servers,
-            read_from: "its own list command",
+            read_from: "its own list command, run outside this folder (so its project servers are not shown)",
             kit: "a file in the agent's working folder (.grok/config.toml, with Lillignode's header)",
             notes: Vec::new(),
         });
@@ -278,9 +282,15 @@ fn program(entry: &Value) -> String {
 fn program_name(command: &str) -> String {
     let command = command.trim();
     let first = match command.strip_prefix('"') {
+        // A quote never closed: nothing is sure to be the program alone.
+        Some(rest) if !rest.contains('"') => return "unknown".to_string(),
         Some(rest) => rest.split('"').next().unwrap_or(""),
         None => command.split_whitespace().next().unwrap_or(""),
     };
+    // "KEY=value program": a setting, not a program, and never shown.
+    if first.contains('=') {
+        return "unknown".to_string();
+    }
     let name = first.rsplit(['/', '\\']).next().unwrap_or(first);
     if name.is_empty() {
         "unknown".to_string()
@@ -385,7 +395,9 @@ fn stop_tree(child: &mut std::process::Child) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        let _ = Command::new("taskkill")
+        let system =
+            std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+        let _ = Command::new(system.join("System32").join("taskkill.exe"))
             .args(["/T", "/F", "/PID", &child.id().to_string()])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
@@ -479,6 +491,8 @@ mod tests {
         assert_eq!(shown(json!({ "url": "sk-SECRET" })), "web address");
         assert_eq!(shown(json!({ "url": "https://api.x.com:8443/mcp?key=sk-SECRET" })), "api.x.com:8443");
         assert_eq!(plain("a\u{202E}b\u{1b}[31m"), "ab[31m");
+        assert_eq!(shown(json!({ "command": "\"C:\\x\\tool.exe sk-SECRET" })), "unknown");
+        assert_eq!(shown(json!({ "command": "API_KEY=sk-SECRET node x.js" })), "unknown");
     }
 
     #[test]
