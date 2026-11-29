@@ -35,7 +35,8 @@ fn found() -> BTreeSet<String> {
         }
         // Read the same whatever the line endings: a checkout on Windows has CRLF.
         let text = fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
-        let code = text.find("#[cfg(test)]\nmod").map_or(text.as_str(), |at| &text[..at]);
+        let code = without_tests(&text);
+        let code = code.as_str();
         let name = format!("src/{}", path.file_name().unwrap().to_string_lossy());
         for call in CALLS {
             if code.contains(call) {
@@ -44,6 +45,77 @@ fn found() -> BTreeSet<String> {
         }
     }
     out
+}
+
+/// The file with each `#[cfg(test)] mod … { … }` taken out, so code placed
+/// after the tests is still read. Braces are counted plainly; a file whose
+/// test module cannot be matched is read whole.
+fn without_tests(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(at) = rest.find("#[cfg(test)]\nmod") {
+        out.push_str(&rest[..at]);
+        let after = &rest[at..];
+        let Some(open) = after.find('{') else { return text.to_string() };
+        let Some(end) = block_end(after, open) else { return text.to_string() };
+        rest = &after[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Where the block opened by the `{` at `open` closes, counting braces
+/// outside strings (plain and raw), characters and comments.
+fn block_end(text: &str, open: usize) -> Option<usize> {
+    let b = text.as_bytes();
+    let mut i = open;
+    let mut depth = 0usize;
+    while i < b.len() {
+        match b[i] {
+            b'/' if b.get(i + 1) == Some(&b'/') => {
+                while i < b.len() && b[i] != b'\n' {
+                    i += 1;
+                }
+            }
+            b'/' if b.get(i + 1) == Some(&b'*') => {
+                i = text[i + 2..].find("*/").map(|e| i + 2 + e + 1)?;
+            }
+            b'r' if matches!(b.get(i + 1), Some(b'"') | Some(b'#')) && !b[i - 1].is_ascii_alphanumeric() => {
+                let mut j = i + 1;
+                while b.get(j) == Some(&b'#') {
+                    j += 1;
+                }
+                if b.get(j) == Some(&b'"') {
+                    let close = format!("\"{}", "#".repeat(j - i - 1));
+                    i = text[j + 1..].find(&close).map(|e| j + 1 + e + close.len() - 1)?;
+                }
+            }
+            b'"' => {
+                i += 1;
+                while i < b.len() && b[i] != b'"' {
+                    i += if b[i] == b'\\' { 2 } else { 1 };
+                }
+            }
+            b'\'' => {
+                // A character such as '{' or '\'' (not a lifetime such as 'a).
+                if b.get(i + 1) == Some(&b'\\') {
+                    i = text[i + 3..].find('\'').map(|e| i + 3 + e)?;
+                } else if b.get(i + 2) == Some(&b'\'') {
+                    i += 2;
+                }
+            }
+            b'{' => depth += 1,
+            b'}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(i + 1);
+                }
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
 }
 
 /// The calls the document lists.
