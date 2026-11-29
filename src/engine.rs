@@ -1610,7 +1610,7 @@ mod tests {
     use crate::agent::{AgentEvent, AgentId, AgentSpec, Size, StartError};
     use crate::kind::AgentKind;
     use crate::status::Kind;
-    use std::time::SystemTime;
+    use std::time::{Duration, SystemTime};
 
     /// Starts anything, and keeps the ids it was asked to stop and what was
     /// sent to each.
@@ -1894,6 +1894,69 @@ mod tests {
 
     fn got(sent: &Sent) -> Vec<(u32, String)> {
         sent.borrow().clone()
+    }
+
+    /// One Codex agent (id 1) that has drawn its screen once.
+    fn codex_and_sent() -> (Engine<Fake>, Sent) {
+        let fake = Fake::default();
+        let sent = fake.sent.clone();
+        let mut ws = Workspace::new(fake, Size { rows: 24, cols: 80 });
+        ws.start_new("codex", Vec::new(), AgentKind::Codex, std::env::temp_dir().join("work")).unwrap();
+        ws.handle(AgentEvent::Output(AgentId(1), b"ready\x1b[?2004h".to_vec()));
+        (Engine::new(ws), sent)
+    }
+
+    #[test]
+    fn codex_is_given_enter_only_once_its_screen_has_changed_since_the_paste_and_settled() {
+        let (mut e, sent) = codex_and_sent();
+        let a = key(&e, 0);
+        let Ok(PageTyped::Sent { .. }) = e.type_from_page(a, "build the tower".into(), vec![], false) else {
+            panic!("sent")
+        };
+        let pasted = SystemTime::now();
+        assert!(!got(&sent).iter().any(|(_, s)| s == "\r"), "no Enter with the paste");
+        // Long after the paste, but Codex has shown nothing of it yet: still no
+        // Enter. Stillness counted from the paste would press it here, while
+        // Codex is still taking the paste in.
+        e.tend_enters(pasted + Duration::from_millis(900));
+        assert!(!got(&sent).iter().any(|(_, s)| s == "\r"));
+        assert!(typed_events(&e).is_empty(), "the event comes with the Enter");
+        // Codex shows the text: Enter only once that has been still for a while.
+        std::thread::sleep(Duration::from_millis(5));
+        e.ws.handle(AgentEvent::Output(AgentId(1), b"\r\nbuild the tower".to_vec()));
+        let shown = SystemTime::now();
+        e.tend_enters(shown + Duration::from_millis(100));
+        assert!(!got(&sent).iter().any(|(_, s)| s == "\r"), "not while it may still be taking it in");
+        e.tend_enters(shown + Duration::from_millis(600));
+        assert_eq!(got(&sent).iter().filter(|(_, s)| s == "\r").count(), 1);
+        assert_eq!(typed_events(&e).len(), 1);
+        // Once only.
+        e.tend_enters(shown + Duration::from_secs(20));
+        assert_eq!(got(&sent).iter().filter(|(_, s)| s == "\r").count(), 1);
+    }
+
+    #[test]
+    fn codex_is_given_enter_by_the_time_limit_even_if_its_screen_never_changes() {
+        let (mut e, sent) = codex_and_sent();
+        let a = key(&e, 0);
+        let Ok(PageTyped::Sent { .. }) = e.type_from_page(a, "x".into(), vec![], false) else {
+            panic!("sent")
+        };
+        let pasted = SystemTime::now();
+        e.tend_enters(pasted + Duration::from_secs(7));
+        assert!(!got(&sent).iter().any(|(_, s)| s == "\r"));
+        e.tend_enters(pasted + ENTER_GIVE_UP + Duration::from_millis(100));
+        assert_eq!(got(&sent).iter().filter(|(_, s)| s == "\r").count(), 1);
+    }
+
+    #[test]
+    fn other_agents_are_given_enter_with_the_paste_as_before() {
+        let (mut e, sent) = engine_and_sent(&["state=idle"]);
+        let a = key(&e, 0);
+        let Ok(PageTyped::Sent { .. }) = e.type_from_page(a, "x".into(), vec![], false) else {
+            panic!("sent")
+        };
+        assert_eq!(got(&sent).last().map(|(_, s)| s.as_str()), Some("\r"));
     }
 
     #[test]
