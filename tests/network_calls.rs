@@ -48,8 +48,8 @@ fn found() -> BTreeSet<String> {
 }
 
 /// The file with each `#[cfg(test)] mod … { … }` taken out, so code placed
-/// after the tests is still read. Braces are counted plainly; a file whose
-/// test module cannot be matched is read whole.
+/// after the tests is still read. A file whose test module cannot be
+/// matched is read whole, so a mistake here can only make the test stricter.
 fn without_tests(text: &str) -> String {
     let mut out = String::new();
     let mut rest = text;
