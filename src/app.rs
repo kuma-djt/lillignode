@@ -1713,11 +1713,14 @@ impl<B: AgentBackend> App<B> {
             String::new(),
             format!("{} needs {}. Its own instructions: {}", a.name, a.account, a.docs),
             String::new(),
-            "1. Install it. In a terminal, type:".to_string(),
+            "1. Install it. Leave Lillignode open; open a second terminal window and type there:".to_string(),
         ];
         let install = if cfg!(windows) { a.install_windows } else { a.install_unix };
         out.extend(install.iter().map(|l| format!("     {l}")));
-        out.push("   Then close that terminal and open a new one, so it finds the program.".into());
+        out.push(
+            "   Then quit Lillignode (the menu key, then q), open a new terminal, start lillignode,".into(),
+        );
+        out.push("   and press g and this agent's number to come back here. Only a new terminal finds the program.".into());
         out.push(String::new());
         out.push("2. Sign in, in its own program:".into());
         out.extend(a.sign_in.iter().map(|l| format!("   {l}")));
@@ -1735,8 +1738,8 @@ impl<B: AgentBackend> App<B> {
                     Err(why) => out.push(format!("   Not yet: {why}.")),
                 }
                 match &c.signed_in {
-                    Some(Ok(())) => out.push("   Signed in, as it says itself.".into()),
-                    Some(Err(why)) => out.push(format!("   Not signed in yet: {why}. Do step 2, then press c again.")),
+                    Some(Ok(())) => out.push(format!("   OK: signed in, as {} itself reports. Now press n to start it.", a.name)),
+                    Some(Err(why)) => out.push(format!("   Not signed in yet (it says: {why}). Do step 2, then press c again.")),
                     None if c.installed.is_ok() => out.push(format!(
                         "   {} has no check for sign-in that Lillignode can run: step 4 shows it. If it asks you to sign in there, do.",
                         a.name

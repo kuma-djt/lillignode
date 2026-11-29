@@ -51,7 +51,7 @@ fn main() {
     s.keys(b"g");
     s.expect("g opens it, and says no key is asked for", "Lillignode never asks for your keys or passwords");
     s.keys(b"2");
-    s.expect("2 chooses Codex, with what to type to install it", "1. Install it. In a terminal, type:");
+    s.expect("2 chooses Codex, with what to type to install it", "1. Install it. Leave Lillignode open");
     s.expect("and where to sign in", "codex login");
     save(&s, "guide-codex");
     steps.push(("open the guide, choose Codex", t.elapsed()));
@@ -68,7 +68,7 @@ fn main() {
         let t = Instant::now();
         s.keys(b"c");
         s.expect("checked before it is installed: not yet, and what to do", "Not yet:");
-        s.expect("including opening a new terminal", "open a new one");
+        s.expect("including opening a new terminal", "open a new terminal");
         save(&s, "check-not-installed");
         steps.push(("check, not installed yet", t.elapsed()));
     }
@@ -92,7 +92,7 @@ fn main() {
 
     let t = Instant::now();
     s.keys(b"c");
-    s.expect("checked: signed in, as it says itself", "Signed in, as it says itself.");
+    s.expect("checked: signed in, and what to do next", "Now press n to start it.");
     save(&s, "check-signed-in");
     steps.push(("check, signed in", t.elapsed()));
 

@@ -140,7 +140,7 @@ pub fn check(agent: &GuideAgent, resolve: impl Fn(&str) -> Option<PathBuf>, with
         return Checked {
             installed: Err(format!(
                 "{} is not found on this machine's PATH as Lillignode sees it. If you have just installed it, \
-                 close this terminal, open a new one and start Lillignode again: a terminal opened before the \
+                 quit Lillignode, open a new terminal, start it again and press g: a terminal opened before the \
                  install does not see it",
                 agent.command
             )),
@@ -186,7 +186,7 @@ mod tests {
     #[test]
     fn an_agent_not_found_says_what_to_do_about_paths() {
         let c = check(&AGENTS[0], |_| None, &[]);
-        assert!(matches!(&c.installed, Err(why) if why.contains("open a new one")));
+        assert!(matches!(&c.installed, Err(why) if why.contains("open a new terminal")));
         assert!(c.signed_in.is_none());
     }
 }
