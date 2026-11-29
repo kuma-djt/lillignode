@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Lillignode</title>
+<link rel="stylesheet" href="next.css">
+</head>
+<body>
+<!-- The next look (page_look "next"): the same data and the same ways of sending as the page it stands beside. -->
+<div id="app" class="app">
+  <header class="hdr">
+    <button class="brand" id="brand" type="button" aria-label="Make it yours: start a crew"></button>
+    <span class="grow"></span>
+    <label class="search" id="search"><svg width="13" height="13" viewBox="0 0 13 13" fill="none" aria-hidden="true"><circle cx="5.5" cy="5.5" r="4" stroke="currentColor" stroke-width="1.5"/><path d="m8.6 8.6 3 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg><input id="find" type="search" autocomplete="off" spellcheck="false" aria-label="Find an agent"><kbd id="slash">/</kbd></label>
+    <span class="grow"></span>
+    <button class="need" id="need" type="button" aria-label="What needs you"></button>
+    <button class="qbtn" id="qbtn" type="button" aria-label="What the signs mean">?</button>
+  </header>
+  <div class="lost" id="lost" hidden></div>
+  <div class="cols" id="cols">
+    <aside class="side" id="side" aria-label="The crew"></aside>
+    <main class="conv"><div class="pane" id="pane">
+      <div class="chead" id="chead"></div>
+      <pre class="term" id="term" tabindex="0" aria-label="The agent's terminal"></pre>
+      <div class="composer" id="composer" hidden>
+        <textarea id="msg" rows="1" spellcheck="false"></textarea>
+        <button class="btn icon" id="enter" type="button" aria-label="Press Enter in the agent">↵</button>
+        <button class="btn pri" id="send" type="button">Send</button>
+      </div>
+      <div class="said" id="said" role="status"></div>
+    </div></main>
+    <aside class="board" id="board" aria-label="Board"></aside>
+  </div>
+  <nav class="tabs" id="tabs" hidden><button id="tab-agents" type="button" class="on">Crew</button><button id="tab-board" type="button">Board</button></nav>
+</div>
+<div id="start" class="start" hidden></div>
+<div id="review" class="review" hidden role="dialog" aria-modal="true" aria-labelledby="review-name"></div>
+<div id="help" class="help" hidden role="dialog" aria-modal="true" aria-label="What the signs mean"></div>
+<div id="gnomes" class="gnomes" aria-hidden="true"></div>
+<div id="announce" class="sr" aria-live="polite"></div>
+<script src="next.js"></script>
+</body>
+</html>

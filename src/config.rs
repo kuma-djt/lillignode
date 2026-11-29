@@ -206,6 +206,8 @@ pub enum PageLook {
     #[default]
     Cards,
     Bold,
+    /// The new look, on a page of its own: to try, off by default.
+    Next,
 }
 
 /// The three ways the first screen can be laid out.
@@ -482,12 +484,11 @@ fn parse(text: &str) -> Result<Config, String> {
         Some("soft") => PageLook::Soft,
         None | Some("cards") => PageLook::Cards,
         Some("bold") => PageLook::Bold,
-        Some(_) => {
-            return Err(
-                "give \"page_look\" one of \"plain\", \"soft\", \"cards\" or \"bold\", or take it out"
-                    .to_string(),
-            )
-        }
+        Some("next") => PageLook::Next,
+        Some(_) => return Err(
+            "give \"page_look\" one of \"plain\", \"soft\", \"cards\", \"bold\" or \"next\", or take it out"
+                .to_string(),
+        ),
     };
     let Some(specs) = file.menu_keys else { return Ok(config) };
     if specs.is_empty() {

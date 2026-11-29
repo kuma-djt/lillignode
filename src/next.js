@@ -1,0 +1,998 @@
+// Lillignode's page, the next look (page_look "next"). The same data and the same
+// ways of sending as the page beside it: what an agent wrote is put on the page as
+// text, never as markup; nothing is sent unless Lillignode's settings allow it and
+// its token came with the data.
+"use strict";
+
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const h = (tag, cls, words) => { const e = document.createElement(tag); if (cls) e.className = cls; if (words !== undefined) e.textContent = words; return e; };
+  const svg = (html) => { const t = document.createElement("template"); t.innerHTML = html.trim(); return t.content.firstChild; };
+  const C = { orange: "#E39A55", teal: "#4FB3A5", copper: "#C17B3E" };
+
+  // ---------- signs, icons, the cap ----------
+  const SIGN = {
+    work: `<svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M6 1.25a4.75 4.75 0 1 1-4.75 4.75" stroke="${C.teal}" stroke-width="1.8" stroke-linecap="round"/></svg>`,
+    need: `<svg width="12" height="12" viewBox="0 0 12 12"><rect x="5" y="1" width="2" height="6.5" rx="1" fill="${C.orange}"/><circle cx="6" cy="9.8" r="1.15" fill="${C.orange}"/></svg>`,
+    done: '<svg width="12" height="12" viewBox="0 0 12 12"><circle cx="6" cy="6" r="3.75" fill="currentColor"/></svg>',
+    idle: '<svg width="12" height="12" viewBox="0 0 12 12" fill="none"><circle cx="6" cy="6" r="3.5" stroke="currentColor" stroke-opacity=".6" stroke-width="1.5"/></svg>',
+    stop: '<svg width="12" height="12" viewBox="0 0 12 12" fill="none"><rect x="1" y="1" width="10" height="10" rx="2" stroke="currentColor" stroke-width="1.4"/><path d="M4 4l4 4M8 4l-4 4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>',
+    unknown: '<svg width="12" height="12" viewBox="0 0 12 12" fill="none"><circle cx="6" cy="6" r="5" stroke="currentColor" stroke-opacity=".45" stroke-width="1.2" stroke-dasharray="2 1.6"/><path d="M4.7 4.6a1.4 1.4 0 1 1 1.9 1.3c-.4.2-.6.4-.6.8v.2" stroke="currentColor" stroke-opacity=".7" stroke-width="1.1" stroke-linecap="round"/><circle cx="6" cy="8.6" r=".7" fill="currentColor" fill-opacity=".7"/></svg>',
+    start: '<svg width="12" height="12" viewBox="0 0 12 12"><circle cx="2" cy="6" r="1.2" fill="currentColor"/><circle cx="6" cy="6" r="1.2" fill="currentColor"/><circle cx="10" cy="6" r="1.2" fill="currentColor"/></svg>',
+    exit: '<svg width="12" height="12" viewBox="0 0 12 12"><rect x="2.5" y="5.3" width="7" height="1.4" rx=".7" fill="currentColor" fill-opacity=".45"/></svg>',
+  };
+  const WORD = { work: "Working", need: "Needs you", done: "Done", idle: "Idle", stop: "Stopped", unknown: "No report", start: "Starting", exit: "Exited" };
+  const PROG = {
+    ring: '<svg width="11" height="11" viewBox="0 0 12 12" fill="none"><circle cx="6" cy="6" r="4" stroke="currentColor" stroke-width="1.6"/><circle cx="6" cy="6" r="1.3" fill="currentColor"/></svg>',
+    hex: '<svg width="11" height="11" viewBox="0 0 12 12" fill="none"><path d="M6 1.3 10.2 3.7v4.6L6 10.7 1.8 8.3V3.7z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>',
+    prompt: '<svg width="11" height="11" viewBox="0 0 12 12" fill="none"><path d="M2 3.5 5 6 2 8.5M6.5 9h4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    spark: '<svg width="11" height="11" viewBox="0 0 12 12" fill="none"><path d="M6 1.5v9M1.5 6h9M2.9 2.9l6.2 6.2M9.1 2.9 2.9 9.1" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>',
+  };
+  const HAT = (w = 11) => `<svg class="hat" width="${w}" height="${w}" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 10.2C3 7 4.6 3.6 7.4 1.6c.9-.6 2 .1 1.6 1.1L7.2 6.4 9.6 10.2z" fill="${C.copper}"/><rect x="0.6" y="9.4" width="10.8" height="2" rx="1" fill="${C.copper}"/></svg>`;
+  const MARK = `<svg width="16" height="16" viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M3 14.5 9 2.5l6 12" stroke="${C.copper}" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/><path d="M2 14.5h14" stroke="${C.copper}" stroke-width="2.2" stroke-linecap="round"/></svg>`;
+
+  // The program, by its kind and name: shapes only, no product's logo.
+  const progOf = (a) => (a.kind === "claude-code" ? "ring" : a.kind === "codex" ? "hex" : /grok/i.test(a.name || "") ? "prompt" : "spark");
+  // From the program a setup runs, not from a name it was given.
+  const progOfRuns = (runs) => { const r = (runs || "").toLowerCase(); return /claude/.test(r) ? "ring" : /codex/.test(r) ? "hex" : /grok/.test(r) ? "prompt" : r ? "spark" : null; };
+  const progOfName = (name) => (/claude/i.test(name) ? "ring" : /codex/i.test(name) ? "hex" : /grok/i.test(name) ? "prompt" : "spark");
+  function stateOf(a) {
+    if (!a.running) return a.state === "not-started" ? "stop" : "exit";
+    return { "needs-you": "need", working: "work", done: "done", idle: "idle", starting: "start", error: "stop", "usage-limit": "stop", unknown: "unknown" }[a.state] || "unknown";
+  }
+  function sign(s) { const e = h("span", "sg" + (s === "work" ? " work" : s === "start" ? " start" : "")); e.title = WORD[s]; e.append(svg(SIGN[s])); return e; }
+  function ico(prog, lead, big) { const e = h("span", "ico" + (big ? " big" : "")); e.append(svg(PROG[prog])); if (lead) e.append(svg(HAT(big ? 13 : 10))); return e; }
+
+  // Ages: by Lillignode's clock up to the state, then this page's since it came.
+  function since(at) { if (at == null || !state) return null; return state.taken_at - at + (Date.now() - heardAt); }
+  function short(ms) {
+    if (ms == null) return "";
+    const s = Math.max(0, Math.floor(ms / 1000));
+    if (s < 45) return "now";
+    const m = Math.round(s / 60); if (m < 60) return m + "m";
+    const hrs = Math.floor(m / 60); if (hrs < 24) return hrs + "h";
+    return Math.floor(hrs / 24) + "d";
+  }
+
+  // ---------- state, as the page beside this one hears it ----------
+  let state = null, heardAt = 0, run = null, lastEvent = 0, stream = null, lostAt = null, movedOn = false, retry = null;
+  let chosen = null, asked = undefined, filterNeed = false, findWords = "";
+  const seen = new Map();      // what of each agent's screen the reader has looked at
+  const prevState = new Map(); // each agent's sign when last drawn, to flash a change
+  let board = null;
+
+  function shownKey() {
+    if (!state) return null;
+    if (chosen !== null && state.agents.some((a) => a.key === chosen)) return chosen;
+    const lead = state.agents.find((a) => a.lead);
+    if (lead) return lead.key;
+    const front = state.agents.find((a) => a.front);
+    return front ? front.key : state.agents.length ? state.agents[0].key : null;
+  }
+  function listen() {
+    if (stream) stream.close();
+    asked = shownKey();
+    const q = "?after=" + lastEvent + (run === null ? "" : "&run=" + run) + (asked === null ? "" : "&agent=" + asked);
+    const mine = new EventSource("stream" + q);
+    stream = mine;
+    mine.addEventListener("state", (e) => { if (stream === mine) heard(JSON.parse(e.data)); });
+    mine.addEventListener("ended", () => { if (stream === mine) lost(); });
+    mine.onerror = () => { if (stream === mine) lost(); };
+  }
+  function heard(message) {
+    heardAt = Date.now(); lostAt = null;
+    if (message.state) {
+      const next = message.state;
+      if (run !== null && next.run !== run) { lastEvent = 0; chosen = null; }
+      run = next.run;
+      const events = next.events || [];
+      for (const ev of events) lastEvent = Math.max(lastEvent, ev.n);
+      const before = state;
+      state = next;
+      onEvents(events, before);
+    }
+    if (state) state.taken_at = message.at;
+    draw();
+    if (state && asked !== shownKey()) listen();
+  }
+  function lost() {
+    if (stream) stream.close();
+    stream = null;
+    if (lostAt === null) lostAt = Date.now();
+    draw();
+    if (movedOn) return;
+    clearTimeout(retry);
+    retry = setTimeout(() => {
+      fetch("state", { cache: "no-store", signal: AbortSignal.timeout(5000) })
+        .then((a) => (a.status === 404 ? a.text() : null))
+        .then((said) => { if (said !== null && said.includes("Lillignode shows its page's address")) { movedOn = true; draw(); } else listen(); })
+        .catch(() => lost());
+    }, 2000);
+  }
+
+  // ---------- the one count ----------
+  // Agents whose Needs-you is not a card, plus cards waiting on the person's decision here.
+  // A card held, on hold, sent, or the Hub's own is not counted, and carries no "!".
+  const counted = (c) => !c.sent && !c.hub_only && (c.status === "queued" || c.status === "more");
+  const handWaiting = (c) => c.state === "waiting" || c.state === "not-sent"; // held here still waits: still counted
+  function decideCards() {
+    const hand = state && state.handoffs ? state.handoffs.cards.filter(handWaiting) : [];
+    const dec = board && board.decide ? board.decide.filter(counted) : [];
+    return hand.length + dec.length;
+  }
+  function agentsNeeding() { return state ? state.agents.filter((a) => a.running && a.needs_you).length : 0; }
+  function needCount() { return agentsNeeding() + decideCards(); }
+  const heldHere = new Set(); // hand-off cards the person put on Hold on this page
+
+  // ---------- header ----------
+  const brand = $("brand");
+  brand.append(svg(MARK), h("span", "", "Lillignode"));
+  brand.addEventListener("click", () => openStart());
+  const need = $("need");
+  function drawHeader() {
+    const n = needCount();
+    need.replaceChildren(svg(SIGN.need), h("b", "num", String(n)));
+    need.id = "need"; need.querySelector(".num").id = "num";
+    need.classList.toggle("on", filterNeed);
+    need.title = n ? n + " need you" : "Nothing needs you";
+    const lostBar = $("lost");
+    if (movedOn) { lostBar.hidden = false; lostBar.textContent = "This page's address has changed. Open the new one from Lillignode."; }
+    else if (lostAt !== null) { lostBar.hidden = false; lostBar.textContent = "Lost contact " + short(Date.now() - lostAt).replace("now", "just now") + ". What you see is from then."; }
+    else lostBar.hidden = true;
+    document.body.classList.toggle("away", lostAt !== null || movedOn);
+  }
+  need.addEventListener("click", () => { filterNeed = !filterNeed; draw(); });
+  const find = $("find");
+  find.addEventListener("input", () => { findWords = find.value.trim().toLowerCase(); drawSide(); });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "/" && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); find.focus(); }
+    if (e.key === "Escape") { if (!$("help").hidden) closeHelp(); else if (!$("review").hidden) closeReview(); }
+  });
+
+  // ---------- the crew ----------
+  const side = $("side");
+  function drawSide() {
+    side.replaceChildren();
+    if (!state) { side.append(h("p", "empty", "Waiting for Lillignode.")); return; }
+    let list = state.agents;
+    if (filterNeed) list = list.filter((a) => a.running && a.needs_you);
+    if (findWords) list = list.filter((a) => (a.label || "").toLowerCase().includes(findWords));
+    if (!list.length) { side.append(h("p", "empty", state.agents.length ? "None." : "No agents yet.")); return; }
+    const shown = shownKey();
+    for (const a of list) {
+      const s = stateOf(a);
+      const row = h("button", "arow");
+      row.type = "button";
+      row.dataset.key = a.key;
+      if (a.key === shown) row.classList.add("on");
+      if (s === "idle" || s === "unknown") row.classList.add("quiet");
+      if (s === "exit") row.classList.add("gone");
+      const lastSeen = seen.get(a.key);
+      if (a.key !== shown && a.text_changed_at && lastSeen !== undefined && a.text_changed_at > lastSeen) row.classList.add("new");
+      const nm = h("span", "nm", a.name);
+      nm.append(h("span", "fd", a.folder || ""));
+      row.append(ico(progOf(a), a.lead), nm, h("span", "age", short(since(a.reported_at != null ? a.reported_at : a.text_changed_at))), sign(s));
+      row.title = a.label + ": " + (a.words || WORD[s]);
+      const before = prevState.get(a.key);
+      if (before && before !== s) { row.classList.add("flash"); }
+      prevState.set(a.key, s);
+      row.addEventListener("click", () => choose(a.key));
+      row.addEventListener("keydown", (e) => {
+        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+          e.preventDefault();
+          const rows = [...side.querySelectorAll(".arow")];
+          const i = rows.indexOf(row) + (e.key === "ArrowDown" ? 1 : -1);
+          if (rows[i]) rows[i].focus();
+        }
+      });
+      side.append(row);
+    }
+  }
+  function choose(key) {
+    chosen = key;
+    if (draftFor !== null) draftFor = key;
+    document.body.classList.add("view-agent"); document.body.classList.remove("view-board");
+    draw();
+    if (lostAt === null && !movedOn && asked !== shownKey()) listen();
+  }
+
+  // ---------- the conversation ----------
+  const NAMED = ["#1b2733", "#d9655f", "#7fbf7a", "#d9c85f", "#6c9bd9", "#b98ad9", "#4fb3a5", "#d8d2c4", "#5d6b78", "#f08a84", "#a3dd9d", "#f0e085", "#93b8ee", "#d3abee", "#7fd6c9", "#f2ead9"];
+  const STEPS = [0, 95, 135, 175, 215, 255];
+  const hex = (n) => n.toString(16).padStart(2, "0");
+  function indexed(i) {
+    if (i < 16) return NAMED[i];
+    if (i < 232) { const n = i - 16; return "#" + hex(STEPS[Math.floor(n / 36)]) + hex(STEPS[Math.floor(n / 6) % 6]) + hex(STEPS[n % 6]); }
+    const g = 8 + (i - 232) * 10; return "#" + hex(g) + hex(g) + hex(g);
+  }
+  const colour = (c) => (c == null ? null : typeof c === "number" ? indexed(c) : "#" + hex(c[0]) + hex(c[1]) + hex(c[2]));
+  let drawn = null;
+  const term = $("term"), chead = $("chead");
+  function drawConversation() {
+    const key = shownKey();
+    const a = state && state.agents.find((x) => x.key === key);
+    chead.replaceChildren();
+    if (!a) { term.replaceChildren(h("span", "note", state && state.agents.length ? "Choose an agent." : "No agents yet.")); drawn = null; drawComposer(null); return; }
+    const s = stateOf(a);
+    const st = h("span", "state");
+    st.append(h("span", "age", short(since(a.reported_at != null ? a.reported_at : a.text_changed_at))), sign(s));
+    if (s !== "work" && s !== "done" && s !== "idle") st.append(h("span", "", s === "need" ? "Needs you" + (a.needs ? ": " + a.needs : "") : s === "unknown" ? WORD.unknown : a.words || WORD[s]));
+    chead.append(ico(progOf(a), a.lead), h("span", "nm", a.name), h("span", "dim", a.folder || ""), h("span", "grow"), st);
+    seen.set(a.key, a.text_changed_at || 0);
+    const screen = state.screen && state.screen.key === key ? state.screen : null;
+    if (!screen) { if (drawn !== "none") { term.replaceChildren(h("span", "note", a.program_note || "Waiting for its screen.")); drawn = "none"; } }
+    else {
+      const text = JSON.stringify(screen);
+      if (drawn !== text) {
+        drawn = text;
+        const atBottom = term.scrollTop + term.clientHeight >= term.scrollHeight - 4;
+        term.replaceChildren(...screen.lines.map((runs, row) => {
+          const line = h("span");
+          for (const r of runs) {
+            const sp = h("span", "", r.t);
+            let fg = colour(r.fg), bg = colour(r.bg);
+            if (r.v) [fg, bg] = [bg || "#0C0D0E", fg || "#ECECEE"];
+            if (fg) sp.style.color = fg;
+            if (bg) sp.style.backgroundColor = bg;
+            if (r.b) sp.style.fontWeight = "700";
+            if (r.d) sp.style.opacity = "0.6";
+            if (r.i) sp.style.fontStyle = "italic";
+            if (r.u) sp.style.textDecoration = "underline";
+            line.append(sp);
+          }
+          line.append(row + 1 < screen.lines.length ? "\n" : "");
+          return line;
+        }));
+        if (atBottom) term.scrollTop = term.scrollHeight;
+      }
+    }
+    drawComposer(a);
+  }
+
+  // The message box: only where the settings let this page type. From its first letter the
+  // text is for the agent shown then, whatever comes to the front after (as the page beside it).
+  const composer = $("composer"), msg = $("msg"), saidEl = $("said");
+  let sending = false, asking = null, draftFor = null;
+  const target = () => (draftFor !== null ? draftFor : shownKey());
+  function drawComposer() {
+    const a = state && state.agents.find((x) => x.key === target());
+    const can = !!(state && state.typing && a && a.running);
+    composer.hidden = !can;
+    if (a) msg.placeholder = "Message " + a.name;
+    $("send").disabled = sending || !msg.value.trim();
+    $("enter").title = a ? "Press Enter in " + a.name : "";
+  }
+  function said(words, ask) {
+    saidEl.replaceChildren(h("span", "", words));
+    if (ask) {
+      const yes = h("button", "btn pri", "Yes"); yes.type = "button";
+      const no = h("button", "btn sec", "No"); no.type = "button";
+      yes.addEventListener("click", () => send(ask.agent, ask.text, true, false));
+      no.addEventListener("click", () => { asking = null; said("Nothing was sent."); });
+      const row = h("div", "acts"); row.append(yes, no); saidEl.append(row);
+    }
+  }
+  function send(agent, text, agreed, enter) {
+    if (!state || !state.typing) return;
+    if (sending) { said("Still sending the last one. Nothing more was sent."); return; }
+    sending = true; said("Sending."); drawComposer();
+    fetch("send", { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token: state.typing, run: state.run, agent, text, agreed, enter }), signal: AbortSignal.timeout(10000) })
+      .then((r) => (r.ok ? r.json() : r.text().then((words) => ({ outcome: "refused", words }))))
+      .then((heard) => {
+        sending = false;
+        if (heard.outcome === "ask") { asking = { agent, text }; said(heard.words, asking); }
+        else { if (heard.outcome === "sent" && !enter && msg.value === text) { msg.value = ""; draftFor = null; } said(heard.words); }
+        draw();
+      })
+      .catch(() => { sending = false; said("No answer from Lillignode, so it is not known whether this was sent. Look at the agent's terminal before sending it again."); draw(); });
+  }
+  msg.addEventListener("input", () => {
+    msg.style.height = "20px"; msg.style.height = Math.min(120, msg.scrollHeight) + "px";
+    if (msg.value === "") draftFor = null;
+    else if (draftFor === null) { draftFor = shownKey(); chosen = draftFor; }
+    drawComposer();
+  });
+  msg.addEventListener("keydown", (e) => {
+    if (e.key === "Enter" && !e.shiftKey && !e.isComposing && !e.repeat) { e.preventDefault(); if (msg.value.trim()) send(target(), msg.value, false, false); }
+  });
+  $("send").addEventListener("click", () => { if (msg.value.trim()) send(target(), msg.value, false, false); });
+  $("enter").addEventListener("click", () => send(target(), "", false, true));
+
+  // ---------- the Board ----------
+  const boardEl = $("board");
+  const UNDO_MS = 10000;
+  const SETTLE_MS = 700; // a press just after the Board changed is not taken: the card may have moved
+  const receipts = new Map(); // board card id -> { at }
+  let revising = null, noteDraft = "", wordsDraft = "", boardSaid = "", busyBoard = false, cardsChangedAt = 0;
+  const shownWords = (words) => words.replace(/[\u00AD\u034F\u061C\u115F\u1160\u180B-\u180F\u200B-\u200F\u2028-\u202E\u2060-\u206F\u3164\uFE00-\uFE0F\uFEFF\uFFA0]|[\u{E0000}-\u{E0FFF}]/gu, (c) => "[U+" + c.codePointAt(0).toString(16).toUpperCase().padStart(4, "0") + "]");
+  const settled = () => { if (Date.now() - cardsChangedAt < SETTLE_MS) { boardSaid = "The Board had only just changed, so that press was not taken. Read the card, then press again."; boardSign = ""; drawBoard(); return false; } return true; };
+  function post(path, body) {
+    return fetch(path, { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(10000) })
+      .then((r) => (r.ok ? r.json() : r.text().then((words) => ({ outcome: "refused", words }))))
+      .catch(() => ({ outcome: "refused", words: "No answer from Lillignode, so it is not known whether that was done. Look before pressing again." }));
+  }
+  function hand(body, undo) {
+    if (!state || !state.handoffs || busyBoard || (!undo && !settled())) return Promise.resolve(null);
+    busyBoard = true;
+    return post("handoff", Object.assign({ token: state.handoffs.token }, body)).then((heard) => {
+      busyBoard = false; boardSaid = heard.outcome === "sent" ? "" : heard.words; boardSign = ""; drawBoard(); return heard;
+    });
+  }
+  function act(card, action, note, undo) {
+    if (!state || !state.acting || busyBoard || (!undo && !settled())) return;
+    busyBoard = true;
+    post("act", { token: state.acting, card: card.id, action, note, undo, title: card.title, recommendation: card.recommendation === undefined ? null : card.recommendation })
+      .then((heard) => {
+        busyBoard = false;
+        if (heard.outcome !== "sent") boardSaid = heard.words;
+        else { boardSaid = ""; if (!undo) receipts.set(card.id, { at: Date.now() }); else receipts.delete(card.id); revising = null; noteDraft = ""; }
+        readBoard();
+      });
+  }
+  const btn = (words, cls, onClick, disabledWhy) => { const b = h("button", "btn " + cls, words); b.type = "button"; if (disabledWhy) { b.disabled = true; b.title = disabledWhy; } else b.addEventListener("click", onClick); return b; };
+  const agentByLabel = (label) => (state ? state.agents.find((a) => a.label === label) : null);
+  // A receipt: one line, Undo with its seconds, and a bar draining for ten. Built once; the
+  // ticker below only changes its count and bar, so the button stays under the pointer.
+  function receipt(words, at, onUndo) {
+    const r = h("div", "receipt"); r.dataset.at = String(at);
+    r.append(h("span", "grow", words));
+    if (onUndo) { const u = btn("Undo", "sec", onUndo); u.classList.add("undo"); r.append(u); }
+    r.append(h("span", "track"), h("span", "bar"));
+    tickReceipts(r);
+    return r;
+  }
+  function tickReceipts(root) {
+    for (const r of (root ? [root] : document.querySelectorAll(".receipt[data-at]"))) {
+      const at = Number(r.dataset.at), left = Math.max(0, UNDO_MS - (Date.now() - at));
+      const u = r.querySelector(".undo"); if (u) u.textContent = "Undo · " + Math.max(1, Math.ceil(left / 1000));
+      const bar = r.querySelector(".bar"); if (bar) bar.style.width = "calc((100% - 20px) * " + (1 - left / UNDO_MS).toFixed(3) + ")";
+    }
+  }
+  setInterval(() => { tickReceipts(); drawBoard(); }, 250);
+  function handoffCard(c) {
+    const to = agentByLabel(c.to_label), from = state.agents.find((a) => a.label === c.from || a.name === c.from);
+    if (c.state === "held") return receipt("Sending to " + (c.to_label || c.to), (c.due || Date.now()) - UNDO_MS, () => hand({ action: "undo", id: c.id, check: c.check }, true));
+    if (c.state === "sending") { const n = h("div", "note"); n.append(h("span", "dot"), h("span", "grow", "Typed into " + c.sent_to + ". Enter follows once it has taken the words in.")); return n; }
+    if (c.state === "sent" || c.state === "dismissed") {
+      const n = h("div", "note"); n.append(h("span", "dot"), h("span", "grow", (c.from || "?") + " → " + (c.sent_to || c.to_label || c.to) + " · " + (c.state === "sent" ? "passed" : "dismissed")), h("span", "age", short(since(c.sent_at || c.made_at))));
+      return n;
+    }
+    if (heldHere.has(c.id)) {
+      const n = h("div", "note"); n.dataset.id = c.id; n.tabIndex = 0;
+      n.append(h("span", "dot"), h("span", "grow", "Held here: " + (c.from || "?") + " → " + (to ? to.name : c.to)));
+      n.addEventListener("click", () => { heldHere.delete(c.id); boardSign = ""; drawBoard(); });
+      if (state.handoffs.token) { const x = btn("×", "qui", (e) => { e.stopPropagation(); hand({ action: "dismiss", id: c.id, check: c.check }); }); x.setAttribute("aria-label", "Dismiss"); n.append(x); }
+      return n;
+    }
+    const card = h("div", "card"); card.tabIndex = 0; card.dataset.id = c.id;
+    const ti = h("div", "ti"); ti.append(sign("need"), h("span", "", "Send this to " + (to ? to.name : c.to) + "?"));
+    const who = h("div", "who");
+    who.append(from ? ico(progOf(from), from.lead) : h("span", "dim", "?"), h("span", "", c.from || "Unknown sender"), h("span", "arr", "→"), to ? ico(progOf(to), to.lead) : h("span"), h("span", "", to ? to.name : c.to), h("span", "age", short(since(c.made_at))));
+    card.append(ti, who);
+    if (c.state === "not-sent") card.append(h("p", "rec", "Not sent: " + c.why + "."));
+    if (revising === "hand:" + c.id) {
+      const box = h("textarea", "quote"); box.value = wordsDraft; box.spellcheck = false;
+      box.addEventListener("input", () => { wordsDraft = box.value; });
+      const acts = h("div", "acts");
+      acts.append(btn("Send for approval", "pri", () => {
+        const words = wordsDraft;
+        // The revised words become a new card, waiting like any other; the old one is dismissed.
+        hand({ action: "propose", to: c.to_label || c.to, from: (c.from || "Unknown") + ", revised by you", words }).then((heard) => {
+          if (heard && heard.outcome === "sent") { revising = null; wordsDraft = ""; hand({ action: "dismiss", id: c.id, check: c.check }, true); }
+        });
+      }), btn("Back", "qui", () => { revising = null; boardSign = ""; drawBoard(); }));
+      card.append(box, acts);
+      setTimeout(() => box.focus(), 0);
+      return card;
+    }
+    card.append(h("div", "quote", shownWords(c.words)));
+    const acts = h("div", "acts");
+    if (state.handoffs.token) {
+      acts.append(btn(c.state === "not-sent" ? "Approve again" : "Approve", "pri", () => hand({ action: "approve", id: c.id, check: c.check })),
+        btn("Revise", "sec", () => { revising = "hand:" + c.id; wordsDraft = c.words; boardSign = ""; drawBoard(); }),
+        h("span", "grow"),
+        btn("Hold", "sec", () => { heldHere.add(c.id); boardSign = ""; drawBoard(); }));
+    }
+    card.append(acts);
+    return card;
+  }
+  function meta(c) {
+    const m = h("div", "meta");
+    const owner = c.raised_by ? agentByLabel(c.raised_by) : null;
+    if (owner) m.append(ico(progOf(owner), owner.lead));
+    m.append(h("span", "", (owner ? owner.name : c.raised_by || "Unknown") + " · " + short(c.created_at ? Date.now() - c.created_at : null)));
+    if (c.hub_only) m.append(h("span", "", "· on the Hub"));
+    return m;
+  }
+  function boardCard(c) {
+    const r = receipts.get(c.id);
+    if (r && Date.now() - r.at < UNDO_MS && c.sent) {
+      const did = { approve: "Approved", revise: "Sent back", hold: "Held", done: "Done", "got-it": "Got it" }[c.sent.action] || "Done";
+      return receipt(did + ": " + c.title, r.at, () => act(c, c.sent.action, "", true));
+    }
+    if (c.sent) { const n = h("div", "note"); n.append(h("span", "dot"), h("span", "grow", c.title), h("span", "age", "sent")); return n; }
+    const card = h("div", "card"); card.tabIndex = 0; card.dataset.id = c.id;
+    const ti = h("div", "ti"); if (counted(c)) ti.append(sign("need")); ti.append(h("span", "", c.title));
+    card.append(ti);
+    if (c.recommendation) card.append(h("div", "rec", c.recommendation));
+    card.append(meta(c));
+    if (c.status && c.status !== "queued") card.append(h("div", "meta", { revise: "Being revised", hold: "On hold", more: "More was asked for" }[c.status] || c.status));
+    if (c.hub_only || !state.acting) return card;
+    if (revising === c.id) {
+      const note = h("textarea"); note.placeholder = "What should change?"; note.maxLength = 280; note.value = noteDraft;
+      note.addEventListener("input", () => { noteDraft = note.value; });
+      const acts = h("div", "acts"); acts.append(btn("Send", "pri", () => act(c, "revise", noteDraft, false)), btn("Back", "qui", () => { revising = null; boardSign = ""; drawBoard(); }));
+      card.append(note, acts);
+      setTimeout(() => note.focus(), 0);
+      return card;
+    }
+    const acts = h("div", "acts");
+    const can = (a) => (c.actions || []).includes(a);
+    if (can("approve")) acts.append(btn("Approve", "pri", () => act(c, "approve", "", false)));
+    if (can("revise")) acts.append(btn("Revise", "sec", () => { revising = c.id; boardSign = ""; drawBoard(); }));
+    acts.append(h("span", "grow"));
+    if (can("hold")) acts.append(btn("Hold", "sec", () => act(c, "hold", "", false)));
+    card.append(acts);
+    return card;
+  }
+  // A to-do: a hollow circle you tick (Done).
+  function todoCard(c) {
+    const r = receipts.get(c.id);
+    if (r && Date.now() - r.at < UNDO_MS && c.sent) return receipt("Done: " + c.title, r.at, () => act(c, c.sent.action, "", true));
+    const card = h("div", "card todo"); card.tabIndex = 0; card.dataset.id = c.id;
+    const box = h("button", "box"); box.type = "button"; box.setAttribute("aria-label", "Done: " + c.title);
+    const can = state.acting && !c.hub_only && !c.sent && (c.actions || []).includes("done");
+    if (can) box.addEventListener("click", () => act(c, "done", "", false)); else box.disabled = true;
+    const body = h("div", "grow"); body.append(h("div", "ti", c.title));
+    if (c.recommendation) body.append(h("div", "rec", c.recommendation));
+    body.append(meta(c));
+    if (c.sent) body.append(h("div", "meta", "Sent"));
+    card.append(box, body);
+    return card;
+  }
+  // A note: a dim dot, the words, an age, and × (Got it).
+  function noteCard(c) {
+    const n = h("div", "note"); n.dataset.id = c.id;
+    n.append(h("span", "dot"), h("span", "grow", c.title), h("span", "age", short(c.created_at ? Date.now() - c.created_at : null)));
+    if (state.acting && !c.hub_only && !c.sent && (c.actions || []).includes("got-it")) { const x = btn("×", "qui", () => act(c, "got-it", "", false)); x.setAttribute("aria-label", "Got it: " + c.title); n.append(x); }
+    return n;
+  }
+  let boardSign = "", boardSeeded = false, cardIds = "";
+  const known = new Set();
+  function drawBoard() {
+    // Text being written in a card is not redrawn under the reader.
+    if (boardEl.contains(document.activeElement) && document.activeElement.tagName === "TEXTAREA") return;
+    const ages = Math.floor(Date.now() / 60000); // ages are in minutes: a redraw a minute is enough
+    const live = [...receipts.entries()].map(([id, r]) => id + ":" + (Date.now() - r.at < UNDO_MS)); // a receipt that runs out is redrawn at once
+    const sign = JSON.stringify([state && state.handoffs, board, live, [...heldHere], revising, boardSaid, ages]);
+    if (sign === boardSign) return;
+    boardSign = sign;
+    const focusId = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.id : null;
+    boardEl.replaceChildren();
+    const hands = state && state.handoffs ? state.handoffs.cards : [];
+    const decide = board ? board.decide || [] : [];
+    const yours = board ? board.yours || [] : [];
+    const know = board ? board.know || [] : [];
+    // Told apart by form, not by headings: a decide card has its "!", a to-do a circle, a note a dot.
+    for (const c of [...hands].reverse()) boardEl.append(handoffCard(c));
+    decide.forEach((c) => boardEl.append(boardCard(c)));
+    yours.forEach((c) => boardEl.append(todoCard(c)));
+    know.forEach((c) => boardEl.append(noteCard(c)));
+    if (!hands.length && !decide.length && !yours.length && !know.length) boardEl.append(h("p", "empty", board && board.problem ? board.problem : "Nothing on the Board."));
+    if (boardSaid) boardEl.append(h("p", "empty", boardSaid));
+    const ids = [...boardEl.querySelectorAll("[data-id]")].map((e) => e.dataset.id).join(",");
+    if (ids !== cardIds) { cardIds = ids; cardsChangedAt = Date.now(); }
+    // A card that is new since the last look arrives (and a gnome may pat it).
+    for (const el of boardEl.querySelectorAll(".card[data-id]")) {
+      if (!known.has(el.dataset.id)) { known.add(el.dataset.id); if (boardSeeded) { el.classList.add("arrive"); gnomes.cardLanded(el); } }
+    }
+    // The first look at the Board (and the hand-offs) is what was already there: nothing arrives then.
+    if (board && state) boardSeeded = true;
+    if (focusId) { const back = boardEl.querySelector(`[data-id="${CSS.escape(focusId)}"]`); if (back) back.focus(); }
+  }
+  function readBoard() {
+    if (movedOn || lostAt !== null) return;
+    fetch("board", { cache: "no-store", signal: AbortSignal.timeout(5000) })
+      .then((a) => (a.ok ? a.json() : null))
+      .then((heard) => { if (heard && heard.board) { board = heard.board; drawBoard(); drawHeader(); drawTabs(); } })
+      .catch(() => {});
+  }
+  boardEl.addEventListener("pointerenter", () => { gnomes.pointerOnBoard = true; });
+  boardEl.addEventListener("pointerleave", () => { gnomes.pointerOnBoard = false; });
+
+  // ---------- events: the real change, and the gnome that may come with it ----------
+  function onEvents(events, before) {
+    if (!before) return;
+    for (const ev of events) {
+      if (ev.what === "began-needing-you") gnomes.capHop(needCount());
+      if (ev.what === "handoff-proposed") gnomes.quietSince = Date.now();
+    }
+    // A helper (any agent) finishing its chore: working before, done now.
+    for (const a of state.agents) {
+      const was = before.agents.find((x) => x.key === a.key);
+      if (was && was.state === "working" && a.state === "done") gnomes.tickTag();
+    }
+  }
+
+  // ---------- the "?" panel: what the signs mean, the Gnomes switch ----------
+  function openHelp() {
+    const help = $("help");
+    const sheet = h("div", "sheet");
+    const top = h("div", "top"); top.append(h("h2", "", "What the signs mean"), h("span", "grow"), btn("×", "qui", closeHelp));
+    sheet.append(top);
+    const signs = h("div", "grp");
+    for (const s of ["need", "work", "done", "idle", "stop", "unknown", "start", "exit"]) { const li = h("div", "li"); li.append(sign(s), h("span", "", WORD[s])); signs.append(li); }
+    const lead = h("div", "li"); lead.append(ico("ring", true), h("span", "", "The lead")); signs.append(lead);
+    sheet.append(signs);
+    const g = h("div", "grp"); const li = h("div", "li");
+    const sw = h("button", "sw"); sw.type = "button"; sw.setAttribute("role", "switch"); sw.setAttribute("aria-checked", String(gnomes.on)); sw.setAttribute("aria-label", "Gnomes");
+    sw.addEventListener("click", () => { gnomes.set(!gnomes.on); sw.setAttribute("aria-checked", String(gnomes.on)); });
+    li.append(h("span", "", "Gnomes"), sw);
+    g.append(li);
+    if (gnomes.reduced) g.append(h("p", "d", "Off while this device asks for reduced motion."));
+    sheet.append(g);
+    const can = h("div", "grp");
+    const words = [state && state.typing ? "This page can type to your agents." : "This page cannot type to your agents.", state && state.acting ? "It can act on the Board." : "", state && state.handoffs && state.handoffs.token ? "It can approve hand-offs." : ""].filter(Boolean).join(" ");
+    can.append(h("p", "d", words));
+    sheet.append(can);
+    help.replaceChildren(sheet); help.hidden = false;
+    help.onclick = (e) => { if (e.target === help) closeHelp(); };
+    sw.focus();
+  }
+  function closeHelp() { $("help").hidden = true; $("qbtn").focus(); }
+  $("qbtn").addEventListener("click", openHelp);
+
+  // ---------- the start page ----------
+  let teams = null, tiles = [], startTyped = "";
+  const start = $("start");
+  function readTeams() {
+    return fetch("teams", { cache: "no-store", signal: AbortSignal.timeout(5000) }).then((a) => (a.ok ? a.json() : null)).then((t) => { teams = t; }).catch(() => { teams = null; });
+  }
+  function openStart() {
+    readTeams().then(() => { drawStart(); start.hidden = false; $("start-input").focus(); gnomes.toss(); });
+  }
+  function closeStart() { start.hidden = true; }
+  function crewIcons(progs, leadFirst) { const s = h("span", "crew"); progs.forEach((p, i) => s.append(ico(p, leadFirst && i === 0 && progs.length > 1))); return s; }
+  function worst(agents) {
+    const order = ["need", "work", "stop", "unknown", "start", "done", "idle", "exit"];
+    return agents.map(stateOf).sort((a, b) => order.indexOf(a) - order.indexOf(b))[0];
+  }
+  function drawStart() {
+    start.replaceChildren();
+    const top = h("div", "top"); const b = h("button", "brand"); b.type = "button"; b.append(svg(MARK), h("span", "", "Lillignode")); b.addEventListener("click", closeStart);
+    const q = h("button", "qbtn", "?"); q.type = "button"; q.setAttribute("aria-label", "What the signs mean"); q.addEventListener("click", openHelp);
+    top.append(b, h("span", "grow"), q);
+    const mid = h("div", "mid");
+    mid.append(h("h1", "", "Make it yours."));
+    const inp = h("div", "inp"); inp.id = "inp";
+    const field = h("input"); field.id = "start-input"; field.placeholder = "What are you building?"; field.value = startTyped; field.autocomplete = "off";
+    field.addEventListener("input", () => { startTyped = field.value; gnomes.hammer(inp); });
+    field.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.repeat && !e.isComposing) { e.preventDefault(); go(); } });
+    const chosen = h("span", "chosen"); chosen.id = "chosen";
+    const goBtn = h("button", "go", "→"); goBtn.type = "button"; goBtn.setAttribute("aria-label", "Review the crew"); goBtn.addEventListener("click", go);
+    inp.append(field, chosen, goBtn);
+    mid.append(inp);
+    // Active projects: the running crew, by folder. Then a hairline. Then saved setups.
+    const cards = h("div", "cards"); cards.id = "cards";
+    const groups = new Map();
+    for (const a of state ? state.agents.filter((x) => x.running) : []) { if (!groups.has(a.folder)) groups.set(a.folder, []); groups.get(a.folder).push(a); }
+    for (const [folder, agents] of groups) {
+      const c = h("button", "pc proj"); c.type = "button";
+      c.append(h("div", "nm", folder || "here"));
+      const stat = h("span", "stat"); stat.append(sign(worst(agents)), h("span", "age", short(since(Math.max(...agents.map((a) => a.reported_at || a.text_changed_at || 0))))));
+      const lead = agents.find((a) => a.lead) || agents[0];
+      const ordered = [lead, ...agents.filter((a) => a !== lead)];
+      c.append(stat, crewIcons(ordered.map(progOf), true));
+      c.addEventListener("click", () => { closeStart(); choose(lead.key); });
+      cards.append(c);
+    }
+    const list = teams && teams.teams ? teams.teams : [];
+    if (groups.size && list.length) cards.append(h("span", "split"));
+    for (const t of list) {
+      const c = h("button", "pc setup"); c.type = "button";
+      c.append(h("div", "nm", t.name), crewIcons(t.agents.map((a) => progOfRuns(a.runs)), false));
+      c.addEventListener("click", () => openReview({ team: t }));
+      cards.append(c);
+    }
+    mid.append(cards);
+    // Why no setup is shown, when Lillignode would not read them: said, not hidden.
+    if (teams && teams.problem) mid.append(h("p", "why", teams.problem + "."));
+    if (!teams) mid.append(h("p", "why", "Lillignode's saved setups could not be read just now."));
+    // Your agents: one tile each. A tap cycles out → in the crew → lead → out.
+    const ag = h("div", "agents"); ag.append(h("div", "lab", "Your agents"));
+    const row = h("div", "tiles");
+    const known = teams && teams.agents ? teams.agents : [];
+    if (!tiles.length) tiles = known.map((a) => ({ name: a.name, found: a.found, on: false, lead: false }));
+    tiles.forEach((t, i) => {
+      const tile = h("button", "tile" + (t.on ? " in" : "") + (t.found ? "" : " off")); tile.type = "button";
+      tile.title = t.name + (t.found ? "" : ": not installed. In Lillignode's window, the menu key then g sets it up.");
+      tile.setAttribute("aria-pressed", String(t.on));
+      const icon = ico(progOfName(t.name), t.lead); tile.append(icon);
+      if (!t.found) tile.append(h("span", "su", "set up"));
+      tile.addEventListener("click", () => {
+        if (!t.found) { tile.title = tile.title; return; }
+        if (!t.on) t.on = true;
+        else if (!t.lead) { tiles.forEach((x) => (x.lead = false)); t.lead = true; gnomes.capOn(icon); }
+        else { t.on = false; t.lead = false; }
+        drawStart(); start.querySelectorAll(".tile")[i].focus();
+      });
+      row.append(tile);
+    });
+    ag.append(row); mid.append(ag);
+    start.append(top, mid);
+    const crew = tiles.filter((t) => t.on).sort((a, b) => (b.lead ? 1 : 0) - (a.lead ? 1 : 0));
+    chosen.replaceChildren(...crew.map((t) => ico(progOfName(t.name), t.lead)));
+  }
+  function go() {
+    const crew = tiles.filter((t) => t.on).sort((a, b) => (b.lead ? 1 : 0) - (a.lead ? 1 : 0));
+    const list = teams && teams.teams ? teams.teams : [];
+    // A setup named the same as what was typed, or the crew chosen from the tiles.
+    const named = list.find((t) => t.name.toLowerCase() === startTyped.trim().toLowerCase());
+    if (named) return openReview({ team: named });
+    if (crew.length) return openReview({ crew });
+    $("start-input").focus();
+  }
+
+  // ---------- the setup review: its crew and its rules, and it asks first ----------
+  // Options that let an agent act without asking, as each agent's own options word them. What
+  // is not on its command line (a launcher script, its own settings file) is not read here.
+  const WITHOUT_ASKING = [
+    [/--dangerously-skip-permissions\b/, "skips every permission question"],
+    [/--permission-mode[ =]+"?(bypassPermissions|dontAsk|auto)\b/, "does not ask before acting"],
+    [/--permission-mode[ =]+"?acceptEdits\b/, "edits files without asking"],
+    [/--(allowedTools|allowed-tools)\b/, "runs the tools it lists without asking"],
+    [/--always-approve\b/, "approves every tool without asking"],
+    [/--yolo\b|(^|\s)-y(\s|$)/, "runs without asking"],
+    [/--approval-mode[ =]+"?(yolo|auto_edit)\b/, "does not ask before acting"],
+    [/--full-auto\b/, "edits and runs in its folder without asking"],
+    [/--dangerously-bypass-approvals-and-sandbox\b/, "runs anything, without asking and without its sandbox"],
+    [/(--ask-for-approval|(^|\s)-a)[ =]+"?(never|on-failure)\b/, "does not ask before running"],
+    [/approval_policy\s*=\s*["']?(never|on-failure)\b/, "does not ask before running"],
+    [/(--sandbox|(^|\s)-s)[ =]+"?danger-full-access\b/, "runs without its sandbox"],
+    [/--allow-all-tools\b/, "runs every tool without asking"],
+    [/(^|\s)(-f|--force)(\s|$)/, "runs without asking"],
+  ];
+  const rulesOf = (runs) => [...new Set(WITHOUT_ASKING.filter(([re]) => re.test(runs || "")).map(([, w]) => w))];
+  const programOf = (runs) => { const first = (runs || "").match(/^\s*("[^"]+"|\S+)/); return first ? first[1].replace(/"/g, "").split(/[\\/]/).pop() : "?"; };
+  let reviewFor = null;
+  function openReview(what) {
+    const team = what.team;
+    const agents = team ? team.agents.map((a) => ({ label: a.label, runs: a.runs, folder: a.folder_path || a.folder || "" })) : what.crew.map((t) => ({ label: t.name, runs: "", folder: "" }));
+    if (!agents.length) return;
+    reviewFor = what;
+    const review = $("review");
+    const sheet = h("div", "sheet");
+    const top = h("div", "top");
+    const name = h("h2", "", team ? team.name : startTyped.trim() || "A new crew"); name.id = "review-name";
+    top.append(name, crewIcons(agents.map((a) => progOfRuns(a.runs) || progOfName(a.label)), false));
+    sheet.append(top);
+    const folder = agents.find((a) => a.folder);
+    if (folder) sheet.append(h("p", "mono dim", folder.folder));
+    const first = h("div", "grp"); first.hidden = !(state && state.typing); first.append(h("p", "h3", "First message"));
+    const fm = h("textarea"); fm.value = team ? "" : startTyped; fm.spellcheck = false;
+    first.append(fm);
+    sheet.append(first);
+    const crew = h("div", "grp"); crew.append(h("p", "h3", "Crew"));
+    // Already running in its folder: not started again.
+    const running = (a) => state && state.agents.some((x) => x.running && x.label === a.label);
+    for (const a of agents) {
+      const li = h("div", "li"); li.title = a.runs;
+      li.append(ico(progOfRuns(a.runs) || progOfName(a.label), false), h("span", "", a.label), h("span", "d v", programOf(a.runs) + (running(a) ? " · running" : "")));
+      crew.append(li);
+    }
+    sheet.append(crew);
+    const two = h("div", "grp two");
+    const free = h("div"); free.append(h("p", "h3", "Without asking, by its options"));
+    const own = h("div"); own.append(h("p", "h3", "Its own settings decide"));
+    two.title = "Read from each agent's command line only. A launcher script or an agent's own settings file is not read.";
+    for (const a of agents) {
+      const rules = a.runs ? rulesOf(a.runs) : [];
+      if (rules.length) for (const r of rules) free.append(h("div", "rule", a.label + " " + r));
+      else own.append(h("div", "rule", a.label));
+    }
+    if (free.children.length === 1) free.append(h("div", "rule d", "—"));
+    if (own.children.length === 1) own.append(h("div", "rule d", "—"));
+    two.append(free, own); sheet.append(two);
+    const spend = h("div", "grp"); spend.append(h("p", "h3", "Spend"), h("p", "", "Unknown: no record of past runs"));
+    sheet.append(spend);
+    const acts = h("div", "acts");
+    const toStart = agents.filter((a) => !running(a)).length;
+    const why = !team ? "A crew picked here is not a saved setup. Save it as a team in Lillignode's window (the menu key, then s) to start it from this page."
+      : !teams || !teams.starting ? "This page may not start setups: \"page_can_start\" is off in Lillignode's settings."
+      : !toStart ? "Every agent in it is already running."
+      : "";
+    // Nothing to start: no Start at all, the reason on the one dim line.
+    if (toStart) { const startBtn = btn("Start " + toStart + (toStart === 1 ? " agent" : " agents"), "pri", () => startSetup(team, fm.value), why); acts.append(startBtn); }
+    acts.append(btn("Back", "qui", closeReview));
+    sheet.append(acts);
+    if (why && (toStart || team)) sheet.append(h("p", "why", toStart ? why : "All running"));
+    review.replaceChildren(sheet); review.hidden = false;
+    review.onclick = (e) => { if (e.target === review) closeReview(); };
+    // The keyboard starts in the first message, never on Start.
+    fm.focus();
+  }
+  function closeReview() { $("review").hidden = true; reviewFor = null; }
+  function startSetup(team, firstMessage) {
+    const startBtn = $("review").querySelector(".btn.pri"); startBtn.disabled = true;
+    const before = new Set(state ? state.agents.map((a) => a.key) : []);
+    post("start", { token: teams.starting, run: String(state ? state.run : ""), name: team.name, shown: team.shown })
+      .then((heard) => {
+        if (heard.outcome !== "sent") { const p = $("review").querySelector(".why") || h("p", "why"); p.textContent = heard.words; $("review").querySelector(".sheet").append(p); startBtn.disabled = false; return; }
+        closeReview(); closeStart(); gnomes.crewStarts();
+        said(heard.words);
+        // The first message goes into the message box of the first agent this press started,
+        // and waits there for Send. Nothing is sent by itself, and no other agent is given it.
+        const until = Date.now() + 15000;
+        const look = () => {
+          const fresh = state ? state.agents.find((a) => !before.has(a.key)) : null;
+          if (fresh) {
+            choose(fresh.key);
+            if (firstMessage.trim() && state.typing && !msg.value.trim()) { msg.value = firstMessage.trim(); draftFor = fresh.key; drawComposer(); msg.focus(); said(heard.words + " The first message is in " + fresh.name + "'s box: press Send when you are ready."); }
+            return;
+          }
+          if (Date.now() < until) return setTimeout(look, 300);
+          if (firstMessage.trim()) said(heard.words + " No new agent appeared, so the first message was not put anywhere: " + firstMessage.trim());
+        };
+        look();
+      });
+  }
+
+  // ---------- the gnomes (g1, g2, g3, g5) ----------
+  const gnomes = (() => {
+    const RM = matchMedia("(prefers-reduced-motion: reduce)");
+    let reduced = RM.matches;
+    let on = (() => { try { return localStorage.getItem("lillignode.gnomes") !== "off"; } catch { return true; } })();
+    const layer = $("gnomes");
+    let gen = 0; // raised by the switch and by reduced motion: a gnome on its way stops
+    const clear = () => { gen++; layer.replaceChildren(); };
+    RM.addEventListener("change", (e) => { reduced = e.matches; if (reduced) clear(); });
+    const allowed = () => on && !reduced && document.visibilityState === "visible";
+    let busy = false, lastEvent = 0, typingAt = 0;
+    const api = { pointerOnBoard: false, quietSince: Date.now() };
+    const dialogOpen = () => !$("help").hidden || !$("review").hidden;
+    // The event budget: one at a time, at most one every 30 s, none while typing (but the hammer),
+    // with the pointer over the Board, or with a dialog open.
+    const mayEvent = () => allowed() && !busy && Date.now() - lastEvent >= 30000 && Date.now() - typingAt > 1500 && !api.pointerOnBoard && !dialogOpen();
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const EASE = "cubic-bezier(.2,.8,.2,1)";
+    const isGnome = (el) => !!el.closest(".clip, .tiny");
+    const anim = (el, kf, ms, o = {}) => el.animate(kf, { duration: reduced ? 0 : ms, easing: o.easing || EASE, fill: isGnome(el) ? "forwards" : "none" }).finished.catch(() => {});
+    function gnomeSVG(held = "") {
+      return `<svg width="24" height="30" viewBox="0 0 24 30"><g class="feet"><ellipse class="part footL" cx="8.3" cy="28.4" rx="3.1" ry="1.6" fill="rgba(236,236,238,.55)"/><ellipse class="part footR" cx="15.7" cy="28.4" rx="3.1" ry="1.6" fill="rgba(236,236,238,.55)"/></g><g class="body"><path class="beard" d="M4.6 14.6H19.4C19.4 20.6 16.2 25.8 12 26.9 7.8 25.8 4.6 20.6 4.6 14.6Z" fill="#ECECEE"/><g class="hat"><path d="M5.2 13.4C6.6 8.6 9.8 3.4 14.6 1.3c1.5-.6 2.6.9 1.6 2L13.4 6.8 18.8 13.4Z" fill="#C17B3E"/><rect x="3.2" y="12.4" width="17.6" height="3" rx="1.5" fill="#C17B3E"/></g><circle class="hand handL" cx="3.2" cy="19.5" r="2.1" fill="#ECECEE"/><circle class="hand handR" cx="20.8" cy="19.5" r="2.1" fill="#ECECEE"/>${held}</g></svg>`;
+    }
+    function gnome(held, scale = 1) {
+      const d = h("div", "gn"); d.append(svg(gnomeSVG(held)));
+      if (scale !== 1) { const s = d.firstChild; s.setAttribute("width", 24 * scale); s.setAttribute("height", 30 * scale); d.style.width = 24 * scale + "px"; d.style.height = 30 * scale + "px"; }
+      return d;
+    }
+    const CAP = `<svg width="14" height="9.5" viewBox="0 0 24 16"><path d="M5.2 13.4C6.6 8.6 9.8 3.4 14.6 1.3c1.5-.6 2.6.9 1.6 2L13.4 6.8 18.8 13.4Z" fill="#C17B3E"/><rect x="3.2" y="12.4" width="17.6" height="3" rx="1.5" fill="#C17B3E"/></svg>`;
+    const rect = (el) => el.getBoundingClientRect();
+    function clip(x, y, w, hgt) { if (!allowed()) throw new Error("gnomes off"); const c = h("div", "clip"); Object.assign(c.style, { left: x + "px", top: y + "px", width: w + "px", height: hgt + "px" }); layer.append(c); return c; }
+    const squash = (g, ms = 140) => anim(g.querySelector(".body"), [{ transform: "scale(1,1)" }, { transform: "scale(1.12,.86)" }, { transform: "scale(1,1)" }], ms);
+    async function emerge(g, from, to, over, ms = 170) {
+      const hat = g.querySelector(".hat");
+      const move = anim(g, [{ transform: from }, { transform: over, offset: 0.78 }, { transform: to }], ms, { easing: "cubic-bezier(.3,.7,.4,1)" });
+      const lag = anim(hat, [{ transform: "rotate(0)" }, { transform: "rotate(-12deg)", offset: 0.45 }, { transform: "rotate(5deg)", offset: 0.8 }, { transform: "rotate(0)" }], ms + 140);
+      await move; await Promise.all([squash(g, 120), lag]);
+    }
+    async function retreat(g, from, to, ms = 150) {
+      await anim(g.querySelector(".body"), [{ transform: "scale(1,1)" }, { transform: "scale(1.1,.9)" }], 60);
+      anim(g.querySelector(".hat"), [{ transform: "rotate(0)" }, { transform: "rotate(10deg)" }], ms);
+      await anim(g, [{ transform: from }, { transform: to }], ms, { easing: "cubic-bezier(.5,0,.8,.4)" });
+    }
+    async function wiggle(g, n = 3, ms = 70) { for (let i = 0; i < n; i++) await anim(g.querySelector(".body"), [{ transform: "rotate(0)" }, { transform: `rotate(${i % 2 ? -9 : 9}deg)` }, { transform: "rotate(0)" }], ms, { easing: "ease-in-out" }); }
+    async function step(g, n = 2) { for (let i = 0; i < n; i++) await anim(g.querySelector(i % 2 ? ".footR" : ".footL"), [{ transform: "translateY(0)" }, { transform: "translateY(-2px)" }, { transform: "translateY(0)" }], 90); }
+    // With ?gnomes=why in the address, each declined gnome says why (for the checks; nothing else reads it).
+    const why = new URLSearchParams(location.search).get("gnomes") === "why" ? (window.__gnomes = []) : null;
+    async function event(fn) {
+      const mine = gen;
+      if (!mayEvent()) { if (why) why.push({ on, reduced, visible: document.visibilityState, busy, since: Date.now() - lastEvent, typing: Date.now() - typingAt, board: api.pointerOnBoard, dialog: dialogOpen() }); return; }
+      busy = true; lastEvent = Date.now();
+      try { await fn(() => gen === mine && allowed()); } catch (e) { if (why) why.push(String(e)); } finally { busy = false; }
+    }
+    // The count ticks whether or not a gnome is there; it changes in place.
+    function tickCount() {}
+
+    // g1: a helper finishes its chore. Up from behind the header's bottom line, beside the logo; lifts a tick tag.
+    const TAG = '<g class="held"><rect x="19" y="13" width="11" height="9" rx="2" fill="#111214" stroke="#ECECEE" stroke-width="1.2"/><path d="M21.6 17.6l1.9 1.8 3.4-3.7" stroke="#ECECEE" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>';
+    api.tickTag = () => event(async () => {
+      if (!$("start").hidden) return;
+      const b = rect($("brand")), hdr = rect(document.querySelector(".hdr"));
+      const c = clip(b.right + 8, hdr.top, 34, hdr.height);
+      const g = gnome(TAG); g.classList.add("hold-r"); c.append(g);
+      await emerge(g, "translateY(31px)", "translateY(0)", "translateY(-2px)");
+      step(g, 2);
+      const tag = g.querySelector(".held");
+      await anim(tag, [{ transform: "translateY(0) rotate(0)" }, { transform: "translateY(-6px) rotate(-8deg)", offset: 0.55 }, { transform: "translateY(-3px) rotate(3deg)", offset: 0.8 }, { transform: "translateY(-3px) rotate(0)" }], 240);
+      await sleep(220);
+      await anim(tag, [{ transform: "translateY(-3px)" }, { transform: "translateY(0)" }], 90);
+      await retreat(g, "translateY(0)", "translateY(31px)");
+      c.remove();
+    });
+
+    // g2b: an agent turns Needs you. The cap alone pops up behind the count (0.44 s; the one budget exception).
+    async function hop() {
+      const num = $("num"); if (!num) return;
+      const p = rect($("need")), n = rect(num);
+      const c = clip(n.left + n.width / 2 - 7, 0, 14, p.top);
+      const cap = h("div", "gn"); cap.append(svg(CAP)); Object.assign(cap.style, { width: "14px", height: "9.5px" }); c.append(cap);
+      await anim(cap, [{ transform: "translateY(10px) rotate(0)" }, { transform: "translateY(0) rotate(-10deg)", offset: 0.4 }, { transform: "translateY(1px) rotate(5deg)", offset: 0.6 }, { transform: "translateY(1px) rotate(0)", offset: 0.75 }, { transform: "translateY(10px) rotate(0)" }], 440, { easing: "ease-out" });
+      c.remove();
+    }
+    api.capHop = () => { if (allowed() && !busy && !dialogOpen() && $("start").hidden) hop().catch(() => {}); };
+
+    // g2a: a card lands on the Board. He rises behind its top edge, pats it left then right; then the cap hops.
+    const PAT = '<g class="held"><circle cx="3.6" cy="27.4" r="2.1" fill="#ECECEE"/><circle cx="20.4" cy="27.4" r="2.1" fill="#ECECEE"/></g>';
+    api.cardLanded = (card) => event(async (still) => {
+      await sleep(240);
+      if (!still()) return;
+      const r = rect(card);
+      // Behind the card's top edge, as designed (pass 3, g2): the box ends on that edge.
+      const c = clip(r.left + 28, r.top - 32, 30, 32);
+      const g = gnome(PAT); c.append(g);
+      await emerge(g, "translateY(31px)", "translateY(0)", "translateY(-2px)", 150);
+      const hands = g.querySelector(".held"); hands.style.opacity = 1;
+      const [hl, hr] = hands.querySelectorAll("circle");
+      const pat = (hand) => anim(hand, [{ transform: "translateY(-3px)" }, { transform: "translateY(1px)" }, { transform: "translateY(-3px)" }], 100);
+      const bob = () => anim(g.querySelector(".body"), [{ transform: "translateY(0)" }, { transform: "translateY(1px)" }, { transform: "translateY(0)" }], 100);
+      await Promise.all([pat(hl), bob()]); await Promise.all([pat(hr), bob()]);
+      hands.style.opacity = 0;
+      await retreat(g, "translateY(0)", "translateY(31px)", 130);
+      c.remove();
+      await sleep(120);
+      if (still()) await hop();
+    });
+
+    // g3a: typing on the start page. One hammer tap per keystroke; ducks 600 ms after the last key.
+    const HAMMER = '<g class="held hammer"><rect x="20" y="8.4" width="1.6" height="11" rx=".8" fill="#ECECEE" opacity=".75"/><rect x="16.8" y="5.6" width="8" height="4" rx="1" fill="#ECECEE"/><circle cx="20.8" cy="19.5" r="2.1" fill="#ECECEE"/></g>';
+    let hg = null, hc = null, lastKey = 0, watching = false;
+    api.hammer = (inp) => {
+      typingAt = Date.now();
+      if (!allowed() || (busy && !hg)) { if (hc) hc.remove(); hg = hc = null; return; }
+      lastKey = performance.now();
+      if (!hg) {
+        const r = rect(inp);
+        hc = clip(r.right - 48, r.top - 32, 40, 32);
+        hg = gnome(HAMMER); hg.style.left = "4px"; hc.append(hg);
+        const hm = hg.querySelector(".hammer"); hm.style.opacity = 1; hm.style.transform = "rotate(-20deg)";
+        emerge(hg, "translateY(31px)", "translateY(0)", "translateY(-2px)", 140);
+        if (!watching) {
+          watching = true;
+          (async () => {
+            while (hg) {
+              await sleep(100);
+              if (hg && performance.now() - lastKey > 600) { const gg = hg, cc = hc; hg = hc = null; await retreat(gg, "translateY(0)", "translateY(31px)", 130); cc.remove(); }
+            }
+            watching = false;
+          })();
+        }
+      }
+      hg.querySelector(".hammer").animate([{ transform: "rotate(-20deg)" }, { transform: "rotate(150deg)", offset: 0.45 }, { transform: "rotate(-20deg)" }], { duration: reduced ? 0 : 110, easing: "ease-in-out" });
+    };
+
+    // A tile made lead: its cap drops on from behind the tile's top edge.
+    api.capOn = (icon) => {
+      if (!allowed() || busy) return;
+      const r = rect(icon);
+      const c = clip(r.left + 2, r.top - 14, 18, 16);
+      const cap = h("div", "gn"); cap.append(svg(CAP)); Object.assign(cap.style, { width: "14px", height: "10px" }); c.append(cap);
+      anim(cap, [{ transform: "translateY(11px)" }, { transform: "translateY(-3px)", offset: 0.6 }, { transform: "translateY(0)" }], 260, { easing: "ease-out" }).then(() => c.remove());
+    };
+
+    // g3b: the start page opens (once a visit). Three gnomes behind the cards' bottom edge toss a paper onto each card.
+    const PAPER = '<g class="held"><rect x="5" y="17" width="14" height="10" rx="1.6" fill="#111214" stroke="#ECECEE" stroke-width="1.2"/></g>';
+    let tossed = false;
+    async function tossOnto(cards, fromEdge, n, up) {
+      const row = fromEdge;
+      const c = clip(row.left, up ? row.top - 30 : row.bottom, row.width, 30);
+      const xs = Array.from({ length: n }, (_, i) => Math.round(((i + 0.5) / n) * row.width) - 12);
+      const gs = xs.map((x) => { const g = gnome(PAPER); g.classList.add("hold"); g.style.left = x + "px"; if (!up) { g.style.bottom = "auto"; g.style.top = "0px"; } c.append(g); return g; });
+      const hid = up ? "translateY(31px)" : "translateY(-31px)";
+      await Promise.all(gs.map((g) => emerge(g, hid, "translateY(0)", up ? "translateY(-1px)" : "translateY(1px)", 150)));
+      await Promise.all(cards.map(async (card, k) => {
+        await sleep(k * 70);
+        if (!allowed()) return;
+        const g = gs[Math.min(gs.length - 1, Math.floor((k / cards.length) * gs.length))];
+        const from = rect(g.querySelector(".held rect")), to = rect(card);
+        const p = h("div", "tiny"); Object.assign(p.style, { left: from.left + "px", top: from.top + "px" }); layer.append(p);
+        squash(g, 110);
+        const dx = to.left + to.width / 2 - 7 - from.left, dy = (up ? to.top + 8 : to.bottom - 34) - from.top;
+        await anim(p, [{ transform: "translate(0,0) rotate(0)", opacity: 1 }, { transform: `translate(${dx * 0.5}px,${dy - 26}px) rotate(-200deg)`, offset: 0.6 }, { transform: `translate(${dx}px,${dy}px) rotate(-360deg)`, opacity: 1, offset: 0.9 }, { transform: `translate(${dx}px,${dy}px) rotate(-360deg)`, opacity: 0 }], 300, { easing: "cubic-bezier(.3,.6,.4,1)" });
+        p.remove();
+        anim(card, [{ transform: "translateY(0)" }, { transform: "translateY(1.5px)" }, { transform: "translateY(0)" }], 120);
+      }));
+      gs.forEach((g) => g.classList.remove("hold"));
+      await Promise.all(gs.map((g) => retreat(g, "translateY(0)", hid, 120)));
+      c.remove();
+    }
+    api.toss = () => {
+      if (tossed || !allowed() || busy) return;
+      const cards = [...document.querySelectorAll("#start .pc")].slice(0, 6);
+      if (!cards.length) return;
+      tossed = true; busy = true;
+      requestAnimationFrame(() => tossOnto(cards, rect($("cards")), 3, false).finally(() => { busy = false; }));
+    };
+    // g3c: a setup starts. Four gnomes behind the window's bottom edge toss the crew's cards onto the Board.
+    api.crewStarts = () => {
+      if (!allowed() || busy) return;
+      busy = true; lastEvent = Date.now();
+      setTimeout(() => {
+        const rows = [...document.querySelectorAll("#side .arow")].slice(-4);
+        const edge = { left: 0, top: innerHeight, width: innerWidth, bottom: innerHeight };
+        (rows.length ? tossOnto(rows, edge, 4, true) : Promise.resolve()).finally(() => { busy = false; });
+      }, 600);
+    };
+
+    // g5: five minutes with no input and no event, page visible. Out of the search bar's right end, takes its "/" key.
+    const KEY = '<g class="held"><rect x="6.5" y="13" width="11" height="11" rx="2.5" fill="#111214" stroke="#ECECEE" stroke-opacity=".6" stroke-width="1.2"/><text x="12" y="21.6" text-anchor="middle" font-family="Cascadia Mono,Consolas,monospace" font-size="8" font-weight="700" fill="#ECECEE">/</text><circle cx="5.4" cy="18.5" r="2.1" fill="#ECECEE"/><circle cx="18.6" cy="18.5" r="2.1" fill="#ECECEE"/></g>';
+    const IDLE_MS = 5 * 60 * 1000;
+    let idleSince = Date.now(), idleDone = false;
+    const wake = () => { idleSince = Date.now(); idleDone = false; };
+    for (const ev of ["pointerdown", "keydown", "wheel", "pointermove"]) addEventListener(ev, wake, { passive: true });
+    api.wake = wake;
+    setInterval(() => {
+      if (idleDone || !allowed() || busy || dialogOpen() || !$("start").hidden || api.pointerOnBoard) return;
+      if (Date.now() - Math.max(idleSince, api.quietSince) < IDLE_MS) return;
+      const bar = $("search"); if (!bar.offsetParent) return;
+      idleDone = true; busy = true;
+      (async () => {
+        const f = rect(bar);
+        const c = clip(f.right + 1, f.top, 54, f.height);
+        const g = gnome(KEY, 0.8); g.style.left = "2px"; c.append(g);
+        const held = g.querySelector(".held"); held.style.opacity = 0;
+        await Promise.all([emerge(g, "translateX(-24px)", "translateX(4px)", "translateX(6px)", 300), wiggle(g, 4, 75)]);
+        const slash = $("slash");
+        held.style.opacity = 1;
+        await Promise.all([anim(slash, [{ transform: "translateX(0)", opacity: 1 }, { transform: "translateX(14px)", opacity: 0 }], 120), anim(held, [{ transform: "translateX(-12px)" }, { transform: "translateX(0)" }], 120)]);
+        slash.style.visibility = "hidden";
+        for (let i = 0; i < 2; i++) await anim(held, [{ transform: "translateY(0)" }, { transform: "translateY(-3px)" }, { transform: "translateY(0)" }], 190, { easing: "ease-out" });
+        await sleep(160);
+        slash.style.visibility = "visible";
+        await Promise.all([anim(held, [{ transform: "translateX(0)" }, { transform: "translateX(-12px)" }], 110), anim(slash, [{ transform: "translateX(14px)", opacity: 0 }, { transform: "translateX(0)", opacity: 1 }], 110)]);
+        held.style.opacity = 0;
+        await Promise.all([retreat(g, "translateX(4px)", "translateX(-24px)", 240), wiggle(g, 3, 75)]);
+        c.remove();
+      })().finally(() => { busy = false; $("slash").style.visibility = "visible"; });
+    }, 1000);
+
+    Object.defineProperty(api, "on", { get: () => on });
+    Object.defineProperty(api, "reduced", { get: () => reduced });
+    // Off means off: every gnome goes, including one on screen; the real event still shows.
+    api.set = (v) => { on = v; gen++; try { localStorage.setItem("lillignode.gnomes", v ? "on" : "off"); } catch {} if (!v) { clear(); if (hc) hc.remove(); hg = hc = null; } };
+    // For checks only: pretend the quiet five minutes have passed.
+    if (new URLSearchParams(location.search).get("idle") === "now") { idleSince = 0; api.quietSince = 0; }
+    return api;
+  })();
+
+  // ---------- phone tabs ----------
+  const phone = matchMedia("(max-width: 767px)");
+  function tabWith(el, words, n) { el.replaceChildren(h("span", "", words)); if (n) { const c = h("span", "n"); c.append(svg(SIGN.need), h("b", "", String(n))); el.append(c); } }
+  function drawTabs() {
+    $("tabs").hidden = !phone.matches;
+    tabWith($("tab-agents"), "Crew", agentsNeeding());
+    tabWith($("tab-board"), "Board", decideCards());
+  }
+  $("tab-agents").addEventListener("click", () => { document.body.classList.remove("view-agent", "view-board"); $("tab-agents").classList.add("on"); $("tab-board").classList.remove("on"); });
+  $("tab-board").addEventListener("click", () => { document.body.classList.remove("view-agent"); document.body.classList.add("view-board"); $("tab-board").classList.add("on"); $("tab-agents").classList.remove("on"); });
+
+  // ---------- drawing ----------
+  function say() {
+    const waiting = state ? state.agents.filter((a) => a.running && a.needs_you).map((a) => a.label) : [];
+    const words = (lostAt !== null ? "Lost contact with Lillignode. " : "") + (waiting.length ? "Needs you: " + waiting.join(", ") + "." : "");
+    if ($("announce").textContent !== words) $("announce").textContent = words;
+  }
+  function draw() { drawHeader(); drawSide(); drawConversation(); drawBoard(); drawTabs(); say(); }
+
+  listen();
+  setInterval(draw, 1000);
+  setInterval(readBoard, 2000);
+  readBoard();
+  // With no agents yet, the page opens on "Make it yours."
+  let opened = false;
+  const firstLook = setInterval(() => {
+    if (!state) return;
+    clearInterval(firstLook);
+    if (!opened && state.agents.length === 0) { opened = true; openStart(); }
+  }, 200);
+})();

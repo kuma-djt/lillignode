@@ -204,11 +204,23 @@ pub struct Ways {
     pub notify: bool,
     /// Hand-offs, where the settings allow them.
     pub handing: Option<Handing>,
+    /// The agents Lillignode knows by name, and whether each was found on
+    /// this machine (for the next look's "Your agents"). Nothing is run.
+    pub agents: Vec<(&'static str, bool)>,
 }
 
 impl From<Option<Typing>> for Ways {
     fn from(typing: Option<Typing>) -> Self {
-        Ways { typing, acting: None, adapter: None, starting: None, look: None, notify: false, handing: None }
+        Ways {
+            typing,
+            acting: None,
+            adapter: None,
+            starting: None,
+            look: None,
+            notify: false,
+            handing: None,
+            agents: Vec::new(),
+        }
     }
 }
 
@@ -229,6 +241,11 @@ impl Drop for Place {
 const HTML: &str = include_str!("page.html");
 const CSS: &str = include_str!("page.css");
 const JS: &str = include_str!("page.js");
+/// The next look (`"page_look": "next"`): a page of its own over the same
+/// data and the same ways of sending, while it is tried.
+const NEXT_HTML: &str = include_str!("next.html");
+const NEXT_CSS: &str = include_str!("next.css");
+const NEXT_JS: &str = include_str!("next.js");
 
 /// The page's looks, while one is chosen: each a stylesheet laid over
 /// `page.css`, changing nothing but how it looks. Served as `look.css`;
@@ -398,6 +415,7 @@ struct Serving {
     look: Option<&'static str>,
     notify: bool,
     handing: Option<Handing>,
+    agents: Vec<(&'static str, bool)>,
     /// Agents' pictures, from the `faces` folder beside the workspace.
     faces: Mutex<crate::faces::Faces>,
 }
@@ -495,7 +513,7 @@ pub fn serve(
     folder: Option<&Path>,
     ways: impl Into<Ways>,
 ) -> Result<Served, String> {
-    let Ways { typing, acting, adapter, starting, look, notify, handing } = ways.into();
+    let Ways { typing, acting, adapter, starting, look, notify, handing, agents } = ways.into();
     let sends = typing.is_some() || acting.is_some() || starting.is_some() || handing.is_some();
     let listener = listen_alone(port).map_err(|e| e.to_string())?;
     let address = listener.local_addr().map_err(|e| e.to_string())?;
@@ -527,6 +545,7 @@ pub fn serve(
         look,
         notify,
         handing,
+        agents,
         faces: Mutex::new(crate::faces::Faces::beside(folder)),
     });
     let open = Arc::new(AtomicUsize::new(0));
@@ -830,6 +849,13 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
     };
     let reader = &serving.reader;
     match rest {
+        "" if serving.look == Some("next") => send(stream, "200 OK", "text/html; charset=utf-8", NEXT_HTML),
+        "next.css" if serving.look == Some("next") => {
+            send(stream, "200 OK", "text/css; charset=utf-8", NEXT_CSS)
+        }
+        "next.js" if serving.look == Some("next") => {
+            send(stream, "200 OK", "text/javascript; charset=utf-8", NEXT_JS)
+        }
         "" => send(stream, "200 OK", "text/html; charset=utf-8", HTML),
         "page.css" => send(stream, "200 OK", "text/css; charset=utf-8", CSS),
         "page.js" => send(stream, "200 OK", "text/javascript; charset=utf-8", JS),
@@ -895,6 +921,11 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
             };
             let mut shown = shown;
             shown["starting"] = json!(serving.starting.as_ref().and(token));
+            shown["agents"] = json!(serving
+                .agents
+                .iter()
+                .map(|(name, found)| json!({ "name": name, "found": found }))
+                .collect::<Vec<_>>());
             send(stream, "200 OK", "application/json", &shown.to_string())
         }
         // Read again at each request: the file is the user's to change.
@@ -1898,6 +1929,32 @@ mod tests {
     }
 
     #[test]
+    fn the_next_look_is_served_only_when_chosen_and_the_old_page_stays_the_default() {
+        let at_with = |look: Option<&'static str>| {
+            let (_p, reader) = channel();
+            let served = serve(reader, 0, None, Ways { look, ..Ways::default() }).unwrap();
+            let word: &'static str = Box::leak(word_now(&served.word).into_boxed_str());
+            let address = served.address;
+            (served, At { address, word })
+        };
+        let (_old, old) = at_with(None);
+        let page = get(old, "/");
+        assert!(page.contains("page.js") && !page.contains("next.js"), "the old page by default");
+        assert!(
+            get(old, "/next.js").starts_with("HTTP/1.1 404"),
+            "the next look's files are not served unless chosen"
+        );
+        let (_new, new) = at_with(Some("next"));
+        let page = get(new, "/");
+        assert!(page.contains("next.js") && !page.contains("page.js"), "{page}");
+        assert!(get(new, "/next.js").starts_with("HTTP/1.1 200"));
+        assert!(get(new, "/next.css").starts_with("HTTP/1.1 200"));
+        // The teams answer names the agents found, with nothing run.
+        let teams = get(new, "/teams");
+        assert!(teams.contains("\"agents\""), "{teams}");
+    }
+
+    #[test]
     fn a_page_that_may_start_teams_keeps_a_new_word_nowhere_either() {
         let folder = scratch("starting-word");
         let (_p, reader) = channel();
@@ -2037,6 +2094,7 @@ mod tests {
                 look: None,
                 notify: false,
                 handing: None,
+                agents: Vec::new(),
             },
         )
         .unwrap();
@@ -2208,6 +2266,7 @@ mod tests {
                         look: None,
                         notify: false,
                         handing: None,
+                        agents: Vec::new(),
                     },
                 )
                 .unwrap(),

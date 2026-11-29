@@ -84,7 +84,7 @@ environment.
 More for the page (the first two are off unless you add them):
   \"page_can_start\": true   start a saved team from the page
   \"page_notify\": true      a browser notification when an agent needs you
-  \"page_look\": \"cards\"     or \"soft\", \"bold\", \"plain\"
+  \"page_look\": \"cards\"     or \"soft\", \"bold\", \"plain\", \"next\" (the new look, to try)
 A faces folder beside your workspace holds pictures (PNG, JPEG or WebP, at
 most 512 KB) named after an agent or its kind, shown on the page in place of
 its initials.
@@ -498,14 +498,27 @@ fn main() -> ExitCode {
             lillignode::config::PageLook::Soft => Some("soft"),
             lillignode::config::PageLook::Cards => Some("cards"),
             lillignode::config::PageLook::Bold => Some("bold"),
+            lillignode::config::PageLook::Next => Some("next"),
         };
         let handing = app.config.handoffs.then(|| {
             let tx = tx.clone();
             let pass: page::Handing = std::sync::Arc::new(move |handed| tx.send(Msg::Handed(handed)).is_ok());
             pass
         });
-        let ways =
-            page::Ways { typing, acting, adapter, starting, look, notify: app.config.page_notify, handing };
+        let ways = page::Ways {
+            typing,
+            acting,
+            adapter,
+            starting,
+            look,
+            notify: app.config.page_notify,
+            handing,
+            // Looked for the way Lillignode starts programs; nothing is run.
+            agents: lillignode::guide::AGENTS
+                .iter()
+                .map(|a| (a.name, lillignode::local::resolve_command(a.command).is_some()))
+                .collect(),
+        };
         match page::serve(reader, app.config.page_port, page_folder.as_deref(), ways) {
             Ok(served) => {
                 app.page_serving(served);
