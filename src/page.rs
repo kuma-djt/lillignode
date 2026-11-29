@@ -1325,6 +1325,8 @@ fn handoff_json(h: &crate::snapshot::HandoffCopy) -> Value {
             _ => None,
         },
         "why": match &c.state { CardState::NotSent(why) => Some(why.clone()), _ => None },
+        // Held back by the person's unfinished line in that agent.
+        "waiting_for": h.waiting_for,
     })
 }
 

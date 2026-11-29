@@ -24,6 +24,7 @@ const ENGINE: &[&str] = &[
     "engine",
     "guide",
     "handoff",
+    "connector",
     "helper",
     "host",
     "kind",

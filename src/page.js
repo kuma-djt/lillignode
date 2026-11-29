@@ -362,14 +362,16 @@
     function cardItem(c) {
       const li = text("li", "handoff " + c.state, "");
       li.dataset.id = c.id;
-      const to = c.to_label || c.to + " (no agent has this name now)";
-      li.append(text("p", "handoff-who", "To " + to + (c.from ? " · says it is from " + c.from : " · from: not said")));
+      // A card an agent raised for the person: read, never typed anywhere.
+      const forYou = c.to === "you";
+      const to = forYou ? "you" : c.to_label || c.to + " (no agent has this name now)";
+      li.append(text("p", "handoff-who", (forYou ? "For you" : "To " + to) + (c.from ? " · says it is from " + c.from : " · from: not said")));
       li.append(text("p", "handoff-words", shownWords(c.words)));
       const st = text("p", "handoff-state", "");
-      if (c.state === "waiting") st.textContent = "Waiting for you. Nothing has been typed.";
+      if (c.state === "waiting") st.textContent = forYou ? "For you to read." : "Waiting for you. Nothing has been typed.";
       if (c.state === "held") {
         const left = Math.max(0, Math.ceil((c.due - Date.now()) / 1000));
-        st.textContent = "Sending in " + left + " s.";
+        st.textContent = c.waiting_for ? "Waiting: you have an unfinished line in " + c.waiting_for + "." : "Sending in " + left + " s.";
       }
       if (c.state === "sending") st.textContent = "Typed into " + c.sent_to + ". Enter follows once it has taken the words in.";
       if (c.state === "sent") st.textContent = "Typed into " + c.sent_to + " at " + new Date(c.sent_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" }) + ".";
@@ -377,7 +379,9 @@
       if (c.state === "dismissed") st.textContent = "Dismissed. Nothing was typed.";
       li.append(st);
       const act = (action) => () => hand({ action, id: c.id, check: c.check }, (w, g) => handSaid(w, g, c));
-      if (c.state === "waiting" || c.state === "not-sent") {
+      if (forYou && c.state === "waiting") {
+        li.append(button("Got it", "dismiss", act("dismiss")));
+      } else if (c.state === "waiting" || c.state === "not-sent") {
         // Approve types into another agent: said on the button, and set
         // apart from Dismiss.
         li.append(button(c.state === "waiting" ? "Approve: type it into " + to : "Approve again", "approve", act("approve")));

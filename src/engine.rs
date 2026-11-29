@@ -428,6 +428,11 @@ pub struct Engine<B: AgentBackend> {
     handoffs_read_at: Option<std::time::Instant>,
     /// Enter to press once an agent has taken in a paste (see `type_from_page`).
     enter_due: Vec<EnterDue>,
+    /// The folder the crew's file is written in, while the connector is on.
+    connector: Option<std::path::PathBuf>,
+    crew_written: Option<std::time::Instant>,
+    /// Approved hand-offs held back by the person's unfinished line: card id, agent's label.
+    draft_waits: std::collections::HashMap<String, String>,
     /// Quitting is to stop every agent, even those the background host
     /// would keep running: the person asked for that.
     stop_on_quit: bool,
@@ -474,6 +479,9 @@ impl<B: AgentBackend> Engine<B> {
             handoffs: None,
             handoffs_read_at: None,
             enter_due: Vec::new(),
+            connector: None,
+            crew_written: None,
+            draft_waits: std::collections::HashMap::new(),
             stop_on_quit: false,
             background_all: false,
             asking: std::collections::HashMap::new(),
@@ -491,6 +499,37 @@ impl<B: AgentBackend> Engine<B> {
 
     /// Lets hand-offs be proposed, from files in `state`'s hand-off folder
     /// and from the page, and approved on the page.
+    /// The connector: the crew's file is kept beside the workspace, and every
+    /// agent started from now on is given the connector for its run.
+    pub fn use_connector(&mut self, state: std::path::PathBuf, exe: std::path::PathBuf) {
+        self.ws.attach_kit(exe, state.join("kit"));
+        self.connector = Some(state);
+    }
+
+    /// Writes the crew's file, at most once a second.
+    fn write_crew(&mut self, clock: std::time::Instant) {
+        let Some(state) = self.connector.clone() else { return };
+        if self.crew_written.is_some_and(|at| clock.duration_since(at) < std::time::Duration::from_secs(1)) {
+            return;
+        }
+        self.crew_written = Some(clock);
+        let now = SystemTime::now();
+        let copy = self.copy(now);
+        let seats: Vec<crate::connector::Seat> = copy
+            .agents
+            .iter()
+            .map(|a| crate::connector::Seat {
+                label: a.label.clone(),
+                kind: a.kind.saved_word(),
+                words: a.status.as_ref().map_or_else(|| a.program.text(), |s| s.text()),
+                lead: a.lead,
+                since_s: a.reported_at.and_then(|at| now.duration_since(at).ok()).map(|d| d.as_secs()),
+            })
+            .collect();
+        let text = crate::connector::crew_text(&seats, self.handoffs_waiting(), self.handoffs.is_some());
+        let _ = crate::private::write_whole(&state, crate::connector::CREW_FILE, &text);
+    }
+
     pub fn allow_handoffs(&mut self, state: std::path::PathBuf) {
         self.handoffs = Some((crate::handoff::Cards::default(), state));
     }
@@ -563,6 +602,13 @@ impl<B: AgentBackend> Engine<B> {
         let Some((cards, _)) = &mut self.handoffs else { return Err("hand-offs are off".into()) };
         let card = cards.get_mut(id).ok_or("there is no such hand-off")?;
         let said = match (action, &card.state) {
+            // A card an agent raised for the person is read, never typed anywhere.
+            ("approve", _) if card.to == crate::connector::TO_YOU => {
+                return Err(
+                    "this card is for you to read; there is no one to send it to. Dismiss it once read"
+                        .into(),
+                )
+            }
             ("approve", CardState::Waiting | CardState::NotSent(_)) => {
                 let Some(agent) = target else {
                     return Err(format!("no agent is named {}: nothing was sent", card.to));
@@ -685,6 +731,14 @@ impl<B: AgentBackend> Engine<B> {
             None => Vec::new(),
         };
         for (id, to, words, from, agent) in due {
+            // The person has an unfinished line in that agent: the card waits for it.
+            let key = self.ws.entries().iter().find(|e| e.key().number() == agent).map(Entry::key);
+            if let Some(key) = key.filter(|k| self.ws.has_draft(*k)) {
+                let label = self.ws.by_key(key).map(Entry::label).unwrap_or_default();
+                self.draft_waits.insert(id.clone(), label);
+                continue;
+            }
+            self.draft_waits.remove(&id);
             let outcome = self.send_handoff(agent, &to, words);
             let Some((cards, _)) = &mut self.handoffs else { return };
             let Some(card) = cards.get_mut(&id) else { continue };
@@ -832,6 +886,7 @@ impl<B: AgentBackend> Engine<B> {
         self.consult_helper(SystemTime::now(), std::time::Instant::now());
         self.tend_handoffs(SystemTime::now(), std::time::Instant::now());
         self.tend_enters(std::time::Instant::now());
+        self.write_crew(std::time::Instant::now());
         let mut said = Vec::new();
         for (agent, label) in self.ws.take_began_needing_you_each() {
             said.push(Event::BeganNeedingYou { agent, label });
@@ -1006,6 +1061,7 @@ impl<B: AgentBackend> Engine<B> {
                     .cards
                     .iter()
                     .map(|c| crate::snapshot::HandoffCopy {
+                        waiting_for: self.draft_waits.get(&c.id).cloned(),
                         card: c.clone(),
                         check: c.check(),
                         to_label: self
@@ -2128,6 +2184,53 @@ mod tests {
 
     fn card_of(e: &Engine<Fake>, id: &str) -> crate::handoff::Card {
         e.handoffs.as_ref().unwrap().0.cards.iter().find(|c| c.id == id).unwrap().clone()
+    }
+
+    /// Plain programs with hand-offs on, and one card proposed to `to`.
+    fn with_a_card(to: &str) -> (Engine<Fake>, Sent, String, std::path::PathBuf) {
+        let (mut e, sent) = engine_and_sent(&["state=idle", "state=idle"]);
+        let folder = std::env::temp_dir().join(format!("lillignode-card-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&folder).unwrap();
+        e.allow_handoffs(folder.clone());
+        let id = e.propose_handoff(Some("b".into()), to.into(), "look at the login page".into()).unwrap();
+        (e, sent, id, folder)
+    }
+
+    #[test]
+    fn a_card_raised_for_the_person_is_read_and_never_sent() {
+        let (mut e, sent, id, folder) = with_a_card("you");
+        let check = card_of(&e, &id).check();
+        let said = e.handoff_act(&id, &check, "approve", SystemTime::now());
+        assert!(said.unwrap_err().contains("for you to read"));
+        e.tend_handoffs(SystemTime::now() + Duration::from_secs(30), std::time::Instant::now());
+        assert!(got(&sent).is_empty(), "nothing typed anywhere");
+        assert!(e.handoff_act(&id, &check, "dismiss", SystemTime::now()).is_ok(), "dismissed once read");
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn an_approved_hand_off_waits_while_the_person_has_an_unfinished_line_in_that_agent() {
+        use crate::handoff::CardState;
+        // The card is for the agent in front, which the person is typing into.
+        let front = engine_and_sent(&["state=idle", "state=idle"]).0.ws.focused().unwrap().name();
+        let (mut e, sent, id, folder) = with_a_card(&front);
+        let check = card_of(&e, &id).check();
+        let now = SystemTime::now();
+        e.handoff_act(&id, &check, "approve", now).unwrap();
+        // The person has typed into it and has not pressed Enter.
+        e.ws.send_to_focused(b"half a thou");
+        sent.borrow_mut().clear();
+        e.tend_handoffs(now + Duration::from_secs(11), std::time::Instant::now());
+        assert!(matches!(card_of(&e, &id).state, CardState::Held { .. }), "{:?}", card_of(&e, &id).state);
+        assert!(got(&sent).is_empty(), "nothing typed into the person's line");
+        let copy = e.copy(now);
+        let shown = copy.handoffs.as_ref().unwrap().iter().find(|h| h.card.id == id).unwrap();
+        assert_eq!(shown.waiting_for.as_deref(), Some(format!("{front} (work)").as_str()));
+        // The line is sent: the card goes.
+        e.ws.send_to_focused(b"ght\r");
+        e.tend_handoffs(now + Duration::from_secs(12), std::time::Instant::now());
+        assert!(matches!(card_of(&e, &id).state, CardState::Sent { .. }), "{:?}", card_of(&e, &id).state);
+        let _ = std::fs::remove_dir_all(folder);
     }
 
     #[test]

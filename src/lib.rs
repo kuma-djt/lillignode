@@ -5,6 +5,7 @@ pub mod app;
 pub mod background;
 pub mod board;
 pub mod config;
+pub mod connector;
 pub mod cost;
 pub mod engine;
 pub mod faces;

@@ -57,6 +57,9 @@ impl AgentKey {
     }
 }
 
+/// How long an unfinished line holds a hand-off back, at most.
+pub const DRAFT_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
+
 pub struct Entry {
     key: AgentKey,
     pub saved: SavedAgent,
@@ -70,6 +73,9 @@ pub struct Entry {
     id: Option<AgentId>,
     /// How many times anything has been sent to it: typing, a paste, Enter.
     sends: u64,
+    /// Since when the person has an unfinished line typed into it in the
+    /// window (no Enter since): hand-offs wait for it (the draft wait).
+    typed_since: Option<Instant>,
     /// Set while a resume is unproven: when it was started.
     resuming_since: Option<Instant>,
     /// The user has been told this conversation passed their cost warning.
@@ -451,6 +457,11 @@ pub struct Workspace<B: AgentBackend> {
     lead: Option<(String, std::path::PathBuf)>,
     /// Claude Code under its own supervisor, when the settings ask.
     supervisor: Option<crate::supervisor::Supervisor>,
+    /// The connector's kit: Lillignode's own program, and the folder its kit
+    /// files are kept in. Some when the settings ask for the connector.
+    kit: Option<(PathBuf, PathBuf)>,
+    /// Why the kit could not be attached to an agent, by its label.
+    pub kit_problems: Vec<(String, String)>,
 }
 
 impl<B: AgentBackend> Workspace<B> {
@@ -468,11 +479,18 @@ impl<B: AgentBackend> Workspace<B> {
             saved_other: serde_json::Map::new(),
             lead: None,
             supervisor: None,
+            kit: None,
+            kit_problems: Vec::new(),
         }
     }
 
     /// Claude Code agents are started under Claude Code's own supervisor
     /// from now on (`claude --bg`), and shown with `claude attach`.
+    /// Each agent started from now on is given the connector for its run.
+    pub fn attach_kit(&mut self, exe: PathBuf, kit: PathBuf) {
+        self.kit = Some((exe, kit));
+    }
+
     pub fn supervise_claude(&mut self, supervisor: crate::supervisor::Supervisor) {
         self.supervisor = Some(supervisor);
     }
@@ -514,11 +532,34 @@ impl<B: AgentBackend> Workspace<B> {
         saved: &mut SavedAgent,
         conversation: Conversation,
     ) -> Result<(AgentSpec, bool), String> {
-        let plain = AgentSpec {
+        let mut plain = AgentSpec {
             command: saved.command.clone(),
             args: launch_args(saved, conversation),
             folder: saved.folder.clone(),
         };
+        if let Some((exe, kit)) = self.kit.clone() {
+            // The connector for this run only, never in the agent's own settings.
+            let folder_name =
+                saved.folder.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
+            let seat = format!("{} ({folder_name})", saved.name);
+            match crate::connector::attach(
+                kind_of(saved).saved_word(),
+                &saved.command,
+                &saved.folder,
+                &seat,
+                &exe,
+                &kit,
+            ) {
+                Ok(crate::connector::Attach::Args(more)) => plain.args.extend(more),
+                Ok(crate::connector::Attach::ProjectFile { path, text }) => {
+                    if let Err(why) = crate::connector::write_project_file(&path, &text) {
+                        self.kit_problems.push((seat, why));
+                    }
+                }
+                Ok(crate::connector::Attach::None) => {}
+                Err(why) => self.kit_problems.push((seat, why)),
+            }
+        }
         let Some(supervisor) = self.supervisor.clone().filter(|_| kind_of(saved) == AgentKind::ClaudeCode)
         else {
             return Ok((plain, false));
@@ -753,6 +794,7 @@ impl<B: AgentBackend> Workspace<B> {
             resuming_since,
             cost_warned: false,
             sends: 0,
+            typed_since: None,
         };
         (entry, continuing)
     }
@@ -875,6 +917,7 @@ impl<B: AgentBackend> Workspace<B> {
             resuming_since: None,
             cost_warned: false,
             sends: 0,
+            typed_since: None,
         });
         if front || self.entries.len() == 1 {
             self.bring_to_front(self.entries.len() - 1);
@@ -1050,8 +1093,25 @@ impl<B: AgentBackend> Workspace<B> {
     /// where their typing lands.
     pub fn send_to_focused(&mut self, bytes: &[u8]) {
         if let Some(key) = self.focused().map(Entry::key) {
-            self.send_to(key, bytes);
+            if self.send_to(key, bytes) {
+                // The person's own line: unfinished until an Enter, or until it is cleared.
+                if let Some(entry) = self.entries.iter_mut().find(|e| e.key == key) {
+                    let ends = bytes.iter().any(|b| matches!(b, b'\r' | b'\n' | 0x03 | 0x15));
+                    let typed = bytes.iter().any(|b| *b >= 0x20 && *b != 0x7f);
+                    if ends {
+                        entry.typed_since = None;
+                    } else if typed && entry.typed_since.is_none() {
+                        entry.typed_since = Some(Instant::now());
+                    }
+                }
+            }
         }
+    }
+
+    /// Whether the person has an unfinished line in this agent, typed in the
+    /// last minute (an older one is taken to be left).
+    pub fn has_draft(&self, key: AgentKey) -> bool {
+        self.by_key(key).and_then(|e| e.typed_since).is_some_and(|t| t.elapsed() < DRAFT_WAIT)
     }
 
     /// Send to the agent with this key, as `send_to_focused` does. False if

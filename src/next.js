@@ -352,7 +352,17 @@
   setInterval(() => { tickReceipts(); drawBoard(); }, 250);
   function handoffCard(c) {
     const to = agentByLabel(c.to_label), from = state.agents.find((a) => a.label === c.from || a.name === c.from);
-    if (c.state === "held") return receipt("Sending to " + (c.to_label || c.to), (c.due || Date.now()) - UNDO_MS, () => hand({ action: "undo", id: c.id, check: c.check }, true));
+    if (c.state === "held") return receipt(c.waiting_for ? "Waiting: you have an unfinished line in " + c.waiting_for : "Sending to " + (c.to_label || c.to), (c.due || Date.now()) - UNDO_MS, () => hand({ action: "undo", id: c.id, check: c.check }, true));
+    // A card an agent raised for the person: a decide card to read; Got it puts it away.
+    if (c.to === "you" && (c.state === "waiting" || c.state === "not-sent")) {
+      const card = h("div", "card"); card.tabIndex = 0; card.dataset.id = c.id;
+      const [first, ...rest] = shownWords(c.words).split("\n");
+      const ti = h("div", "ti"); ti.append(sign("need"), h("span", "", first)); card.append(ti);
+      const body = rest.join("\n").trim(); if (body) card.append(h("div", "rec", body));
+      card.append(h("div", "meta", (from ? from.name : c.from || "Unknown") + " · " + short(since(c.made_at))));
+      if (state.handoffs.token) { const acts = h("div", "acts"); acts.append(h("span", "grow"), btn("Got it", "sec", () => hand({ action: "dismiss", id: c.id, check: c.check }))); card.append(acts); }
+      return card;
+    }
     if (c.state === "sending") { const n = h("div", "note"); n.append(h("span", "dot"), h("span", "grow", "Typed into " + c.sent_to + ". Enter follows once it has taken the words in.")); return n; }
     if (c.state === "sent" || c.state === "dismissed") {
       const n = h("div", "note"); n.append(h("span", "dot"), h("span", "grow", (c.from || "?") + " → " + (c.sent_to || c.to_label || c.to) + " · " + (c.state === "sent" ? "passed" : "dismissed")), h("span", "age", short(since(c.sent_at || c.made_at))));

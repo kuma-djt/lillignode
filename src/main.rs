@@ -200,6 +200,19 @@ It writes the hand-off beside the workspace; nothing is typed into the agent unt
 
 /// `lillignode crew`: the agents in the workspace, by the names a hand-off
 /// takes, and which is the lead.
+/// The local connector, as an agent's own MCP client starts it: over
+/// standard input and output, until the agent closes it.
+fn connector_command(state_dir: &Result<std::path::PathBuf, String>) -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(2).collect();
+    let seat = args.iter().position(|a| a == "--seat").and_then(|i| args.get(i + 1)).map(String::as_str);
+    let Ok(dir) = state_dir else {
+        eprintln!("Lillignode has no workspace folder, so the connector has nothing to read.");
+        return ExitCode::FAILURE;
+    };
+    lillignode::connector::serve(dir, seat);
+    ExitCode::SUCCESS
+}
+
 fn crew_command(state_dir: &Result<std::path::PathBuf, String>) -> ExitCode {
     let Ok(dir) = state_dir else {
         eprintln!("Lillignode has no workspace to read.");
@@ -267,6 +280,7 @@ fn main() -> ExitCode {
         // Run by an agent: propose a hand-off, or list the crew.
         Some("handoff") => return handoff_command(&state_dir, &config),
         Some("crew") => return crew_command(&state_dir),
+        Some("connector") => return connector_command(&state_dir),
         Some("--where") => {
             return match &state_dir {
                 Ok(dir) => {
@@ -449,6 +463,11 @@ fn main() -> ExitCode {
     }
     if let (Some(dir), true) = (&page_folder, app.config.handoffs) {
         app.engine.allow_handoffs(dir.clone());
+        if app.config.connector {
+            if let Ok(exe) = std::env::current_exe() {
+                app.engine.use_connector(dir.clone(), exe);
+            }
+        }
     }
     if let Some(why) = host_problem {
         app.host_unreachable(&why);

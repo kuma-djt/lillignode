@@ -189,6 +189,9 @@ pub struct Config {
     /// Hand-offs between agents, approved on the page. Off unless
     /// `"handoffs": true`, which needs `page_can_type`.
     pub handoffs: bool,
+    /// `"connector": true`, which needs `handoffs`: each agent Lillignode
+    /// starts is given the local connector for its run (`src/connector.rs`).
+    pub connector: bool,
     /// How the first screen is laid out: "wide" (down the left) unless the
     /// settings name "beside" or "stacked".
     pub welcome_look: WelcomeLook,
@@ -291,6 +294,7 @@ impl Default for Config {
             claude_background: None,
             keep_running: false,
             handoffs: false,
+            connector: false,
             claude_supervisor: false,
             claude_background_all: false,
             welcome_look: WelcomeLook::Wide,
@@ -348,6 +352,7 @@ struct File {
     claude_background: Option<OnOrProgram>,
     keep_running: Option<bool>,
     handoffs: Option<bool>,
+    connector: Option<bool>,
     claude_supervisor: Option<bool>,
     claude_background_all: Option<bool>,
     welcome_look: Option<String>,
@@ -466,6 +471,12 @@ fn parse(text: &str) -> Result<Config, String> {
                 "add \"page\": true and \"page_can_type\": true, or take out \"handoffs\", which needs them"
                     .to_string(),
             );
+        }
+        on => on.unwrap_or(false),
+    };
+    config.connector = match file.connector {
+        Some(true) if !config.handoffs => {
+            return Err("add \"handoffs\": true, or take out \"connector\", which needs it".to_string())
         }
         on => on.unwrap_or(false),
     };
@@ -650,6 +661,14 @@ mod tests {
         );
         assert!(parse(r#"{"handoffs": true}"#).unwrap_err().contains("page_can_type"));
         assert!(parse(r#"{"page": true, "page_can_type": true, "handoffs": true}"#).unwrap().handoffs);
+        assert!(parse(r#"{"page": true, "page_can_type": true, "connector": true}"#)
+            .unwrap_err()
+            .contains("handoffs"));
+        assert!(
+            parse(r#"{"page": true, "page_can_type": true, "handoffs": true, "connector": true}"#)
+                .unwrap()
+                .connector
+        );
         assert_eq!(
             parse(r#"{"claude_background": true}"#).unwrap().claude_background.as_deref(),
             Some("claude")

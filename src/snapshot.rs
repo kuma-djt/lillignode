@@ -116,6 +116,8 @@ pub struct HandoffCopy {
     pub check: String,
     /// The agent it names, as sentences name it, if one has that name now.
     pub to_label: Option<String>,
+    /// Approved, and held back by the person's unfinished line in this agent.
+    pub waiting_for: Option<String>,
 }
 
 impl StateCopy {
