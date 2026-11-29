@@ -93,35 +93,48 @@ const CHECK_WITHIN: Duration = Duration::from_secs(10);
 
 /// Runs `program args`, no window, nothing read from it but its output's
 /// first line; None if it did not end within the limit.
-fn run(program: &PathBuf, args: &[&str]) -> Result<(bool, String), String> {
+fn run(program: &PathBuf, args: &[&str], withheld: &[String]) -> Result<(bool, String), String> {
+    use std::io::Read;
     let mut cmd = Command::new(program);
     cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    for name in withheld {
+        cmd.env_remove(name);
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000);
     }
-    let child = cmd.spawn().map_err(|e| format!("it would not run ({e})"))?;
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let _ = tx.send(child.wait_with_output());
+    let mut child = cmd.spawn().map_err(|e| format!("it would not run ({e})"))?;
+    let (mut out, mut err) = (child.stdout.take().expect("piped"), child.stderr.take().expect("piped"));
+    let reader = std::thread::spawn(move || {
+        let mut text = String::new();
+        let _ = (&mut out).take(64 * 1024).read_to_string(&mut text);
+        let _ = (&mut err).take(64 * 1024).read_to_string(&mut text);
+        text
     });
-    match rx.recv_timeout(CHECK_WITHIN) {
-        Ok(Ok(out)) => {
-            let text =
-                String::from_utf8_lossy(&out.stdout).to_string() + &String::from_utf8_lossy(&out.stderr);
-            let first =
-                text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("").chars().take(100).collect();
-            Ok((out.status.success(), first))
+    let end = Instant::now() + CHECK_WITHIN;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break status,
+            Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(25)),
+            _ => {
+                // Not answered in time: ended, not left running.
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("it did not answer within 10 seconds".into());
+            }
         }
-        Ok(Err(e)) => Err(format!("it would not run ({e})")),
-        Err(_) => Err("it did not answer within 10 seconds".into()),
-    }
+    };
+    std::thread::sleep(Duration::from_millis(50));
+    let text = if reader.is_finished() { reader.join().unwrap_or_default() } else { String::new() };
+    let first = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("").chars().take(100).collect();
+    Ok((status.success(), first))
 }
 
 /// Checks one agent: is it on this machine, and, where it can say, is it
 /// signed in. Uses the same lookup Lillignode starts programs with.
-pub fn check(agent: &GuideAgent, resolve: impl Fn(&str) -> Option<PathBuf>) -> Checked {
+pub fn check(agent: &GuideAgent, resolve: impl Fn(&str) -> Option<PathBuf>, withheld: &[String]) -> Checked {
     let began = Instant::now();
     let Some(program) = resolve(agent.command) else {
         return Checked {
@@ -135,15 +148,15 @@ pub fn check(agent: &GuideAgent, resolve: impl Fn(&str) -> Option<PathBuf>) -> C
             took: began.elapsed(),
         };
     };
-    let installed = match run(&program, agent.check_installed) {
+    let installed = match run(&program, agent.check_installed, withheld) {
         Ok((true, said)) => Ok((program.clone(), said)),
         Ok((false, said)) => Err(format!("it is there, but its version command failed: {said}")),
         Err(why) => Err(format!("it is there, but {why}")),
     };
     let signed_in = match (&installed, agent.check_signed_in) {
-        (Ok(_), Some(args)) => Some(match run(&program, args) {
+        (Ok(_), Some(args)) => Some(match run(&program, args, withheld) {
             Ok((true, _)) => Ok(()),
-            Ok((false, said)) => Err(format!("not signed in: {said}")),
+            Ok((false, said)) => Err(said),
             Err(why) => Err(why),
         }),
         _ => None,
@@ -172,7 +185,7 @@ mod tests {
 
     #[test]
     fn an_agent_not_found_says_what_to_do_about_paths() {
-        let c = check(&AGENTS[0], |_| None);
+        let c = check(&AGENTS[0], |_| None, &[]);
         assert!(matches!(&c.installed, Err(why) if why.contains("open a new one")));
         assert!(c.signed_in.is_none());
     }

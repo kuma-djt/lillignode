@@ -337,15 +337,21 @@ li.gone .agent-name { color: var(--cream-quiet); }
 #handoffs { margin-bottom: 18px; }
 #handoffs-list { list-style: none; padding: 0; margin: 0; }
 .handoff { border: 1px solid var(--rule); border-left: 3px solid var(--cream-quiet); border-radius: 8px; padding: 10px 12px; margin: 8px 0; }
-.handoff.held { border-left-color: var(--teal, #4FB3A9); }
-.handoff.sent, .handoff.dismissed { opacity: 0.7; }
+.handoff.waiting, .handoff.not-sent { border-left-color: var(--cream); border-left-width: 4px; }
+.handoff.held { border-left-color: var(--teal, #4FB3A9); border-left-style: dashed; }
+.handoff.sent { border-left-color: var(--teal, #4FB3A9); }
+.handoff.dismissed { border-left-color: transparent; }
+.handoff.sent .handoff-words, .handoff.dismissed .handoff-words { opacity: 0.6; }
+.handoff.dismissed .handoff-state { font-style: italic; }
+.handoff button.approve { font-weight: 700; margin-right: 24px; }
+.handoff button.undo { font-weight: 700; background: var(--cream); color: #14202B; border-color: var(--cream); }
 .handoff .handoff-who { margin: 0 0 4px; font-size: 13px; }
 .handoff .handoff-words { white-space: pre-wrap; word-break: break-word; font: 13px/1.4 Consolas, "Cascadia Mono", monospace; background: rgba(0, 0, 0, 0.25); padding: 8px; border-radius: 6px; margin: 6px 0; }
 .handoff .handoff-state { font-size: 13px; margin: 4px 0; }
 .handoff button { margin: 4px 8px 0 0; min-height: 36px; }
 #handoff-new label { display: block; font-size: 12px; margin-top: 6px; }
 #handoff-new select, #handoff-new textarea { width: 100%; box-sizing: border-box; }
-#make-lead { margin-left: 8px; }
+#make-lead { margin: 0 0 6px 8px; width: auto; display: inline-block; padding: 4px 10px; font-size: 13px; border: 1px solid var(--cream-quiet); border-radius: 8px; background: transparent; color: var(--cream); }
 /* The lead: a quiet badge before its name. */
 .lead-badge { display: inline-block; font-size: 11px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; padding: 1px 6px; margin-right: 6px; border: 1px solid var(--cream-quiet); border-radius: 8px; color: var(--cream); }
 /* Claude Code's own background sessions, as its list says: kept apart too. */

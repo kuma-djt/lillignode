@@ -56,12 +56,22 @@ fn main() {
     save(&s, "guide-codex");
     steps.push(("open the guide, choose Codex", t.elapsed()));
 
-    let t = Instant::now();
-    s.keys(b"c");
-    s.expect("checked before it is installed: not yet, and what to do", "Not yet:");
-    s.expect("including opening a new terminal", "open a new one");
-    save(&s, "check-not-installed");
-    steps.push(("check, not installed yet", t.elapsed()));
+    // A real codex on this machine's PATH would be run by a check now: then
+    // this step is passed over, and nothing real is run.
+    let real = lillignode::local::resolve_command("codex");
+    if let Some(found) = &real {
+        println!(
+            "  skip  a codex is on this machine ({}): the not-installed step is passed over",
+            found.display()
+        );
+    } else {
+        let t = Instant::now();
+        s.keys(b"c");
+        s.expect("checked before it is installed: not yet, and what to do", "Not yet:");
+        s.expect("including opening a new terminal", "open a new one");
+        save(&s, "check-not-installed");
+        steps.push(("check, not installed yet", t.elapsed()));
+    }
 
     // "Installing": the stand-in, under Codex's name, where the check looks.
     let t = Instant::now();

@@ -781,9 +781,21 @@ impl<B: AgentBackend> App<B> {
                 }
                 Event::HandoffProposed { to, from, .. } => {
                     let from = from.map_or_else(String::new, |f| format!(", saying it is from {f}"));
-                    format!("A hand-off for {to} is waiting{from}. Read it and approve it on the page; nothing is sent until you do.")
+                    // Every one waiting is counted, not only the newest.
+                    let waiting = match self.engine.handoffs_waiting() {
+                        0 | 1 => String::new(),
+                        n => format!(" {n} hand-offs wait in all."),
+                    };
+                    format!(
+                        "A hand-off for {to} is waiting{from}.{waiting} Read it and approve it on the page; nothing is \
+                         sent until you do."
+                    )
                 }
-                Event::HandoffSent { label, .. } => format!("The approved hand-off was typed into {label}."),
+                Event::HandoffSent { label, .. } => match self.engine.handoffs_waiting() {
+                    0 => format!("The approved hand-off was typed into {label}."),
+                    1 => format!("The approved hand-off was typed into {label}. 1 more waits on the page."),
+                    n => format!("The approved hand-off was typed into {label}. {n} more wait on the page."),
+                },
                 Event::HandoffNotSent { to, why, .. } => {
                     format!("An approved hand-off for {to} was not sent: {why}. It waits on the page to be approved again.")
                 }
@@ -888,7 +900,10 @@ impl<B: AgentBackend> App<B> {
         use crate::page::TypedOutcome;
         let outcome = match handed.action.as_str() {
             "propose" => {
-                let from = Some(handed.from.trim().to_string()).filter(|f| !f.is_empty());
+                // Proposed by the person on the page: said so, not "not said".
+                let from = Some(handed.from.trim().to_string())
+                    .filter(|f| !f.is_empty())
+                    .or_else(|| Some("you, on the page".to_string()));
                 self.engine
                     .propose_handoff(from, handed.to.trim().to_string(), handed.words.clone())
                     .map(|_| "Added: it waits on its card for you to approve.".to_string())
@@ -1385,6 +1400,11 @@ impl<B: AgentBackend> App<B> {
                     self.refuse("There is no agent to show a status report for.".to_string());
                 }
             }
+            // The next agent that needs you, coming round after the last.
+            KeyCode::Char('j') => match self.engine.ws.focus_next_needing_you() {
+                Some(label) => self.notice = Some(format!("{label} needs you. The menu key, then j, again for the next.")),
+                None => self.refuse("No agent needs you now.".to_string()),
+            },
             // The guided setup, for each agent Lillignode knows by name.
             KeyCode::Char('g') => self.mode = Mode::Guide(Guide { agent: 0, checked: None }),
             // A bookmark and every open page stop working: asked first.
@@ -1658,9 +1678,13 @@ impl<B: AgentBackend> App<B> {
             }
             KeyCode::Char('c') => {
                 let agent = &crate::guide::AGENTS[guide.agent];
-                guide.checked = Some(crate::guide::check(agent, |command| {
-                    crate::local::resolve_command(command).filter(|p| crate::local::can_run(p))
-                }));
+                let withheld = self.config.withheld_from_agents();
+                let Mode::Guide(guide) = &mut self.mode else { return };
+                guide.checked = Some(crate::guide::check(
+                    agent,
+                    |command| crate::local::resolve_command(command).filter(|p| crate::local::can_run(p)),
+                    &withheld,
+                ));
             }
             KeyCode::Char('n') => {
                 let command = crate::guide::AGENTS[guide.agent].command.to_string();
@@ -1699,10 +1723,10 @@ impl<B: AgentBackend> App<B> {
         out.extend(a.sign_in.iter().map(|l| format!("   {l}")));
         out.push(String::new());
         out.push(
-            "3. Check it: press c. Lillignode looks for it and asks its own version (and sign-in, where it"
+            "3. Check it: press c. Lillignode looks for it and runs its own version command (and its sign-in"
                 .into(),
         );
-        out.push("   can say). It sends nothing and is sent no key.".into());
+        out.push("   status, where it has one). Lillignode gives it no key and reads only the first line it prints.".into());
         match &guide.checked {
             None => {}
             Some(c) => {

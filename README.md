@@ -48,6 +48,14 @@ The bottom line always starts with the menu keys. After them it says where your 
 
 ## Get it (Windows)
 
+One line in PowerShell, once this script is on the default branch:
+
+```powershell
+irm https://raw.githubusercontent.com/kuma-djt/lillignode/main/scripts/install.ps1 | iex
+```
+
+It downloads the latest release's Windows zip and its `.sha256`, refuses to go on unless they match, unpacks it into `%LOCALAPPDATA%\Programs\Lillignode` and adds that folder to your own PATH. No administrator; no key; it sends nothing about you. `scripts/install.ps1 -From <zip>` uses a zip you already have. Or, by hand:
+
 1. Download `lillignode-0.3.0-windows-x64.zip` from the [latest release](https://github.com/kuma-djt/lillignode/releases/latest). The release page lists the zip's SHA-256, so you can check the download (`Get-FileHash lillignode-0.3.0-windows-x64.zip` in PowerShell).
 2. Unzip it anywhere. It unpacks into one folder.
 3. Open Windows Terminal in that folder and run `.\lillignode.exe`.
@@ -477,10 +485,15 @@ These are known and not yet fixed. Please do not report them as security problem
 - **The mouse is not passed to agents,** history cannot be searched, and an agent cannot be renamed.
 - **No installer, and the program is not signed.** On Windows, build it yourself or use the release zip.
 
+## Keys worth knowing
+
+- The menu key, then **j**: the next agent that needs you, coming round after the last.
+- The menu key, then **g**: the guided setup. **l**: make the agent in front the lead. **Shift+Q**: quit and stop agents that would keep running.
+
 ## What it touches on your machine
 
 - It does not ask for, read, or store API keys. Each agent uses the account it already has.
-- It sends nothing anywhere: no telemetry, no crash reports, no update checks.
+- It sends nothing anywhere: no telemetry, no crash reports, no update checks. Every network call it makes, all on this machine's own address, is listed in `docs/network-calls.md`, and a test fails on any new one.
 - It saves which agents are open, their folders, and their conversation ids. It never saves what an agent printed.
 - Only if you switch cost on, it reads Claude Code's own record of each conversation it started, read-only, and keeps only the token counts and the model name.
 - It does not change Claude Code's settings.

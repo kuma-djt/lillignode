@@ -46,7 +46,7 @@ const freePort = () =>
 const ext = process.platform === "win32" ? ".exe" : "";
 let out = "";
 const waiters = [];
-const serving = spawn(join(engine, "target/release/examples/page_check" + ext), ["--serve", "--type"], {
+const serving = spawn(join(engine, (process.env.CARGO_TARGET_DIR || "target") + "/release/examples/page_check" + ext), ["--serve", "--type"], {
   stdio: ["pipe", "pipe", "inherit"],
   env: { ...process.env, PAGE_CHECK_SETTINGS: '"handoffs": true', PAGE_CHECK_THIRD: "whole" },
 });
@@ -211,7 +211,7 @@ try {
   await evaluate(`document.querySelector("#handoff-words").value = "Review the change."`);
   await evaluate(`document.querySelector("#handoff-add").click()`);
   const mine = await until(card("Review the change."), (t) => t !== null, 5000);
-  check("a card proposed on the page, from you", (mine || "").includes("from: not said"), mine);
+  check("a card proposed on the page, from you", (mine || "").includes("says it is from you, on the page"), mine);
   await picture("04-desktop-proposed");
   await press("Review the change.", "dismiss");
   const gone = await until(card("Review the change."), (t) => (t || "").includes("Dismissed"), 5000);

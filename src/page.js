@@ -316,17 +316,28 @@
         said("Lillignode did not answer. Nothing was sent.", false);
       });
   }
-  function handSaid(words, good) {
+  // What the last press came to; taken down once the card it was about
+  // changes, so it never says "sending" of a card already sent.
+  let saidAbout = null;
+  function handSaid(words, good, card) {
     const p = el("handoffs-said");
     p.hidden = false;
     p.textContent = words;
     p.classList.toggle("refused", !good);
+    saidAbout = card ? { id: card.id, state: card.state } : null;
   }
   function drawHandoffs() {
     const h = state ? state.handoffs : null;
     el("handoffs").hidden = !h;
     el("make-lead").hidden = !h;
     if (!h) return;
+    if (saidAbout) {
+      const now = h.cards.find((c) => c.id === saidAbout.id);
+      if (!now || (now.state !== saidAbout.state && now.state !== "held")) {
+        el("handoffs-said").hidden = true;
+        saidAbout = null;
+      }
+    }
     const list = el("handoffs-list");
     // Oldest first, and each card kept where it is: a new one is added at
     // the end, never above the one under the pointer, and a card is drawn
@@ -364,9 +375,11 @@
       if (c.state === "not-sent") st.textContent = "Not sent: " + c.why + ".";
       if (c.state === "dismissed") st.textContent = "Dismissed. Nothing was typed.";
       li.append(st);
-      const act = (action) => () => hand({ action, id: c.id, check: c.check }, handSaid);
+      const act = (action) => () => hand({ action, id: c.id, check: c.check }, (w, g) => handSaid(w, g, c));
       if (c.state === "waiting" || c.state === "not-sent") {
-        li.append(button(c.state === "waiting" ? "Approve" : "Approve again", "approve", act("approve")));
+        // Approve types into another agent: said on the button, and set
+        // apart from Dismiss.
+        li.append(button(c.state === "waiting" ? "Approve: type it into " + to : "Approve again", "approve", act("approve")));
         li.append(button("Dismiss", "dismiss", act("dismiss")));
       }
       if (c.state === "held") li.append(button("Undo", "undo", act("undo")));
@@ -428,7 +441,7 @@
       }),
       // Claude Code's background sessions shown below that need you: counted
       // here too, and answered in Claude Code.
-      ...bgWaiting.map((s) => text("li", "blocking-background", s.title + " (Claude Code session) needs you" + (s.words.includes(":") ? ": " + s.words.split(": ")[1] : "") + ". Answer it in Claude Code: claude attach " + s.id + ".")),
+      ...bgWaiting.map((s) => text("li", "blocking-background", s.title + " (Claude Code session) needs you" + (s.words.includes(": ") ? ": " + s.words.split(": ")[1] : "") + ". Answer it in Claude Code: claude attach " + s.id + ".")),
     );
     const count = waiting.length + bgWaiting.length;
     blocking.hidden = count === 0;

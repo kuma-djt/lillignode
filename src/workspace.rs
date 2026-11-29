@@ -229,7 +229,11 @@ fn folder_name(folder: &Path) -> String {
 /// The Claude Code session a saved agent runs in under Claude Code's own
 /// supervisor, if it does.
 fn session_of(saved: &SavedAgent) -> Option<&str> {
-    saved.other.get(crate::supervisor::SESSION).and_then(serde_json::Value::as_str).filter(|s| !s.is_empty())
+    saved
+        .other
+        .get(crate::supervisor::SESSION)
+        .and_then(serde_json::Value::as_str)
+        .filter(|s| crate::supervisor::good_id(s) && kind_of(saved) == AgentKind::ClaudeCode)
 }
 
 fn kind_of(saved: &SavedAgent) -> AgentKind {
@@ -467,6 +471,11 @@ impl<B: AgentBackend> Workspace<B> {
         self.entries.iter().filter_map(|e| session_of(&e.saved).map(str::to_string)).collect()
     }
 
+    /// Whether Claude Code agents are started under its own supervisor.
+    pub fn supervising(&self) -> bool {
+        self.supervisor.is_some()
+    }
+
     /// Whether this agent runs under Claude Code's supervisor, so quitting
     /// Lillignode leaves it running.
     pub fn is_supervised(&self, key: AgentKey) -> bool {
@@ -508,8 +517,12 @@ impl<B: AgentBackend> Workspace<B> {
             folder: saved.folder.clone(),
         };
         if let Some(id) = session_of(saved).map(str::to_string) {
-            if supervisor.still_there(&id) {
-                return Ok((attach(&id), true));
+            match supervisor.still_there(&id) {
+                Some(true) => return Ok((attach(&id), true)),
+                // The list could not be read: attached all the same, and not
+                // said to have kept running.
+                None => return Ok((attach(&id), false)),
+                Some(false) => {}
             }
             // Gone from Claude Code's list: started again, continuing its
             // conversation where it has one.
@@ -912,6 +925,17 @@ impl<B: AgentBackend> Workspace<B> {
         self.focused = self.focused.min(self.entries.len().saturating_sub(1));
         self.mend_pair(removed);
         Some(entry.label())
+    }
+
+    /// Brings forward the next agent after the one in front that needs
+    /// the user, coming round again after the last. Its label, or None if
+    /// no agent needs the user.
+    pub fn focus_next_needing_you(&mut self) -> Option<String> {
+        let n = self.entries.len();
+        let at =
+            (1..=n).map(|step| (self.focused + step) % n).find(|&i| self.entries[i].needs_you().is_some())?;
+        self.bring_to_front(at);
+        Some(self.entries[at].label())
     }
 
     pub fn focus_next(&mut self) {
@@ -1891,6 +1915,28 @@ mod tests {
         assert_eq!(ws.focused().unwrap().reported(), Some(AgentStatus::Unknown(Why::AtPrompt)));
         // It has no extras: no conversation and no cost.
         assert_eq!(ws.focused().unwrap().cost(), Cost::Unknown(cost::WhyNot::NotClaudeCode));
+    }
+
+    #[test]
+    fn the_next_agent_that_needs_you_is_brought_forward_coming_round_after_the_last() {
+        let mut ws = Workspace::new(Fake::default(), SIZE);
+        for folder in ["a", "b", "c"] {
+            ws.start_as_named("claude", root(folder)).unwrap();
+        }
+        let report = |ws: &mut Workspace<Fake>, id: u32, body: &str| {
+            ws.handle(AgentEvent::Output(AgentId(id), format!("]7501;{body}").into_bytes()));
+        };
+        assert_eq!(ws.focus_next_needing_you(), None, "none needs you");
+        for id in [1, 2, 3] {
+            report(&mut ws, id, "?");
+        }
+        report(&mut ws, 1, "state=blocked:app=claude-code:kind=permission");
+        report(&mut ws, 3, "state=blocked:app=claude-code:kind=question");
+        ws.bring_to_front(0);
+        let third = ws.focus_next_needing_you().unwrap();
+        assert!(third.ends_with("(c)"), "{third}");
+        let first = ws.focus_next_needing_you().unwrap();
+        assert!(first.ends_with("(a)"), "round again: {first}");
     }
 
     #[test]

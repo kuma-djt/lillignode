@@ -386,6 +386,11 @@ fn handle(
     } else if let Some(id) = id_of(v, "close") {
         if held.get(&id).is_some_and(|h| h.claimed) {
             agents.close(id);
+            // Closed is gone, whether or not its end is heard: a program that
+            // ignores the hang-up must not keep the host from ending itself.
+            held.remove(&id);
+            order.retain(|o| *o != id);
+            say(window, json!({ "exited": id.0, "code": u32::MAX }));
         }
     }
 }

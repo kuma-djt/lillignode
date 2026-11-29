@@ -1,0 +1,32 @@
+# Every network call Lillignode makes
+
+Lillignode sends nothing about you or your use anywhere: no telemetry, no crash reports, no update checks. It opens no connection to the internet. The only network use in its own code is on this machine's own address, 127.0.0.1, and only where a setting asks for it.
+
+`tests/network_calls.rs` reads the source and fails if a call is found that this table does not list, so a new one cannot come in unnoticed. To add one, add its row here, in the same change.
+
+## Calls in Lillignode's own code
+
+| File | Call | What, and when |
+|---|---|---|
+| `src/page.rs` | `listen_alone` | The page listens on 127.0.0.1 only, at `page_port` (7501 unless set). Only with `"page": true`. |
+| `src/page.rs` | `TcpListener::bind` | The same listener, on systems other than Windows (Windows uses its own call to keep the port to itself). |
+| `src/host.rs` | `listen_alone` | The background host listens on 127.0.0.1 only, on a port the system picks. Only with `"keep_running": true`. |
+| `src/remote.rs` | `TcpStream::connect` | The window connects to its own background host, on 127.0.0.1 only. Only with `"keep_running": true`. |
+
+No other file opens, accepts or looks up a network connection, and the program uses no library for web requests.
+
+## Programs Lillignode starts, which may use the network themselves
+
+Lillignode starts these programs; what they do on the network is their own, under their own settings:
+
+- **Your agents** (Claude Code, Codex, Grok Build, anything you start), each with the account it already has.
+- **A Board adapter and a helper**, only if your settings name them.
+- **`claude agents --json --all`**, every 3 seconds, only with `"claude_background"`.
+- **`claude --bg`, `claude attach`, `claude stop`**, only with `"claude_supervisor"`.
+- **The guided setup's checks** (`claude --version`, `claude auth status`, `codex --version`, `codex login status`, `grok version`), only when you press `c` there. A sign-in status command may ask its own service.
+
+<!-- The check reads these lines; keep their form: file, then call. -->
+<!-- allow: src/page.rs listen_alone -->
+<!-- allow: src/page.rs TcpListener::bind -->
+<!-- allow: src/host.rs listen_alone -->
+<!-- allow: src/remote.rs TcpStream::connect -->

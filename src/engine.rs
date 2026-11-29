@@ -468,6 +468,12 @@ impl<B: AgentBackend> Engine<B> {
             .or_else(|| only(entries.iter().filter(|e| e.name().eq_ignore_ascii_case(to)).collect()))
     }
 
+    /// How many hand-offs wait for the person: not yet approved, held in
+    /// their ten seconds, or not sent.
+    pub fn handoffs_waiting(&self) -> usize {
+        self.handoffs.as_ref().map_or(0, |(cards, _)| cards.waiting())
+    }
+
     /// A hand-off proposed from the page, by the person.
     pub fn propose_handoff(
         &mut self,
@@ -867,7 +873,9 @@ impl<B: AgentBackend> Engine<B> {
             }),
             background: self.background.as_ref().map(|w| {
                 let mut list = w.list();
-                if !self.background_all {
+                // Only Lillignode's own, when Lillignode starts them; without
+                // the supervisor there are none of its own, so all are listed.
+                if !self.background_all && self.ws.supervising() {
                     let ours = self.ws.supervised_ids();
                     list.sessions.retain(|s| ours.contains(&s.id));
                 }
