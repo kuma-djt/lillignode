@@ -102,6 +102,18 @@ impl AgentKind {
         }
     }
 
+    /// How long to wait after a paste before pressing Enter, when Enter is
+    /// meant to send it. Codex takes an Enter that comes within 120 ms of a
+    /// paste as a new line inside the paste, not as send (its
+    /// `PASTE_ENTER_SUPPRESS_WINDOW`, `codex-rs/tui/src/bottom_pane/paste_burst.rs`):
+    /// pressed at once, the words sit in its box and are never sent.
+    pub fn pause_before_enter(self) -> std::time::Duration {
+        match self {
+            AgentKind::Codex => std::time::Duration::from_millis(400),
+            AgentKind::ClaudeCode | AgentKind::Program => std::time::Duration::ZERO,
+        }
+    }
+
     /// Whether an agent of this kind is given a conversation id when it is
     /// started, to be continued by that id later.
     ///
@@ -175,6 +187,14 @@ fn short_name(command: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn codex_is_given_enter_only_after_its_paste_window_has_passed() {
+        // Codex's window is 120 ms; anything at or under it fails to send.
+        assert!(AgentKind::Codex.pause_before_enter() > std::time::Duration::from_millis(200));
+        assert!(AgentKind::ClaudeCode.pause_before_enter().is_zero());
+        assert!(AgentKind::Program.pause_before_enter().is_zero());
+    }
 
     #[test]
     fn the_known_agents_found_are_those_the_lookup_finds() {

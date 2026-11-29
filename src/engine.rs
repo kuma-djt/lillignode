@@ -1251,6 +1251,12 @@ impl<B: AgentBackend> Engine<B> {
                 }
             }
         };
+        // Some agents take an Enter right after a paste as part of it.
+        let pause =
+            self.ws.by_key(agent).map_or(std::time::Duration::ZERO, |e| e.kind().pause_before_enter());
+        if !pause.is_zero() {
+            std::thread::sleep(pause);
+        }
         let entered = self.ws.send_to(agent, b"\r");
         self.say(Event::TypedFromPage { agent, label: sent.label.clone(), entered });
         Ok(PageTyped::Sent { sent, entered })
