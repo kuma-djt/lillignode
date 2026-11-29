@@ -82,10 +82,10 @@ impl AgentKind {
             AgentKind::ClaudeCode => "Claude Code",
             AgentKind::Codex => "Codex",
             AgentKind::Program => {
-                let stem = std::path::Path::new(command.trim().trim_matches('"'))
-                    .file_stem()
-                    .map(|s| s.to_string_lossy().to_lowercase())
-                    .unwrap_or_default();
+                // Either slash, whatever this system's own is: a saved command
+                // may name a Windows path on any system.
+                let file = command.trim().trim_matches('"').rsplit(['/', '\\']).next().unwrap_or("");
+                let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem).to_lowercase();
                 if stem == "grok" {
                     "Grok Build"
                 } else {
