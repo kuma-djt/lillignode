@@ -2570,6 +2570,11 @@ impl<B: AgentBackend> App<B> {
     pub fn after_events(&mut self) -> bool {
         self.engine.settle();
         let began = self.say_events();
+        // An agent started later than the restore, whose connector could
+        // not be given: said, not left silent.
+        for (seat, why) in std::mem::take(&mut self.engine.ws.kit_problems) {
+            self.say_first(format!("{seat} was started without the connector: {why}."));
+        }
         // The helper stopped: said once, so no one waits for guesses.
         if let (false, Some((command, Some(why)))) = (self.helper_stop_said, self.engine.helper_state()) {
             self.helper_stop_said = true;

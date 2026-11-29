@@ -363,7 +363,7 @@
       const li = text("li", "handoff " + c.state, "");
       li.dataset.id = c.id;
       // A card an agent raised for the person: read, never typed anywhere.
-      const forYou = c.to === "you";
+      const forYou = String(c.to).trim().toLowerCase() === "you";
       const to = forYou ? "you" : c.to_label || c.to + " (no agent has this name now)";
       li.append(text("p", "handoff-who", (forYou ? "For you" : "To " + to) + (c.from ? " · says it is from " + c.from : " · from: not said")));
       li.append(text("p", "handoff-words", shownWords(c.words)));

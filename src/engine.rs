@@ -525,13 +525,17 @@ impl<B: AgentBackend> Engine<B> {
                 kind: a.kind.saved_word(),
                 words: a.status.as_ref().map_or_else(|| a.program.text(), |s| s.text()),
                 lead: a.lead,
-                since_s: a.reported_at.and_then(|at| now.duration_since(at).ok()).map(|d| d.as_secs()),
+                reported_at_s: a.reported_at.map(crate::connector::unix),
             })
             .collect();
         let text = crate::connector::crew_text(&seats, self.handoffs_waiting(), self.handoffs.is_some());
         let path = state.join(crate::connector::CREW_FILE);
-        // The same as last time: only its time is moved (cheap), so it does not go stale.
-        if self.crew_text.as_deref() == Some(text.as_str()) {
+        // The same as last time, and the file still holds it: only its time
+        // is moved (cheap), so it does not go stale. A file someone else
+        // changed is written again.
+        let unchanged = self.crew_text.as_deref() == Some(text.as_str())
+            && std::fs::read_to_string(&path).is_ok_and(|on_disk| on_disk == text);
+        if unchanged {
             if let Ok(f) = std::fs::File::options().write(true).open(&path) {
                 let _ = f.set_modified(now);
                 return;

@@ -354,7 +354,7 @@
     const to = agentByLabel(c.to_label), from = state.agents.find((a) => a.label === c.from || a.name === c.from);
     if (c.state === "held") return receipt(c.waiting_for ? "Waiting: you have an unfinished line in " + c.waiting_for : "Sending to " + (c.to_label || c.to), (c.due || Date.now()) - UNDO_MS, () => hand({ action: "undo", id: c.id, check: c.check }, true));
     // A card an agent raised for the person: a decide card to read; Got it puts it away.
-    if (c.to === "you" && (c.state === "waiting" || c.state === "not-sent")) {
+    if (String(c.to).trim().toLowerCase() === "you" && (c.state === "waiting" || c.state === "not-sent")) {
       const card = h("div", "card"); card.tabIndex = 0; card.dataset.id = c.id;
       const [first, ...rest] = shownWords(c.words).split("\n");
       const ti = h("div", "ti"); ti.append(sign("need"), h("span", "", first)); card.append(ti);
