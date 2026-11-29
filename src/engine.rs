@@ -1357,6 +1357,10 @@ impl<B: AgentBackend> Engine<B> {
         line_by_line: bool,
     ) -> Result<PageTyped, Refused> {
         let text_len = text.chars().count();
+        // A waiting Enter is settled first, before this send touches the
+        // box: one whose agent was typed into or started again is dropped
+        // now, one that has settled is pressed now. Only what is left joins.
+        self.tend_enters(std::time::Instant::now());
         let sent = match self.paste(agent, text, left_out)? {
             PasteOutcome::OnlyControls(left_out) => return Ok(PageTyped::OnlyControls(left_out)),
             PasteOutcome::Sent(sent) => sent,
@@ -1382,12 +1386,15 @@ impl<B: AgentBackend> Engine<B> {
             // One Enter waits for each agent: a second send joins the first in
             // its box, and the one Enter finishes both, cards and all.
             let (mut cards, mut joined) = (Vec::new(), 0);
+            let mut give_up = clock + ENTER_GIVE_UP + ENTER_GIVE_UP_PER_CHAR.saturating_mul(chars);
             self.enter_due.retain_mut(|d| {
                 if d.agent != agent {
                     return true;
                 }
                 cards.append(&mut d.cards);
                 joined += d.joined;
+                // The earlier text may be the longer: its limit stands too.
+                give_up = give_up.max(d.give_up);
                 false
             });
             self.enter_due.push(EnterDue {
@@ -1398,7 +1405,7 @@ impl<B: AgentBackend> Engine<B> {
                 changes,
                 seen: changes,
                 still_since: clock,
-                give_up: clock + ENTER_GIVE_UP + ENTER_GIVE_UP_PER_CHAR.saturating_mul(chars),
+                give_up,
                 cards,
                 joined: joined + 1,
             });
@@ -2138,6 +2145,18 @@ mod tests {
         assert!(matches!(card_of(&e, &id).state, CardState::Sent { .. }), "{:?}", card_of(&e, &id).state);
         // Each send from the page is said: the card's and the box's.
         assert_eq!(typed_events(&e).len(), 2);
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn a_later_send_does_not_join_an_enter_the_person_has_already_typed_over() {
+        use crate::handoff::CardState;
+        let (mut e, sent, id, folder) = codex_with_a_card_typed();
+        let a = key(&e, 0);
+        assert!(e.ws.send_to(a, b"my own words"));
+        to_codex(&mut e, "and then the gate");
+        assert!(matches!(card_of(&e, &id).state, CardState::NotSent(_)), "{:?}", card_of(&e, &id).state);
+        assert_eq!(enters(&sent), 0);
         let _ = std::fs::remove_dir_all(folder);
     }
 
