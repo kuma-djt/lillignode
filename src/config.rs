@@ -159,6 +159,9 @@ pub struct Config {
     /// Let the page start a saved team. Off unless the user asks, apart
     /// from `page`: starting agents is more than typing to them.
     pub page_can_start: bool,
+    /// Show, on the page, the tool servers each agent of yours has, read
+    /// without starting them. Off unless `"page_settings": true`.
+    pub page_settings: bool,
     /// The page may offer a notification, with a sound, when an agent comes
     /// to need you. Off unless `"page_notify": true`.
     pub page_notify: bool,
@@ -287,6 +290,7 @@ impl Default for Config {
             page_can_type: false,
             page_can_act: false,
             page_can_start: false,
+            page_settings: false,
             page_notify: false,
             withheld_anyway: Vec::new(),
             board_adapter: None,
@@ -346,6 +350,7 @@ struct File {
     page_can_type: Option<bool>,
     page_can_act: Option<bool>,
     page_can_start: Option<bool>,
+    page_settings: Option<bool>,
     page_notify: Option<bool>,
     board_adapter: Option<BoardAdapter>,
     helper: Option<BoardAdapter>,
@@ -428,6 +433,12 @@ fn parse(text: &str) -> Result<Config, String> {
             return Err("add \"page\": true, or take out \"page_can_start\", which needs it".to_string());
         }
         can => can.unwrap_or(false),
+    };
+    config.page_settings = match file.page_settings {
+        Some(true) if !config.page => {
+            return Err("add \"page\": true, or take out \"page_settings\", which needs it".to_string());
+        }
+        on => on.unwrap_or(false),
     };
     config.board_adapter = match file.board_adapter {
         // The Board is only on the page.

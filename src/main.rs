@@ -83,6 +83,7 @@ environment.
 
 More for the page (the first two are off unless you add them):
   \"page_can_start\": true   start a saved team from the page
+  \"page_settings\": true    show the tool servers each agent of yours has (read only)
   \"page_notify\": true      a browser notification when an agent needs you
   \"page_look\": \"cards\"     or \"soft\", \"bold\", \"plain\", \"next\" (the new look, to try)
 A faces folder beside your workspace holds pictures (PNG, JPEG or WebP, at
@@ -535,6 +536,14 @@ fn main() -> ExitCode {
                 .iter()
                 .map(|a| (a.name, lillignode::local::resolve_command(a.command).is_some()))
                 .collect(),
+            // The folder Lillignode was started in decides each agent's
+            // project servers.
+            settings: app.config.page_settings.then(|| {
+                let folder = std::env::current_dir().unwrap_or_default();
+                let read: page::Settings =
+                    std::sync::Arc::new(move || lillignode::agent_settings::shown(&folder));
+                read
+            }),
         };
         match page::serve(reader, app.config.page_port, page_folder.as_deref(), ways) {
             Ok(served) => {
@@ -725,6 +734,7 @@ mod tests {
             "page_can_type",
             "page_can_act",
             "page_can_start",
+            "page_settings",
             "page_notify",
             "page_look",
             "board_adapter",

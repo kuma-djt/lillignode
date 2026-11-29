@@ -207,7 +207,17 @@ pub struct Ways {
     /// The agents Lillignode knows by name, and whether each was found on
     /// this machine (for the next look's "Your agents"). Nothing is run.
     pub agents: Vec<(&'static str, bool)>,
+    /// Reads the tool servers each agent of the person's has, where the
+    /// settings allow it. Runs list commands: asked only when the panel
+    /// asks, and at most once in a few seconds.
+    pub settings: Option<Settings>,
 }
+
+/// The last answer about the agents' tool servers, and when it was read.
+type LastRead = Option<(Instant, serde_json::Value)>;
+
+/// Gives the agents' tool servers as the page shows them.
+pub type Settings = Arc<dyn Fn() -> serde_json::Value + Send + Sync>;
 
 impl From<Option<Typing>> for Ways {
     fn from(typing: Option<Typing>) -> Self {
@@ -220,6 +230,7 @@ impl From<Option<Typing>> for Ways {
             notify: false,
             handing: None,
             agents: Vec::new(),
+            settings: None,
         }
     }
 }
@@ -416,6 +427,8 @@ struct Serving {
     notify: bool,
     handing: Option<Handing>,
     agents: Vec<(&'static str, bool)>,
+    /// The agents' tool servers, and the last answer with when it was read.
+    settings: Option<(Settings, Mutex<LastRead>)>,
     /// Agents' pictures, from the `faces` folder beside the workspace.
     faces: Mutex<crate::faces::Faces>,
 }
@@ -513,7 +526,7 @@ pub fn serve(
     folder: Option<&Path>,
     ways: impl Into<Ways>,
 ) -> Result<Served, String> {
-    let Ways { typing, acting, adapter, starting, look, notify, handing, agents } = ways.into();
+    let Ways { typing, acting, adapter, starting, look, notify, handing, agents, settings } = ways.into();
     let sends = typing.is_some() || acting.is_some() || starting.is_some() || handing.is_some();
     let listener = listen_alone(port).map_err(|e| e.to_string())?;
     let address = listener.local_addr().map_err(|e| e.to_string())?;
@@ -546,6 +559,7 @@ pub fn serve(
         notify,
         handing,
         agents,
+        settings: settings.map(|read| (read, Mutex::new(None))),
         faces: Mutex::new(crate::faces::Faces::beside(folder)),
     });
     let open = Arc::new(AtomicUsize::new(0));
@@ -928,6 +942,25 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
                 .collect::<Vec<_>>());
             send(stream, "200 OK", "application/json", &shown.to_string())
         }
+        // The tool servers each agent of the person's has, where the
+        // settings allow it. Read when asked, at most once in five seconds:
+        // reading runs the agents' own list commands.
+        "settings" => match &serving.settings {
+            None => refuse(
+                stream,
+                "404 Not Found",
+                "Not shown: \"page_settings\" is off in Lillignode's settings.",
+            ),
+            Some((read, last)) => {
+                let mut last = last.lock().unwrap_or_else(|p| p.into_inner());
+                let fresh = matches!(&*last, Some((at, _)) if at.elapsed() < Duration::from_secs(5));
+                if !fresh {
+                    *last = Some((Instant::now(), read()));
+                }
+                let shown = last.as_ref().map(|(_, v)| v.to_string()).unwrap_or_default();
+                send(stream, "200 OK", "application/json", &shown)
+            }
+        },
         // Read again at each request: the file is the user's to change.
         "board" => {
             let folder = serving.folder.as_deref();
@@ -2097,6 +2130,7 @@ mod tests {
                 notify: false,
                 handing: None,
                 agents: Vec::new(),
+                settings: None,
             },
         )
         .unwrap();
@@ -2269,6 +2303,7 @@ mod tests {
                         notify: false,
                         handing: None,
                         agents: Vec::new(),
+                        settings: None,
                     },
                 )
                 .unwrap(),

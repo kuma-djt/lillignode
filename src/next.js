@@ -546,11 +546,51 @@
     const words = [state && state.typing ? "This page can type to your agents." : "This page cannot type to your agents.", state && state.acting ? "It can act on the Board." : "", state && state.handoffs && state.handoffs.token ? "It can approve hand-offs." : ""].filter(Boolean).join(" ");
     can.append(h("p", "d", words));
     sheet.append(can);
+    sheet.append(toolServers());
     help.replaceChildren(sheet); help.hidden = false;
     help.onclick = (e) => { if (e.target === help) closeHelp(); };
     sw.focus();
   }
   function closeHelp() { $("help").hidden = true; $("qbtn").focus(); }
+
+  // The tool servers each agent of yours has, read only, and what
+  // Lillignode adds for its own runs. Read when asked: reading runs each
+  // agent's own list command, and starts none of the servers.
+  function toolServers() {
+    const g = h("div", "grp");
+    const top = h("div", "li"); top.append(h("span", "", "Your agents' tool servers"));
+    const body = h("div", "");
+    const show = btn("Show", "qui", () => {
+      show.disabled = true; show.textContent = "Reading…";
+      fetch("settings", { cache: "no-store", signal: AbortSignal.timeout(40000) })
+        .then((a) => (a.ok ? a.json() : a.text().then((t) => { throw new Error(t || "not shown"); })))
+        .then((v) => { body.replaceChildren(...serversShown(v)); show.textContent = "Read again"; })
+        .catch((e) => { body.replaceChildren(h("p", "d", String(e.message || e))); show.textContent = "Show"; })
+        .finally(() => { show.disabled = false; });
+    });
+    show.title = "Reads each agent's own list of servers. Nothing is changed and no server is started.";
+    top.append(show); g.append(top, body);
+    return g;
+  }
+  function serversShown(v) {
+    const out = [];
+    if (!v.agents || !v.agents.length) { out.push(h("p", "d", "No agent Lillignode knows was found on this machine.")); return out; }
+    for (const a of v.agents) {
+      out.push(h("p", "h3", a.agent));
+      if (a.problem) out.push(h("p", "d", a.problem));
+      else if (!a.servers.length) out.push(h("p", "d", "None of its own."));
+      for (const n of a.notes || []) out.push(h("p", "d", n));
+      for (const s of a.servers) {
+        const li = h("div", "li");
+        li.append(h("span", "", s.name), h("span", "grow"), h("span", "d", s.scope + " · " + s.state + " · " + s.program));
+        out.push(li);
+      }
+      out.push(h("p", "d", "For each run Lillignode starts, it adds lillignode (list_crew, propose_hand_off, raise_card): " + a.kit + "."));
+      if (a.clash) out.push(h("p", "d", "Your " + a.agent + " already has a server named lillignode; Lillignode's own is added for its runs as well, under the same name."));
+      out.push(h("p", "d", "Read from " + a.read_from + ", for the folder " + (v.folder || "Lillignode started in") + "."));
+    }
+    return out;
+  }
   $("qbtn").addEventListener("click", openHelp);
 
   // ---------- the start page ----------
