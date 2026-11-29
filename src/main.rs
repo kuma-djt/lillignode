@@ -472,13 +472,24 @@ fn main() -> ExitCode {
     // The lead gnomes, if the settings name their folder: two scripts, run
     // with this machine's Python. What they say is shown on the page only.
     if let Some(folder) = app.config.lead_gnomes.clone() {
-        let started = lillignode::lead_gnomes::scripts(&folder).and_then(|(reentry, handoff)| {
-            let python =
-                lillignode::lead_gnomes::find_python().ok_or_else(|| "Python was not found".to_string())?;
-            let r = lillignode::lead_gnomes::Gnome::start("re-entry", &python, &reentry)?;
-            let h = lillignode::lead_gnomes::Gnome::start("hand-off", &python, &handoff)?;
-            Ok((r, h))
+        let agent_folders: Vec<std::path::PathBuf> =
+            app.engine.ws.entries().iter().map(|e| e.saved.folder.clone()).collect();
+        let clash = lillignode::lead_gnomes::folder_clash(&folder, &agent_folders).map(|f| {
+            format!(
+                "an agent works in {}, which holds them or lies inside their folder; an agent there could change what Lillignode runs",
+                f.display()
+            )
         });
+        let started = clash
+            .map_or(Ok(()), Err)
+            .and_then(|_| lillignode::lead_gnomes::scripts(&folder))
+            .and_then(|(reentry, handoff)| {
+                let python = lillignode::lead_gnomes::find_python()
+                    .ok_or_else(|| "Python was not found".to_string())?;
+                let r = lillignode::lead_gnomes::Gnome::start("re-entry", &python, &reentry)?;
+                let h = lillignode::lead_gnomes::Gnome::start("hand-off", &python, &handoff)?;
+                Ok((r, h))
+            });
         match started {
             Ok((r, h)) => app.engine.set_lead_gnomes(r, h, lillignode::cost::claude_folder_from_env()),
             Err(why) => app.say_once(format!(

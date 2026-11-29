@@ -154,7 +154,7 @@
   // gnomes are on. Shown when the page comes back after two minutes away,
   // and once on load if something needs you; "Got it" puts it away.
   const catchup = { open: false, hiddenAt: null, shownOnce: false };
-  // A test switch, as ?idle=now: open the catch-up box on load.
+  // A test switch (?catchup=now): open the catch-up box on load.
   if (new URLSearchParams(location.search).get("catchup") === "now") catchup.open = true;
   const AWAY_MS = 120000;
   document.addEventListener("visibilitychange", () => {
@@ -185,6 +185,8 @@
   function drawSide() {
     side.replaceChildren();
     if (!state) { side.append(h("p", "empty", "Waiting for Lillignode.")); return; }
+    // On load only: in the page's first eight seconds (the lines come a moment after the first state).
+    if (!catchup.shownOnce && performance.now() > 8000) catchup.shownOnce = true;
     if (!catchup.shownOnce && state.agents.some((a) => a.catch_up && (a.catch_up.needs === "permission" || a.catch_up.needs === "answer"))) { catchup.open = true; catchup.shownOnce = true; }
     if (catchup.open && state.agents.some((a) => a.running && a.catch_up)) side.append(catchupBox());
     let list = state.agents;
@@ -431,7 +433,7 @@
     }
     card.append(h("div", "quote", shownWords(c.words)));
     // The hand-off gnome's checklist: read from the sender's record by a script.
-    if (c.checklist) card.append(h("p", "d chk", "Checklist, read from its record by a script: " + c.checklist));
+    if (c.checklist) card.append(h("p", "d chk", "Checklist for " + (c.from || "its sender") + ", the sender this card names (not checked), read from that agent's record by a script: " + c.checklist));
     const acts = h("div", "acts");
     if (state.handoffs.token) {
       acts.append(btn(c.state === "not-sent" ? "Approve again" : "Approve", "pri", () => hand({ action: "approve", id: c.id, check: c.check })),

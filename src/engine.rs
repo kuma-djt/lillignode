@@ -388,6 +388,17 @@ const ENTER_SETTLED: std::time::Duration = std::time::Duration::from_millis(500)
 const ENTER_GIVE_UP: std::time::Duration = std::time::Duration::from_secs(8);
 const ENTER_GIVE_UP_PER_CHAR: std::time::Duration = std::time::Duration::from_millis(3);
 
+/// An agent's status as the re-entry gnome reads it.
+fn lead_status_word(e: &Entry) -> &'static str {
+    match (e.needs_you(), e.own_status()) {
+        (Some(_), _) => "needs-you",
+        (None, Some(AgentStatus::Working | AgentStatus::WorkingQuiet(_))) => "working",
+        (None, Some(AgentStatus::Done)) => "done",
+        (None, Some(AgentStatus::Idle)) => "idle",
+        _ => "unknown",
+    }
+}
+
 /// The lead gnomes and what they have been asked (see `lead_gnomes`).
 #[derive(Default)]
 struct Lead {
@@ -397,8 +408,9 @@ struct Lead {
     /// What each agent was last asked about: its status word and when its text last changed.
     asked: std::collections::HashMap<AgentKey, (String, SystemTime)>,
     /// Questions out: id, the agent, when.
-    asking: std::collections::HashMap<u64, (AgentKey, std::time::Instant)>,
-    catch_up: std::collections::HashMap<AgentKey, crate::lead_gnomes::CatchUp>,
+    asking: std::collections::HashMap<u64, (AgentKey, std::time::Instant, &'static str)>,
+    /// Each agent's line, with the status word it was asked about: shown only while that still holds.
+    catch_up: std::collections::HashMap<AgentKey, (&'static str, crate::lead_gnomes::CatchUp)>,
     /// Questions out about cards: id, the card's id, when.
     card_asking: std::collections::HashMap<u64, (String, std::time::Instant)>,
     checklists: std::collections::HashMap<String, Result<String, String>>,
@@ -554,13 +566,7 @@ impl<B: AgentBackend> Engine<B> {
         // Re-entry: one question per settled status and screen.
         if let Some(gnome) = lead.reentry.as_ref() {
             for e in entries.iter().filter(|e| e.is_running()) {
-                let status = match (e.needs_you(), e.own_status()) {
-                    (Some(_), _) => "needs-you",
-                    (None, Some(AgentStatus::Working | AgentStatus::WorkingQuiet(_))) => "working",
-                    (None, Some(AgentStatus::Done)) => "done",
-                    (None, Some(AgentStatus::Idle)) => "idle",
-                    _ => "unknown",
-                };
+                let status = lead_status_word(e);
                 let Some(at) = e.term.text_changed_at() else { continue };
                 let still = now.duration_since(at).unwrap_or_default() >= std::time::Duration::from_secs(1);
                 let seen = (status.to_string(), at);
@@ -569,20 +575,25 @@ impl<B: AgentBackend> Engine<B> {
                 }
                 lead.next_id += 1;
                 let screen = crate::lead_gnomes::screen_lines(&e.term.screen().contents());
-                gnome.ask(
+                let sent = gnome.ask(
                     lead.next_id,
                     serde_json::json!({ "agent": e.label(), "status": status, "screen": screen }),
                 );
-                lead.asked.insert(e.key(), seen);
-                lead.asking.insert(lead.next_id, (e.key(), clock));
+                // Not sent (not ready yet, or its queue full): asked again next time.
+                if sent {
+                    // The newest question about an agent is the one waited for.
+                    lead.asking.retain(|_, (k, _, _)| *k != e.key());
+                    lead.asked.insert(e.key(), seen);
+                    lead.asking.insert(lead.next_id, (e.key(), clock, status));
+                }
             }
             let mut done = Vec::new();
-            for (id, (agent, at)) in &lead.asking {
+            for (id, (agent, at, asked_as)) in &lead.asking {
                 match gnome.answer(*id) {
                     Some((answer, came)) if came.duration_since(*at) <= crate::lead_gnomes::ANSWER_WITHIN => {
                         match crate::lead_gnomes::read_catch_up(&answer) {
                             Some(c) => {
-                                lead.catch_up.insert(*agent, c);
+                                lead.catch_up.insert(*agent, (asked_as, c));
                             }
                             None => {
                                 lead.catch_up.remove(agent);
@@ -590,7 +601,10 @@ impl<B: AgentBackend> Engine<B> {
                         }
                         done.push(*id);
                     }
-                    Some(_) => done.push(*id),
+                    Some(_) => {
+                        lead.catch_up.remove(agent);
+                        done.push(*id);
+                    }
                     None if clock.duration_since(*at) > crate::lead_gnomes::ANSWER_WITHIN => {
                         // Late is no answer: an old line is not kept either.
                         lead.catch_up.remove(agent);
@@ -643,11 +657,13 @@ impl<B: AgentBackend> Engine<B> {
                     .max()
                     .map(crate::lead_gnomes::utc_text);
                 lead.next_id += 1;
-                gnome.ask(
+                let sent = gnome.ask(
                     lead.next_id,
                     serde_json::json!({ "agent": from, "record": record.display().to_string(), "since": since }),
                 );
-                lead.card_asking.insert(lead.next_id, (c.id.clone(), clock));
+                if sent {
+                    lead.card_asking.insert(lead.next_id, (c.id.clone(), clock));
+                }
             }
             let mut done = Vec::new();
             for (id, (card, at)) in &lead.card_asking {
@@ -1203,7 +1219,13 @@ impl<B: AgentBackend> Engine<B> {
                 label: e.label(),
                 kind: e.kind(),
                 kind_name: e.kind().shown_name(&e.saved.command),
-                catch_up: self.lead.as_ref().and_then(|l| l.catch_up.get(&e.key()).cloned()),
+                // Only while the agent's status is still the one the line was about.
+                catch_up: self
+                    .lead
+                    .as_ref()
+                    .and_then(|l| l.catch_up.get(&e.key()))
+                    .filter(|(asked_as, _)| *asked_as == lead_status_word(e))
+                    .map(|(_, c)| c.clone()),
                 program: e.status.clone(),
                 status: e.reported(),
                 needs_you: e.needs_you(),

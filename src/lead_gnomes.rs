@@ -109,7 +109,8 @@ impl Gnome {
         let (program, before) = python.split_first().ok_or("no Python was found")?;
         let folder = script.parent().ok_or("the script has no folder")?;
         let mut run = Command::new(program);
-        run.args(before).arg(script).current_dir(folder).env_clear();
+        // -I: no PYTHON* variables, no user packages, no current folder on its path.
+        run.args(before).arg("-I").arg(script).current_dir(folder).env_clear();
         for key in BASE_ENV {
             if let Some(value) = std::env::var_os(key) {
                 run.env(key, value);
@@ -202,20 +203,23 @@ impl Gnome {
         lock(&self.inner).stopped.clone()
     }
 
-    /// Asks question `id`: `request` gets the id added.
-    pub fn ask(&self, id: u64, mut request: Value) {
+    /// Asks question `id`: `request` gets the id added. Whether it was
+    /// sent: not before the script is ready, and not while its queue is
+    /// full (asked again next time).
+    pub fn ask(&self, id: u64, mut request: Value) -> bool {
         if self.stopped().is_some() || !self.ready() {
-            return;
+            return false;
         }
         request["id"] = json!(id);
-        lock(&self.inner).open.push(id);
         match self.out.try_send(request.to_string()) {
-            Ok(()) => {}
-            Err(TrySendError::Full(_)) => {
-                give_up(&self.inner, &self.child, "it stopped reading questions".into())
+            Ok(()) => {
+                lock(&self.inner).open.push(id);
+                true
             }
+            Err(TrySendError::Full(_)) => false,
             Err(TrySendError::Disconnected(_)) => {
-                give_up(&self.inner, &self.child, "it stopped taking questions".into())
+                give_up(&self.inner, &self.child, "it stopped taking questions".into());
+                false
             }
         }
     }
@@ -242,9 +246,26 @@ impl Drop for Gnome {
     }
 }
 
+/// Whether a word looks like a key or token: a known prefix, or a long
+/// run of letters and digits mixed. Such words are never shown.
+fn looks_like_key(word: &str) -> bool {
+    let w = word.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '_' && c != '-');
+    const PREFIXES: &[&str] =
+        &["sk-", "sk_", "pk_", "rk_", "glpat-", "xoxb-", "xoxp-", "xapp-", "AKIA", "AIza", "eyJ"];
+    if PREFIXES.iter().any(|p| w.starts_with(p) && w.len() >= p.len() + 8) {
+        return true;
+    }
+    w.len() >= 32
+        && w.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
+        && w.chars().any(|c| c.is_ascii_digit())
+        && w.chars().any(|c| c.is_ascii_alphabetic())
+}
+
 /// Text from a script, made safe to show: no control or direction-changing
-/// characters, cut short.
+/// characters, no word that looks like a key, cut short.
 pub fn plain(s: &str) -> String {
+    let s =
+        &s.split(' ').map(|w| if looks_like_key(w) { "[hidden]" } else { w }).collect::<Vec<_>>().join(" ");
     let mut t: String = s
         .chars()
         .filter(|c| {
@@ -319,6 +340,29 @@ pub fn find_python() -> Option<Vec<String>> {
     crate::local::resolve_command("py").map(|p| vec![p.display().to_string(), "-3".to_string()])
 }
 
+/// An agent's working folder that holds the gnomes' folder or lies inside
+/// it: an agent there could change the scripts Lillignode runs.
+pub fn folder_clash(gnomes: &Path, agent_folders: &[PathBuf]) -> Option<PathBuf> {
+    let norm = |p: &Path| {
+        let p = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        let s = p.to_string_lossy().replace('/', "\\").trim_end_matches('\\').to_string();
+        if cfg!(windows) {
+            s.to_lowercase()
+        } else {
+            s
+        }
+    };
+    let g = norm(gnomes);
+    let inside = |a: &str, b: &str| a == b || a.starts_with(&format!("{b}\\"));
+    agent_folders
+        .iter()
+        .find(|f| {
+            let f = norm(f);
+            inside(&g, &f) || inside(&f, &g)
+        })
+        .cloned()
+}
+
 /// The two scripts in the folder the settings name.
 pub fn scripts(folder: &Path) -> Result<(PathBuf, PathBuf), String> {
     let reentry = folder.join("reentry").join("reentry_gnome.py");
@@ -358,6 +402,29 @@ mod tests {
         let at = std::time::UNIX_EPOCH + Duration::from_secs(1_795_957_445);
         assert_eq!(utc_text(at), "2026-11-29T13:04:05Z");
         assert_eq!(utc_text(std::time::UNIX_EPOCH), "1970-01-01T00:00:00Z");
+    }
+
+    #[test]
+    fn key_shaped_words_are_hidden() {
+        assert_eq!(plain("Asked: use key sk-abcdefghijklmnop now"), "Asked: use key [hidden] now");
+        // A forge token of 40 letters and digits, no known prefix: the general rule.
+        assert_eq!(plain("token ab12cd34ef56gh78ij90kl12mn34op56qr78st90"), "token [hidden]");
+        assert_eq!(plain("hash 3f9a0c1b2d4e5f60718293a4b5c6d7e8f9"), "hash [hidden]");
+        assert_eq!(
+            plain("Changed: slug.py, test_slug.py. Tests: 7 tests, OK"),
+            "Changed: slug.py, test_slug.py. Tests: 7 tests, OK"
+        );
+    }
+
+    #[test]
+    fn a_gnome_folder_an_agent_works_in_is_found() {
+        let g = Path::new(r"C:\lab\gnome");
+        assert_eq!(folder_clash(g, &[PathBuf::from(r"C:\lab")]), Some(PathBuf::from(r"C:\lab")));
+        assert_eq!(
+            folder_clash(g, &[PathBuf::from(r"C:\lab\gnome\reentry")]),
+            Some(PathBuf::from(r"C:\lab\gnome\reentry"))
+        );
+        assert_eq!(folder_clash(g, &[PathBuf::from(r"C:\lab\gnomes2"), PathBuf::from(r"C:\work")]), None);
     }
 
     #[test]
