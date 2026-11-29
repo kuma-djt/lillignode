@@ -725,7 +725,7 @@ fn first_agent_lines<B: AgentBackend>(app: &App<B>, p: Palette) -> Vec<Line<'sta
                      machine. ",
                 ),
                 Span::styled("g", p.key()),
-                Span::raw(" walks you through installing one, signing in and checking it, step by step."),
+                Span::raw(" opens a guided setup: installing one, signing in, checking it and starting it, step by step."),
             ]));
             return lines;
         }
