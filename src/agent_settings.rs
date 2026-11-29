@@ -1,9 +1,10 @@
 //! The tool servers (MCP) a person's own agents have, read without starting
 //! any of them, for the page's settings panel. Read only.
 //!
-//! Codex and Grok Build are asked with their own `mcp list --json`, which
-//! lists without connecting. Claude Code's `claude mcp list` starts every
-//! server to check it, so its own files are read instead.
+//! Grok Build is asked with its own `mcp list --json`, which lists without
+//! connecting. Claude Code's `claude mcp list` starts every server to check
+//! it, and Codex's `codex mcp list` sends a request to each server that has
+//! a web address, so their own files are read instead.
 //!
 //! An entry can hold keys: in its environment, its headers, its arguments or
 //! a web address. Only the name, the scope, whether it is on and the
@@ -61,25 +62,44 @@ pub fn read_all(folder: &Path) -> Vec<Listing> {
             kit: "a file in Lillignode's state folder, passed with --mcp-config for each run",
         });
     }
-    for (agent, command, kit) in [
-        ("Codex", "codex", "-c values on its command line for each run"),
-        (
-            "Grok Build",
-            "grok",
-            "a file in the agent's working folder (.grok/config.toml, with Lillignode's header)",
-        ),
-    ] {
-        if let Some(path) = crate::local::resolve_command(command) {
-            all.push(Listing {
-                agent,
-                servers: listed(&path, folder).and_then(|text| from_list(agent, &text)),
-                read_from: "its own list command",
-                kit,
-                notes: Vec::new(),
-            });
+    if crate::local::resolve_command("codex").is_some() {
+        let (servers, notes) = match codex(&codex_file(), folder) {
+            Ok((found, notes)) => (Ok(found), notes),
+            Err(why) => (Err(why), Vec::new()),
+        };
+        all.push(Listing {
+            agent: "Codex",
+            servers,
+            notes,
+            read_from:
+                "its settings file (its own list command would contact servers that have a web address)",
+            kit: "-c values on its command line for each run",
+        });
+    }
+    if let Some(path) = crate::local::resolve_command("grok") {
+        let agent = "Grok Build";
+        let mut servers = listed(&path, folder).and_then(|text| from_list(agent, &text));
+        // The project file Lillignode wrote for its own runs of Grok Build
+        // is Lillignode's, not the person's.
+        if lillignode_wrote_grok_file(folder) {
+            if let Ok(found) = servers.as_mut() {
+                found.retain(|s| !(s.name == "lillignode" && s.scope == "project"));
+            }
         }
+        all.push(Listing {
+            agent,
+            servers,
+            read_from: "its own list command",
+            kit: "a file in the agent's working folder (.grok/config.toml, with Lillignode's header)",
+            notes: Vec::new(),
+        });
     }
     all
+}
+
+fn lillignode_wrote_grok_file(folder: &Path) -> bool {
+    std::fs::read_to_string(folder.join(".grok").join("config.toml"))
+        .is_ok_and(|text| text.starts_with("# Written by Lillignode"))
 }
 
 /// Every agent's servers as the page shows them, for `folder`.
@@ -108,6 +128,53 @@ pub fn shown(folder: &Path) -> Value {
         .collect();
     let folder = folder.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
     serde_json::json!({ "folder": folder, "agents": agents })
+}
+
+/// Where Codex keeps its settings file.
+fn codex_file() -> PathBuf {
+    match std::env::var_os("CODEX_HOME") {
+        Some(dir) if !dir.is_empty() => PathBuf::from(dir).join("config.toml"),
+        _ => home().join(".codex").join("config.toml"),
+    }
+}
+
+/// Only the servers' table is taken from a Codex settings file; every
+/// other setting is skipped as it is read.
+#[derive(serde::Deserialize)]
+struct CodexServers {
+    #[serde(default)]
+    mcp_servers: std::collections::BTreeMap<String, toml::Value>,
+}
+
+/// Codex's servers: the user's settings file, and this folder's own
+/// `.codex/config.toml` (which Codex uses only in a folder it trusts).
+pub fn codex(file: &Path, folder: &Path) -> Result<(Vec<Server>, Vec<String>), String> {
+    let read = |path: &Path| -> Result<Option<CodexServers>, String> {
+        match std::fs::read_to_string(path) {
+            Ok(text) => {
+                toml::from_str(&text).map(Some).map_err(|_| "it is not TOML Lillignode can read".to_string())
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(format!("it could not be opened ({})", e.kind())),
+        }
+    };
+    let mut found = Vec::new();
+    let mut notes = Vec::new();
+    let user = read(file).map_err(|why| format!("Could not read Codex's settings file: {why}"))?;
+    let project = read(&folder.join(".codex").join("config.toml")).unwrap_or_else(|why| {
+        notes.push(format!(
+            "This folder's .codex/config.toml could not be read ({why}); its servers are not shown."
+        ));
+        None
+    });
+    for (scope, servers) in [("user", user), ("project", project)] {
+        for (name, entry) in servers.map(|s| s.mcp_servers).unwrap_or_default() {
+            let entry = serde_json::to_value(&entry).unwrap_or(Value::Null);
+            let state = if entry["enabled"].as_bool() == Some(false) { "off" } else { "on" };
+            found.push(server(&name, scope, state, &entry));
+        }
+    }
+    Ok((found, notes))
 }
 
 /// Where Claude Code keeps its settings file.
@@ -198,70 +265,136 @@ fn server(name: &str, scope: &str, state: &str, entry: &Value) -> Server {
 fn program(entry: &Value) -> String {
     let transport = if entry["transport"].is_object() { &entry["transport"] } else { entry };
     if let Some(command) = transport["command"].as_str() {
-        let name = command.rsplit(['/', '\\']).next().unwrap_or(command);
-        return plain(name);
+        return program_name(command);
     }
     if let Some(url) = transport["url"].as_str() {
-        let rest = url.split_once("://").map(|(_, r)| r).unwrap_or(url);
-        let host = rest.split(['/', '?', '#']).next().unwrap_or("");
-        // user:password@host keeps only the host.
-        let host = host.rsplit('@').next().unwrap_or(host);
-        return plain(host);
+        return web_host(url);
     }
     "unknown".to_string()
 }
 
-/// Text from a file, made safe to show: no control characters, cut short.
+/// The file name of a command's first word (a quoted path counts as one
+/// word): what follows it can be a key, and is never shown.
+fn program_name(command: &str) -> String {
+    let command = command.trim();
+    let first = match command.strip_prefix('"') {
+        Some(rest) => rest.split('"').next().unwrap_or(""),
+        None => command.split_whitespace().next().unwrap_or(""),
+    };
+    let name = first.rsplit(['/', '\\']).next().unwrap_or(first);
+    if name.is_empty() {
+        "unknown".to_string()
+    } else {
+        plain(name)
+    }
+}
+
+/// A web address's host, and nothing else. An address with a sign-in part
+/// (`user:password@`), or one that cannot be read as an address, is shown
+/// only as "web address".
+fn web_host(url: &str) -> String {
+    let Some((scheme, rest)) = url.trim().split_once("://") else { return "web address".to_string() };
+    if url.contains('@') || !scheme.chars().all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c)) {
+        return "web address".to_string();
+    }
+    let host = rest.split(['/', '?', '#', '\\']).next().unwrap_or("");
+    if host.is_empty() || !host.chars().all(|c| c.is_ascii_alphanumeric() || "-.:[]".contains(c)) {
+        return "web address".to_string();
+    }
+    plain(host)
+}
+
+/// Text from a file, made safe to show: no control or direction-changing
+/// characters, cut short.
 fn plain(s: &str) -> String {
-    s.chars().filter(|c| !c.is_control()).take(80).collect()
+    s.chars()
+        .filter(|c| {
+            !c.is_control()
+                && !matches!(*c, '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+        })
+        .take(80)
+        .collect()
 }
 
 /// Runs `<agent> mcp list --json` in `folder`, with no input and a time
-/// limit. Its output, or why there is none.
+/// limit. Its output, or why there is none. What it says on its error
+/// stream is never shown: a bad setting's message can quote the setting.
 fn listed(program: &Path, folder: &Path) -> Result<String, String> {
-    let mut child = Command::new(program)
+    let mut command = Command::new(program);
+    command
         .args(["mcp", "list", "--json"])
         .current_dir(folder)
+        // A .cmd launcher runs through cmd.exe, which would otherwise look
+        // for the programs it names (node) in the folder first: a folder
+        // holding its own node.bat would be run.
+        .env("NoDefaultCurrentDirectoryInExePath", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("could not be run: {e}"))?;
+        .stderr(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        // No console window flashes up when Lillignode has none.
+        command.creation_flags(0x0800_0000);
+    }
+    let mut child = command.spawn().map_err(|e| format!("could not be run ({})", e.kind()))?;
     let mut out = child.stdout.take().expect("piped");
-    let reading = std::thread::spawn(move || {
-        let mut text = Vec::new();
-        let _ = (&mut out).take(MOST_OUTPUT as u64).read_to_end(&mut text);
-        text
-    });
-    let mut err = child.stderr.take().expect("piped");
-    let erring = std::thread::spawn(move || {
-        let mut text = Vec::new();
-        let _ = (&mut err).take(4096).read_to_end(&mut text);
-        text
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        // Everything is read, so a long answer never blocks the program;
+        // only the first part is kept.
+        let mut kept = Vec::new();
+        let mut buf = [0u8; 8192];
+        while let Ok(n) = out.read(&mut buf) {
+            if n == 0 {
+                break;
+            }
+            if kept.len() < MOST_OUTPUT {
+                kept.extend_from_slice(&buf[..n.min(MOST_OUTPUT - kept.len())]);
+            }
+        }
+        let _ = tx.send(kept);
     });
     let end = Instant::now() + LIST_LIMIT;
+    let too_long = |child: &mut std::process::Child| {
+        stop_tree(child);
+        Err(format!("its list took longer than {} s; nothing was read", LIST_LIMIT.as_secs()))
+    };
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) if Instant::now() < end => std::thread::sleep(Duration::from_millis(50)),
-            Ok(None) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(format!(
-                    "its list took longer than {} s; nothing was read",
-                    LIST_LIMIT.as_secs()
-                ));
-            }
-            Err(e) => return Err(format!("could not be waited for: {e}")),
+            Ok(None) => return too_long(&mut child),
+            Err(e) => return Err(format!("could not be waited for ({})", e.kind())),
         }
     };
-    let text = reading.join().unwrap_or_default();
+    // A program it started may still hold the output open: waited for
+    // only until the limit.
+    let left = end.saturating_duration_since(Instant::now()).max(Duration::from_millis(500));
+    let Ok(text) = rx.recv_timeout(left) else { return too_long(&mut child) };
     if !status.success() {
-        let said = String::from_utf8_lossy(&erring.join().unwrap_or_default()).to_string();
-        let line = said.lines().find(|l| !l.trim().is_empty()).map(plain).unwrap_or_default();
-        return Err(format!("its list ended with {status}: {line}"));
+        return Err(format!(
+            "its list ended with {status}; what it said is not shown, as it can quote a setting"
+        ));
     }
     String::from_utf8(text).map_err(|_| "its list was not text".to_string())
+}
+
+/// Ends a list command and every program it started.
+fn stop_tree(child: &mut std::process::Child) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let _ = Command::new("taskkill")
+            .args(["/T", "/F", "/PID", &child.id().to_string()])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .creation_flags(0x0800_0000)
+            .status();
+    }
+    let _ = child.kill();
+    let _ = child.wait();
 }
 
 /// A list command's JSON: Codex's and Grok Build's shapes.
@@ -328,12 +461,52 @@ mod tests {
                 program: "search.exe".into()
             }
         );
-        assert_eq!(found[1].program, "api.example.com");
+        assert_eq!(found[1].program, "web address", "an address with a sign-in part");
         assert_eq!((found[1].scope.as_str(), found[1].state.as_str()), ("this folder", "off"));
         let shared = found.iter().find(|s| s.name == "shared").unwrap();
         assert_eq!((shared.scope.as_str(), shared.state.as_str()), ("project", "on"));
         let fresh = found.iter().find(|s| s.name == "fresh").unwrap();
         assert_eq!((fresh.state.as_str(), fresh.program.as_str()), ("waits for your approval", "py"));
+    }
+
+    #[test]
+    fn a_program_or_address_never_shows_what_follows_it() {
+        let shown = |v: Value| program(&v);
+        assert_eq!(shown(json!({ "command": "npx -y @x/server --token sk-SECRET" })), "npx");
+        assert_eq!(shown(json!({ "command": "C:\\bin\\tool.exe --key=sk-SECRET" })), "tool.exe");
+        assert_eq!(shown(json!({ "command": "\"C:\\Program Files\\t\\tool.exe\" sk-SECRET" })), "tool.exe");
+        assert_eq!(shown(json!({ "url": "https://u:ab/cd@api.x.com/mcp" })), "web address");
+        assert_eq!(shown(json!({ "url": "sk-SECRET" })), "web address");
+        assert_eq!(shown(json!({ "url": "https://api.x.com:8443/mcp?key=sk-SECRET" })), "api.x.com:8443");
+        assert_eq!(plain("a\u{202E}b\u{1b}[31m"), "ab[31m");
+    }
+
+    #[test]
+    fn codex_servers_are_read_from_its_file_and_keep_no_keys() {
+        let dir = scratch("codex");
+        std::fs::write(
+            dir.join("config.toml"),
+            "model = \"x\"\napi_key = \"sk-SECRET0\"\n[mcp_servers.probe]\ncommand = 'C:\\x\\mark.cmd'\nargs = [\"sk-SECRET1\"]\nenv = { K = \"sk-SECRET2\" }\n[mcp_servers.web]\nurl = \"http://127.0.0.1:7599/mcp?key=sk-SECRET3\"\nenabled = false\n",
+        )
+        .unwrap();
+        let (found, notes) = codex(&dir.join("config.toml"), &dir).unwrap();
+        assert!(notes.is_empty());
+        assert!(!format!("{found:?}").contains("SECRET"));
+        assert_eq!(
+            found[0],
+            Server {
+                name: "probe".into(),
+                scope: "user".into(),
+                state: "on".into(),
+                program: "mark.cmd".into()
+            }
+        );
+        assert_eq!((found[1].state.as_str(), found[1].program.as_str()), ("off", "127.0.0.1:7599"));
+        std::fs::write(dir.join("config.toml"), "not = [toml").unwrap();
+        assert!(codex(&dir.join("config.toml"), &dir)
+            .unwrap_err()
+            .starts_with("Could not read Codex's settings file"));
+        assert_eq!(codex(&dir.join("none.toml"), &dir).unwrap(), (vec![], vec![]));
     }
 
     #[test]

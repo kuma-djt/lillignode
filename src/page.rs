@@ -952,10 +952,15 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
                 "Not shown: \"page_settings\" is off in Lillignode's settings.",
             ),
             Some((read, last)) => {
-                let mut last = last.lock().unwrap_or_else(|p| p.into_inner());
+                // One read at a time: a press while one runs is told so, not queued.
+                let Ok(mut last) = last.try_lock() else {
+                    return refuse(stream, "409 Conflict", "Still reading; try again in a moment.");
+                };
                 let fresh = matches!(&*last, Some((at, _)) if at.elapsed() < Duration::from_secs(5));
                 if !fresh {
-                    *last = Some((Instant::now(), read()));
+                    let answer = read();
+                    // Timed from when the read ended, so a slow read is not stale at once.
+                    *last = Some((Instant::now(), answer));
                 }
                 let shown = last.as_ref().map(|(_, v)| v.to_string()).unwrap_or_default();
                 send(stream, "200 OK", "application/json", &shown)

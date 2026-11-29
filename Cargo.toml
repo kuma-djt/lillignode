@@ -18,6 +18,7 @@ serde = { version = "1.0.229", features = ["derive"] }
 serde_json = "1.0.154"
 uuid = { version = "1.29.2", features = ["v4"] }
 vt100 = "0.18"
+toml = { version = "1.2.3", default-features = false, features = ["parse", "serde"] }
 
 # Both are already in the build through the terminal crates; named here so
 # that a picture is opened without following a link or waiting on a pipe
