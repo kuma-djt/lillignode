@@ -75,7 +75,9 @@ pub enum Event {
     /// Text typed on the page was sent to this agent, and Enter after it
     /// (`entered`; false only if the agent stopped between the two). Every
     /// such send, each time.
-    TypedFromPage { agent: AgentKey, label: String, entered: bool },
+    /// `why`: why Enter was not pressed, when it was not and the reason is
+    /// other than the agent stopping just then.
+    TypedFromPage { agent: AgentKey, label: String, entered: bool, why: Option<String> },
     /// The page pressed Enter in this agent, and nothing else. Every such
     /// press, each time.
     EnterFromPage { agent: AgentKey, label: String },
@@ -371,8 +373,12 @@ struct EnterDue {
     seen: u64,
     still_since: std::time::Instant,
     give_up: std::time::Instant,
-    /// The hand-off this Enter finishes, if any: its id and who it says it is from.
-    card: Option<(String, Option<String>)>,
+    /// The hand-offs this Enter finishes: each card's id and who it says it
+    /// is from. More than one when a later send joined an earlier one.
+    cards: Vec<(String, Option<String>)>,
+    /// How many sends from the page this one Enter finishes (a later send
+    /// to the same agent joins the earlier one in its box).
+    joined: usize,
 }
 
 /// How long the screen must be still after a paste before its Enter.
@@ -583,7 +589,6 @@ impl<B: AgentBackend> Engine<B> {
     /// `ENTER_SETTLED`, or at `give_up`. Dropped, never pressed, if the
     /// agent is gone, stopped or started again, or was sent anything else.
     fn tend_enters(&mut self, clock: std::time::Instant) {
-        use crate::handoff::CardState;
         let due: Vec<EnterDue> = std::mem::take(&mut self.enter_due);
         for mut d in due {
             let now =
@@ -596,14 +601,7 @@ impl<B: AgentBackend> Engine<B> {
                 _ => None,
             };
             if let Some(why) = dropped {
-                self.say(Event::TypedFromPage { agent: d.agent, label: d.label.clone(), entered: false });
-                if let Some((id, _)) = d.card {
-                    let why = format!("{} was given the words but not Enter: {why}", d.label);
-                    if let Some(card) = self.handoffs.as_mut().and_then(|(cards, _)| cards.get_mut(&id)) {
-                        card.state = CardState::NotSent(why.clone());
-                    }
-                    self.say(Event::HandoffNotSent { card: id, to: d.label, why });
-                }
+                self.finish_enter(&d, false, Some(why));
                 continue;
             }
             let changes = now.map_or(d.seen, |(_, _, c, _)| c);
@@ -620,19 +618,32 @@ impl<B: AgentBackend> Engine<B> {
                 continue;
             }
             let entered = self.ws.send_to(d.agent, b"\r");
-            self.say(Event::TypedFromPage { agent: d.agent, label: d.label.clone(), entered });
-            if let Some((id, from)) = d.card {
-                let Some(card) = self.handoffs.as_mut().and_then(|(cards, _)| cards.get_mut(&id)) else {
-                    continue;
+            self.finish_enter(&d, entered, None);
+        }
+    }
+
+    /// Says what became of a waiting Enter: once for each send from the page
+    /// it finishes, and for each hand-off card it carries.
+    fn finish_enter(&mut self, d: &EnterDue, entered: bool, dropped: Option<&str>) {
+        use crate::handoff::CardState;
+        for _ in 0..d.joined.max(1) {
+            let why = dropped.map(str::to_string);
+            self.say(Event::TypedFromPage { agent: d.agent, label: d.label.clone(), entered, why });
+        }
+        for (id, from) in d.cards.clone() {
+            let Some(card) = self.handoffs.as_mut().and_then(|(cards, _)| cards.get_mut(&id)) else {
+                continue;
+            };
+            if entered {
+                card.state = CardState::Sent { at: SystemTime::now(), to_label: d.label.clone() };
+                self.say(Event::HandoffSent { card: id, agent: d.agent, label: d.label.clone(), from });
+            } else {
+                let why = match dropped {
+                    Some(why) => format!("{} was given the words but not Enter: {why}", d.label),
+                    None => format!("{} stopped before Enter was pressed", d.label),
                 };
-                if entered {
-                    card.state = CardState::Sent { at: SystemTime::now(), to_label: d.label.clone() };
-                    self.say(Event::HandoffSent { card: id, agent: d.agent, label: d.label, from });
-                } else {
-                    let why = format!("{} stopped before Enter was pressed", d.label);
-                    card.state = CardState::NotSent(why.clone());
-                    self.say(Event::HandoffNotSent { card: id, to: d.label, why });
-                }
+                card.state = CardState::NotSent(why.clone());
+                self.say(Event::HandoffNotSent { card: id, to: d.label.clone(), why });
             }
         }
     }
@@ -683,7 +694,7 @@ impl<B: AgentBackend> Engine<B> {
                 Ok((agent, label, true)) => {
                     card.state = CardState::Sending { to_label: label };
                     if let Some(d) = self.enter_due.iter_mut().find(|d| d.agent == agent) {
-                        d.card = Some((id, from));
+                        d.cards.push((id, from));
                     }
                 }
                 Ok((agent, label, false)) => {
@@ -1368,9 +1379,17 @@ impl<B: AgentBackend> Engine<B> {
             let clock = std::time::Instant::now();
             let changes = e.term.changes();
             let chars = u32::try_from(text_len).unwrap_or(u32::MAX);
-            // One Enter waits for each agent: a second send drops the first's
-            // (the first is sent with it, once the second's Enter is pressed).
-            self.enter_due.retain(|d| d.agent != agent);
+            // One Enter waits for each agent: a second send joins the first in
+            // its box, and the one Enter finishes both, cards and all.
+            let (mut cards, mut joined) = (Vec::new(), 0);
+            self.enter_due.retain_mut(|d| {
+                if d.agent != agent {
+                    return true;
+                }
+                cards.append(&mut d.cards);
+                joined += d.joined;
+                false
+            });
             self.enter_due.push(EnterDue {
                 agent,
                 label: sent.label.clone(),
@@ -1380,12 +1399,13 @@ impl<B: AgentBackend> Engine<B> {
                 seen: changes,
                 still_since: clock,
                 give_up: clock + ENTER_GIVE_UP + ENTER_GIVE_UP_PER_CHAR.saturating_mul(chars),
-                card: None,
+                cards,
+                joined: joined + 1,
             });
             return Ok(PageTyped::Sent { sent, entered: false, enter_follows: true });
         }
         let entered = self.ws.send_to(agent, b"\r");
-        self.say(Event::TypedFromPage { agent, label: sent.label.clone(), entered });
+        self.say(Event::TypedFromPage { agent, label: sent.label.clone(), entered, why: None });
         Ok(PageTyped::Sent { sent, entered, enter_follows: false })
     }
 
@@ -2083,6 +2103,66 @@ mod tests {
         e.tend_enters(t0 + Duration::from_millis(10));
         e.tend_enters(t0 + Duration::from_secs(60));
         assert_eq!(enters(&sent), 1);
+    }
+
+    /// A Codex agent with hand-offs on, and one approved card typed into it.
+    fn codex_with_a_card_typed() -> (Engine<Fake>, Sent, String, std::path::PathBuf) {
+        let (mut e, sent) = codex_and_sent();
+        let folder = std::env::temp_dir().join(format!("lillignode-enter-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&folder).unwrap();
+        e.allow_handoffs(folder.clone());
+        let id = e.propose_handoff(Some("lead".into()), "codex".into(), "build the tower".into()).unwrap();
+        let check = card_of(&e, &id).check();
+        let now = SystemTime::now();
+        e.handoff_act(&id, &check, "approve", now).unwrap();
+        e.tend_handoffs(now + Duration::from_secs(11), std::time::Instant::now());
+        (e, sent, id, folder)
+    }
+
+    fn card_of(e: &Engine<Fake>, id: &str) -> crate::handoff::Card {
+        e.handoffs.as_ref().unwrap().0.cards.iter().find(|c| c.id == id).unwrap().clone()
+    }
+
+    #[test]
+    fn a_later_send_joins_a_card_s_enter_and_the_card_is_sent_with_it() {
+        use crate::handoff::CardState;
+        let (mut e, sent, id, folder) = codex_with_a_card_typed();
+        assert!(matches!(card_of(&e, &id).state, CardState::Sending { .. }));
+        // Text from the page's box before the card's Enter: it joins it.
+        let t0 = to_codex(&mut e, "and then the gate");
+        assert!(matches!(card_of(&e, &id).state, CardState::Sending { .. }), "not dropped, not stuck");
+        e.ws.handle(AgentEvent::Output(AgentId(1), b"build the tower and then the gate".to_vec()));
+        e.tend_enters(t0 + Duration::from_millis(10));
+        e.tend_enters(t0 + Duration::from_secs(1));
+        assert_eq!(enters(&sent), 1, "one Enter for both");
+        assert!(matches!(card_of(&e, &id).state, CardState::Sent { .. }), "{:?}", card_of(&e, &id).state);
+        // Each send from the page is said: the card's and the box's.
+        assert_eq!(typed_events(&e).len(), 2);
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn a_card_whose_enter_is_dropped_says_why_and_can_be_approved_again() {
+        use crate::handoff::CardState;
+        let (mut e, sent, id, folder) = codex_with_a_card_typed();
+        let a = key(&e, 0);
+        assert!(e.ws.send_to(a, b"x"));
+        e.tend_enters(std::time::Instant::now() + Duration::from_secs(60));
+        assert_eq!(enters(&sent), 0);
+        let CardState::NotSent(why) = card_of(&e, &id).state else { panic!("{:?}", card_of(&e, &id).state) };
+        assert!(why.contains("something else was typed into it first"), "{why}");
+        assert!(card_of(&e, &id).state.open(), "it waits on the page to be approved again");
+        let said: Vec<Option<String>> = e
+            .events_after(0)
+            .events
+            .iter()
+            .filter_map(|(_, ev)| match ev {
+                Event::TypedFromPage { entered: false, why, .. } => Some(why.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(said, [Some("something else was typed into it first".to_string())]);
+        let _ = std::fs::remove_dir_all(folder);
     }
 
     #[test]

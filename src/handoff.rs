@@ -298,8 +298,14 @@ impl Cards {
 
     /// Only the newest finished cards are kept.
     fn forget_old(&mut self) {
-        let done: Vec<usize> =
-            self.cards.iter().enumerate().filter(|(_, c)| !c.state.open()).map(|(i, _)| i).collect();
+        // A card still sending is not finished: its Enter will say what became of it.
+        let done: Vec<usize> = self
+            .cards
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| !c.state.open() && !matches!(c.state, CardState::Sending { .. }))
+            .map(|(i, _)| i)
+            .collect();
         if done.len() > KEEP_DONE {
             let drop: Vec<usize> = done[..done.len() - KEEP_DONE].to_vec();
             let mut i = 0;

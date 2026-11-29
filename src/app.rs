@@ -800,8 +800,9 @@ impl<B: AgentBackend> App<B> {
                     format!("An approved hand-off for {to} was not sent: {why}. It waits on the page to be approved again.")
                 }
                 Event::HandoffRefused { why } => format!("{why}. Nothing was sent."),
-                Event::TypedFromPage { label, entered: false, .. } => {
-                    format!("The page typed to {label}. Enter was not sent after it: the agent stopped just then.")
+                Event::TypedFromPage { label, entered: false, why, .. } => {
+                    let why = why.as_deref().unwrap_or("the agent stopped just then");
+                    format!("The page typed to {label}. Enter was not sent after it: {why}.")
                 }
             };
             self.notice = Some(text);
