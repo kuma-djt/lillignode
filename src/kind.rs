@@ -102,16 +102,15 @@ impl AgentKind {
         }
     }
 
-    /// How long to wait after a paste before pressing Enter, when Enter is
-    /// meant to send it. Codex takes an Enter that comes within 120 ms of a
-    /// paste as a new line inside the paste, not as send (its
-    /// `PASTE_ENTER_SUPPRESS_WINDOW`, `codex-rs/tui/src/bottom_pane/paste_burst.rs`):
-    /// pressed at once, the words sit in its box and are never sent.
-    pub fn pause_before_enter(self) -> std::time::Duration {
-        match self {
-            AgentKind::Codex => std::time::Duration::from_millis(400),
-            AgentKind::ClaudeCode | AgentKind::Program => std::time::Duration::ZERO,
-        }
+    /// Whether Enter after a paste must wait until the agent has shown the
+    /// text and its screen has settled. Codex takes an Enter that comes
+    /// while it is still taking in a paste as a new line inside it, not as
+    /// send (`PASTE_ENTER_SUPPRESS_WINDOW`, 120 ms after the last of it, in
+    /// `codex-rs/tui/src/bottom_pane/paste_burst.rs`), and on Windows it took
+    /// 1.5 s to take in 1062 characters: pressed at once, or after a fixed
+    /// wait, the words sat in its box and were never sent.
+    pub fn settles_before_enter(self) -> bool {
+        matches!(self, AgentKind::Codex)
     }
 
     /// Whether an agent of this kind is given a conversation id when it is
@@ -189,11 +188,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn codex_is_given_enter_only_after_its_paste_window_has_passed() {
-        // Codex's window is 120 ms; anything at or under it fails to send.
-        assert!(AgentKind::Codex.pause_before_enter() > std::time::Duration::from_millis(200));
-        assert!(AgentKind::ClaudeCode.pause_before_enter().is_zero());
-        assert!(AgentKind::Program.pause_before_enter().is_zero());
+    fn only_codex_is_given_enter_after_its_screen_settles() {
+        assert!(AgentKind::Codex.settles_before_enter());
+        assert!(!AgentKind::ClaudeCode.settles_before_enter());
+        assert!(!AgentKind::Program.settles_before_enter());
     }
 
     #[test]

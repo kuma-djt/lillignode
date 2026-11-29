@@ -350,6 +350,19 @@ pub struct Unfinished {
     pub needs_you: bool,
 }
 
+/// An Enter waiting for its agent to take in a paste.
+struct EnterDue {
+    agent: AgentKey,
+    label: String,
+    pasted: SystemTime,
+    give_up: SystemTime,
+}
+
+/// How long the screen must be still after a paste before its Enter.
+const ENTER_SETTLED: std::time::Duration = std::time::Duration::from_millis(500);
+/// Enter is pressed by then whatever the screen does.
+const ENTER_GIVE_UP: std::time::Duration = std::time::Duration::from_secs(8);
+
 pub struct Engine<B: AgentBackend> {
     /// The open agents and what became of each.
     pub ws: Workspace<B>,
@@ -388,6 +401,8 @@ pub struct Engine<B: AgentBackend> {
     /// beside the workspace proposals are read from.
     handoffs: Option<(crate::handoff::Cards, std::path::PathBuf)>,
     handoffs_read_at: Option<std::time::Instant>,
+    /// Enter to press once an agent has taken in a paste (see `type_from_page`).
+    enter_due: Vec<EnterDue>,
     /// Quitting is to stop every agent, even those the background host
     /// would keep running: the person asked for that.
     stop_on_quit: bool,
@@ -433,6 +448,7 @@ impl<B: AgentBackend> Engine<B> {
             background: None,
             handoffs: None,
             handoffs_read_at: None,
+            enter_due: Vec::new(),
             stop_on_quit: false,
             background_all: false,
             asking: std::collections::HashMap::new(),
@@ -545,6 +561,24 @@ impl<B: AgentBackend> Engine<B> {
 
     /// Takes in proposals from the folder, at most once a second, and
     /// types each approved hand-off whose ten seconds are up.
+    /// Presses each Enter that waits for its agent to take in a paste: once
+    /// the screen has been still for `ENTER_SETTLED`, or at `give_up`.
+    fn tend_enters(&mut self, now: SystemTime) {
+        let due: Vec<EnterDue> = std::mem::take(&mut self.enter_due);
+        for d in due {
+            let changed =
+                self.ws.by_key(d.agent).and_then(|e| e.term.screen_changed_at()).unwrap_or(d.pasted);
+            let still_since = changed.max(d.pasted);
+            let settled = now.duration_since(still_since).is_ok_and(|s| s >= ENTER_SETTLED);
+            if settled || now >= d.give_up {
+                let entered = self.ws.send_to(d.agent, b"\r");
+                self.say(Event::TypedFromPage { agent: d.agent, label: d.label, entered });
+            } else {
+                self.enter_due.push(d);
+            }
+        }
+    }
+
     fn tend_handoffs(&mut self, now: SystemTime, clock: std::time::Instant) {
         use crate::handoff::CardState;
         let Some((_, state)) = &self.handoffs else { return };
@@ -712,6 +746,7 @@ impl<B: AgentBackend> Engine<B> {
     pub fn settle(&mut self) {
         self.consult_helper(SystemTime::now(), std::time::Instant::now());
         self.tend_handoffs(SystemTime::now(), std::time::Instant::now());
+        self.tend_enters(SystemTime::now());
         let mut said = Vec::new();
         for (agent, label) in self.ws.take_began_needing_you_each() {
             said.push(Event::BeganNeedingYou { agent, label });
@@ -1251,11 +1286,17 @@ impl<B: AgentBackend> Engine<B> {
                 }
             }
         };
-        // Some agents take an Enter right after a paste as part of it.
-        let pause =
-            self.ws.by_key(agent).map_or(std::time::Duration::ZERO, |e| e.kind().pause_before_enter());
-        if !pause.is_zero() {
-            std::thread::sleep(pause);
+        // Some agents take an Enter that comes while they are still taking in
+        // a paste as part of it: theirs is pressed once the screen settles.
+        if self.ws.by_key(agent).is_some_and(|e| e.kind().settles_before_enter()) {
+            let now = SystemTime::now();
+            self.enter_due.push(EnterDue {
+                agent,
+                label: sent.label.clone(),
+                pasted: now,
+                give_up: now + ENTER_GIVE_UP,
+            });
+            return Ok(PageTyped::Sent { sent, entered: true });
         }
         let entered = self.ws.send_to(agent, b"\r");
         self.say(Event::TypedFromPage { agent, label: sent.label.clone(), entered });
