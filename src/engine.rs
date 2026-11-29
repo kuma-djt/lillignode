@@ -566,10 +566,12 @@ impl<B: AgentBackend> Engine<B> {
     fn tend_enters(&mut self, now: SystemTime) {
         let due: Vec<EnterDue> = std::mem::take(&mut self.enter_due);
         for d in due {
-            let changed =
-                self.ws.by_key(d.agent).and_then(|e| e.term.screen_changed_at()).unwrap_or(d.pasted);
-            let still_since = changed.max(d.pasted);
-            let settled = now.duration_since(still_since).is_ok_and(|s| s >= ENTER_SETTLED);
+            // Settled: the screen has changed since the paste (the agent has
+            // begun to show it) and has then been still. Stillness counted
+            // from the paste itself would come before the agent has reacted.
+            let changed = self.ws.by_key(d.agent).and_then(|e| e.term.screen_changed_at());
+            let settled = changed
+                .is_some_and(|c| c > d.pasted && now.duration_since(c).is_ok_and(|s| s >= ENTER_SETTLED));
             if settled || now >= d.give_up {
                 let entered = self.ws.send_to(d.agent, b"\r");
                 self.say(Event::TypedFromPage { agent: d.agent, label: d.label, entered });
