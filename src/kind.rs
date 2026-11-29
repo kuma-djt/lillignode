@@ -74,6 +74,27 @@ impl AgentKind {
         }
     }
 
+    /// The agent's kind as a person reads it: its product's name, where
+    /// it is known. A program started as `grok` is Grok Build; any other
+    /// program is "program".
+    pub fn shown_name(self, command: &str) -> &'static str {
+        match self {
+            AgentKind::ClaudeCode => "Claude Code",
+            AgentKind::Codex => "Codex",
+            AgentKind::Program => {
+                let stem = std::path::Path::new(command.trim().trim_matches('"'))
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().to_lowercase())
+                    .unwrap_or_default();
+                if stem == "grok" {
+                    "Grok Build"
+                } else {
+                    "program"
+                }
+            }
+        }
+    }
+
     /// The kind a saved word names. None for a word this Lillignode does
     /// not know, which a newer one may have written.
     pub fn from_saved(word: &str) -> Option<AgentKind> {
@@ -186,6 +207,17 @@ fn short_name(command: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn grok_build_is_named_as_itself() {
+        assert_eq!(AgentKind::Program.shown_name("grok"), "Grok Build");
+        assert_eq!(AgentKind::Program.shown_name(r"C:\tools\grok.cmd"), "Grok Build");
+        assert_eq!(AgentKind::Program.shown_name("\"C:\\Program Files\\Grok\\GROK.EXE\""), "Grok Build");
+        assert_eq!(AgentKind::Program.shown_name("aider"), "program");
+        assert_eq!(AgentKind::Program.shown_name("grokky"), "program");
+        assert_eq!(AgentKind::Codex.shown_name("codex"), "Codex");
+        assert_eq!(AgentKind::ClaudeCode.shown_name("claude"), "Claude Code");
+    }
 
     #[test]
     fn only_codex_is_given_enter_after_its_screen_settles() {

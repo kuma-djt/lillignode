@@ -1422,6 +1422,7 @@ fn agent_json(agent: &AgentCopy, front: bool) -> Value {
         "folder": agent.folder_name,
         "label": agent.label,
         "kind": agent.kind.saved_word(),
+        "kind_name": agent.kind_name,
         "running": agent.is_running(),
         "front": front,
         "state": slug,

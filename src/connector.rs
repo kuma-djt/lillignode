@@ -352,7 +352,8 @@ pub fn attach(
         Path::new(command).file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
     // As the agent will be started: a bare "codex" is found as codex.cmd
     // when npm installed it.
-    let found = crate::local::resolve_command(command).unwrap_or_else(|| PathBuf::from(command));
+    let found =
+        crate::local::resolve_program(command).map(|(p, _)| p).unwrap_or_else(|| PathBuf::from(command));
     let launcher =
         found.extension().is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"));
     let exe_s = exe.display().to_string();
@@ -378,7 +379,7 @@ pub fn attach(
             Ok(Attach::Args(vec!["--mcp-config".into(), file]))
         }
         // Through a .cmd launcher no argument may hold a quote, and these must.
-        "codex" if launcher => Err("Codex is started here through codex.cmd (an npm install), and the connector cannot be given through it: Codex starts without its crew tools. To have them, set this agent's command to the codex.exe that npm installed".into()),
+        "codex" if launcher => Err("Codex is started here through a .cmd launcher whose codex.exe Lillignode could not find, and the connector cannot be given through it: Codex starts without its crew tools. To have them, set this agent's command to codex.exe itself".into()),
         "codex" => Ok(Attach::Args(vec![
             "-c".into(),
             format!("mcp_servers.lillignode.command={}", toml_string(&exe_s)),

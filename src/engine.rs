@@ -522,7 +522,7 @@ impl<B: AgentBackend> Engine<B> {
             .iter()
             .map(|a| crate::connector::Seat {
                 label: a.label.clone(),
-                kind: a.kind.saved_word(),
+                kind: a.kind_name,
                 words: a.status.as_ref().map_or_else(|| a.program.text(), |s| s.text()),
                 lead: a.lead,
                 reported_at_s: a.reported_at.map(crate::connector::unix),
@@ -1023,6 +1023,7 @@ impl<B: AgentBackend> Engine<B> {
                 folder_name: e.folder_name(),
                 label: e.label(),
                 kind: e.kind(),
+                kind_name: e.kind().shown_name(&e.saved.command),
                 program: e.status.clone(),
                 status: e.reported(),
                 needs_you: e.needs_you(),

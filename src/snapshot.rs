@@ -37,6 +37,8 @@ pub struct AgentCopy {
     /// Its name and folder, as sentences name it.
     pub label: String,
     pub kind: AgentKind,
+    /// Its kind as a person reads it ("Grok Build" for a program started as grok).
+    pub kind_name: &'static str,
     /// Whether its program is running, or how it ended.
     pub program: Status,
     /// What it last said it is doing. None once its program is not

@@ -100,6 +100,61 @@ pub fn resolve_command(command: &str) -> Option<PathBuf> {
     std::env::split_paths(&paths).find_map(|dir| candidates(&dir.join(command)))
 }
 
+/// The program to start for `command`, and anything to add to its
+/// environment. Usually what `resolve_command` finds. Codex installed by npm
+/// is found as `codex.cmd`, a launcher that runs Node, which then runs the
+/// `codex.exe` npm installed beside it; that `codex.exe` is started
+/// directly instead, so arguments reach Codex as they are, with no cmd.exe
+/// between. Node's two settings saying npm manages it are not passed on:
+/// with them, Codex 0.169 asks at start whether to update now (running npm
+/// install), and a message or an Enter typed to it could answer that.
+pub fn resolve_program(command: &str) -> Option<(PathBuf, Vec<(String, String)>)> {
+    let found = resolve_command(command)?;
+    let is_codex = found.file_stem().is_some_and(|s| s.eq_ignore_ascii_case("codex"));
+    if cfg!(windows) && is_codex && is_batch(&found) {
+        if let Some((exe, _)) = npm_codex(&found) {
+            return Some((exe, Vec::new()));
+        }
+    }
+    Some((found, Vec::new()))
+}
+
+/// For npm's `codex.cmd`: the `codex.exe` it would run, and the Codex
+/// package's folder. Read from the launcher's own text, which names
+/// `…\@openai\codex\bin\codex.js` beside it. None when it does not.
+pub fn npm_codex(launcher: &Path) -> Option<(PathBuf, PathBuf)> {
+    let text = std::fs::read_to_string(launcher).ok()?;
+    let marker = r"\@openai\codex\bin\codex.js";
+    let end = text.find(marker)?;
+    let start = text[..end].rfind("%dp0%")? + "%dp0%".len();
+    let between = text[start..end].trim_start_matches('\\');
+    // Only plain folder names and "..": nothing the launcher's own
+    // variables or a quote could change.
+    if !between.split('\\').all(|part| {
+        part.is_empty()
+            || part == ".."
+            || part.chars().all(|c| c.is_ascii_alphanumeric() || "._-@".contains(c))
+    }) {
+        return None;
+    }
+    let root = launcher.parent()?.join(between).join("@openai").join("codex");
+    let (package, triple) = match std::env::consts::ARCH {
+        "x86_64" => ("codex-win32-x64", "x86_64-pc-windows-msvc"),
+        "aarch64" => ("codex-win32-arm64", "aarch64-pc-windows-msvc"),
+        _ => return None,
+    };
+    let tail = Path::new("vendor").join(triple).join("bin").join("codex.exe");
+    // Where npm puts the platform package: inside Codex's own folder, or
+    // beside it; or the vendor folder in Codex's package itself.
+    let candidates = [
+        root.join("node_modules").join("@openai").join(package).join(&tail),
+        root.parent()?.join(package).join(&tail),
+        root.join(&tail),
+    ];
+    let exe = candidates.into_iter().find(|c| c.is_file())?;
+    Some((exe, root))
+}
+
 /// Whether a file found by `resolve_command` can be started: on Unix, only
 /// with permission to run it. (On Windows its ending already says so.)
 pub fn can_run(program: &Path) -> bool {
@@ -238,7 +293,7 @@ impl<E: From<AgentEvent> + Send + 'static> AgentBackend for LocalAgents<E> {
             return None;
         }
         // A program that cannot be found is said when it fails to start.
-        let program = resolve_command(command)?;
+        let (program, _) = resolve_program(command)?;
         if !is_batch(&program) {
             return None;
         }
@@ -249,7 +304,7 @@ impl<E: From<AgentEvent> + Send + 'static> AgentBackend for LocalAgents<E> {
         if !spec.folder.is_dir() {
             return Err(StartError::FolderMissing(spec.folder.clone()));
         }
-        let Some(program) = resolve_command(&spec.command) else {
+        let Some((program, program_env)) = resolve_program(&spec.command) else {
             return Err(StartError::CommandNotFound(spec.command.clone()));
         };
         if cfg!(windows) && is_batch(&program) {
@@ -262,7 +317,7 @@ impl<E: From<AgentEvent> + Send + 'static> AgentBackend for LocalAgents<E> {
         let pair = native_pty_system().openpty(pty_size(size)).map_err(|e| failed(&e))?;
 
         let mut cmd = without(command_for(&program, &spec.args), &self.withheld);
-        for (name, value) in &self.given {
+        for (name, value) in self.given.iter().chain(program_env.iter()) {
             cmd.env(name, value);
         }
         cmd.cwd(&spec.folder);
@@ -334,6 +389,42 @@ impl<E> Drop for LocalAgents<E> {
         for (_, mut r) in self.running.drain() {
             let _ = r.killer.kill();
         }
+    }
+}
+
+#[cfg(test)]
+mod npm_codex_tests {
+    use super::*;
+
+    #[test]
+    fn npm_codex_finds_the_exe_its_launcher_would_run() {
+        if !cfg!(windows) || std::env::consts::ARCH != "x86_64" {
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("lg-npm-codex-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let bin = dir.join("node_modules").join(".bin");
+        let exe_dir = dir.join(r"node_modules\@openai\codex-win32-x64\vendor\x86_64-pc-windows-msvc\bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&exe_dir).unwrap();
+        std::fs::write(exe_dir.join("codex.exe"), b"").unwrap();
+        let launcher = bin.join("codex.cmd");
+        std::fs::write(
+            &launcher,
+            "@ECHO off\r\n\"%_prog%\"  \"%dp0%\\..\\@openai\\codex\\bin\\codex.js\" %*\r\n",
+        )
+        .unwrap();
+        let (exe, root) = npm_codex(&launcher).unwrap();
+        assert!(
+            exe.ends_with(r"codex-win32-x64\vendor\x86_64-pc-windows-msvc\bin\codex.exe"),
+            "{}",
+            exe.display()
+        );
+        assert!(root.ends_with(r"@openai\codex"));
+        // A launcher naming a folder through a variable is not followed.
+        std::fs::write(&launcher, "\"%dp0%\\%OTHER%\\@openai\\codex\\bin\\codex.js\" %*").unwrap();
+        assert!(npm_codex(&launcher).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
 

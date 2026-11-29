@@ -704,7 +704,14 @@
     [/(^|\s)(-f|--force)(\s|$)/, "runs without asking"],
   ];
   const rulesOf = (runs) => [...new Set(WITHOUT_ASKING.filter(([re]) => re.test(runs || "")).map(([, w]) => w))];
-  const programOf = (runs) => { const first = (runs || "").match(/^\s*("[^"]+"|\S+)/); return first ? first[1].replace(/"/g, "").split(/[\\/]/).pop() : "?"; };
+  // The program as a person reads it: the product's name where it is known.
+  const programOf = (runs) => {
+    const first = (runs || "").match(/^\s*("[^"]+"|\S+)/);
+    if (!first) return "?";
+    const file = first[1].replace(/"/g, "").split(/[\\/]/).pop();
+    const stem = file.replace(/\.(exe|cmd|bat)$/i, "").toLowerCase();
+    return { claude: "Claude Code", codex: "Codex", grok: "Grok Build" }[stem] || file;
+  };
   let reviewFor = null;
   function openReview(what) {
     const team = what.team;
