@@ -507,12 +507,18 @@ fn image_of(pid: u32) -> Option<String> {
     std::fs::read_link(format!("/proc/{pid}/exe")).ok().map(|p| p.display().to_string())
 }
 
-#[cfg(all(unix, not(target_os = "linux")))]
+#[cfg(target_os = "macos")]
 fn image_of(pid: u32) -> Option<String> {
-    // Running, and this user's: kill with no signal says so. Its name is
-    // not asked for here; the port is this user's while it runs.
-    let alive = unsafe { libc::kill(pid as libc::pid_t, 0) } == 0;
-    alive.then(|| std::env::current_exe().ok().map(|p| p.display().to_string())).flatten()
+    let mut buf = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    // SAFETY: the buffer is as long as the length given.
+    let len = unsafe { libc::proc_pidpath(pid as libc::c_int, buf.as_mut_ptr().cast(), buf.len() as u32) };
+    (len > 0).then(|| String::from_utf8_lossy(&buf[..len as usize]).to_string())
+}
+
+#[cfg(all(unix, not(any(target_os = "linux", target_os = "macos"))))]
+fn image_of(_pid: u32) -> Option<String> {
+    // No way to ask its name here: never trusted, a new host is started.
+    None
 }
 
 /// Starts a host for this state folder, detached from this window, and

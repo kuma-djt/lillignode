@@ -73,8 +73,9 @@ impl RemoteAgents {
         })?;
         if !left_job {
             me.warning = Some(
-                "This terminal keeps the background host in its own group of programs: closing the terminal \
-                 may stop the agents too. Quit Lillignode with the menu key, then q, and they keep running."
+                "Agents keep running after you quit (the menu key, then q; Shift+Q quits and stops them). This \
+                 terminal would not let the background program leave it, so closing the terminal itself, rather \
+                 than quitting, could end them."
                     .into(),
             );
         }

@@ -1358,6 +1358,12 @@ impl<B: AgentBackend> App<B> {
             KeyCode::Char('v') if self.engine.ws.pair().is_some() => self.act(Action::ShowOne),
             KeyCode::Char('v') => self.act(Action::ShowTwo),
             KeyCode::Char('q') => self.act(Action::Quit),
+            // Quit, and stop the agents the background host would keep.
+            KeyCode::Char('Q') if self.engine.ws.keeps_running() => match self.engine.quit_and_stop() {
+                Ok(Outcome::Asked(q)) => self.mode = Mode::Confirm(Confirm::Quit(q.id)),
+                Ok(Outcome::Done) => {}
+                Err(why) => self.refuse(self.refusal(why, "")),
+            },
             // A teams' file that cannot be read is said before a name is
             // asked for, not after.
             KeyCode::Char('t') => match crate::teams::read(self.board_folder.as_deref()) {

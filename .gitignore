@@ -36,3 +36,4 @@ OpenConsole.exe
 
 # Release folders built by scripts/package-windows.ps1
 /dist/
+/target-*

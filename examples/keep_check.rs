@@ -122,13 +122,13 @@ fn main() {
     s.expect("back again after the window was stopped outright", "(still running)");
     s.expect("with its screen", "before quitting and after");
 
-    println!("E. Closing the agent stops it; then the host ends itself");
+    println!("E. The menu key, then Shift+Q, quits and stops it; then the host ends itself");
     s.raw(CTRL_Q);
-    s.keys(b"x");
-    s.expect("closing asks", "? y / n");
+    s.keys(b"Q");
+    s.expect("quitting and stopping asks first", "Quit and stop 1 running agent? y / n");
     s.keys(b"y");
-    s.expect("it is closed", "No agents yet.");
-    drop(s.quit("quit", false));
+    let said = s.wait_for_exit("quit and stop");
+    ok(&sb, "the closing line says it stopped the agent", said.contains("stopped 1 agent"), &said);
     let end = Instant::now() + Duration::from_secs(30);
     while host_file(&sb).exists() && Instant::now() < end {
         std::thread::sleep(Duration::from_millis(200));
@@ -145,6 +145,9 @@ fn main() {
     let free = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
     let stale = serde_json::json!({ "version": 1, "port": free, "key": "0".repeat(32), "pid": 1 });
     std::fs::write(host_file(&sb), stale.to_string()).unwrap();
+    for file in ["workspace.json", "workspace.previous.json"] {
+        let _ = std::fs::remove_file(sb.state.join(file));
+    }
     let mut s = Session::start(&sb);
     s.expect("Lillignode starts", "No agents yet.");
     s.new_agent("plain");
