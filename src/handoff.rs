@@ -70,6 +70,9 @@ pub enum CardState {
     /// Approved: typed at `due` into the agent whose key it was when the
     /// person approved, unless undone first. Not looked up again by name.
     Held { due: SystemTime, agent: u64 },
+    /// Its words are in the receiving agent; its Enter waits until the
+    /// agent has taken them in.
+    Sending { to_label: String },
     /// Typed into the receiving agent at this time.
     Sent { at: SystemTime, to_label: String },
     /// Approved, and not typed: why.
@@ -88,6 +91,7 @@ impl CardState {
         match self {
             CardState::Waiting => "waiting",
             CardState::Held { .. } => "held",
+            CardState::Sending { .. } => "sending",
             CardState::Sent { .. } => "sent",
             CardState::NotSent(_) => "not-sent",
             CardState::Dismissed => "dismissed",

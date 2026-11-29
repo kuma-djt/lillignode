@@ -371,6 +371,7 @@
         const left = Math.max(0, Math.ceil((c.due - Date.now()) / 1000));
         st.textContent = "Sending in " + left + " s.";
       }
+      if (c.state === "sending") st.textContent = "Typed into " + c.sent_to + ". Enter follows once it has taken the words in.";
       if (c.state === "sent") st.textContent = "Typed into " + c.sent_to + " at " + new Date(c.sent_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" }) + ".";
       if (c.state === "not-sent") st.textContent = "Not sent: " + c.why + ".";
       if (c.state === "dismissed") st.textContent = "Dismissed. Nothing was typed.";

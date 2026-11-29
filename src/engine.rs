@@ -266,8 +266,11 @@ pub enum PasteOutcome {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PageTyped {
     /// It was sent as `sent` says. `entered`: Enter was sent after it;
-    /// false only if the agent stopped between the two.
-    Sent { sent: Sent, entered: bool },
+    /// false if the agent stopped between the two, or if its Enter follows.
+    /// `enter_follows`: the agent takes an Enter pressed at once as part of
+    /// the paste, so its Enter is pressed once its screen has settled (an
+    /// event says when; see `tend_enters`).
+    Sent { sent: Sent, entered: bool, enter_follows: bool },
     /// Nothing was left once control characters were taken out: these.
     /// Nothing was sent.
     OnlyControls(Vec<char>),
@@ -351,17 +354,33 @@ pub struct Unfinished {
 }
 
 /// An Enter waiting for its agent to take in a paste.
+///
+/// It belongs to one run of the agent's program, and to its box as the
+/// paste left it: if the program is started again, or anything else is sent
+/// to the agent first, it is dropped and never pressed.
 struct EnterDue {
     agent: AgentKey,
     label: String,
-    pasted: SystemTime,
-    give_up: SystemTime,
+    /// The program's own id when the paste went in.
+    process: Option<crate::agent::AgentId>,
+    /// How many sends the agent had had, the paste included.
+    sends: u64,
+    /// The screen's change count just after the paste.
+    changes: u64,
+    /// The change count last seen, and since when the screen has stood at it.
+    seen: u64,
+    still_since: std::time::Instant,
+    give_up: std::time::Instant,
+    /// The hand-off this Enter finishes, if any: its id and who it says it is from.
+    card: Option<(String, Option<String>)>,
 }
 
 /// How long the screen must be still after a paste before its Enter.
 const ENTER_SETTLED: std::time::Duration = std::time::Duration::from_millis(500);
-/// Enter is pressed by then whatever the screen does.
+/// Enter is pressed by then whatever the screen does, plus a little for each
+/// character, so a long paste is not cut short.
 const ENTER_GIVE_UP: std::time::Duration = std::time::Duration::from_secs(8);
+const ENTER_GIVE_UP_PER_CHAR: std::time::Duration = std::time::Duration::from_millis(3);
 
 pub struct Engine<B: AgentBackend> {
     /// The open agents and what became of each.
@@ -559,28 +578,67 @@ impl<B: AgentBackend> Engine<B> {
         Ok(said)
     }
 
-    /// Takes in proposals from the folder, at most once a second, and
-    /// types each approved hand-off whose ten seconds are up.
     /// Presses each Enter that waits for its agent to take in a paste: once
-    /// the screen has been still for `ENTER_SETTLED`, or at `give_up`.
-    fn tend_enters(&mut self, now: SystemTime) {
+    /// the screen has changed since the paste and then been still for
+    /// `ENTER_SETTLED`, or at `give_up`. Dropped, never pressed, if the
+    /// agent is gone, stopped or started again, or was sent anything else.
+    fn tend_enters(&mut self, clock: std::time::Instant) {
+        use crate::handoff::CardState;
         let due: Vec<EnterDue> = std::mem::take(&mut self.enter_due);
-        for d in due {
+        for mut d in due {
+            let now =
+                self.ws.by_key(d.agent).map(|e| (e.process(), e.sends(), e.term.changes(), e.is_running()));
+            let dropped = match now {
+                None => Some("it was closed"),
+                Some((_, _, _, false)) => Some("it stopped"),
+                Some((process, _, _, _)) if process != d.process => Some("it was started again"),
+                Some((_, sends, _, _)) if sends != d.sends => Some("something else was typed into it first"),
+                _ => None,
+            };
+            if let Some(why) = dropped {
+                self.say(Event::TypedFromPage { agent: d.agent, label: d.label.clone(), entered: false });
+                if let Some((id, _)) = d.card {
+                    let why = format!("{} was given the words but not Enter: {why}", d.label);
+                    if let Some(card) = self.handoffs.as_mut().and_then(|(cards, _)| cards.get_mut(&id)) {
+                        card.state = CardState::NotSent(why.clone());
+                    }
+                    self.say(Event::HandoffNotSent { card: id, to: d.label, why });
+                }
+                continue;
+            }
+            let changes = now.map_or(d.seen, |(_, _, c, _)| c);
+            if changes != d.seen {
+                d.seen = changes;
+                d.still_since = clock;
+            }
             // Settled: the screen has changed since the paste (the agent has
             // begun to show it) and has then been still. Stillness counted
             // from the paste itself would come before the agent has reacted.
-            let changed = self.ws.by_key(d.agent).and_then(|e| e.term.screen_changed_at());
-            let settled = changed
-                .is_some_and(|c| c > d.pasted && now.duration_since(c).is_ok_and(|s| s >= ENTER_SETTLED));
-            if settled || now >= d.give_up {
-                let entered = self.ws.send_to(d.agent, b"\r");
-                self.say(Event::TypedFromPage { agent: d.agent, label: d.label, entered });
-            } else {
+            let settled = d.seen > d.changes && clock.duration_since(d.still_since) >= ENTER_SETTLED;
+            if !(settled || clock >= d.give_up) {
                 self.enter_due.push(d);
+                continue;
+            }
+            let entered = self.ws.send_to(d.agent, b"\r");
+            self.say(Event::TypedFromPage { agent: d.agent, label: d.label.clone(), entered });
+            if let Some((id, from)) = d.card {
+                let Some(card) = self.handoffs.as_mut().and_then(|(cards, _)| cards.get_mut(&id)) else {
+                    continue;
+                };
+                if entered {
+                    card.state = CardState::Sent { at: SystemTime::now(), to_label: d.label.clone() };
+                    self.say(Event::HandoffSent { card: id, agent: d.agent, label: d.label, from });
+                } else {
+                    let why = format!("{} stopped before Enter was pressed", d.label);
+                    card.state = CardState::NotSent(why.clone());
+                    self.say(Event::HandoffNotSent { card: id, to: d.label, why });
+                }
             }
         }
     }
 
+    /// Takes in proposals from the folder, at most once a second, and
+    /// types each approved hand-off whose ten seconds are up.
     fn tend_handoffs(&mut self, now: SystemTime, clock: std::time::Instant) {
         use crate::handoff::CardState;
         let Some((_, state)) = &self.handoffs else { return };
@@ -620,7 +678,15 @@ impl<B: AgentBackend> Engine<B> {
             let Some((cards, _)) = &mut self.handoffs else { return };
             let Some(card) = cards.get_mut(&id) else { continue };
             match outcome {
-                Ok((agent, label)) => {
+                // Its Enter waits for the agent to take the words in: the
+                // card is sending until then (see `tend_enters`).
+                Ok((agent, label, true)) => {
+                    card.state = CardState::Sending { to_label: label };
+                    if let Some(d) = self.enter_due.iter_mut().find(|d| d.agent == agent) {
+                        d.card = Some((id, from));
+                    }
+                }
+                Ok((agent, label, false)) => {
                     card.state = CardState::Sent { at: now, to_label: label.clone() };
                     self.say(Event::HandoffSent { card: id, agent, label, from });
                 }
@@ -639,7 +705,12 @@ impl<B: AgentBackend> Engine<B> {
     /// message box does: a paste, then Enter. An agent that does not take
     /// a paste whole is given it on one line, so no line is sent before
     /// the rest.
-    fn send_handoff(&mut self, agent: u64, to: &str, words: String) -> Result<(AgentKey, String), String> {
+    fn send_handoff(
+        &mut self,
+        agent: u64,
+        to: &str,
+        words: String,
+    ) -> Result<(AgentKey, String, bool), String> {
         // The agent the person approved it for, by its key: if that agent has
         // gone, nothing is sent, even if another now has the name.
         let entry = self
@@ -658,7 +729,8 @@ impl<B: AgentBackend> Engine<B> {
         }
         let words = if entry.term.takes_pastes_whole() { words } else { words.replace('\n', " ") };
         match self.type_from_page(agent, words, Vec::new(), true) {
-            Ok(PageTyped::Sent { entered: true, .. }) => Ok((agent, label)),
+            Ok(PageTyped::Sent { entered: true, .. }) => Ok((agent, label, false)),
+            Ok(PageTyped::Sent { enter_follows: true, .. }) => Ok((agent, label, true)),
             Ok(PageTyped::Sent { entered: false, .. }) => {
                 Err(format!("{label} stopped before Enter was pressed"))
             }
@@ -748,7 +820,7 @@ impl<B: AgentBackend> Engine<B> {
     pub fn settle(&mut self) {
         self.consult_helper(SystemTime::now(), std::time::Instant::now());
         self.tend_handoffs(SystemTime::now(), std::time::Instant::now());
-        self.tend_enters(SystemTime::now());
+        self.tend_enters(std::time::Instant::now());
         let mut said = Vec::new();
         for (agent, label) in self.ws.take_began_needing_you_each() {
             said.push(Event::BeganNeedingYou { agent, label });
@@ -1273,6 +1345,7 @@ impl<B: AgentBackend> Engine<B> {
         left_out: Vec<char>,
         line_by_line: bool,
     ) -> Result<PageTyped, Refused> {
+        let text_len = text.chars().count();
         let sent = match self.paste(agent, text, left_out)? {
             PasteOutcome::OnlyControls(left_out) => return Ok(PageTyped::OnlyControls(left_out)),
             PasteOutcome::Sent(sent) => sent,
@@ -1290,19 +1363,30 @@ impl<B: AgentBackend> Engine<B> {
         };
         // Some agents take an Enter that comes while they are still taking in
         // a paste as part of it: theirs is pressed once the screen settles.
-        if self.ws.by_key(agent).is_some_and(|e| e.kind().settles_before_enter()) {
-            let now = SystemTime::now();
+        let waits = self.ws.by_key(agent).filter(|e| e.kind().settles_before_enter());
+        if let Some(e) = waits {
+            let clock = std::time::Instant::now();
+            let changes = e.term.changes();
+            let chars = u32::try_from(text_len).unwrap_or(u32::MAX);
+            // One Enter waits for each agent: a second send drops the first's
+            // (the first is sent with it, once the second's Enter is pressed).
+            self.enter_due.retain(|d| d.agent != agent);
             self.enter_due.push(EnterDue {
                 agent,
                 label: sent.label.clone(),
-                pasted: now,
-                give_up: now + ENTER_GIVE_UP,
+                process: e.process(),
+                sends: e.sends(),
+                changes,
+                seen: changes,
+                still_since: clock,
+                give_up: clock + ENTER_GIVE_UP + ENTER_GIVE_UP_PER_CHAR.saturating_mul(chars),
+                card: None,
             });
-            return Ok(PageTyped::Sent { sent, entered: true });
+            return Ok(PageTyped::Sent { sent, entered: false, enter_follows: true });
         }
         let entered = self.ws.send_to(agent, b"\r");
         self.say(Event::TypedFromPage { agent, label: sent.label.clone(), entered });
-        Ok(PageTyped::Sent { sent, entered })
+        Ok(PageTyped::Sent { sent, entered, enter_follows: false })
     }
 
     /// Enter, and nothing else, pressed in an agent from the page: to
@@ -1906,47 +1990,125 @@ mod tests {
         (Engine::new(ws), sent)
     }
 
-    #[test]
-    fn codex_is_given_enter_only_once_its_screen_has_changed_since_the_paste_and_settled() {
-        let (mut e, sent) = codex_and_sent();
-        let a = key(&e, 0);
-        let Ok(PageTyped::Sent { .. }) = e.type_from_page(a, "build the tower".into(), vec![], false) else {
-            panic!("sent")
+    fn enters(sent: &Sent) -> usize {
+        got(sent).iter().filter(|(_, s)| s == "\r").count()
+    }
+
+    /// Text to the Codex agent from the page, and the moment just after.
+    fn to_codex(e: &mut Engine<Fake>, text: &str) -> std::time::Instant {
+        let a = key(e, 0);
+        let Ok(PageTyped::Sent { entered: false, enter_follows: true, .. }) =
+            e.type_from_page(a, text.into(), vec![], false)
+        else {
+            panic!("sent, Enter to follow")
         };
-        let pasted = SystemTime::now();
-        assert!(!got(&sent).iter().any(|(_, s)| s == "\r"), "no Enter with the paste");
-        // Long after the paste, but Codex has shown nothing of it yet: still no
-        // Enter. Stillness counted from the paste would press it here, while
-        // Codex is still taking the paste in.
-        e.tend_enters(pasted + Duration::from_millis(900));
-        assert!(!got(&sent).iter().any(|(_, s)| s == "\r"));
-        assert!(typed_events(&e).is_empty(), "the event comes with the Enter");
-        // Codex shows the text: Enter only once that has been still for a while.
-        std::thread::sleep(Duration::from_millis(5));
-        e.ws.handle(AgentEvent::Output(AgentId(1), b"\r\nbuild the tower".to_vec()));
-        let shown = SystemTime::now();
-        e.tend_enters(shown + Duration::from_millis(100));
-        assert!(!got(&sent).iter().any(|(_, s)| s == "\r"), "not while it may still be taking it in");
-        e.tend_enters(shown + Duration::from_millis(600));
-        assert_eq!(got(&sent).iter().filter(|(_, s)| s == "\r").count(), 1);
-        assert_eq!(typed_events(&e).len(), 1);
-        // Once only.
-        e.tend_enters(shown + Duration::from_secs(20));
-        assert_eq!(got(&sent).iter().filter(|(_, s)| s == "\r").count(), 1);
+        std::time::Instant::now()
     }
 
     #[test]
-    fn codex_is_given_enter_by_the_time_limit_even_if_its_screen_never_changes() {
+    fn codex_is_given_enter_only_once_its_screen_has_changed_since_the_paste_and_settled() {
         let (mut e, sent) = codex_and_sent();
+        let t0 = to_codex(&mut e, "build the tower");
+        assert_eq!(enters(&sent), 0, "no Enter with the paste");
+        // Long after the paste, but Codex has shown nothing of it yet: still no
+        // Enter. Stillness counted from the paste would press it here, while
+        // Codex is still taking the paste in.
+        e.tend_enters(t0 + Duration::from_millis(900));
+        assert_eq!(enters(&sent), 0);
+        assert!(typed_events(&e).is_empty(), "the event comes with the Enter");
+        // Codex shows the text: Enter only once that has been still for a while.
+        e.ws.handle(AgentEvent::Output(AgentId(1), b"\r\nbuild the tower".to_vec()));
+        e.tend_enters(t0 + Duration::from_millis(1000));
+        e.tend_enters(t0 + Duration::from_millis(1300));
+        assert_eq!(enters(&sent), 0, "not while it may still be taking it in");
+        e.tend_enters(t0 + Duration::from_millis(1600));
+        assert_eq!(enters(&sent), 1);
+        assert_eq!(typed_events(&e).len(), 1);
+        assert_eq!(typed_events(&e)[0].1.what, "typed-from-page");
+        // Once only.
+        e.tend_enters(t0 + Duration::from_secs(60));
+        assert_eq!(enters(&sent), 1);
+    }
+
+    #[test]
+    fn codex_is_given_enter_by_the_time_limit_which_grows_with_the_paste() {
+        let (mut e, sent) = codex_and_sent();
+        let t0 = to_codex(&mut e, "x");
+        e.tend_enters(t0 + Duration::from_secs(7));
+        assert_eq!(enters(&sent), 0);
+        e.tend_enters(t0 + ENTER_GIVE_UP + Duration::from_millis(100));
+        assert_eq!(enters(&sent), 1);
+        // 3000 characters: not cut short at 8 s.
+        let (mut e, sent) = codex_and_sent();
+        let t0 = to_codex(&mut e, &"y".repeat(3000));
+        e.tend_enters(t0 + ENTER_GIVE_UP + Duration::from_secs(1));
+        assert_eq!(enters(&sent), 0);
+        e.tend_enters(t0 + ENTER_GIVE_UP + Duration::from_secs(10));
+        assert_eq!(enters(&sent), 1);
+    }
+
+    #[test]
+    fn a_codex_enter_is_dropped_if_the_agent_is_started_again_meanwhile() {
+        let (mut e, sent) = codex_and_sent();
+        let t0 = to_codex(&mut e, "build the tower");
         let a = key(&e, 0);
-        let Ok(PageTyped::Sent { .. }) = e.type_from_page(a, "x".into(), vec![], false) else {
-            panic!("sent")
+        // Codex ends (a crash, or /quit) and is started again within the wait.
+        e.ws.handle(AgentEvent::Exited(AgentId(1), crate::agent::Exit { code: 1 }));
+        assert_eq!(e.ws.restart(a), Some(false));
+        // The new program draws its first screen, which may be a question.
+        e.ws.handle(AgentEvent::Output(AgentId(2), b"Trust this folder? 1. Yes 2. No".to_vec()));
+        e.tend_enters(t0 + Duration::from_millis(100));
+        e.tend_enters(t0 + Duration::from_secs(60));
+        assert_eq!(enters(&sent), 0, "never an Enter into the program started again");
+        assert_eq!(typed_events(&e).len(), 1, "said, as not entered");
+    }
+
+    #[test]
+    fn a_codex_enter_is_dropped_if_anything_else_is_typed_into_it_first() {
+        let (mut e, sent) = codex_and_sent();
+        let t0 = to_codex(&mut e, "build the tower");
+        let a = key(&e, 0);
+        assert!(e.ws.send_to(a, b"and also"));
+        e.ws.handle(AgentEvent::Output(AgentId(1), b"build the tower and also".to_vec()));
+        e.tend_enters(t0 + Duration::from_secs(60));
+        assert_eq!(enters(&sent), 0, "the person's half-typed words are not sent for them");
+    }
+
+    #[test]
+    fn a_second_send_to_codex_keeps_one_enter() {
+        let (mut e, sent) = codex_and_sent();
+        to_codex(&mut e, "one");
+        let t0 = to_codex(&mut e, "two");
+        e.ws.handle(AgentEvent::Output(AgentId(1), b"one two".to_vec()));
+        e.tend_enters(t0 + Duration::from_millis(10));
+        e.tend_enters(t0 + Duration::from_secs(60));
+        assert_eq!(enters(&sent), 1);
+    }
+
+    #[test]
+    fn a_hand_off_to_codex_is_sending_until_its_enter_then_sent() {
+        use crate::handoff::CardState;
+        let (mut e, sent) = codex_and_sent();
+        let folder = std::env::temp_dir().join(format!("lillignode-enter-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&folder).unwrap();
+        e.allow_handoffs(folder.clone());
+        let id = e.propose_handoff(Some("lead".into()), "codex".into(), "build the tower".into()).unwrap();
+        let card = |e: &Engine<Fake>| {
+            e.handoffs.as_ref().unwrap().0.cards.iter().find(|c| c.id == id).unwrap().clone()
         };
-        let pasted = SystemTime::now();
-        e.tend_enters(pasted + Duration::from_secs(7));
-        assert!(!got(&sent).iter().any(|(_, s)| s == "\r"));
-        e.tend_enters(pasted + ENTER_GIVE_UP + Duration::from_millis(100));
-        assert_eq!(got(&sent).iter().filter(|(_, s)| s == "\r").count(), 1);
+        let check = card(&e).check();
+        let now = SystemTime::now();
+        e.handoff_act(&id, &check, "approve", now).unwrap();
+        e.tend_handoffs(now + Duration::from_secs(11), std::time::Instant::now());
+        let t0 = std::time::Instant::now();
+        assert!(matches!(card(&e).state, CardState::Sending { .. }), "{:?}", card(&e).state);
+        assert_eq!(enters(&sent), 0);
+        e.ws.handle(AgentEvent::Output(AgentId(1), b"build the tower".to_vec()));
+        e.tend_enters(t0 + Duration::from_millis(10));
+        e.tend_enters(t0 + Duration::from_secs(1));
+        assert_eq!(enters(&sent), 1);
+        assert!(matches!(card(&e).state, CardState::Sent { .. }), "{:?}", card(&e).state);
+        let _ = std::fs::remove_dir_all(folder);
     }
 
     #[test]
@@ -2053,7 +2215,8 @@ mod tests {
         let (a, b) = (key(&e, 0), key(&e, 1));
         // One line, to the second agent while the first is in front: typed,
         // tabs as spaces, then Enter. Nothing goes to any other agent.
-        let Ok(PageTyped::Sent { sent: s, entered }) = e.type_from_page(b, "do\tthis".into(), vec![], false)
+        let Ok(PageTyped::Sent { sent: s, entered, .. }) =
+            e.type_from_page(b, "do\tthis".into(), vec![], false)
         else {
             panic!("sent")
         };
@@ -2175,7 +2338,7 @@ mod tests {
 
         let (mut e, sent) = engine_and_sent(&["state=idle"]);
         let a = key(&e, 0);
-        let Ok(PageTyped::Sent { sent: s, entered: true }) =
+        let Ok(PageTyped::Sent { sent: s, entered: true, .. }) =
             e.type_from_page(a, "one\ntwo".into(), vec![], true)
         else {
             panic!("sent")

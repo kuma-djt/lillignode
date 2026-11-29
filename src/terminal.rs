@@ -92,6 +92,9 @@ pub struct Terminal {
     /// When its text or colours last changed. The cursor moving, or being
     /// shown and hidden as a blinking cursor is, does not count.
     text_changed_at: Option<std::time::SystemTime>,
+    /// How many times the screen has changed, as `changed_at` moves: a count
+    /// no clock can set back.
+    changes: u64,
 }
 
 /// A colour of text or of what is behind it, as the agent asked for it.
@@ -163,6 +166,7 @@ impl Terminal {
             parser: vt100::Parser::new_with_callbacks(nz(rows), nz(cols), HISTORY_ROWS, replies),
             changed_at: None,
             text_changed_at: None,
+            changes: 0,
         }
     }
 
@@ -198,6 +202,12 @@ impl Terminal {
         self.changed_at
     }
 
+    /// How many times the screen has changed, by the same rule as
+    /// `screen_changed_at`, since this terminal began.
+    pub fn changes(&self) -> u64 {
+        self.changes
+    }
+
     /// Take in output from the agent. Returns anything that must be sent
     /// back to the agent in answer; empty most of the time.
     #[must_use = "replies must be sent to the agent or it may wait forever"]
@@ -216,6 +226,7 @@ impl Terminal {
         }
         if text != text_before || cursor != cursor_before {
             self.changed_at = Some(now);
+            self.changes += 1;
         }
         std::mem::take(&mut self.parser.callbacks_mut().pending)
     }

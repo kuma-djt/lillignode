@@ -1031,10 +1031,12 @@ impl<B: AgentBackend> App<B> {
             return refused("There is nothing to send: the box is empty. Nothing was sent.".to_string());
         }
         let answer = match self.engine.type_from_page(key, text, left_out, agreed) {
-            Ok(PageTyped::Sent { sent, entered }) => {
+            Ok(PageTyped::Sent { sent, entered, enter_follows }) => {
                 let how = if sent.how == SentAs::LineByLine { " line by line" } else { "" };
                 let enter = if entered {
                     ", then Enter."
+                } else if enter_follows {
+                    ". Enter follows once it has taken the words in."
                 } else {
                     ". Enter was not sent after it: the agent stopped just then."
                 };

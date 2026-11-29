@@ -68,6 +68,8 @@ pub struct Entry {
     /// whose cost Lillignode cannot read at all.
     usage: Option<cost::Reader>,
     id: Option<AgentId>,
+    /// How many times anything has been sent to it: typing, a paste, Enter.
+    sends: u64,
     /// Set while a resume is unproven: when it was started.
     resuming_since: Option<Instant>,
     /// The user has been told this conversation passed their cost warning.
@@ -75,6 +77,16 @@ pub struct Entry {
 }
 
 impl Entry {
+    /// The running program's own id: a new one after each start.
+    pub fn process(&self) -> Option<AgentId> {
+        self.id
+    }
+
+    /// How many times anything has been sent to it.
+    pub fn sends(&self) -> u64 {
+        self.sends
+    }
+
     pub fn key(&self) -> AgentKey {
         self.key
     }
@@ -740,6 +752,7 @@ impl<B: AgentBackend> Workspace<B> {
             id,
             resuming_since,
             cost_warned: false,
+            sends: 0,
         };
         (entry, continuing)
     }
@@ -861,6 +874,7 @@ impl<B: AgentBackend> Workspace<B> {
             id: Some(id),
             resuming_since: None,
             cost_warned: false,
+            sends: 0,
         });
         if front || self.entries.len() == 1 {
             self.bring_to_front(self.entries.len() - 1);
@@ -1045,6 +1059,7 @@ impl<B: AgentBackend> Workspace<B> {
     pub fn send_to(&mut self, key: AgentKey, bytes: &[u8]) -> bool {
         let Some(entry) = self.entries.iter_mut().find(|e| e.key == key) else { return false };
         let (Some(id), Status::Running) = (entry.id, &entry.status) else { return false };
+        entry.sends += 1;
         entry.term.scroll_to_live();
         // Once the user is using it, the resume worked.
         entry.resuming_since = None;
