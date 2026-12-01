@@ -84,6 +84,7 @@ environment.
 More for the page (the first two are off unless you add them):
   \"page_can_start\": true   start a saved team from the page
   \"page_settings\": true    show the tool servers each agent of yours has (read only)
+  \"tell_sender\": true      tell an agent what became of its hand-off, and the lead when it is done
   \"lead_gnomes\": \"<folder>\" the catch-up line and hand-off checklist (two scripts, no model)
   \"page_notify\": true      a browser notification when an agent needs you
   \"page_look\": \"cards\"     or \"soft\", \"bold\", \"plain\", \"next\" (the new look, to try)
@@ -468,6 +469,9 @@ fn main() -> ExitCode {
     }
     if let (Some(dir), true) = (&page_folder, app.config.handoffs) {
         app.engine.allow_handoffs(dir.clone());
+        if app.config.tell_sender {
+            app.engine.tell_senders();
+        }
     }
     // The lead gnomes, if the settings name their folder: two scripts, run
     // with this machine's Python. What they say is shown on the page only.
@@ -568,6 +572,7 @@ fn main() -> ExitCode {
             // The folder Lillignode was started in decides each agent's
             // project servers.
             connector: app.config.connector,
+            tell_sender: app.config.tell_sender,
             settings: app.config.page_settings.then(|| {
                 let folder = std::env::current_dir().unwrap_or_default();
                 let read: page::Settings =
@@ -769,6 +774,7 @@ mod tests {
             "page_can_act",
             "page_can_start",
             "page_settings",
+            "tell_sender",
             "lead_gnomes",
             "page_notify",
             "page_look",

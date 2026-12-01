@@ -223,6 +223,8 @@ pub struct Ways {
     pub settings: Option<Settings>,
     /// Whether each agent started is given the connector (for the setup review).
     pub connector: bool,
+    /// Whether senders and the lead are told what became of hand-offs (for the setup review).
+    pub tell_sender: bool,
 }
 
 /// The last answer about the agents' tool servers, and when it was read.
@@ -244,6 +246,7 @@ impl From<Option<Typing>> for Ways {
             agents: Vec::new(),
             settings: None,
             connector: false,
+            tell_sender: false,
         }
     }
 }
@@ -443,6 +446,7 @@ struct Serving {
     /// The agents' tool servers, and the last answer with when it was read.
     settings: Option<(Settings, Mutex<LastRead>)>,
     connector: bool,
+    tell_sender: bool,
     /// Agents' pictures, from the `faces` folder beside the workspace.
     faces: Mutex<crate::faces::Faces>,
 }
@@ -540,8 +544,19 @@ pub fn serve(
     folder: Option<&Path>,
     ways: impl Into<Ways>,
 ) -> Result<Served, String> {
-    let Ways { typing, acting, adapter, starting, look, notify, handing, agents, settings, connector } =
-        ways.into();
+    let Ways {
+        typing,
+        acting,
+        adapter,
+        starting,
+        look,
+        notify,
+        handing,
+        agents,
+        settings,
+        connector,
+        tell_sender,
+    } = ways.into();
     let sends = typing.is_some() || acting.is_some() || starting.is_some() || handing.is_some();
     let listener = listen_alone(port).map_err(|e| e.to_string())?;
     let address = listener.local_addr().map_err(|e| e.to_string())?;
@@ -576,6 +591,7 @@ pub fn serve(
         agents,
         settings: settings.map(|read| (read, Mutex::new(None))),
         connector,
+        tell_sender,
         faces: Mutex::new(crate::faces::Faces::beside(folder)),
     });
     let open = Arc::new(AtomicUsize::new(0));
@@ -952,6 +968,7 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
             let mut shown = shown;
             shown["starting"] = json!(serving.starting.as_ref().and(token));
             shown["connector"] = json!(serving.connector);
+            shown["tell_sender"] = json!(serving.tell_sender);
             shown["agents"] = json!(serving
                 .agents
                 .iter()
@@ -2184,6 +2201,7 @@ mod tests {
                 agents: Vec::new(),
                 settings: None,
                 connector: false,
+                tell_sender: false,
             },
         )
         .unwrap();
@@ -2358,6 +2376,7 @@ mod tests {
                         agents: Vec::new(),
                         settings: None,
                         connector: false,
+                        tell_sender: false,
                     },
                 )
                 .unwrap(),

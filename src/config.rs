@@ -198,6 +198,10 @@ pub struct Config {
     /// `"connector": true`, which needs `handoffs`: each agent Lillignode
     /// starts is given the local connector for its run (`src/connector.rs`).
     pub connector: bool,
+    /// Tell the agent that proposed a hand-off what became of it, and the
+    /// lead when the receiver finishes: one line each, from Lillignode, as
+    /// information. Off unless `"tell_sender": true` (needs `"handoffs"`).
+    pub tell_sender: bool,
     /// How the first screen is laid out: "wide" (down the left) unless the
     /// settings name "beside" or "stacked".
     pub welcome_look: WelcomeLook,
@@ -303,6 +307,7 @@ impl Default for Config {
             keep_running: false,
             handoffs: false,
             connector: false,
+            tell_sender: false,
             claude_supervisor: false,
             claude_background_all: false,
             welcome_look: WelcomeLook::Wide,
@@ -363,6 +368,7 @@ struct File {
     keep_running: Option<bool>,
     handoffs: Option<bool>,
     connector: Option<bool>,
+    tell_sender: Option<bool>,
     claude_supervisor: Option<bool>,
     claude_background_all: Option<bool>,
     welcome_look: Option<String>,
@@ -500,6 +506,12 @@ fn parse(text: &str) -> Result<Config, String> {
     config.connector = match file.connector {
         Some(true) if !config.handoffs => {
             return Err("add \"handoffs\": true, or take out \"connector\", which needs it".to_string())
+        }
+        on => on.unwrap_or(false),
+    };
+    config.tell_sender = match file.tell_sender {
+        Some(true) if !config.handoffs => {
+            return Err("add \"handoffs\": true, or take out \"tell_sender\", which needs it".to_string());
         }
         on => on.unwrap_or(false),
     };

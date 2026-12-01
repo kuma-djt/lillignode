@@ -388,6 +388,37 @@ const ENTER_SETTLED: std::time::Duration = std::time::Duration::from_millis(500)
 const ENTER_GIVE_UP: std::time::Duration = std::time::Duration::from_secs(8);
 const ENTER_GIVE_UP_PER_CHAR: std::time::Duration = std::time::Duration::from_millis(3);
 
+/// Lines Lillignode types to agents, as information, when the settings ask:
+/// to the agent that proposed a hand-off, what became of it; to the lead,
+/// when the agent it went to has finished.
+#[derive(Default)]
+struct Notes {
+    /// Waiting to be typed: to which agent (its key number), and the line.
+    waiting: Vec<(u64, String, std::time::Instant)>,
+    /// Hand-offs sent and watched for their receiver finishing: card id,
+    /// receiver's key number, sender's name, receiver's name, and whether
+    /// the receiver has been seen working since.
+    watched: Vec<(String, u64, String, String, bool, std::time::Instant)>,
+    /// Cards already watched, so none is watched twice.
+    seen: std::collections::HashSet<String>,
+}
+
+/// How long a note may wait for its agent to be free before it is let go.
+const NOTE_WAITS: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+/// How long a sent hand-off is watched for its receiver finishing.
+const WATCH_FOR: std::time::Duration = std::time::Duration::from_secs(4 * 3600);
+
+/// A name from a card, made safe to put in a line: no control characters, short.
+fn note_name(s: &str) -> String {
+    let t: String = s.chars().filter(|c| !c.is_control()).collect();
+    let t = t.trim();
+    if t.chars().count() > 60 {
+        t.chars().take(59).chain(['…']).collect()
+    } else {
+        t.to_string()
+    }
+}
+
 /// An agent's status as the re-entry gnome reads it.
 fn lead_status_word(e: &Entry) -> &'static str {
     match (e.needs_you(), e.own_status()) {
@@ -465,6 +496,8 @@ pub struct Engine<B: AgentBackend> {
     crew_text: Option<String>,
     /// The lead gnomes, when the settings name them.
     lead: Option<Lead>,
+    /// Lines to type to agents, from Lillignode, as information (see `tell_sender`).
+    notes: Option<Notes>,
     /// Approved hand-offs held back by the person's unfinished line: card id, agent's label.
     draft_waits: std::collections::HashMap<String, String>,
     /// Quitting is to stop every agent, even those the background host
@@ -517,6 +550,7 @@ impl<B: AgentBackend> Engine<B> {
             crew_written: None,
             crew_text: None,
             lead: None,
+            notes: None,
             draft_waits: std::collections::HashMap::new(),
             stop_on_quit: false,
             background_all: false,
@@ -531,6 +565,137 @@ impl<B: AgentBackend> Engine<B> {
     /// Hands the engine the advisory helper the settings name.
     pub fn set_helper(&mut self, helper: Helper) {
         self.helper = Some(helper);
+    }
+
+    /// Tells the sender what became of its hand-off, and the lead when the
+    /// receiver finishes (see `Notes`).
+    pub fn tell_senders(&mut self) {
+        self.notes = Some(Notes::default());
+    }
+
+    /// One line for the agent a card names as its sender, if that is an
+    /// agent here and not the person. The line is Lillignode's own words.
+    fn note_to_sender(&mut self, from: Option<&str>, what: &str) {
+        let Some(from) = from else { return };
+        if from.trim().eq_ignore_ascii_case(crate::connector::TO_YOU) {
+            return;
+        }
+        let Some(key) = self.handoff_target(from) else { return };
+        let Some(notes) = self.notes.as_mut() else { return };
+        notes.waiting.push((
+            key.number(),
+            format!("[From Lillignode, for your information; nothing to do] {what}"),
+            std::time::Instant::now(),
+        ));
+    }
+
+    /// Types each waiting note once its agent is free: running, its own
+    /// status Idle or Done (never while it works, and never while it needs
+    /// you, where typed words could answer its question), and no unfinished
+    /// line of the person's in it. Watches each hand-off sent, and tells the
+    /// lead once its receiver has worked and then stopped.
+    fn tend_notes(&mut self, clock: std::time::Instant) {
+        use crate::handoff::CardState;
+        if self.notes.is_none() {
+            return;
+        }
+        // Hand-offs just sent: watched for their receiver finishing.
+        let sent: Vec<(String, u64, String, String)> = match &self.handoffs {
+            Some((cards, _)) => cards
+                .cards
+                .iter()
+                .filter_map(|c| match &c.state {
+                    CardState::Sent { to_label, .. } => {
+                        let agent = self.handoff_target(&c.to).map(|k| k.number())?;
+                        Some((c.id.clone(), agent, c.from.clone().unwrap_or_default(), to_label.clone()))
+                    }
+                    _ => None,
+                })
+                .collect(),
+            None => Vec::new(),
+        };
+        let free = |e: &Entry| {
+            e.is_running()
+                && e.needs_you().is_none()
+                && matches!(e.own_status(), Some(AgentStatus::Idle | AgentStatus::Done))
+        };
+        let working =
+            |e: &Entry| matches!(e.own_status(), Some(AgentStatus::Working | AgentStatus::WorkingQuiet(_)));
+        let lead = self.ws.lead().map(|k| k.number());
+        let mut finished: Vec<String> = Vec::new();
+        {
+            let notes = self.notes.as_mut().expect("checked");
+            for (id, agent, from, to) in sent {
+                if notes.seen.insert(id.clone()) {
+                    notes.watched.push((id, agent, from, to, false, clock));
+                }
+            }
+            let entries = self.ws.entries();
+            notes.watched.retain_mut(|(_, agent, from, to, seen_working, since)| {
+                let Some(e) = entries.iter().find(|e| e.key().number() == *agent) else { return false };
+                if clock.duration_since(*since) > WATCH_FOR || !e.is_running() {
+                    return false;
+                }
+                if working(e) {
+                    *seen_working = true;
+                    return true;
+                }
+                if *seen_working && free(e) {
+                    finished.push(format!(
+                        "{} has finished the hand-off from {}.",
+                        note_name(to),
+                        if from.is_empty() {
+                            "an agent that did not say".to_string()
+                        } else {
+                            note_name(from)
+                        }
+                    ));
+                    return false;
+                }
+                true
+            });
+            if let Some(lead) = lead {
+                for line in finished.drain(..) {
+                    notes.waiting.push((
+                        lead,
+                        format!("[From Lillignode, for your information; nothing to do] {line}"),
+                        clock,
+                    ));
+                }
+            }
+            notes.waiting.retain(|(_, _, at)| clock.duration_since(*at) <= NOTE_WAITS);
+        }
+        // One note per agent per tick, and only to an agent that is free.
+        let mut typed_to: Vec<u64> = Vec::new();
+        let waiting = std::mem::take(&mut self.notes.as_mut().expect("checked").waiting);
+        let mut keep = Vec::new();
+        for (agent, line, at) in waiting {
+            let ready = !typed_to.contains(&agent)
+                && !self.enter_due.iter().any(|d| d.agent.number() == agent)
+                && self
+                    .ws
+                    .entries()
+                    .iter()
+                    .find(|e| e.key().number() == agent)
+                    .is_some_and(|e| free(e) && !self.ws.has_draft(e.key()));
+            if !ready {
+                keep.push((agent, line, at));
+                continue;
+            }
+            let label = self
+                .ws
+                .entries()
+                .iter()
+                .find(|e| e.key().number() == agent)
+                .map(Entry::label)
+                .unwrap_or_default();
+            if self.send_handoff(agent, &label, line).is_ok() {
+                typed_to.push(agent);
+            }
+        }
+        if let Some(notes) = self.notes.as_mut() {
+            notes.waiting.extend(keep);
+        }
     }
 
     /// Hands the engine the lead gnomes (see `lead_gnomes`).
@@ -836,9 +1001,28 @@ impl<B: AgentBackend> Engine<B> {
                 card.state = CardState::Dismissed;
                 "Dismissed: nothing was sent.".to_string()
             }
+            // Revised on the page: its new words are a new card; this one goes.
+            ("revise", CardState::Waiting | CardState::NotSent(_)) => {
+                self.draft_waits.remove(id);
+                card.state = CardState::Dismissed;
+                "Replaced by the revised card: nothing was sent.".to_string()
+            }
+            // On hold: it stays waiting; only the sender is told.
+            ("hold", CardState::Waiting | CardState::NotSent(_)) => "On hold: nothing was sent.".to_string(),
             (_, state) => return Err(format!("that cannot be done to a hand-off that is {}", state.slug())),
         };
+        let (from, to) = (card.from.clone(), note_name(&card.to));
         cards.finished();
+        let told = match action {
+            "approve" => Some(format!("The person approved your hand-off to {to}. It is typed to {to} in ten seconds, unless they undo it.")),
+            "undo" => Some(format!("The person undid your hand-off to {to}. Nothing was sent to {to}.")),
+            "hold" => Some(format!("The person put your hand-off to {to} on hold. Nothing was sent to {to} yet.")),
+            "revise" => Some(format!("The person revised the words of your hand-off to {to}; a new card with their words replaces it. Nothing was sent yet.")),
+            _ => None,
+        };
+        if let Some(what) = told {
+            self.note_to_sender(from.as_deref(), &what);
+        }
         Ok(said)
     }
 
@@ -1098,6 +1282,7 @@ impl<B: AgentBackend> Engine<B> {
         self.consult_helper(SystemTime::now(), std::time::Instant::now());
         self.tend_lead(SystemTime::now(), std::time::Instant::now());
         self.tend_handoffs(SystemTime::now(), std::time::Instant::now());
+        self.tend_notes(std::time::Instant::now());
         self.tend_enters(std::time::Instant::now());
         self.write_crew(std::time::Instant::now());
         let mut said = Vec::new();
@@ -2473,6 +2658,75 @@ mod tests {
     }
 
     /// Plain programs with hand-offs on, and one card proposed to `to`.
+    #[test]
+    fn the_sender_is_told_only_when_the_settings_ask_and_only_once_it_is_free() {
+        // a and b are idle; b proposes a hand-off to a.
+        let (mut e, sent, id, folder) = with_a_card("a");
+        let check = card_of(&e, &id).check();
+        e.handoff_act(&id, &check, "approve", SystemTime::now()).unwrap();
+        e.tend_notes(std::time::Instant::now());
+        assert!(got(&sent).iter().all(|(_, t)| !t.contains("From Lillignode")), "off: nothing told");
+        let (mut e, sent, id, folder2) = with_a_card("a");
+        e.tell_senders();
+        // b is working: the note waits.
+        e.ws.handle(AgentEvent::Output(AgentId(2), b"\x1b]7501;state=working\x1b\\".to_vec()));
+        let check = card_of(&e, &id).check();
+        e.handoff_act(&id, &check, "approve", SystemTime::now()).unwrap();
+        e.tend_notes(std::time::Instant::now());
+        assert!(
+            got(&sent).iter().all(|(n, t)| !(*n == 2 && t.contains("From Lillignode"))),
+            "b works: it waits"
+        );
+        e.ws.handle(AgentEvent::Output(AgentId(2), b"\x1b]7501;state=idle\x1b\\".to_vec()));
+        e.tend_notes(std::time::Instant::now());
+        let to_b: Vec<String> = got(&sent).into_iter().filter(|(n, _)| *n == 2).map(|(_, t)| t).collect();
+        assert!(to_b.iter().any(|t| t.contains("[From Lillignode, for your information; nothing to do] The person approved your hand-off to a")), "{to_b:?}");
+        let _ = std::fs::remove_dir_all(folder);
+        let _ = std::fs::remove_dir_all(folder2);
+    }
+
+    #[test]
+    fn the_lead_is_told_once_the_receiver_has_worked_and_stopped() {
+        use crate::handoff::CardState;
+        let (mut e, sent, id, folder) = with_a_card("a");
+        e.tell_senders();
+        let b = e.ws.entries().iter().find(|x| x.name() == "b").map(Entry::key).unwrap();
+        e.ws.toggle_lead(b);
+        // As if sent to a: the card is Sent; a then works, then stops.
+        if let Some((cards, _)) = &mut e.handoffs {
+            cards.get_mut(&id).unwrap().state =
+                CardState::Sent { at: SystemTime::now(), to_label: "a (work)".into() };
+        }
+        e.tend_notes(std::time::Instant::now());
+        e.ws.handle(AgentEvent::Output(AgentId(1), b"]7501;state=working\\".to_vec()));
+        e.tend_notes(std::time::Instant::now());
+        assert!(got(&sent).iter().all(|(_, t)| !t.contains("has finished")), "still working: nothing yet");
+        e.ws.handle(AgentEvent::Output(AgentId(1), b"]7501;state=idle\\".to_vec()));
+        e.tend_notes(std::time::Instant::now());
+        e.tend_notes(std::time::Instant::now());
+        let to_lead: Vec<String> = got(&sent).into_iter().filter(|(n, _)| *n == 2).map(|(_, t)| t).collect();
+        assert!(
+            to_lead.iter().any(|t| t.contains("a (work) has finished the hand-off from b.")),
+            "{to_lead:?}"
+        );
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn a_note_is_never_typed_into_an_agent_that_needs_you() {
+        let (mut e, sent, id, folder) = with_a_card("a");
+        e.tell_senders();
+        e.ws.handle(AgentEvent::Output(
+            AgentId(2),
+            b"\x1b]7501;state=blocked:kind=permission\x1b\\".to_vec(),
+        ));
+        let check = card_of(&e, &id).check();
+        e.handoff_act(&id, &check, "hold", SystemTime::now()).unwrap();
+        e.tend_notes(std::time::Instant::now());
+        assert!(got(&sent).iter().all(|(n, _)| *n != 2), "b needs you: nothing typed into it");
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
     fn with_a_card(to: &str) -> (Engine<Fake>, Sent, String, std::path::PathBuf) {
         let (mut e, sent) = engine_and_sent(&["state=idle", "state=idle"]);
         let folder = std::env::temp_dir().join(format!("lillignode-card-{}", uuid::Uuid::new_v4().simple()));

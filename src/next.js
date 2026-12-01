@@ -531,7 +531,7 @@
         const words = wordsDraft;
         // The revised words become a new card, waiting like any other; the old one is dismissed.
         hand({ action: "propose", to: c.to_label || c.to, from: (c.from || "Unknown") + ", revised by you", words }).then((heard) => {
-          if (heard && heard.outcome === "sent") { revising = null; wordsDraft = ""; hand({ action: "dismiss", id: c.id, check: c.check }, true); }
+          if (heard && heard.outcome === "sent") { revising = null; wordsDraft = ""; hand({ action: "revise", id: c.id, check: c.check }, true); }
         });
       }), btn("Back", "qui", () => { revising = null; boardSign = ""; drawBoard(); }));
       card.append(box, acts);
@@ -546,7 +546,7 @@
       acts.append(btn(c.state === "not-sent" ? "Approve again" : "Approve", "pri", () => hand({ action: "approve", id: c.id, check: c.check })),
         btn("Revise", "sec", () => { revising = "hand:" + c.id; wordsDraft = c.words; boardSign = ""; drawBoard(); }),
         h("span", "grow"),
-        btn("Hold", "sec", () => { heldHere.add(c.id); boardSign = ""; drawBoard(); }));
+        btn("Hold", "sec", () => { heldHere.add(c.id); hand({ action: "hold", id: c.id, check: c.check }, true); boardSign = ""; drawBoard(); }));
     }
     card.append(acts);
     return card;
@@ -942,6 +942,12 @@
     if (free.children.length === 1) free.append(h("div", "rule d", "—"));
     if (own.children.length === 1) own.append(h("div", "rule d", "—"));
     two.append(free, own); sheet.append(two);
+    // What Lillignode itself types into agents, when the settings ask.
+    if (teams && teams.tell_sender) {
+      const told = h("div", "grp");
+      told.append(h("p", "h3", "Lillignode types, as information"), h("p", "", "To the agent that proposed a hand-off: one line saying whether you approved, undid, held or revised it. To the lead: one line when the receiving agent finishes. Only when that agent is idle or done, never while it needs you."));
+      sheet.append(told);
+    }
     const spend = h("div", "grp"); spend.append(h("p", "h3", "Spend"), h("p", "", "Unknown: no record of past runs"));
     sheet.append(spend);
     const acts = h("div", "acts");
