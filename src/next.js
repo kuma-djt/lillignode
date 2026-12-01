@@ -181,47 +181,94 @@
   }
 
   // ---------- the crew ----------
+  // The list keeps one row per agent and changes it in place: a row the
+  // person is pressing, or that has the keyboard, is never swapped out under
+  // them, however often the state comes in. Rows are added, removed or moved
+  // only when the list itself changes.
   const side = $("side");
+  const sideTop = h("div", "sidetop"), rowsBox = h("div", "rows");
+  side.append(sideTop, rowsBox);
+  const rowEls = new Map(); // key -> { row, sig }
+  let topSig = null;
+  function filterBar(text, clear) {
+    const bar = h("div", "filterbar");
+    bar.setAttribute("role", "status");
+    bar.append(h("span", "", text), h("span", "grow"), btn("Show all", "qui", clear));
+    return bar;
+  }
   function drawSide() {
-    side.replaceChildren();
-    if (!state) { side.append(h("p", "empty", "Waiting for Lillignode.")); return; }
+    if (!state) {
+      rowEls.clear(); rowsBox.replaceChildren(); topSig = null;
+      sideTop.replaceChildren(h("p", "empty", "Waiting for Lillignode."));
+      return;
+    }
     // On load only: in the page's first eight seconds (the lines come a moment after the first state).
     if (!catchup.shownOnce && performance.now() > 8000) catchup.shownOnce = true;
     if (!catchup.shownOnce && state.agents.some((a) => a.catch_up && (a.catch_up.needs === "permission" || a.catch_up.needs === "answer"))) { catchup.open = true; catchup.shownOnce = true; }
-    if (catchup.open && state.agents.some((a) => a.running && a.catch_up)) side.append(catchupBox());
     let list = state.agents;
     if (filterNeed) list = list.filter((a) => a.running && a.needs_you);
     if (findWords) list = list.filter((a) => (a.label || "").toLowerCase().includes(findWords));
-    if (!list.length) { side.append(h("p", "empty", state.agents.length ? "None." : "No agents yet.")); return; }
-    const shown = shownKey();
-    for (const a of list) {
-      const s = stateOf(a);
-      const row = h("button", "arow");
-      row.type = "button";
-      row.dataset.key = a.key;
-      if (a.key === shown) row.classList.add("on");
-      if (s === "idle" || s === "unknown") row.classList.add("quiet");
-      if (s === "exit") row.classList.add("gone");
-      const lastSeen = seen.get(a.key);
-      if (a.key !== shown && a.text_changed_at && lastSeen !== undefined && a.text_changed_at > lastSeen) row.classList.add("new");
-      const nm = h("span", "nm", a.name);
-      nm.append(h("span", "fd", a.folder || ""));
-      row.append(ico(progOf(a), a.lead), nm, h("span", "age", short(since(a.reported_at != null ? a.reported_at : a.text_changed_at))), sign(s));
-      row.title = a.label + ": " + (a.words || WORD[s]);
-      const before = prevState.get(a.key);
-      if (before && before !== s) { row.classList.add("flash"); }
-      prevState.set(a.key, s);
-      row.addEventListener("click", () => choose(a.key));
-      row.addEventListener("keydown", (e) => {
-        if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-          e.preventDefault();
-          const rows = [...side.querySelectorAll(".arow")];
-          const i = rows.indexOf(row) + (e.key === "ArrowDown" ? 1 : -1);
-          if (rows[i]) rows[i].focus();
-        }
-      });
-      side.append(row);
+    // Above the rows: the catch-up box, and a bar saying any filter is on and how to clear it.
+    const showCatchup = catchup.open && state.agents.some((a) => a.running && a.catch_up);
+    const onBoard = needCount() - state.agents.filter((a) => a.running && a.needs_you).length;
+    const sig = JSON.stringify([showCatchup && state.agents.map((a) => [a.key, a.catch_up, a.words]), filterNeed, findWords, list.length, state.agents.length, onBoard]);
+    if (sig !== topSig) {
+      topSig = sig;
+      const parts = [];
+      if (showCatchup) parts.push(catchupBox());
+      if (filterNeed) {
+        const what = list.length ? "Showing only agents that need you." : onBoard > 0 ? "No agent needs you; " + onBoard + " on the Board." : "Nothing needs you now.";
+        parts.push(filterBar(what, () => { filterNeed = false; draw(); }));
+      }
+      if (findWords) parts.push(filterBar("Showing agents matching \u201c" + findWords + "\u201d.", () => { find.value = ""; findWords = ""; drawSide(); }));
+      if (!list.length && !filterNeed) parts.push(h("p", "empty", state.agents.length ? "None." : "No agents yet."));
+      sideTop.replaceChildren(...parts);
     }
+    const shown = shownKey();
+    const keep = new Set(list.map((a) => a.key));
+    for (const [k, e] of rowEls) if (!keep.has(k)) { e.row.remove(); rowEls.delete(k); }
+    list.forEach((a, i) => {
+      const s = stateOf(a);
+      const lastSeen = seen.get(a.key);
+      const fresh = a.key !== shown && a.text_changed_at && lastSeen !== undefined && a.text_changed_at > lastSeen;
+      const age = short(since(a.reported_at != null ? a.reported_at : a.text_changed_at));
+      const rowSig = JSON.stringify([a.name, a.folder, a.lead, a.kind, s, a.key === shown, fresh, age, a.label, a.words]);
+      let e = rowEls.get(a.key);
+      if (!e) {
+        const row = h("button", "arow");
+        row.type = "button";
+        row.dataset.key = a.key;
+        row.addEventListener("click", () => choose(Number(row.dataset.key)));
+        row.addEventListener("keydown", (ev) => {
+          if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {
+            ev.preventDefault();
+            const rows = [...rowsBox.querySelectorAll(".arow")];
+            const j = rows.indexOf(row) + (ev.key === "ArrowDown" ? 1 : -1);
+            if (rows[j]) rows[j].focus();
+          }
+        });
+        e = { row, sig: null };
+        rowEls.set(a.key, e);
+      }
+      const row = e.row;
+      if (e.sig !== rowSig) {
+        e.sig = rowSig;
+        row.classList.toggle("on", a.key === shown);
+        row.classList.toggle("quiet", s === "idle" || s === "unknown");
+        row.classList.toggle("gone", s === "exit");
+        row.classList.toggle("new", !!fresh);
+        const nm = h("span", "nm", a.name);
+        nm.append(h("span", "fd", a.folder || ""));
+        // Only the row's insides change: the row itself, and the keyboard on it, stay.
+        row.replaceChildren(ico(progOf(a), a.lead), nm, h("span", "age", age), sign(s));
+        row.title = a.label + ": " + (a.words || WORD[s]);
+      }
+      const before = prevState.get(a.key);
+      if (before && before !== s) { row.classList.remove("flash"); void row.offsetWidth; row.classList.add("flash"); }
+      prevState.set(a.key, s);
+      // In order; a row already in its place is not moved.
+      if (rowsBox.children[i] !== row) rowsBox.insertBefore(row, rowsBox.children[i] || null);
+    });
   }
   function choose(key) {
     chosen = key;
@@ -718,7 +765,11 @@
     const named = list.find((t) => t.name.toLowerCase() === startTyped.trim().toLowerCase());
     if (named) return openReview({ team: named });
     if (crew.length) return openReview({ crew });
-    $("start-input").focus();
+    // Nothing to start yet: said, not silent.
+    const f = $("start-input"); f.focus();
+    const hint = $("start").querySelector(".hint");
+    if (hint) hint.textContent = "Pick one or more agents below, or type the name of a saved setup, then press Enter.";
+    said("Pick one or more agents below, or type the name of a saved setup, then press Enter.");
   }
 
   // ---------- the setup review: its crew and its rules, and it asks first ----------
@@ -792,12 +843,13 @@
     sheet.append(spend);
     const acts = h("div", "acts");
     const toStart = agents.filter((a) => !running(a)).length;
-    const why = !team ? "A crew picked here is not a saved setup. Save it as a team in Lillignode's window (the menu key, then s) to start it from this page."
-      : !teams || !teams.starting ? "This page may not start setups: \"page_can_start\" is off in Lillignode's settings."
+    const why = !teams || !teams.starting ? "This page may not start setups: \"page_can_start\" is off in Lillignode's settings."
       : !toStart ? "Every agent in it is already running."
       : "";
     // Nothing to start: no Start at all, the reason on the one dim line.
-    if (toStart) { const startBtn = btn("Start " + toStart + (toStart === 1 ? " agent" : " agents"), "pri", () => startSetup(team, fm.value), why); acts.append(startBtn); }
+    if (toStart) { const startBtn = btn("Start " + toStart + (toStart === 1 ? " agent" : " agents"), "pri", () => startSetup(team, fm.value, team ? null : agents.map((a) => a.label)), why); acts.append(startBtn); }
+    // A crew picked here starts where Lillignode was started, with no options of its own.
+    if (!team) sheet.append(h("p", "d", "A crew picked here starts in the folder Lillignode was started in, each agent with no options of its own; its own settings decide what it asks you first."));
     acts.append(btn("Back", "qui", closeReview));
     sheet.append(acts);
     if (why && (toStart || team)) sheet.append(h("p", "why", toStart ? why : "All running"));
@@ -807,10 +859,11 @@
     fm.focus();
   }
   function closeReview() { $("review").hidden = true; reviewFor = null; }
-  function startSetup(team, firstMessage) {
+  function startSetup(team, firstMessage, crew) {
     const startBtn = $("review").querySelector(".btn.pri"); startBtn.disabled = true;
     const before = new Set(state ? state.agents.map((a) => a.key) : []);
-    post("start", { token: teams.starting, run: String(state ? state.run : ""), name: team.name, shown: team.shown })
+    const body = team ? { name: team.name, shown: team.shown } : { crew };
+    post("start", { token: teams.starting, run: String(state ? state.run : ""), ...body })
       .then((heard) => {
         if (heard.outcome !== "sent") { const p = $("review").querySelector(".why") || h("p", "why"); p.textContent = heard.words; $("review").querySelector(".sheet").append(p); startBtn.disabled = false; return; }
         closeReview(); closeStart(); gnomes.crewStarts();

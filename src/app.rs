@@ -1587,7 +1587,13 @@ impl<B: AgentBackend> App<B> {
     /// Lillignode's own window is asking something or being typed in, so a
     /// start from the page never takes the keyboard or the screen from
     /// whoever is at it. The agent in front stays in front.
-    pub fn start_team_from_page(&mut self, run: &str, name: &str, shown: &str) -> (TypedOutcome, String) {
+    pub fn start_team_from_page(
+        &mut self,
+        run: &str,
+        name: &str,
+        shown: &str,
+        crew: &[String],
+    ) -> (TypedOutcome, String) {
         if !self.config.page_can_start {
             return (TypedOutcome::Refused, "This page cannot start teams. Nothing was started.".to_string());
         }
@@ -1602,13 +1608,73 @@ impl<B: AgentBackend> App<B> {
                     .to_string(),
             );
         }
-        match self.start_team_named(name, Some(shown), false) {
+        let done = if crew.is_empty() {
+            self.start_team_named(name, Some(shown), false)
+        } else {
+            self.start_crew(crew)
+        };
+        match done {
             Ok(words) => {
                 self.notice = Some(format!("From the page: {words}"));
                 (TypedOutcome::Sent, words)
             }
             Err(why) => (TypedOutcome::Refused, why),
         }
+    }
+
+    /// Starts a crew picked on the page, not saved as a team: each agent
+    /// by the name Lillignode knows it by, with the command Lillignode knows
+    /// for it and no options, in the folder Lillignode was started in. A
+    /// name Lillignode does not know starts nothing at all.
+    pub fn start_crew(&mut self, crew: &[String]) -> Result<String, String> {
+        let folder = std::env::current_dir()
+            .map_err(|e| format!("Lillignode's own folder could not be read ({e}). Nothing was started."))?;
+        let mut agents = Vec::new();
+        for name in crew {
+            let Some(known) = crate::guide::AGENTS.iter().find(|a| a.name == name.as_str()) else {
+                return Err(format!(
+                    "\"{}\" is not an agent Lillignode knows. Nothing was started.",
+                    crate::fit::clip(name, 40)
+                ));
+            };
+            if agents.iter().any(|a: &crate::teams::TeamAgent| a.name == known.name) {
+                continue;
+            }
+            let kind = match known.command {
+                "claude" => "claude-code",
+                "codex" => "codex",
+                _ => "program",
+            };
+            agents.push(crate::teams::TeamAgent {
+                name: known.name.to_string(),
+                command: known.command.to_string(),
+                kind: Some(kind.to_string()),
+                args: Vec::new(),
+                folder: folder.clone(),
+            });
+        }
+        if agents.is_empty() {
+            return Err("No agent was picked. Nothing was started.".to_string());
+        }
+        let team = crate::teams::Team { name: "A new crew".to_string(), agents };
+        let done = self.engine.start_team(&team, false);
+        self.say_events();
+        let mut words = if done.started.is_empty() {
+            "Started nothing from the crew.".to_string()
+        } else {
+            format!(
+                "Started the crew: {}, in {}. In new conversations.",
+                done.started.join(", "),
+                folder.display()
+            )
+        };
+        if !done.already.is_empty() {
+            words.push_str(&format!(" Already open, left as they were: {}.", done.already.join(", ")));
+        }
+        for (label, why) in &done.not_started {
+            words.push_str(&format!(" Not started: {label}: {why}."));
+        }
+        Ok(words)
     }
 
     /// Do what the user asked for. The rules about when to ask first and
@@ -3801,36 +3867,40 @@ mod tests {
         crate::teams::save(Some(&folder), app.engine.team_of_open("web")).unwrap();
         let run = app.engine.run().to_string();
         let shown = crate::teams::digest(&crate::teams::read(Some(&folder)).unwrap()[0]);
-        let (outcome, words) = app.start_team_from_page(&run, "web", &shown);
+        let (outcome, words) = app.start_team_from_page(&run, "web", &shown, &[]);
         assert!(
             outcome == TypedOutcome::Refused && words == "This page cannot start teams. Nothing was started."
         );
         app.config.page_can_start = true;
-        let (outcome, words) = app.start_team_from_page("0", "web", &shown);
+        let (outcome, words) = app.start_team_from_page("0", "web", &shown, &[]);
         assert!(outcome == TypedOutcome::Refused && words.contains("started again"), "{words}");
-        let (outcome, words) = app.start_team_from_page(&run, "nope", &shown);
+        let (outcome, words) = app.start_team_from_page(&run, "nope", &shown, &[]);
         assert!(outcome == TypedOutcome::Refused && words.contains("no team called \"nope\""), "{words}");
+        // A crew picked on the page: only agents Lillignode knows, by name, never a command.
+        let (outcome, words) = app.start_team_from_page(&run, "", "", &["calc.exe".to_string()]);
+        assert_eq!(outcome, TypedOutcome::Refused);
+        assert!(words.contains("is not an agent Lillignode knows. Nothing was started."), "{words}");
         // Shown one way, changed since: nothing is started.
-        let (outcome, words) = app.start_team_from_page(&run, "web", "0000000000000000");
+        let (outcome, words) = app.start_team_from_page(&run, "web", "0000000000000000", &[]);
         assert!(
             outcome == TypedOutcome::Refused && words.contains("has changed since it was shown"),
             "{words}"
         );
         // Lillignode's window asking something: the page waits its turn.
         app.mode = Mode::TeamName("we".into());
-        let (outcome, words) = app.start_team_from_page(&run, "web", &shown);
+        let (outcome, words) = app.start_team_from_page(&run, "web", &shown, &[]);
         assert!(outcome == TypedOutcome::Refused && words.contains("asking for a team's name"), "{words}");
         assert!(matches!(&app.mode, Mode::TeamName(typed) if typed == "we"), "the typing is left as it was");
         // The status report open: said so, and how to close it.
         app.mode = Mode::StatusReport;
-        let (_, words) = app.start_team_from_page(&run, "web", &shown);
+        let (_, words) = app.start_team_from_page(&run, "web", &shown, &[]);
         assert_eq!(
             words,
             "Lillignode's window is showing a status report. Press any key there to close it, then press it here \
              again. Nothing was started."
         );
         app.mode = Mode::Normal;
-        let (outcome, words) = app.start_team_from_page(&run, "web", &shown);
+        let (outcome, words) = app.start_team_from_page(&run, "web", &shown, &[]);
         assert!(outcome == TypedOutcome::Sent && words.contains("Already open"), "{words}");
         assert!(
             app.notice.as_deref().unwrap().starts_with("From the page: Started nothing"),
@@ -3858,7 +3928,7 @@ mod tests {
         app.act(Action::ShowTwo);
         let before = (app.engine.ws.focused().unwrap().label(), app.engine.ws.pair());
         let run = app.engine.run().to_string();
-        let (outcome, words) = app.start_team_from_page(&run, "pair", &crate::teams::digest(&team));
+        let (outcome, words) = app.start_team_from_page(&run, "pair", &crate::teams::digest(&team), &[]);
         assert!(outcome == TypedOutcome::Sent, "{words}");
         assert!(
             words.contains("Started the team \"pair\": Claude Code (w).") && words.contains("Already open"),
@@ -3867,7 +3937,7 @@ mod tests {
         assert_eq!(app.engine.ws.entries().len(), 4);
         assert_eq!((app.engine.ws.focused().unwrap().label(), app.engine.ws.pair()), before, "nothing moved");
         // Started again: both are open now.
-        let (_, words) = app.start_team_from_page(&run, "pair", &crate::teams::digest(&team));
+        let (_, words) = app.start_team_from_page(&run, "pair", &crate::teams::digest(&team), &[]);
         assert!(words.starts_with("Started nothing"), "{words}");
         assert_eq!(app.engine.ws.entries().len(), 4);
         let _ = std::fs::remove_dir_all(&folder);

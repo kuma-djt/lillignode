@@ -156,6 +156,10 @@ pub struct Started {
     /// The fingerprint of the team as the page showed it: a team changed
     /// since is not started.
     pub shown: String,
+    /// Or, in place of a saved team, a crew picked on the page: the names
+    /// of agents Lillignode knows ("Claude Code", "Codex", "Grok Build"),
+    /// the lead first. Never a command.
+    pub crew: Vec<String>,
     /// When it arrived.
     pub asked: Instant,
     /// Where to say what became of it.
@@ -1074,8 +1078,12 @@ fn take_acted(stream: &TcpStream, body: &[u8], acting: &Acting, token: &str) -> 
 struct StartBody {
     token: String,
     run: String,
+    #[serde(default)]
     name: String,
+    #[serde(default)]
     shown: String,
+    #[serde(default)]
+    crew: Vec<String>,
 }
 
 /// A team to start, from this page: check its token, pass it on, and say
@@ -1088,8 +1096,14 @@ fn take_started(stream: &TcpStream, body: &[u8], starting: &Starting, token: &st
         return refuse(stream, "403 Forbidden", STALE);
     }
     let (answer, heard) = mpsc::channel();
-    let started =
-        Started { run: sent.run, name: sent.name, shown: sent.shown, asked: Instant::now(), answer };
+    let started = Started {
+        run: sent.run,
+        name: sent.name,
+        shown: sent.shown,
+        crew: sent.crew,
+        asked: Instant::now(),
+        answer,
+    };
     if !starting(started) {
         return refuse(stream, "503 Service Unavailable", "Lillignode is closing. Nothing was started.");
     }

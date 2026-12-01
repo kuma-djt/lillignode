@@ -669,7 +669,7 @@ fn main() -> ExitCode {
                 Msg::Started(started) if started.asked.elapsed() > page::ANSWER_WITHIN => {}
                 Msg::Started(started) => {
                     let (outcome, words) =
-                        app.start_team_from_page(&started.run, &started.name, &started.shown);
+                        app.start_team_from_page(&started.run, &started.name, &started.shown, &started.crew);
                     let _ = started.answer.send(page::TypedAnswer { outcome, words });
                 }
                 Msg::Handed(handed) if handed.asked.elapsed() > page::ANSWER_WITHIN => {}
