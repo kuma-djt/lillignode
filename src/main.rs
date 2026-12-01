@@ -567,6 +567,7 @@ fn main() -> ExitCode {
                 .collect(),
             // The folder Lillignode was started in decides each agent's
             // project servers.
+            connector: app.config.connector,
             settings: app.config.page_settings.then(|| {
                 let folder = std::env::current_dir().unwrap_or_default();
                 let read: page::Settings =

@@ -291,6 +291,65 @@
   const colour = (c) => (c == null ? null : typeof c === "number" ? indexed(c) : "#" + hex(c[0]) + hex(c[1]) + hex(c[2]));
   let drawn = null;
   const term = $("term"), chead = $("chead");
+
+  // ---------- typing in the pane ----------
+  // A click in the agent's pane (or Enter while the pane has the keyboard) sends what is typed
+  // there to that agent, key by key, until Esc or a click elsewhere. A bar says who it goes to.
+  // Only where the page may type. Tabbing onto the pane alone does not start it.
+  const shownAgent = () => (state ? state.agents.find((a) => a.key === shownKey()) : null);
+  const paneKeys = { on: false, agent: null, queue: "", timer: null };
+  const paneBar = h("div", "panebar"); paneBar.hidden = true; paneBar.setAttribute("role", "status");
+  term.parentNode.insertBefore(paneBar, term);
+  const KEYS = { Enter: "\r", Backspace: "\x7f", Tab: "\t", ArrowUp: "\x1b[A", ArrowDown: "\x1b[B", ArrowRight: "\x1b[C", ArrowLeft: "\x1b[D", Delete: "\x1b[3~", Home: "\x1b[H", End: "\x1b[F", PageUp: "\x1b[5~", PageDown: "\x1b[6~" };
+  function paneStart() {
+    const a = shownAgent();
+    if (!a) return;
+    if (!state || !state.typing) { said("This page cannot type to your agents: \"page_can_type\" is off in Lillignode's settings."); return; }
+    if (!a.running) { said(a.name + " has stopped; nothing can be typed to it."); return; }
+    paneKeys.on = true; paneKeys.agent = a.key;
+    term.classList.add("typing");
+    paneBar.replaceChildren(h("span", "", "Typing to " + a.label), h("span", "grow"), h("span", "d", "Esc to leave"));
+    paneBar.hidden = false;
+    if (document.activeElement !== term) term.focus();
+  }
+  function paneStop() {
+    if (!paneKeys.on) return;
+    paneFlush();
+    paneKeys.on = false; paneKeys.agent = null;
+    term.classList.remove("typing"); paneBar.hidden = true;
+  }
+  function paneFlush() {
+    clearTimeout(paneKeys.timer); paneKeys.timer = null;
+    const keys = paneKeys.queue; paneKeys.queue = "";
+    if (!keys || paneKeys.agent === null || !state) return;
+    fetch("send", { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token: state.typing, run: state.run, agent: paneKeys.agent, text: "", agreed: false, keys }), signal: AbortSignal.timeout(10000) })
+      .then((r) => r.json().catch(() => ({})))
+      .then((heard) => { if (heard.outcome && heard.outcome !== "sent") { said(heard.words || "Not typed."); paneStop(); } })
+      .catch(() => { said("No answer from Lillignode; it is not known whether those keys were typed."); paneStop(); });
+  }
+  term.addEventListener("mousedown", () => setTimeout(paneStart, 0));
+  term.addEventListener("blur", () => paneStop());
+  term.addEventListener("paste", (e) => { if (paneKeys.on) { e.preventDefault(); said("To paste, use the message box below: a paste is not typed key by key."); } });
+  term.addEventListener("keydown", (e) => {
+    if (!paneKeys.on) {
+      if (e.key === "Enter" && !e.repeat) { e.preventDefault(); paneStart(); }
+      return;
+    }
+    if (e.key === "Escape") { e.preventDefault(); paneStop(); return; }
+    if (e.isComposing || e.metaKey) return;
+    let k = null;
+    if (e.ctrlKey && !e.altKey && /^[a-z]$/i.test(e.key)) k = String.fromCharCode(e.key.toUpperCase().charCodeAt(0) - 64);
+    else if (e.key === "Tab" && e.shiftKey) k = "\x1b[Z";
+    else if (KEYS[e.key] !== undefined) k = KEYS[e.key];
+    else if (e.key.length === 1 && !e.ctrlKey && !e.altKey) k = e.key;
+    if (k === null) return;
+    e.preventDefault();
+    if (paneKeys.agent !== shownKey()) { paneStop(); return; }
+    paneKeys.queue += k;
+    if (paneKeys.queue.length > 200) paneFlush();
+    else if (!paneKeys.timer) paneKeys.timer = setTimeout(paneFlush, 40);
+  });
   function drawConversation() {
     const key = shownKey();
     const a = state && state.agents.find((x) => x.key === key);
@@ -873,6 +932,12 @@
       const rules = a.runs ? rulesOf(a.runs) : [];
       if (rules.length) for (const r of rules) free.append(h("div", "rule", a.label + " " + r));
       else own.append(h("div", "rule", a.label));
+      // Lillignode's own crew tools: allowed for this run only, where the agent can be told so.
+      if (teams && teams.connector) {
+        const prog = progOfRuns(a.runs) || progOfName(a.label);
+        if (prog === "ring" || prog === "hex") free.append(h("div", "rule", a.label + " Lillignode's list_crew and propose_hand_off, this run only"));
+        else if (prog === "prompt") own.append(h("div", "rule d", a.label + ": Lillignode's crew tools ask, as its own settings say (no way to allow them for one run)"));
+      }
     }
     if (free.children.length === 1) free.append(h("div", "rule d", "—"));
     if (own.children.length === 1) own.append(h("div", "rule d", "—"));

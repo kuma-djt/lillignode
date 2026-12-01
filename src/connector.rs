@@ -340,6 +340,11 @@ fn toml_string(s: &str) -> String {
     out
 }
 
+/// The crew tools allowed to run without asking, where an agent can be told
+/// so for one launch: list_crew only reads, and propose_hand_off only makes
+/// a card the person approves. raise_card is not among them.
+pub const ALLOWED_PER_LAUNCH: [&str; 2] = ["list_crew", "propose_hand_off"];
+
 pub fn attach(
     kind: &str,
     command: &str,
@@ -376,7 +381,13 @@ pub fn attach(
             }
             crate::private::write_whole(kit, &name, &text)
                 .map_err(|e| format!("the kit file could not be written ({e})"))?;
-            Ok(Attach::Args(vec!["--mcp-config".into(), file]))
+            // Lillignode's two crew tools that only read or propose run without
+            // asking, for this launch only; raise_card and everything else ask as
+            // the person's own settings say. Nothing is written to their settings.
+            let mut args: Vec<String> = vec!["--allowedTools".into()];
+            args.extend(ALLOWED_PER_LAUNCH.iter().map(|t| format!("mcp__lillignode__{t}")));
+            args.extend(["--mcp-config".into(), file]);
+            Ok(Attach::Args(args))
         }
         // Through a .cmd launcher no argument may hold a quote, and these must.
         "codex" if launcher => Err("Codex is started here through a .cmd launcher whose codex.exe Lillignode could not find, and the connector cannot be given through it: Codex starts without its crew tools. To have them, set this agent's command to codex.exe itself".into()),
@@ -389,6 +400,11 @@ pub fn attach(
                 toml_string(seat),
                 toml_string(&state)
             ),
+            // The same two tools, approved for this launch only.
+            "-c".into(),
+            format!("mcp_servers.lillignode.tools.{}.approval_mode=\"approve\"", ALLOWED_PER_LAUNCH[0]),
+            "-c".into(),
+            format!("mcp_servers.lillignode.tools.{}.approval_mode=\"approve\"", ALLOWED_PER_LAUNCH[1]),
         ])),
         _ if program.contains("grok") => {
             let text = format!(
@@ -592,8 +608,14 @@ mod tests {
         else {
             panic!()
         };
-        assert_eq!(a[0], "--mcp-config");
-        let file: Value = serde_json::from_str(&std::fs::read_to_string(&a[1]).unwrap()).unwrap();
+        // The two tools that only read or propose, allowed for this launch; then the kit.
+        assert_eq!(
+            a[..3],
+            ["--allowedTools", "mcp__lillignode__list_crew", "mcp__lillignode__propose_hand_off"]
+        );
+        assert!(!a.iter().any(|x| x.contains("raise_card")), "raise_card still asks");
+        assert_eq!(a[3], "--mcp-config");
+        let file: Value = serde_json::from_str(&std::fs::read_to_string(&a[4]).unwrap()).unwrap();
         let args = file["mcpServers"]["lillignode"]["args"].as_array().unwrap().clone();
         assert_eq!(
             args[..4],
@@ -603,6 +625,8 @@ mod tests {
             panic!()
         };
         assert!(c[3].starts_with("mcp_servers.lillignode.args=[\"connector\", \"--seat\", \"say \\\"hi\\\" (x)\", \"--state\", "), "{}", c[3]);
+        assert_eq!(c[5], "mcp_servers.lillignode.tools.list_crew.approval_mode=\"approve\"");
+        assert_eq!(c[7], "mcp_servers.lillignode.tools.propose_hand_off.approval_mode=\"approve\"");
         assert!(
             attach("codex", "C:/npm/codex.cmd", &s, "x", exe, &s.join("kit")).is_err(),
             "a .cmd launcher is said, not started broken"

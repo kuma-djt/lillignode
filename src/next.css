@@ -254,3 +254,6 @@ h1{font-size:30px;line-height:38px;font-weight:600;letter-spacing:-.02em;margin-
 /* An agent's question: its own options, one button each, wrapping. */
 .qcard .opts{flex-wrap:wrap;justify-content:flex-start}
 .qcard .opts .btn{white-space:normal;text-align:left;max-width:100%}
+/* Typing in the pane: who it goes to, and the way out. */
+.panebar{display:flex;align-items:center;gap:var(--s2);padding:var(--s1) var(--s3);font-size:12px;color:var(--text);border:1px solid var(--line);border-bottom:0;border-radius:var(--r-md) var(--r-md) 0 0}
+.term.typing{box-shadow:inset 0 0 0 1.5px var(--focus)!important;cursor:text}

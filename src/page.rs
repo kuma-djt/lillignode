@@ -221,6 +221,8 @@ pub struct Ways {
     /// settings allow it. Runs list commands: asked only when the panel
     /// asks, and at most once in a few seconds.
     pub settings: Option<Settings>,
+    /// Whether each agent started is given the connector (for the setup review).
+    pub connector: bool,
 }
 
 /// The last answer about the agents' tool servers, and when it was read.
@@ -241,6 +243,7 @@ impl From<Option<Typing>> for Ways {
             handing: None,
             agents: Vec::new(),
             settings: None,
+            connector: false,
         }
     }
 }
@@ -439,6 +442,7 @@ struct Serving {
     agents: Vec<(&'static str, bool)>,
     /// The agents' tool servers, and the last answer with when it was read.
     settings: Option<(Settings, Mutex<LastRead>)>,
+    connector: bool,
     /// Agents' pictures, from the `faces` folder beside the workspace.
     faces: Mutex<crate::faces::Faces>,
 }
@@ -536,7 +540,8 @@ pub fn serve(
     folder: Option<&Path>,
     ways: impl Into<Ways>,
 ) -> Result<Served, String> {
-    let Ways { typing, acting, adapter, starting, look, notify, handing, agents, settings } = ways.into();
+    let Ways { typing, acting, adapter, starting, look, notify, handing, agents, settings, connector } =
+        ways.into();
     let sends = typing.is_some() || acting.is_some() || starting.is_some() || handing.is_some();
     let listener = listen_alone(port).map_err(|e| e.to_string())?;
     let address = listener.local_addr().map_err(|e| e.to_string())?;
@@ -570,6 +575,7 @@ pub fn serve(
         handing,
         agents,
         settings: settings.map(|read| (read, Mutex::new(None))),
+        connector,
         faces: Mutex::new(crate::faces::Faces::beside(folder)),
     });
     let open = Arc::new(AtomicUsize::new(0));
@@ -945,6 +951,7 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
             };
             let mut shown = shown;
             shown["starting"] = json!(serving.starting.as_ref().and(token));
+            shown["connector"] = json!(serving.connector);
             shown["agents"] = json!(serving
                 .agents
                 .iter()
@@ -2176,6 +2183,7 @@ mod tests {
                 handing: None,
                 agents: Vec::new(),
                 settings: None,
+                connector: false,
             },
         )
         .unwrap();
@@ -2349,6 +2357,7 @@ mod tests {
                         handing: None,
                         agents: Vec::new(),
                         settings: None,
+                        connector: false,
                     },
                 )
                 .unwrap(),
