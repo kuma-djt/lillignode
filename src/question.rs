@@ -1,0 +1,238 @@
+//! An agent's question, read from its screen: the question, and its own
+//! numbered options, word for word, so the page can show them as buttons
+//! and a press can type that option's key to that agent.
+//!
+//! Only what can be read with certainty is offered: options numbered 1, 2,
+//! 3 … with nothing missing, in one block near the bottom of the screen,
+//! with a question above them. Anything else is said to be unreadable, and
+//! the page offers to open the agent instead.
+//!
+//! The marked choice is the agent's plain Yes: an option reading exactly
+//! "Yes". An option that says "always" or "don't ask again" is shown as
+//! written and never marked.
+
+use serde::Serialize;
+
+/// The most options a question is read with.
+const MOST_OPTIONS: usize = 9;
+/// How far up from its first option the question may be.
+const QUESTION_WITHIN: usize = 8;
+/// How near the bottom of the screen's text the options must end.
+const NEAR_BOTTOM: usize = 12;
+/// The longest option or question kept.
+const TEXT_MAX: usize = 300;
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Choice {
+    /// What to type to choose it: its number.
+    pub key: String,
+    /// Its words, as the agent shows them.
+    pub label: String,
+    /// The agent's plain Yes.
+    pub marked: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Question {
+    /// Whether the options could be read with certainty. If not, `choices`
+    /// is empty and the page offers to open the agent.
+    pub certain: bool,
+    /// The question, as the agent shows it ("" when unreadable).
+    pub text: String,
+    pub choices: Vec<Choice>,
+    /// Ties a press to the question as it was shown.
+    pub check: String,
+}
+
+/// A line without the box an agent draws around it.
+fn plain(line: &str) -> String {
+    line.trim()
+        .trim_start_matches(['│', '|', '┃', '>', '›', '❯', '→', '▶', '●', ' '])
+        .trim_end_matches(['│', '|', '┃', ' '])
+        .trim()
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect()
+}
+
+/// A numbered option: "1. Yes", "2) No", "3 (•) Yes", "1 (○) Yes, and …".
+fn option(line: &str) -> Option<(u32, String)> {
+    let l = plain(line);
+    let digits: String = l.chars().take_while(char::is_ascii_digit).collect();
+    if digits.is_empty() || digits.len() > 1 {
+        return None;
+    }
+    let n: u32 = digits.parse().ok()?;
+    let rest = &l[digits.len()..];
+    let rest = if let Some(r) = rest.strip_prefix(['.', ')']) {
+        r
+    } else {
+        let r = rest.trim_start();
+        let r = r.strip_prefix('(')?;
+        r.split_once(')')?.1
+    };
+    let label = rest.trim();
+    (!label.is_empty()).then(|| (n, label.to_string()))
+}
+
+fn indent(line: &str) -> usize {
+    line.chars().take_while(|c| *c == ' ' || *c == '│' || *c == '|').count()
+}
+
+fn is_plain_yes(label: &str) -> bool {
+    let t = label.to_lowercase().replace('\u{2019}', "'");
+    if t.contains("always") || t.contains("don't ask again") || t.contains("do not ask again") {
+        return false;
+    }
+    t.trim_end_matches(['.', '!']).trim() == "yes"
+}
+
+fn cut(s: &str) -> String {
+    s.chars().take(TEXT_MAX).collect()
+}
+
+/// The question on `screen` (its text, line by line), if the agent shows one.
+pub fn read(screen: &str) -> Question {
+    let unreadable =
+        || Question { certain: false, text: String::new(), choices: Vec::new(), check: String::new() };
+    let lines: Vec<&str> = screen.lines().collect();
+    let last_text = lines.iter().rposition(|l| !plain(l).is_empty()).unwrap_or(0);
+    // The last option line on the screen, then its block upward from there.
+    let Some(end) = lines.iter().rposition(|l| option(l).is_some()) else { return unreadable() };
+    if last_text.saturating_sub(end) > NEAR_BOTTOM {
+        return unreadable();
+    }
+    // Walk up: options, and lines that carry on the option above them.
+    let mut first = end;
+    let mut i = end;
+    while i > 0 {
+        let up = lines[i - 1];
+        if option(up).is_some() {
+            first = i - 1;
+            i -= 1;
+            continue;
+        }
+        // A line indented further than the option below it carries on the option above it.
+        if !plain(up).is_empty()
+            && i - 1 > 0
+            && lines[..i - 1].iter().rev().take(3).any(|l| option(l).is_some())
+            && indent(up) > indent(lines[i])
+        {
+            i -= 1;
+            continue;
+        }
+        break;
+    }
+    let mut choices: Vec<(u32, String, usize)> = Vec::new();
+    for line in &lines[first..=end] {
+        if let Some((n, label)) = option(line) {
+            choices.push((n, label, indent(line)));
+        } else if let Some(last) = choices.last_mut() {
+            let more = plain(line);
+            if !more.is_empty() && indent(line) > last.2 {
+                last.1.push(' ');
+                last.1.push_str(&more);
+            }
+        }
+    }
+    // Lines below the last option that carry it on.
+    for line in &lines[end + 1..] {
+        let more = plain(line);
+        let Some(last) = choices.last_mut() else { break };
+        if more.is_empty() || indent(line) <= last.2 || option(line).is_some() {
+            break;
+        }
+        last.1.push(' ');
+        last.1.push_str(&more);
+    }
+    let numbered_from_one = choices.iter().enumerate().all(|(i, (n, _, _))| *n as usize == i + 1);
+    if choices.len() < 2 || choices.len() > MOST_OPTIONS || !numbered_from_one {
+        return unreadable();
+    }
+    let question = lines[first.saturating_sub(QUESTION_WITHIN)..first]
+        .iter()
+        .rev()
+        .map(|l| plain(l))
+        .find(|l| l.ends_with('?'));
+    let Some(text) = question else { return unreadable() };
+    let yes: Vec<usize> =
+        choices.iter().enumerate().filter(|(_, c)| is_plain_yes(&c.1)).map(|(i, _)| i).collect();
+    let choices: Vec<Choice> = choices
+        .iter()
+        .enumerate()
+        .map(|(i, (n, label, _))| Choice {
+            key: n.to_string(),
+            label: cut(label),
+            marked: yes.len() == 1 && yes[0] == i,
+        })
+        .collect();
+    let text = cut(&text);
+    let check = crate::handoff::check(&format!(
+        "{text}\n{}",
+        choices.iter().map(|c| format!("{}={}", c.key, c.label)).collect::<Vec<_>>().join("\n")
+    ));
+    Question { certain: true, text, choices, check }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn claude_codes_permission_box_is_read_word_for_word() {
+        let screen = "  1 yes\n ╌╌╌╌\n Do you want to create yes.txt?\n > 1. Yes\n   2. Yes, and switch to accept edits (auto-approve file edits and common file commands) for this\n      session (shift+tab)\n   3. No\n\n Esc to cancel · Tab to amend\n";
+        let q = read(screen);
+        assert!(q.certain);
+        assert_eq!(q.text, "Do you want to create yes.txt?");
+        let labels: Vec<&str> = q.choices.iter().map(|c| c.label.as_str()).collect();
+        assert_eq!(
+            labels,
+            [
+                "Yes",
+                "Yes, and switch to accept edits (auto-approve file edits and common file commands) for this session (shift+tab)",
+                "No"
+            ]
+        );
+        assert_eq!(q.choices.iter().filter(|c| c.marked).map(|c| c.key.as_str()).collect::<Vec<_>>(), ["1"]);
+    }
+
+    #[test]
+    fn always_and_dont_ask_again_are_shown_and_never_marked() {
+        let grok = "│ Allow Edit to C:\\work\\a.html?\n│  1 (○) Yes, and don't ask again for anything (always-approve mode)\n│  2 (○) Yes, allow all edits during this session\n│  3 (•) Yes\n│  4 (○) No, reject (type to add feedback)\n";
+        let q = read(grok);
+        assert!(q.certain, "{q:?}");
+        assert_eq!(q.choices.len(), 4);
+        assert_eq!(q.choices[0].label, "Yes, and don't ask again for anything (always-approve mode)");
+        assert!(!q.choices[0].marked);
+        assert!(q.choices[2].marked, "the plain Yes is the marked choice");
+        let codex = "Would you like to run the following command?\n  $ ls\n› 1. Yes, proceed (y)\n  2. Yes, and don't ask again for this command (a)\n  3. No, and tell Codex what to do differently (esc)\n";
+        let q = read(codex);
+        assert!(q.certain);
+        assert!(q.choices.iter().all(|c| !c.marked), "no plain Yes: nothing is marked");
+        assert_eq!(q.choices[0].label, "Yes, proceed (y)");
+    }
+
+    #[test]
+    fn anything_unsure_is_unreadable() {
+        // No question above.
+        assert!(!read("1. Yes\n2. No\n").certain);
+        // A gap in the numbers.
+        assert!(!read("Proceed?\n1. Yes\n3. No\n").certain);
+        // One option only.
+        assert!(!read("Proceed?\n1. Yes\n").certain);
+        // Options far above the bottom of the screen: an old list, not a question.
+        let old = format!("Proceed?\n1. Yes\n2. No\n{}", "working…\n".repeat(20));
+        assert!(!read(&old).certain);
+        // No options at all.
+        assert!(!read("It says it needs you.\n").certain);
+    }
+
+    #[test]
+    fn the_check_follows_the_question() {
+        let a = read("Do it?\n1. Yes\n2. No\n");
+        let b = read("Do it?\n1. Yes\n2. No, stop\n");
+        assert!(a.certain && b.certain);
+        assert_ne!(a.check, b.check);
+        assert_eq!(a.check, read("Do it?\n1. Yes\n2. No\n").check);
+    }
+}

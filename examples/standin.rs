@@ -24,6 +24,11 @@
 //!                           $CLAUDE_CONFIG_DIR (see `record_reply`). Saying
 //!                           "garble" records a reply with no counts, and
 //!                           "newmodel" one from a model with no price.
+//!   standin spin            report Working and redraw a spinner line ten times
+//!                           a second, as an agent at work does
+//!   standin ask             draw a permission box as Claude Code 2.1 does and
+//!                           report needs-you; on a digit, say `ANSWERED <digit>`
+//!                           and ask again
 //!   standin status          report status the way Claude Code 2.1.325 does:
 //!                           ask the status question, then report on keys
 //!                           (see `status_mode`)
@@ -290,6 +295,65 @@ fn ask_status() -> Option<bool> {
         say(&format!("STATUS QUESTION NOT ANSWERED got={}", shown(&String::from_utf8_lossy(&got))));
     }
     Some(answered)
+}
+
+/// Asks a question the way Claude Code 2.1 draws its permission box, and
+/// reports that it needs you; says which key answered it, then asks again.
+fn ask_mode() {
+    let Some(answered) = ask_status() else { return };
+    let ask = || {
+        let mut out = std::io::stdout();
+        let _ = write!(out, "\r\n Create file\r\n yes.txt\r\n Do you want to create yes.txt?\r\n > 1. Yes\r\n   2. Yes, and don't ask again for this\r\n      session (shift+tab)\r\n   3. No\r\n\r\n Esc to cancel\r\n");
+        let _ = out.flush();
+        if answered {
+            report("state=blocked:app=claude-code:kind=permission");
+        }
+    };
+    ask();
+    let mut stdin = std::io::stdin();
+    let mut buf = [0u8; 64];
+    loop {
+        let n = match stdin.read(&mut buf) {
+            Ok(0) | Err(_) => return,
+            Ok(n) => n,
+        };
+        for &key in &buf[..n] {
+            if key == 0x04 {
+                return;
+            }
+            if key.is_ascii_digit() {
+                if answered {
+                    report("state=working:app=claude-code");
+                }
+                say(&format!("ANSWERED {}", key as char));
+                std::thread::sleep(std::time::Duration::from_millis(300));
+                ask();
+            }
+        }
+    }
+}
+
+/// Works the way Claude Code looks while it works: reports Working, then
+/// redraws one spinner line ten times a second until input ends.
+fn spin_mode() {
+    let answered = ask_status().unwrap_or(false);
+    if answered {
+        report("state=working:app=claude-code");
+    }
+    let marks = ['|', '/', '-', '\\'];
+    std::thread::spawn(|| {
+        let mut buf = [0u8; 64];
+        while matches!(std::io::stdin().read(&mut buf), Ok(n) if n > 0 && !buf[..n].contains(&0x04)) {}
+        std::process::exit(0);
+    });
+    let mut i = 0usize;
+    loop {
+        let mut out = std::io::stdout();
+        let _ = write!(out, "\r\x1b[2K{} Working... ({}s)", marks[i % 4], i / 10);
+        let _ = out.flush();
+        i += 1;
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
 }
 
 fn status_mode() {
@@ -607,6 +671,14 @@ fn main() {
         "status" => {
             say("STANDIN READY status");
             status_mode();
+        }
+        "ask" => {
+            say("STANDIN READY ask");
+            ask_mode();
+        }
+        "spin" => {
+            say("STANDIN READY spin");
+            spin_mode();
         }
         "status-echo" => {
             say("STANDIN READY status-echo");

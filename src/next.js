@@ -123,6 +123,7 @@
   function agentsNeeding() { return state ? state.agents.filter((a) => a.running && a.needs_you).length : 0; }
   function needCount() { return agentsNeeding() + decideCards(); }
   const heldHere = new Set(); // hand-off cards the person put on Hold on this page
+  const answering = new Set(); // agents whose option was just pressed, until Lillignode answers
 
   // ---------- header ----------
   const brand = $("brand");
@@ -559,7 +560,8 @@
     if (boardEl.contains(document.activeElement) && document.activeElement.tagName === "TEXTAREA") return;
     const ages = Math.floor(Date.now() / 60000); // ages are in minutes: a redraw a minute is enough
     const live = [...receipts.entries()].map(([id, r]) => id + ":" + (Date.now() - r.at < UNDO_MS)); // a receipt that runs out is redrawn at once
-    const sign = JSON.stringify([state && state.handoffs, board, live, [...heldHere], revising, boardSaid, ages]);
+    const asking = state ? state.agents.filter((a) => a.running && a.needs_you) : [];
+    const sign = JSON.stringify([asking.map((a) => [a.key, a.name, a.lead, a.question, a.words]), state && state.handoffs, board, live, [...heldHere], revising, boardSaid, ages, [...answering]]);
     if (sign === boardSign) return;
     boardSign = sign;
     const focusId = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.id : null;
@@ -569,11 +571,13 @@
     const yours = board ? board.yours || [] : [];
     const know = board ? board.know || [] : [];
     // Told apart by form, not by headings: a decide card has its "!", a to-do a circle, a note a dot.
+    // First, each agent that needs you: its own question, as a card. One card per agent, as the header counts them.
+    for (const a of asking) boardEl.append(questionCard(a));
     for (const c of [...hands].reverse()) boardEl.append(handoffCard(c));
     decide.forEach((c) => boardEl.append(boardCard(c)));
     yours.forEach((c) => boardEl.append(todoCard(c)));
     know.forEach((c) => boardEl.append(noteCard(c)));
-    if (!hands.length && !decide.length && !yours.length && !know.length) boardEl.append(h("p", "empty", board && board.problem ? board.problem : "Nothing on the Board."));
+    if (!asking.length && !hands.length && !decide.length && !yours.length && !know.length) boardEl.append(h("p", "empty", board && board.problem ? board.problem : "Nothing on the Board."));
     if (boardSaid) boardEl.append(h("p", "empty", boardSaid));
     const ids = [...boardEl.querySelectorAll("[data-id]")].map((e) => e.dataset.id).join(",");
     if (ids !== cardIds) { cardIds = ids; cardsChangedAt = Date.now(); }
@@ -584,6 +588,40 @@
     // The first look at the Board (and the hand-offs) is what was already there: nothing arrives then.
     if (board && state) boardSeeded = true;
     if (focusId) { const back = boardEl.querySelector(`[data-id="${CSS.escape(focusId)}"]`); if (back) back.focus(); }
+  }
+  // ---------- an agent's question, as a card ----------
+  // Its own options, word for word, as buttons; a press types that option's key to that agent,
+  // only if it still shows the same question. Its plain Yes is the marked choice. Options that
+  // could not be read with certainty are not guessed at: the card offers to open the agent.
+  function questionCard(a) {
+    const q = a.question;
+    const card = h("div", "card qcard"); card.tabIndex = 0; card.dataset.id = "q:" + a.key;
+    const ti = h("div", "ti"); ti.append(sign("need"), h("span", "", a.name + (q && q.certain ? " asks" : " needs you")));
+    const who = h("div", "who"); who.append(ico(progOf(a), a.lead), h("span", "", a.label));
+    card.append(ti, who);
+    if (q && q.certain) {
+      card.append(h("div", "quote", q.text));
+      const acts = h("div", "acts opts");
+      for (const c of q.choices) {
+        const b = btn(c.label, c.marked ? "pri" : "", () => answer(a, q, c), answering.has(a.key) ? "Sending…" : (state && state.typing ? "" : "This page cannot type to your agents."));
+        b.title = "Types " + c.key + " in " + a.name + (c.marked ? " (its plain Yes)" : "");
+        acts.append(b);
+      }
+      card.append(acts);
+    } else {
+      card.append(h("p", "d", (a.words ? a.words + ". " : "") + "Lillignode could not read its options with certainty."));
+      const acts = h("div", "acts"); acts.append(btn("Open " + a.name, "pri", () => choose(a.key))); card.append(acts);
+    }
+    return card;
+  }
+  function answer(a, q, c) {
+    answering.add(a.key); drawBoard();
+    fetch("send", { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token: state.typing, run: state.run, agent: a.key, text: "", agreed: false, answer: c.key, check: q.check }), signal: AbortSignal.timeout(10000) })
+      .then((r) => r.json().catch(() => ({ words: "No answer from Lillignode." })))
+      .then((heard) => said(heard.words || ""))
+      .catch(() => said("No answer from Lillignode; it is not known whether it was typed."))
+      .finally(() => { answering.delete(a.key); boardSign = ""; drawBoard(); });
   }
   function readBoard() {
     if (movedOn || lostAt !== null) return;

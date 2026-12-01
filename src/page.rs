@@ -92,6 +92,12 @@ pub struct Typed {
     pub agreed: bool,
     /// Enter alone, from the page's own button for it. `text` is empty.
     pub enter: bool,
+    /// Keys typed in the agent's pane, passed on as they are. `text` is empty.
+    pub keys: String,
+    /// One of the agent's own options, by its key, chosen on its question's
+    /// card, with the check of the question as shown. `text` is empty.
+    pub choose: String,
+    pub check: String,
     /// When it arrived: one that has waited longer than its sender was
     /// told to wait is not carried out.
     pub asked: Instant,
@@ -1016,6 +1022,12 @@ struct SendBody {
     /// The button that presses Enter alone. Left out by an older page: no.
     #[serde(default)]
     enter: bool,
+    #[serde(default)]
+    keys: String,
+    #[serde(default)]
+    answer: String,
+    #[serde(default)]
+    check: String,
 }
 
 /// Said to a Send whose token is not this start's. The page gets the token
@@ -1180,8 +1192,10 @@ fn take_typed(stream: &TcpStream, body: &[u8], typing: &Typing, token: &str) -> 
         return refuse(stream, "403 Forbidden", STALE);
     }
     let (answer, heard) = mpsc::channel();
-    // Enter alone carries no text: one that does is not the page's own.
-    if sent.enter && !sent.text.is_empty() {
+    // Enter alone, keys, or an answer: each alone, with no text. One that
+    // mixes them is not the page's own.
+    let ways = [!sent.text.is_empty(), sent.enter, !sent.keys.is_empty(), !sent.answer.is_empty()];
+    if ways.iter().filter(|w| **w).count() > 1 {
         return refuse(stream, "400 Bad Request", "The request could not be read.");
     }
     let typed = Typed {
@@ -1190,6 +1204,9 @@ fn take_typed(stream: &TcpStream, body: &[u8], typing: &Typing, token: &str) -> 
         text: sent.text,
         agreed: sent.agreed,
         enter: sent.enter,
+        keys: sent.keys,
+        choose: sent.answer,
+        check: sent.check,
         asked: Instant::now(),
         answer,
     };
@@ -1438,6 +1455,7 @@ fn agent_json(agent: &AgentCopy, front: bool) -> Value {
         "label": agent.label,
         "kind": agent.kind.saved_word(),
         "kind_name": agent.kind_name,
+        "question": agent.question,
         "catch_up": agent.catch_up.as_ref().map(|c| json!({ "needs": c.needs, "line": c.line })),
         "running": agent.is_running(),
         "front": front,

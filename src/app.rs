@@ -1150,6 +1150,61 @@ impl<B: AgentBackend> App<B> {
     /// Enter alone, pressed on the page in the agent with this key number
     /// in this run: to answer a prompt it is waiting at. Refused in the
     /// terminal's words, as text from the page is.
+    /// The agent the page means, if it may type to it now; or why not.
+    fn page_agent(&self, run: &str, agent: u64) -> Result<crate::workspace::AgentKey, String> {
+        if !self.config.page_can_type {
+            return Err("This page is read only. Nothing was sent.".to_string());
+        }
+        if run != self.engine.run().to_string() {
+            return Err(
+                "Lillignode was started again since this page last heard from it. Nothing was sent. \
+                        Check which agent is selected, then press it again."
+                    .to_string(),
+            );
+        }
+        self.engine
+            .ws
+            .entries()
+            .iter()
+            .map(Entry::key)
+            .find(|k| k.number() == agent)
+            .ok_or_else(|| self.refusal(Refused::NoSuchAgent, ""))
+    }
+
+    /// One of an agent's own options, pressed on its question's card.
+    pub fn answer_from_page(
+        &mut self,
+        run: &str,
+        agent: u64,
+        check: &str,
+        key: &str,
+    ) -> (TypedOutcome, String) {
+        let key_of = match self.page_agent(run, agent) {
+            Ok(k) => k,
+            Err(why) => return (TypedOutcome::Refused, why),
+        };
+        match self.engine.answer_from_page(key_of, check, key) {
+            Ok((label, option)) => {
+                let words = format!("Chose \"{}\" in {label}.", crate::fit::clip(&option, 60));
+                self.notice = Some(format!("From the page: {words}"));
+                (TypedOutcome::Sent, words)
+            }
+            Err(why) => (TypedOutcome::Refused, why),
+        }
+    }
+
+    /// Keys typed in an agent's pane on the page.
+    pub fn keys_from_page(&mut self, run: &str, agent: u64, keys: &str) -> (TypedOutcome, String) {
+        let key_of = match self.page_agent(run, agent) {
+            Ok(k) => k,
+            Err(why) => return (TypedOutcome::Refused, why),
+        };
+        match self.engine.keys_from_page(key_of, keys) {
+            Ok(label) => (TypedOutcome::Sent, format!("Typed in {label}.")),
+            Err(why) => (TypedOutcome::Refused, why),
+        }
+    }
+
     pub fn enter_from_page(&mut self, run: &str, agent: u64) -> (TypedOutcome, String) {
         let refused = |words: String| (TypedOutcome::Refused, words);
         if !self.config.page_can_type {

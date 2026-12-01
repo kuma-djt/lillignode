@@ -251,3 +251,6 @@ h1{font-size:30px;line-height:38px;font-weight:600;letter-spacing:-.02em;margin-
 .catchup .top{display:flex;align-items:center;gap:8px}
 .catchup .li{display:flex;gap:8px;align-items:flex-start;font-size:13px;line-height:1.4}
 .card .chk{margin:8px 0 0;font-size:12px;line-height:1.45}
+/* An agent's question: its own options, one button each, wrapping. */
+.qcard .opts{flex-wrap:wrap;justify-content:flex-start}
+.qcard .opts .btn{white-space:normal;text-align:left;max-width:100%}

@@ -1219,6 +1219,7 @@ impl<B: AgentBackend> Engine<B> {
                 label: e.label(),
                 kind: e.kind(),
                 kind_name: e.kind().shown_name(&e.saved.command),
+                question: e.needs_you().map(|_| crate::question::read(&e.term.screen().contents())),
                 // Only while the agent's status is still the one the line was about.
                 catch_up: self
                     .lead
@@ -1702,6 +1703,65 @@ impl<B: AgentBackend> Engine<B> {
     /// answer a prompt the agent is waiting at. Refused as text from the
     /// page is: a gone or stopped agent, or a question open. Every press is
     /// an event that names the agent. Returns the agent's label.
+    /// The question an agent that needs you shows, read from its screen.
+    pub fn question_of(&self, agent: AgentKey) -> Option<crate::question::Question> {
+        let e = self.ws.by_key(agent)?;
+        e.needs_you()?;
+        Some(crate::question::read(&e.term.screen().contents()))
+    }
+
+    /// One of an agent's own options, chosen on the page: its key is typed
+    /// to that agent, and nothing else, only if the agent still needs you
+    /// and still shows the question as the page showed it (`check`). The
+    /// option's words, or why nothing was typed.
+    pub fn answer_from_page(
+        &mut self,
+        agent: AgentKey,
+        check: &str,
+        key: &str,
+    ) -> Result<(String, String), String> {
+        let entry = self.ws.by_key(agent).ok_or("That agent is no longer open. Nothing was typed.")?;
+        if !entry.is_running() {
+            return Err(format!("{} has stopped. Nothing was typed.", entry.label()));
+        }
+        let label = entry.label();
+        let Some(q) = self.question_of(agent) else {
+            return Err(format!("{label} no longer needs you. Nothing was typed."));
+        };
+        if !q.certain || q.check != check {
+            return Err(format!(
+                "{label}'s question has changed since the page showed it. Nothing was typed. Look at it again."
+            ));
+        }
+        let Some(choice) = q.choices.iter().find(|c| c.key == key) else {
+            return Err("That is not one of its options. Nothing was typed.".to_string());
+        };
+        if !self.ws.send_to(agent, choice.key.as_bytes()) {
+            return Err(format!("{label} has stopped. Nothing was typed."));
+        }
+        Ok((label, choice.label.clone()))
+    }
+
+    /// Keys typed in the agent's pane on the page, passed on as they are.
+    /// A few at a time; a paste's own markers are never passed on.
+    pub fn keys_from_page(&mut self, agent: AgentKey, keys: &str) -> Result<String, String> {
+        let entry = self.ws.by_key(agent).ok_or("That agent is no longer open. Nothing was typed.")?;
+        if !entry.is_running() {
+            return Err(format!("{} has stopped. Nothing was typed.", entry.label()));
+        }
+        if keys.len() > 256 {
+            return Err("Too many keys at once. Nothing was typed.".to_string());
+        }
+        if keys.contains("\x1b[200~") || keys.contains("\x1b[201~") {
+            return Err("Those keys are not passed on. Nothing was typed.".to_string());
+        }
+        let label = entry.label();
+        if !self.ws.send_to(agent, keys.as_bytes()) {
+            return Err(format!("{label} has stopped. Nothing was typed."));
+        }
+        Ok(label)
+    }
+
     pub fn enter_from_page(&mut self, agent: AgentKey) -> Result<String, Refused> {
         let entry = self.ws.by_key(agent).ok_or(Refused::NoSuchAgent)?;
         if !entry.is_running() {

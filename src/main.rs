@@ -688,7 +688,11 @@ fn main() -> ExitCode {
                     let _ = acted.answer.send(page::TypedAnswer { outcome, words });
                 }
                 Msg::Typed(typed) => {
-                    let (outcome, words) = if typed.enter {
+                    let (outcome, words) = if !typed.choose.is_empty() {
+                        app.answer_from_page(&typed.run, typed.agent, &typed.check, &typed.choose)
+                    } else if !typed.keys.is_empty() {
+                        app.keys_from_page(&typed.run, typed.agent, &typed.keys)
+                    } else if typed.enter {
                         app.enter_from_page(&typed.run, typed.agent)
                     } else {
                         app.typed_from_page(&typed.run, typed.agent, &typed.text, typed.agreed)

@@ -39,6 +39,8 @@ pub struct AgentCopy {
     pub kind: AgentKind,
     /// Its kind as a person reads it ("Grok Build" for a program started as grok).
     pub kind_name: &'static str,
+    /// While it needs you: its question and its own options, as read from its screen.
+    pub question: Option<crate::question::Question>,
     /// What the re-entry gnome says it needs now, when the lead gnomes are on.
     pub catch_up: Option<crate::lead_gnomes::CatchUp>,
     /// Whether its program is running, or how it ended.
