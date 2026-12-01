@@ -39,6 +39,9 @@ pub struct Question {
     pub certain: bool,
     /// The question, as the agent shows it ("" when unreadable).
     pub text: String,
+    /// What it asks about: the lines just above the question (a command,
+    /// a file), as the agent shows them. Part of the check.
+    pub context: Vec<String>,
     pub choices: Vec<Choice>,
     /// Ties a press to the question as it was shown.
     pub check: String,
@@ -93,8 +96,13 @@ fn cut(s: &str) -> String {
 
 /// The question on `screen` (its text, line by line), if the agent shows one.
 pub fn read(screen: &str) -> Question {
-    let unreadable =
-        || Question { certain: false, text: String::new(), choices: Vec::new(), check: String::new() };
+    let unreadable = || Question {
+        certain: false,
+        text: String::new(),
+        context: Vec::new(),
+        choices: Vec::new(),
+        check: String::new(),
+    };
     let lines: Vec<&str> = screen.lines().collect();
     let last_text = lines.iter().rposition(|l| !plain(l).is_empty()).unwrap_or(0);
     // The last option line on the screen, then its block upward from there.
@@ -149,12 +157,18 @@ pub fn read(screen: &str) -> Question {
     if choices.len() < 2 || choices.len() > MOST_OPTIONS || !numbered_from_one {
         return unreadable();
     }
-    let question = lines[first.saturating_sub(QUESTION_WITHIN)..first]
+    let above = first.saturating_sub(QUESTION_WITHIN);
+    let Some(q_at) = (above..first).rev().find(|i| plain(lines[*i]).ends_with('?')) else {
+        return unreadable();
+    };
+    let text = plain(lines[q_at]);
+    // Up to six lines above the question, without the rules a box is drawn with.
+    let context: Vec<String> = lines[q_at.saturating_sub(6)..q_at]
         .iter()
-        .rev()
         .map(|l| plain(l))
-        .find(|l| l.ends_with('?'));
-    let Some(text) = question else { return unreadable() };
+        .filter(|l| !l.is_empty() && !l.chars().all(|c| "─╌━═-_~ ".contains(c)))
+        .map(|l| cut(&l))
+        .collect();
     let yes: Vec<usize> =
         choices.iter().enumerate().filter(|(_, c)| is_plain_yes(&c.1)).map(|(i, _)| i).collect();
     let choices: Vec<Choice> = choices
@@ -168,10 +182,11 @@ pub fn read(screen: &str) -> Question {
         .collect();
     let text = cut(&text);
     let check = crate::handoff::check(&format!(
-        "{text}\n{}",
+        "{}\n{text}\n{}",
+        context.join("\n"),
         choices.iter().map(|c| format!("{}={}", c.key, c.label)).collect::<Vec<_>>().join("\n")
     ));
-    Question { certain: true, text, choices, check }
+    Question { certain: true, text, context, choices, check }
 }
 
 #[cfg(test)]
@@ -225,6 +240,14 @@ mod tests {
         assert!(!read(&old).certain);
         // No options at all.
         assert!(!read("It says it needs you.\n").certain);
+    }
+
+    #[test]
+    fn what_is_asked_about_is_shown_and_checked() {
+        let one = read("Bash command\n  npm test\n Do you want to proceed?\n > 1. Yes\n   2. No\n");
+        let two = read("Bash command\n  rm -rf build\n Do you want to proceed?\n > 1. Yes\n   2. No\n");
+        assert_eq!(one.context, ["Bash command", "npm test"]);
+        assert_ne!(one.check, two.check, "the same question about another command is another question");
     }
 
     #[test]

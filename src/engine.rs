@@ -401,6 +401,8 @@ struct Notes {
     watched: Vec<(String, u64, String, String, bool, std::time::Instant)>,
     /// Cards already watched, so none is watched twice.
     seen: std::collections::HashSet<String>,
+    /// Card and action already told, so a press repeated tells nothing more.
+    told: std::collections::HashSet<(String, String)>,
 }
 
 /// How long a note may wait for its agent to be free before it is let go.
@@ -408,9 +410,14 @@ const NOTE_WAITS: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 /// How long a sent hand-off is watched for its receiver finishing.
 const WATCH_FOR: std::time::Duration = std::time::Duration::from_secs(4 * 3600);
 
-/// A name from a card, made safe to put in a line: no control characters, short.
+/// A name from a card, made safe to put in a line: no control, format or
+/// direction characters, short. Only ever an open agent's own label (see
+/// `agent_name`), never words an agent chose.
 fn note_name(s: &str) -> String {
-    let t: String = s.chars().filter(|c| !c.is_control()).collect();
+    let t: String = s
+        .chars()
+        .filter(|c| !c.is_control() && !matches!(*c, '\u{200B}'..='\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2060}'..='\u{206F}' | '\u{FEFF}'))
+        .collect();
     let t = t.trim();
     if t.chars().count() > 60 {
         t.chars().take(59).chain(['…']).collect()
@@ -573,6 +580,12 @@ impl<B: AgentBackend> Engine<B> {
         self.notes = Some(Notes::default());
     }
 
+    /// The label of the open agent a card's name means, or "an agent": a
+    /// line Lillignode types never carries words an agent chose.
+    fn agent_name(&self, name: &str) -> Option<String> {
+        self.handoff_target(name).and_then(|k| self.ws.by_key(k)).map(|e| note_name(&e.label()))
+    }
+
     /// One line for the agent a card names as its sender, if that is an
     /// agent here and not the person. The line is Lillignode's own words.
     fn note_to_sender(&mut self, from: Option<&str>, what: &str) {
@@ -607,7 +620,10 @@ impl<B: AgentBackend> Engine<B> {
                 .filter_map(|c| match &c.state {
                     CardState::Sent { to_label, .. } => {
                         let agent = self.handoff_target(&c.to).map(|k| k.number())?;
-                        Some((c.id.clone(), agent, c.from.clone().unwrap_or_default(), to_label.clone()))
+                        // Names in the lead's line are open agents' own labels, or none.
+                        let from = c.from.as_deref().and_then(|f| self.agent_name(f)).unwrap_or_default();
+                        let to = self.agent_name(&c.to).unwrap_or_else(|| note_name(to_label));
+                        Some((c.id.clone(), agent, from, to))
                     }
                     _ => None,
                 })
@@ -643,12 +659,8 @@ impl<B: AgentBackend> Engine<B> {
                 if *seen_working && free(e) {
                     finished.push(format!(
                         "{} has finished the hand-off from {}.",
-                        note_name(to),
-                        if from.is_empty() {
-                            "an agent that did not say".to_string()
-                        } else {
-                            note_name(from)
-                        }
+                        to,
+                        if from.is_empty() { "an agent not open here".to_string() } else { from.clone() }
                     ));
                     return false;
                 }
@@ -1011,8 +1023,16 @@ impl<B: AgentBackend> Engine<B> {
             ("hold", CardState::Waiting | CardState::NotSent(_)) => "On hold: nothing was sent.".to_string(),
             (_, state) => return Err(format!("that cannot be done to a hand-off that is {}", state.slug())),
         };
-        let (from, to) = (card.from.clone(), note_name(&card.to));
+        let (from, to_raw) = (card.from.clone(), card.to.clone());
         cards.finished();
+        // Told only when the card goes to an open agent, by that agent's own
+        // label; and once for each card and action.
+        let Some(to) = self.agent_name(&to_raw) else { return Ok(said) };
+        let first_time =
+            self.notes.as_mut().is_some_and(|n| n.told.insert((id.to_string(), action.to_string())));
+        if !first_time {
+            return Ok(said);
+        }
         let told = match action {
             "approve" => Some(format!("The person approved your hand-off to {to}. It is typed to {to} in ten seconds, unless they undo it.")),
             "undo" => Some(format!("The person undid your hand-off to {to}. Nothing was sent to {to}.")),
@@ -1910,6 +1930,10 @@ impl<B: AgentBackend> Engine<B> {
             return Err(format!("{} has stopped. Nothing was typed.", entry.label()));
         }
         let label = entry.label();
+        if self.question.is_some() {
+            return Err("Lillignode's own window is asking something; answer it first. Nothing was typed."
+                .to_string());
+        }
         let Some(q) = self.question_of(agent) else {
             return Err(format!("{label} no longer needs you. Nothing was typed."));
         };
@@ -1941,7 +1965,12 @@ impl<B: AgentBackend> Engine<B> {
             return Err("Those keys are not passed on. Nothing was typed.".to_string());
         }
         let label = entry.label();
-        if !self.ws.send_to(agent, keys.as_bytes()) {
+        if self.question.is_some() {
+            return Err("Lillignode's own window is asking something; answer it first. Nothing was typed."
+                .to_string());
+        }
+        // The person's own keys: their line, which nothing Lillignode types goes onto.
+        if !self.ws.send_as_person(agent, keys.as_bytes()) {
             return Err(format!("{label} has stopped. Nothing was typed."));
         }
         Ok(label)
@@ -2706,7 +2735,7 @@ mod tests {
         e.tend_notes(std::time::Instant::now());
         let to_lead: Vec<String> = got(&sent).into_iter().filter(|(n, _)| *n == 2).map(|(_, t)| t).collect();
         assert!(
-            to_lead.iter().any(|t| t.contains("a (work) has finished the hand-off from b.")),
+            to_lead.iter().any(|t| t.contains("a (work) has finished the hand-off from b (work).")),
             "{to_lead:?}"
         );
         let _ = std::fs::remove_dir_all(folder);

@@ -1093,20 +1093,28 @@ impl<B: AgentBackend> Workspace<B> {
     /// where their typing lands.
     pub fn send_to_focused(&mut self, bytes: &[u8]) {
         if let Some(key) = self.focused().map(Entry::key) {
-            if self.send_to(key, bytes) {
-                // The person's own line: unfinished until an Enter, or until it is cleared.
-                if let Some(entry) = self.entries.iter_mut().find(|e| e.key == key) {
-                    let ends = bytes.iter().any(|b| matches!(b, b'\r' | b'\n' | 0x03 | 0x15));
-                    let typed = bytes.iter().any(|b| *b >= 0x20 && *b != 0x7f);
-                    // Refreshed on every key: the wait is a minute from the last one.
-                    if ends {
-                        entry.typed_since = None;
-                    } else if typed {
-                        entry.typed_since = Some(Instant::now());
-                    }
-                }
+            self.send_as_person(key, bytes);
+        }
+    }
+
+    /// Keys of the person's own, to one agent: in Lillignode's window or in
+    /// that agent's pane on the page. The line is theirs, unfinished until
+    /// an Enter, or until it is cleared; nothing Lillignode types goes onto it.
+    pub fn send_as_person(&mut self, key: AgentKey, bytes: &[u8]) -> bool {
+        if !self.send_to(key, bytes) {
+            return false;
+        }
+        if let Some(entry) = self.entries.iter_mut().find(|e| e.key == key) {
+            let ends = bytes.iter().any(|b| matches!(b, b'\r' | b'\n' | 0x03 | 0x15));
+            let typed = bytes.iter().any(|b| *b >= 0x20 && *b != 0x7f);
+            // Refreshed on every key: the wait is a minute from the last one.
+            if ends {
+                entry.typed_since = None;
+            } else if typed {
+                entry.typed_since = Some(Instant::now());
             }
         }
+        true
     }
 
     /// A paste of the person's into this agent: unfinished until an Enter.

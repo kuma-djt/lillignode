@@ -322,11 +322,13 @@
     clearTimeout(paneKeys.timer); paneKeys.timer = null;
     const keys = paneKeys.queue; paneKeys.queue = "";
     if (!keys || paneKeys.agent === null || !state) return;
-    fetch("send", { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ token: state.typing, run: state.run, agent: paneKeys.agent, text: "", agreed: false, keys }), signal: AbortSignal.timeout(10000) })
+    // One batch after another, in the order typed.
+    const agent = paneKeys.agent;
+    paneKeys.chain = (paneKeys.chain || Promise.resolve()).then(() => fetch("send", { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token: state.typing, run: state.run, agent, text: "", agreed: false, keys }), signal: AbortSignal.timeout(10000) })
       .then((r) => r.json().catch(() => ({})))
       .then((heard) => { if (heard.outcome && heard.outcome !== "sent") { said(heard.words || "Not typed."); paneStop(); } })
-      .catch(() => { said("No answer from Lillignode; it is not known whether those keys were typed."); paneStop(); });
+      .catch(() => { said("No answer from Lillignode; it is not known whether those keys were typed."); paneStop(); }));
   }
   term.addEventListener("mousedown", () => setTimeout(paneStart, 0));
   term.addEventListener("blur", () => paneStop());
@@ -338,6 +340,9 @@
     }
     if (e.key === "Escape") { e.preventDefault(); paneStop(); return; }
     if (e.isComposing || e.metaKey) return;
+    // Ctrl+C with text selected copies it; Ctrl+V pastes (pointed to the message box).
+    if (e.ctrlKey && /^c$/i.test(e.key) && String(window.getSelection())) return;
+    if (e.ctrlKey && /^v$/i.test(e.key)) return;
     let k = null;
     if (e.ctrlKey && !e.altKey && /^[a-z]$/i.test(e.key)) k = String.fromCharCode(e.key.toUpperCase().charCodeAt(0) - 64);
     else if (e.key === "Tab" && e.shiftKey) k = "\x1b[Z";
@@ -659,10 +664,11 @@
     const who = h("div", "who"); who.append(ico(progOf(a), a.lead), h("span", "", a.label));
     card.append(ti, who);
     if (q && q.certain) {
-      card.append(h("div", "quote", q.text));
+      // What it asks about, then the question: both as the agent shows them.
+      card.append(h("div", "quote", [...(q.context || []), q.text].join("\n")));
       const acts = h("div", "acts opts");
       for (const c of q.choices) {
-        const b = btn(c.label, c.marked ? "pri" : "", () => answer(a, q, c), answering.has(a.key) ? "Sending…" : (state && state.typing ? "" : "This page cannot type to your agents."));
+        const b = btn(c.label, c.marked ? "pri" : "sec", () => answer(a, q, c), answering.has(a.key) ? "Sending…" : (state && state.typing ? "" : "This page cannot type to your agents."));
         b.title = "Types " + c.key + " in " + a.name + (c.marked ? " (its plain Yes)" : "");
         acts.append(b);
       }
