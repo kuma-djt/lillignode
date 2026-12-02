@@ -3801,7 +3801,7 @@ fn update_setup(folder: Option<&std::path::Path>, ask: &crate::page::SetupAsk) -
     if renamed && teams.iter().any(|t| crate::teams::same_name(&t.name, &new_name)) {
         return Err(format!("There is already a setup called \"{new_name}\""));
     }
-    team.agents.retain(|a| ask.keep.iter().any(|k| *k == a.name));
+    team.agents.retain(|a| ask.keep.contains(&a.name));
     if team.agents.is_empty() {
         return Err("A setup needs at least one agent".to_string());
     }
