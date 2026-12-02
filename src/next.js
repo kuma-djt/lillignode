@@ -901,6 +901,11 @@
         setupPost({ setup: { action: "remove", name: t.name } }).then((heard) => { said(heard.words); setupFor = null; readTeams().then(() => { boardSign = ""; drawBoard(); }); });
       }), h("span", "bar"));
       box.append(r);
+    } else {
+      const w = h("div", "lives");
+      w.append(h("span", "", "Saved. It lives on the start page, under your setups, as \u201c" + t.name + "\u201d."), h("span", "grow"));
+      const go = btn("Show it", "sec", () => { openStart(t.name); }); go.title = "Open the start page at this setup";
+      w.append(go); box.append(w);
     }
     const ng = h("div", "grp"); ng.append(h("p", "h3", "Name"));
     const nm = h("input", "field"); nm.value = d.name; nm.maxLength = 60; nm.spellcheck = false; nm.setAttribute("aria-label", "The setup's name");
@@ -1357,11 +1362,28 @@
   function readTeams() {
     return fetch("teams", { cache: "no-store", signal: AbortSignal.timeout(5000) }).then((a) => (a.ok ? a.json() : null)).then((t) => { teams = t; }).catch(() => { teams = null; });
   }
-  function openStart() {
-    Promise.all([readTeams(), scene.ready]).then(() => { drawStart(); start.hidden = false; start.scrollTop = 0; $("start-input").focus({ preventScroll: true }); });
+  // With a setup's name, the start page opens at that setup's card, marked and focused.
+  function openStart(setupName) {
+    Promise.all([readTeams(), scene.ready]).then(() => {
+      drawStart(); start.hidden = false; start.scrollTop = 0;
+      const c = typeof setupName === "string" ? [...start.querySelectorAll(".pc.setup")].find((x) => x.dataset.name === setupName) : null;
+      if (c) { c.classList.add("found"); c.scrollIntoView({ block: "nearest" }); c.focus({ preventScroll: true }); setTimeout(() => c.classList.remove("found"), 2400); }
+      else $("start-input").focus({ preventScroll: true });
+    });
   }
   function closeStart() { start.hidden = true; }
   function crewIcons(progs, leadFirst) { const s = h("span", "crew"); progs.forEach((p, i) => s.append(ico(p, leadFirst && i === 0 && progs.length > 1))); return s; }
+  // One icon per kind, in the order first met; a small count on it when there is more than one.
+  function kindIcons(runs) {
+    const s = h("span", "crew"); const seen = new Map();
+    for (const r of runs) { const p = progOfRuns(r); const k = JSON.stringify(p); if (!seen.has(k)) seen.set(k, { p, r, n: 0 }); seen.get(k).n++; }
+    for (const { p, r, n } of seen.values()) {
+      const i = ico(p, false); i.title = (n > 1 ? n + " \u00d7 " : "") + programOf(r);
+      if (n > 1) { const b = h("span", "n", String(n)); b.setAttribute("aria-label", n + " of this kind"); i.append(b); }
+      s.append(i);
+    }
+    return s;
+  }
   function worst(agents) {
     const order = ["need", "work", "stop", "unknown", "start", "done", "idle", "exit"];
     return agents.map(stateOf).sort((a, b) => order.indexOf(a) - order.indexOf(b))[0];
@@ -1411,7 +1433,8 @@
     if (groups.size && list.length) cards.append(h("span", "split"));
     for (const t of list) {
       const c = h("button", "pc setup"); c.type = "button";
-      c.append(h("div", "nm", t.name), crewIcons(t.agents.map((a) => progOfRuns(a.runs)), false));
+      c.dataset.name = t.name;
+      c.append(h("div", "nm", t.name), kindIcons(t.agents.map((a) => a.runs)));
       c.addEventListener("click", () => openReview({ team: t }));
       cards.append(c);
     }
