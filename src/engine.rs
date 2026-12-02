@@ -51,6 +51,10 @@ pub enum Event {
     /// on. Whether to ring is the face's setting. Who needs you now is read
     /// from the agents, not from this.
     BeganNeedingYou { agent: AgentKey, label: String },
+    /// This agent's process has just started: started anew, started again,
+    /// or added to a crew. Agents already running when Lillignode first
+    /// looks are not said to start.
+    Started { agent: AgentKey, label: String },
     /// This agent has just said it reached a usage limit, with the time it
     /// says the limit resets (seconds since 1970), if it gave one. Once
     /// each time it begins; no bell: it is waiting on time, not on you.
@@ -125,6 +129,7 @@ impl Event {
             Event::SaveFailed { .. } => ("save-failed", None, None),
             Event::SavedAgain => ("saved-again", None, None),
             Event::BeganNeedingYou { agent, label } => ("began-needing-you", Some(*agent), Some(label)),
+            Event::Started { agent, label } => ("agent-started", Some(*agent), Some(label)),
             Event::ReachedUsageLimit { agent, label, .. } => {
                 ("reached-usage-limit", Some(*agent), Some(label))
             }
@@ -511,6 +516,8 @@ pub struct Engine<B: AgentBackend> {
     notes: Option<Notes>,
     /// Each agent's model and where it was read, read once (see `agent_settings::model_of`).
     models: std::collections::HashMap<AgentKey, Option<(String, &'static str)>>,
+    /// The agents running at the last look (see `tend_started`); None before the first.
+    running_seen: Option<std::collections::HashSet<AgentKey>>,
     /// Proposal ids taken in this run (see `take_in`).
     proposals_seen: std::collections::HashSet<String>,
     /// Agents started from cards this run (see `card_reply`): at most `MOST_FROM_CARDS`.
@@ -574,6 +581,7 @@ impl<B: AgentBackend> Engine<B> {
             models: std::collections::HashMap::new(),
             sent_from_page: std::collections::HashMap::new(),
             proposals_seen: std::collections::HashSet::new(),
+            running_seen: None,
             started_from_cards: 0,
             draft_waits: std::collections::HashMap::new(),
             stop_on_quit: false,
@@ -589,6 +597,22 @@ impl<B: AgentBackend> Engine<B> {
     /// Hands the engine the advisory helper the settings name.
     pub fn set_helper(&mut self, helper: Helper) {
         self.helper = Some(helper);
+    }
+
+    /// Says which agents' processes have started since the last look: one
+    /// running now that was not running then. The first look only records.
+    fn tend_started(&mut self) {
+        let now: std::collections::HashSet<AgentKey> =
+            self.ws.entries().iter().filter(|e| e.is_running()).map(Entry::key).collect();
+        if let Some(before) = &self.running_seen {
+            let mut new: Vec<AgentKey> = now.difference(before).copied().collect();
+            new.sort_by_key(|k| k.number());
+            for agent in new {
+                let label = self.ws.by_key(agent).map(Entry::label).unwrap_or_default();
+                self.say(Event::Started { agent, label });
+            }
+        }
+        self.running_seen = Some(now);
     }
 
     /// Reads, once, the model of each agent not yet read (see `model_of`).
@@ -1552,6 +1576,7 @@ impl<B: AgentBackend> Engine<B> {
     /// unavailable is back; status is unavailable, for one kind of agent at
     /// a time; a cost could not be read; a cost warning was passed.
     pub fn settle(&mut self) {
+        self.tend_started();
         self.consult_helper(SystemTime::now(), std::time::Instant::now());
         self.tend_lead(SystemTime::now(), std::time::Instant::now());
         self.tend_handoffs(SystemTime::now(), std::time::Instant::now());
@@ -3098,6 +3123,30 @@ mod tests {
         e.tend_notes(std::time::Instant::now());
         assert!(got(&sent).iter().all(|(n, _)| *n != 2), "b needs you: nothing typed into it");
         let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn a_process_that_starts_is_said_once_and_those_running_at_first_are_not() {
+        let (mut e, _) = engine_and_sent(&["state=idle", "state=idle"]);
+        e.settle();
+        assert!(
+            !e.take_events().iter().any(|ev| matches!(ev, Event::Started { .. })),
+            "the first look only records"
+        );
+        let folder = std::env::temp_dir();
+        e.start_new("sh", Vec::new(), crate::kind::AgentKind::Program, folder).unwrap();
+        e.settle();
+        let started: Vec<String> = e
+            .take_events()
+            .into_iter()
+            .filter_map(|ev| match ev {
+                Event::Started { label, .. } => Some(label),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(started.len(), 1, "{started:?}");
+        e.settle();
+        assert!(!e.take_events().iter().any(|ev| matches!(ev, Event::Started { .. })), "said once");
     }
 
     /// A card raised for the person by b, carrying `extra`, tied to b's seat or not.

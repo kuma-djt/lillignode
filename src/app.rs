@@ -660,6 +660,14 @@ impl<B: AgentBackend> App<B> {
                     began = true;
                     continue;
                 }
+                // A process that has just started: said only when nothing else is being said, since a
+                // start from the terminal or the page already says more (a card's start says nothing else).
+                Event::Started { label, .. } => {
+                    if self.notice.is_none() {
+                        self.notice = Some(format!("Started {label}."));
+                    }
+                    continue;
+                }
                 // Waiting on time, not on you: said, with no bell.
                 Event::ReachedUsageLimit { label, resets, .. } => {
                     let text = format!(
@@ -7925,7 +7933,8 @@ Cost",
         app.engine.ws.start_as_named("codex", std::env::temp_dir().join("docs")).unwrap();
         app.engine.ws.tick(Instant::now() + status::STARTING_DEADLINE + status::STARTING_DEADLINE);
         app.after_events();
-        assert_eq!(app.notice, None);
+        // Not said again for Codex: only the start itself is said.
+        assert_eq!(app.notice.as_deref(), Some("Started Codex (docs)."));
 
         // Claude Code's reporting failing is a different matter, said once too.
         report(&mut app, 1, "state=pondering:app=claude-code");

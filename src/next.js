@@ -996,7 +996,10 @@
   }
 
   // ---------- events: each agent's gnome follows its own report (see the pixel gnome) ----------
-  function onEvents() {}
+  function onEvents(events) {
+    // The engine's "agent started": the switch, on the start page.
+    if (events.some((ev) => ev.what === "agent-started") && !$("start").hidden) scene.flip();
+  }
 
   // ---------- the "?" panel: what the signs mean, the Gnomes switch ----------
   function openHelp() {
@@ -1194,125 +1197,104 @@
   // change here. Off with the "?" page's switch; the start page works without it. Reduced motion: the
   // rest still, no head turn, no switch.
   const scene = (() => {
+    // Every still is a whole frame at one framing, all laid over each other and decoded up front.
+    // A change fades the new frame in on top while the old one stays solid underneath, then the old
+    // one drops: nothing is ever half-transparent over black (pass 8's approved test page).
     const RM = matchMedia("(prefers-reduced-motion: reduce)");
-    let S = null, el = null, stage = null, still = null, head = null, screenEl = null, mode = null;
-    let frame = 2, target = 2, stepTimer = 0, playing = false, screenSig = "", screenSprites = [];
+    let S = null, el = null, stage = null, imgs = {}, rim = null, glass = null;
+    let current = 2, target = 2, timer = 0, flipping = false, screenSig = "", screenSprites = [];
     const on = () => { try { return localStorage.getItem("lillignode.scene") !== "off"; } catch { return true; } };
-    const ready = fetch("scene/scene.json", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).then((j) => {
-      S = j;
-      // Fetched now, so a swap or a turn never waits on the network.
-      if (S) for (const f of [...Object.values(S.stills), ...S.heads]) { const i = new Image(); i.src = "scene/" + f; }
-    }).catch(() => {});
-    function build(kind) {
-      el = h("div", "scene " + kind); el.setAttribute("aria-hidden", "true");
-      stage = h("div", "stage");
-      still = h("img", "still"); still.alt = ""; still.src = "scene/" + S.stills.rest;
-      still.addEventListener("error", () => { if (el) el.remove(); });   // a still that fails is left out; Start never waits
-      head = h("img", "head"); head.alt = ""; head.src = "scene/" + S.heads[2];
-      head.addEventListener("error", () => head.remove());
-      screenEl = h("div", "screen");
-      stage.append(still, head, screenEl); el.append(stage);
-      screenSig = ""; frame = target = 2; mode = kind;
+    const ready = fetch("scene/scene.json", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).then((j) => { S = j; }).catch(() => {});
+    function show(name) { for (const [k, i] of Object.entries(imgs)) i.classList.toggle("on", k === name); }
+    const headName = (i) => "head-" + (i + 1);
+    function build() {
+      el = h("div", "scene"); el.setAttribute("aria-hidden", "true");
+      stage = h("div", "stage"); imgs = {};
+      const add = (name, file) => { const i = h("img", "still"); i.alt = ""; i.src = "scene/" + file; i.decoding = "async"; i.addEventListener("error", () => i.remove()); if (i.decode) i.decode().catch(() => {}); imgs[name] = i; stage.append(i); };
+      S.heads.forEach((f, n) => add(headName(n), f));
+      add("reach", S.stills.reach); add("on", S.stills.on);
+      current = target = 2; show(headName(2));
+      rim = h("div", "rim"); glass = h("div", "glass");
+      stage.append(rim, glass); el.append(stage);
+      screenSig = "";
       return el;
     }
-    // Lays the stage out over its box: the still at its own aspect, framed per the scene's focus.
+    // The stage is the stills' own aspect, its height the page's, the cabinet's right edge at 97% of the
+    // width (on a phone, the keeper and the cabinet fill the box).
     function fit() {
       if (!el || !S || !el.isConnected) return;
       const [W, H] = S.size, cw = el.clientWidth, ch = el.clientHeight;
-      const phone = cw < 768;
       let k, left, top;
-      if (mode === "full" && !phone) {
-        k = ch / H; left = S.focus.full.at * cw - S.focus.full.edge * k; top = 0;
-      } else {
-        const [bx, by, bw, bh] = phone ? (mode === "full" ? S.focus.phone : S.focus.phoneBand) : S.focus.band;
-        k = Math.max(cw / bw, ch / bh);
-        left = (cw - bw * k) / 2 - bx * k; top = (ch - bh * k) / 2 - by * k;
-      }
+      if (cw >= 768) { k = ch / H; left = S.focus.full.at * cw - S.focus.full.edge * k; top = 0; }
+      else { const [bx, by, bw, bh] = S.focus.phone; k = Math.max(cw / bw, ch / bh); left = (cw - bw * k) / 2 - bx * k; top = (ch - bh * k) / 2 - by * k; }
       Object.assign(stage.style, { width: W * k + "px", height: H * k + "px", left: Math.round(left) + "px", top: Math.round(top) + "px" });
-      const box = (b) => ({ left: b[0] * k + "px", top: b[1] * k + "px", width: b[2] * k + "px", height: b[3] * k + "px" });
-      Object.assign(head.style, box(S.head));
-      Object.assign(screenEl.style, box(S.screen));
-      screenEl.dataset.k = String(k);
+      const [gx, gy, gw, gh] = S.glass;
+      for (const b of [rim, glass]) Object.assign(b.style, { left: gx * k + "px", top: gy * k + "px", width: gw * k + "px", height: gh * k + "px", borderRadius: S.glassRadius });
       drawScreen(true);
     }
-    // The cabinet screen: real page elements on the glass. The real count, then one pixel gnome per
-    // agent with its name and vendor; whoever needs you first, then the lead. What does not fit is "+N more".
+    // The cabinet's glass: the running count, large, then one small gnome per agent coloured by its
+    // state, its name and vendor on hover. The rim glows while at least one agent runs. Live.
     function drawScreen(force) {
-      if (!screenEl || !state) return;
-      const agents = state.agents.filter((a) => a.running);
-      const order = [...agents].sort((a, b) => (b.needs_you ? 1 : 0) - (a.needs_you ? 1 : 0) || (b.lead ? 1 : 0) - (a.lead ? 1 : 0));
-      const sig = JSON.stringify([order.map((a) => [a.key, a.name, a.vendor, a.state, a.lead, a.needs_you]), screenEl.style.height]);
+      if (!glass || !state) return;
+      const running = state.agents.filter((a) => a.running).length;
+      const sig = JSON.stringify([state.agents.map((a) => [a.key, a.name, a.vendor, a.state, a.running, a.lead]), glass.style.width]);
+      rim.classList.toggle("lit", running > 0);
       if (!force && sig === screenSig) return;
       screenSig = sig;
       for (const hd of screenSprites) sprite.forget(hd);
       screenSprites = [];
-      const count = h("div", "count"); count.append(h("b", "", String(agents.length)), h("span", "sr", agents.length === 1 ? " agent" : " agents"));
-      const rows = h("div", "rows");
-      screenEl.replaceChildren(count, rows);
-      const sp = sprite.ready(SCREEN_SPRITE);
-      const rowH = sp ? sp.h + 4 : 52;
-      const room = Math.max(0, Math.floor((screenEl.clientHeight - count.offsetHeight - 6) / rowH));
-      const narrow = screenEl.clientWidth < 140;
-      const shown = order.length > room ? order.slice(0, Math.max(1, room - 1)) : order;
-      for (const a of shown) {
-        const r = h("div", "row"), g = h("span", "g");
-        r.append(g, sign(stateOf(a)), h("span", "nm", a.name + (narrow || !a.vendor ? "" : " · " + a.vendor)));
-        rows.append(r);
-        screenSprites.push(sprite.mount(g, spriteState(a), a.lead, SCREEN_SPRITE));
+      const count = h("div", "count", String(running)); count.title = running + (running === 1 ? " agent running" : " agents running");
+      const row = h("div", "gnomes");
+      for (const a of state.agents) {
+        const g = h("span", "g " + stateOf(a)); g.title = a.name + (a.vendor ? " · " + a.vendor : "") + " · " + (WORD[stateOf(a)] || "");
+        row.append(g);
+        screenSprites.push(sprite.mount(g, a.running ? "idle" : "stopped", a.lead, SCREEN_SPRITE, 1, STATE_TINT[stateOf(a)]));
       }
-      if (order.length > shown.length) rows.append(h("div", "more", "+" + (order.length - shown.length) + " more"));
+      glass.replaceChildren(count, row);
+      // One row, always: the gnomes shrink to fit the glass (their aspect kept).
+      const sp = sprite.ready(SCREEN_SPRITE);
+      if (sp && state.agents.length) {
+        const room = glass.clientWidth - 12, n = state.agents.length;
+        const w = Math.max(6, Math.min(sp.w, Math.floor(room / n) - 2));
+        row.style.setProperty("--gw", w + "px"); row.style.setProperty("--gh", Math.round(w * sp.h / sp.w) + "px");
+      }
     }
-    // The keeper's head follows the pointer across five stills, one step every few milliseconds, with a
-    // buffer between zones so he does not flicker on a border. Back to the centre when the pointer leaves.
-    function pointTo(x, y) {
-      if (!head || mode !== "full" || RM.matches || playing) return;
-      tilt(y);
-      const r = head.getBoundingClientRect(), cx = r.left + r.width / 2;
-      const span = S.turn.reach, n = S.heads.length, mid = (n - 1) / 2;
-      const pos = Math.max(-1, Math.min(1, (x - cx) / span)) * mid + mid;
-      // Keep the current zone until the pointer is a buffer past its border.
-      const slack = S.turn.buffer / span * mid;
-      if (Math.abs(pos - target) > 0.5 + slack) target = Math.round(pos);
-      stepTo();
-    }
+    // The keeper's head: five zones across the scene, a buffer at each border, one pose at a time.
     function stepTo() {
-      clearTimeout(stepTimer);
-      if (frame === target || !head) return;
-      frame += frame < target ? 1 : -1;
-      head.src = "scene/" + S.heads[frame];
-      stepTimer = setTimeout(stepTo, S.turn.step);
+      timer = 0;
+      if (flipping || current === target) return;
+      current += target > current ? 1 : -1;
+      show(headName(current));
+      if (current !== target) timer = setTimeout(stepTo, S.turn.step);
     }
-    function rest() { target = (S ? S.heads.length - 1 : 4) / 2; stepTo(); if (head) head.style.transform = ""; }
-    // Up and down: no stills exist. A trial tilted the head box a degree or two and a few pixels with
-    // the pointer's height; it showed a seam where the box's edges cross the cabinet, the lever and the
-    // bottom of the beard, so it is left off.
-    const TILT = false;
-    function tilt(y) {
-      if (!TILT || !head) return;
-      const r = head.getBoundingClientRect(), dy = Math.max(-1, Math.min(1, (y - (r.top + r.height / 2)) / 400));
-      head.style.transformOrigin = "50% 85%";
-      head.style.transform = `translateY(${(dy * 3).toFixed(1)}px) rotate(${(dy * 1.5).toFixed(2)}deg)`;
+    function aim(i) { target = i; if (!timer && !flipping) timer = setTimeout(stepTo, 0); }
+    function pointTo(x) {
+      if (!el || !el.isConnected || RM.matches || !S) return;
+      const r = el.getBoundingClientRect();
+      const z5 = (x - r.left) / r.width * 5;
+      const z = Math.max(0, Math.min(4, Math.floor(z5)));
+      // The buffer is only between zones: the scene's own edges are not borders.
+      const border = Math.max(1, Math.min(4, Math.round(z5)));
+      if (z !== target && Math.abs(z5 - border) > S.turn.buffer) aim(z);
     }
-    // The switch: rest, reach, on, then rest again, on the real start of an agent's process.
-    function flip() {
-      if (!still || RM.matches || playing || !S) return;
-      playing = true; clearTimeout(stepTimer); head.hidden = true;
-      still.src = "scene/" + S.stills.reach;
-      setTimeout(() => { if (still) still.src = "scene/" + S.stills.on; }, S.switch.reach);
-      setTimeout(() => { if (still) still.src = "scene/" + S.stills.rest; if (head) { frame = target = 2; head.src = "scene/" + S.heads[2]; head.hidden = false; } playing = false; }, S.switch.reach + S.switch.on);
+    // The switch: rest, reach, on, then rest (the spec's timing). Not restarted while it plays; no
+    // swap under reduced motion. `then` runs once the switch is on.
+    function flip(then) {
+      if (!el || !el.isConnected || !S || RM.matches || flipping) { if (then) then(); return; }
+      flipping = true; clearTimeout(timer); timer = 0;
+      show(headName(2)); current = 2;
+      setTimeout(() => show("reach"), S.switch.reach);
+      setTimeout(() => { show("on"); rim.classList.add("lit"); if (then) then(); }, S.switch.on);
+      setTimeout(() => { show(headName(2)); flipping = false; drawScreen(true); aim(target); }, S.switch.rest);
     }
-    // Into the start page: the full scene or the band, or nothing with the switch off.
-    function into(startEl, kind) {
-      if (!on() || !S) { el = null; return null; }
-      const node = build(kind);
-      requestAnimationFrame(fit);
-      return node;
-    }
+    function into() { if (!on() || !S) { el = null; return null; } const node = build(); requestAnimationFrame(fit); return node; }
     addEventListener("resize", () => fit());
-    document.addEventListener("pointermove", (e) => { if (el && el.isConnected) pointTo(e.clientX, e.clientY); });
-    document.documentElement.addEventListener("pointerleave", () => { if (el && el.isConnected) rest(); });
-    return { ready, into, fit, drawScreen: () => drawScreen(false), flip, on, set: (v) => { try { localStorage.setItem("lillignode.scene", v ? "on" : "off"); } catch {} } };
+    document.addEventListener("pointermove", (e) => pointTo(e.clientX));
+    document.documentElement.addEventListener("pointerleave", () => { if (el) aim(2); });
+    return { ready, into, fit, flip, on, drawScreen: () => drawScreen(false), set: (v) => { try { localStorage.setItem("lillignode.scene", v ? "on" : "off"); } catch {} } };
   })();
+  // The glass's small gnomes are drawn in their state's colour.
+  const STATE_TINT = { work: "--teal", need: "--orange", done: "--text", idle: "--muted", stop: "--dim", exit: "--dim", unknown: "--dim", start: "--muted" };
 
   // ---------- the start page ----------
   let teams = null, tiles = [], startTyped = "", teamsAsked = false;
@@ -1403,14 +1385,10 @@
       row.append(tile);
     });
     ag.append(row); mid.append(ag);
-    // For the page's own checks only: "?scene=full" shows the full scene as if nothing ran.
-    const running = new URLSearchParams(location.search).get("scene") === "full" ? false : state ? state.agents.some((x) => x.running) : false;
-    const sc = scene.into(start, running ? "band" : "full");
-    start.classList.toggle("with-scene", !!sc);
-    start.classList.toggle("scene-full", !!sc && !running);
-    start.classList.toggle("scene-band", !!sc && running);
-    if (sc && running) start.append(top, sc, mid);
-    else if (sc) start.append(sc, top, mid);
+    // The full scene, whether or not agents run; with the scene off, the plain start page.
+    const sc = scene.into();
+    start.classList.toggle("scene-full", !!sc);
+    if (sc) start.append(sc, top, mid);
     else start.append(top, mid);
     const crew = tiles.filter((t) => t.on).sort((a, b) => (b.lead ? 1 : 0) - (a.lead ? 1 : 0));
     chosen.replaceChildren(...crew.map((t) => ico(progOfName(t.name), t.lead)));
@@ -1442,7 +1420,7 @@
     // A setup named the same as what was typed, or the crew chosen from the tiles.
     const named = list.find((t) => t.name.toLowerCase() === startTyped.trim().toLowerCase());
     if (named) return openReview({ team: named });
-    if (crew.length) return newCrew(crew);
+    if (crew.length) return scene.flip(() => newCrew(crew));
     // Nothing to start yet: said, not silent.
     const f = $("start-input"); f.focus();
     const hint = $("start").querySelector(".hint");
@@ -1898,10 +1876,12 @@
       ctx.fillStyle = h.col.__outline;
       for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (edge(x, y)) ctx.fillRect(x * px, y * px, px, px);
       for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const ch = g[y][x]; if (ch === "." || !h.col[ch]) continue; ctx.fillStyle = h.col[ch]; ctx.fillRect(x * px, y * px, px, px); }
+      // Tinted (the cabinet's glass): every filled cell in one colour, the state's.
+      if (h.tint) { ctx.globalCompositeOperation = "source-atop"; ctx.globalAlpha = 0.85; ctx.fillStyle = h.col.__tint; ctx.fillRect(0, 0, h.cv.width, h.cv.height); ctx.globalCompositeOperation = "source-over"; ctx.globalAlpha = 1; }
     }
     function draw(h, frame) {
       if (!h.sp) return;
-      if (!h.colOk) { if (!h.cv.isConnected) { h.pending = frame; requestAnimationFrame(() => { if (h.cv.isConnected) draw(h, h.pending); }); return; } h.col = colours(h.sp, h.cv.parentElement); h.colOk = true; }
+      if (!h.colOk) { if (!h.cv.isConnected) { h.pending = frame; requestAnimationFrame(() => { if (h.cv.isConnected) draw(h, h.pending); }); return; } h.col = colours(h.sp, h.cv.parentElement); if (h.tint) h.col.__tint = getComputedStyle(h.cv.parentElement).getPropertyValue(h.tint).trim() || h.col.__text; h.colOk = true; }
       if (!gnomes.on) { h.cv.getContext("2d").clearRect(0, 0, h.cv.width, h.cv.height); return; }
       paint(h, compose(h.sp, frame, h.lead));
     }
@@ -1911,11 +1891,11 @@
       h.cv.width = sp.w * h.scale * dpr; h.cv.height = sp.h * h.scale * dpr;
       h.cv.style.width = sp.w * h.scale + "px"; h.cv.style.height = sp.h * h.scale + "px";
     }
-    function mount(el, state, lead, file, scale = 1) {
+    function mount(el, state, lead, file, scale = 1, tint = null) {
       const cv = document.createElement("canvas"); cv.className = "px-gnome"; cv.setAttribute("aria-hidden", "true");
       el.appendChild(cv);
       const f = load(file);
-      const h = { cv, scale, lead, timer: 0, state, i: 0, sp: f.sp };
+      const h = { cv, scale, lead, timer: 0, state, i: 0, sp: f.sp, tint };
       if (h.sp) { size(h); set(h, state); } else f.waiting.push(h);
       return h;
     }
@@ -1948,7 +1928,7 @@
       cv.animate([{ transform: `translate(${p0[0]}px,${p0[1]}px)` }, { transform: `translate(${p1[0]}px,${p1[1]}px)` }], { duration: ms, easing: "steps(8, end)" }).finished.then(() => cv.remove(), () => cv.remove());
     }
     const all = new Set();
-    return { load, ready, mount: (el, st, lead, file) => { const h = mount(el, st, lead, file); all.add(h); return h; }, set, fly, forget: (h) => { clearTimeout(h.timer); all.delete(h); }, redraw: () => { for (const h of all) set(h, h.state); } };
+    return { load, ready, mount: (el, st, lead, file, scale, tint) => { const h = mount(el, st, lead, file, scale, tint); all.add(h); return h; }, set, fly, forget: (h) => { clearTimeout(h.timer); all.delete(h); }, redraw: () => { for (const h of all) set(h, h.state); } };
   })();
   // ---------- the Agents view: one agent tile each (pass 8) ----------
   // A tile is the agent's gnome standing on the tile's ledge (the tile's art is as tall as the gnome
@@ -1999,10 +1979,7 @@
   const runningSeen = new Map();
   let runningSeeded = false;
   function sceneTend() {
-    let started = false;
-    for (const a of state.agents) { const was = runningSeen.get(a.key); if (runningSeeded && a.running && was !== true) started = true; runningSeen.set(a.key, a.running); }
-    runningSeeded = true;
-    if (!$("start").hidden) { scene.drawScreen(); if (started) scene.flip(); }
+    if (!$("start").hidden) scene.drawScreen();
   }
 
   // The hand-off pass: a card the person has just approved (it waits its ten seconds, held). The
