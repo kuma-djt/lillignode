@@ -646,7 +646,8 @@ impl<B: AgentBackend> App<B> {
 
     /// Say what the engine reports has happened, oldest first. The engine
     /// saves the workspace after a change; a save that failed is one of the
-    /// things said. Returns true if an agent began to need you.
+    /// things said. Returns true if an agent began to need you or a
+    /// hand-off card began to wait for you.
     fn say_events(&mut self) -> bool {
         let still_here =
             "It is still in your workspace. Switch to it, then r to start it again or x to remove it.";
@@ -790,6 +791,8 @@ impl<B: AgentBackend> App<B> {
                     }
                 }
                 Event::HandoffProposed { to, from, .. } => {
+                    // A card waits on the person: the bell, as for an agent that needs them.
+                    began = true;
                     let from = from.map_or_else(String::new, |f| format!(", saying it is from {f}"));
                     // Every one waiting is counted, not only the newest.
                     let waiting = match self.engine.handoffs_waiting() {

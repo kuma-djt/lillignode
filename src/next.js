@@ -93,7 +93,7 @@
     }
     if (state) state.taken_at = message.at;
     draw();
-    if (state) firstStart();
+    if (state) { firstStart(); tendNotify(); }
     if (state && asked !== shownKey()) listen();
   }
   function lost() {
@@ -734,6 +734,14 @@
     sw.addEventListener("click", () => { gnomes.set(!gnomes.on); sw.setAttribute("aria-checked", String(gnomes.on)); });
     li.append(h("span", "", "Gnomes"), sw);
     g.append(li);
+    if (canNotify) {
+      const nl = h("div", "li");
+      const ns = h("button", "sw"); ns.type = "button"; ns.setAttribute("role", "switch"); ns.setAttribute("aria-checked", String(notifyChoice() === "on")); ns.setAttribute("aria-label", "Notify me when I'm needed");
+      ns.addEventListener("click", () => { const on = notifyChoice() !== "on"; setNotify(on); ns.setAttribute("aria-checked", String(on)); });
+      nl.append(h("span", "", "Notify me when I'm needed, while this page is not in front"), ns);
+      g.append(nl);
+      if (notifyChoice() === "on" && Notification.permission === "denied") g.append(h("p", "d", "Your browser blocks this page's notifications; its site settings allow them."));
+    }
     if (gnomes.reduced) g.append(h("p", "d", "Off while this device asks for reduced motion."));
     sheet.append(g);
     const can = h("div", "grp");
@@ -791,6 +799,54 @@
   }
   $("qbtn").addEventListener("click", openHelp);
 
+
+  // ---------- tell me when I'm needed ----------
+  // A Windows notification when a card lands (an agent's question, or a hand-off or a card
+  // raised for you) while this page is not in front. Off until the person says yes; offered
+  // once, on first start. Clicking it brings the page forward on that card. Cards already
+  // waiting when the page opened are not notified, and one card is notified once.
+  const NOTIFY = "lillignode-notify"; // "on", "off", or unset: not asked yet
+  const canNotify = typeof Notification === "function";
+  const notifyChoice = () => { try { return localStorage.getItem(NOTIFY); } catch { return null; } };
+  const notifyOn = () => canNotify && notifyChoice() === "on" && Notification.permission === "granted";
+  function setNotify(on) {
+    try { localStorage.setItem(NOTIFY, on ? "on" : "off"); } catch {}
+    if (on && canNotify && Notification.permission === "default") Notification.requestPermission().then(() => {}, () => {});
+  }
+  const notified = new Set();
+  let notifySeeded = false;
+  function focusCard(id) {
+    document.body.classList.add("view-board"); document.body.classList.remove("view-agent");
+    drawBoard();
+    const el = [...document.querySelectorAll(".card[data-id]")].find((c) => c.dataset.id === id);
+    if (el) { el.scrollIntoView({ block: "center" }); el.focus(); }
+  }
+  function tendNotify() {
+    if (!state) return;
+    const landed = [];
+    for (const a of state.agents.filter((x) => x.running && x.needs_you)) {
+      const q = a.question;
+      landed.push({ wait: state.run + ":q:" + a.key + ":" + (a.needs_you_since || ""), title: a.label + (q && q.certain ? " asks you" : " needs you"),
+        body: q && q.certain ? q.text : "It is waiting for you.", tag: "lillignode-q-" + a.key, open: () => { choose(a.key); focusCard("q:" + a.key); } });
+    }
+    for (const c of state.handoffs ? state.handoffs.cards.filter(handWaiting) : []) {
+      const toYou = String(c.to).trim().toLowerCase() === "you";
+      landed.push({ wait: "h:" + c.id, title: toYou ? "A card from " + (c.from || "an agent") : "A hand-off from " + (c.from || "an agent") + " to " + (c.to_label || c.to),
+        body: shownWords(c.words).split("\n")[0].slice(0, 160), tag: "lillignode-h-" + c.id, open: () => focusCard(c.id) });
+    }
+    const inFront = document.visibilityState === "visible" && document.hasFocus();
+    for (const n of landed) {
+      if (notified.has(n.wait)) continue;
+      notified.add(n.wait);
+      if (!notifySeeded || inFront || !notifyOn()) continue;
+      try {
+        const shown = new Notification(n.title, { body: n.body, tag: n.tag });
+        shown.onclick = () => { window.focus(); n.open(); shown.close(); };
+      } catch {}
+    }
+    notifySeeded = true;
+  }
+
   // ---------- first start: what is being used, once ----------
   // The first time this page opens, each running agent and what it uses: its own sign-in here,
   // its vendor and its model. "Use it" is remembered; "Back" shows it again next time.
@@ -800,20 +856,32 @@
     if (usedShown || !state || !state.agents.length) return;
     usedShown = true;
     let seenBefore = false; try { seenBefore = localStorage.getItem(USED_SEEN) === "1"; } catch {}
-    if (seenBefore) return;
+    const askNotify = canNotify && notifyChoice() === null;
+    if (seenBefore && !askNotify) return;
     const help = $("help");
     const sheet = h("div", "sheet");
-    const top = h("div", "top"); top.append(h("h2", "", "What Lillignode is using"));
+    const top = h("div", "top"); top.append(h("h2", "", seenBefore ? "Tell you when you're needed?" : "What Lillignode is using"));
     sheet.append(top);
-    const g = h("div", "grp");
+    const g = h("div", "grp"); g.hidden = seenBefore;
     for (const a of state.agents) {
       g.append(h("p", "", "Found " + a.kind_name + " on this machine. Lillignode starts it as you, with the account it is signed in to here."));
       g.append(h("p", "d", a.label + ": " + modelLine(a)));
     }
     g.append(h("p", "d", "Lillignode reads no credentials and shows no account names. Every message an agent sends is spent from that agent's own account."));
     sheet.append(g);
+    // Notifications: offered once, here. Off until the person says yes.
+    if (askNotify) {
+      const n = h("div", "grp notify-offer"); n.append(h("p", "h3", "Tell you when you're needed"));
+      n.append(h("p", "", "A Windows notification when an agent asks you something or a hand-off waits for you, while this page is not in front. Clicking it opens that card."));
+      const say = h("p", "d", "Off unless you say yes. The \"?\" page turns it off again.");
+      const yes = btn("Notify me", "sec", () => { setNotify(true); say.textContent = "On. Your browser asks once whether this page may notify you."; yes.disabled = true; no.disabled = true; });
+      const no = btn("Not now", "qui", () => { setNotify(false); say.textContent = "Off. The \"?\" page turns it on."; yes.disabled = true; no.disabled = true; });
+      const row = h("div", "acts"); row.append(yes, no); n.append(row, say);
+      sheet.append(n);
+    }
     const acts = h("div", "acts");
-    acts.append(btn("Use it", "pri", () => { try { localStorage.setItem(USED_SEEN, "1"); } catch {} help.hidden = true; }), btn("Back", "qui", () => { help.hidden = true; }));
+    if (seenBefore) acts.append(btn("Close", "qui", () => { help.hidden = true; }));
+    else acts.append(btn("Use it", "pri", () => { try { localStorage.setItem(USED_SEEN, "1"); } catch {} help.hidden = true; }), btn("Back", "qui", () => { help.hidden = true; }));
     sheet.append(acts);
     help.replaceChildren(sheet); help.hidden = false;
   }
