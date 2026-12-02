@@ -507,6 +507,9 @@ pub struct Engine<B: AgentBackend> {
     notes: Option<Notes>,
     /// Each agent's model and where it was read, read once (see `agent_settings::model_of`).
     models: std::collections::HashMap<AgentKey, Option<(String, &'static str)>>,
+    /// What the person sent each agent from the page, newest last: the
+    /// lead's work shows it. In memory only, never saved; the last eight.
+    sent_from_page: std::collections::HashMap<AgentKey, Vec<(String, SystemTime)>>,
     /// Approved hand-offs held back by the person's unfinished line: card id, agent's label.
     draft_waits: std::collections::HashMap<String, String>,
     /// Quitting is to stop every agent, even those the background host
@@ -561,6 +564,7 @@ impl<B: AgentBackend> Engine<B> {
             lead: None,
             notes: None,
             models: std::collections::HashMap::new(),
+            sent_from_page: std::collections::HashMap::new(),
             draft_waits: std::collections::HashMap::new(),
             stop_on_quit: false,
             background_all: false,
@@ -1477,6 +1481,7 @@ impl<B: AgentBackend> Engine<B> {
                 model: self.models.get(&e.key()).cloned().flatten(),
                 from_home: crate::agent_settings::is_home_folder(&e.saved.folder),
                 folder_shown: crate::agent_settings::shown_path(&e.saved.folder),
+                asked: self.sent_from_page.get(&e.key()).cloned().unwrap_or_default(),
                 question: e.needs_you().map(|_| crate::question::read(&e.term.screen().contents())),
                 // Only while the agent's status is still the one the line was about.
                 catch_up: self
@@ -1959,6 +1964,7 @@ impl<B: AgentBackend> Engine<B> {
         line_by_line: bool,
     ) -> Result<PageTyped, Refused> {
         let text_len = text.chars().count();
+        let words: String = text.chars().filter(|c| !c.is_control() || *c == '\n').take(200).collect();
         // A waiting Enter is settled first, before this send touches the
         // box: one whose agent was typed into or started again is dropped
         // now, one that has settled is pressed now. Only what is left joins.
@@ -1978,6 +1984,12 @@ impl<B: AgentBackend> Engine<B> {
                 }
             }
         };
+        // What was sent is kept for the lead's work, in memory only.
+        let kept = self.sent_from_page.entry(agent).or_default();
+        kept.push((words, SystemTime::now()));
+        if kept.len() > 8 {
+            kept.remove(0);
+        }
         // Some agents take an Enter that comes while they are still taking in
         // a paste as part of it: theirs is pressed once the screen settles.
         let waits = self.ws.by_key(agent).filter(|e| e.kind().settles_before_enter());

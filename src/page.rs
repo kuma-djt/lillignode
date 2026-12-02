@@ -1520,6 +1520,7 @@ fn agent_json(agent: &AgentCopy, front: bool) -> Value {
         "name": agent.name,
         "folder": agent.folder_name,
         "folder_shown": agent.folder_shown,
+        "asked": agent.asked.iter().map(|(w, at)| json!({ "words": w, "at": millis(*at) })).collect::<Vec<_>>(),
         "label": agent.label,
         "kind": agent.kind.saved_word(),
         "kind_name": agent.kind_name,

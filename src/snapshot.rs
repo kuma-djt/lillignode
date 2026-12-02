@@ -47,6 +47,8 @@ pub struct AgentCopy {
     pub from_home: bool,
     /// Its folder in full, a home folder at its start written `~`.
     pub folder_shown: String,
+    /// What the person sent it from the page, newest last, with when.
+    pub asked: Vec<(String, std::time::SystemTime)>,
     /// While it needs you: its question and its own options, as read from its screen.
     pub question: Option<crate::question::Question>,
     /// What the re-entry gnome says it needs now, when the lead gnomes are on.

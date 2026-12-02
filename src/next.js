@@ -242,6 +242,14 @@
       if (!list.length && !filterNeed) parts.push(h("p", "empty", state.agents.length ? "None." : "No agents yet."));
       sideTop.replaceChildren(...parts);
     }
+    // Helpers sit under the agent they help, in the same folder (pass 6, screen 5).
+    {
+      const helps = (x) => x.helper_of ? list.find((y) => y !== x && y.name === x.helper_of && y.folder === x.folder) : null;
+      const top = list.filter((x) => !helps(x));
+      const ordered = [];
+      for (const x of top) { ordered.push(x); for (const y of list) if (helps(y) === x) ordered.push(y); }
+      list = ordered;
+    }
     const shown = shownKey();
     const keep = new Set(list.map((a) => a.key));
     for (const [k, e] of rowEls) if (!keep.has(k)) { e.row.remove(); rowEls.delete(k); }
@@ -275,6 +283,7 @@
         row.classList.toggle("quiet", s === "idle" || s === "unknown");
         row.classList.toggle("gone", s === "exit");
         row.classList.toggle("new", !!fresh);
+        row.classList.toggle("helper", !!a.helper_of && list.some((y) => y.name === a.helper_of && y.folder === a.folder));
         const nm = h("span", "nm", a.name);
         nm.append(h("span", "fd", a.folder || ""), h("span", "fd model", (a.helper_of ? "helper of " + a.helper_of + " · " : "") + modelLine(a)));
         // Only the row's insides change: the row itself, and the keyboard on it, stay.
@@ -389,6 +398,7 @@
     chead.append(ico(progOf(a), a.lead), h("span", "nm", a.name), h("span", "dim", a.folder || ""), mdl, h("span", "grow"), st);
     if (a.from_home) chead.append(h("span", "dim home", "runs in a home folder"));
     if (a.helper_of) chead.insertBefore(h("span", "dim", "helper of " + a.helper_of), mdl);
+    if (a.lead) { const w = btn(a.name + "'s work", "qui", () => { workFor = a.key; boardSign = ""; document.body.classList.add("view-board"); document.body.classList.remove("view-agent"); drawBoard(); }); w.title = "What " + a.name + " was asked, handed off, and what is still out"; chead.append(w); }
     // Pass 6, screen 3: another agent for this agent's crew, in its folder.
     if (teams && teams.starting) { const add = btn("Add to crew", "qui", () => addToCrew(a)); add.title = "Start another agent in " + (a.folder_shown || a.folder || "this folder") + ", in this crew"; chead.append(add); }
     seen.set(a.key, a.text_changed_at || 0);
@@ -663,17 +673,67 @@
   }
   let boardSign = "", boardSeeded = false, cardIds = "";
   const known = new Set();
+
+  // ---------- the lead's work (pass 6, screen 5): a tab beside the Board ----------
+  // What the person asked the lead (sent from this page; what is typed in its pane is not kept),
+  // what it handed off and to whom, and what is still out: helpers and receivers at work, and
+  // the lead's own cards waiting on the person.
+  let workFor = null;
+  const fromLead = (c, lead) => !!c.from && (c.from === lead.label || c.from === lead.name || c.from.startsWith(lead.name + " ("));
+  function workPanel(lead) {
+    const box = h("div", "work");
+    const ago = (ms) => short(since(ms));
+    const asked = h("div", "grp"); asked.append(h("p", "h3", "Asked"));
+    const said = lead.asked || [];
+    if (!said.length) asked.append(h("p", "d", "Nothing sent from this page yet. What is typed in its pane is not kept."));
+    for (const a of said) { const li = h("div", "li"); li.append(h("span", "mono wk", shownWords(a.words).split("\n")[0]), h("span", "age v", ago(a.at))); asked.append(li); }
+    box.append(asked);
+    const hands = (state.handoffs ? state.handoffs.cards : []).filter((c) => fromLead(c, lead));
+    const off = h("div", "grp"); off.append(h("p", "h3", "Handed off"));
+    if (!hands.length) off.append(h("p", "d", "No hand-offs from " + lead.name + "."));
+    for (const c of hands) {
+      const to = agentByLabel(c.to_label) || state.agents.find((x) => x.name === c.to || x.label === c.to);
+      const li = h("div", "li");
+      const what = c.state === "sent" ? (to ? sign(stateOf(to)) : h("span", "d", "sent")) : c.state === "waiting" || c.state === "not-sent" ? sign("need") : h("span", "d", c.state);
+      li.append(to ? ico(progOf(to), to.lead) : h("span"), h("b", "", to ? to.name : c.to), h("span", "wk", shownWords(c.words).split("\n")[0].replace(/^Do: /, "")), h("span", "age v", ago(c.made_at)), what);
+      off.append(li);
+    }
+    box.append(off);
+    const out = h("div", "grp"); out.append(h("p", "h3", "Still out"));
+    const sentTo = new Set(hands.filter((c) => c.state === "sent").map((c) => c.to_label));
+    const busy = state.agents.filter((x) => x.key !== lead.key && x.running && (x.helper_of === lead.name && x.folder === lead.folder || sentTo.has(x.label)) && stateOf(x) === "work");
+    for (const x of busy) { const li = h("div", "li"); li.append(sign("work"), h("b", "", x.name), h("span", "d wk", x.words || WORD.work), h("span", "age v", ago(x.reported_at || x.text_changed_at))); out.append(li); }
+    const mine = hands.filter((c) => c.state === "waiting" || c.state === "not-sent");
+    for (const c of mine) { const li = h("div", "li"); li.append(sign("need"), h("span", "wk", "Send this to " + (c.to_label || c.to) + "?"), h("span", "grow"), btn("Open", "sec", () => { workFor = null; boardSign = ""; focusCard(c.id); })); out.append(li); }
+    if (!busy.length && !mine.length) out.append(h("p", "d", "Nothing is out."));
+    box.append(out);
+    return box;
+  }
   function drawBoard() {
     // Text being written in a card is not redrawn under the reader.
     if (boardEl.contains(document.activeElement) && document.activeElement.tagName === "TEXTAREA") return;
     const ages = Math.floor(Date.now() / 60000); // ages are in minutes: a redraw a minute is enough
     const live = [...receipts.entries()].map(([id, r]) => id + ":" + (Date.now() - r.at < UNDO_MS)); // a receipt that runs out is redrawn at once
     const asking = state ? state.agents.filter((a) => a.running && a.needs_you) : [];
-    const sign = JSON.stringify([asking.map((a) => [a.key, a.name, a.lead, a.question, a.words]), state && state.handoffs, board, live, [...heldHere], revising, boardSaid, ages, [...answering]]);
+    const lead = workFor !== null && state ? state.agents.find((x) => x.key === workFor) : null;
+    const sign = JSON.stringify([asking.map((a) => [a.key, a.name, a.lead, a.question, a.words]), state && state.handoffs, board, live, [...heldHere], revising, boardSaid, ages, [...answering], workFor, lead && state.agents.map((x) => [x.key, x.state, x.words, x.helper_of, x.asked])]);
     if (sign === boardSign) return;
     boardSign = sign;
     const focusId = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.id : null;
     boardEl.replaceChildren();
+    // Tabs, while a lead's work is open: the Board with its count, and the work, closable.
+    if (lead) {
+      const tabs = h("div", "rtabs"); tabs.setAttribute("role", "tablist");
+      const bt = h("button", "", "Board"); bt.type = "button"; bt.setAttribute("role", "tab"); bt.setAttribute("aria-selected", "false");
+      const n = needCount(); if (n) bt.append(h("span", "cnt", " ! " + n));
+      bt.addEventListener("click", () => { workFor = null; boardSign = ""; drawBoard(); });
+      const wt = h("span", "on", lead.name + "'s work"); wt.setAttribute("role", "tab"); wt.setAttribute("aria-selected", "true");
+      const x = btn("×", "qui", () => { workFor = null; boardSign = ""; drawBoard(); }); x.setAttribute("aria-label", "Close " + lead.name + "'s work");
+      wt.append(x); tabs.append(bt, wt);
+      boardEl.append(tabs, workPanel(lead));
+      return;
+    }
+    if (workFor !== null) workFor = null;
     const hands = state && state.handoffs ? state.handoffs.cards : [];
     const decide = board ? board.decide || [] : [];
     const yours = board ? board.yours || [] : [];
