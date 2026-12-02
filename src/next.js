@@ -507,6 +507,24 @@
     }
   }
   setInterval(() => { tickReceipts(); drawBoard(); }, 250);
+  // Pass 6, screen 7: words in the shape "Do: … / Don't: … / Done when: … / Report: …" are shown
+  // as that short list; they are still exactly the words that will be typed. Any other words are
+  // shown whole, as they are.
+  const PARTS = ["Do", "Don't", "Done when", "Report"];
+  function handoffWords(words) {
+    const shown = shownWords(words);
+    const rows = [];
+    for (const line of shown.split("\n")) {
+      const m = line.match(/^(Do|Don't|Done when|Report): ?(.*)$/);
+      if (m && !rows.some((r) => r[0] === m[1]) && (!rows.length || PARTS.indexOf(m[1]) > PARTS.indexOf(rows[rows.length - 1][0]))) rows.push([m[1], m[2]]);
+      else if (rows.length) rows[rows.length - 1][1] += "\n" + line;
+      else return h("div", "quote", shown);
+    }
+    if (!rows.length || rows[0][0] !== "Do") return h("div", "quote", shown);
+    const list = h("dl", "quote parts"); list.title = "Exactly these words are typed if you approve.";
+    for (const [label, text] of rows) list.append(h("dt", "", label), h("dd", "", text));
+    return list;
+  }
   function handoffCard(c) {
     const to = agentByLabel(c.to_label), from = state.agents.find((a) => a.label === c.from || a.name === c.from);
     if (c.state === "held") return receipt(c.waiting_for ? "Waiting: you have an unfinished line in " + c.waiting_for : "Sending to " + (c.to_label || c.to), (c.due || Date.now()) - UNDO_MS, () => hand({ action: "undo", id: c.id, check: c.check }, true));
@@ -553,7 +571,7 @@
       setTimeout(() => box.focus(), 0);
       return card;
     }
-    card.append(h("div", "quote", shownWords(c.words)));
+    card.append(handoffWords(c.words));
     // The hand-off gnome's checklist: read from the sender's record by a script.
     if (c.checklist) card.append(h("p", "d chk", "Checklist for " + (c.from || "its sender") + ", the sender this card names (not checked), read from that agent's record by a script: " + c.checklist));
     const acts = h("div", "acts");
