@@ -677,6 +677,8 @@ fn main() -> ExitCode {
                 Msg::Started(started) => {
                     let (outcome, words) = if started.members.is_empty() {
                         app.start_team_from_page(&started.run, &started.name, &started.shown, &started.crew)
+                    } else if let Some(beside) = started.beside {
+                        app.add_to_crew_from_page(&started.run, beside, &started.members, started.helper)
                     } else {
                         app.start_new_crew_from_page(&started.run, &started.folder, &started.members)
                     };

@@ -93,7 +93,7 @@
     }
     if (state) state.taken_at = message.at;
     draw();
-    if (state) { firstStart(); tendNotify(); }
+    if (state) { firstStart(); tendNotify(); if (teams === null && !teamsAsked) { teamsAsked = true; readTeams().then(draw); } }
     if (state && asked !== shownKey()) listen();
   }
   function lost() {
@@ -234,7 +234,7 @@
       const lastSeen = seen.get(a.key);
       const fresh = a.key !== shown && a.text_changed_at && lastSeen !== undefined && a.text_changed_at > lastSeen;
       const age = short(since(a.reported_at != null ? a.reported_at : a.text_changed_at));
-      const rowSig = JSON.stringify([a.name, a.folder, a.lead, a.kind, s, a.key === shown, fresh, age, a.label, a.words, a.vendor, a.model]);
+      const rowSig = JSON.stringify([a.name, a.folder, a.lead, a.kind, s, a.key === shown, fresh, age, a.label, a.words, a.vendor, a.model, a.helper_of]);
       let e = rowEls.get(a.key);
       if (!e) {
         const row = h("button", "arow");
@@ -260,7 +260,7 @@
         row.classList.toggle("gone", s === "exit");
         row.classList.toggle("new", !!fresh);
         const nm = h("span", "nm", a.name);
-        nm.append(h("span", "fd", a.folder || ""), h("span", "fd model", modelLine(a)));
+        nm.append(h("span", "fd", a.folder || ""), h("span", "fd model", (a.helper_of ? "helper of " + a.helper_of + " · " : "") + modelLine(a)));
         // Only the row's insides change: the row itself, and the keyboard on it, stay.
         row.replaceChildren(ico(progOf(a), a.lead), nm, h("span", "age", age), sign(s));
         row.title = a.label + ": " + (a.words || WORD[s]);
@@ -372,6 +372,9 @@
     if (a.model_from) mdl.title = "Read from " + a.model_from;
     chead.append(ico(progOf(a), a.lead), h("span", "nm", a.name), h("span", "dim", a.folder || ""), mdl, h("span", "grow"), st);
     if (a.from_home) chead.append(h("span", "dim home", "runs in a home folder"));
+    if (a.helper_of) chead.insertBefore(h("span", "dim", "helper of " + a.helper_of), mdl);
+    // Pass 6, screen 3: another agent for this agent's crew, in its folder.
+    if (teams && teams.starting) { const add = btn("Add to crew", "qui", () => addToCrew(a)); add.title = "Start another agent in " + (a.folder_shown || a.folder || "this folder") + ", in this crew"; chead.append(add); }
     seen.set(a.key, a.text_changed_at || 0);
     const screen = state.screen && state.screen.key === key ? state.screen : null;
     if (!screen) { if (drawn !== "none") { term.replaceChildren(h("span", "note", a.program_note || "Waiting for its screen.")); drawn = "none"; } }
@@ -887,7 +890,7 @@
   }
 
   // ---------- the start page ----------
-  let teams = null, tiles = [], startTyped = "";
+  let teams = null, tiles = [], startTyped = "", teamsAsked = false;
   const start = $("start");
   function readTeams() {
     return fetch("teams", { cache: "no-store", signal: AbortSignal.timeout(5000) }).then((a) => (a.ok ? a.json() : null)).then((t) => { teams = t; }).catch(() => { teams = null; });
@@ -1127,6 +1130,89 @@
     review.replaceChildren(sheet); review.hidden = false;
     review.onclick = (e) => { if (e.target === review) closeReview(); };
     folder.focus();
+  }
+
+
+  // ---------- add an agent to a running crew (pass 6, screen 3) ----------
+  // Kind, name, helper of the lead or crew member, a first message. Its folder is the crew's;
+  // it starts with no options of its own. Lillignode checks it all again before starting it.
+  function addToCrew(beside) {
+    const known = (teams && teams.agents ? teams.agents : []).filter((k) => k.found);
+    const crew = state.agents.filter((x) => x.folder === beside.folder && x.folder_shown === beside.folder_shown);
+    const lead = crew.find((x) => x.lead);
+    const form = { kind: (known[0] || {}).name, name: "", helper: !!lead, first: "" };
+    const review = $("review");
+    function draw() {
+      const sheet = h("div", "sheet newcrew");
+      const top = h("div", "top"); top.append(h("h2", "", "Add to the crew in " + (beside.folder || "this folder"))); sheet.append(top);
+      const kg = h("div", "grp"); kg.append(h("p", "h3", "Kind"));
+      const kinds = h("div", "kinds");
+      for (const k of teams && teams.agents ? teams.agents : []) {
+        const t = h("button", "kind" + (form.kind === k.name ? " on" : "") + (k.found ? "" : " off")); t.type = "button";
+        t.setAttribute("aria-pressed", String(form.kind === k.name));
+        t.append(ico(progOfName(k.name), false, true), h("span", "", k.found ? k.name : "Set up"));
+        if (!k.found) { t.disabled = true; t.title = k.name + ": not installed. In Lillignode's window, the menu key then g sets it up."; }
+        else t.addEventListener("click", () => { form.kind = k.name; draw(); });
+        kinds.append(t);
+      }
+      kg.append(kinds); sheet.append(kg);
+      const ng = h("div", "grp"); ng.append(h("p", "h3", "Name"));
+      const name = h("input", "field mono"); name.value = form.name; name.maxLength = 32; name.spellcheck = false; name.autocomplete = "off";
+      name.setAttribute("aria-label", "Its name");
+      name.addEventListener("input", () => { form.name = name.value; refresh(); });
+      ng.append(name); sheet.append(ng);
+      const jg = h("div", "grp"); jg.append(h("p", "h3", "Joins as"));
+      const seg = h("div", "seg");
+      const asHelper = h("button", form.helper ? "on" : "", lead ? "Helper of " + lead.name : "Helper (no lead)"); asHelper.type = "button";
+      asHelper.disabled = !lead; asHelper.setAttribute("aria-pressed", String(form.helper));
+      if (!lead) asHelper.title = "This crew has no lead to help.";
+      const asMember = h("button", form.helper ? "" : "on", "Crew member"); asMember.type = "button"; asMember.setAttribute("aria-pressed", String(!form.helper));
+      asHelper.addEventListener("click", () => { form.helper = true; draw(); });
+      asMember.addEventListener("click", () => { form.helper = false; draw(); });
+      seg.append(asHelper, asMember); jg.append(seg); sheet.append(jg);
+      const mg = h("div", "grp"); mg.hidden = !(state && state.typing); mg.append(h("p", "h3", "First message"));
+      const fm = h("textarea"); fm.value = form.first; fm.spellcheck = false; fm.addEventListener("input", () => { form.first = fm.value; });
+      mg.append(fm, h("p", "d", "Put in its message box once it starts. Nothing is sent until you press Send."));
+      sheet.append(mg);
+      const sg = h("div", "grp"); sg.append(h("p", "h3", "Same as the crew"));
+      const fl = h("div", "li"); fl.append(h("span", "", "Folder"), h("span", "d v mono", beside.folder_shown || beside.folder || "")); sg.append(fl);
+      const rl = h("div", "li"); rl.append(h("span", "", "Rules"), h("span", "d v", "no options of its own; its own settings decide what it asks")); sg.append(rl);
+      sheet.append(sg);
+      // What adding it uses, said plainly (Part B).
+      if (form.kind) { const vendor = { "Claude Code": "Anthropic", Codex: "OpenAI", "Grok Build": "xAI" }[form.kind]; sheet.append(h("p", "d", "Found " + form.kind + " on this machine. Lillignode starts it as you, with the account it is signed in to here" + (vendor ? " (" + vendor + ")" : "") + ".")); }
+      const acts = h("div", "acts"); const why = h("p", "why");
+      const go = btn("Add to crew", "pri", () => {
+        const p = problem(); if (p) { why.textContent = p; return; }
+        go.disabled = true;
+        const before = new Set(state.agents.map((a) => a.key));
+        post("start", { token: teams.starting, run: String(state.run), beside: beside.key, helper: form.helper, members: [{ kind: form.kind, name: form.name.trim() }] }).then((heard) => {
+          if (heard.outcome !== "sent") { why.textContent = heard.words; go.disabled = false; return; }
+          closeReview(); said(heard.words);
+          const first = form.first.trim(), until = Date.now() + 15000;
+          const look = () => {
+            const fresh = state ? state.agents.find((a) => !before.has(a.key)) : null;
+            if (fresh) { choose(fresh.key); if (first && state.typing && !msg.value.trim()) { msg.value = first; draftFor = fresh.key; drawComposer(); msg.focus(); said(heard.words + " The first message is in " + fresh.name + "'s box: press Send when you are ready."); } return; }
+            if (Date.now() < until) setTimeout(look, 300);
+          };
+          look();
+        });
+      });
+      acts.append(go, btn("Cancel", "qui", closeReview)); sheet.append(acts, why);
+      function problem() {
+        if (!teams || !teams.starting) return "This page may not start agents: \"page_can_start\" is off in Lillignode's settings.";
+        if (!form.kind) return "Pick a kind.";
+        const n = form.name.trim();
+        if (!NAME_OK.test(n)) return "A name starts with a letter or digit, then letters, digits, spaces, - _ or . (32 at most).";
+        if (crew.some((x) => x.name.toLowerCase() === n.toLowerCase())) return "An agent in this crew is already named \"" + n + "\".";
+        return "";
+      }
+      function refresh() { const p = problem(); go.disabled = !!p; go.title = p; why.textContent = form.name ? p : ""; }
+      refresh();
+      review.replaceChildren(sheet); review.hidden = false;
+      review.onclick = (e) => { if (e.target === review) closeReview(); };
+      name.focus();
+    }
+    readTeams().then(() => { if (!form.kind) form.kind = ((teams && teams.agents || []).find((k) => k.found) || {}).name; draw(); });
   }
 
   let reviewFor = null;

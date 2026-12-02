@@ -1711,6 +1711,125 @@ impl<B: AgentBackend> App<B> {
         }
     }
 
+    /// Add one agent to a running crew from the page, when the settings
+    /// allow it, with the same guards as starting one.
+    pub fn add_to_crew_from_page(
+        &mut self,
+        run: &str,
+        beside: u64,
+        members: &[(String, String)],
+        helper: bool,
+    ) -> (TypedOutcome, String) {
+        if !self.config.page_can_start {
+            return (
+                TypedOutcome::Refused,
+                "This page cannot start agents. Nothing was started.".to_string(),
+            );
+        }
+        if let Some(busy) = self.window_busy() {
+            return (TypedOutcome::Refused, format!("{busy} Nothing was started."));
+        }
+        if run != self.engine.run().to_string() {
+            return (
+                TypedOutcome::Refused,
+                "Lillignode was started again since this page last heard from it. Nothing was started. Look at \
+                 the agents, then press it again."
+                    .to_string(),
+            );
+        }
+        match self.add_to_crew(beside, members, helper) {
+            Ok(words) => {
+                self.notice = Some(format!("From the page: {words}"));
+                (TypedOutcome::Sent, words)
+            }
+            Err(why) => (TypedOutcome::Refused, why),
+        }
+    }
+
+    /// Adds one agent to the crew of the agent numbered `beside`, in its
+    /// folder: one member, an agent Lillignode knows, by the name given. As a helper, it is marked as the helper of the crew's lead,
+    /// which must be in that folder. The lead does not change.
+    pub fn add_to_crew(
+        &mut self,
+        beside: u64,
+        members: &[(String, String)],
+        helper: bool,
+    ) -> Result<String, String> {
+        let [(kind_name, name)] = members else {
+            return Err("Add one agent at a time. Nothing was started.".to_string());
+        };
+        let Some(folder) = self
+            .engine
+            .ws
+            .entries()
+            .iter()
+            .find(|e| e.key().number() == beside)
+            .map(|e| e.saved.folder.clone())
+        else {
+            return Err("That agent is no longer open. Nothing was started.".to_string());
+        };
+        let lead = self
+            .engine
+            .ws
+            .lead()
+            .and_then(|k| self.engine.ws.by_key(k))
+            .filter(|e| e.saved.folder == folder)
+            .map(|e| e.saved.name.clone());
+        if helper && lead.is_none() {
+            return Err("This crew has no lead to help. Add it as a crew member, or make one agent the lead first. Nothing was started.".to_string());
+        }
+        let Some(known) = crate::guide::AGENTS.iter().find(|a| a.name == kind_name.as_str()) else {
+            return Err(format!(
+                "\"{}\" is not an agent Lillignode knows. Nothing was started.",
+                crate::fit::clip(kind_name, 40)
+            ));
+        };
+        let name = name.trim();
+        if let Some(why) = crew_name_problem(name) {
+            return Err(format!("{why} Nothing was started."));
+        }
+        if self
+            .engine
+            .ws
+            .entries()
+            .iter()
+            .any(|e| e.saved.folder == folder && e.saved.name.eq_ignore_ascii_case(name))
+        {
+            return Err(format!("An agent in this crew is already named \"{name}\". Give it its own name. Nothing was started."));
+        }
+        let kind = match known.command {
+            "claude" => "claude-code",
+            "codex" => "codex",
+            _ => "program",
+        };
+        let one = crate::teams::TeamAgent {
+            name: name.to_string(),
+            command: known.command.to_string(),
+            kind: Some(kind.to_string()),
+            args: Vec::new(),
+            folder: folder.clone(),
+        };
+        let done = self.engine.start_crew(std::slice::from_ref(&one));
+        self.say_events();
+        let added = match done.into_iter().next().map(|(_, k)| k) {
+            Some(Ok(k)) => k,
+            Some(Err(why)) => return Err(format!("{name} was not started: {why}. Nothing was started.")),
+            None => return Err(format!("{name} was not started. Nothing was started.")),
+        };
+        let label = self.engine.ws.by_key(added).map(|e| e.label()).unwrap_or_default();
+        if let (true, Some(lead)) = (helper, lead.as_deref()) {
+            self.engine.mark_helper(added, lead);
+            return Ok(format!(
+                "Added {label} to the crew in {}, as a helper of {lead}. In a new conversation.",
+                folder.display()
+            ));
+        }
+        Ok(format!(
+            "Added {label} to the crew in {}. In a new conversation.",
+            crate::agent_settings::shown_path(&folder)
+        ))
+    }
+
     /// Starts a new crew: each member an agent Lillignode knows, by the
     /// command Lillignode knows for it and no options, under the name given,
     /// in the folder given; the first is made the lead. Everything is
@@ -1750,41 +1869,31 @@ impl<B: AgentBackend> App<B> {
                 folder: folder.clone(),
             });
         }
-        let lead_name = agents[0].name.clone();
-        let team = crate::teams::Team { name: "A new crew".to_string(), agents };
-        let done = self.engine.start_team(&team, false);
+        let done = self.engine.start_crew(&agents);
         self.say_events();
-        if done.started.is_empty() {
-            let mut words = "Started nothing from the crew.".to_string();
-            for (label, why) in &done.not_started {
-                words.push_str(&format!(" Not started: {label}: {why}."));
-            }
-            return Err(words);
-        }
-        // The lead: the first, under the name it was started by.
-        let lead = self
-            .engine
-            .ws
-            .entries()
+        let label_of =
+            |app: &Self, k: AgentKey| app.engine.ws.by_key(k).map(|e| e.label()).unwrap_or_default();
+        let started: Vec<String> =
+            done.iter().filter_map(|(_, k)| k.as_ref().ok()).map(|k| label_of(self, *k)).collect();
+        let not: Vec<String> = done
             .iter()
-            .rev()
-            .find(|e| e.saved.folder == folder && e.saved.name.starts_with(lead_name.as_str()))
-            .map(|e| e.key());
-        if let Some(lead) = lead.filter(|k| self.engine.ws.lead() != Some(*k)) {
-            self.engine.ws.toggle_lead(lead);
+            .filter_map(|(l, k)| k.as_ref().err().map(|why| format!(" Not started: {l}: {why}.")))
+            .collect();
+        if started.is_empty() {
+            return Err(format!("Started nothing from the crew.{}", not.concat()));
         }
-        let mut words = format!(
-            "Started the crew: {}, in {}. In new conversations.",
-            done.started.join(", "),
-            folder.display()
-        );
-        if !done.already.is_empty() {
-            words.push_str(&format!(" Already open, left as they were: {}.", done.already.join(", ")));
+        // The lead: the first, if it started.
+        if let Some(Ok(lead)) = done.first().map(|(_, k)| k.clone()) {
+            if self.engine.ws.lead() != Some(lead) {
+                self.engine.ws.toggle_lead(lead);
+            }
         }
-        for (label, why) in &done.not_started {
-            words.push_str(&format!(" Not started: {label}: {why}."));
-        }
-        Ok(words)
+        Ok(format!(
+            "Started the crew: {}, in {}. In new conversations.{}",
+            started.join(", "),
+            crate::agent_settings::shown_path(&folder),
+            not.concat()
+        ))
     }
 
     /// Starts a crew picked on the page, not saved as a team: each agent
@@ -4118,7 +4227,32 @@ mod tests {
         assert!(names.contains(&"planner".to_string()) && names.contains(&"writer".to_string()), "{names:?}");
         let lead = app.engine.ws.lead().and_then(|k| app.engine.ws.by_key(k)).map(|e| e.name());
         assert_eq!(lead.as_deref(), Some("planner"));
-        assert!(words.contains(&f), "the folder in full: {words}");
+        assert!(words.contains(&crate::agent_settings::shown_path(&folder)), "the folder in full: {words}");
+
+        // Adding to that running crew: one agent, its own name, as a helper of the lead.
+        let add = |app: &mut App<_>, beside: u64, members: &[(String, String)], helper: bool| {
+            app.add_to_crew_from_page(&run, beside, members, helper)
+        };
+        // Beside the writer: its crew, in its folder.
+        let writer = app.engine.ws.entries().iter().find(|e| e.name() == "writer").unwrap().key().number();
+        let before = app.engine.ws.entries().len();
+        let (outcome, words) = add(&mut app, 9999, &m(&[("Codex", "docs")]), true);
+        assert!(outcome == TypedOutcome::Refused && words.contains("no longer open"), "{words}");
+        let (outcome, words) = add(&mut app, writer, &m(&[("Codex", "writer")]), false);
+        assert!(outcome == TypedOutcome::Refused && words.contains("already named"), "{words}");
+        let (outcome, words) = add(&mut app, writer, &two, false);
+        assert!(outcome == TypedOutcome::Refused && words.contains("one agent at a time"), "{words}");
+        assert_eq!(app.engine.ws.entries().len(), before, "nothing started");
+        let (outcome, words) = add(&mut app, writer, &m(&[("Claude Code", "docs")]), true);
+        assert_eq!(outcome, TypedOutcome::Sent, "{words}");
+        assert!(words.contains("as a helper of planner"), "{words}");
+        let docs = app.engine.ws.entries().iter().find(|e| e.name() == "docs").unwrap();
+        assert_eq!(
+            docs.saved.other.get(crate::workspace::HELPER_OF).and_then(|v| v.as_str()),
+            Some("planner")
+        );
+        let lead = app.engine.ws.lead().and_then(|k| app.engine.ws.by_key(k)).map(|e| e.name());
+        assert_eq!(lead.as_deref(), Some("planner"), "the lead does not change");
         let _ = std::fs::remove_dir_all(&folder);
     }
 

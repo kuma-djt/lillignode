@@ -381,6 +381,9 @@ pub struct Restored {
 
 /// True when the reason an agent was not started is its saved entry, so
 /// starting it again cannot help.
+/// Where an agent's saved record keeps the name of the agent it helps.
+pub const HELPER_OF: &str = "helper_of";
+
 pub fn start_again_cannot_help(why: &str) -> bool {
     why.contains(FIX_IN_THE_FILE)
 }
@@ -688,6 +691,21 @@ impl<B: AgentBackend> Workspace<B> {
     /// been closed.
     pub fn index_of(&self, key: AgentKey) -> Option<usize> {
         self.entries.iter().position(|e| e.key == key)
+    }
+
+    /// Marks an agent as a helper of another, by that one's name, or as no
+    /// one's helper. Kept with its saved record, so it is there after a restart.
+    pub fn set_helper_of(&mut self, agent: AgentKey, of: Option<&str>) {
+        if let Some(e) = self.entries.iter_mut().find(|e| e.key() == agent) {
+            match of {
+                Some(name) => {
+                    e.saved.other.insert(HELPER_OF.into(), serde_json::Value::String(name.to_string()));
+                }
+                None => {
+                    e.saved.other.remove(HELPER_OF);
+                }
+            }
+        }
     }
 
     pub fn by_key(&self, key: AgentKey) -> Option<&Entry> {

@@ -1450,6 +1450,7 @@ impl<B: AgentBackend> Engine<B> {
                 vendor: crate::agent_settings::vendor_of(e.kind().shown_name(&e.saved.command)),
                 model: self.models.get(&e.key()).cloned().flatten(),
                 from_home: crate::agent_settings::is_home_folder(&e.saved.folder),
+                folder_shown: crate::agent_settings::shown_path(&e.saved.folder),
                 question: e.needs_you().map(|_| crate::question::read(&e.term.screen().contents())),
                 // Only while the agent's status is still the one the line was about.
                 catch_up: self
@@ -1470,6 +1471,12 @@ impl<B: AgentBackend> Engine<B> {
                 start_again_cannot_help: e.start_again_cannot_help(),
                 guess: self.guess(e.key()),
                 lead: self.ws.lead() == Some(e.key()),
+                helper_of: e
+                    .saved
+                    .other
+                    .get(crate::workspace::HELPER_OF)
+                    .and_then(|v| v.as_str())
+                    .map(|s| s.chars().take(32).collect()),
             })
             .collect();
         let key_at = |index: usize| entries.get(index).map(Entry::key);
@@ -1585,6 +1592,12 @@ impl<B: AgentBackend> Engine<B> {
         Some(done)
     }
 
+    /// Marks `agent` as a helper of the agent named `of`, and saves it.
+    pub fn mark_helper(&mut self, agent: AgentKey, of: &str) {
+        self.ws.set_helper_of(agent, Some(of));
+        self.changed();
+    }
+
     /// Save after a change to what is saved. A failure is an event, each
     /// time; the engine carries on.
     fn changed(&mut self) {
@@ -1681,6 +1694,47 @@ impl<B: AgentBackend> Engine<B> {
     /// started, is not started, and said; the rest are. With `front`, the
     /// last one started is put in front; without, the agent in front and
     /// any two side by side stay as they were.
+    /// Starts each agent of a new crew as asked, under its own name, never
+    /// skipping one because another like it is open. Returns each one's
+    /// key, or why it was not started.
+    pub fn start_crew(
+        &mut self,
+        agents: &[crate::teams::TeamAgent],
+    ) -> Vec<(String, Result<AgentKey, String>)> {
+        let mut out = Vec::new();
+        for agent in agents {
+            let kind = AgentKind::of_saved(agent.kind.as_deref(), &agent.command);
+            let before: Vec<AgentKey> = self.ws.entries().iter().map(|e| e.key()).collect();
+            let done = if agent.folder.is_dir() {
+                self.ws
+                    .start_placed_as(
+                        &agent.name,
+                        &agent.command,
+                        agent.args.clone(),
+                        kind,
+                        agent.folder.clone(),
+                        false,
+                    )
+                    .map_err(|why| why.to_string())
+            } else {
+                Err("its folder is not there".to_string())
+            };
+            let key = done.and_then(|()| {
+                self.ws
+                    .entries()
+                    .iter()
+                    .map(|e| e.key())
+                    .find(|k| !before.contains(k))
+                    .ok_or_else(|| "it was not added".to_string())
+            });
+            out.push((agent.label(), key));
+        }
+        if out.iter().any(|(_, k)| k.is_ok()) {
+            self.changed();
+        }
+        out
+    }
+
     pub fn start_team(&mut self, team: &Team, front: bool) -> TeamStarted {
         let mut out = TeamStarted::default();
         let open = self.already_open(team);

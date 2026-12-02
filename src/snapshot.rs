@@ -45,6 +45,8 @@ pub struct AgentCopy {
     pub model: Option<(String, &'static str)>,
     /// Whether it runs in a home folder.
     pub from_home: bool,
+    /// Its folder in full, a home folder at its start written `~`.
+    pub folder_shown: String,
     /// While it needs you: its question and its own options, as read from its screen.
     pub question: Option<crate::question::Question>,
     /// What the re-entry gnome says it needs now, when the lead gnomes are on.
@@ -82,6 +84,8 @@ pub struct AgentCopy {
     pub guess: Option<crate::helper::Guess>,
     /// It is the one the user marked as the lead.
     pub lead: bool,
+    /// The name of the agent it helps, if it joined as a helper.
+    pub helper_of: Option<String>,
 }
 
 impl AgentCopy {

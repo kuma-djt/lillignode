@@ -170,6 +170,11 @@ pub struct Started {
     /// member's kind (an agent Lillignode knows) and name, the lead first.
     pub folder: String,
     pub members: Vec<(String, String)>,
+    /// Adding to the running crew of the agent with this key (its folder),
+    /// not starting a new one; with `helper`, the one member joins as a
+    /// helper of the crew's lead.
+    pub beside: Option<u64>,
+    pub helper: bool,
     /// When it arrived.
     pub asked: Instant,
     /// Where to say what became of it.
@@ -1128,6 +1133,10 @@ struct StartBody {
     folder: String,
     #[serde(default)]
     members: Vec<MemberBody>,
+    #[serde(default)]
+    beside: Option<u64>,
+    #[serde(default)]
+    helper: bool,
 }
 
 /// One member of a new crew: its kind and its name. Never a command.
@@ -1155,6 +1164,8 @@ fn take_started(stream: &TcpStream, body: &[u8], starting: &Starting, token: &st
         crew: sent.crew,
         folder: sent.folder,
         members: sent.members.into_iter().take(16).map(|m| (m.kind, m.name)).collect(),
+        beside: sent.beside,
+        helper: sent.helper,
         asked: Instant::now(),
         answer,
     };
@@ -1494,6 +1505,7 @@ fn agent_json(agent: &AgentCopy, front: bool) -> Value {
         "key": agent.key.number(),
         "name": agent.name,
         "folder": agent.folder_name,
+        "folder_shown": agent.folder_shown,
         "label": agent.label,
         "kind": agent.kind.saved_word(),
         "kind_name": agent.kind_name,
@@ -1524,6 +1536,7 @@ fn agent_json(agent: &AgentCopy, front: bool) -> Value {
         "program_note": program_note,
         // The one the user marked as the lead.
         "lead": agent.lead,
+        "helper_of": agent.helper_of,
     })
 }
 
