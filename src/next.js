@@ -2055,7 +2055,7 @@
       const sig = JSON.stringify([a.name, a.lead, s, a.vendor, a.model, a.words, a.needs, short(since(a.reported_at != null ? a.reported_at : a.text_changed_at))]);
       if (sig !== t.sig) {
         t.sig = sig;
-        t.el.className = "gtile " + s;
+        t.el.className = "gtile st-" + s; // prefixed: "need" and "work" are other things' classes
         const who = h("span", "who"); who.append(ico(progOf(a), a.lead), h("span", "nm", a.name), h("span", "grow"), h("span", "age", short(since(a.reported_at != null ? a.reported_at : a.text_changed_at))), sign(s));
         const parts = [who, h("span", "vend" + (a.model ? "" : " nr"), modelLine(a))];
         if (["need", "stop", "exit", "unknown", "start"].includes(s)) parts.push(h("span", "word " + s, s === "need" ? "Needs you" + (a.needs ? ": " + a.needs : "") : WORD[s]));

@@ -319,7 +319,7 @@ h1{font-size:30px;line-height:38px;font-weight:600;letter-spacing:-.02em;margin-
 .gtile .g canvas{display:block;image-rendering:pixelated}
 .gtile .who{display:flex;align-items:center;gap:var(--s2);margin-top:var(--s3)}
 .gtile .who .nm{font-weight:600}
-.gtile.idle .who .nm{color:var(--muted)}
+.gtile.st-idle .who .nm{color:var(--muted)}
 .gtile .vend{font-size:12px;color:var(--muted);margin-top:2px}
 .gtile .vend.nr{color:var(--dim)}
 .gtile .word{font-size:12px;color:var(--muted);margin-top:6px}
