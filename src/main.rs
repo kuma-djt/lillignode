@@ -595,6 +595,7 @@ fn main() -> ExitCode {
             // project servers.
             connector: app.config.connector,
             tell_sender: app.config.tell_sender,
+            start_folder: std::env::current_dir().ok().map(|d| lillignode::agent_settings::shown_path(&d)),
             settings: app.config.page_settings.then(|| {
                 let folder = std::env::current_dir().unwrap_or_default();
                 let read: page::Settings =

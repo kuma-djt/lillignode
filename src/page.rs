@@ -241,6 +241,9 @@ pub struct Ways {
     pub connector: bool,
     /// Whether senders and the lead are told what became of hand-offs (for the setup review).
     pub tell_sender: bool,
+    /// The folder Lillignode was started in, as the page shows paths: the
+    /// New crew form's default folder.
+    pub start_folder: Option<String>,
 }
 
 /// The last answer about the agents' tool servers, and when it was read.
@@ -264,6 +267,7 @@ impl From<Option<Typing>> for Ways {
             settings: None,
             connector: false,
             tell_sender: false,
+            start_folder: None,
         }
     }
 }
@@ -482,6 +486,7 @@ struct Serving {
     settings: Option<(Settings, Mutex<LastRead>)>,
     connector: bool,
     tell_sender: bool,
+    start_folder: Option<String>,
     /// Agents' pictures, from the `faces` folder beside the workspace.
     faces: Mutex<crate::faces::Faces>,
 }
@@ -592,6 +597,7 @@ pub fn serve(
         settings,
         connector,
         tell_sender,
+        start_folder,
     } = ways.into();
     let sends = typing.is_some() || acting.is_some() || starting.is_some() || handing.is_some();
     let listener = listen_alone(port).map_err(|e| e.to_string())?;
@@ -629,6 +635,7 @@ pub fn serve(
         settings: settings.map(|read| (read, Mutex::new(None))),
         connector,
         tell_sender,
+        start_folder,
         faces: Mutex::new(crate::faces::Faces::beside(folder)),
     });
     let open = Arc::new(AtomicUsize::new(0));
@@ -1021,8 +1028,7 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
             shown["connector"] = json!(serving.connector);
             shown["tell_sender"] = json!(serving.tell_sender);
             // The folder Lillignode was started in, as the page shows paths ("~" for the home folder).
-            shown["start_folder"] =
-                json!(std::env::current_dir().ok().map(|d| crate::agent_settings::shown_path(&d)));
+            shown["start_folder"] = json!(serving.start_folder);
             shown["agents"] = json!(serving
                 .agents
                 .iter()
@@ -2320,6 +2326,7 @@ mod tests {
                 settings: None,
                 connector: false,
                 tell_sender: false,
+                start_folder: None,
             },
         )
         .unwrap();
@@ -2496,6 +2503,7 @@ mod tests {
                         settings: None,
                         connector: false,
                         tell_sender: false,
+                        start_folder: None,
                     },
                 )
                 .unwrap(),
