@@ -307,11 +307,11 @@ h1{font-size:30px;line-height:38px;font-weight:600;letter-spacing:-.02em;margin-
 .cantdo .acts{display:flex;gap:var(--s2);margin:var(--s2) 0}
 .cantdo textarea{width:100%;min-height:56px;margin:var(--s2) 0;border-radius:var(--r-md);box-shadow:inset 0 0 0 1px rgba(var(--rgb),.2);padding:6px 10px}
 .sidehead{display:flex;align-items:center;padding:0 0 var(--s1)}
-.tiles{padding:var(--s4);overflow:auto;height:100%}
-.tiles[hidden]{display:none}
-.tiles-top{display:flex;align-items:center;gap:var(--s2);margin-bottom:var(--s4)}
-.tiles-top h2{font-size:20px;font-weight:600}
-.tiles .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:var(--s4)}
+.agview{padding:var(--s4);overflow:auto;height:100%}
+.agview[hidden]{display:none}
+.agview-top{display:flex;align-items:center;gap:var(--s2);margin-bottom:var(--s4)}
+.agview-top h2{font-size:20px;font-weight:600}
+.agview .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:var(--s4)}
 .gtile{display:flex;flex-direction:column;text-align:left;border-radius:var(--r-md);box-shadow:inset 0 0 0 1px var(--line);padding:0 var(--s3) var(--s3);overflow:hidden;cursor:pointer}
 .gtile:hover{background:var(--hover)}
 .gtile .art{display:flex;justify-content:center;align-items:flex-end;margin:0 calc(-1 * var(--s3));border-bottom:1px solid rgba(var(--rgb),.2)}
@@ -324,5 +324,29 @@ h1{font-size:30px;line-height:38px;font-weight:600;letter-spacing:-.02em;margin-
 .gtile .vend.nr{color:var(--dim)}
 .gtile .word{font-size:12px;color:var(--muted);margin-top:6px}
 .gtile .word.stop,.gtile .word.exit{color:var(--text);font-weight:700}
-.tiles:not([hidden]){display:block;flex:1;min-width:0}
+.agview:not([hidden]){display:block;flex:1;min-width:0}
 .gtile .body{display:flex;flex-direction:column}
+/* the workshop scene (pass 8) */
+.scene{position:relative;overflow:hidden;pointer-events:none}
+.scene .stage{position:absolute}
+.scene .still{position:absolute;inset:0;width:100%;height:100%;display:block}
+.scene .head{position:absolute;display:block}
+.scene .screen{position:absolute;background:#0E1311;display:flex;flex-direction:column;padding:6px 6px 4px;overflow:hidden;color:var(--text)}
+.scene .screen .count b{font-size:22px;line-height:24px;font-weight:700}
+.scene .screen .row{display:flex;align-items:flex-end;gap:4px;font-size:11px;line-height:14px;margin-top:4px;min-width:0}
+.scene .screen .row .nm{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.scene .screen .row .g canvas{display:block;image-rendering:pixelated}
+.scene .screen .more{font-size:11px;color:var(--muted);margin-top:4px}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
+#start.scene-full .scene{position:absolute;inset:0;z-index:0}
+#start.scene-full .scene::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,var(--ground) 0%,var(--ground) 30%,transparent 62%)}
+#start.scene-full .top,#start.scene-full .mid{position:relative;z-index:1}
+#start.scene-full .mid{margin-left:clamp(16px,6vw,96px);margin-right:auto;max-width:min(560px,46vw);text-align:left}
+#start.scene-band .scene{height:280px;flex:none}
+#start .lede{color:var(--muted);margin:6px 0 var(--s4)}
+@media (max-width:767px){
+  #start.scene-full .scene{position:relative;height:320px;inset:auto}
+  #start.scene-full .scene::after{display:none}
+  #start.scene-full .mid{max-width:none;margin:0 var(--s4)}
+  #start.scene-band .scene{height:200px}
+}

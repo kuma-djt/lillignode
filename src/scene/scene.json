@@ -1,0 +1,18 @@
+{
+  "about": "The workshop scene, the default look's decoration on the start page. Every box is in the rest still's own pixels; the other stills share its framing at any size and are scaled to it. Replace the stills with finished ones at the same framing, and change only these numbers if the framing changes.",
+  "size": [1024, 571],
+  "stills": { "rest": "rest.jpg", "reach": "reach.jpg", "on": "on.jpg" },
+  "heads": ["head-1.jpg", "head-2.jpg", "head-3.jpg", "head-4.jpg", "head-5.jpg"],
+  "head": [328, 52, 254, 354],
+  "screen": [612, 172, 102, 114],
+  "cabinet": [567, 125, 238, 410],
+  "keeper": [338, 60, 236, 478],
+  "focus": {
+    "full": { "edge": 812, "at": 0.97 },
+    "band": [0, 40, 1024, 400],
+    "phone": [326, 56, 486, 480],
+    "phoneBand": [330, 110, 486, 290]
+  },
+  "switch": { "reach": 180, "on": 1200 },
+  "turn": { "reach": 600, "step": 40, "buffer": 24 }
+}
