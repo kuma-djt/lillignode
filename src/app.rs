@@ -1763,11 +1763,13 @@ impl<B: AgentBackend> App<B> {
             .ws
             .entries()
             .iter()
-            .find(|e| e.key().number() == beside)
+            .find(|e| e.key().number() == beside && e.is_running())
             .map(|e| e.saved.folder.clone())
         else {
-            return Err("That agent is no longer open. Nothing was started.".to_string());
+            return Err("That agent is no longer running. Nothing was started.".to_string());
         };
+        // Its folder must pass the same check as a new crew's.
+        check_crew_folder(&folder.to_string_lossy())?;
         let lead = self
             .engine
             .ws
@@ -1788,14 +1790,10 @@ impl<B: AgentBackend> App<B> {
         if let Some(why) = crew_name_problem(name) {
             return Err(format!("{why} Nothing was started."));
         }
-        if self
-            .engine
-            .ws
-            .entries()
-            .iter()
-            .any(|e| e.saved.folder == folder && e.saved.name.eq_ignore_ascii_case(name))
-        {
-            return Err(format!("An agent in this crew is already named \"{name}\". Give it its own name. Nothing was started."));
+        if self.engine.ws.entries().iter().any(|e| e.saved.name.eq_ignore_ascii_case(name)) {
+            return Err(format!(
+                "An open agent is already named \"{name}\". Give it its own name. Nothing was started."
+            ));
         }
         let kind = match known.command {
             "claude" => "claude-code",
@@ -1821,7 +1819,7 @@ impl<B: AgentBackend> App<B> {
             self.engine.mark_helper(added, lead);
             return Ok(format!(
                 "Added {label} to the crew in {}, as a helper of {lead}. In a new conversation.",
-                folder.display()
+                crate::agent_settings::shown_path(&folder)
             ));
         }
         Ok(format!(
@@ -1850,6 +1848,11 @@ impl<B: AgentBackend> App<B> {
             let name = name.trim();
             if let Some(why) = crew_name_problem(name) {
                 return Err(format!("{why} Nothing was started."));
+            }
+            if self.engine.ws.entries().iter().any(|e| e.saved.name.eq_ignore_ascii_case(name)) {
+                return Err(format!(
+                    "An open agent is already named \"{name}\". Give each its own name. Nothing was started."
+                ));
             }
             if agents.iter().any(|a| a.name.eq_ignore_ascii_case(name)) {
                 return Err(format!(
@@ -3716,38 +3719,69 @@ fn resolve_folder(launch_dir: &Path, typed: &str) -> PathBuf {
     }
 }
 
-/// The folder a new crew starts in, from the page: a full path to a folder
-/// that is there, and not a home folder or a drive's root, where an agent
-/// would work on everything. Said back in full.
-fn check_crew_folder(typed: &str) -> Result<PathBuf, String> {
+/// The folder a crew works in, from the page: a full path on a local drive
+/// (never a network or device path, which is not touched at all), to a
+/// folder that is there. Checked as it resolves, links followed: refused if
+/// it is a drive's root, a home folder, any folder that holds a home folder
+/// (such as `C:\Users`), or the system's own folders. Handed on resolved.
+/// Said back with `~` for a home folder.
+pub(crate) fn check_crew_folder(typed: &str) -> Result<PathBuf, String> {
     let typed = typed.trim();
     if typed.is_empty() {
         return Err("Say which folder the crew works in. Nothing was started.".to_string());
     }
     let path = PathBuf::from(typed);
-    if !path.is_absolute() {
+    let said = crate::fit::clip(&crate::agent_settings::shown_path(&path), 120);
+    if !path.is_absolute() || !on_a_local_drive(&path) {
         return Err(format!(
-            "\"{}\" is not a full path; give the whole path, from the drive. Nothing was started.",
-            crate::fit::clip(typed, 120)
+            "\"{said}\" is not a full path on a drive of this computer; give the whole path, from the drive letter. Nothing was started."
         ));
     }
-    let Ok(found) = std::fs::canonicalize(&path) else {
-        return Err(format!("There is no folder {}. Nothing was started.", crate::fit::clip(typed, 120)));
+    let found = std::fs::canonicalize(&path).ok().map(|f| plain_path(&f)).filter(|f| f.is_dir());
+    let Some(found) = found else {
+        return Err(format!("There is no folder {said}. Nothing was started."));
     };
-    if !found.is_dir() {
+    let home = crate::agent_settings::home();
+    let under = |f: &std::path::Path, root: &std::path::Path| {
+        let low = |p: &std::path::Path| {
+            p.to_string_lossy().to_lowercase().trim_end_matches(['\\', '/']).to_string()
+        };
+        let (f, root) = (low(f), low(root));
+        !root.is_empty()
+            && (f == root || f.starts_with(&format!("{root}\\")) || f.starts_with(&format!("{root}/")))
+    };
+    let system: Vec<PathBuf> = ["SystemRoot", "ProgramFiles", "ProgramFiles(x86)", "ProgramData"]
+        .iter()
+        .filter_map(|v| std::env::var_os(v).map(PathBuf::from))
+        .collect();
+    if found.parent().is_none()
+        || crate::agent_settings::is_home_folder(&found)
+        || under(&home, &found)
+        || system.iter().any(|d| under(&found, d))
+    {
         return Err(format!(
-            "{} is a file, not a folder. Nothing was started.",
-            crate::fit::clip(typed, 120)
+            "{said} is a drive's root, a home folder, a folder that holds one, or a system folder: an agent there would work on far more than one project. Pick the project's own folder. Nothing was started."
         ));
     }
-    if found.parent().is_none() || crate::agent_settings::is_home_folder(&path) {
-        return Err(format!(
-            "{} is a home folder or a drive's root: an agent there would work on everything in it. Pick the project's own folder. Nothing was started.",
-            crate::fit::clip(typed, 120)
-        ));
+    Ok(found)
+}
+
+/// Whether a full path is on a drive of this computer: on Windows a drive
+/// letter (`C:\…`), never `\\server\…` or a device path; elsewhere, any.
+fn on_a_local_drive(path: &std::path::Path) -> bool {
+    if !cfg!(windows) {
+        return true;
     }
-    // As typed: the folder is there (a canonical form carries a prefix on Windows).
-    Ok(path)
+    matches!(path.components().next(), Some(std::path::Component::Prefix(p)) if matches!(p.kind(), std::path::Prefix::Disk(_)))
+}
+
+/// A resolved path without Windows' `\\?\` prefix, where it is a drive's.
+fn plain_path(found: &std::path::Path) -> PathBuf {
+    let text = found.to_string_lossy();
+    match text.strip_prefix(r"\\?\") {
+        Some(rest) if rest.as_bytes().get(1) == Some(&b':') => PathBuf::from(rest),
+        _ => found.to_path_buf(),
+    }
 }
 
 /// What is wrong with a name for a crew member, if anything: 1 to 32
@@ -3761,12 +3795,12 @@ fn crew_name_problem(name: &str) -> Option<String> {
     if name.chars().count() > 32 {
         return Some(format!("\"{}\" is longer than 32 characters.", crate::fit::clip(name, 32)));
     }
-    if !name.starts_with(char::is_alphanumeric) {
+    if !name.starts_with(|c: char| c.is_ascii_alphanumeric()) {
         return Some(format!("\"{}\" must start with a letter or a digit.", crate::fit::clip(name, 32)));
     }
-    if !name.chars().all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.')) {
+    if !name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.')) {
         return Some(format!(
-            "\"{}\" has a character a name cannot have: use letters, digits, spaces, - _ and . only.",
+            "\"{}\" has a character a name cannot have: use the letters a to z, digits, spaces, - _ and . only.",
             crate::fit::clip(name, 32)
         ));
     }
@@ -4213,7 +4247,22 @@ mod tests {
         refused(&mut app, "relative\\path", &two, "is not a full path");
         refused(&mut app, &folder.join("gone").display().to_string(), &two, "There is no folder");
         let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap();
-        refused(&mut app, &home.to_string_lossy(), &two, "home folder or a drive's root");
+        let held = "a home folder, a folder that holds one, or a system folder";
+        refused(&mut app, &home.to_string_lossy(), &two, held);
+        if cfg!(windows) {
+            // The home folder by another spelling, the folder that holds every home folder,
+            // a drive's root, a system folder, and network or device paths (never touched).
+            let h = home.to_string_lossy().to_string();
+            refused(&mut app, &format!(r"{h}\."), &two, held);
+            refused(&mut app, &format!(r"{h}\AppData\.."), &two, held);
+            refused(&mut app, r"C:\Users", &two, held);
+            refused(&mut app, r"C:\", &two, held);
+            refused(&mut app, r"C:\Windows", &two, held);
+            refused(&mut app, r"\\server\share\x", &two, "not a full path on a drive of this computer");
+            refused(&mut app, r"\\?\C:\x", &two, "not a full path on a drive of this computer");
+        }
+        // A letter that only looks like a.
+        refused(&mut app, &f, &m(&[("Codex", "pl\u{430}nner")]), "a character a name cannot have");
         refused(&mut app, &f, &m(&[("calc.exe", "x")]), "is not an agent Lillignode knows");
         refused(&mut app, &f, &m(&[("Codex", "a\"b")]), "a character a name cannot have");
         refused(&mut app, &f, &m(&[("Codex", "--seat")]), "must start with a letter or a digit");
@@ -4237,7 +4286,7 @@ mod tests {
         let writer = app.engine.ws.entries().iter().find(|e| e.name() == "writer").unwrap().key().number();
         let before = app.engine.ws.entries().len();
         let (outcome, words) = add(&mut app, 9999, &m(&[("Codex", "docs")]), true);
-        assert!(outcome == TypedOutcome::Refused && words.contains("no longer open"), "{words}");
+        assert!(outcome == TypedOutcome::Refused && words.contains("no longer running"), "{words}");
         let (outcome, words) = add(&mut app, writer, &m(&[("Codex", "writer")]), false);
         assert!(outcome == TypedOutcome::Refused && words.contains("already named"), "{words}");
         let (outcome, words) = add(&mut app, writer, &two, false);

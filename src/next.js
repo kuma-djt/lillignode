@@ -1035,7 +1035,7 @@
   // The folder is typed in full and remembered here once a crew starts in it. Names follow the
   // engine's own rule; it checks everything again and starts nothing if one thing is wrong.
   const CREW_FOLDER = "lillignode-crew-folder";
-  const NAME_OK = /^[\p{L}\p{N}][\p{L}\p{N} ._-]{0,31}$/u;
+  const NAME_OK = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,31}$/;
   const SHORT = { "Claude Code": "claude", Codex: "codex", "Grok Build": "grok" };
   let crewForm = null;
   function newCrew(picked) {
@@ -1068,7 +1068,7 @@
     const seen = new Set();
     for (const m of crewForm.members) {
       const n = m.name.trim();
-      if (!NAME_OK.test(n)) return "\"" + n + "\": a name starts with a letter or digit, then letters, digits, spaces, - _ or . (32 at most).";
+      if (!NAME_OK.test(n)) return "\"" + n + "\": a name starts with a letter a to z or a digit, then those, spaces, - _ or . (32 at most).";
       if (seen.has(n.toLowerCase())) return "Two agents are named \"" + n + "\".";
       seen.add(n.toLowerCase());
     }
@@ -1305,6 +1305,9 @@
     // Nothing to start: no Start at all, the reason on the one dim line.
     if (toStart) { const startBtn = btn("Use it", "pri", () => startSetup(team, fm.value, team || what.members ? null : agents.map((a) => a.label), what.members ? what : null), why); startBtn.title = "Starts " + toStart + (toStart === 1 ? " agent" : " agents") + " as you"; acts.append(startBtn); }
     // A crew picked here starts where Lillignode was started, with no options of its own.
+    // The lead moves to this crew's first: said before Use it, never done quietly.
+    const oldLead = what.members && state ? state.agents.find((x) => x.lead && x.running) : null;
+    if (oldLead) sheet.append(h("p", "", what.members[0].name + " becomes the lead, in place of " + oldLead.label + ". Hand-offs to \"lead\" then go to " + what.members[0].name + "."));
     if (what.members) sheet.append(h("p", "d", "Starts in " + what.folder + ", each agent with no options of its own; its own settings decide what it asks you first. The first is the lead."));
     else if (!team) sheet.append(h("p", "d", "A crew picked here starts in the folder Lillignode was started in, each agent with no options of its own; its own settings decide what it asks you first."));
     acts.append(btn("Back", "qui", closeReview));
