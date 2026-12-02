@@ -298,15 +298,15 @@ const NEXT_SPRITE_SCREEN: &str = include_str!("gnome-screen.txt");
 /// The workshop scene for the start page: its stills (previews for now; finished ones replace them at
 /// the same names) and the boxes they are laid out by. Served only with the next look.
 const SCENE: [(&str, &str, &[u8]); 9] = [
-    ("scene.json", "application/json", include_bytes!("scene/scene.json")),
-    ("rest.jpg", "image/jpeg", include_bytes!("scene/rest.jpg")),
-    ("reach.jpg", "image/jpeg", include_bytes!("scene/reach.jpg")),
-    ("on.jpg", "image/jpeg", include_bytes!("scene/on.jpg")),
-    ("head-1.jpg", "image/jpeg", include_bytes!("scene/head-1.jpg")),
-    ("head-2.jpg", "image/jpeg", include_bytes!("scene/head-2.jpg")),
-    ("head-3.jpg", "image/jpeg", include_bytes!("scene/head-3.jpg")),
-    ("head-4.jpg", "image/jpeg", include_bytes!("scene/head-4.jpg")),
-    ("head-5.jpg", "image/jpeg", include_bytes!("scene/head-5.jpg")),
+    ("scene.json", "application/json", include_bytes!("../assets/scene/scene.json")),
+    ("rest.jpg", "image/jpeg", include_bytes!("../assets/scene/rest.jpg")),
+    ("reach.jpg", "image/jpeg", include_bytes!("../assets/scene/reach.jpg")),
+    ("on.jpg", "image/jpeg", include_bytes!("../assets/scene/on.jpg")),
+    ("head-1.jpg", "image/jpeg", include_bytes!("../assets/scene/head-1.jpg")),
+    ("head-2.jpg", "image/jpeg", include_bytes!("../assets/scene/head-2.jpg")),
+    ("head-3.jpg", "image/jpeg", include_bytes!("../assets/scene/head-3.jpg")),
+    ("head-4.jpg", "image/jpeg", include_bytes!("../assets/scene/head-4.jpg")),
+    ("head-5.jpg", "image/jpeg", include_bytes!("../assets/scene/head-5.jpg")),
 ];
 
 /// The page's looks, while one is chosen: each a stylesheet laid over
