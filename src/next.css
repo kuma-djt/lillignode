@@ -15,7 +15,7 @@
   --c-ground:var(--ground); --rgb-text:var(--rgb); --c-text:var(--text); --c-needs:var(--orange);
   /* V1's costume, from the kit (pass 8): hex values live only here, in the theme. */
   --gnome-hat:var(--copper); --gnome-beard:#F2DFB4; --gnome-skin:#F0C4A4; --gnome-tunic:#3E6E62;
-  --gnome-boots:#7A4A2A; --gnome-band:#F2DFB4; --gnome-outline:#4A3324; --gnome-tool:#9A9CA3;
+  --gnome-boots:#7A4A2A; --gnome-band:#F2DFB4; --gnome-outline:#6A4630; --gnome-tool:#9A9CA3;
 }
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{height:100%}
