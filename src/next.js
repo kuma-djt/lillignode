@@ -254,6 +254,9 @@
   const tilesBtn = h("button", "btn qui", "Agents"); tilesBtn.type = "button"; tilesBtn.title = "Every agent as a tile, with its gnome";
   tilesBtn.addEventListener("click", () => { showTiles = !showTiles; draw(); });
   sideHead.append(h("span", "grow"), tilesBtn);
+  // The Agents view is off in 0.4 unless its switch on the "?" page is on.
+  const agentsViewOn = () => { try { return localStorage.getItem("lillignode.agents-view") === "on"; } catch { return false; } };
+  sideHead.hidden = !agentsViewOn();
   side.append(sideHead, sideTop, rowsBox);
   const rowEls = new Map(); // key -> { row, sig }
   let topSig = null;
@@ -371,6 +374,10 @@
   const paneKeys = { on: false, agent: null, queue: "", timer: null };
   const paneBar = h("div", "panebar"); paneBar.hidden = true; paneBar.setAttribute("role", "status");
   term.parentNode.insertBefore(paneBar, term);
+  // Typing goes to a hidden text box while the pane has the keyboard: it takes key presses and text
+  // that comes as input (an input method, autocomplete, dictation, typing tools) alike.
+  const paneIn = h("textarea", "sr panein"); paneIn.setAttribute("aria-label", "Typing to the agent in front"); paneIn.autocomplete = "off"; paneIn.spellcheck = false;
+  term.parentNode.insertBefore(paneIn, term);
   const KEYS = { Enter: "\r", Backspace: "\x7f", Tab: "\t", ArrowUp: "\x1b[A", ArrowDown: "\x1b[B", ArrowRight: "\x1b[C", ArrowLeft: "\x1b[D", Delete: "\x1b[3~", Home: "\x1b[H", End: "\x1b[F", PageUp: "\x1b[5~", PageDown: "\x1b[6~" };
   function paneStart() {
     const a = shownAgent();
@@ -381,7 +388,7 @@
     term.classList.add("typing");
     paneBar.replaceChildren(h("span", "", "Typing to " + a.label), h("span", "grow"), h("span", "d", "Esc to leave"));
     paneBar.hidden = false;
-    if (document.activeElement !== term) term.focus();
+    if (document.activeElement !== paneIn) paneIn.focus({ preventScroll: true });
   }
   function paneStop() {
     if (!paneKeys.on) return;
@@ -401,14 +408,22 @@
       .then((heard) => { if (heard.outcome && heard.outcome !== "sent") { said(heard.words || "Not typed."); paneStop(); } })
       .catch(() => { said("No answer from Lillignode; it is not known whether those keys were typed."); paneStop(); }));
   }
-  term.addEventListener("mousedown", () => setTimeout(paneStart, 0));
-  term.addEventListener("blur", () => paneStop());
-  term.addEventListener("paste", (e) => { if (paneKeys.on) { e.preventDefault(); said("To paste, use the message box below: a paste is not typed key by key."); } });
-  term.addEventListener("keydown", (e) => {
-    if (!paneKeys.on) {
-      if (e.key === "Enter" && !e.repeat) { e.preventDefault(); paneStart(); }
-      return;
-    }
+  // A click anywhere in the agent's pane gives it the keyboard (a selection made by dragging is kept).
+  $("pane").addEventListener("mouseup", (e) => { if (e.target.closest && e.target.closest(".composer, .panebar, button, a, textarea, input")) return; if (!String(window.getSelection())) setTimeout(paneStart, 0); });
+  term.addEventListener("keydown", (e) => { if (!paneKeys.on && e.key === "Enter" && !e.repeat) { e.preventDefault(); paneStart(); } });
+  paneIn.addEventListener("blur", () => paneStop());
+  paneIn.addEventListener("paste", (e) => { e.preventDefault(); said("To paste, use the message box below: a paste is not typed key by key."); });
+  // Text that came as input, not as a key press: typed as it is.
+  paneIn.addEventListener("input", (e) => {
+    const t = paneIn.value; paneIn.value = "";
+    if (!paneKeys.on || !t || e.isComposing) return;
+    if (paneKeys.agent !== shownKey()) { paneStop(); return; }
+    paneKeys.queue += t.replace(/\n/g, "\r");
+    if (!paneKeys.timer) paneKeys.timer = setTimeout(paneFlush, 40);
+  });
+  paneIn.addEventListener("compositionend", () => { paneIn.dispatchEvent(new Event("input")); });
+  paneIn.addEventListener("keydown", (e) => {
+    if (!paneKeys.on) return;
     if (e.key === "Escape") { e.preventDefault(); paneStop(); return; }
     if (e.isComposing || e.metaKey) return;
     // Ctrl+C with text selected copies it; Ctrl+V pastes (pointed to the message box).
@@ -1016,6 +1031,13 @@
     sw.addEventListener("click", () => { gnomes.set(!gnomes.on); sw.setAttribute("aria-checked", String(gnomes.on)); });
     li.append(h("span", "", "Gnomes"), sw);
     g.append(li);
+    {
+      const al = h("div", "li");
+      const as = h("button", "sw"); as.type = "button"; as.setAttribute("role", "switch"); as.setAttribute("aria-checked", String(agentsViewOn())); as.setAttribute("aria-label", "Agents view");
+      as.addEventListener("click", () => { const v = !agentsViewOn(); try { localStorage.setItem("lillignode.agents-view", v ? "on" : "off"); } catch {} as.setAttribute("aria-checked", String(v)); sideHead.hidden = !v; if (!v && showTiles) { showTiles = false; draw(); } });
+      al.append(h("span", "", "Agents view (tiles with their gnomes)"), as);
+      g.append(al);
+    }
     {
       const sl = h("div", "li");
       const ss = h("button", "sw"); ss.type = "button"; ss.setAttribute("role", "switch"); ss.setAttribute("aria-checked", String(scene.on())); ss.setAttribute("aria-label", "Workshop scene");
