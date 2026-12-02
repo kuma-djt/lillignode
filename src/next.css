@@ -235,17 +235,6 @@ h1{font-size:30px;line-height:38px;font-weight:600;letter-spacing:-.02em;margin-
 .tile .su{font-size:11px;color:var(--muted)}
 .tile .ico .hat{left:4px;top:-11px}
 
-/* gnomes: only ever behind a real element's edge, in a box clipped to it */
-.gnomes{position:fixed;inset:0;pointer-events:none;z-index:40}
-.gn{position:absolute;left:0;bottom:0;width:24px;height:30px;pointer-events:none;will-change:transform}
-.gn svg{display:block;overflow:visible}
-.gn .hand,.gn .held{opacity:0}
-.gn.hold .hand,.gn.hold .held,.gn.hold-r .handR,.gn.hold-r .held{opacity:1}
-.gn g,.gn .part{transform-box:fill-box;transform-origin:50% 100%}
-.gn .hat{transform-origin:50% 90%}
-.gn .hammer{transform-box:view-box;transform-origin:20.8px 19.5px}
-.clip{position:absolute;overflow:hidden;pointer-events:none}
-.tiny{position:absolute;width:14px;height:10px;border-radius:2px;background:#111214;box-shadow:inset 0 0 0 1.2px #ECECEE;pointer-events:none}
 
 /* phone */
 @media (max-width:767px){

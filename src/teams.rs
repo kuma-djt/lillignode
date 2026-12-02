@@ -285,8 +285,27 @@ pub fn save(folder: Option<&Path>, team: Team) -> Result<(), String> {
         None if teams.len() >= MOST => return Err(format!("At most {MOST} teams can be kept.")),
         None => teams.push(team),
     }
+    // Saved only where it can be read back: a folder other accounts can change
+    // is refused now, with why, not when the setup is next read.
+    let path = folder.join(FILE);
+    let was_there = path.exists();
+    let refuse = |why: String| {
+        format!("Lillignode does not keep setups in {}, because {why}. Nothing was saved", folder.display())
+    };
+    if was_there {
+        if let Some(why) = private::others_can_change(&path) {
+            return Err(refuse(why));
+        }
+    }
     let text = serde_json::to_string_pretty(&TeamsFile { teams }).unwrap_or_default();
-    private::write_whole(folder, FILE, &text).map_err(|e| format!("{FILE} could not be written ({e})"))
+    private::write_whole(folder, FILE, &text).map_err(|e| format!("{FILE} could not be written ({e})"))?;
+    if let Some(why) = private::others_can_change(&path) {
+        if !was_there {
+            let _ = std::fs::remove_file(&path);
+        }
+        return Err(refuse(why));
+    }
+    Ok(())
 }
 
 /// Takes the team of this name (in any case) out of the file. Refused,
@@ -314,6 +333,21 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn a_setup_is_refused_at_once_where_others_could_change_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = folder("open");
+        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o777)).unwrap();
+        let why = save(
+            Some(&dir),
+            Team { name: "web".into(), agents: vec![agent("A", "/a")], lead: None, first_message: false },
+        )
+        .unwrap_err();
+        assert!(why.contains("does not keep setups in") && why.ends_with("Nothing was saved"), "{why}");
+        assert!(!dir.join(FILE).exists(), "nothing is left behind");
     }
 
     /// A full path on this system.

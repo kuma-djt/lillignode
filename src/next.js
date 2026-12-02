@@ -874,7 +874,7 @@
     if (ids !== cardIds) { cardIds = ids; cardsChangedAt = Date.now(); }
     // A card that is new since the last look arrives (and a gnome may pat it).
     for (const el of boardEl.querySelectorAll(".card[data-id]")) {
-      if (!known.has(el.dataset.id)) { known.add(el.dataset.id); if (boardSeeded) { el.classList.add("arrive"); gnomes.cardLanded(el); } }
+      if (!known.has(el.dataset.id)) { known.add(el.dataset.id); if (boardSeeded) el.classList.add("arrive"); }
     }
     // The first look at the Board (and the hand-offs) is what was already there: nothing arrives then.
     if (board && state) boardSeeded = true;
@@ -924,22 +924,9 @@
       .then((heard) => { if (heard && heard.board) { board = heard.board; drawBoard(); drawHeader(); drawTabs(); } })
       .catch(() => {});
   }
-  boardEl.addEventListener("pointerenter", () => { gnomes.pointerOnBoard = true; });
-  boardEl.addEventListener("pointerleave", () => { gnomes.pointerOnBoard = false; });
 
-  // ---------- events: the real change, and the gnome that may come with it ----------
-  function onEvents(events, before) {
-    if (!before) return;
-    for (const ev of events) {
-      if (ev.what === "began-needing-you") gnomes.capHop(needCount());
-      if (ev.what === "handoff-proposed") gnomes.quietSince = Date.now();
-    }
-    // A helper (any agent) finishing its chore: working before, done now.
-    for (const a of state.agents) {
-      const was = before.agents.find((x) => x.key === a.key);
-      if (was && was.state === "working" && a.state === "done") gnomes.tickTag();
-    }
-  }
+  // ---------- events: each agent's gnome follows its own report (see the pixel gnome) ----------
+  function onEvents() {}
 
   // ---------- the "?" panel: what the signs mean, the Gnomes switch ----------
   function openHelp() {
@@ -1130,7 +1117,7 @@
     return fetch("teams", { cache: "no-store", signal: AbortSignal.timeout(5000) }).then((a) => (a.ok ? a.json() : null)).then((t) => { teams = t; }).catch(() => { teams = null; });
   }
   function openStart() {
-    readTeams().then(() => { drawStart(); start.hidden = false; $("start-input").focus(); gnomes.toss(); });
+    readTeams().then(() => { drawStart(); start.hidden = false; $("start-input").focus(); });
   }
   function closeStart() { start.hidden = true; }
   function crewIcons(progs, leadFirst) { const s = h("span", "crew"); progs.forEach((p, i) => s.append(ico(p, leadFirst && i === 0 && progs.length > 1))); return s; }
@@ -1147,7 +1134,7 @@
     mid.append(h("h1", "", "Make it yours."));
     const inp = h("div", "inp"); inp.id = "inp";
     const field = h("input"); field.id = "start-input"; field.placeholder = "What are you building?"; field.value = startTyped; field.autocomplete = "off";
-    field.addEventListener("input", () => { startTyped = field.value; gnomes.hammer(inp); });
+    field.addEventListener("input", () => { startTyped = field.value; });
     field.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.repeat && !e.isComposing) { e.preventDefault(); go(); } });
     const chosen = h("span", "chosen"); chosen.id = "chosen";
     const goBtn = h("button", "go", "→"); goBtn.type = "button"; goBtn.setAttribute("aria-label", "Review the crew"); goBtn.addEventListener("click", go);
@@ -1203,7 +1190,7 @@
       tile.addEventListener("click", () => {
         if (!t.found) { tile.title = tile.title; return; }
         if (!t.on) t.on = true;
-        else if (!t.lead) { tiles.forEach((x) => (x.lead = false)); t.lead = true; gnomes.capOn(icon); }
+        else if (!t.lead) { tiles.forEach((x) => (x.lead = false)); t.lead = true; }
         else { t.on = false; t.lead = false; }
         drawStart(); start.querySelectorAll(".tile")[i].focus();
       });
@@ -1574,7 +1561,7 @@
       .then((heard) => {
         if (heard.outcome !== "sent") { const p = $("review").querySelector(".why") || h("p", "why"); p.textContent = heard.words; $("review").querySelector(".sheet").append(p); startBtn.disabled = false; return; }
         if (made) { try { localStorage.setItem(CREW_FOLDER, made.folder); } catch {} crewForm = null; tiles = []; }
-        closeReview(); closeStart(); gnomes.crewStarts();
+        closeReview(); closeStart();
         said(heard.words);
         // The first message goes into the message box of the first agent this press started,
         // and waits there for Send. Nothing is sent by itself, and no other agent is given it.
@@ -1753,230 +1740,16 @@
     return { starting: "starting", working: "working", "needs-you": "needs", done: "done", idle: "idle", error: "failed", "usage-limit": "failed" }[a.state] || "unknown";
   }
 
-  // ---------- the gnomes (g1, g2, g3, g5) ----------
+  // ---------- the Gnomes switch ----------
+  // One style of gnome: the pixel gnome on each agent's row. The switch empties every gnome
+  // without moving anything; reduced motion keeps each one still (the sprite reads it).
   const gnomes = (() => {
-    const RM = matchMedia("(prefers-reduced-motion: reduce)");
-    let reduced = RM.matches;
     let on = (() => { try { return localStorage.getItem("lillignode.gnomes") !== "off"; } catch { return true; } })();
-    const layer = $("gnomes");
-    let gen = 0; // raised by the switch and by reduced motion: a gnome on its way stops
-    const clear = () => { gen++; layer.replaceChildren(); };
-    RM.addEventListener("change", (e) => { reduced = e.matches; if (reduced) clear(); });
-    const allowed = () => on && !reduced && document.visibilityState === "visible";
-    let busy = false, lastEvent = 0, typingAt = 0;
-    const api = { pointerOnBoard: false, quietSince: Date.now() };
-    const dialogOpen = () => !$("help").hidden || !$("review").hidden;
-    // The event budget: one at a time, at most one every 30 s, none while typing (but the hammer),
-    // with the pointer over the Board, or with a dialog open.
-    const mayEvent = () => allowed() && !busy && Date.now() - lastEvent >= 30000 && Date.now() - typingAt > 1500 && !api.pointerOnBoard && !dialogOpen();
-    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-    const EASE = "cubic-bezier(.2,.8,.2,1)";
-    const isGnome = (el) => !!el.closest(".clip, .tiny");
-    const anim = (el, kf, ms, o = {}) => el.animate(kf, { duration: reduced ? 0 : ms, easing: o.easing || EASE, fill: isGnome(el) ? "forwards" : "none" }).finished.catch(() => {});
-    function gnomeSVG(held = "") {
-      return `<svg width="24" height="30" viewBox="0 0 24 30"><g class="feet"><ellipse class="part footL" cx="8.3" cy="28.4" rx="3.1" ry="1.6" fill="rgba(236,236,238,.55)"/><ellipse class="part footR" cx="15.7" cy="28.4" rx="3.1" ry="1.6" fill="rgba(236,236,238,.55)"/></g><g class="body"><path class="beard" d="M4.6 14.6H19.4C19.4 20.6 16.2 25.8 12 26.9 7.8 25.8 4.6 20.6 4.6 14.6Z" fill="#ECECEE"/><g class="hat"><path d="M5.2 13.4C6.6 8.6 9.8 3.4 14.6 1.3c1.5-.6 2.6.9 1.6 2L13.4 6.8 18.8 13.4Z" fill="#C17B3E"/><rect x="3.2" y="12.4" width="17.6" height="3" rx="1.5" fill="#C17B3E"/></g><circle class="hand handL" cx="3.2" cy="19.5" r="2.1" fill="#ECECEE"/><circle class="hand handR" cx="20.8" cy="19.5" r="2.1" fill="#ECECEE"/>${held}</g></svg>`;
-    }
-    function gnome(held, scale = 1) {
-      const d = h("div", "gn"); d.append(svg(gnomeSVG(held)));
-      if (scale !== 1) { const s = d.firstChild; s.setAttribute("width", 24 * scale); s.setAttribute("height", 30 * scale); d.style.width = 24 * scale + "px"; d.style.height = 30 * scale + "px"; }
-      return d;
-    }
-    const CAP = `<svg width="14" height="9.5" viewBox="0 0 24 16"><path d="M5.2 13.4C6.6 8.6 9.8 3.4 14.6 1.3c1.5-.6 2.6.9 1.6 2L13.4 6.8 18.8 13.4Z" fill="#C17B3E"/><rect x="3.2" y="12.4" width="17.6" height="3" rx="1.5" fill="#C17B3E"/></svg>`;
-    const rect = (el) => el.getBoundingClientRect();
-    function clip(x, y, w, hgt) { if (!allowed()) throw new Error("gnomes off"); const c = h("div", "clip"); Object.assign(c.style, { left: x + "px", top: y + "px", width: w + "px", height: hgt + "px" }); layer.append(c); return c; }
-    const squash = (g, ms = 140) => anim(g.querySelector(".body"), [{ transform: "scale(1,1)" }, { transform: "scale(1.12,.86)" }, { transform: "scale(1,1)" }], ms);
-    async function emerge(g, from, to, over, ms = 170) {
-      const hat = g.querySelector(".hat");
-      const move = anim(g, [{ transform: from }, { transform: over, offset: 0.78 }, { transform: to }], ms, { easing: "cubic-bezier(.3,.7,.4,1)" });
-      const lag = anim(hat, [{ transform: "rotate(0)" }, { transform: "rotate(-12deg)", offset: 0.45 }, { transform: "rotate(5deg)", offset: 0.8 }, { transform: "rotate(0)" }], ms + 140);
-      await move; await Promise.all([squash(g, 120), lag]);
-    }
-    async function retreat(g, from, to, ms = 150) {
-      await anim(g.querySelector(".body"), [{ transform: "scale(1,1)" }, { transform: "scale(1.1,.9)" }], 60);
-      anim(g.querySelector(".hat"), [{ transform: "rotate(0)" }, { transform: "rotate(10deg)" }], ms);
-      await anim(g, [{ transform: from }, { transform: to }], ms, { easing: "cubic-bezier(.5,0,.8,.4)" });
-    }
-    async function wiggle(g, n = 3, ms = 70) { for (let i = 0; i < n; i++) await anim(g.querySelector(".body"), [{ transform: "rotate(0)" }, { transform: `rotate(${i % 2 ? -9 : 9}deg)` }, { transform: "rotate(0)" }], ms, { easing: "ease-in-out" }); }
-    async function step(g, n = 2) { for (let i = 0; i < n; i++) await anim(g.querySelector(i % 2 ? ".footR" : ".footL"), [{ transform: "translateY(0)" }, { transform: "translateY(-2px)" }, { transform: "translateY(0)" }], 90); }
-    // With ?gnomes=why in the address, each declined gnome says why (for the checks; nothing else reads it).
-    const why = new URLSearchParams(location.search).get("gnomes") === "why" ? (window.__gnomes = []) : null;
-    async function event(fn) {
-      const mine = gen;
-      if (!mayEvent()) { if (why) why.push({ on, reduced, visible: document.visibilityState, busy, since: Date.now() - lastEvent, typing: Date.now() - typingAt, board: api.pointerOnBoard, dialog: dialogOpen() }); return; }
-      busy = true; lastEvent = Date.now();
-      try { await fn(() => gen === mine && allowed()); } catch (e) { if (why) why.push(String(e)); } finally { busy = false; }
-    }
-    // The count ticks whether or not a gnome is there; it changes in place.
-    function tickCount() {}
-
-    // g1: a helper finishes its chore. Up from behind the header's bottom line, beside the logo; lifts a tick tag.
-    const TAG = '<g class="held"><rect x="19" y="13" width="11" height="9" rx="2" fill="#111214" stroke="#ECECEE" stroke-width="1.2"/><path d="M21.6 17.6l1.9 1.8 3.4-3.7" stroke="#ECECEE" stroke-width="1.4" fill="none" stroke-linecap="round" stroke-linejoin="round"/></g>';
-    api.tickTag = () => event(async () => {
-      if (!$("start").hidden) return;
-      const b = rect($("brand")), hdr = rect(document.querySelector(".hdr"));
-      const c = clip(b.right + 8, hdr.top, 34, hdr.height);
-      const g = gnome(TAG); g.classList.add("hold-r"); c.append(g);
-      await emerge(g, "translateY(31px)", "translateY(0)", "translateY(-2px)");
-      step(g, 2);
-      const tag = g.querySelector(".held");
-      await anim(tag, [{ transform: "translateY(0) rotate(0)" }, { transform: "translateY(-6px) rotate(-8deg)", offset: 0.55 }, { transform: "translateY(-3px) rotate(3deg)", offset: 0.8 }, { transform: "translateY(-3px) rotate(0)" }], 240);
-      await sleep(220);
-      await anim(tag, [{ transform: "translateY(-3px)" }, { transform: "translateY(0)" }], 90);
-      await retreat(g, "translateY(0)", "translateY(31px)");
-      c.remove();
-    });
-
-    // g2b: an agent turns Needs you. The cap alone pops up behind the count (0.44 s; the one budget exception).
-    async function hop() {
-      const num = $("num"); if (!num) return;
-      const p = rect($("need")), n = rect(num);
-      const c = clip(n.left + n.width / 2 - 7, 0, 14, p.top);
-      const cap = h("div", "gn"); cap.append(svg(CAP)); Object.assign(cap.style, { width: "14px", height: "9.5px" }); c.append(cap);
-      await anim(cap, [{ transform: "translateY(10px) rotate(0)" }, { transform: "translateY(0) rotate(-10deg)", offset: 0.4 }, { transform: "translateY(1px) rotate(5deg)", offset: 0.6 }, { transform: "translateY(1px) rotate(0)", offset: 0.75 }, { transform: "translateY(10px) rotate(0)" }], 440, { easing: "ease-out" });
-      c.remove();
-    }
-    api.capHop = () => { if (allowed() && !busy && !dialogOpen() && $("start").hidden) hop().catch(() => {}); };
-
-    // g2a: a card lands on the Board. He rises behind its top edge, pats it left then right; then the cap hops.
-    const PAT = '<g class="held"><circle cx="3.6" cy="27.4" r="2.1" fill="#ECECEE"/><circle cx="20.4" cy="27.4" r="2.1" fill="#ECECEE"/></g>';
-    api.cardLanded = (card) => event(async (still) => {
-      await sleep(240);
-      if (!still()) return;
-      const r = rect(card);
-      // Behind the card's top edge, as designed (pass 3, g2): the box ends on that edge.
-      const c = clip(r.left + 28, r.top - 32, 30, 32);
-      const g = gnome(PAT); c.append(g);
-      await emerge(g, "translateY(31px)", "translateY(0)", "translateY(-2px)", 150);
-      const hands = g.querySelector(".held"); hands.style.opacity = 1;
-      const [hl, hr] = hands.querySelectorAll("circle");
-      const pat = (hand) => anim(hand, [{ transform: "translateY(-3px)" }, { transform: "translateY(1px)" }, { transform: "translateY(-3px)" }], 100);
-      const bob = () => anim(g.querySelector(".body"), [{ transform: "translateY(0)" }, { transform: "translateY(1px)" }, { transform: "translateY(0)" }], 100);
-      await Promise.all([pat(hl), bob()]); await Promise.all([pat(hr), bob()]);
-      hands.style.opacity = 0;
-      await retreat(g, "translateY(0)", "translateY(31px)", 130);
-      c.remove();
-      await sleep(120);
-      if (still()) await hop();
-    });
-
-    // g3a: typing on the start page. One hammer tap per keystroke; ducks 600 ms after the last key.
-    const HAMMER = '<g class="held hammer"><rect x="20" y="8.4" width="1.6" height="11" rx=".8" fill="#ECECEE" opacity=".75"/><rect x="16.8" y="5.6" width="8" height="4" rx="1" fill="#ECECEE"/><circle cx="20.8" cy="19.5" r="2.1" fill="#ECECEE"/></g>';
-    let hg = null, hc = null, lastKey = 0, watching = false;
-    api.hammer = (inp) => {
-      typingAt = Date.now();
-      if (!allowed() || (busy && !hg)) { if (hc) hc.remove(); hg = hc = null; return; }
-      lastKey = performance.now();
-      if (!hg) {
-        const r = rect(inp);
-        hc = clip(r.right - 48, r.top - 32, 40, 32);
-        hg = gnome(HAMMER); hg.style.left = "4px"; hc.append(hg);
-        const hm = hg.querySelector(".hammer"); hm.style.opacity = 1; hm.style.transform = "rotate(-20deg)";
-        emerge(hg, "translateY(31px)", "translateY(0)", "translateY(-2px)", 140);
-        if (!watching) {
-          watching = true;
-          (async () => {
-            while (hg) {
-              await sleep(100);
-              if (hg && performance.now() - lastKey > 600) { const gg = hg, cc = hc; hg = hc = null; await retreat(gg, "translateY(0)", "translateY(31px)", 130); cc.remove(); }
-            }
-            watching = false;
-          })();
-        }
-      }
-      hg.querySelector(".hammer").animate([{ transform: "rotate(-20deg)" }, { transform: "rotate(150deg)", offset: 0.45 }, { transform: "rotate(-20deg)" }], { duration: reduced ? 0 : 110, easing: "ease-in-out" });
-    };
-
-    // A tile made lead: its cap drops on from behind the tile's top edge.
-    api.capOn = (icon) => {
-      if (!allowed() || busy) return;
-      const r = rect(icon);
-      const c = clip(r.left + 2, r.top - 14, 18, 16);
-      const cap = h("div", "gn"); cap.append(svg(CAP)); Object.assign(cap.style, { width: "14px", height: "10px" }); c.append(cap);
-      anim(cap, [{ transform: "translateY(11px)" }, { transform: "translateY(-3px)", offset: 0.6 }, { transform: "translateY(0)" }], 260, { easing: "ease-out" }).then(() => c.remove());
-    };
-
-    // g3b: the start page opens (once a visit). Three gnomes behind the cards' bottom edge toss a paper onto each card.
-    const PAPER = '<g class="held"><rect x="5" y="17" width="14" height="10" rx="1.6" fill="#111214" stroke="#ECECEE" stroke-width="1.2"/></g>';
-    let tossed = false;
-    async function tossOnto(cards, fromEdge, n, up) {
-      const row = fromEdge;
-      const c = clip(row.left, up ? row.top - 30 : row.bottom, row.width, 30);
-      const xs = Array.from({ length: n }, (_, i) => Math.round(((i + 0.5) / n) * row.width) - 12);
-      const gs = xs.map((x) => { const g = gnome(PAPER); g.classList.add("hold"); g.style.left = x + "px"; if (!up) { g.style.bottom = "auto"; g.style.top = "0px"; } c.append(g); return g; });
-      const hid = up ? "translateY(31px)" : "translateY(-31px)";
-      await Promise.all(gs.map((g) => emerge(g, hid, "translateY(0)", up ? "translateY(-1px)" : "translateY(1px)", 150)));
-      await Promise.all(cards.map(async (card, k) => {
-        await sleep(k * 70);
-        if (!allowed()) return;
-        const g = gs[Math.min(gs.length - 1, Math.floor((k / cards.length) * gs.length))];
-        const from = rect(g.querySelector(".held rect")), to = rect(card);
-        const p = h("div", "tiny"); Object.assign(p.style, { left: from.left + "px", top: from.top + "px" }); layer.append(p);
-        squash(g, 110);
-        const dx = to.left + to.width / 2 - 7 - from.left, dy = (up ? to.top + 8 : to.bottom - 34) - from.top;
-        await anim(p, [{ transform: "translate(0,0) rotate(0)", opacity: 1 }, { transform: `translate(${dx * 0.5}px,${dy - 26}px) rotate(-200deg)`, offset: 0.6 }, { transform: `translate(${dx}px,${dy}px) rotate(-360deg)`, opacity: 1, offset: 0.9 }, { transform: `translate(${dx}px,${dy}px) rotate(-360deg)`, opacity: 0 }], 300, { easing: "cubic-bezier(.3,.6,.4,1)" });
-        p.remove();
-        anim(card, [{ transform: "translateY(0)" }, { transform: "translateY(1.5px)" }, { transform: "translateY(0)" }], 120);
-      }));
-      gs.forEach((g) => g.classList.remove("hold"));
-      await Promise.all(gs.map((g) => retreat(g, "translateY(0)", hid, 120)));
-      c.remove();
-    }
-    api.toss = () => {
-      if (tossed || !allowed() || busy) return;
-      const cards = [...document.querySelectorAll("#start .pc")].slice(0, 6);
-      if (!cards.length) return;
-      tossed = true; busy = true;
-      requestAnimationFrame(() => tossOnto(cards, rect($("cards")), 3, false).finally(() => { busy = false; }));
-    };
-    // g3c: a setup starts. Four gnomes behind the window's bottom edge toss the crew's cards onto the Board.
-    api.crewStarts = () => {
-      if (!allowed() || busy) return;
-      busy = true; lastEvent = Date.now();
-      setTimeout(() => {
-        const rows = [...document.querySelectorAll("#side .arow")].slice(-4);
-        const edge = { left: 0, top: innerHeight, width: innerWidth, bottom: innerHeight };
-        (rows.length ? tossOnto(rows, edge, 4, true) : Promise.resolve()).finally(() => { busy = false; });
-      }, 600);
-    };
-
-    // g5: five minutes with no input and no event, page visible. Out of the search bar's right end, takes its "/" key.
-    const KEY = '<g class="held"><rect x="6.5" y="13" width="11" height="11" rx="2.5" fill="#111214" stroke="#ECECEE" stroke-opacity=".6" stroke-width="1.2"/><text x="12" y="21.6" text-anchor="middle" font-family="Cascadia Mono,Consolas,monospace" font-size="8" font-weight="700" fill="#ECECEE">/</text><circle cx="5.4" cy="18.5" r="2.1" fill="#ECECEE"/><circle cx="18.6" cy="18.5" r="2.1" fill="#ECECEE"/></g>';
-    const IDLE_MS = 5 * 60 * 1000;
-    let idleSince = Date.now(), idleDone = false;
-    const wake = () => { idleSince = Date.now(); idleDone = false; };
-    for (const ev of ["pointerdown", "keydown", "wheel", "pointermove"]) addEventListener(ev, wake, { passive: true });
-    api.wake = wake;
-    setInterval(() => {
-      if (idleDone || !allowed() || busy || dialogOpen() || !$("start").hidden || api.pointerOnBoard) return;
-      if (Date.now() - Math.max(idleSince, api.quietSince) < IDLE_MS) return;
-      const bar = $("search"); if (!bar.offsetParent) return;
-      idleDone = true; busy = true;
-      (async () => {
-        const f = rect(bar);
-        const c = clip(f.right + 1, f.top, 54, f.height);
-        const g = gnome(KEY, 0.8); g.style.left = "2px"; c.append(g);
-        const held = g.querySelector(".held"); held.style.opacity = 0;
-        await Promise.all([emerge(g, "translateX(-24px)", "translateX(4px)", "translateX(6px)", 300), wiggle(g, 4, 75)]);
-        const slash = $("slash");
-        held.style.opacity = 1;
-        await Promise.all([anim(slash, [{ transform: "translateX(0)", opacity: 1 }, { transform: "translateX(14px)", opacity: 0 }], 120), anim(held, [{ transform: "translateX(-12px)" }, { transform: "translateX(0)" }], 120)]);
-        slash.style.visibility = "hidden";
-        for (let i = 0; i < 2; i++) await anim(held, [{ transform: "translateY(0)" }, { transform: "translateY(-3px)" }, { transform: "translateY(0)" }], 190, { easing: "ease-out" });
-        await sleep(160);
-        slash.style.visibility = "visible";
-        await Promise.all([anim(held, [{ transform: "translateX(0)" }, { transform: "translateX(-12px)" }], 110), anim(slash, [{ transform: "translateX(14px)", opacity: 0 }, { transform: "translateX(0)", opacity: 1 }], 110)]);
-        held.style.opacity = 0;
-        await Promise.all([retreat(g, "translateX(4px)", "translateX(-24px)", 240), wiggle(g, 3, 75)]);
-        c.remove();
-      })().finally(() => { busy = false; $("slash").style.visibility = "visible"; });
-    }, 1000);
-
+    const RM = matchMedia("(prefers-reduced-motion: reduce)");
+    const api = {};
     Object.defineProperty(api, "on", { get: () => on });
-    Object.defineProperty(api, "reduced", { get: () => reduced });
-    // Off means off: every gnome goes, including one on screen; the real event still shows.
-    api.set = (v) => { on = v; gen++; try { localStorage.setItem("lillignode.gnomes", v ? "on" : "off"); } catch {} if (!v) { clear(); if (hc) hc.remove(); hg = hc = null; } sprite.redraw(); };
-    // For checks only: pretend the quiet five minutes have passed.
-    if (new URLSearchParams(location.search).get("idle") === "now") { idleSince = 0; api.quietSince = 0; }
+    Object.defineProperty(api, "reduced", { get: () => RM.matches });
+    api.set = (v) => { on = v; try { localStorage.setItem("lillignode.gnomes", v ? "on" : "off"); } catch {} sprite.redraw(); };
     return api;
   })();
 
