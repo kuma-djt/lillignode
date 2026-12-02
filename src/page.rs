@@ -883,6 +883,23 @@ fn refuse(stream: &TcpStream, status: &str, why: &str) -> std::io::Result<()> {
     send(stream, status, "text/plain; charset=utf-8", why)
 }
 
+/// Closes a connection whose request may not have been read to its end.
+/// Closed with bytes still unread, the connection is reset, and the asker
+/// can lose the answer already written. So: say nothing more, then read
+/// and drop what is left, at most a little and for at most a moment.
+fn close_unread(mut stream: &TcpStream) {
+    const MOST: usize = 4 * MAX_BODY;
+    let _ = stream.shutdown(std::net::Shutdown::Write);
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
+    let (mut left, mut buf) = (MOST, [0u8; 8192]);
+    while left > 0 {
+        match stream.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => left = left.saturating_sub(n),
+        }
+    }
+}
+
 /// The part of `NOTHING` by which an open page knows that Lillignode is
 /// running again under a new word (`page.js`, `lookAgain`).
 #[cfg(test)]
@@ -908,7 +925,11 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
     let word = word_now(&serving.word);
     let request = match read_request(stream, serving.port, serving.token.is_some(), &word) {
         Ok(request) => request,
-        Err((status, why)) => return refuse(stream, status, &why),
+        Err((status, why)) => {
+            let said = refuse(stream, status, &why);
+            close_unread(stream);
+            return said;
+        }
     };
     let under = request.path.strip_prefix('/').unwrap_or("");
     let (given, rest) = under.split_once('/').map_or((under, None), |(given, rest)| (given, Some(rest)));
@@ -1974,6 +1995,18 @@ mod tests {
                 ("7", 2, "do this\nthen that", false, false)
             );
             assert!(arrived.try_recv().is_err(), "once");
+        }
+    }
+
+    /// A request refused before its body is read still gets its answer:
+    /// closing with the body unread must not reset the connection first.
+    #[test]
+    fn a_refused_request_too_large_to_read_is_always_answered() {
+        let (_publisher, at, _token, _arrived) = served_typing(TypedOutcome::Sent);
+        let too_much = "x".repeat(MAX_BODY * 2);
+        for round in 0..40 {
+            let answer = post(at, &own(at), &too_much);
+            assert!(answer.starts_with("HTTP/1.1 413"), "round {round}: {answer:?}");
         }
     }
 
