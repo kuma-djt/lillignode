@@ -901,6 +901,19 @@ impl<B: AgentBackend> Workspace<B> {
         folder: PathBuf,
         front: bool,
     ) -> Result<(), StartError> {
+        self.start_placed_as(&kind.name(command), command, args, kind, folder, front)
+    }
+
+    /// As `start_placed`, under the name given (made distinct in its folder).
+    pub fn start_placed_as(
+        &mut self,
+        name: &str,
+        command: &str,
+        args: Vec<String>,
+        kind: AgentKind,
+        folder: PathBuf,
+        front: bool,
+    ) -> Result<(), StartError> {
         // A workspace with more would not be started at the next launch.
         if self.entries.len() >= crate::state::MOST_AGENTS {
             return Err(StartError::Refused(format!(
@@ -912,7 +925,7 @@ impl<B: AgentBackend> Workspace<B> {
             return Err(StartError::Refused(why));
         }
         let mut saved = SavedAgent {
-            name: self.distinct_name(&kind.name(command), &folder),
+            name: self.distinct_name(name, &folder),
             command: command.to_string(),
             kind: Some(kind.saved_word().to_string()),
             args,

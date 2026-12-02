@@ -1694,8 +1694,16 @@ impl<B: AgentBackend> Engine<B> {
                 continue;
             }
             let kind = AgentKind::of_saved(agent.kind.as_deref(), &agent.command);
-            match self.ws.start_placed(&agent.command, agent.args.clone(), kind, agent.folder.clone(), front)
-            {
+            let name =
+                if agent.name.trim().is_empty() { kind.name(&agent.command) } else { agent.name.clone() };
+            match self.ws.start_placed_as(
+                &name,
+                &agent.command,
+                agent.args.clone(),
+                kind,
+                agent.folder.clone(),
+                front,
+            ) {
                 Ok(()) => out.started.push(agent.label()),
                 Err(why) => out.not_started.push((agent.label(), why.to_string())),
             }

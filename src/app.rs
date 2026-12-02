@@ -1677,6 +1677,113 @@ impl<B: AgentBackend> App<B> {
         }
     }
 
+    /// Start a new crew from the page's form, when the settings allow it,
+    /// with the same guards as a team (see `start_team_from_page`).
+    pub fn start_new_crew_from_page(
+        &mut self,
+        run: &str,
+        folder: &str,
+        members: &[(String, String)],
+    ) -> (TypedOutcome, String) {
+        if !self.config.page_can_start {
+            return (TypedOutcome::Refused, "This page cannot start crews. Nothing was started.".to_string());
+        }
+        if let Some(busy) = self.window_busy() {
+            return (TypedOutcome::Refused, format!("{busy} Nothing was started."));
+        }
+        if run != self.engine.run().to_string() {
+            return (
+                TypedOutcome::Refused,
+                "Lillignode was started again since this page last heard from it. Nothing was started. Look at \
+                 the agents, then press it again."
+                    .to_string(),
+            );
+        }
+        match self.start_new_crew(folder, members) {
+            Ok(words) => {
+                self.notice = Some(format!("From the page: {words}"));
+                (TypedOutcome::Sent, words)
+            }
+            Err(why) => (TypedOutcome::Refused, why),
+        }
+    }
+
+    /// Starts a new crew: each member an agent Lillignode knows, by the
+    /// command Lillignode knows for it and no options, under the name given,
+    /// in the folder given; the first is made the lead. Everything is
+    /// checked first: one thing wrong starts nothing.
+    pub fn start_new_crew(&mut self, folder: &str, members: &[(String, String)]) -> Result<String, String> {
+        let folder = check_crew_folder(folder)?;
+        if members.is_empty() || members.len() > 12 {
+            return Err("A crew has 1 to 12 agents. Nothing was started.".to_string());
+        }
+        let mut agents: Vec<crate::teams::TeamAgent> = Vec::new();
+        for (kind_name, name) in members {
+            let Some(known) = crate::guide::AGENTS.iter().find(|a| a.name == kind_name.as_str()) else {
+                return Err(format!(
+                    "\"{}\" is not an agent Lillignode knows. Nothing was started.",
+                    crate::fit::clip(kind_name, 40)
+                ));
+            };
+            let name = name.trim();
+            if let Some(why) = crew_name_problem(name) {
+                return Err(format!("{why} Nothing was started."));
+            }
+            if agents.iter().any(|a| a.name.eq_ignore_ascii_case(name)) {
+                return Err(format!(
+                    "Two agents are named \"{name}\". Give each its own name. Nothing was started."
+                ));
+            }
+            let kind = match known.command {
+                "claude" => "claude-code",
+                "codex" => "codex",
+                _ => "program",
+            };
+            agents.push(crate::teams::TeamAgent {
+                name: name.to_string(),
+                command: known.command.to_string(),
+                kind: Some(kind.to_string()),
+                args: Vec::new(),
+                folder: folder.clone(),
+            });
+        }
+        let lead_name = agents[0].name.clone();
+        let team = crate::teams::Team { name: "A new crew".to_string(), agents };
+        let done = self.engine.start_team(&team, false);
+        self.say_events();
+        if done.started.is_empty() {
+            let mut words = "Started nothing from the crew.".to_string();
+            for (label, why) in &done.not_started {
+                words.push_str(&format!(" Not started: {label}: {why}."));
+            }
+            return Err(words);
+        }
+        // The lead: the first, under the name it was started by.
+        let lead = self
+            .engine
+            .ws
+            .entries()
+            .iter()
+            .rev()
+            .find(|e| e.saved.folder == folder && e.saved.name.starts_with(lead_name.as_str()))
+            .map(|e| e.key());
+        if let Some(lead) = lead.filter(|k| self.engine.ws.lead() != Some(*k)) {
+            self.engine.ws.toggle_lead(lead);
+        }
+        let mut words = format!(
+            "Started the crew: {}, in {}. In new conversations.",
+            done.started.join(", "),
+            folder.display()
+        );
+        if !done.already.is_empty() {
+            words.push_str(&format!(" Already open, left as they were: {}.", done.already.join(", ")));
+        }
+        for (label, why) in &done.not_started {
+            words.push_str(&format!(" Not started: {label}: {why}."));
+        }
+        Ok(words)
+    }
+
     /// Starts a crew picked on the page, not saved as a team: each agent
     /// by the name Lillignode knows it by, with the command Lillignode knows
     /// for it and no options, in the folder Lillignode was started in. A
@@ -3497,6 +3604,63 @@ fn resolve_folder(launch_dir: &Path, typed: &str) -> PathBuf {
     }
 }
 
+/// The folder a new crew starts in, from the page: a full path to a folder
+/// that is there, and not a home folder or a drive's root, where an agent
+/// would work on everything. Said back in full.
+fn check_crew_folder(typed: &str) -> Result<PathBuf, String> {
+    let typed = typed.trim();
+    if typed.is_empty() {
+        return Err("Say which folder the crew works in. Nothing was started.".to_string());
+    }
+    let path = PathBuf::from(typed);
+    if !path.is_absolute() {
+        return Err(format!(
+            "\"{}\" is not a full path; give the whole path, from the drive. Nothing was started.",
+            crate::fit::clip(typed, 120)
+        ));
+    }
+    let Ok(found) = std::fs::canonicalize(&path) else {
+        return Err(format!("There is no folder {}. Nothing was started.", crate::fit::clip(typed, 120)));
+    };
+    if !found.is_dir() {
+        return Err(format!(
+            "{} is a file, not a folder. Nothing was started.",
+            crate::fit::clip(typed, 120)
+        ));
+    }
+    if found.parent().is_none() || crate::agent_settings::is_home_folder(&path) {
+        return Err(format!(
+            "{} is a home folder or a drive's root: an agent there would work on everything in it. Pick the project's own folder. Nothing was started.",
+            crate::fit::clip(typed, 120)
+        ));
+    }
+    // As typed: the folder is there (a canonical form carries a prefix on Windows).
+    Ok(path)
+}
+
+/// What is wrong with a name for a crew member, if anything: 1 to 32
+/// characters, starting with a letter or digit, then letters, digits,
+/// spaces, - _ and . only, so a name is never
+/// read as anything but a name where Lillignode passes it on.
+fn crew_name_problem(name: &str) -> Option<String> {
+    if name.is_empty() {
+        return Some("Every agent needs a name.".to_string());
+    }
+    if name.chars().count() > 32 {
+        return Some(format!("\"{}\" is longer than 32 characters.", crate::fit::clip(name, 32)));
+    }
+    if !name.starts_with(char::is_alphanumeric) {
+        return Some(format!("\"{}\" must start with a letter or a digit.", crate::fit::clip(name, 32)));
+    }
+    if !name.chars().all(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_' | '.')) {
+        return Some(format!(
+            "\"{}\" has a character a name cannot have: use letters, digits, spaces, - _ and . only.",
+            crate::fit::clip(name, 32)
+        ));
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3909,6 +4073,49 @@ mod tests {
         app.on_key(press(KeyCode::Esc));
         assert_eq!(app.notice.as_deref(), Some("No team was saved or started."));
         assert_eq!(app.engine.ws.entries().len(), 3);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_new_crew_from_the_page_is_checked_whole_before_anything_starts() {
+        let folder = std::env::temp_dir().join(format!("lillignode-app-newcrew-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut app = app_with_claude_agents(1);
+        let run = app.engine.run().to_string();
+        let f = folder.display().to_string();
+        let m =
+            |v: &[(&str, &str)]| v.iter().map(|(k, n)| (k.to_string(), n.to_string())).collect::<Vec<_>>();
+        let two = m(&[("Claude Code", "planner"), ("Claude Code", "writer")]);
+        let (outcome, words) = app.start_new_crew_from_page(&run, &f, &two);
+        assert!(outcome == TypedOutcome::Refused && words.contains("cannot start crews"), "{words}");
+        app.config.page_can_start = true;
+        let refused = |app: &mut App<_>, folder: &str, members: &[(String, String)], says: &str| {
+            let before = app.engine.ws.entries().len();
+            let (outcome, words) = app.start_new_crew_from_page(&run, folder, members);
+            assert_eq!(outcome, TypedOutcome::Refused, "{words}");
+            assert!(words.contains(says) && words.ends_with("Nothing was started."), "{says}: {words}");
+            assert_eq!(app.engine.ws.entries().len(), before, "nothing started: {words}");
+        };
+        refused(&mut app, "", &two, "Say which folder");
+        refused(&mut app, "relative\\path", &two, "is not a full path");
+        refused(&mut app, &folder.join("gone").display().to_string(), &two, "There is no folder");
+        let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap();
+        refused(&mut app, &home.to_string_lossy(), &two, "home folder or a drive's root");
+        refused(&mut app, &f, &m(&[("calc.exe", "x")]), "is not an agent Lillignode knows");
+        refused(&mut app, &f, &m(&[("Codex", "a\"b")]), "a character a name cannot have");
+        refused(&mut app, &f, &m(&[("Codex", "--seat")]), "must start with a letter or a digit");
+        refused(&mut app, &f, &m(&[("Codex", " ")]), "Every agent needs a name.");
+        refused(&mut app, &f, &m(&[("Codex", "same"), ("Claude Code", "Same")]), "Two agents are named");
+        refused(&mut app, &f, &[], "1 to 12 agents");
+        // Two of one kind, each its own name, the first the lead.
+        let (outcome, words) = app.start_new_crew_from_page(&run, &f, &two);
+        assert_eq!(outcome, TypedOutcome::Sent, "{words}");
+        let names: Vec<String> = app.engine.ws.entries().iter().map(|e| e.name()).collect();
+        assert!(names.contains(&"planner".to_string()) && names.contains(&"writer".to_string()), "{names:?}");
+        let lead = app.engine.ws.lead().and_then(|k| app.engine.ws.by_key(k)).map(|e| e.name());
+        assert_eq!(lead.as_deref(), Some("planner"));
+        assert!(words.contains(&f), "the folder in full: {words}");
         let _ = std::fs::remove_dir_all(&folder);
     }
 

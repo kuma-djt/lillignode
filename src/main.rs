@@ -675,8 +675,11 @@ fn main() -> ExitCode {
                 Msg::Acted(acted) if acted.asked.elapsed() > page::ANSWER_WITHIN => {}
                 Msg::Started(started) if started.asked.elapsed() > page::ANSWER_WITHIN => {}
                 Msg::Started(started) => {
-                    let (outcome, words) =
-                        app.start_team_from_page(&started.run, &started.name, &started.shown, &started.crew);
+                    let (outcome, words) = if started.members.is_empty() {
+                        app.start_team_from_page(&started.run, &started.name, &started.shown, &started.crew)
+                    } else {
+                        app.start_new_crew_from_page(&started.run, &started.folder, &started.members)
+                    };
                     let _ = started.answer.send(page::TypedAnswer { outcome, words });
                 }
                 Msg::Handed(handed) if handed.asked.elapsed() > page::ANSWER_WITHIN => {}

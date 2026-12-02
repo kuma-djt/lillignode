@@ -172,6 +172,14 @@ textarea.quote{width:100%;min-height:96px;resize:vertical;border-top:0;border-ri
 .sheet textarea{width:100%;min-height:72px;margin-top:var(--s1);border-radius:var(--r-md);box-shadow:inset 0 0 0 1px rgba(var(--rgb),.2);padding:8px 12px;font:13px/20px var(--mono);resize:vertical}
 .sheet .acts{display:flex;gap:var(--s2);margin-top:var(--s5);align-items:center}
 .sheet .why{color:var(--muted);margin-top:var(--s2)}
+.sheet .field{height:32px;border-radius:var(--r-md);box-shadow:inset 0 0 0 1px rgba(var(--rgb),.2);padding:0 10px;min-width:0}
+.sheet .field.mono{font-family:var(--mono);width:100%;margin-top:var(--s1)}
+.newcrew .li .field{width:220px}
+.li.off{color:var(--dim)}
+.stepper{display:inline-flex;align-items:center;height:28px;border-radius:var(--r-md);box-shadow:inset 0 0 0 1px rgba(var(--rgb),.2)}
+.stepper button{width:28px;height:28px;color:var(--muted)}
+.stepper button:disabled{opacity:.35}
+.stepper .n{min-width:20px;text-align:center;font-weight:600;font-variant-numeric:tabular-nums}
 
 /* the start page */
 .start{position:fixed;inset:0;z-index:20;background:var(--ground);display:flex;flex-direction:column;overflow:auto}

@@ -166,6 +166,10 @@ pub struct Started {
     /// of agents Lillignode knows ("Claude Code", "Codex", "Grok Build"),
     /// the lead first. Never a command.
     pub crew: Vec<String>,
+    /// Or a new crew from the page's form: the folder as typed, and each
+    /// member's kind (an agent Lillignode knows) and name, the lead first.
+    pub folder: String,
+    pub members: Vec<(String, String)>,
     /// When it arrived.
     pub asked: Instant,
     /// Where to say what became of it.
@@ -1120,6 +1124,18 @@ struct StartBody {
     shown: String,
     #[serde(default)]
     crew: Vec<String>,
+    #[serde(default)]
+    folder: String,
+    #[serde(default)]
+    members: Vec<MemberBody>,
+}
+
+/// One member of a new crew: its kind and its name. Never a command.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct MemberBody {
+    kind: String,
+    name: String,
 }
 
 /// A team to start, from this page: check its token, pass it on, and say
@@ -1137,6 +1153,8 @@ fn take_started(stream: &TcpStream, body: &[u8], starting: &Starting, token: &st
         name: sent.name,
         shown: sent.shown,
         crew: sent.crew,
+        folder: sent.folder,
+        members: sent.members.into_iter().take(16).map(|m| (m.kind, m.name)).collect(),
         asked: Instant::now(),
         answer,
     };
