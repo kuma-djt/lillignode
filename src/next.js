@@ -447,9 +447,11 @@
   const target = () => (draftFor !== null ? draftFor : shownKey());
   function drawComposer() {
     const a = state && state.agents.find((x) => x.key === target());
-    const can = !!(state && state.typing && a && a.running);
+    // Shown for a stopped agent too: a message to it is answered with what can be done instead.
+    const can = !!(state && state.typing && a);
     composer.hidden = !can;
-    if (a) msg.placeholder = "Message " + a.name;
+    if (a) msg.placeholder = a.running ? "Message " + a.name : a.name + " has stopped";
+    $("enter").disabled = !!(a && !a.running);
     $("send").disabled = sending || !msg.value.trim();
     $("enter").title = a ? "Press Enter in " + a.name : "";
   }
@@ -463,8 +465,33 @@
       const row = h("div", "acts"); row.append(yes, no); saidEl.append(row);
     }
   }
+  // Pass 7, screen 6: "Can't do that." A plain note, not a card: what happened, who can do it
+  // instead, and one way to say more. Feedback is kept in this browser; nothing is sent.
+  function cantDo(what, other, onGive) {
+    const note = h("div", "cantdo"); note.setAttribute("role", "status");
+    note.append(h("p", "h3", "Can't do that"), h("p", "", what + (other ? " " + other.name + " (" + other.kind_name + ") can." : "")));
+    const acts = h("div", "acts");
+    if (other) acts.append(btn("Give it to " + other.name, "pri", () => { note.remove(); onGive(other); }));
+    acts.append(btn("Write feedback", "sec", () => {
+      const box = h("textarea"); box.placeholder = "What did you want it to do?";
+      const keep = btn("Keep it", "sec", () => {
+        try { const all = JSON.parse(localStorage.getItem("lillignode-feedback") || "[]"); all.push({ at: Date.now(), what, words: box.value.slice(0, 2000) }); localStorage.setItem("lillignode-feedback", JSON.stringify(all.slice(-50))); } catch {}
+        note.replaceChildren(h("p", "d", "Kept in this browser, on this machine. Nothing was sent."));
+      });
+      acts.replaceWith(box, keep); box.focus();
+    }));
+    note.append(acts, h("p", "d", "Feedback is saved on this machine. Nothing is sent."));
+    saidEl.replaceChildren(note);
+  }
   function send(agent, text, agreed, enter) {
     if (!state || !state.typing) return;
+    // An agent that has stopped can't take a message: said plainly, with who in its crew can.
+    const to = state.agents.find((x) => x.key === agent);
+    if (to && !to.running) {
+      const other = state.agents.find((x) => x.running && x.key !== to.key && x.folder === to.folder && x.lead) || state.agents.find((x) => x.running && x.key !== to.key && x.folder === to.folder);
+      cantDo(to.name + " (" + to.kind_name + ") has stopped, so it can't take your message.", other, (o) => { choose(o.key); draftFor = o.key; drawComposer(); msg.focus(); said("Your message is in " + o.name + "'s box. Press Send when you are ready."); });
+      return;
+    }
     if (sending) { said("Still sending the last one. Nothing more was sent."); return; }
     sending = true; said("Sending."); drawComposer();
     fetch("send", { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" },
@@ -1126,6 +1153,16 @@
     const goBtn = h("button", "go", "→"); goBtn.type = "button"; goBtn.setAttribute("aria-label", "Review the crew"); goBtn.addEventListener("click", go);
     inp.append(field, chosen, goBtn);
     mid.append(inp);
+    // Starter sentences the person finishes in their own words (pass 7, screen 1).
+    const starters = h("div", "starters");
+    for (const w of ["Work in a folder on my computer…", "Fix the failing tests in…", "Review what changed in…", "Plan a new feature for…"]) {
+      const sb = btn(w, "sec", () => { field.value = w.replace("…", " "); startTyped = field.value; field.focus(); field.setSelectionRange(field.value.length, field.value.length); });
+      starters.append(sb);
+    }
+    mid.append(starters);
+    // The tour: four steps, shown once, skippable at every step. Off once Done or Skip is pressed.
+    let toured = true; try { toured = localStorage.getItem("lillignode-tour") === "done"; } catch {}
+    if (!toured) mid.append(tourBox());
     // Active projects: the running crew, by folder. Then a hairline. Then saved setups.
     const cards = h("div", "cards"); cards.id = "cards";
     const groups = new Map();
@@ -1176,6 +1213,27 @@
     start.append(top, mid);
     const crew = tiles.filter((t) => t.on).sort((a, b) => (b.lead ? 1 : 0) - (a.lead ? 1 : 0));
     chosen.replaceChildren(...crew.map((t) => ico(progOfName(t.name), t.lead)));
+  }
+  const TOUR = [
+    ["Your agents", "Each agent you use is a tile below: Claude Code, Codex, Grok Build. Pick one or more to make a crew."],
+    ["What you're building", "Say it in the box above. The first message goes to the crew's lead, and waits for your Send."],
+    ["Questions come to the Board", "When an agent asks something, its question and its own options become a card on the Board. Nothing is answered for you."],
+    ["Start with a sentence", "Pick one of the sentences above and finish it in your own words."],
+  ];
+  let tourAt = 0;
+  function tourBox() {
+    const box = h("div", "tour"); box.setAttribute("role", "region"); box.setAttribute("aria-label", "A short tour");
+    const [title, line] = TOUR[tourAt];
+    const head = h("p", "step", (tourAt + 1) + " of " + TOUR.length);
+    const dots = h("span", "dots"); TOUR.forEach((_, i) => dots.append(h("i", i === tourAt ? "on" : ""))); head.append(dots);
+    const end = () => { try { localStorage.setItem("lillignode-tour", "done"); } catch {} box.remove(); };
+    const acts = h("div", "acts");
+    const last = tourAt === TOUR.length - 1;
+    acts.append(btn(last ? "Done" : "Next", "pri", () => { if (last) return end(); tourAt++; box.replaceWith(tourBox()); }));
+    if (tourAt > 0) acts.append(btn("Back", "qui", () => { tourAt--; box.replaceWith(tourBox()); }));
+    if (!last) acts.append(btn("Skip", "qui", end));
+    box.append(head, h("h2", "", title), h("p", "", line), acts);
+    return box;
   }
   function go() {
     const crew = tiles.filter((t) => t.on).sort((a, b) => (b.lead ? 1 : 0) - (a.lead ? 1 : 0));
