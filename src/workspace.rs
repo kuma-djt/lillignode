@@ -454,10 +454,11 @@ pub struct Workspace<B: AgentBackend> {
     /// Lines of the saved workspace this Lillignode does not know, saved
     /// back as they were read.
     saved_other: serde_json::Map<String, serde_json::Value>,
-    /// The agent marked as the lead, if one is, by its name and folder,
-    /// which together name one agent. Saved as `"lead"` beside the agents.
-    /// One no agent has is no lead.
-    lead: Option<(String, std::path::PathBuf)>,
+    /// Each crew's lead: a crew is the agents working in one folder, and
+    /// each has at most one lead, by its name and folder, which together
+    /// name one agent. Saved as `"leads"` beside the agents (and the first
+    /// as `"lead"`, which older versions read). One no agent has is no lead.
+    leads: Vec<(String, std::path::PathBuf)>,
     /// Claude Code under its own supervisor, when the settings ask.
     supervisor: Option<crate::supervisor::Supervisor>,
     /// The connector's kit: Lillignode's own program, and the folder its kit
@@ -483,7 +484,7 @@ impl<B: AgentBackend> Workspace<B> {
             claude_folder: None,
             cost_warning: None,
             saved_other: serde_json::Map::new(),
-            lead: None,
+            leads: Vec::new(),
             supervisor: None,
             kit: None,
             kit_problems: Vec::new(),
@@ -608,10 +609,32 @@ impl<B: AgentBackend> Workspace<B> {
         Ok((attach(&id), false))
     }
 
-    /// The agent marked as the lead, if one is.
+    /// The lead, where there is exactly one in the workspace: what a
+    /// sentence's "the lead" means when nothing says which crew.
     pub fn lead(&self) -> Option<AgentKey> {
-        let (name, folder) = self.lead.as_ref()?;
+        let all: Vec<AgentKey> = self.leads();
+        (all.len() == 1).then(|| all[0])
+    }
+
+    /// Every crew's lead that is an agent here.
+    pub fn leads(&self) -> Vec<AgentKey> {
+        self.leads
+            .iter()
+            .filter_map(|(name, folder)| {
+                self.entries.iter().find(|e| e.name() == *name && e.saved.folder == *folder).map(Entry::key)
+            })
+            .collect()
+    }
+
+    /// The lead of the crew working in `folder`, if it has one.
+    pub fn lead_of(&self, folder: &std::path::Path) -> Option<AgentKey> {
+        let (name, folder) = self.leads.iter().find(|(_, f)| f == folder)?;
         self.entries.iter().find(|e| e.name() == *name && e.saved.folder == *folder).map(Entry::key)
+    }
+
+    /// Whether this agent leads its crew.
+    pub fn is_lead(&self, agent: AgentKey) -> bool {
+        self.by_key(agent).is_some_and(|e| self.lead_of(&e.saved.folder) == Some(agent))
     }
 
     /// Makes this agent the lead, or, if it is already, no agent. Returns
@@ -620,11 +643,13 @@ impl<B: AgentBackend> Workspace<B> {
     pub fn toggle_lead(&mut self, agent: AgentKey) -> Option<(bool, String)> {
         let entry = self.by_key(agent)?;
         let (name, folder, label) = (entry.name(), entry.saved.folder.clone(), entry.label());
-        if self.lead() == Some(agent) {
-            self.lead = None;
+        let was = self.is_lead(agent);
+        // Its crew's lead only: another crew's lead stays.
+        self.leads.retain(|(_, f)| *f != folder);
+        if was {
             Some((false, label))
         } else {
-            self.lead = Some((name, folder));
+            self.leads.push((name, folder));
             Some((true, label))
         }
     }
@@ -865,13 +890,25 @@ impl<B: AgentBackend> Workspace<B> {
         // A focus index pointing past the list is stale, not fatal.
         self.focused = saved.focused.filter(|&i| i < self.entries.len()).unwrap_or(0);
         self.saved_other = saved.other;
-        self.lead = match self.saved_other.remove("lead") {
-            Some(v) => match (v["name"].as_str(), v["folder"].as_str()) {
-                (Some(name), Some(folder)) => Some((name.to_string(), folder.into())),
-                _ => None,
-            },
-            None => None,
+        let one = |v: &serde_json::Value| match (v["name"].as_str(), v["folder"].as_str()) {
+            (Some(name), Some(folder)) => Some((name.to_string(), std::path::PathBuf::from(folder))),
+            _ => None,
         };
+        let old = self.saved_other.remove("lead");
+        self.leads = match self.saved_other.remove("leads") {
+            Some(serde_json::Value::Array(all)) => all.iter().filter_map(one).collect(),
+            _ => old.as_ref().and_then(one).into_iter().collect(),
+        };
+        // One per folder, the first kept.
+        let mut seen = Vec::new();
+        self.leads.retain(|(_, f)| {
+            if seen.contains(f) {
+                false
+            } else {
+                seen.push(f.clone());
+                true
+            }
+        });
         report
     }
 
@@ -1305,8 +1342,17 @@ impl<B: AgentBackend> Workspace<B> {
             focused: self.focused_index(),
             other: {
                 let mut other = self.saved_other.clone();
-                if let Some((name, folder)) = self.lead.as_ref().filter(|_| self.lead().is_some()) {
-                    other.insert("lead".into(), serde_json::json!({ "name": name, "folder": folder }));
+                let here: Vec<serde_json::Value> = self
+                    .leads
+                    .iter()
+                    .filter(|(name, folder)| {
+                        self.entries.iter().any(|e| e.name() == *name && e.saved.folder == *folder)
+                    })
+                    .map(|(name, folder)| serde_json::json!({ "name": name, "folder": folder }))
+                    .collect();
+                if let Some(first) = here.first() {
+                    other.insert("lead".into(), first.clone());
+                    other.insert("leads".into(), serde_json::Value::Array(here));
                 }
                 other
             },

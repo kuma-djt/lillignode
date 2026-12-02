@@ -1773,9 +1773,8 @@ impl<B: AgentBackend> App<B> {
         let lead = self
             .engine
             .ws
-            .lead()
+            .lead_of(&folder)
             .and_then(|k| self.engine.ws.by_key(k))
-            .filter(|e| e.saved.folder == folder)
             .map(|e| e.saved.name.clone());
         if helper && lead.is_none() {
             return Err("This crew has no lead to help. Add it as a crew member, or make one agent the lead first. Nothing was started.".to_string());
@@ -1885,9 +1884,9 @@ impl<B: AgentBackend> App<B> {
         if started.is_empty() {
             return Err(format!("Started nothing from the crew.{}", not.concat()));
         }
-        // The lead: the first, if it started.
+        // The lead of this crew: the first, if it started. Another crew's lead stays.
         if let Some(Ok(lead)) = done.first().map(|(_, k)| k.clone()) {
-            if self.engine.ws.lead() != Some(lead) {
+            if !self.engine.ws.is_lead(lead) {
                 self.engine.ws.toggle_lead(lead);
             }
         }
@@ -4278,6 +4277,27 @@ mod tests {
         assert_eq!(lead.as_deref(), Some("planner"));
         assert!(words.contains(&crate::agent_settings::shown_path(&folder)), "the folder in full: {words}");
 
+        // A second crew, in another folder, has its own lead; the first crew's lead stays.
+        let other = folder.join("second");
+        std::fs::create_dir_all(&other).unwrap();
+        let (outcome, words) = app.start_new_crew_from_page(
+            &run,
+            &other.display().to_string(),
+            &m(&[("Codex", "scout"), ("Claude Code", "aide")]),
+        );
+        assert_eq!(outcome, TypedOutcome::Sent, "{words}");
+        let leads: Vec<String> =
+            app.engine.ws.leads().iter().filter_map(|k| app.engine.ws.by_key(*k)).map(|e| e.name()).collect();
+        assert!(leads.contains(&"planner".to_string()) && leads.contains(&"scout".to_string()), "{leads:?}");
+        assert_eq!(app.engine.ws.lead(), None, "two crews: no single workspace lead");
+        // "lead" in a hand-off means the sender's crew's lead.
+        assert!(app.engine.lead_meant("lead", Some("aide")).starts_with("scout ("));
+        assert!(app.engine.lead_meant("lead", Some("writer")).starts_with("planner ("));
+        assert_eq!(app.engine.lead_meant("writer", None), "writer");
+        // Saved and read again, both leads are kept.
+        let saved = app.engine.ws.to_saved();
+        assert_eq!(saved.other["leads"].as_array().map(Vec::len), Some(2), "{:?}", saved.other);
+
         // Adding to that running crew: one agent, its own name, as a helper of the lead.
         let add = |app: &mut App<_>, beside: u64, members: &[(String, String)], helper: bool| {
             app.add_to_crew_from_page(&run, beside, members, helper)
@@ -4300,7 +4320,9 @@ mod tests {
             docs.saved.other.get(crate::workspace::HELPER_OF).and_then(|v| v.as_str()),
             Some("planner")
         );
-        let lead = app.engine.ws.lead().and_then(|k| app.engine.ws.by_key(k)).map(|e| e.name());
+        let docs_folder =
+            &app.engine.ws.entries().iter().find(|e| e.name() == "docs").unwrap().saved.folder.clone();
+        let lead = app.engine.ws.lead_of(docs_folder).and_then(|k| app.engine.ws.by_key(k)).map(|e| e.name());
         assert_eq!(lead.as_deref(), Some("planner"), "the lead does not change");
         let _ = std::fs::remove_dir_all(&folder);
     }

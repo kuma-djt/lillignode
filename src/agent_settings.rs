@@ -86,6 +86,84 @@ pub fn shown_path(path: &Path) -> String {
     path.to_string_lossy().to_string()
 }
 
+/// What an agent's own sign-in status command says, in Lillignode's words
+/// and with no account name: "signed in with claude.ai (max plan)",
+/// "signed in using ChatGPT", or "not signed in". None where the agent has
+/// no such command, or it said something not read here: the page then keeps
+/// its own wording. Only these fields are read; an email, an organisation or
+/// an account name in the answer is never kept.
+pub fn sign_in(kind_name: &str) -> Option<String> {
+    let (command, args): (&str, &[&str]) = match kind_name {
+        "Claude Code" => ("claude", &["auth", "status", "--json"]),
+        "Codex" => ("codex", &["login", "status"]),
+        _ => return None,
+    };
+    let (program, _) = crate::local::resolve_program(command)?;
+    let mut child = std::process::Command::new(program)
+        .args(args)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .spawn()
+        .ok()?;
+    // At most fifteen seconds; then it is left unsaid.
+    let end = std::time::Instant::now() + std::time::Duration::from_secs(15);
+    loop {
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) if std::time::Instant::now() < end => {
+                std::thread::sleep(std::time::Duration::from_millis(100))
+            }
+            _ => {
+                let _ = child.kill();
+                return None;
+            }
+        }
+    }
+    let out = child.wait_with_output().ok()?;
+    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    read_sign_in(kind_name, &text)
+}
+
+/// The words for what a sign-in status command printed (see `sign_in`).
+fn read_sign_in(kind_name: &str, text: &str) -> Option<String> {
+    let word = |v: &Value| {
+        v.as_str()
+            .map(|s| {
+                s.chars()
+                    .filter(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '_')
+                    .take(24)
+                    .collect::<String>()
+            })
+            .filter(|s| !s.is_empty())
+    };
+    match kind_name {
+        "Claude Code" => {
+            let v: Value = serde_json::from_str(text.trim()).ok()?;
+            match v["loggedIn"].as_bool()? {
+                false => Some("not signed in".into()),
+                true => {
+                    let how = word(&v["authMethod"]).map_or_else(String::new, |m| format!(" with {m}"));
+                    let plan = word(&v["subscriptionType"])
+                        .map_or_else(String::new, |p| format!(" ({} plan)", p.replace('_', " ")));
+                    Some(format!("signed in{how}{plan}"))
+                }
+            }
+        }
+        "Codex" => {
+            let line = text.lines().map(str::trim).find(|l| !l.is_empty())?;
+            if line.eq_ignore_ascii_case("not logged in") {
+                return Some("not signed in".into());
+            }
+            let how = line.strip_prefix("Logged in using ")?;
+            let how: String =
+                how.chars().filter(|c| c.is_ascii_alphanumeric() || *c == ' ').take(24).collect();
+            (!how.trim().is_empty()).then(|| format!("signed in using {}", how.trim()))
+        }
+        _ => None,
+    }
+}
+
 /// The company that makes an agent of this kind, where it is known.
 pub fn vendor_of(kind_name: &str) -> Option<&'static str> {
     match kind_name {
@@ -668,6 +746,23 @@ mod tests {
         assert_eq!(shown_path(Path::new(r"C:\Users\someone\.codex\config.toml")), r"~\.codex\config.toml");
         assert_eq!(shown_path(home), "~");
         assert_eq!(shown_path(Path::new(r"C:\temp\x")), r"C:\temp\x");
+    }
+
+    #[test]
+    fn a_sign_in_status_says_how_and_never_who() {
+        let claude = r#"{"loggedIn": true, "authMethod": "claude.ai", "email": "someone@example.com", "orgName": "Someone's Org", "subscriptionType": "max"}"#;
+        let said = read_sign_in("Claude Code", claude).unwrap();
+        assert_eq!(said, "signed in with claude.ai (max plan)");
+        assert!(!said.contains("someone") && !said.contains("Org"));
+        assert_eq!(read_sign_in("Claude Code", r#"{"loggedIn": false}"#).as_deref(), Some("not signed in"));
+        assert_eq!(read_sign_in("Claude Code", "not json"), None);
+        assert_eq!(
+            read_sign_in("Codex", "Logged in using ChatGPT\n").as_deref(),
+            Some("signed in using ChatGPT")
+        );
+        assert_eq!(read_sign_in("Codex", "Not logged in\n").as_deref(), Some("not signed in"));
+        assert_eq!(read_sign_in("Codex", "Logged in as someone@example.com"), None);
+        assert_eq!(read_sign_in("Grok Build", "anything"), None);
     }
 
     #[test]

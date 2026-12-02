@@ -228,7 +228,7 @@ fn main() {
     let crew = String::from_utf8_lossy(&crew.stdout).to_string();
     check(
         "lillignode crew names the agents and the lead",
-        crew.contains("Codex (api)") && crew.contains("(the lead)"),
+        crew.contains("Codex (api)") && crew.contains("(its crew's lead)"),
         &crew,
     );
 

@@ -7,9 +7,11 @@
 //! with a question above them. Anything else is said to be unreadable, and
 //! the page offers to open the agent instead.
 //!
-//! The marked choice is the agent's plain Yes: an option reading exactly
-//! "Yes". An option that says "always" or "don't ask again" is shown as
-//! written and never marked.
+//! The marked choice is the agent's one-time Yes: an option reading
+//! "Yes", "Allow" or "Yes, proceed" (a key hint or a description after it
+//! aside). An option that lasts beyond this one ask (always, don't ask
+//! again, this session, auto mode, all edits) is shown as written, never
+//! marked, and carries Lillignode's own warning beside it.
 
 use serde::Serialize;
 
@@ -28,8 +30,12 @@ pub struct Choice {
     pub key: String,
     /// Its words, as the agent shows them.
     pub label: String,
-    /// The agent's plain Yes.
+    /// The agent's one-time Yes.
     pub marked: bool,
+    /// Lillignode's warning, shown under the option and never in it: set
+    /// when choosing it stops future asks ("session": for this session;
+    /// "always": from now on).
+    pub stops_asking: Option<&'static str>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -82,12 +88,32 @@ fn indent(line: &str) -> usize {
     line.chars().take_while(|c| *c == ' ' || *c == '│' || *c == '|').count()
 }
 
-fn is_plain_yes(label: &str) -> bool {
+/// How long choosing an option stops the agent asking, by the words each
+/// vendor uses: None for a one-time answer.
+fn stops_asking(label: &str) -> Option<&'static str> {
     let t = label.to_lowercase().replace('\u{2019}', "'");
-    if t.contains("always") || t.contains("don't ask again") || t.contains("do not ask again") {
+    let forever = ["always", "don't ask again for anything", "never allow", "auto mode", "auto-accept"];
+    let session = ["this session", "during this session", "don't ask again", "do not ask again", "all edits"];
+    if forever.iter().any(|w| t.contains(w)) {
+        Some("always")
+    } else if session.iter().any(|w| t.contains(w)) {
+        Some("session")
+    } else {
+        None
+    }
+}
+
+/// Whether an option is the agent's one-time Yes: "Yes", "Allow" or
+/// "Yes, proceed", with any key hint "(y)" or a description set apart by
+/// two spaces after it.
+fn is_one_time_yes(label: &str) -> bool {
+    if stops_asking(label).is_some() {
         return false;
     }
-    t.trim_end_matches(['.', '!']).trim() == "yes"
+    let t = label.to_lowercase();
+    let head = t.split("  ").next().unwrap_or("").trim();
+    let head = head.strip_suffix(')').and_then(|h| h.rsplit_once(" (")).map_or(head, |(h, _)| h).trim();
+    matches!(head.trim_end_matches(['.', '!']), "yes" | "allow" | "yes, proceed")
 }
 
 fn cut(s: &str) -> String {
@@ -170,7 +196,7 @@ pub fn read(screen: &str) -> Question {
         .map(|l| cut(&l))
         .collect();
     let yes: Vec<usize> =
-        choices.iter().enumerate().filter(|(_, c)| is_plain_yes(&c.1)).map(|(i, _)| i).collect();
+        choices.iter().enumerate().filter(|(_, c)| is_one_time_yes(&c.1)).map(|(i, _)| i).collect();
     let choices: Vec<Choice> = choices
         .iter()
         .enumerate()
@@ -178,6 +204,7 @@ pub fn read(screen: &str) -> Question {
             key: n.to_string(),
             label: cut(label),
             marked: yes.len() == 1 && yes[0] == i,
+            stops_asking: stops_asking(label),
         })
         .collect();
     let text = cut(&text);
@@ -223,8 +250,24 @@ mod tests {
         let codex = "Would you like to run the following command?\n  $ ls\n› 1. Yes, proceed (y)\n  2. Yes, and don't ask again for this command (a)\n  3. No, and tell Codex what to do differently (esc)\n";
         let q = read(codex);
         assert!(q.certain);
-        assert!(q.choices.iter().all(|c| !c.marked), "no plain Yes: nothing is marked");
+        assert!(q.choices[0].marked, "Codex's one-time Yes, proceed is marked");
         assert_eq!(q.choices[0].label, "Yes, proceed (y)");
+        assert_eq!(q.choices[1].stops_asking, Some("session"));
+        assert!(!q.choices[1].marked);
+        // Codex's tool menu, as recorded on Dec 1: Allow is the one-time choice.
+        let tool = "  Allow the lillignode MCP server to run tool \"raise_card\"?\n\n  › 1. Allow                   Run the tool and continue\n    2. Allow for this session  Run the tool and remember this choice for this session\n    3. Always allow            Run the tool and remember this choice for future tool calls\n    4. Cancel                  Cancel this tool call\n";
+        let q = read(tool);
+        assert!(q.certain, "{q:?}");
+        assert_eq!(q.choices.iter().filter(|c| c.marked).map(|c| c.key.as_str()).collect::<Vec<_>>(), ["1"]);
+        assert_eq!(
+            q.choices.iter().map(|c| c.stops_asking).collect::<Vec<_>>(),
+            [None, Some("session"), Some("always"), None]
+        );
+        // Grok Build's: always-approve warns as always; all edits for this session as session.
+        let q = read(grok);
+        assert_eq!(q.choices[0].stops_asking, Some("always"));
+        assert_eq!(q.choices[1].stops_asking, Some("session"));
+        assert_eq!(q.choices[2].stops_asking, None);
     }
 
     #[test]

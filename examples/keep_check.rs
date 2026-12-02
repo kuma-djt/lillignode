@@ -129,15 +129,25 @@ fn main() {
     s.keys(b"y");
     let said = s.wait_for_exit("quit and stop");
     ok(&sb, "the closing line says it stopped the agent", said.contains("stopped 1 agent"), &said);
-    let end = Instant::now() + Duration::from_secs(30);
+    // macOS's runners are slow to let the host go: 90 s there, 30 s elsewhere, and how long it
+    // took is said either way, so the slowness can be learned from.
+    let allowed = if cfg!(target_os = "macos") { 90 } else { 30 };
+    let began = Instant::now();
+    let end = began + Duration::from_secs(allowed);
     while host_file(&sb).exists() && Instant::now() < end {
         std::thread::sleep(Duration::from_millis(200));
     }
+    let gone = !host_file(&sb).exists();
+    println!(
+        "  (the host's file was {} after {:.1} s)",
+        if gone { "gone" } else { "still there" },
+        began.elapsed().as_secs_f32()
+    );
     ok(
         &sb,
         "with nothing running and no window, the host ends itself and takes its file away",
-        !host_file(&sb).exists(),
-        "host.json still there after 30 s",
+        gone,
+        &format!("host.json still there after {allowed} s"),
     );
 
     println!("F. A host file left by a host that has ended is not trusted");

@@ -652,8 +652,7 @@ impl<B: AgentBackend> Engine<B> {
         };
         let working =
             |e: &Entry| matches!(e.own_status(), Some(AgentStatus::Working | AgentStatus::WorkingQuiet(_)));
-        let lead = self.ws.lead().map(|k| k.number());
-        let mut finished: Vec<String> = Vec::new();
+        let mut finished: Vec<(u64, String)> = Vec::new();
         {
             let notes = self.notes.as_mut().expect("checked");
             for (id, agent, from, to) in sent {
@@ -672,23 +671,31 @@ impl<B: AgentBackend> Engine<B> {
                     return true;
                 }
                 if *seen_working && free(e) {
-                    finished.push(format!(
-                        "{} has finished the hand-off from {}.",
-                        to,
-                        if from.is_empty() { "an agent not open here".to_string() } else { from.clone() }
-                    ));
+                    // To the lead of the receiver's crew, when that is not the receiver itself.
+                    if let Some(lead) = self.ws.lead_of(&e.saved.folder).filter(|l| l.number() != *agent) {
+                        finished.push((
+                            lead.number(),
+                            format!(
+                                "{} has finished the hand-off from {}.",
+                                to,
+                                if from.is_empty() {
+                                    "an agent not open here".to_string()
+                                } else {
+                                    from.clone()
+                                }
+                            ),
+                        ));
+                    }
                     return false;
                 }
                 true
             });
-            if let Some(lead) = lead {
-                for line in finished.drain(..) {
-                    notes.waiting.push((
-                        lead,
-                        format!("[From Lillignode, for your information; nothing to do] {line}"),
-                        clock,
-                    ));
-                }
+            for (lead, line) in finished.drain(..) {
+                notes.waiting.push((
+                    lead,
+                    format!("[From Lillignode, for your information; nothing to do] {line}"),
+                    clock,
+                ));
             }
             notes.waiting.retain(|(_, _, at)| clock.duration_since(*at) <= NOTE_WAITS);
         }
@@ -936,6 +943,23 @@ impl<B: AgentBackend> Engine<B> {
         self.handoffs = Some((crate::handoff::Cards::default(), state));
     }
 
+    /// A card for "lead" names a crew's lead: the sender's crew's, or the
+    /// only lead there is. Turned into that agent's label when the card is
+    /// made, so the person sees who it goes to. Anything else is as it was.
+    pub(crate) fn lead_meant(&self, to: &str, from: Option<&str>) -> String {
+        if !to.trim().eq_ignore_ascii_case("lead") {
+            return to.to_string();
+        }
+        let sender_crew = from
+            .and_then(|f| self.handoff_target(f))
+            .and_then(|k| self.ws.by_key(k))
+            .and_then(|e| self.ws.lead_of(&e.saved.folder));
+        sender_crew
+            .or_else(|| self.ws.lead())
+            .and_then(|k| self.ws.by_key(k))
+            .map_or_else(|| to.to_string(), |e| e.label())
+    }
+
     /// The agent a hand-off names: `lead`, an agent's name, or its name
     /// and folder as sentences give it, in any case.
     pub fn handoff_target(&self, to: &str) -> Option<AgentKey> {
@@ -963,6 +987,7 @@ impl<B: AgentBackend> Engine<B> {
         to: String,
         words: String,
     ) -> Result<String, String> {
+        let to = self.lead_meant(&to, from.as_deref());
         let Some((cards, _)) = &mut self.handoffs else { return Err("hand-offs are off".into()) };
         if let Some(why) = crate::handoff::bad_words(&words) {
             return Err(why);
@@ -1144,7 +1169,8 @@ impl<B: AgentBackend> Engine<B> {
             self.handoffs_read_at = Some(clock);
             let state = state.clone();
             for found in crate::handoff::take_in(&state, now) {
-                let added = found.and_then(|card| {
+                let added = found.and_then(|mut card| {
+                    card.to = self.lead_meant(&card.to, card.from.as_deref());
                     let (id, to, from) = (card.id.clone(), card.to.clone(), card.from.clone());
                     let Some((cards, _)) = &mut self.handoffs else { return Err("hand-offs are off".into()) };
                     cards.add(card).map(|()| (id, to, from))
@@ -1470,7 +1496,7 @@ impl<B: AgentBackend> Engine<B> {
                 over_cost_warning: self.ws.over_cost_warning(e),
                 start_again_cannot_help: e.start_again_cannot_help(),
                 guess: self.guess(e.key()),
-                lead: self.ws.lead() == Some(e.key()),
+                lead: self.ws.is_lead(e.key()),
                 helper_of: e
                     .saved
                     .other

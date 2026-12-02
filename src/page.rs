@@ -226,6 +226,9 @@ pub struct Ways {
     /// The agents Lillignode knows by name, and whether each was found on
     /// this machine (for the next look's "Your agents"). Nothing is run.
     pub agents: Vec<(&'static str, bool)>,
+    /// What each agent's own sign-in status command said, by agent name, as
+    /// Lillignode words it (no account names); filled in once, after start.
+    pub sign_in: std::sync::Arc<std::sync::Mutex<Vec<(&'static str, String)>>>,
     /// Reads the tool servers each agent of the person's has, where the
     /// settings allow it. Runs list commands: asked only when the panel
     /// asks, and at most once in a few seconds.
@@ -253,6 +256,7 @@ impl From<Option<Typing>> for Ways {
             notify: false,
             handing: None,
             agents: Vec::new(),
+            sign_in: Default::default(),
             settings: None,
             connector: false,
             tell_sender: false,
@@ -452,6 +456,7 @@ struct Serving {
     notify: bool,
     handing: Option<Handing>,
     agents: Vec<(&'static str, bool)>,
+    sign_in: Arc<Mutex<Vec<(&'static str, String)>>>,
     /// The agents' tool servers, and the last answer with when it was read.
     settings: Option<(Settings, Mutex<LastRead>)>,
     connector: bool,
@@ -562,6 +567,7 @@ pub fn serve(
         notify,
         handing,
         agents,
+        sign_in,
         settings,
         connector,
         tell_sender,
@@ -598,6 +604,7 @@ pub fn serve(
         notify,
         handing,
         agents,
+        sign_in,
         settings: settings.map(|read| (read, Mutex::new(None))),
         connector,
         tell_sender,
@@ -981,7 +988,14 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
             shown["agents"] = json!(serving
                 .agents
                 .iter()
-                .map(|(name, found)| json!({ "name": name, "found": found }))
+                .map(|(name, found)| {
+                    let said = serving
+                        .sign_in
+                        .lock()
+                        .ok()
+                        .and_then(|s| s.iter().find(|(n, _)| n == name).map(|(_, w)| w.clone()));
+                    json!({ "name": name, "found": found, "sign_in": said })
+                })
                 .collect::<Vec<_>>());
             send(stream, "200 OK", "application/json", &shown.to_string())
         }
@@ -2234,6 +2248,7 @@ mod tests {
                 notify: false,
                 handing: None,
                 agents: Vec::new(),
+                sign_in: Default::default(),
                 settings: None,
                 connector: false,
                 tell_sender: false,
@@ -2409,6 +2424,7 @@ mod tests {
                         notify: false,
                         handing: None,
                         agents: Vec::new(),
+                        sign_in: Default::default(),
                         settings: None,
                         connector: false,
                         tell_sender: false,

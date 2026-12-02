@@ -93,7 +93,7 @@
     }
     if (state) state.taken_at = message.at;
     draw();
-    if (state) { firstStart(); tendNotify(); if (teams === null && !teamsAsked) { teamsAsked = true; readTeams().then(draw); } }
+    if (state) { firstStart(); tendNotify(); if (teams === null && !teamsAsked) { teamsAsked = true; readTeams().then(draw); setTimeout(() => readTeams(), 2500); setTimeout(() => readTeams(), 6000); } }
     if (state && asked !== shownKey()) listen();
   }
   function lost() {
@@ -713,8 +713,10 @@
       const acts = h("div", "acts opts");
       for (const c of q.choices) {
         const b = btn(c.label, c.marked ? "pri" : "sec", () => answer(a, q, c), answering.has(a.key) ? "Sending…" : (state && state.typing ? "" : "This page cannot type to your agents."));
-        b.title = "Types " + c.key + " in " + a.name + (c.marked ? " (its plain Yes)" : "");
+        b.title = "Types " + c.key + " in " + a.name + (c.marked ? " (its one-time Yes)" : "");
         acts.append(b);
+        // Lillignode's own line under an option that stops future asks: beside it, never inside it.
+        if (c.stops_asking) acts.append(h("p", "stops", c.stops_asking === "always" ? "Stops all future asks: " + a.name + " runs without you." : "Stops asks for the rest of this session: " + a.name + " runs without you until it restarts."));
       }
       card.append(acts);
     } else {
@@ -884,6 +886,18 @@
     notifySeeded = true;
   }
 
+  // What starting an agent uses, said plainly: what its own sign-in status command reported
+  // (how, never who), or, where it has none, the account it is signed in to here.
+  const VENDOR = { "Claude Code": "Anthropic", Codex: "OpenAI", "Grok Build": "xAI" };
+  function usedLine(kind) {
+    const k = teams && teams.agents ? teams.agents.find((x) => x.name === kind) : null;
+    const said = k && k.sign_in;
+    const vendor = VENDOR[kind];
+    if (said === "not signed in") return "Found " + kind + " on this machine; it says it is not signed in. Lillignode starts it as you, and it will ask you to sign in.";
+    if (said) return "Found " + kind + ", " + said + " on this machine" + (vendor ? " (" + vendor + ")" : "") + ". Lillignode starts it as you.";
+    return "Found " + kind + " on this machine. Lillignode starts it as you, with the account it is signed in to here" + (vendor ? " (" + vendor + ")" : "") + ".";
+  }
+
   // ---------- first start: what is being used, once ----------
   // The first time this page opens, each running agent and what it uses: its own sign-in here,
   // its vendor and its model. "Use it" is remembered; "Back" shows it again next time.
@@ -891,6 +905,9 @@
   let usedShown = false;
   function firstStart() {
     if (usedShown || !state || !state.agents.length) return;
+    // After the agents' own sign-in commands have answered (a few seconds at most), so the lines say what they reported.
+    const waiting = !teams || (performance.now() < 7000 && (teams.agents || []).some((k) => k.found && VENDOR[k.name] && k.name !== "Grok Build" && !k.sign_in));
+    if (waiting) return;
     usedShown = true;
     let seenBefore = false; try { seenBefore = localStorage.getItem(USED_SEEN) === "1"; } catch {}
     const askNotify = canNotify && notifyChoice() === null;
@@ -901,7 +918,7 @@
     sheet.append(top);
     const g = h("div", "grp"); g.hidden = seenBefore;
     for (const a of state.agents) {
-      g.append(h("p", "", "Found " + a.kind_name + " on this machine. Lillignode starts it as you, with the account it is signed in to here."));
+      g.append(h("p", "", usedLine(a.kind_name)));
       g.append(h("p", "d", a.label + ": " + modelLine(a)));
     }
     g.append(h("p", "d", "Lillignode reads no credentials and shows no account names. Every message an agent sends is spent from that agent's own account."));
@@ -1213,7 +1230,7 @@
       const rl = h("div", "li"); rl.append(h("span", "", "Rules"), h("span", "d v", "no options of its own; its own settings decide what it asks")); sg.append(rl);
       sheet.append(sg);
       // What adding it uses, said plainly (Part B).
-      if (form.kind) { const vendor = { "Claude Code": "Anthropic", Codex: "OpenAI", "Grok Build": "xAI" }[form.kind]; sheet.append(h("p", "d", "Found " + form.kind + " on this machine. Lillignode starts it as you, with the account it is signed in to here" + (vendor ? " (" + vendor + ")" : "") + ".")); }
+      if (form.kind) sheet.append(h("p", "d", usedLine(form.kind)));
       const acts = h("div", "acts"); const why = h("p", "why");
       const go = btn("Add to crew", "pri", () => {
         const p = problem(); if (p) { why.textContent = p; return; }
@@ -1283,7 +1300,7 @@
     for (const a of agents) {
       const prog = a.kind || (programOf(a.runs) !== "?" ? programOf(a.runs) : a.label);
       const vendor = { "Claude Code": "Anthropic", Codex: "OpenAI", "Grok Build": "xAI" }[prog] || null;
-      used.append(h("p", "", "Found " + prog + " on this machine. Lillignode starts it as you, with the account it is signed in to here" + (vendor ? " (" + vendor + ")" : "") + "."));
+      used.append(h("p", "", usedLine(prog)));
     }
     used.append(h("p", "d", "Lillignode reads no credentials and shows no account names. Each agent shows its model once it runs, as its options or settings file say it."));
     sheet.append(used);
@@ -1321,9 +1338,8 @@
     // Nothing to start: no Start at all, the reason on the one dim line.
     if (toStart) { const startBtn = btn("Use it", "pri", () => startSetup(team, fm.value, team || what.members ? null : agents.map((a) => a.label), what.members ? what : null), why); startBtn.title = "Starts " + toStart + (toStart === 1 ? " agent" : " agents") + " as you"; acts.append(startBtn); }
     // A crew picked here starts where Lillignode was started, with no options of its own.
-    // The lead moves to this crew's first: said before Use it, never done quietly.
-    const oldLead = what.members && state ? state.agents.find((x) => x.lead && x.running) : null;
-    if (oldLead) sheet.append(h("p", "", what.members[0].name + " becomes the lead, in place of " + oldLead.label + ". Hand-offs to \"lead\" then go to " + what.members[0].name + "."));
+    // Each crew has its own lead: this crew's first. Another crew's lead stays.
+    if (what.members) sheet.append(h("p", "", what.members[0].name + " leads this crew. Each crew has its own lead; no other crew's lead changes."));
     if (what.members) sheet.append(h("p", "d", "Starts in " + what.folder + ", each agent with no options of its own; its own settings decide what it asks you first. The first is the lead."));
     else if (!team) sheet.append(h("p", "d", "A crew picked here starts in the folder Lillignode was started in, each agent with no options of its own; its own settings decide what it asks you first."));
     acts.append(btn("Back", "qui", closeReview));

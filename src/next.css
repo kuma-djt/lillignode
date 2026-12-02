@@ -289,3 +289,4 @@ h1{font-size:30px;line-height:38px;font-weight:600;letter-spacing:-.02em;margin-
 .need.on{box-shadow:inset 0 0 0 1px rgba(var(--rgb),.35);background:var(--sel)}
 .chead .model{margin-left:var(--s2)}
 .qcard .btn{height:auto;min-height:28px;padding-top:4px;padding-bottom:4px;white-space:normal;text-align:left;line-height:20px}
+.qcard .stops{flex-basis:100%;margin:-2px 0 4px;font-size:12px;line-height:16px;color:var(--text)}

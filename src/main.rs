@@ -230,17 +230,22 @@ fn crew_command(state_dir: &Result<std::path::PathBuf, String>) -> ExitCode {
         println!("No agents are saved in this workspace.");
         return ExitCode::SUCCESS;
     }
-    let lead = saved.other.get("lead").and_then(|v| {
+    // Each crew's lead (a crew is the agents in one folder); older files keep one, as "lead".
+    let one = |v: &serde_json::Value| {
         Some((v["name"].as_str()?.to_string(), std::path::PathBuf::from(v["folder"].as_str()?)))
-    });
+    };
+    let leads: Vec<(String, std::path::PathBuf)> = match saved.other.get("leads").and_then(|v| v.as_array()) {
+        Some(all) => all.iter().filter_map(one).collect(),
+        None => saved.other.get("lead").and_then(one).into_iter().collect(),
+    };
     for agent in &saved.agents {
         let folder = agent.folder.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        let is_lead = lead.as_ref().is_some_and(|(name, f)| *name == agent.name && *f == agent.folder);
-        let mark = if is_lead { "   (the lead)" } else { "" };
+        let is_lead = leads.iter().any(|(name, f)| *name == agent.name && *f == agent.folder);
+        let mark = if is_lead { "   (its crew's lead)" } else { "" };
         println!("{} ({folder}){mark}", agent.name);
     }
-    if lead.is_some() {
-        println!("--to lead names the lead.");
+    if !leads.is_empty() {
+        println!("--to lead names the lead of the sender's crew.");
     }
     ExitCode::SUCCESS
 }
@@ -570,6 +575,22 @@ fn main() -> ExitCode {
                 .iter()
                 .map(|a| (a.name, lillignode::local::resolve_command(a.command).is_some()))
                 .collect(),
+            // Each agent's own sign-in status command, run once, in the background: its
+            // answer as Lillignode words it, never an account name.
+            sign_in: {
+                let said = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+                let fill = said.clone();
+                std::thread::spawn(move || {
+                    for a in lillignode::guide::AGENTS {
+                        if let Some(words) = lillignode::agent_settings::sign_in(a.name) {
+                            if let Ok(mut s) = fill.lock() {
+                                s.push((a.name, words));
+                            }
+                        }
+                    }
+                });
+                said
+            },
             // The folder Lillignode was started in decides each agent's
             // project servers.
             connector: app.config.connector,
