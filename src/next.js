@@ -142,6 +142,7 @@
     need.classList.toggle("on", filterNeed);
     need.setAttribute("aria-pressed", String(filterNeed));
     drawFilterBar(n);
+    drawPlan();
     need.title = n ? n + " need you" : "Nothing needs you";
     const lostBar = $("lost");
     if (movedOn) { lostBar.hidden = false; lostBar.textContent = "This page's address has changed. Open the new one from Lillignode."; }
@@ -150,6 +151,40 @@
     document.body.classList.toggle("away", lostAt !== null || movedOn);
   }
   need.addEventListener("click", () => { filterNeed = !filterNeed; draw(); });
+  // ---------- the Plan pill (pass 7 screen 7, as far as real data goes) ----------
+  // Per vendor of the agents here, only what an agent's own status report says: that it reached its
+  // usage limit, and when that resets if it says. No vendor reports how much is used, so nothing is
+  // shown as a share or a bar, and nothing is estimated: otherwise "not reported".
+  const planBtn = h("button", "plan", "Plan"); planBtn.type = "button"; planBtn.id = "plan";
+  planBtn.setAttribute("aria-haspopup", "dialog"); planBtn.title = "What each vendor reports about your plan";
+  need.before(planBtn);
+  let planOpen = false;
+  function planRows() {
+    const by = new Map();
+    for (const a of state ? state.agents : []) {
+      const v = a.vendor || a.kind_name || "Unknown";
+      if (!by.has(v)) by.set(v, { vendor: v, kinds: new Set(), limit: null });
+      const r = by.get(v); r.kinds.add(a.kind_name);
+      if (a.running && a.state === "usage-limit") r.limit = a.label + ": " + (a.words || "at its usage limit");
+    }
+    return [...by.values()];
+  }
+  function drawPlan() {
+    const rows = planRows();
+    planBtn.classList.toggle("limit", rows.some((r) => r.limit));
+    planBtn.replaceChildren(h("span", "", "Plan"), ...rows.map((r) => { const i = h("i", r.limit ? "at" : "nr"); i.title = r.vendor + ": " + (r.limit || "not reported"); return i; }));
+    let pop = $("planpop");
+    if (!planOpen) { if (pop) pop.remove(); return; }
+    if (!pop) { pop = h("div", "planpop"); pop.id = "planpop"; pop.setAttribute("role", "dialog"); pop.setAttribute("aria-label", "Plan"); document.body.append(pop); }
+    const list = h("div", "grp");
+    for (const r of rows) { const li = h("div", "li"); li.append(h("b", "", r.vendor), h("span", "d", [...r.kinds].join(", ")), h("span", "v" + (r.limit ? "" : " d"), r.limit || "not reported")); list.append(li); }
+    if (!rows.length) list.append(h("p", "d", "No agents yet."));
+    pop.replaceChildren(h("p", "h3", "Plan, as each vendor reports it"), list,
+      h("p", "d", "Lillignode shows a limit only when an agent's own status report says it reached one, with the reset time if it gives one. No vendor reports how much of a plan is used, so there is no share, bar or estimate here."));
+    const r = planBtn.getBoundingClientRect(); pop.style.top = r.bottom + 6 + "px"; pop.style.right = Math.max(8, innerWidth - r.right) + "px";
+  }
+  planBtn.addEventListener("click", () => { planOpen = !planOpen; drawPlan(); });
+  document.addEventListener("click", (e) => { if (planOpen && !planBtn.contains(e.target) && !(e.target.closest && e.target.closest("#planpop"))) { planOpen = false; drawPlan(); } });
   // Pass 6, screen 6: while the count is pressed, a bar under the header says so, with the count
   // and how to end it (Clear, or Esc). The crew and the Board narrow to what needs you.
   let fbarSig = "";
