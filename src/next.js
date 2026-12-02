@@ -136,6 +136,8 @@
     need.replaceChildren(svg(SIGN.need), h("b", "num", String(n)));
     need.id = "need"; need.querySelector(".num").id = "num";
     need.classList.toggle("on", filterNeed);
+    need.setAttribute("aria-pressed", String(filterNeed));
+    drawFilterBar(n);
     need.title = n ? n + " need you" : "Nothing needs you";
     const lostBar = $("lost");
     if (movedOn) { lostBar.hidden = false; lostBar.textContent = "This page's address has changed. Open the new one from Lillignode."; }
@@ -144,11 +146,29 @@
     document.body.classList.toggle("away", lostAt !== null || movedOn);
   }
   need.addEventListener("click", () => { filterNeed = !filterNeed; draw(); });
+  // Pass 6, screen 6: while the count is pressed, a bar under the header says so, with the count
+  // and how to end it (Clear, or Esc). The crew and the Board narrow to what needs you.
+  let fbarSig = "";
+  function drawFilterBar(n) {
+    const bar = $("fbar");
+    const agents = agentsNeeding();
+    const sig = JSON.stringify([filterNeed, n, agents]);
+    if (sig === fbarSig) return;
+    fbarSig = sig;
+    bar.hidden = !filterNeed;
+    if (!filterNeed) { bar.replaceChildren(); return; }
+    const what = n === 0 ? "Nothing needs you now." : agents === 0 ? "No agent needs you; " + n + " on the Board." : "Showing only what needs you";
+    const parts = [sign("need"), h("span", "", what)];
+    if (n) parts.push(h("b", "num", String(n)));
+    const clear = btn("Clear", "sec", () => { filterNeed = false; draw(); need.focus(); });
+    parts.push(h("span", "grow"), clear, h("kbd", "esc", "Esc"));
+    bar.replaceChildren(...parts);
+  }
   const find = $("find");
   find.addEventListener("input", () => { findWords = find.value.trim().toLowerCase(); drawSide(); });
   document.addEventListener("keydown", (e) => {
     if (e.key === "/" && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); find.focus(); }
-    if (e.key === "Escape") { if (!$("help").hidden) closeHelp(); else if (!$("review").hidden) closeReview(); }
+    if (e.key === "Escape") { if (!$("help").hidden) closeHelp(); else if (!$("review").hidden) closeReview(); else if (filterNeed && $("start").hidden && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) { filterNeed = false; draw(); } }
   });
 
   // ---------- the catch-up: what each agent needs, when you come back ----------
@@ -218,10 +238,6 @@
       topSig = sig;
       const parts = [];
       if (showCatchup) parts.push(catchupBox());
-      if (filterNeed) {
-        const what = list.length ? "Showing only agents that need you." : onBoard > 0 ? "No agent needs you; " + onBoard + " on the Board." : "Nothing needs you now.";
-        parts.push(filterBar(what, () => { filterNeed = false; draw(); }));
-      }
       if (findWords) parts.push(filterBar("Showing agents matching \u201c" + findWords + "\u201d.", () => { find.value = ""; findWords = ""; drawSide(); }));
       if (!list.length && !filterNeed) parts.push(h("p", "empty", state.agents.length ? "None." : "No agents yet."));
       sideTop.replaceChildren(...parts);
