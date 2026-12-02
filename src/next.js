@@ -93,6 +93,7 @@
     }
     if (state) state.taken_at = message.at;
     draw();
+    if (state) { handoffPass(); }
     if (state) { firstStart(); tendNotify(); if (teams === null && !teamsAsked) { teamsAsked = true; readTeams().then(draw); setTimeout(() => readTeams(), 2500); setTimeout(() => readTeams(), 6000); } }
     if (state && asked !== shownKey()) listen();
   }
@@ -252,7 +253,7 @@
     }
     const shown = shownKey();
     const keep = new Set(list.map((a) => a.key));
-    for (const [k, e] of rowEls) if (!keep.has(k)) { e.row.remove(); rowEls.delete(k); }
+    for (const [k, e] of rowEls) if (!keep.has(k)) { e.row.remove(); if (e.sprite) sprite.forget(e.sprite); rowEls.delete(k); }
     list.forEach((a, i) => {
       const s = stateOf(a);
       const lastSeen = seen.get(a.key);
@@ -273,7 +274,9 @@
             if (rows[j]) rows[j].focus();
           }
         });
-        e = { row, sig: null };
+        // The agent's gnome: one canvas, mounted once and kept, so the row never moves.
+        const gn = h("span", "gnbox");
+        e = { row, sig: null, gn, sprite: sprite.mount(gn, spriteState(a), a.lead), spState: spriteState(a), spLead: a.lead };
         rowEls.set(a.key, e);
       }
       const row = e.row;
@@ -287,9 +290,13 @@
         const nm = h("span", "nm", a.name);
         nm.append(h("span", "fd", a.folder || ""), h("span", "fd model", (a.helper_of ? "helper of " + a.helper_of + " · " : "") + modelLine(a)));
         // Only the row's insides change: the row itself, and the keyboard on it, stay.
-        row.replaceChildren(ico(progOf(a), a.lead), nm, h("span", "age", age), sign(s));
+        row.replaceChildren(e.gn, ico(progOf(a), a.lead), nm, h("span", "age", age), sign(s));
         row.title = a.label + ": " + (a.words || WORD[s]);
       }
+      // Its gnome follows its report, and only its report.
+      const want = spriteState(a);
+      if (e.spLead !== a.lead) { e.spLead = a.lead; e.sprite.lead = a.lead; sprite.set(e.sprite, e.spState); }
+      if (want !== e.spState && !e.passing) { e.spState = want; sprite.set(e.sprite, want); }
       const before = prevState.get(a.key);
       if (before && before !== s) { row.classList.remove("flash"); void row.offsetWidth; row.classList.add("flash"); }
       prevState.set(a.key, s);
@@ -1528,6 +1535,166 @@
       });
   }
 
+
+  // ---------- the pixel gnome (pass 7, item 10) ----------
+  // One per agent, always on its row: a plain text sprite file drawn at whole pixels in the theme's
+  // colours (tokens only). Its state comes only from what the agent reported, or from what Lillignode
+  // saw happen: started, exited, a hand-off approved. Nothing is inferred from silence: no report is a
+  // still outline. The Gnomes switch empties the canvas without moving anything; reduced motion shows
+  // each state's resting frame, still. Not built: the usage spark and the idle fidgets.
+  const sprite = (() => {
+    const RM = matchMedia("(prefers-reduced-motion: reduce)");
+    let sp = null;
+    const waiting = [];
+    fetch("gnome-32.txt", { cache: "no-store" }).then((r) => (r.ok ? r.text() : "")).then((t) => { if (t) { sp = parse(t); for (const h of waiting.splice(0)) { h.sp = sp; set(h, h.state); } } }).catch(() => {});
+    function parse(text) {
+      const lines = text.replace(/\r/g, "").split("\n");
+      const out = { palette: {}, template: [], variants: {}, stamps: {}, states: {} };
+      let i = 0;
+      const strip = (l) => l.replace(/\s+#.*$/, "").replace(/^#.*$/, "");
+      const grid = (n) => { const g = []; for (let k = 0; k < n; k++) g.push(lines[i++]); return g; };
+      while (i < lines.length) {
+        const l = strip(lines[i++]).trim(); if (!l) continue;
+        const t = l.split(/\s+/);
+        if (t[0] === "size") { out.w = +t[1]; out.h = +t[2]; }
+        else if (t[0] === "feet") out.feet = +t[1];
+        else if (t[0] === "sit") out.sit = +t[1];
+        else if (t[0] === "palette") { while (i < lines.length && lines[i].trim()) { const l2 = strip(lines[i++]).trim(); if (!l2) continue; const p = l2.split(/\s+/); out.palette[p[0]] = { layer: p[1], token: p[2], mix: p[3] ? +p[3] : null }; } }
+        else if (t[0] === "template") out.template = grid(out.h);
+        else if (t[0] === "variant") { const x = +t[2], y = +t[3], rows = []; while (i < lines.length && strip(lines[i]).trim() && /^[^\s#]+$/.test(lines[i].trim()) && !/^(stamp|state|variant)\b/.test(lines[i])) rows.push(lines[i++].trim()); out.variants[t[1]] = { x, y, rows }; }
+        else if (t[0] === "stamp") out.stamps[t[1]] = grid(+t[3]);
+        else if (t[0] === "state") { const st = { play: t[2], frames: [] }; while (i < lines.length && /^\s+\d/.test(lines[i])) { const f = strip(lines[i++]).trim().split(/\s+/); st.frames.push({ ms: +f[0], ops: f.slice(1) }); } out.states[t[1]] = st; }
+      }
+      return out;
+    }
+    function colours(el) {
+      const probe = document.createElement("i"); probe.style.display = "none"; el.appendChild(probe);
+      const out = {};
+      for (const [ch, p] of Object.entries(sp.palette)) {
+        if (p.token === "none") continue;
+        probe.style.color = p.mix == null ? `var(${p.token})` : `color-mix(in srgb, var(${p.token}) ${p.mix}%, var(--c-ground))`;
+        out[ch] = getComputedStyle(probe).color;
+      }
+      probe.style.color = "rgb(var(--rgb-text))"; out.__text = getComputedStyle(probe).color;
+      probe.remove();
+      return out;
+    }
+    function compose(frame, lead) {
+      const k = sp.w / 32;
+      let rows = sp.template.slice();
+      const v = sp.variants.lead;
+      if (lead && v) rows = rows.map((r, y) => { const pr = v.rows[y - v.y]; if (!pr) return r; const a = r.split(""); for (let x = 0; x < pr.length; x++) { const c = pr[x]; if (c === ".") continue; a[v.x + x] = c === "_" ? "." : c; } return a.join(""); });
+      const off = { hat: [0, 0], beard: [0, 0], tunic: [0, 0], body: [0, 0], tool: [0, 0] };
+      const hidden = new Set(), stamps = [];
+      let dim = 1, ghost = false;
+      const ops = frame ? frame.ops : [];
+      for (let j = 0; j < ops.length; j++) {
+        const o = ops[j];
+        if (sp.stamps[o]) { stamps.push([o, +ops[j + 1], +ops[j + 2]]); j += 2; }
+        else if (o === "bob") { const n = +ops[++j]; off.hat[1] += n; off.beard[1] += n; off.tunic[1] += n; }
+        else if (o === "shift") { const L = ops[++j]; off[L][0] += +ops[++j]; off[L][1] += +ops[++j]; }
+        else if (o === "sit") { hidden.add("body"); off.hat[1] += sp.sit; off.beard[1] += sp.sit; off.tunic[1] += sp.sit; const fs = sp.stamps["feet-sit"]; stamps.unshift(["feet-sit", Math.round((sp.w - fs[0].length) / 2), sp.feet - k]); }
+        else if (o === "hide") hidden.add(ops[++j]);
+        else if (o === "dim") dim = +ops[++j] / 100;
+        else if (o === "ghost") ghost = true;
+      }
+      return { rows, off, hidden, stamps, dim, ghost };
+    }
+    function paint(h, c) {
+      const dpr = Math.max(1, Math.round(window.devicePixelRatio || 1)), px = h.scale * dpr;
+      const ctx = h.cv.getContext("2d"); ctx.clearRect(0, 0, h.cv.width, h.cv.height);
+      ctx.globalAlpha = c.dim;
+      const cell = (x, y, ch) => { if (x < 0 || y < 0 || x >= sp.w || y >= sp.h || !h.col[ch]) return; ctx.fillStyle = h.col[ch]; ctx.fillRect(x * px, y * px, px, px); };
+      if (c.ghost) {
+        const filled = (x, y) => y >= 0 && y < sp.h && x >= 0 && x < sp.w && c.rows[y][x] !== ".";
+        ctx.fillStyle = h.col.__text; ctx.globalAlpha = 0.35;
+        for (let y = 0; y < sp.h; y++) for (let x = 0; x < sp.w; x++) if (filled(x, y) && (!filled(x - 1, y) || !filled(x + 1, y) || !filled(x, y - 1) || !filled(x, y + 1))) ctx.fillRect(x * px, y * px, px, px);
+        return;
+      }
+      for (const L of ["body", "tunic", "beard", "hat"]) {
+        if (c.hidden.has(L)) continue;
+        const [dx, dy] = c.off[L];
+        for (let y = 0; y < sp.h; y++) { const r = c.rows[y]; for (let x = 0; x < sp.w; x++) { const ch = r[x]; if (ch !== "." && sp.palette[ch] && sp.palette[ch].layer === L) cell(x + dx, y + dy, ch); } }
+      }
+      for (const [name, sx, sy] of c.stamps) { const g = sp.stamps[name]; for (let y = 0; y < g.length; y++) for (let x = 0; x < g[y].length; x++) { const ch = g[y][x]; if (ch !== ".") cell(sx + x, sy + y, ch); } }
+    }
+    function draw(h, frame) {
+      if (!sp) return;
+      // Colours are read where the gnome is, once it is on the page (a theme can differ by place).
+      if (!h.colOk) { if (!h.cv.isConnected) { h.pending = frame; requestAnimationFrame(() => { if (h.cv.isConnected) draw(h, h.pending); }); return; } h.col = colours(h.cv.parentElement); h.colOk = true; }
+      if (!gnomes.on) { h.cv.getContext("2d").clearRect(0, 0, h.cv.width, h.cv.height); return; }
+      paint(h, compose(frame, h.lead));
+    }
+    // The canvas's size is fixed at mount: the layout never moves.
+    function mount(el, state, lead, scale = 1) {
+      const dpr = Math.max(1, Math.round(window.devicePixelRatio || 1));
+      const cv = document.createElement("canvas"); cv.className = "px-gnome"; cv.setAttribute("aria-hidden", "true");
+      cv.width = 32 * scale * dpr; cv.height = 48 * scale * dpr; cv.style.width = 32 * scale + "px"; cv.style.height = 48 * scale + "px";
+      el.appendChild(cv);
+      const h = { cv, scale, lead, timer: 0, state: null, i: 0, sp };
+      if (sp) set(h, state); else { h.state = state; waiting.push(h); }
+      return h;
+    }
+    function set(h, state, then) {
+      clearTimeout(h.timer); h.state = state; h.i = 0;
+      if (!sp) return;
+      const st = sp.states[state] || { play: "once", frames: [{ ms: 1, ops: [] }] };
+      if (RM.matches) return draw(h, st.play === "loop" ? st.frames[0] : st.frames[st.frames.length - 1]);
+      const step = () => {
+        draw(h, st.frames[h.i]);
+        const last = h.i === st.frames.length - 1;
+        if (last && st.play !== "loop") { if (then) h.timer = setTimeout(then, Math.max(400, st.frames[h.i].ms)); return; }
+        h.timer = setTimeout(() => { h.i = last ? 0 : h.i + 1; step(); }, st.frames[h.i].ms);
+      };
+      step();
+    }
+    // Something crosses between two rows ABOVE the layout (the hand-off paper); nothing on the page moves.
+    function fly(fromEl, toEl, stamp, scale = 1, ms = 520) {
+      if (!sp || RM.matches || !gnomes.on || !fromEl || !toEl) return;
+      const g = sp.stamps[stamp], col = colours(document.body);
+      const cv = document.createElement("canvas"), dpr = Math.max(1, Math.round(devicePixelRatio || 1)), px = scale * dpr;
+      cv.width = g[0].length * px; cv.height = g.length * px;
+      Object.assign(cv.style, { position: "fixed", left: 0, top: 0, width: g[0].length * scale + "px", height: g.length * scale + "px", pointerEvents: "none", zIndex: 50 });
+      const ctx = cv.getContext("2d");
+      g.forEach((r, y) => [...r].forEach((ch, x) => { if (ch !== "." && col[ch]) { ctx.fillStyle = col[ch]; ctx.fillRect(x * px, y * px, px, px); } }));
+      document.body.appendChild(cv);
+      const a = fromEl.getBoundingClientRect(), b = toEl.getBoundingClientRect();
+      const p0 = [Math.round(a.left + a.width / 2), Math.round(a.top + a.height / 2)], p1 = [Math.round(b.left + b.width / 2), Math.round(b.top + b.height / 2)];
+      cv.animate([{ transform: `translate(${p0[0]}px,${p0[1]}px)` }, { transform: `translate(${p1[0]}px,${p1[1]}px)` }], { duration: ms, easing: "steps(8, end)" }).finished.then(() => cv.remove(), () => cv.remove());
+    }
+    // A redraw of every gnome, as the switch turns.
+    const all = new Set();
+    return { mount: (el, st, lead) => { const h = mount(el, st, lead); all.add(h); return h; }, set, fly, forget: (h) => { clearTimeout(h.timer); all.delete(h); }, redraw: () => { for (const h of all) set(h, h.state); } };
+  })();
+  // The hand-off pass: a card the person has just approved (it waits its ten seconds, held). The
+  // sender's gnome passes the paper, it crosses above the page, and the receiver's gnome takes it;
+  // then each goes back to what its own report says. Cards held when the page opened do not play.
+  const passSeen = new Map();
+  let passSeeded = false;
+  function handoffPass() {
+    for (const c of state.handoffs ? state.handoffs.cards : []) {
+      const was = passSeen.get(c.id); passSeen.set(c.id, c.state);
+      if (!passSeeded || c.state !== "held" || was === "held") continue;
+      const from = state.agents.find((x) => c.from && (x.label === c.from || x.name === c.from || c.from.startsWith(x.name + " (")));
+      const to = state.agents.find((x) => x.label === c.to_label || x.name === c.to);
+      const fe = from && rowEls.get(from.key), te = to && rowEls.get(to.key);
+      const back = (e, a) => () => { e.passing = false; e.spState = spriteState(a); sprite.set(e.sprite, e.spState); };
+      if (fe) { fe.passing = true; sprite.set(fe.sprite, "handoff-give", back(fe, from)); }
+      if (te) setTimeout(() => { te.passing = true; sprite.set(te.sprite, "handoff-take", back(te, to)); }, 520);
+      if (fe && te) sprite.fly(fe.gn, te.gn, "paper");
+    }
+    passSeeded = true;
+  }
+  // The sprite state for an agent: from its report, or what Lillignode saw. Never a guess.
+  function spriteState(a) {
+    if (!a.running) {
+      if (a.state === "exited") return a.exited_clean === false ? "failed" : "stopped";
+      if (a.state === "not-started") return "failed";
+      return "stopped";
+    }
+    return { starting: "starting", working: "working", "needs-you": "needs", done: "done", idle: "idle", error: "failed", "usage-limit": "failed" }[a.state] || "unknown";
+  }
+
   // ---------- the gnomes (g1, g2, g3, g5) ----------
   const gnomes = (() => {
     const RM = matchMedia("(prefers-reduced-motion: reduce)");
@@ -1749,7 +1916,7 @@
     Object.defineProperty(api, "on", { get: () => on });
     Object.defineProperty(api, "reduced", { get: () => reduced });
     // Off means off: every gnome goes, including one on screen; the real event still shows.
-    api.set = (v) => { on = v; gen++; try { localStorage.setItem("lillignode.gnomes", v ? "on" : "off"); } catch {} if (!v) { clear(); if (hc) hc.remove(); hg = hc = null; } };
+    api.set = (v) => { on = v; gen++; try { localStorage.setItem("lillignode.gnomes", v ? "on" : "off"); } catch {} if (!v) { clear(); if (hc) hc.remove(); hg = hc = null; } sprite.redraw(); };
     // For checks only: pretend the quiet five minutes have passed.
     if (new URLSearchParams(location.search).get("idle") === "now") { idleSince = 0; api.quietSince = 0; }
     return api;

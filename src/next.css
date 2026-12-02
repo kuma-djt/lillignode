@@ -11,6 +11,10 @@
   --ease:cubic-bezier(.2,.8,.2,1);
   --ui:"Segoe UI Variable Text","Segoe UI Variable","Segoe UI",system-ui,sans-serif;
   --mono:"Cascadia Mono","Cascadia Code",Consolas,monospace;
+  /* The pixel gnome's tokens (pass 7, item 10): the sprite file names only these. */
+  --c-ground:var(--ground); --rgb-text:var(--rgb); --c-text:var(--text); --c-needs:var(--orange);
+  --gnome-hat:var(--copper); --gnome-beard:var(--text); --gnome-feet:rgba(var(--rgb),.55);
+  --gnome-tunic:color-mix(in srgb,rgb(var(--rgb)) 30%,var(--ground)); --gnome-tool:color-mix(in srgb,rgb(var(--rgb)) 55%,var(--ground));
 }
 *{box-sizing:border-box;margin:0;padding:0}
 html,body{height:100%}
@@ -300,3 +304,6 @@ h1{font-size:30px;line-height:38px;font-weight:600;letter-spacing:-.02em;margin-
 .work .mono{font-family:var(--mono);font-size:13px}
 .work .age{color:var(--dim);font-size:12px}
 .work .field{height:32px;width:100%;border-radius:var(--r-md);box-shadow:inset 0 0 0 1px rgba(var(--rgb),.2);padding:0 10px;margin-top:var(--s1)}
+.gnbox{flex:none;width:32px;height:48px;display:block;margin:-4px 0}
+.gnbox canvas{display:block;image-rendering:pixelated}
+.arow{min-height:52px}

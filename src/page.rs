@@ -288,6 +288,9 @@ const JS: &str = include_str!("page.js");
 const NEXT_HTML: &str = include_str!("next.html");
 const NEXT_CSS: &str = include_str!("next.css");
 const NEXT_JS: &str = include_str!("next.js");
+/// The pixel gnome: a plain text sprite file (format `lillignode-sprite 1`),
+/// drawn by the page in the theme's colours.
+const NEXT_SPRITE: &str = include_str!("gnome-32.txt");
 
 /// The page's looks, while one is chosen: each a stylesheet laid over
 /// `page.css`, changing nothing but how it looks. Served as `look.css`;
@@ -920,6 +923,9 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
         "next.js" if serving.look == Some("next") => {
             send(stream, "200 OK", "text/javascript; charset=utf-8", NEXT_JS)
         }
+        "gnome-32.txt" if serving.look == Some("next") => {
+            send(stream, "200 OK", "text/plain; charset=utf-8", NEXT_SPRITE)
+        }
         "" => send(stream, "200 OK", "text/html; charset=utf-8", HTML),
         "page.css" => send(stream, "200 OK", "text/css; charset=utf-8", CSS),
         "page.js" => send(stream, "200 OK", "text/javascript; charset=utf-8", JS),
@@ -1543,6 +1549,7 @@ fn agent_json(agent: &AgentCopy, front: bool) -> Value {
         Status::NotStarted(why) => Some(format!("It was not started: {why}.")),
     };
     json!({
+        "exited_clean": match &agent.program { Status::Exited(e) => Some(e.clean()), _ => None },
         "key": agent.key.number(),
         "name": agent.name,
         "folder": agent.folder_name,
