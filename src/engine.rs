@@ -505,6 +505,8 @@ pub struct Engine<B: AgentBackend> {
     lead: Option<Lead>,
     /// Lines to type to agents, from Lillignode, as information (see `tell_sender`).
     notes: Option<Notes>,
+    /// Each agent's model and where it was read, read once (see `agent_settings::model_of`).
+    models: std::collections::HashMap<AgentKey, Option<(String, &'static str)>>,
     /// Approved hand-offs held back by the person's unfinished line: card id, agent's label.
     draft_waits: std::collections::HashMap<String, String>,
     /// Quitting is to stop every agent, even those the background host
@@ -558,6 +560,7 @@ impl<B: AgentBackend> Engine<B> {
             crew_text: None,
             lead: None,
             notes: None,
+            models: std::collections::HashMap::new(),
             draft_waits: std::collections::HashMap::new(),
             stop_on_quit: false,
             background_all: false,
@@ -572,6 +575,15 @@ impl<B: AgentBackend> Engine<B> {
     /// Hands the engine the advisory helper the settings name.
     pub fn set_helper(&mut self, helper: Helper) {
         self.helper = Some(helper);
+    }
+
+    /// Reads, once, the model of each agent not yet read (see `model_of`).
+    fn read_models(&mut self) {
+        for e in self.ws.entries() {
+            self.models.entry(e.key()).or_insert_with(|| {
+                crate::agent_settings::model_of(e.kind().shown_name(&e.saved.command), &e.saved.args)
+            });
+        }
     }
 
     /// Tells the sender what became of its hand-off, and the lead when the
@@ -618,7 +630,10 @@ impl<B: AgentBackend> Engine<B> {
                 .cards
                 .iter()
                 .filter_map(|c| match &c.state {
-                    CardState::Sent { to_label, .. } => {
+                    // Only a card tied to its sender's seat is watched for the lead.
+                    CardState::Sent { to_label, .. }
+                        if c.from.as_deref().is_some_and(|f| self.ws.seat_tied(f, c.seat_key.as_deref())) =>
+                    {
                         let agent = self.handoff_target(&c.to).map(|k| k.number())?;
                         // Names in the lead's line are open agents' own labels, or none.
                         let from = c.from.as_deref().and_then(|f| self.agent_name(f)).unwrap_or_default();
@@ -960,6 +975,7 @@ impl<B: AgentBackend> Engine<B> {
             words,
             made_at: SystemTime::now(),
             state: crate::handoff::CardState::Waiting,
+            seat_key: None,
         };
         let (id, to, from) = (card.id.clone(), card.to.clone(), card.from.clone());
         cards.add(card)?;
@@ -1024,10 +1040,16 @@ impl<B: AgentBackend> Engine<B> {
             (_, state) => return Err(format!("that cannot be done to a hand-off that is {}", state.slug())),
         };
         let (from, to_raw) = (card.from.clone(), card.to.clone());
+        // Told only to a sender Lillignode can tie to the card: proposed
+        // through that seat's connector, with that seat's key for this launch.
+        let tied = from.as_deref().is_some_and(|f| self.ws.seat_tied(f, card.seat_key.as_deref()));
         cards.finished();
         // Told only when the card goes to an open agent, by that agent's own
         // label; and once for each card and action.
         let Some(to) = self.agent_name(&to_raw) else { return Ok(said) };
+        if !tied {
+            return Ok(said);
+        }
         let first_time =
             self.notes.as_mut().is_some_and(|n| n.told.insert((id.to_string(), action.to_string())));
         if !first_time {
@@ -1303,6 +1325,7 @@ impl<B: AgentBackend> Engine<B> {
         self.tend_lead(SystemTime::now(), std::time::Instant::now());
         self.tend_handoffs(SystemTime::now(), std::time::Instant::now());
         self.tend_notes(std::time::Instant::now());
+        self.read_models();
         self.tend_enters(std::time::Instant::now());
         self.write_crew(std::time::Instant::now());
         let mut said = Vec::new();
@@ -1424,6 +1447,9 @@ impl<B: AgentBackend> Engine<B> {
                 label: e.label(),
                 kind: e.kind(),
                 kind_name: e.kind().shown_name(&e.saved.command),
+                vendor: crate::agent_settings::vendor_of(e.kind().shown_name(&e.saved.command)),
+                model: self.models.get(&e.key()).cloned().flatten(),
+                from_home: crate::agent_settings::is_home_folder(&e.saved.folder),
                 question: e.needs_you().map(|_| crate::question::read(&e.term.screen().contents())),
                 // Only while the agent's status is still the one the line was about.
                 catch_up: self
@@ -2762,7 +2788,38 @@ mod tests {
         std::fs::create_dir_all(&folder).unwrap();
         e.allow_handoffs(folder.clone());
         let id = e.propose_handoff(Some("b".into()), to.into(), "look at the login page".into()).unwrap();
+        // As if proposed through b's connector, with b's key for this launch.
+        e.ws.give_seat_key("b", "key-b");
+        if let Some((cards, _)) = &mut e.handoffs {
+            cards.get_mut(&id).unwrap().seat_key = Some("key-b".into());
+        }
         (e, sent, id, folder)
+    }
+
+    #[test]
+    fn a_card_not_tied_to_its_senders_seat_gets_no_line() {
+        use crate::handoff::CardState;
+        for key in [None, Some("forged")] {
+            let (mut e, sent, id, folder) = with_a_card("a");
+            e.tell_senders();
+            let b = e.ws.entries().iter().find(|x| x.name() == "b").map(Entry::key).unwrap();
+            e.ws.toggle_lead(b);
+            if let Some((cards, _)) = &mut e.handoffs {
+                cards.get_mut(&id).unwrap().seat_key = key.map(str::to_string);
+            }
+            let check = card_of(&e, &id).check();
+            e.handoff_act(&id, &check, "hold", SystemTime::now()).unwrap();
+            if let Some((cards, _)) = &mut e.handoffs {
+                cards.get_mut(&id).unwrap().state =
+                    CardState::Sent { at: SystemTime::now(), to_label: "a (work)".into() };
+            }
+            for status in ["working", "idle", "idle"] {
+                e.ws.handle(AgentEvent::Output(AgentId(1), format!("]7501;state={status}\\").into_bytes()));
+                e.tend_notes(std::time::Instant::now());
+            }
+            assert!(got(&sent).iter().all(|(_, t)| !t.contains("From Lillignode")), "{key:?}: nothing typed");
+            let _ = std::fs::remove_dir_all(folder);
+        }
     }
 
     #[test]

@@ -462,6 +462,9 @@ pub struct Workspace<B: AgentBackend> {
     kit: Option<(PathBuf, PathBuf)>,
     /// Why the kit could not be attached to an agent, by its label.
     pub kit_problems: Vec<(String, String)>,
+    /// Each seat's key for its current launch, given only to that seat's
+    /// connector: a card carrying it was proposed through that seat.
+    seat_keys: std::collections::HashMap<String, String>,
 }
 
 impl<B: AgentBackend> Workspace<B> {
@@ -481,12 +484,24 @@ impl<B: AgentBackend> Workspace<B> {
             supervisor: None,
             kit: None,
             kit_problems: Vec::new(),
+            seat_keys: std::collections::HashMap::new(),
         }
     }
 
     /// Claude Code agents are started under Claude Code's own supervisor
     /// from now on (`claude --bg`), and shown with `claude attach`.
     /// Each agent started from now on is given the connector for its run.
+    /// Whether a card from `seat` carries that seat's key for its current
+    /// launch: only then is it known to have come through that seat.
+    pub fn seat_tied(&self, seat: &str, key: Option<&str>) -> bool {
+        key.is_some_and(|k| self.seat_keys.get(seat).is_some_and(|mine| mine == k))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn give_seat_key(&mut self, seat: &str, key: &str) {
+        self.seat_keys.insert(seat.to_string(), key.to_string());
+    }
+
     pub fn attach_kit(&mut self, exe: PathBuf, kit: PathBuf) {
         self.kit = Some((exe, kit));
     }
@@ -542,11 +557,14 @@ impl<B: AgentBackend> Workspace<B> {
             let folder_name =
                 saved.folder.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
             let seat = format!("{} ({folder_name})", saved.name);
+            let key = uuid::Uuid::new_v4().simple().to_string();
+            self.seat_keys.insert(seat.clone(), key.clone());
             match crate::connector::attach(
                 kind_of(saved).saved_word(),
                 &saved.command,
                 &saved.folder,
                 &seat,
+                &key,
                 &exe,
                 &kit,
             ) {

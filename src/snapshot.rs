@@ -39,6 +39,12 @@ pub struct AgentCopy {
     pub kind: AgentKind,
     /// Its kind as a person reads it ("Grok Build" for a program started as grok).
     pub kind_name: &'static str,
+    /// The company that makes it, where known.
+    pub vendor: Option<&'static str>,
+    /// Its model and where that was read (its options, or its settings file); None: not reported.
+    pub model: Option<(String, &'static str)>,
+    /// Whether it runs in a home folder.
+    pub from_home: bool,
     /// While it needs you: its question and its own options, as read from its screen.
     pub question: Option<crate::question::Question>,
     /// What the re-entry gnome says it needs now, when the lead gnomes are on.

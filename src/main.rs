@@ -186,7 +186,7 @@ It writes the hand-off beside the workspace; nothing is typed into the agent unt
         );
         return ExitCode::FAILURE;
     }
-    match lillignode::handoff::propose(dir, &to, from.as_deref(), &words) {
+    match lillignode::handoff::propose(dir, &to, from.as_deref(), None, &words) {
         Ok(_) => {
             println!(
                 "Proposed: a hand-off to {to}. Nothing is typed into it until the person approves it on \
@@ -208,6 +208,7 @@ It writes the hand-off beside the workspace; nothing is typed into the agent unt
 fn connector_command(state_dir: &Result<std::path::PathBuf, String>) -> ExitCode {
     let args: Vec<String> = std::env::args().skip(2).collect();
     let seat = args.iter().position(|a| a == "--seat").and_then(|i| args.get(i + 1)).map(String::as_str);
+    let key = args.iter().position(|a| a == "--seat-key").and_then(|i| args.get(i + 1)).map(String::as_str);
     let named =
         args.iter().position(|a| a == "--state").and_then(|i| args.get(i + 1)).map(std::path::PathBuf::from);
     let state_dir = named.map_or_else(|| state_dir.clone(), Ok);
@@ -215,7 +216,7 @@ fn connector_command(state_dir: &Result<std::path::PathBuf, String>) -> ExitCode
         eprintln!("Lillignode has no workspace folder, so the connector has nothing to read.");
         return ExitCode::FAILURE;
     };
-    lillignode::connector::serve(dir, seat);
+    lillignode::connector::serve(dir, seat, key);
     ExitCode::SUCCESS
 }
 

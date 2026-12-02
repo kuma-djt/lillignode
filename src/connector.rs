@@ -154,6 +154,7 @@ fn crew_on(state: &Path, now: SystemTime) -> Result<(), String> {
 fn propose_hand_off(
     state: &Path,
     seat: Option<&str>,
+    key: Option<&str>,
     args: &Value,
     now: SystemTime,
 ) -> Result<String, String> {
@@ -176,11 +177,17 @@ fn propose_hand_off(
     if !crew["agents"].as_array().is_some_and(|all| all.iter().any(named)) {
         return Err(format!("no agent in the crew is named {to}; list_crew gives their names"));
     }
-    crate::handoff::propose(state, to, seat, words)?;
+    crate::handoff::propose(state, to, seat, key, words)?;
     Ok(format!("Proposed: a card for the person, to give {to} your words. Nothing has been sent. It waits for the person's Approve."))
 }
 
-fn raise_card(state: &Path, seat: Option<&str>, args: &Value, now: SystemTime) -> Result<String, String> {
+fn raise_card(
+    state: &Path,
+    seat: Option<&str>,
+    key: Option<&str>,
+    args: &Value,
+    now: SystemTime,
+) -> Result<String, String> {
     crew_on(state, now)?;
     let kind = args["kind"].as_str().unwrap_or("");
     let label = match kind {
@@ -207,12 +214,18 @@ fn raise_card(state: &Path, seat: Option<&str>, args: &Value, now: SystemTime) -
         text.push_str("\n\nRecommends: ");
         text.push_str(rec);
     }
-    crate::handoff::propose(state, TO_YOU, seat, &text)?;
+    crate::handoff::propose(state, TO_YOU, seat, key, &text)?;
     Ok("Raised: a card waits on the person's Board. Nothing was sent to anyone.".into())
 }
 
 /// One request, one answer (None for a notification).
-pub fn answer(state: &Path, seat: Option<&str>, request: &Value, now: SystemTime) -> Option<Value> {
+pub fn answer(
+    state: &Path,
+    seat: Option<&str>,
+    key: Option<&str>,
+    request: &Value,
+    now: SystemTime,
+) -> Option<Value> {
     let id = request.get("id").cloned()?;
     let method = request["method"].as_str().unwrap_or("");
     let result = match method {
@@ -238,8 +251,8 @@ pub fn answer(state: &Path, seat: Option<&str>, request: &Value, now: SystemTime
             let args = &request["params"]["arguments"];
             let done = match name {
                 "list_crew" => list_crew(state, seat, now),
-                "propose_hand_off" => propose_hand_off(state, seat, args, now),
-                "raise_card" => raise_card(state, seat, args, now),
+                "propose_hand_off" => propose_hand_off(state, seat, key, args, now),
+                "raise_card" => raise_card(state, seat, key, args, now),
                 _ => Err(format!("there is no tool named {name}")),
             };
             match done {
@@ -259,7 +272,7 @@ pub fn answer(state: &Path, seat: Option<&str>, request: &Value, now: SystemTime
 }
 
 /// Serve on stdin and stdout until stdin ends. One JSON message a line.
-pub fn serve(state: &Path, seat: Option<&str>) {
+pub fn serve(state: &Path, seat: Option<&str>, key: Option<&str>) {
     use std::io::Read;
     let mut input = std::io::stdin().lock();
     let mut out = std::io::stdout().lock();
@@ -281,7 +294,7 @@ pub fn serve(state: &Path, seat: Option<&str>) {
             continue;
         }
         let Ok(request) = serde_json::from_str::<Value>(&line) else { continue };
-        if let Some(reply) = answer(state, seat, &request, SystemTime::now()) {
+        if let Some(reply) = answer(state, seat, key, &request, SystemTime::now()) {
             if writeln!(out, "{reply}").is_err() || out.flush().is_err() {
                 break;
             }
@@ -350,6 +363,7 @@ pub fn attach(
     command: &str,
     folder: &Path,
     seat: &str,
+    key: &str,
     exe: &Path,
     kit: &Path,
 ) -> Result<Attach, String> {
@@ -369,7 +383,7 @@ pub fn attach(
         "claude-code" => {
             std::fs::create_dir_all(kit).map_err(|e| format!("the kit folder could not be made ({e})"))?;
             let name = format!("claude-mcp-{}.json", crate::handoff::check(seat));
-            let text = json!({ "mcpServers": { "lillignode": { "command": exe_s, "args": ["connector", "--seat", seat, "--state", state] } } })
+            let text = json!({ "mcpServers": { "lillignode": { "command": exe_s, "args": ["connector", "--seat", seat, "--seat-key", key, "--state", state] } } })
                 .to_string();
             let file = kit.join(&name).display().to_string();
             // cmd.exe would read these in an argument to a .cmd launcher.
@@ -396,8 +410,9 @@ pub fn attach(
             format!("mcp_servers.lillignode.command={}", toml_string(&exe_s)),
             "-c".into(),
             format!(
-                "mcp_servers.lillignode.args=[\"connector\", \"--seat\", {}, \"--state\", {}]",
+                "mcp_servers.lillignode.args=[\"connector\", \"--seat\", {}, \"--seat-key\", {}, \"--state\", {}]",
                 toml_string(seat),
+                toml_string(key),
                 toml_string(&state)
             ),
             // The same two tools, approved for this launch only.
@@ -410,9 +425,10 @@ pub fn attach(
             let text = format!(
                 "# Written by Lillignode so the agent in this folder can reach its crew.\n\
                  # Lillignode reads nothing from this file; delete it to stop that.\n\
-                 [mcp_servers.lillignode]\ncommand = {}\nargs = [\"connector\", \"--seat\", {}, \"--state\", {}]\n",
+                 [mcp_servers.lillignode]\ncommand = {}\nargs = [\"connector\", \"--seat\", {}, \"--seat-key\", {}, \"--state\", {}]\n",
                 toml_string(&exe_s),
                 toml_string(seat),
+                toml_string(key),
                 toml_string(&state)
             );
             Ok(Attach::ProjectFile { path: folder.join(".grok").join("config.toml"), text })
@@ -470,7 +486,7 @@ mod tests {
         p
     }
     fn call(state: &Path, seat: Option<&str>, name: &str, args: Value) -> Value {
-        answer(state, seat, &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": name, "arguments": args } }), SystemTime::now())
+        answer(state, seat, None, &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": name, "arguments": args } }), SystemTime::now())
             .unwrap()["result"]
             .clone()
     }
@@ -478,7 +494,7 @@ mod tests {
     #[test]
     fn it_lists_three_tools_and_gives_its_limits_when_connected() {
         let s = scratch("list");
-        let init = answer(&s, Some("Codex (api)"), &json!({ "jsonrpc": "2.0", "id": 0, "method": "initialize", "params": { "protocolVersion": "2025-06-18" } }), SystemTime::now()).unwrap();
+        let init = answer(&s, Some("Codex (api)"), None, &json!({ "jsonrpc": "2.0", "id": 0, "method": "initialize", "params": { "protocolVersion": "2025-06-18" } }), SystemTime::now()).unwrap();
         let text = init["result"]["instructions"].as_str().unwrap();
         assert!(
             text.contains("You are \"Codex (api)\"")
@@ -486,6 +502,7 @@ mod tests {
         );
         let list = answer(
             &s,
+            None,
             None,
             &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/list" }),
             SystemTime::now(),
@@ -496,6 +513,7 @@ mod tests {
         assert_eq!(names, ["list_crew", "propose_hand_off", "raise_card"]);
         assert!(answer(
             &s,
+            None,
             None,
             &json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
             SystemTime::now()
@@ -604,7 +622,8 @@ mod tests {
     fn each_agent_is_attached_for_its_run_and_a_persons_file_is_never_overwritten() {
         let s = scratch("attach");
         let exe = Path::new("C:/Program Files/Lillignode/lillignode.exe");
-        let Ok(Attach::Args(a)) = attach("claude-code", "claude", &s, "planner (web)", exe, &s.join("kit"))
+        let Ok(Attach::Args(a)) =
+            attach("claude-code", "claude", &s, "planner (web)", "k1", exe, &s.join("kit"))
         else {
             panic!()
         };
@@ -619,20 +638,21 @@ mod tests {
         let args = file["mcpServers"]["lillignode"]["args"].as_array().unwrap().clone();
         assert_eq!(
             args[..4],
-            [json!("connector"), json!("--seat"), json!("planner (web)"), json!("--state")]
+            [json!("connector"), json!("--seat"), json!("planner (web)"), json!("--seat-key")]
         );
-        let Ok(Attach::Args(c)) = attach("codex", "codex", &s, "say \"hi\" (x)", exe, &s.join("kit")) else {
+        let Ok(Attach::Args(c)) = attach("codex", "codex", &s, "say \"hi\" (x)", "k2", exe, &s.join("kit"))
+        else {
             panic!()
         };
-        assert!(c[3].starts_with("mcp_servers.lillignode.args=[\"connector\", \"--seat\", \"say \\\"hi\\\" (x)\", \"--state\", "), "{}", c[3]);
+        assert!(c[3].starts_with("mcp_servers.lillignode.args=[\"connector\", \"--seat\", \"say \\\"hi\\\" (x)\", \"--seat-key\", \"k2\", \"--state\", "), "{}", c[3]);
         assert_eq!(c[5], "mcp_servers.lillignode.tools.list_crew.approval_mode=\"approve\"");
         assert_eq!(c[7], "mcp_servers.lillignode.tools.propose_hand_off.approval_mode=\"approve\"");
         assert!(
-            attach("codex", "C:/npm/codex.cmd", &s, "x", exe, &s.join("kit")).is_err(),
+            attach("codex", "C:/npm/codex.cmd", &s, "x", "k", exe, &s.join("kit")).is_err(),
             "a .cmd launcher is said, not started broken"
         );
         let Ok(Attach::ProjectFile { path, text }) =
-            attach("program", "C:/x/grok.cmd", &s, "g (w)", exe, &s.join("kit"))
+            attach("program", "C:/x/grok.cmd", &s, "g (w)", "k", exe, &s.join("kit"))
         else {
             panic!()
         };
@@ -640,6 +660,6 @@ mod tests {
         std::fs::write(&path, "[mine]\n").unwrap();
         assert!(write_project_file(&path, &text).is_err(), "the person's own file is left alone");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "[mine]\n");
-        assert!(matches!(attach("program", "bash", &s, "x", exe, &s), Ok(Attach::None)));
+        assert!(matches!(attach("program", "bash", &s, "x", "k", exe, &s), Ok(Attach::None)));
     }
 }

@@ -44,6 +44,108 @@ pub struct Listing {
     pub kit: &'static str,
     /// Something read only in part, said beside what was read.
     pub notes: Vec<String>,
+    /// The settings files read, as the page shows them (`~` for a home folder).
+    pub files: Vec<String>,
+}
+
+/// Whether `folder` is a person's home folder: the one this program was
+/// given as home, or any folder directly under `Users` (Windows, macOS) or
+/// `home` (Linux). A home folder's own settings are the person's settings,
+/// never a project's.
+pub fn is_home_folder(folder: &Path) -> bool {
+    let same = |a: &Path, b: &Path| {
+        let n = |p: &Path| p.to_string_lossy().replace('/', "\\").trim_end_matches('\\').to_lowercase();
+        n(a) == n(b)
+    };
+    if same(folder, &home()) {
+        return true;
+    }
+    folder
+        .parent()
+        .and_then(|p| p.file_name())
+        .is_some_and(|n| n.eq_ignore_ascii_case("Users") || n == "home")
+        && folder
+            .parent()
+            .and_then(|p| p.parent())
+            .is_some_and(|g| g.parent().is_none() || g.as_os_str().len() <= 3)
+}
+
+/// A path as the page shows it: a home folder at its start is written `~`,
+/// so no user name is shown.
+pub fn shown_path(path: &Path) -> String {
+    let parts: Vec<std::path::Component> = path.components().collect();
+    for i in (1..=parts.len()).rev() {
+        let head: PathBuf = parts[..i].iter().collect();
+        if is_home_folder(&head) {
+            let rest: PathBuf = parts[i..].iter().collect();
+            let rest = rest.to_string_lossy().to_string();
+            let sep = if cfg!(windows) { "\\" } else { "/" };
+            return if rest.is_empty() { "~".to_string() } else { format!("~{sep}{rest}") };
+        }
+    }
+    path.to_string_lossy().to_string()
+}
+
+/// The company that makes an agent of this kind, where it is known.
+pub fn vendor_of(kind_name: &str) -> Option<&'static str> {
+    match kind_name {
+        "Claude Code" => Some("Anthropic"),
+        "Codex" => Some("OpenAI"),
+        "Grok Build" => Some("xAI"),
+        _ => None,
+    }
+}
+
+/// The model an agent runs, and where that was read: its own options
+/// (`--model x`, `-m x`, `--model=x`, Codex's `-c model=x`), or else its
+/// settings file, read only (Claude Code's `settings.json`, Codex's and Grok
+/// Build's `config.toml`). Never a credential file, never a guess: None when
+/// neither says.
+pub fn model_of(kind_name: &str, args: &[String]) -> Option<(String, &'static str)> {
+    let clean = |v: &str| {
+        let v: String =
+            v.trim().trim_matches(['"', '\'']).chars().filter(|c| !c.is_control()).take(60).collect();
+        (!v.is_empty()).then_some(v)
+    };
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if let Some(v) = a.strip_prefix("--model=") {
+            return clean(v).map(|m| (m, "its options"));
+        }
+        if a == "--model" || a == "-m" {
+            return it.next().and_then(|v| clean(v)).map(|m| (m, "its options"));
+        }
+        if a == "-c" || a == "--config" {
+            if let Some(v) = it.clone().next().and_then(|v| v.strip_prefix("model=")) {
+                return clean(v).map(|m| (m, "its options"));
+            }
+        }
+    }
+    let env_dir = |name: &str| std::env::var_os(name).filter(|d| !d.is_empty()).map(PathBuf::from);
+    let (file, json) = match kind_name {
+        "Claude Code" => (
+            env_dir("CLAUDE_CONFIG_DIR").unwrap_or_else(|| home().join(".claude")).join("settings.json"),
+            true,
+        ),
+        "Codex" => {
+            (env_dir("CODEX_HOME").unwrap_or_else(|| home().join(".codex")).join("config.toml"), false)
+        }
+        "Grok Build" => {
+            (env_dir("GROK_HOME").unwrap_or_else(|| home().join(".grok")).join("config.toml"), false)
+        }
+        _ => return None,
+    };
+    let text = std::fs::read_to_string(&file).ok()?;
+    let found = if json {
+        serde_json::from_str::<Value>(&text).ok().and_then(|v| v["model"].as_str().map(str::to_string))
+    } else {
+        #[derive(serde::Deserialize)]
+        struct Model {
+            model: Option<String>,
+        }
+        toml::from_str::<Model>(&text).ok().and_then(|m| m.model)
+    };
+    found.and_then(|m| clean(&m)).map(|m| (m, "its settings file"))
 }
 
 /// Every agent kind Lillignode knows that is on this machine, for `folder`.
@@ -54,10 +156,15 @@ pub fn read_all(folder: &Path) -> Vec<Listing> {
             Ok((found, notes)) => (Ok(found), notes),
             Err(why) => (Err(why), Vec::new()),
         };
+        let mut files = vec![shown_path(&claude_file())];
+        if !is_home_folder(folder) {
+            files.push(shown_path(&folder.join(".mcp.json")));
+        }
         all.push(Listing {
             agent: "Claude Code",
             servers,
             notes,
+            files,
             read_from: "its settings file (its own list command would start every server)",
             kit: "a file in Lillignode's state folder, passed with --mcp-config for each run",
         });
@@ -67,10 +174,15 @@ pub fn read_all(folder: &Path) -> Vec<Listing> {
             Ok((found, notes)) => (Ok(found), notes),
             Err(why) => (Err(why), Vec::new()),
         };
+        let mut files = vec![shown_path(&codex_file())];
+        if !is_home_folder(folder) {
+            files.push(shown_path(&folder.join(".codex").join("config.toml")));
+        }
         all.push(Listing {
             agent: "Codex",
             servers,
             notes,
+            files,
             read_from:
                 "its settings file (its own list command would contact servers that have a web address)",
             kit: "-c values on its command line for each run",
@@ -96,6 +208,7 @@ pub fn read_all(folder: &Path) -> Vec<Listing> {
             read_from: "its own list command, run outside this folder (so its project servers are not shown)",
             kit: "a file in the agent's working folder (.grok/config.toml, with Lillignode's header)",
             notes: Vec::new(),
+            files: vec!["what grok mcp list --json says".to_string()],
         });
     }
     all
@@ -123,6 +236,7 @@ pub fn shown(folder: &Path) -> Value {
                 "kit": l.kit,
                 "problem": problem,
                 "notes": l.notes,
+                "files": l.files,
                 "clash": servers.iter().any(|s| s.name == "lillignode"),
                 "servers": servers.iter().map(|s| serde_json::json!({
                     "name": s.name, "scope": s.scope, "state": s.state, "program": s.program,
@@ -130,8 +244,13 @@ pub fn shown(folder: &Path) -> Value {
             })
         })
         .collect();
-    let folder = folder.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
-    serde_json::json!({ "folder": folder, "agents": agents })
+    let name = folder.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
+    serde_json::json!({
+        "folder": name,
+        "folder_path": shown_path(folder),
+        "home_start": is_home_folder(folder),
+        "agents": agents,
+    })
 }
 
 /// Where Codex keeps its settings file.
@@ -165,7 +284,12 @@ pub fn codex(file: &Path, folder: &Path) -> Result<(Vec<Server>, Vec<String>), S
     let mut found = Vec::new();
     let mut notes = Vec::new();
     let user = read(file).map_err(|why| format!("Could not read Codex's settings file: {why}"))?;
-    let project = read(&folder.join(".codex").join("config.toml")).unwrap_or_else(|why| {
+    if is_home_folder(folder) {
+        notes.push("Lillignode was started from a home folder: its .codex/config.toml is the person's own settings, not a project's, and is not read as one.".to_string());
+    }
+    let project_file = folder.join(".codex").join("config.toml");
+    let project = if is_home_folder(folder) { Ok(None) } else { read(&project_file) };
+    let project = project.unwrap_or_else(|why| {
         notes.push(format!(
             "This folder's .codex/config.toml could not be read ({why}); its servers are not shown."
         ));
@@ -220,7 +344,18 @@ pub fn claude(file: &Path, folder: &Path) -> Result<(Vec<Server>, Vec<String>), 
         let state = if off("disabledMcpServers", name) { "off" } else { "on" };
         found.push(server(name, "this folder", state, entry));
     }
-    if let Ok(text) = std::fs::read_to_string(folder.join(".mcp.json")) {
+    if is_home_folder(folder) {
+        notes.push(
+            "Lillignode was started from a home folder: no project servers are read there.".to_string(),
+        );
+    }
+    if let Ok(text) = std::fs::read_to_string(folder.join(".mcp.json")).map_err(|_| ()).and_then(|t| {
+        if is_home_folder(folder) {
+            Err(())
+        } else {
+            Ok(t)
+        }
+    }) {
         // A broken shared file does not hide the rest: it is said beside it.
         let shared: Value = serde_json::from_str(&text).unwrap_or_else(|e| {
             notes
@@ -521,6 +656,29 @@ mod tests {
             .unwrap_err()
             .starts_with("Could not read Codex's settings file"));
         assert_eq!(codex(&dir.join("none.toml"), &dir).unwrap(), (vec![], vec![]));
+    }
+
+    #[test]
+    #[cfg(windows)]
+    fn a_home_folder_is_never_read_as_a_project() {
+        let home = Path::new(r"C:\Users\someone");
+        assert!(is_home_folder(home));
+        assert!(!is_home_folder(Path::new(r"C:\Users\someone\work")));
+        assert!(!is_home_folder(Path::new(r"C:\work\project")));
+        assert_eq!(shown_path(Path::new(r"C:\Users\someone\.codex\config.toml")), r"~\.codex\config.toml");
+        assert_eq!(shown_path(home), "~");
+        assert_eq!(shown_path(Path::new(r"C:\temp\x")), r"C:\temp\x");
+    }
+
+    #[test]
+    fn the_model_is_read_from_options_and_never_guessed() {
+        let o = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        assert_eq!(model_of("Claude Code", &o(&["--model", "haiku"])), Some(("haiku".into(), "its options")));
+        assert_eq!(model_of("Codex", &o(&["-c", "model=\"o9\""])), Some(("o9".into(), "its options")));
+        assert_eq!(model_of("Codex", &o(&["--model=gpt-x"])), Some(("gpt-x".into(), "its options")));
+        assert_eq!(model_of("program", &o(&[])), None);
+        assert_eq!(vendor_of("Grok Build"), Some("xAI"));
+        assert_eq!(vendor_of("program"), None);
     }
 
     #[test]

@@ -115,6 +115,9 @@ pub struct Card {
     pub words: String,
     pub made_at: SystemTime,
     pub state: CardState,
+    /// The key the connector gave with the proposal: Lillignode's own key for
+    /// that seat, for this launch. Never shown. Ties the card to its sender.
+    pub seat_key: Option<String>,
 }
 
 impl Card {
@@ -179,7 +182,13 @@ pub fn folder(state: &Path) -> PathBuf {
 
 /// Writes one proposal into the folder, as `lillignode handoff` does. It
 /// sends nothing to any agent.
-pub fn propose(state: &Path, to: &str, from: Option<&str>, words: &str) -> Result<PathBuf, String> {
+pub fn propose(
+    state: &Path,
+    to: &str,
+    from: Option<&str>,
+    seat_key: Option<&str>,
+    words: &str,
+) -> Result<PathBuf, String> {
     if let Some(why) = bad_words(words) {
         return Err(why);
     }
@@ -193,7 +202,8 @@ pub fn propose(state: &Path, to: &str, from: Option<&str>, words: &str) -> Resul
         return Err(format!("{waiting} hand-offs are already waiting to be read; none was added"));
     }
     let id = uuid::Uuid::new_v4().simple().to_string();
-    let text = json!({ "version": 1, "to": to, "from": from, "words": words }).to_string();
+    let text =
+        json!({ "version": 1, "to": to, "from": from, "words": words, "seat_key": seat_key }).to_string();
     if text.len() as u64 > MOST_FILE {
         return Err("the hand-off is too long to keep; make the words shorter".into());
     }
@@ -267,6 +277,7 @@ fn card_from(text: &str, now: SystemTime) -> Result<Card, String> {
         words: words.to_string(),
         made_at: now,
         state: CardState::Waiting,
+        seat_key: v["seat_key"].as_str().filter(|k| k.len() <= 64).map(str::to_string),
     })
 }
 
@@ -346,6 +357,7 @@ mod tests {
             words: "w".into(),
             made_at: SystemTime::now(),
             state: CardState::Waiting,
+            seat_key: None,
         };
         let mut cards = Cards::default();
         for i in 0..MOST_FOR_YOU {
@@ -365,7 +377,8 @@ mod tests {
     #[test]
     fn a_proposal_written_by_the_command_is_taken_in_once_as_a_card() {
         let state = folder_for_test("take");
-        propose(&state, "Codex (api)", Some("Claude Code (lead)"), "Write the tests\nfor parse.rs").unwrap();
+        propose(&state, "Codex (api)", Some("Claude Code (lead)"), None, "Write the tests\nfor parse.rs")
+            .unwrap();
         let now = SystemTime::now();
         let cards = take_in(&state, now);
         assert_eq!(cards.len(), 1);
@@ -398,14 +411,14 @@ mod tests {
         assert!(bad_words("日本語のテスト, émigré, naïve").is_none());
         let state_cjk = folder_for_test("cjk");
         assert!(
-            propose(&state_cjk, "a", None, &"語".repeat(MOST_WORDS)).is_ok(),
+            propose(&state_cjk, "a", None, None, &"語".repeat(MOST_WORDS)).is_ok(),
             "the most words in any script fit"
         );
         assert_eq!(take_in(&state_cjk, SystemTime::now()).len(), 1);
         assert!(take_in(&state_cjk, SystemTime::now()).is_empty());
         let _ = std::fs::remove_dir_all(&state_cjk);
         let state = folder_for_test("bad");
-        assert!(propose(&state, "a", None, "\u{7}").is_err());
+        assert!(propose(&state, "a", None, None, "\u{7}").is_err());
         // Written by something else, past the command: refused on the way in.
         std::fs::create_dir_all(folder(&state)).unwrap();
         std::fs::write(folder(&state).join("x.json"), r#"{"to":"a","words":"ring \u0007"}"#).unwrap();
@@ -435,6 +448,7 @@ mod tests {
             words: "w".into(),
             made_at: SystemTime::UNIX_EPOCH,
             state: CardState::Waiting,
+            seat_key: None,
         };
         for i in 0..MOST_WAITING {
             cards.add(card(i)).unwrap();

@@ -93,6 +93,7 @@
     }
     if (state) state.taken_at = message.at;
     draw();
+    if (state) firstStart();
     if (state && asked !== shownKey()) listen();
   }
   function lost() {
@@ -233,7 +234,7 @@
       const lastSeen = seen.get(a.key);
       const fresh = a.key !== shown && a.text_changed_at && lastSeen !== undefined && a.text_changed_at > lastSeen;
       const age = short(since(a.reported_at != null ? a.reported_at : a.text_changed_at));
-      const rowSig = JSON.stringify([a.name, a.folder, a.lead, a.kind, s, a.key === shown, fresh, age, a.label, a.words]);
+      const rowSig = JSON.stringify([a.name, a.folder, a.lead, a.kind, s, a.key === shown, fresh, age, a.label, a.words, a.vendor, a.model]);
       let e = rowEls.get(a.key);
       if (!e) {
         const row = h("button", "arow");
@@ -259,7 +260,7 @@
         row.classList.toggle("gone", s === "exit");
         row.classList.toggle("new", !!fresh);
         const nm = h("span", "nm", a.name);
-        nm.append(h("span", "fd", a.folder || ""));
+        nm.append(h("span", "fd", a.folder || ""), h("span", "fd model", modelLine(a)));
         // Only the row's insides change: the row itself, and the keyboard on it, stay.
         row.replaceChildren(ico(progOf(a), a.lead), nm, h("span", "age", age), sign(s));
         row.title = a.label + ": " + (a.words || WORD[s]);
@@ -355,6 +356,9 @@
     if (paneKeys.queue.length > 200) paneFlush();
     else if (!paneKeys.timer) paneKeys.timer = setTimeout(paneFlush, 40);
   });
+  // Who makes the agent, and its model: always shown. The model only as the agent's own options or
+  // settings file say it; otherwise "model not reported", never a guess.
+  const modelLine = (a) => [a.vendor, a.model ? a.model : "model not reported"].filter(Boolean).join(" · ");
   function drawConversation() {
     const key = shownKey();
     const a = state && state.agents.find((x) => x.key === key);
@@ -364,7 +368,10 @@
     const st = h("span", "state");
     st.append(h("span", "age", short(since(a.reported_at != null ? a.reported_at : a.text_changed_at))), sign(s));
     if (s !== "work" && s !== "done" && s !== "idle") st.append(h("span", "", s === "need" ? "Needs you" + (a.needs ? ": " + a.needs : "") : s === "unknown" ? WORD.unknown : a.words || WORD[s]));
-    chead.append(ico(progOf(a), a.lead), h("span", "nm", a.name), h("span", "dim", a.folder || ""), h("span", "grow"), st);
+    const mdl = h("span", "dim model", modelLine(a));
+    if (a.model_from) mdl.title = "Read from " + a.model_from;
+    chead.append(ico(progOf(a), a.lead), h("span", "nm", a.name), h("span", "dim", a.folder || ""), mdl, h("span", "grow"), st);
+    if (a.from_home) chead.append(h("span", "dim home", "runs in a home folder"));
     seen.set(a.key, a.text_changed_at || 0);
     const screen = state.screen && state.screen.key === key ? state.screen : null;
     if (!screen) { if (drawn !== "none") { term.replaceChildren(h("span", "note", a.program_note || "Waiting for its screen.")); drawn = "none"; } }
@@ -762,6 +769,9 @@
   function serversShown(v) {
     const out = [];
     if (!v.agents || !v.agents.length) { out.push(h("p", "d", "No agent Lillignode knows was found on this machine.")); return out; }
+    // Where it was read for: the full folder, the home folder written as ~.
+    out.push(h("p", "d", "For the folder " + (v.folder_path || v.folder || "Lillignode started in") + "."));
+    if (v.home_start) out.push(h("p", "rec", "Lillignode was started from a home folder. The settings files there are your own, not a project's, and are not read as a project's. Start Lillignode in a project folder to see that project's servers."));
     for (const a of v.agents) {
       out.push(h("p", "h3", a.agent));
       if (a.problem) out.push(h("p", "d", a.problem));
@@ -774,11 +784,39 @@
       }
       out.push(h("p", "d", "For each run Lillignode starts, it adds lillignode (list_crew, propose_hand_off, raise_card): " + a.kit + "."));
       if (a.clash) out.push(h("p", "d", "Your " + a.agent + " already has a server named lillignode; Lillignode's own is added for its runs as well, under the same name."));
-      out.push(h("p", "d", "Read from " + a.read_from + ", for the folder " + (v.folder || "Lillignode started in") + "."));
+      out.push(h("p", "d", "Read from " + a.read_from + "."));
+      for (const f of a.files || []) out.push(h("p", "d mono", "Read: " + f));
     }
     return out;
   }
   $("qbtn").addEventListener("click", openHelp);
+
+  // ---------- first start: what is being used, once ----------
+  // The first time this page opens, each running agent and what it uses: its own sign-in here,
+  // its vendor and its model. "Use it" is remembered; "Back" shows it again next time.
+  const USED_SEEN = "lillignode-used-seen";
+  let usedShown = false;
+  function firstStart() {
+    if (usedShown || !state || !state.agents.length) return;
+    usedShown = true;
+    let seenBefore = false; try { seenBefore = localStorage.getItem(USED_SEEN) === "1"; } catch {}
+    if (seenBefore) return;
+    const help = $("help");
+    const sheet = h("div", "sheet");
+    const top = h("div", "top"); top.append(h("h2", "", "What Lillignode is using"));
+    sheet.append(top);
+    const g = h("div", "grp");
+    for (const a of state.agents) {
+      g.append(h("p", "", "Found " + a.kind_name + " on this machine. Lillignode starts it as you, with the account it is signed in to here."));
+      g.append(h("p", "d", a.label + ": " + modelLine(a)));
+    }
+    g.append(h("p", "d", "Lillignode reads no credentials and shows no account names. Every message an agent sends is spent from that agent's own account."));
+    sheet.append(g);
+    const acts = h("div", "acts");
+    acts.append(btn("Use it", "pri", () => { try { localStorage.setItem(USED_SEEN, "1"); } catch {} help.hidden = true; }), btn("Back", "qui", () => { help.hidden = true; }));
+    sheet.append(acts);
+    help.replaceChildren(sheet); help.hidden = false;
+  }
 
   // ---------- the start page ----------
   let teams = null, tiles = [], startTyped = "";
@@ -930,6 +968,15 @@
       crew.append(li);
     }
     sheet.append(crew);
+    // What starting these spends: each agent's own sign-in on this machine. Said plainly.
+    const used = h("div", "grp"); used.append(h("p", "h3", "What is used"));
+    for (const a of agents) {
+      const prog = programOf(a.runs) !== "?" ? programOf(a.runs) : a.label;
+      const vendor = { "Claude Code": "Anthropic", Codex: "OpenAI", "Grok Build": "xAI" }[prog] || null;
+      used.append(h("p", "", "Found " + prog + " on this machine. Lillignode starts it as you, with the account it is signed in to here" + (vendor ? " (" + vendor + ")" : "") + "."));
+    }
+    used.append(h("p", "d", "Lillignode reads no credentials and shows no account names. Each agent shows its model once it runs, as its options or settings file say it."));
+    sheet.append(used);
     const two = h("div", "grp two");
     const free = h("div"); free.append(h("p", "h3", "Without asking, by its options"));
     const own = h("div"); own.append(h("p", "h3", "Its own settings decide"));
@@ -962,7 +1009,7 @@
       : !toStart ? "Every agent in it is already running."
       : "";
     // Nothing to start: no Start at all, the reason on the one dim line.
-    if (toStart) { const startBtn = btn("Start " + toStart + (toStart === 1 ? " agent" : " agents"), "pri", () => startSetup(team, fm.value, team ? null : agents.map((a) => a.label)), why); acts.append(startBtn); }
+    if (toStart) { const startBtn = btn("Use it", "pri", () => startSetup(team, fm.value, team ? null : agents.map((a) => a.label)), why); startBtn.title = "Starts " + toStart + (toStart === 1 ? " agent" : " agents") + " as you"; acts.append(startBtn); }
     // A crew picked here starts where Lillignode was started, with no options of its own.
     if (!team) sheet.append(h("p", "d", "A crew picked here starts in the folder Lillignode was started in, each agent with no options of its own; its own settings decide what it asks you first."));
     acts.append(btn("Back", "qui", closeReview));
