@@ -350,3 +350,5 @@ h1{font-size:30px;line-height:38px;font-weight:600;letter-spacing:-.02em;margin-
   #start.scene-full .mid{max-width:none;margin:0 var(--s4)}
 }
 .panein{position:absolute;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none}
+.newcrew .picks{display:flex;flex-wrap:wrap;gap:4px;margin-top:var(--s1)}
+.newcrew .picks .btn{font-family:var(--mono);font-size:12px}

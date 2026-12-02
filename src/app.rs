@@ -3846,7 +3846,13 @@ pub(crate) fn check_crew_folder(typed: &str) -> Result<PathBuf, String> {
     if typed.is_empty() {
         return Err("Say which folder the crew works in. Nothing was started.".to_string());
     }
-    let path = PathBuf::from(typed);
+    // "~" at the start is the home folder, as the page writes it.
+    let path = match typed.strip_prefix('~') {
+        Some(rest) if rest.is_empty() || rest.starts_with(['\\', '/']) => {
+            crate::agent_settings::home().join(rest.trim_start_matches(['\\', '/']))
+        }
+        _ => PathBuf::from(typed),
+    };
     let said = crate::fit::clip(&crate::agent_settings::shown_path(&path), 120);
     if !path.is_absolute() || !on_a_local_drive(&path) {
         return Err(format!(
@@ -4367,6 +4373,14 @@ mod tests {
         let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap();
         let held = "a home folder, a folder that holds one, or a system folder";
         refused(&mut app, &home.to_string_lossy(), &two, held);
+        // "~" is the home folder, as the page writes it: refused as the home folder, and looked for under it.
+        refused(&mut app, "~", &two, held);
+        refused(
+            &mut app,
+            &format!("~{}no-such-folder-here", std::path::MAIN_SEPARATOR),
+            &two,
+            "There is no folder",
+        );
         if cfg!(windows) {
             // The home folder by another spelling, the folder that holds every home folder,
             // a drive's root, a system folder, and network or device paths (never touched).

@@ -1020,6 +1020,9 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
             shown["starting"] = json!(serving.starting.as_ref().and(token));
             shown["connector"] = json!(serving.connector);
             shown["tell_sender"] = json!(serving.tell_sender);
+            // The folder Lillignode was started in, as the page shows paths ("~" for the home folder).
+            shown["start_folder"] =
+                json!(std::env::current_dir().ok().map(|d| crate::agent_settings::shown_path(&d)));
             shown["agents"] = json!(serving
                 .agents
                 .iter()

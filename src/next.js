@@ -1489,6 +1489,8 @@
   function newCrew(picked) {
     const known = teams && teams.agents ? teams.agents : [];
     let remembered = ""; try { remembered = localStorage.getItem(CREW_FOLDER) || ""; } catch {}
+    // The default: the folder last used, else the folder Lillignode was started in.
+    if (!remembered && teams && teams.start_folder) remembered = teams.start_folder;
     const counts = new Map(known.map((a) => [a.name, picked.filter((t) => t.name === a.name).length]));
     const leadKind = (picked.find((t) => t.lead) || picked[0] || {}).name;
     crewForm = { folder: crewForm ? crewForm.folder : remembered, first: crewForm ? crewForm.first : startTyped.trim(), counts, members: [], leadAt: 0 };
@@ -1510,7 +1512,7 @@
   function crewProblem() {
     const f = crewForm.folder.trim();
     if (!f) return "Type the folder the crew works in, in full.";
-    if (!/^([a-zA-Z]:[\\/]|\\\\|\/)/.test(f)) return "Give the folder's full path, from the drive.";
+    if (!/^([a-zA-Z]:[\\/]|~([\\/]|$)|\\\\|\/)/.test(f)) return "Give the folder's full path, from the drive.";
     if (!crewForm.members.length) return "Add at least one agent.";
     if (crewForm.members.length > 12) return "A crew has at most 12 agents.";
     const seen = new Set();
@@ -1532,6 +1534,14 @@
     folder.setAttribute("aria-label", "The folder the crew works in, in full");
     folder.addEventListener("input", () => { crewForm.folder = folder.value; refresh(); });
     fg.append(folder);
+    // Picks: the folder Lillignode was started in, and the recent ones; a click fills the field.
+    const recent = (() => { try { return JSON.parse(localStorage.getItem("lillignode-crew-folders") || "[]"); } catch { return []; } })();
+    const picks = [...new Set([teams && teams.start_folder, ...recent].filter(Boolean))].slice(0, 6);
+    if (picks.length) {
+      const row = h("div", "picks");
+      for (const f of picks) { const b = btn(f === (teams && teams.start_folder) ? f + "  (Lillignode's folder)" : f, "qui", () => { crewForm.folder = f; folder.value = f; refresh(); }); b.title = "Use " + f; row.append(b); }
+      fg.append(row);
+    }
     if (crewForm.folder && crewForm.folder === (() => { try { return localStorage.getItem(CREW_FOLDER); } catch { return null; } })()) fg.append(h("p", "d", "The folder the last crew started in."));
     sheet.append(fg);
     // Agents: a stepper per kind found on this machine
@@ -1774,7 +1784,14 @@
     post("start", { token: teams.starting, run: String(state ? state.run : ""), ...body })
       .then((heard) => {
         if (heard.outcome !== "sent") { const p = $("review").querySelector(".why") || h("p", "why"); p.textContent = heard.words; $("review").querySelector(".sheet").append(p); startBtn.disabled = false; return; }
-        if (made) { try { localStorage.setItem(CREW_FOLDER, made.folder); } catch {} crewForm = null; tiles = []; }
+        if (made) {
+          try {
+            localStorage.setItem(CREW_FOLDER, made.folder);
+            const recent = JSON.parse(localStorage.getItem("lillignode-crew-folders") || "[]").filter((f) => f !== made.folder);
+            localStorage.setItem("lillignode-crew-folders", JSON.stringify([made.folder, ...recent].slice(0, 5)));
+          } catch {}
+          crewForm = null; tiles = [];
+        }
         closeReview(); closeStart();
         said(heard.words);
         // The first message goes into the message box of the first agent this press started,
