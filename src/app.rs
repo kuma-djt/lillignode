@@ -937,9 +937,9 @@ impl<B: AgentBackend> App<B> {
                 }
                 None => Err(format!("no agent is named {}", handed.to)),
             },
-            "choose" | "accept" | "send-back" | "approve-all" | "start-one" | "not-now" => {
-                self.engine.card_reply(&handed.id, &handed.check, &handed.action, handed.choice)
-            }
+            "choose" | "accept" | "send-back" | "approve-all" | "start-one" | "not-now" => self
+                .engine
+                .card_reply(&handed.id, &handed.check, &handed.action, handed.choice, &handed.words),
             action => {
                 self.engine.handoff_act(&handed.id, &handed.check, action, std::time::SystemTime::now())
             }

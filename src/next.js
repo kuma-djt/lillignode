@@ -156,8 +156,8 @@
   // Per vendor of the agents here, only what an agent's own status report says: that it reached its
   // usage limit, and when that resets if it says. No vendor reports how much is used, so nothing is
   // shown as a share or a bar, and nothing is estimated: otherwise "not reported".
-  const planBtn = h("button", "plan", "Plan"); planBtn.type = "button"; planBtn.id = "plan";
-  planBtn.setAttribute("aria-haspopup", "dialog"); planBtn.title = "What each vendor reports about your plan";
+  const planBtn = h("button", "plan", "Usage"); planBtn.type = "button"; planBtn.id = "plan";
+  planBtn.setAttribute("aria-haspopup", "dialog"); planBtn.title = "What each vendor reports about your usage";
   need.before(planBtn);
   let planOpen = false;
   function planRows() {
@@ -173,14 +173,16 @@
   function drawPlan() {
     const rows = planRows();
     planBtn.classList.toggle("limit", rows.some((r) => r.limit));
-    planBtn.replaceChildren(h("span", "", "Plan"), ...rows.map((r) => { const i = h("i", r.limit ? "at" : "nr"); i.title = r.vendor + ": " + (r.limit || "not reported"); return i; }));
+    // No bars: no vendor reports a share used, so nothing here looks like a meter.
+    planBtn.replaceChildren(h("span", "", "Usage"));
+    planBtn.title = rows.map((r) => r.vendor + ": " + (r.limit || "not reported")).join("\n") || "What each vendor reports about your usage";
     let pop = $("planpop");
     if (!planOpen) { if (pop) pop.remove(); return; }
-    if (!pop) { pop = h("div", "planpop"); pop.id = "planpop"; pop.setAttribute("role", "dialog"); pop.setAttribute("aria-label", "Plan"); document.body.append(pop); }
+    if (!pop) { pop = h("div", "planpop"); pop.id = "planpop"; pop.setAttribute("role", "dialog"); pop.setAttribute("aria-label", "Usage"); document.body.append(pop); }
     const list = h("div", "grp");
     for (const r of rows) { const li = h("div", "li"); li.append(h("b", "", r.vendor), h("span", "d", [...r.kinds].join(", ")), h("span", "v" + (r.limit ? "" : " d"), r.limit || "not reported")); list.append(li); }
     if (!rows.length) list.append(h("p", "d", "No agents yet."));
-    pop.replaceChildren(h("p", "h3", "Plan, as each vendor reports it"), list,
+    pop.replaceChildren(h("p", "h3", "Usage, as each vendor reports it"), list,
       h("p", "d", "Lillignode shows a limit only when an agent's own status report says it reached one, with the reset time if it gives one. No vendor reports how much of a plan is used, so there is no share, bar or estimate here."));
     const r = planBtn.getBoundingClientRect(); pop.style.top = r.bottom + 6 + "px"; pop.style.right = Math.max(8, innerWidth - r.right) + "px";
   }
@@ -639,6 +641,21 @@
     for (const [label, text] of rows) list.append(h("dt", "", label), h("dd", "", text));
     return list;
   }
+  // A card's full record, read only: finished work's fields, or the words, with who sent it and when.
+  function recordView(c) {
+    const review = $("review");
+    const sheet = h("div", "sheet");
+    const top = h("div", "top"); top.append(h("h2", "", shownWords(c.words).split("\n")[0]), h("span", "grow"), btn("×", "qui", closeReview)); sheet.append(top);
+    const f = c.extra && c.extra.finished;
+    if (f) {
+      const list = h("dl", "quote parts");
+      for (const [label, k] of [["Asked", "asked"], ["Why", "why"], ["Changed", "changed"], ["Before", "before"], ["After", "after"], ["Checked", "checked"], ["Where", "path"]]) list.append(h("dt", "", label), h("dd", "", f[k] || "not given"));
+      sheet.append(list);
+    } else sheet.append(h("div", "quote", shownWords(c.words)));
+    sheet.append(h("p", "d", "From " + (c.from || "an agent not said") + " · " + short(since(c.made_at)) + " · " + (c.state === "dismissed" ? "done" : c.state)));
+    review.replaceChildren(sheet); review.hidden = false;
+    review.onclick = (e) => { if (e.target === review) closeReview(); };
+  }
   function handoffCard(c) {
     const to = agentByLabel(c.to_label), from = state.agents.find((a) => a.label === c.from || a.name === c.from);
     if (c.state === "held") return receipt(c.waiting_for ? "Waiting: you have an unfinished line in " + c.waiting_for : "Sending to " + (c.to_label || c.to), (c.due || Date.now()) - UNDO_MS, () => hand({ action: "undo", id: c.id, check: c.check }, true));
@@ -670,7 +687,16 @@
         if (x.options) {
           // The agent's options; the one it recommends is marked and says so.
           x.options.forEach((o, i) => { const b = btn(o, x.recommended === i ? "pri" : "sec", () => reply("choose", { choice: i })); if (x.recommended === i) b.append(h("span", "tag", " recommended")); acts.append(b); });
-        } else if (f) acts.append(btn("Accept", "pri", () => reply("accept")), btn("Send back", "sec", () => reply("send-back")));
+        } else if (f) {
+          // Send back asks what to change first; that goes to the agent with the line (none is allowed).
+          acts.append(btn("Accept", "pri", () => reply("accept")), btn("Send back", "sec", () => {
+            const box = h("textarea"); box.placeholder = "What to change (optional)"; box.maxLength = 2000;
+            const go = btn("Send back", "pri", () => reply("send-back", { words: box.value }));
+            const back = btn("Cancel", "qui", () => { boardSign = ""; drawBoard(); });
+            const row = h("div", "acts"); row.append(go, back);
+            acts.replaceWith(box, row); box.focus();
+          }));
+        } else if (x.start && x.start.length === 1) acts.append(btn("Start", "pri", () => reply("approve-all")), h("span", "grow"), btn("Not now", "qui", () => reply("not-now")));
         else if (x.start) acts.append(btn("Approve all " + x.start.length, "pri", () => reply("approve-all")), btn("Start 1 now", "sec", () => reply("start-one")), h("span", "grow"), btn("Not now", "qui", () => reply("not-now")));
         else acts.append(h("span", "grow"), btn("Got it", "sec", () => hand({ action: "dismiss", id: c.id, check: c.check })));
         card.append(acts);
@@ -678,6 +704,13 @@
       return card;
     }
     if (c.state === "sending") { const n = h("div", "note"); n.append(h("span", "dot"), h("span", "grow", "Typed into " + c.sent_to + ". Enter follows once it has taken the words in.")); return n; }
+    if (c.state === "dismissed" && String(c.to).trim().toLowerCase() === "you") {
+      const f = c.extra && c.extra.finished;
+      const n = h("button", "note rec-line"); n.type = "button"; n.title = "Open the full record";
+      n.append(h("span", "dot"), h("span", "grow", shownWords(c.words).split("\n")[0] + " · " + (f ? "finished work, from " : "answered, from ") + (c.from || "?")), h("span", "age", short(since(c.made_at))));
+      n.addEventListener("click", () => recordView(c));
+      return n;
+    }
     if (c.state === "sent" || c.state === "dismissed") {
       const n = h("div", "note"); n.append(h("span", "dot"), h("span", "grow", (c.from || "?") + " → " + (c.sent_to || c.to_label || c.to) + " · " + (c.state === "sent" ? "passed" : "dismissed")), h("span", "age", short(since(c.sent_at || c.made_at))));
       return n;
@@ -813,10 +846,10 @@
     }
     box.append(off);
     // Finished work that waits on nobody: a row each, with where it is in full.
-    const done = (state.handoffs ? state.handoffs.cards : []).filter((c) => quietRecord(c) && c.state !== "dismissed" && state.agents.some((x) => x.folder === lead.folder && c.from && (c.from === x.label || c.from.startsWith(x.name + " ("))));
+    const done = (state.handoffs ? state.handoffs.cards : []).filter((c) => c.extra && c.extra.finished && state.agents.some((x) => x.folder === lead.folder && c.from && (c.from === x.label || c.from.startsWith(x.name + " ("))));
     if (done.length) {
       const fin = h("div", "grp"); fin.append(h("p", "h3", "Finished"));
-      for (const c of done) { const li = h("div", "li"); const f = c.extra.finished; li.append(sign("done"), h("span", "wk", shownWords(c.words).split("\n")[0].replace(/^Result: /, "")), h("span", "age v", ago(c.made_at))); fin.append(li); if (f.path) fin.append(h("p", "d mono", f.path)); }
+      for (const c of done) { const li = h("button", "li rec-line"); li.type = "button"; li.title = "Open the full record"; const f = c.extra.finished; li.append(sign("done"), h("span", "wk", shownWords(c.words).split("\n")[0].replace(/^Result: /, "")), h("span", "age v", ago(c.made_at))); li.addEventListener("click", () => recordView(c)); fin.append(li); if (f.path) fin.append(h("p", "d mono", f.path)); }
       box.append(fin);
     }
     const out = h("div", "grp"); out.append(h("p", "h3", "Still out"));

@@ -1066,6 +1066,7 @@ impl<B: AgentBackend> Engine<B> {
         check: &str,
         action: &str,
         choice: Option<usize>,
+        words: &str,
     ) -> Result<String, String> {
         use crate::handoff::CardState;
         let (card, state_dir) = {
@@ -1126,12 +1127,16 @@ impl<B: AgentBackend> Engine<B> {
             "accept" if extra["finished"].is_object() => {
                 ("Accepted.".into(), Some(format!("The person accepted your finished work: \"{title}\".")))
             }
-            "send-back" if extra["finished"].is_object() => (
-                "Sent back: the agent is told; say in its pane what to change.".into(),
-                Some(format!(
-                    "The person sent back your finished work: \"{title}\". They will say what to change."
-                )),
-            ),
+            "send-back" if extra["finished"].is_object() => {
+                // What to change goes with the line; none given is said so.
+                let what: String = words.trim().chars().take(2000).collect();
+                let note = if what.is_empty() {
+                    format!("The person sent back your finished work: \"{title}\". They gave no words on what to change.")
+                } else {
+                    format!("The person sent back your finished work: \"{title}\". What to change: {what}")
+                };
+                ("Sent back: the agent is told what you wrote.".into(), Some(note))
+            }
             "approve-all" | "start-one" if extra["start"].is_array() => {
                 if !tied {
                     return Err("only an agent's own connector can ask to start agents; this card is not tied to one, so nothing was started".into());
@@ -3174,8 +3179,8 @@ mod tests {
         let id =
             raised(&mut e, serde_json::json!({ "options": ["Keep it", "Drop it"], "recommended": 0 }), true);
         let check = card_of(&e, &id).check();
-        assert!(e.card_reply(&id, &check, "choose", Some(5)).is_err(), "only one of its options");
-        assert_eq!(e.card_reply(&id, &check, "choose", Some(1)).unwrap(), "Chose \"Drop it\".");
+        assert!(e.card_reply(&id, &check, "choose", Some(5), "").is_err(), "only one of its options");
+        assert_eq!(e.card_reply(&id, &check, "choose", Some(1), "").unwrap(), "Chose \"Drop it\".");
         e.tend_notes(std::time::Instant::now());
         assert!(
             got(&sent).iter().any(|(n, t)| *n == 2
@@ -3183,7 +3188,7 @@ mod tests {
             "{:?}",
             got(&sent)
         );
-        assert!(e.card_reply(&id, &check, "choose", Some(0)).is_err(), "answered once");
+        assert!(e.card_reply(&id, &check, "choose", Some(0), "").is_err(), "answered once");
         // Agents: not from a card that is not tied to its sender's seat.
         let before = e.ws.entries().len();
         let id = raised(
@@ -3192,7 +3197,10 @@ mod tests {
             false,
         );
         let check = card_of(&e, &id).check();
-        assert!(e.card_reply(&id, &check, "approve-all", None).unwrap_err().contains("nothing was started"));
+        assert!(e
+            .card_reply(&id, &check, "approve-all", None, "")
+            .unwrap_err()
+            .contains("nothing was started"));
         assert_eq!(e.ws.entries().len(), before);
         // Tied: Start 1 now starts only the first, in b's folder.
         let b_folder = e.ws.entries().iter().find(|x| x.name() == "b").unwrap().saved.folder.clone();
@@ -3204,7 +3212,7 @@ mod tests {
             true,
         );
         let check = card_of(&e, &id).check();
-        let said = e.card_reply(&id, &check, "start-one", None).unwrap();
+        let said = e.card_reply(&id, &check, "start-one", None, "").unwrap();
         assert!(said.starts_with("Started codex"), "{said}");
         assert_eq!(e.ws.entries().len(), before + 1);
         let new = e.ws.entries().last().unwrap();
@@ -3216,8 +3224,24 @@ mod tests {
         // Finished work: accept and send back are only for finished work.
         let id = raised(&mut e, serde_json::json!({ "finished": { "asked": "a", "waits": true } }), true);
         let check = card_of(&e, &id).check();
-        assert!(e.card_reply(&id, &check, "approve-all", None).is_err());
-        assert_eq!(e.card_reply(&id, &check, "accept", None).unwrap(), "Accepted.");
+        assert!(e.card_reply(&id, &check, "approve-all", None, "").is_err());
+        assert_eq!(e.card_reply(&id, &check, "accept", None, "").unwrap(), "Accepted.");
+        // Send back: what to change goes with the line; none given is said so.
+        for (words, says) in [
+            ("Round to cents, not dollars", "What to change: Round to cents, not dollars"),
+            ("", "They gave no words on what to change."),
+        ] {
+            let id = raised(&mut e, serde_json::json!({ "finished": { "asked": "a", "waits": true } }), true);
+            let check = card_of(&e, &id).check();
+            e.card_reply(&id, &check, "send-back", None, words).unwrap();
+            // One note at a time, each after the Enter of the one before.
+            for _ in 0..8 {
+                e.ws.handle(AgentEvent::Output(AgentId(2), b"]7501;state=idle\\".to_vec()));
+                e.tend_enters(std::time::Instant::now() + Duration::from_secs(30));
+                e.tend_notes(std::time::Instant::now());
+            }
+            assert!(got(&sent).iter().any(|(n, t)| *n == 2 && t.contains(says)), "{says}: {:?}", got(&sent));
+        }
         let _ = std::fs::remove_dir_all(folder);
     }
 

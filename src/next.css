@@ -352,3 +352,13 @@ h1{font-size:30px;line-height:38px;font-weight:600;letter-spacing:-.02em;margin-
 .panein{position:absolute;left:0;top:0;width:1px;height:1px;opacity:0;pointer-events:none}
 .newcrew .picks{display:flex;flex-wrap:wrap;gap:4px;margin-top:var(--s1)}
 .newcrew .picks .btn{font-family:var(--mono);font-size:12px}
+.btn .tag{font-size:11px;font-weight:600;opacity:.85}
+.rec-line{width:100%;text-align:left;cursor:pointer}
+.rec-line:hover{background:var(--hover)}
+/* the Usage pill: what each vendor reports, nothing more (no bars: there is no meter data) */
+.plan{display:inline-flex;align-items:center;gap:4px;height:28px;padding:0 10px;border-radius:14px;box-shadow:inset 0 0 0 1px var(--line);color:var(--muted);font-size:12px}
+.plan.limit{color:var(--text)}
+.planpop{position:fixed;z-index:30;width:min(360px,calc(100vw - 16px));background:var(--ground);border-radius:10px;box-shadow:inset 0 0 0 1px var(--line),0 12px 40px rgba(0,0,0,.5);padding:var(--s3) var(--s4)}
+.planpop .li{gap:var(--s2)}
+.planpop .li .v{margin-left:auto;text-align:right}
+.planpop > .d{margin-top:var(--s2);font-size:12px}
