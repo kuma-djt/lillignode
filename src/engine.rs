@@ -407,6 +407,10 @@ struct Notes {
 
 /// How long a note may wait for its agent to be free before it is let go.
 const NOTE_WAITS: std::time::Duration = std::time::Duration::from_secs(30 * 60);
+/// The most agents started from cards in one run: a card's agents could
+/// ask for more, each with its own card; this ends the chain.
+const MOST_FROM_CARDS: usize = 12;
+
 /// How long a sent hand-off is watched for its receiver finishing.
 const WATCH_FOR: std::time::Duration = std::time::Duration::from_secs(4 * 3600);
 
@@ -507,6 +511,10 @@ pub struct Engine<B: AgentBackend> {
     notes: Option<Notes>,
     /// Each agent's model and where it was read, read once (see `agent_settings::model_of`).
     models: std::collections::HashMap<AgentKey, Option<(String, &'static str)>>,
+    /// Proposal ids taken in this run (see `take_in`).
+    proposals_seen: std::collections::HashSet<String>,
+    /// Agents started from cards this run (see `card_reply`): at most `MOST_FROM_CARDS`.
+    started_from_cards: usize,
     /// What the person sent each agent from the page, newest last: the
     /// lead's work shows it. In memory only, never saved; the last eight.
     sent_from_page: std::collections::HashMap<AgentKey, Vec<(String, SystemTime)>>,
@@ -565,6 +573,8 @@ impl<B: AgentBackend> Engine<B> {
             notes: None,
             models: std::collections::HashMap::new(),
             sent_from_page: std::collections::HashMap::new(),
+            proposals_seen: std::collections::HashSet::new(),
+            started_from_cards: 0,
             draft_waits: std::collections::HashMap::new(),
             stop_on_quit: false,
             background_all: false,
@@ -611,6 +621,7 @@ impl<B: AgentBackend> Engine<B> {
         }
         let Some(key) = self.handoff_target(from) else { return };
         let Some(notes) = self.notes.as_mut() else { return };
+        let what: String = what.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
         notes.waiting.push((
             key.number(),
             format!("[From Lillignode, for your information; nothing to do] {what}"),
@@ -1070,7 +1081,11 @@ impl<B: AgentBackend> Engine<B> {
                             &serde_json::json!({ "choice": chosen }).to_string(),
                         )
                         .map_err(|e| format!("the answer could not be kept ({e})"))?;
-                        (format!("Chose \"{chosen}\": it goes back to the agent that asked."), None)
+                        // Also as a line: a sender that stopped waiting still hears it.
+                        (
+                            format!("Chose \"{chosen}\": it goes back to the agent that asked."),
+                            Some(format!("The person chose \"{chosen}\" on your card \"{title}\".")),
+                        )
                     } else {
                         (
                             format!("Chose \"{chosen}\"."),
@@ -1128,6 +1143,13 @@ impl<B: AgentBackend> Engine<B> {
                         folder: folder.clone(),
                     });
                 }
+                if self.started_from_cards + agents.len() > MOST_FROM_CARDS {
+                    return Err(format!(
+                        "at most {MOST_FROM_CARDS} agents are started from cards in one run, and {} already were; start more from the page yourself",
+                        self.started_from_cards
+                    ));
+                }
+                self.started_from_cards += agents.len();
                 let done = self.start_crew(&agents);
                 let started: Vec<String> = done
                     .iter()
@@ -1334,6 +1356,26 @@ impl<B: AgentBackend> Engine<B> {
             for found in crate::handoff::take_in(&state, now) {
                 let added = found.and_then(|mut card| {
                     card.to = self.lead_meant(&card.to, card.from.as_deref());
+                    // A proposal id is taken in once in a run: a look-alike of an answered one is refused.
+                    if let Some(p) = card.proposal.clone() {
+                        if !self.proposals_seen.insert(p) {
+                            return Err("a card that repeats one already taken in was refused".into());
+                        }
+                    }
+                    // Finished work that waits on nobody is kept as done, only from a sender tied to its
+                    // seat; any other is shown as a card, so nothing can hide behind it or fill its slots.
+                    let quiet = card.extra.as_ref().is_some_and(|x| x["finished"]["waits"] == false);
+                    if quiet {
+                        if card
+                            .from
+                            .as_deref()
+                            .is_some_and(|f| self.ws.seat_tied(f, card.seat_key.as_deref()))
+                        {
+                            card.state = CardState::Dismissed;
+                        } else if let Some(x) = card.extra.as_mut() {
+                            x["finished"]["waits"] = serde_json::Value::Bool(true);
+                        }
+                    }
                     let (id, to, from) = (card.id.clone(), card.to.clone(), card.from.clone());
                     let Some((cards, _)) = &mut self.handoffs else { return Err("hand-offs are off".into()) };
                     cards.add(card).map(|()| (id, to, from))

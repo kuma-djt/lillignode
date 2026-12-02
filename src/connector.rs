@@ -319,12 +319,15 @@ fn raise_card(
     let answer = crate::handoff::answer_file(state, &proposal);
     let end = std::time::Instant::now() + WAIT_FOR_CHOICE;
     while std::time::Instant::now() < end {
-        if let Ok(read) = std::fs::read_to_string(&answer) {
+        // Read small, and believed only if it is one of this card's own options, word for word.
+        let small = std::fs::metadata(&answer).is_ok_and(|m| m.is_file() && m.len() <= 4096);
+        if let Some(read) = small.then(|| std::fs::read_to_string(&answer).ok()).flatten() {
             let _ = std::fs::remove_file(&answer);
             let chosen = serde_json::from_str::<Value>(&read)
                 .ok()
                 .and_then(|v| v["choice"].as_str().map(str::to_string));
-            if let Some(chosen) = chosen {
+            let options = checked.as_ref().and_then(|e| e["options"].as_array().cloned()).unwrap_or_default();
+            if let Some(chosen) = chosen.filter(|c| options.iter().any(|o| o.as_str() == Some(c.as_str()))) {
                 return Ok(format!("The person chose: {chosen}"));
             }
         }
