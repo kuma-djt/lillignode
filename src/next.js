@@ -1740,7 +1740,7 @@
       // Lillignode's own crew tools: allowed for this run only, where the agent can be told so.
       if (teams && teams.connector) {
         const prog = progOfRuns(a.runs) || progOfName(a.kind || a.label);
-        if (prog === "ring" || prog === "hex") free.append(h("div", "rule", a.label + " Lillignode's list_crew and propose_hand_off, this run only"));
+        if (prog === "ring" || prog === "hex") free.append(h("div", "rule", a.label + " Lillignode's crew tools (list_crew, propose_hand_off, raise_card, propose_agents), this run only: each makes nothing happen until you press a card's button"));
         else if (prog === "prompt") own.append(h("div", "rule d", a.label + ": Lillignode's crew tools ask, as its own settings say (no way to allow them for one run)"));
       }
     }

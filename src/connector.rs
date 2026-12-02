@@ -508,9 +508,30 @@ fn toml_string(s: &str) -> String {
 }
 
 /// The crew tools allowed to run without asking, where an agent can be told
-/// so for one launch: list_crew only reads, and propose_hand_off only makes
-/// a card the person approves. raise_card is not among them.
-pub const ALLOWED_PER_LAUNCH: [&str; 2] = ["list_crew", "propose_hand_off"];
+/// so for one launch: list_crew only reads, and the other three only make a
+/// card that does nothing until the person presses one of its buttons.
+pub const ALLOWED_PER_LAUNCH: [&str; 4] = ["list_crew", "propose_hand_off", "raise_card", "propose_agents"];
+
+/// Codex's options for this launch: the connector, and each tool on
+/// `ALLOWED_PER_LAUNCH` approved for this launch only.
+fn codex_args(exe: &str, seat: &str, key: &str, state: &str) -> Vec<String> {
+    let mut args = vec![
+        "-c".to_string(),
+        format!("mcp_servers.lillignode.command={}", toml_string(exe)),
+        "-c".to_string(),
+        format!(
+            "mcp_servers.lillignode.args=[\"connector\", \"--seat\", {}, \"--seat-key\", {}, \"--state\", {}]",
+            toml_string(seat),
+            toml_string(key),
+            toml_string(state)
+        ),
+    ];
+    for tool in ALLOWED_PER_LAUNCH {
+        args.push("-c".into());
+        args.push(format!("mcp_servers.lillignode.tools.{tool}.approval_mode=\"approve\""));
+    }
+    args
+}
 
 pub fn attach(
     kind: &str,
@@ -559,22 +580,7 @@ pub fn attach(
         }
         // Through a .cmd launcher no argument may hold a quote, and these must.
         "codex" if launcher => Err("Codex is started here through a .cmd launcher whose codex.exe Lillignode could not find, and the connector cannot be given through it: Codex starts without its crew tools. To have them, set this agent's command to codex.exe itself".into()),
-        "codex" => Ok(Attach::Args(vec![
-            "-c".into(),
-            format!("mcp_servers.lillignode.command={}", toml_string(&exe_s)),
-            "-c".into(),
-            format!(
-                "mcp_servers.lillignode.args=[\"connector\", \"--seat\", {}, \"--seat-key\", {}, \"--state\", {}]",
-                toml_string(seat),
-                toml_string(key),
-                toml_string(&state)
-            ),
-            // The same two tools, approved for this launch only.
-            "-c".into(),
-            format!("mcp_servers.lillignode.tools.{}.approval_mode=\"approve\"", ALLOWED_PER_LAUNCH[0]),
-            "-c".into(),
-            format!("mcp_servers.lillignode.tools.{}.approval_mode=\"approve\"", ALLOWED_PER_LAUNCH[1]),
-        ])),
+        "codex" => Ok(Attach::Args(codex_args(&exe_s, seat, key, &state))),
         _ if program.contains("grok") => {
             let text = format!(
                 "# Written by Lillignode so the agent in this folder can reach its crew.\n\
@@ -802,14 +808,19 @@ Report: y"
         else {
             panic!()
         };
-        // The two tools that only read or propose, allowed for this launch; then the kit.
+        // The four tools that only read, or make a card the person answers, allowed for this launch; then the kit.
         assert_eq!(
-            a[..3],
-            ["--allowedTools", "mcp__lillignode__list_crew", "mcp__lillignode__propose_hand_off"]
+            a[..5],
+            [
+                "--allowedTools",
+                "mcp__lillignode__list_crew",
+                "mcp__lillignode__propose_hand_off",
+                "mcp__lillignode__raise_card",
+                "mcp__lillignode__propose_agents"
+            ]
         );
-        assert!(!a.iter().any(|x| x.contains("raise_card")), "raise_card still asks");
-        assert_eq!(a[3], "--mcp-config");
-        let file: Value = serde_json::from_str(&std::fs::read_to_string(&a[4]).unwrap()).unwrap();
+        assert_eq!(a[5], "--mcp-config");
+        let file: Value = serde_json::from_str(&std::fs::read_to_string(&a[6]).unwrap()).unwrap();
         let args = file["mcpServers"]["lillignode"]["args"].as_array().unwrap().clone();
         assert_eq!(
             args[..4],
@@ -822,6 +833,8 @@ Report: y"
         assert!(c[3].starts_with("mcp_servers.lillignode.args=[\"connector\", \"--seat\", \"say \\\"hi\\\" (x)\", \"--seat-key\", \"k2\", \"--state\", "), "{}", c[3]);
         assert_eq!(c[5], "mcp_servers.lillignode.tools.list_crew.approval_mode=\"approve\"");
         assert_eq!(c[7], "mcp_servers.lillignode.tools.propose_hand_off.approval_mode=\"approve\"");
+        assert_eq!(c[9], "mcp_servers.lillignode.tools.raise_card.approval_mode=\"approve\"");
+        assert_eq!(c[11], "mcp_servers.lillignode.tools.propose_agents.approval_mode=\"approve\"");
         assert!(
             attach("codex", "C:/npm/codex.cmd", &s, "x", "k", exe, &s.join("kit")).is_err(),
             "a .cmd launcher is said, not started broken"
