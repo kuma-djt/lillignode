@@ -398,6 +398,7 @@
     chead.append(ico(progOf(a), a.lead), h("span", "nm", a.name), h("span", "dim", a.folder || ""), mdl, h("span", "grow"), st);
     if (a.from_home) chead.append(h("span", "dim home", "runs in a home folder"));
     if (a.helper_of) chead.insertBefore(h("span", "dim", "helper of " + a.helper_of), mdl);
+    if (teams && teams.starting && a.running) { const sv = btn("Save as setup", "qui", () => saveSetup(a)); sv.title = "Keep the crew running in " + (a.folder_shown || a.folder) + " as a setup you can start again"; chead.append(sv); }
     if (a.lead) { const w = btn(a.name + "'s work", "qui", () => { workFor = a.key; boardSign = ""; document.body.classList.add("view-board"); document.body.classList.remove("view-agent"); drawBoard(); }); w.title = "What " + a.name + " was asked, handed off, and what is still out"; chead.append(w); }
     // Pass 6, screen 3: another agent for this agent's crew, in its folder.
     if (teams && teams.starting) { const add = btn("Add to crew", "qui", () => addToCrew(a)); add.title = "Start another agent in " + (a.folder_shown || a.folder || "this folder") + ", in this crew"; chead.append(add); }
@@ -709,19 +710,107 @@
     box.append(out);
     return box;
   }
+
+  // ---------- save and edit a setup (pass 6, screen 4): a tab beside the Board ----------
+  // "Save as setup" keeps the running crew (its agents and its lead) under a name. A receipt
+  // offers Undo for ten seconds. The tab renames it and edits its crew, lead and first message.
+  let setupFor = null, setupDraft = null, setupSavedAt = 0;
+  function setupPost(body) {
+    return post("start", { token: teams && teams.starting, run: String(state ? state.run : ""), ...body });
+  }
+  function saveSetup(a) {
+    if (!teams || !teams.starting) { said("This page may not save setups: \"page_can_start\" is off in Lillignode's settings."); return; }
+    const name = (a.folder || "My") + " crew";
+    setupPost({ beside: a.key, setup: { action: "save", name } }).then((heard) => {
+      said(heard.words);
+      if (heard.outcome !== "sent") return;
+      setupSavedAt = Date.now();
+      readTeams().then(() => { openSetup(name); });
+    });
+  }
+  function openSetup(name) {
+    const t = teams && teams.teams ? teams.teams.find((x) => x.name.toLowerCase() === name.toLowerCase()) : null;
+    // Saved, but not read back (the file sits where Lillignode does not trust it): said, with why.
+    if (!t) { said(teams && teams.problem ? teams.problem + "." : "That setup could not be read back."); return; }
+    setupFor = t.name; workFor = null;
+    setupDraft = { name: t.name, keep: t.agents.map((x) => x.label.replace(/ \([^)]*\)$/, "")), lead: t.lead || "", first: !!t.first_message };
+    document.body.classList.add("view-board"); document.body.classList.remove("view-agent");
+    boardSign = ""; drawBoard();
+  }
+  function setupPanel() {
+    const t = teams && teams.teams ? teams.teams.find((x) => x.name === setupFor) : null;
+    const box = h("div", "work setup");
+    if (!t) { box.append(h("p", "d", "That setup is no longer saved.")); return box; }
+    const d = setupDraft;
+    const left = 10000 - (Date.now() - setupSavedAt);
+    if (left > 0) {
+      const r = h("div", "receipt"); r.dataset.at = String(setupSavedAt);
+      r.append(h("span", "", "Saved as a setup"), h("span", "grow"), btn("Undo · " + Math.ceil(left / 1000), "sec undo", () => {
+        setupPost({ setup: { action: "remove", name: t.name } }).then((heard) => { said(heard.words); setupFor = null; readTeams().then(() => { boardSign = ""; drawBoard(); }); });
+      }), h("span", "bar"));
+      box.append(r);
+    }
+    const ng = h("div", "grp"); ng.append(h("p", "h3", "Name"));
+    const nm = h("input", "field"); nm.value = d.name; nm.maxLength = 60; nm.spellcheck = false; nm.setAttribute("aria-label", "The setup's name");
+    nm.addEventListener("input", () => { d.name = nm.value; });
+    ng.append(nm); box.append(ng);
+    const cg = h("div", "grp"); cg.append(h("p", "h3", "Crew"));
+    for (const a of t.agents) {
+      const name = a.label.replace(/ \([^)]*\)$/, "");
+      const kept = d.keep.includes(name);
+      const li = h("div", "li" + (kept ? "" : " off"));
+      li.append(ico(progOfRuns(a.runs), d.lead === name), h("span", "", name), h("span", "d v", programOf(a.runs) + (d.lead === name ? " · lead" : "")));
+      if (kept && d.lead !== name) li.append(btn("Make lead", "qui", () => { d.lead = name; boardSign = ""; drawBoard(); }));
+      li.append(btn(kept ? "Leave out" : "Keep", "qui", () => { d.keep = kept ? d.keep.filter((k) => k !== name) : [...d.keep, name]; if (!d.keep.includes(d.lead)) d.lead = ""; boardSign = ""; drawBoard(); }));
+      cg.append(li);
+    }
+    box.append(cg);
+    const rg = h("div", "grp"); rg.append(h("p", "h3", "Rules"));
+    const free = t.agents.filter((a) => rulesOf(a.runs).length).length;
+    const r1 = h("div", "li"); r1.append(h("span", "", "Without asking, by its options"), h("span", "d v", String(free)));
+    const r2 = h("div", "li"); r2.append(h("span", "", "Its own settings decide what it asks"), h("span", "d v", String(t.agents.length - free)));
+    rg.append(r1, r2); box.append(rg);
+    const fg = h("div", "grp"); fg.append(h("p", "h3", "First message"));
+    const fl = h("div", "li"); const sw = h("button", "sw"); sw.type = "button"; sw.setAttribute("role", "switch"); sw.setAttribute("aria-checked", String(d.first)); sw.setAttribute("aria-label", "Asked each run");
+    sw.addEventListener("click", () => { d.first = !d.first; sw.setAttribute("aria-checked", String(d.first)); });
+    fl.append(h("span", "", "Asked each run"), sw); fg.append(fl); box.append(fg);
+    const acts = h("div", "acts"); const why = h("p", "why");
+    acts.append(btn("Save changes", "pri", () => {
+      setupPost({ setup: { action: "update", name: t.name, new_name: d.name.trim(), keep: d.keep, lead: d.lead, first_message: d.first } }).then((heard) => {
+        said(heard.words);
+        if (heard.outcome !== "sent") { why.textContent = heard.words; return; }
+        // Changed since it was saved: Undo no longer applies.
+        setupSavedAt = 0;
+        const now = d.name.trim() || t.name; readTeams().then(() => openSetup(now));
+      });
+    }), btn("Discard", "qui", () => { openSetup(t.name); }));
+    box.append(acts, why);
+    return box;
+  }
   function drawBoard() {
     // Text being written in a card is not redrawn under the reader.
-    if (boardEl.contains(document.activeElement) && document.activeElement.tagName === "TEXTAREA") return;
+    if (boardEl.contains(document.activeElement) && /^(TEXTAREA|INPUT)$/.test(document.activeElement.tagName)) return;
     const ages = Math.floor(Date.now() / 60000); // ages are in minutes: a redraw a minute is enough
     const live = [...receipts.entries()].map(([id, r]) => id + ":" + (Date.now() - r.at < UNDO_MS)); // a receipt that runs out is redrawn at once
     const asking = state ? state.agents.filter((a) => a.running && a.needs_you) : [];
     const lead = workFor !== null && state ? state.agents.find((x) => x.key === workFor) : null;
-    const sign = JSON.stringify([asking.map((a) => [a.key, a.name, a.lead, a.question, a.words]), state && state.handoffs, board, live, [...heldHere], revising, boardSaid, ages, [...answering], workFor, lead && state.agents.map((x) => [x.key, x.state, x.words, x.helper_of, x.asked])]);
+    const sign = JSON.stringify([asking.map((a) => [a.key, a.name, a.lead, a.question, a.words]), state && state.handoffs, board, live, [...heldHere], revising, boardSaid, ages, [...answering], workFor, lead && state.agents.map((x) => [x.key, x.state, x.words, x.helper_of, x.asked]), setupFor, setupFor && Math.ceil((10000 - (Date.now() - setupSavedAt)) / 1000)]);
     if (sign === boardSign) return;
     boardSign = sign;
     const focusId = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.id : null;
     boardEl.replaceChildren();
-    // Tabs, while a lead's work is open: the Board with its count, and the work, closable.
+    // Tabs, while a lead's work or a setup is open: the Board with its count, and that tab, closable.
+    if (setupFor !== null && !lead) {
+      const tabs = h("div", "rtabs"); tabs.setAttribute("role", "tablist");
+      const bt = h("button", "", "Board"); bt.type = "button"; bt.setAttribute("role", "tab");
+      const n = needCount(); if (n) bt.append(h("span", "cnt", " ! " + n));
+      bt.addEventListener("click", () => { setupFor = null; boardSign = ""; drawBoard(); });
+      const st = h("span", "on", "Setup"); st.setAttribute("role", "tab"); st.setAttribute("aria-selected", "true");
+      const x = btn("×", "qui", () => { setupFor = null; boardSign = ""; drawBoard(); }); x.setAttribute("aria-label", "Close the setup");
+      st.append(x); tabs.append(bt, st);
+      boardEl.append(tabs, setupPanel());
+      return;
+    }
     if (lead) {
       const tabs = h("div", "rtabs"); tabs.setAttribute("role", "tablist");
       const bt = h("button", "", "Board"); bt.type = "button"; bt.setAttribute("role", "tab"); bt.setAttribute("aria-selected", "false");
@@ -1342,7 +1431,7 @@
     sheet.append(top);
     const folder = agents.find((a) => a.folder);
     if (folder) sheet.append(h("p", "mono dim", folder.folder));
-    const first = h("div", "grp"); first.hidden = !(state && state.typing); first.append(h("p", "h3", "First message"));
+    const first = h("div", "grp"); first.hidden = !(state && state.typing) || (team && !team.first_message); first.append(h("p", "h3", "First message"));
     const fm = h("textarea"); fm.value = team ? "" : what.members ? what.first || "" : startTyped; fm.spellcheck = false;
     first.append(fm);
     sheet.append(first);
@@ -1402,6 +1491,7 @@
     if (what.members) sheet.append(h("p", "", what.members[0].name + " leads this crew. Each crew has its own lead; no other crew's lead changes."));
     if (what.members) sheet.append(h("p", "d", "Starts in " + what.folder + ", each agent with no options of its own; its own settings decide what it asks you first. The first is the lead."));
     else if (!team) sheet.append(h("p", "d", "A crew picked here starts in the folder Lillignode was started in, each agent with no options of its own; its own settings decide what it asks you first."));
+    if (team) acts.append(btn("Edit setup", "qui", () => { closeReview(); closeStart(); setupSavedAt = 0; openSetup(team.name); }));
     acts.append(btn("Back", "qui", closeReview));
     sheet.append(acts);
     if (why && (toStart || team)) sheet.append(h("p", "why", toStart ? why : "All running"));

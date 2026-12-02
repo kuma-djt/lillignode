@@ -128,6 +128,12 @@ impl TeamAgent {
 pub struct Team {
     pub name: String,
     pub agents: Vec<TeamAgent>,
+    /// The lead's name, one of the agents; none: no lead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lead: Option<String>,
+    /// Whether starting it asks for a first message, each run.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub first_message: bool,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -283,6 +289,22 @@ pub fn save(folder: Option<&Path>, team: Team) -> Result<(), String> {
     private::write_whole(folder, FILE, &text).map_err(|e| format!("{FILE} could not be written ({e})"))
 }
 
+/// Takes the team of this name (in any case) out of the file. Refused,
+/// with why, if the file cannot be read, or holds no such team.
+pub fn remove(folder: Option<&Path>, name: &str) -> Result<(), String> {
+    let Some(folder) = folder else {
+        return Err("Lillignode has nowhere to save, so no team is kept.".to_string());
+    };
+    let mut teams = read(Some(folder))?;
+    let before = teams.len();
+    teams.retain(|t| !same_name(&t.name, name));
+    if teams.len() == before {
+        return Err(format!("There is no team called \"{name}\"."));
+    }
+    let text = serde_json::to_string_pretty(&TeamsFile { teams }).unwrap_or_default();
+    private::write_whole(folder, FILE, &text).map_err(|e| format!("{FILE} could not be written ({e})"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -321,7 +343,12 @@ mod tests {
     #[test]
     fn a_file_others_can_change_is_not_read_and_says_why() {
         let dir = folder("others");
-        let team = Team { name: "pair".into(), agents: vec![agent("Shell", "/work")] };
+        let team = Team {
+            name: "pair".into(),
+            agents: vec![agent("Shell", "/work")],
+            lead: None,
+            first_message: false,
+        };
         write(&dir, std::slice::from_ref(&team));
         assert_eq!(read(Some(&dir)).unwrap(), vec![team.clone()], "as this user writes it, it is read");
         #[cfg(unix)]
@@ -348,7 +375,12 @@ mod tests {
     #[test]
     fn a_file_written_by_hand_is_not_started_if_lillignode_would_not_have_written_it() {
         let dir = folder("by-hand");
-        let team = |name: &str, agents: Vec<TeamAgent>| Team { name: name.into(), agents };
+        let team = |name: &str, agents: Vec<TeamAgent>| Team {
+            name: name.into(),
+            agents,
+            lead: None,
+            first_message: false,
+        };
         let cases: Vec<(Vec<Team>, &str)> = vec![
             (
                 vec![team("web", vec![agent("A", "/a")]), team("WEB", vec![agent("B", "/b")])],
@@ -421,7 +453,7 @@ mod tests {
         // What Lillignode adds for Claude Code is said too.
         let c = TeamAgent { kind: Some("claude-code".into()), args: vec![], ..agent("Claude", "/w") };
         assert_eq!(c.runs(), "claude --session-id <new-id>");
-        let team = Team { name: "web".into(), agents: vec![a.clone()] };
+        let team = Team { name: "web".into(), agents: vec![a.clone()], lead: None, first_message: false };
         let same = digest(&team);
         assert_eq!(same, digest(&team.clone()));
         assert_eq!(same.len(), 16);
@@ -446,12 +478,38 @@ mod tests {
     fn a_team_is_saved_read_back_and_saved_over_by_name_in_any_case() {
         let dir = folder("save");
         assert_eq!(read(Some(&dir)).unwrap(), vec![], "no file: no teams");
-        save(Some(&dir), Team { name: "Web".into(), agents: vec![agent("Claude", "/w/web")] }).unwrap();
-        save(Some(&dir), Team { name: "docs".into(), agents: vec![agent("Codex", "/w/docs")] }).unwrap();
+        save(
+            Some(&dir),
+            Team {
+                name: "Web".into(),
+                agents: vec![agent("Claude", "/w/web")],
+                lead: None,
+                first_message: false,
+            },
+        )
+        .unwrap();
+        save(
+            Some(&dir),
+            Team {
+                name: "docs".into(),
+                agents: vec![agent("Codex", "/w/docs")],
+                lead: None,
+                first_message: false,
+            },
+        )
+        .unwrap();
         let teams = read(Some(&dir)).unwrap();
         assert_eq!(teams.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["Web", "docs"]);
-        save(Some(&dir), Team { name: "web".into(), agents: vec![agent("A", "/a"), agent("B", "/b")] })
-            .unwrap();
+        save(
+            Some(&dir),
+            Team {
+                name: "web".into(),
+                agents: vec![agent("A", "/a"), agent("B", "/b")],
+                lead: None,
+                first_message: false,
+            },
+        )
+        .unwrap();
         let teams = read(Some(&dir)).unwrap();
         assert_eq!(teams.len(), 2, "saved over, not added");
         assert_eq!(find(&teams, "WEB").unwrap().agents.len(), 2);
@@ -462,7 +520,11 @@ mod tests {
     fn a_file_that_cannot_be_read_is_not_written_over() {
         let dir = folder("broken");
         std::fs::write(dir.join(FILE), "{ not json").unwrap();
-        let why = save(Some(&dir), Team { name: "web".into(), agents: vec![agent("A", "/a")] }).unwrap_err();
+        let why = save(
+            Some(&dir),
+            Team { name: "web".into(), agents: vec![agent("A", "/a")], lead: None, first_message: false },
+        )
+        .unwrap_err();
         assert!(why.contains("is not what Lillignode wrote") && why.contains("has not changed it"), "{why}");
         assert_eq!(std::fs::read_to_string(dir.join(FILE)).unwrap(), "{ not json");
         let _ = std::fs::remove_dir_all(&dir);
@@ -475,10 +537,22 @@ mod tests {
         assert!(check_name(&"x".repeat(NAME_MAX + 1)).is_err());
         assert!(check_name("we\u{1b}b").is_err());
         let dir = folder("sizes");
-        assert!(save(Some(&dir), Team { name: "none".into(), agents: vec![] }).is_err());
+        assert!(save(
+            Some(&dir),
+            Team { name: "none".into(), agents: vec![], lead: None, first_message: false }
+        )
+        .is_err());
         let many = (0..=MOST_AGENTS).map(|i| agent(&format!("A{i}"), "/a")).collect();
-        assert!(save(Some(&dir), Team { name: "many".into(), agents: many }).is_err());
-        assert!(save(None, Team { name: "x".into(), agents: vec![agent("A", "/a")] }).is_err());
+        assert!(save(
+            Some(&dir),
+            Team { name: "many".into(), agents: many, lead: None, first_message: false }
+        )
+        .is_err());
+        assert!(save(
+            None,
+            Team { name: "x".into(), agents: vec![agent("A", "/a")], lead: None, first_message: false }
+        )
+        .is_err());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

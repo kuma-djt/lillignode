@@ -1697,7 +1697,7 @@ impl<B: AgentBackend> Engine<B> {
                 folder: e.saved.folder.clone(),
             })
             .collect();
-        Team { name: name.to_string(), agents }
+        Team { name: name.to_string(), agents, lead: None, first_message: false }
     }
 
     /// Which of a team's agents are already open, each matched to one
@@ -1791,6 +1791,23 @@ impl<B: AgentBackend> Engine<B> {
             ) {
                 Ok(()) => out.started.push(agent.label()),
                 Err(why) => out.not_started.push((agent.label(), why.to_string())),
+            }
+        }
+        // The setup's lead leads its crew, where it is running there.
+        if let Some(lead) = team.lead.as_deref() {
+            let key = team
+                .agents
+                .iter()
+                .find(|a| a.name == lead)
+                .and_then(|a| {
+                    self.ws
+                        .entries()
+                        .iter()
+                        .find(|e| e.saved.name == lead && e.saved.folder == a.folder && e.is_running())
+                })
+                .map(Entry::key);
+            if let Some(key) = key.filter(|k| !self.ws.is_lead(*k)) {
+                self.ws.toggle_lead(key);
             }
         }
         if !out.started.is_empty() {

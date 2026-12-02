@@ -1711,6 +1711,74 @@ impl<B: AgentBackend> App<B> {
         }
     }
 
+    /// Something done to a saved setup from the page (see `SetupAsk`): save
+    /// a running crew, take it back, rename or edit it. Nothing is started.
+    pub fn setup_from_page(
+        &mut self,
+        run: &str,
+        ask: &crate::page::SetupAsk,
+        beside: Option<u64>,
+    ) -> (TypedOutcome, String) {
+        if !self.config.page_can_start {
+            return (TypedOutcome::Refused, "This page cannot save setups. Nothing was changed.".to_string());
+        }
+        if run != self.engine.run().to_string() {
+            return (
+                TypedOutcome::Refused,
+                "Lillignode was started again since this page last heard from it. Nothing was changed."
+                    .to_string(),
+            );
+        }
+        let folder = self.board_folder.clone();
+        let done = match ask.action.as_str() {
+            "save" => self.save_setup(folder.as_deref(), &ask.name, beside),
+            "remove" => crate::teams::remove(folder.as_deref(), &ask.name)
+                .map(|()| format!("The setup \"{}\" was taken back.", ask.name)),
+            "update" => update_setup(folder.as_deref(), ask),
+            _ => Err("That cannot be done to a setup".to_string()),
+        };
+        match done {
+            Ok(words) => (TypedOutcome::Sent, words),
+            Err(why) => (TypedOutcome::Refused, format!("{why}. Nothing was changed.")),
+        }
+    }
+
+    /// Saves the running crew of the agent `beside` (the agents running in
+    /// its folder) as a setup named `name`, with its lead. Never over
+    /// another setup of the same name.
+    fn save_setup(
+        &mut self,
+        folder: Option<&std::path::Path>,
+        name: &str,
+        beside: Option<u64>,
+    ) -> Result<String, String> {
+        let name = crate::teams::check_name(name)?;
+        let crew_folder = beside
+            .and_then(|b| {
+                self.engine
+                    .ws
+                    .entries()
+                    .iter()
+                    .find(|e| e.key().number() == b)
+                    .map(|e| e.saved.folder.clone())
+            })
+            .ok_or("That agent is no longer open")?;
+        if crate::teams::read(folder)?.iter().any(|t| crate::teams::same_name(&t.name, &name)) {
+            return Err(format!("There is already a setup called \"{name}\"; give this one another name"));
+        }
+        let mut team = self.engine.team_of_open(&name);
+        team.agents.retain(|a| a.folder == crew_folder);
+        team.lead = self
+            .engine
+            .ws
+            .lead_of(&crew_folder)
+            .and_then(|k| self.engine.ws.by_key(k))
+            .map(|e| e.saved.name.clone());
+        let n = team.agents.len();
+        crate::teams::save(folder, team)?;
+        Ok(format!("Saved as a setup: \"{name}\", {n} {}.", if n == 1 { "agent" } else { "agents" }))
+    }
+
     /// Add one agent to a running crew from the page, when the settings
     /// allow it, with the same guards as starting one.
     pub fn add_to_crew_from_page(
@@ -1932,7 +2000,8 @@ impl<B: AgentBackend> App<B> {
         if agents.is_empty() {
             return Err("No agent was picked. Nothing was started.".to_string());
         }
-        let team = crate::teams::Team { name: "A new crew".to_string(), agents };
+        let team =
+            crate::teams::Team { name: "A new crew".to_string(), agents, lead: None, first_message: false };
         let done = self.engine.start_team(&team, false);
         self.say_events();
         let mut words = if done.started.is_empty() {
@@ -3718,6 +3787,43 @@ fn resolve_folder(launch_dir: &Path, typed: &str) -> PathBuf {
     }
 }
 
+/// Renames and edits a saved setup: only agents it already has are kept
+/// (at least one), the lead is one of them or none, and a new name is not
+/// another setup's.
+fn update_setup(folder: Option<&std::path::Path>, ask: &crate::page::SetupAsk) -> Result<String, String> {
+    let teams = crate::teams::read(folder)?;
+    let mut team = crate::teams::find(&teams, &ask.name)
+        .cloned()
+        .ok_or_else(|| format!("There is no setup called \"{}\"", ask.name))?;
+    let new_name =
+        crate::teams::check_name(if ask.new_name.trim().is_empty() { &ask.name } else { &ask.new_name })?;
+    let renamed = !crate::teams::same_name(&new_name, &team.name);
+    if renamed && teams.iter().any(|t| crate::teams::same_name(&t.name, &new_name)) {
+        return Err(format!("There is already a setup called \"{new_name}\""));
+    }
+    team.agents.retain(|a| ask.keep.iter().any(|k| *k == a.name));
+    if team.agents.is_empty() {
+        return Err("A setup needs at least one agent".to_string());
+    }
+    let lead = ask.lead.trim();
+    team.lead = if lead.is_empty() {
+        None
+    } else if team.agents.iter().any(|a| a.name == lead) {
+        Some(lead.to_string())
+    } else {
+        return Err(format!("\"{lead}\" is not one of its agents, so it cannot lead"));
+    };
+    team.first_message = ask.first_message;
+    let old = team.name.clone();
+    team.name = new_name.clone();
+    crate::teams::save(folder, team)?;
+    if renamed {
+        crate::teams::remove(folder, &old)?;
+        return Ok(format!("Renamed \"{old}\" to \"{new_name}\", and saved its changes."));
+    }
+    Ok(format!("Saved the changes to \"{new_name}\"."))
+}
+
 /// The folder a crew works in, from the page: a full path on a local drive
 /// (never a network or device path, which is not touched at all), to a
 /// folder that is there. Checked as it resolves, links followed: refused if
@@ -4176,6 +4282,8 @@ mod tests {
                     folder: folder.join("gone"),
                 },
             ],
+            lead: None,
+            first_message: false,
         };
         crate::teams::save(Some(&folder), team).unwrap();
         type_name(&mut app, "docs");
@@ -4328,6 +4436,63 @@ mod tests {
     }
 
     #[test]
+    fn a_crew_is_saved_as_a_setup_then_renamed_and_edited_from_the_page() {
+        let folder = std::env::temp_dir().join(format!("lillignode-app-setup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        let mut app = app_with_claude_agents(2);
+        app.board_folder = Some(folder.clone());
+        let run = app.engine.run().to_string();
+        let first = app.engine.ws.entries()[0].key();
+        app.engine.ws.toggle_lead(first);
+        let beside = Some(first.number());
+        let ask = |action: &str, name: &str| crate::page::SetupAsk {
+            action: action.into(),
+            name: name.into(),
+            ..Default::default()
+        };
+        let (outcome, words) = app.setup_from_page(&run, &ask("save", "Checkout crew"), beside);
+        assert!(outcome == TypedOutcome::Refused && words.contains("cannot save setups"), "{words}");
+        app.config.page_can_start = true;
+        let (outcome, words) = app.setup_from_page(&run, &ask("save", "Checkout crew"), beside);
+        assert_eq!(outcome, TypedOutcome::Sent, "{words}");
+        let saved = crate::teams::read(Some(&folder)).unwrap();
+        assert_eq!(saved[0].lead.as_deref(), Some(app.engine.ws.entries()[0].saved.name.as_str()));
+        // Never over another of the same name.
+        let (outcome, words) = app.setup_from_page(&run, &ask("save", "checkout CREW"), beside);
+        assert!(outcome == TypedOutcome::Refused && words.contains("already a setup"), "{words}");
+        // Undo takes it back.
+        let (outcome, _) = app.setup_from_page(&run, &ask("remove", "Checkout crew"), None);
+        assert_eq!(outcome, TypedOutcome::Sent);
+        assert!(crate::teams::read(Some(&folder)).unwrap().is_empty());
+        // Saved again, then renamed and edited: one agent kept, no lead, a first message each run.
+        app.setup_from_page(&run, &ask("save", "Checkout crew"), beside);
+        let kept = saved[0].agents[0].name.clone();
+        let edit = crate::page::SetupAsk {
+            action: "update".into(),
+            name: "Checkout crew".into(),
+            new_name: "Shop".into(),
+            keep: vec![kept.clone()],
+            lead: String::new(),
+            first_message: true,
+        };
+        let (outcome, words) = app.setup_from_page(&run, &edit, None);
+        assert_eq!(outcome, TypedOutcome::Sent, "{words}");
+        let now = crate::teams::read(Some(&folder)).unwrap();
+        assert_eq!(now.len(), 1);
+        assert_eq!(
+            (now[0].name.as_str(), now[0].agents.len(), now[0].lead.clone(), now[0].first_message),
+            ("Shop", 1, None, true)
+        );
+        // A lead that is not one of its agents, or keeping none, is refused.
+        let bad = crate::page::SetupAsk { lead: "nobody".into(), name: "Shop".into(), ..edit.clone() };
+        assert_eq!(app.setup_from_page(&run, &bad, None).0, TypedOutcome::Refused);
+        let none = crate::page::SetupAsk { keep: vec![], name: "Shop".into(), ..edit };
+        assert_eq!(app.setup_from_page(&run, &none, None).0, TypedOutcome::Refused);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
     fn a_team_is_started_from_the_page_only_when_the_settings_allow_it() {
         let folder = std::env::temp_dir().join(format!("lillignode-app-teams-page-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
@@ -4393,7 +4558,12 @@ mod tests {
         app.engine.ws.start_as_named("claude", folder.join("w")).unwrap();
         let a = app.engine.team_of_open("x").agents[2].clone();
         // Two alike, one of them open: one is already open, one is started.
-        let team = crate::teams::Team { name: "pair".into(), agents: vec![a.clone(), a.clone()] };
+        let team = crate::teams::Team {
+            name: "pair".into(),
+            agents: vec![a.clone(), a.clone()],
+            lead: None,
+            first_message: false,
+        };
         crate::teams::save(Some(&folder), team.clone()).unwrap();
         app.act(Action::ShowTwo);
         let before = (app.engine.ws.focused().unwrap().label(), app.engine.ws.pair());

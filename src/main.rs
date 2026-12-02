@@ -696,7 +696,9 @@ fn main() -> ExitCode {
                 Msg::Acted(acted) if acted.asked.elapsed() > page::ANSWER_WITHIN => {}
                 Msg::Started(started) if started.asked.elapsed() > page::ANSWER_WITHIN => {}
                 Msg::Started(started) => {
-                    let (outcome, words) = if started.members.is_empty() {
+                    let (outcome, words) = if let Some(ask) = &started.setup {
+                        app.setup_from_page(&started.run, ask, started.beside)
+                    } else if started.members.is_empty() {
                         app.start_team_from_page(&started.run, &started.name, &started.shown, &started.crew)
                     } else if let Some(beside) = started.beside {
                         app.add_to_crew_from_page(&started.run, beside, &started.members, started.helper)

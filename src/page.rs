@@ -175,6 +175,8 @@ pub struct Started {
     /// helper of the crew's lead.
     pub beside: Option<u64>,
     pub helper: bool,
+    /// Or something done to a saved setup (see `SetupAsk`); nothing starts.
+    pub setup: Option<SetupAsk>,
     /// When it arrived.
     pub asked: Instant,
     /// Where to say what became of it.
@@ -970,6 +972,8 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
                     "teams": teams.iter().map(|t| json!({
                         "name": t.name,
                         "shown": crate::teams::digest(t),
+                        "lead": t.lead,
+                        "first_message": t.first_message,
                         "agents": t.agents.iter().map(|a| json!({
                             "label": a.label(),
                             "runs": a.runs(),
@@ -1151,6 +1155,28 @@ struct StartBody {
     beside: Option<u64>,
     #[serde(default)]
     helper: bool,
+    #[serde(default)]
+    setup: Option<SetupAsk>,
+}
+
+/// Something done to a saved setup from the page: `save` the crew of the
+/// agent `beside` under `name`; `remove` it (Undo); or `update` it: renamed
+/// to `new_name`, keeping only the agents named in `keep`, with `lead` and
+/// `first_message`. Names only, never a command.
+#[derive(Deserialize, Clone, Debug, Default)]
+#[serde(deny_unknown_fields)]
+pub struct SetupAsk {
+    pub action: String,
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub new_name: String,
+    #[serde(default)]
+    pub keep: Vec<String>,
+    #[serde(default)]
+    pub lead: String,
+    #[serde(default)]
+    pub first_message: bool,
 }
 
 /// One member of a new crew: its kind and its name. Never a command.
@@ -1179,6 +1205,7 @@ fn take_started(stream: &TcpStream, body: &[u8], starting: &Starting, token: &st
         folder: sent.folder,
         members: sent.members.into_iter().take(16).map(|m| (m.kind, m.name)).collect(),
         beside: sent.beside,
+        setup: sent.setup,
         helper: sent.helper,
         asked: Instant::now(),
         answer,
