@@ -271,7 +271,7 @@ pub fn serve(state: &Path, withheld: Vec<String>, given: Vec<(String, String)>) 
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => break Err("the host's own channel ended".into()),
         }
-        if window.is_none() && held.is_empty() && alone_since.is_some_and(|t| t.elapsed() >= IDLE) {
+        if time_to_end(window.as_ref(), held.is_empty(), &mut alone_since, IDLE) {
             break Ok(());
         }
     };
@@ -281,6 +281,21 @@ pub fn serve(state: &Path, withheld: Vec<String>, given: Vec<(String, String)>) 
     }
     drop(agents);
     result
+}
+
+/// Whether the host ends now: no window, nothing held, and alone for `idle`.
+fn time_to_end(
+    window: Option<&TcpStream>,
+    nothing_held: bool,
+    alone_since: &mut Option<Instant>,
+    idle: Duration,
+) -> bool {
+    // A window can be lost without its reader's word (a write to it failed first, and the word
+    // is then ignored): with no window, being alone starts now if it had not, so the host ends.
+    if window.is_none() && alone_since.is_none() {
+        *alone_since = Some(Instant::now());
+    }
+    window.is_none() && nothing_held && alone_since.is_some_and(|t| t.elapsed() >= idle)
 }
 
 fn say(window: &mut Option<TcpStream>, v: Value) {
@@ -577,6 +592,31 @@ fn detached(cmd: &mut std::process::Command, _leave_job: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A window can be lost on a failed write before its reader says it is
+    /// gone; the reader's word is then ignored. The host must still end.
+    #[test]
+    fn a_window_lost_on_a_failed_write_still_lets_the_host_end() {
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let peer = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (stream, _) = listener.accept().unwrap();
+        drop(peer);
+        let mut window = Some(stream);
+        let mut alone_since = None; // attached: not alone
+                                    // Writes to the closed window fail within a moment, and the window is let go.
+        for _ in 0..200 {
+            say(&mut window, json!({ "out": 1, "b": "x".repeat(4096) }));
+            if window.is_none() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(window.is_none(), "the failed write let the window go");
+        // Its reader's "gone" then finds no window, as in the loop, and changes nothing.
+        let first = time_to_end(window.as_ref(), true, &mut alone_since, Duration::ZERO);
+        let second = time_to_end(window.as_ref(), true, &mut alone_since, Duration::ZERO);
+        assert!(first || second, "with no window and nothing held, the host ends");
+    }
 
     #[test]
     fn base64_goes_there_and_back_for_every_length() {
