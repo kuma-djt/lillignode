@@ -1005,6 +1005,8 @@ impl<B: AgentBackend> Engine<B> {
             made_at: SystemTime::now(),
             state: crate::handoff::CardState::Waiting,
             seat_key: None,
+            extra: None,
+            proposal: None,
         };
         let (id, to, from) = (card.id.clone(), card.to.clone(), card.from.clone());
         cards.add(card)?;
@@ -1015,6 +1017,163 @@ impl<B: AgentBackend> Engine<B> {
     /// The person approved, undid or dismissed a hand-off on the page.
     /// `check` is the check of the words the page showed: a card whose
     /// words are not those is refused. Returns what to say.
+    /// The person's reply to a card an agent raised for them: a choice among
+    /// its options ("choose", with `choice`), finished work accepted or sent
+    /// back ("accept", "send-back"), or agents to start ("approve-all",
+    /// "start-one", "not-now"). The card goes once answered. A sender that
+    /// waits gets the answer as its tool's result; any other gets one line,
+    /// under the tell_sender rules. Agents start only for a sender tied to
+    /// its seat (see `seat_tied`), in that sender's folder, and only as the
+    /// card listed them. Returns what to say.
+    pub fn card_reply(
+        &mut self,
+        id: &str,
+        check: &str,
+        action: &str,
+        choice: Option<usize>,
+    ) -> Result<String, String> {
+        use crate::handoff::CardState;
+        let (card, state_dir) = {
+            let Some((cards, dir)) = &self.handoffs else { return Err("hand-offs are off".into()) };
+            let card = cards.cards.iter().find(|c| c.id == id).ok_or("there is no such card")?;
+            if card.check() != check {
+                return Err("the card is not the one the page showed; look again".into());
+            }
+            if !card.to.trim().eq_ignore_ascii_case(crate::connector::TO_YOU)
+                || !matches!(card.state, CardState::Waiting | CardState::NotSent(_))
+            {
+                return Err("that card cannot be answered".into());
+            }
+            (card.clone(), dir.clone())
+        };
+        let extra = card.extra.clone().unwrap_or_default();
+        let title: String = card.words.lines().next().unwrap_or("").chars().take(80).collect();
+        let tied = card.from.as_deref().is_some_and(|f| self.ws.seat_tied(f, card.seat_key.as_deref()));
+        let (said, note): (String, Option<String>) = match action {
+            "choose" => {
+                let options: Vec<String> = extra["options"]
+                    .as_array()
+                    .map(|a| a.iter().filter_map(|o| o.as_str().map(str::to_string)).collect())
+                    .unwrap_or_default();
+                let chosen = choice.and_then(|i| options.get(i)).ok_or("choose one of its options")?.clone();
+                if extra["wait"].as_bool() == Some(true) {
+                    if let Some(proposal) = card.proposal.as_deref() {
+                        let file = crate::handoff::answer_file(&state_dir, proposal);
+                        let folder = file.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
+                        std::fs::create_dir_all(&folder)
+                            .map_err(|e| format!("the answer could not be kept ({e})"))?;
+                        let name =
+                            file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                        crate::private::write_whole(
+                            &folder,
+                            &name,
+                            &serde_json::json!({ "choice": chosen }).to_string(),
+                        )
+                        .map_err(|e| format!("the answer could not be kept ({e})"))?;
+                        (format!("Chose \"{chosen}\": it goes back to the agent that asked."), None)
+                    } else {
+                        (
+                            format!("Chose \"{chosen}\"."),
+                            Some(format!("The person chose \"{chosen}\" on your card \"{title}\".")),
+                        )
+                    }
+                } else {
+                    (
+                        format!("Chose \"{chosen}\"."),
+                        Some(format!("The person chose \"{chosen}\" on your card \"{title}\".")),
+                    )
+                }
+            }
+            "accept" if extra["finished"].is_object() => {
+                ("Accepted.".into(), Some(format!("The person accepted your finished work: \"{title}\".")))
+            }
+            "send-back" if extra["finished"].is_object() => (
+                "Sent back: the agent is told; say in its pane what to change.".into(),
+                Some(format!(
+                    "The person sent back your finished work: \"{title}\". They will say what to change."
+                )),
+            ),
+            "approve-all" | "start-one" if extra["start"].is_array() => {
+                if !tied {
+                    return Err("only an agent's own connector can ask to start agents; this card is not tied to one, so nothing was started".into());
+                }
+                let sender = card
+                    .from
+                    .as_deref()
+                    .and_then(|f| self.handoff_target(f))
+                    .and_then(|k| self.ws.by_key(k))
+                    .ok_or("the agent that asked is no longer open")?;
+                let folder = sender.saved.folder.clone();
+                let all: Vec<serde_json::Value> = extra["start"].as_array().cloned().unwrap_or_default();
+                let take = if action == "start-one" { 1 } else { all.len() };
+                let mut agents = Vec::new();
+                for a in all.iter().take(take) {
+                    let kind = a["kind"].as_str().unwrap_or("");
+                    let (command, word, short) = match kind {
+                        "Claude Code" => ("claude", "claude-code", "claude"),
+                        "Codex" => ("codex", "codex", "codex"),
+                        "Grok Build" => ("grok", "program", "grok"),
+                        _ => return Err("that card asks for an agent Lillignode does not know".into()),
+                    };
+                    // The model as the card showed it: Claude Code and Codex take it as --model.
+                    let args = match (a["model"].as_str(), command) {
+                        (Some(m), "claude" | "codex") => vec!["--model".to_string(), m.to_string()],
+                        _ => Vec::new(),
+                    };
+                    agents.push(crate::teams::TeamAgent {
+                        name: short.into(),
+                        command: command.into(),
+                        kind: Some(word.into()),
+                        args,
+                        folder: folder.clone(),
+                    });
+                }
+                let done = self.start_crew(&agents);
+                let started: Vec<String> = done
+                    .iter()
+                    .filter_map(|(_, k)| k.as_ref().ok())
+                    .filter_map(|k| self.ws.by_key(*k))
+                    .map(Entry::label)
+                    .collect();
+                let not: Vec<String> =
+                    done.iter().filter_map(|(l, k)| k.as_ref().err().map(|w| format!("{l}: {w}"))).collect();
+                let mut words = if started.is_empty() {
+                    "Started nothing.".to_string()
+                } else {
+                    format!("Started {}.", started.join(", "))
+                };
+                if !not.is_empty() {
+                    words.push_str(&format!(" Not started: {}.", not.join("; ")));
+                }
+                let note = format!(
+                    "The person approved starting {}: {}.",
+                    started.len(),
+                    if started.is_empty() { "none started".to_string() } else { started.join(", ") }
+                );
+                (words, Some(note))
+            }
+            "not-now" if extra["start"].is_array() => (
+                "Not now: nothing was started.".into(),
+                Some("The person said not now to starting more agents. Nothing was started.".into()),
+            ),
+            _ => return Err("that cannot be done to this card".into()),
+        };
+        if let Some((cards, _)) = &mut self.handoffs {
+            if let Some(c) = cards.get_mut(id) {
+                c.state = CardState::Dismissed;
+            }
+            cards.finished();
+        }
+        if let (true, Some(note)) = (tied, note) {
+            let first =
+                self.notes.as_mut().is_some_and(|n| n.told.insert((id.to_string(), action.to_string())));
+            if first {
+                self.note_to_sender(card.from.as_deref(), &note);
+            }
+        }
+        Ok(said)
+    }
+
     pub fn handoff_act(
         &mut self,
         id: &str,
@@ -2896,6 +3055,78 @@ mod tests {
         e.handoff_act(&id, &check, "hold", SystemTime::now()).unwrap();
         e.tend_notes(std::time::Instant::now());
         assert!(got(&sent).iter().all(|(n, _)| *n != 2), "b needs you: nothing typed into it");
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    /// A card raised for the person by b, carrying `extra`, tied to b's seat or not.
+    fn raised(e: &mut Engine<Fake>, extra: serde_json::Value, tied: bool) -> String {
+        let id = e
+            .propose_handoff(Some("b".into()), "you".into(), "Decision: the address step\n\nwords".into())
+            .unwrap();
+        e.ws.give_seat_key("b", "key-b");
+        if let Some((cards, _)) = &mut e.handoffs {
+            let c = cards.get_mut(&id).unwrap();
+            c.extra = Some(crate::handoff::checked_extra(&extra).unwrap());
+            c.seat_key = tied.then(|| "key-b".to_string());
+        }
+        id
+    }
+
+    #[test]
+    fn a_choice_goes_back_as_one_line_and_agents_start_only_from_a_tied_card() {
+        let (mut e, sent) = engine_and_sent(&["state=idle", "state=idle"]);
+        let folder = std::env::temp_dir().join(format!("lillignode-reply-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&folder).unwrap();
+        e.allow_handoffs(folder.clone());
+        e.tell_senders();
+        // Options, not waiting: one line to b once it is free.
+        let id =
+            raised(&mut e, serde_json::json!({ "options": ["Keep it", "Drop it"], "recommended": 0 }), true);
+        let check = card_of(&e, &id).check();
+        assert!(e.card_reply(&id, &check, "choose", Some(5)).is_err(), "only one of its options");
+        assert_eq!(e.card_reply(&id, &check, "choose", Some(1)).unwrap(), "Chose \"Drop it\".");
+        e.tend_notes(std::time::Instant::now());
+        assert!(
+            got(&sent).iter().any(|(n, t)| *n == 2
+                && t.contains("The person chose \"Drop it\" on your card \"Decision: the address step\"")),
+            "{:?}",
+            got(&sent)
+        );
+        assert!(e.card_reply(&id, &check, "choose", Some(0)).is_err(), "answered once");
+        // Agents: not from a card that is not tied to its sender's seat.
+        let before = e.ws.entries().len();
+        let id = raised(
+            &mut e,
+            serde_json::json!({ "start": [{ "kind": "Codex" }, { "kind": "Claude Code" }] }),
+            false,
+        );
+        let check = card_of(&e, &id).check();
+        assert!(e.card_reply(&id, &check, "approve-all", None).unwrap_err().contains("nothing was started"));
+        assert_eq!(e.ws.entries().len(), before);
+        // Tied: Start 1 now starts only the first, in b's folder.
+        let b_folder = e.ws.entries().iter().find(|x| x.name() == "b").unwrap().saved.folder.clone();
+        let made = !b_folder.exists();
+        std::fs::create_dir_all(&b_folder).unwrap();
+        let id = raised(
+            &mut e,
+            serde_json::json!({ "start": [{ "kind": "Codex", "model": "o9" }, { "kind": "Claude Code" }] }),
+            true,
+        );
+        let check = card_of(&e, &id).check();
+        let said = e.card_reply(&id, &check, "start-one", None).unwrap();
+        assert!(said.starts_with("Started codex"), "{said}");
+        assert_eq!(e.ws.entries().len(), before + 1);
+        let new = e.ws.entries().last().unwrap();
+        assert_eq!(new.saved.args, ["--model", "o9"]);
+        assert_eq!(new.saved.folder, b_folder);
+        if made {
+            let _ = std::fs::remove_dir(&b_folder);
+        }
+        // Finished work: accept and send back are only for finished work.
+        let id = raised(&mut e, serde_json::json!({ "finished": { "asked": "a", "waits": true } }), true);
+        let check = card_of(&e, &id).check();
+        assert!(e.card_reply(&id, &check, "approve-all", None).is_err());
+        assert_eq!(e.card_reply(&id, &check, "accept", None).unwrap(), "Accepted.");
         let _ = std::fs::remove_dir_all(folder);
     }
 

@@ -119,7 +119,8 @@
   // Agents whose Needs-you is not a card, plus cards waiting on the person's decision here.
   // A card held, on hold, sent, or the Hub's own is not counted, and carries no "!".
   const counted = (c) => !c.sent && !c.hub_only && (c.status === "queued" || c.status === "more");
-  const handWaiting = (c) => c.state === "waiting" || c.state === "not-sent"; // held here still waits: still counted
+  const quietRecord = (c) => !!(c.extra && c.extra.finished && c.extra.finished.waits === false);
+  const handWaiting = (c) => (c.state === "waiting" || c.state === "not-sent") && !quietRecord(c); // held here still waits: still counted; a record that waits on nobody does not
   function decideCards() {
     const hand = state && state.handoffs ? state.handoffs.cards.filter(handWaiting) : [];
     const dec = board && board.decide ? board.decide.filter(counted) : [];
@@ -631,9 +632,34 @@
       const card = h("div", "card"); card.tabIndex = 0; card.dataset.id = c.id;
       const [first, ...rest] = shownWords(c.words).split("\n");
       const ti = h("div", "ti"); ti.append(sign("need"), h("span", "", first)); card.append(ti);
-      const body = rest.join("\n").trim(); if (body) card.append(h("div", "rec", body));
+      const x = c.extra || {};
+      const f = x.finished;
+      // Finished work: its record as a labelled list, with Where in full. Accept · Send back.
+      if (f) {
+        const list = h("dl", "quote parts");
+        for (const [label, k] of [["Asked", "asked"], ["Why", "why"], ["Changed", "changed"], ["Before", "before"], ["After", "after"], ["Checked", "checked"], ["Where", "path"]]) if (f[k]) list.append(h("dt", "", label), h("dd", "", f[k]));
+        card.append(list);
+      } else if (x.start) {
+        // Agents to start: the count, each kind and model, and the limit it counts against (not reported).
+        const list = h("div", "grp");
+        for (const a of x.start) { const li = h("div", "li"); li.append(ico(progOfName(a.kind), false), h("span", "", a.kind), h("span", "d", a.model || "its default model"), h("span", "d v", "limit: not reported")); list.append(li); }
+        const why = rest.join("\n").split("\n- ")[0].trim(); if (why) card.append(h("div", "rec", why));
+        card.append(list);
+      } else {
+        const body = rest.join("\n").trim(); if (body) card.append(h("div", "rec", body));
+      }
       card.append(h("div", "meta", (c.from ? "says it is from " + c.from : "sender not said") + " · " + short(since(c.made_at))));
-      if (state.handoffs.token) { const acts = h("div", "acts"); acts.append(h("span", "grow"), btn("Got it", "sec", () => hand({ action: "dismiss", id: c.id, check: c.check }))); card.append(acts); }
+      if (state.handoffs.token) {
+        const acts = h("div", "acts");
+        const reply = (action, extra) => hand(Object.assign({ action, id: c.id, check: c.check }, extra || {}));
+        if (x.options) {
+          // The agent's options; the one it recommends is marked and says so.
+          x.options.forEach((o, i) => { const b = btn(o, x.recommended === i ? "pri" : "sec", () => reply("choose", { choice: i })); if (x.recommended === i) b.append(h("span", "tag", " recommended")); acts.append(b); });
+        } else if (f) acts.append(btn("Accept", "pri", () => reply("accept")), btn("Send back", "sec", () => reply("send-back")));
+        else if (x.start) acts.append(btn("Approve all " + x.start.length, "pri", () => reply("approve-all")), btn("Start 1 now", "sec", () => reply("start-one")), h("span", "grow"), btn("Not now", "qui", () => reply("not-now")));
+        else acts.append(h("span", "grow"), btn("Got it", "sec", () => hand({ action: "dismiss", id: c.id, check: c.check })));
+        card.append(acts);
+      }
       return card;
     }
     if (c.state === "sending") { const n = h("div", "note"); n.append(h("span", "dot"), h("span", "grow", "Typed into " + c.sent_to + ". Enter follows once it has taken the words in.")); return n; }
@@ -771,6 +797,13 @@
       off.append(li);
     }
     box.append(off);
+    // Finished work that waits on nobody: a row each, with where it is in full.
+    const done = (state.handoffs ? state.handoffs.cards : []).filter((c) => quietRecord(c) && c.state !== "dismissed" && state.agents.some((x) => x.folder === lead.folder && c.from && (c.from === x.label || c.from.startsWith(x.name + " ("))));
+    if (done.length) {
+      const fin = h("div", "grp"); fin.append(h("p", "h3", "Finished"));
+      for (const c of done) { const li = h("div", "li"); const f = c.extra.finished; li.append(sign("done"), h("span", "wk", shownWords(c.words).split("\n")[0].replace(/^Result: /, "")), h("span", "age v", ago(c.made_at))); fin.append(li); if (f.path) fin.append(h("p", "d mono", f.path)); }
+      box.append(fin);
+    }
     const out = h("div", "grp"); out.append(h("p", "h3", "Still out"));
     const sentTo = new Set(hands.filter((c) => c.state === "sent").map((c) => c.to_label));
     const busy = state.agents.filter((x) => x.key !== lead.key && x.running && (x.helper_of === lead.name && x.folder === lead.folder || sentTo.has(x.label)) && stateOf(x) === "work");
@@ -901,7 +934,7 @@
     // Told apart by form, not by headings: a decide card has its "!", a to-do a circle, a note a dot.
     // First, each agent that needs you: its own question, as a card. One card per agent, as the header counts them.
     for (const a of asking) boardEl.append(questionCard(a));
-    for (const c of [...hands].reverse()) boardEl.append(handoffCard(c));
+    for (const c of [...hands].reverse()) if (!quietRecord(c)) boardEl.append(handoffCard(c));
     decide.forEach((c) => boardEl.append(boardCard(c)));
     yours.forEach((c) => boardEl.append(todoCard(c)));
     know.forEach((c) => boardEl.append(noteCard(c)));

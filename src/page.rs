@@ -199,6 +199,8 @@ pub struct Handed {
     pub to: String,
     pub from: String,
     pub words: String,
+    /// For a reply to a card with options: which one, from 0.
+    pub choice: Option<usize>,
     pub asked: Instant,
     pub answer: mpsc::Sender<TypedAnswer>,
 }
@@ -1262,6 +1264,8 @@ struct HandoffBody {
     from: String,
     #[serde(default)]
     words: String,
+    #[serde(default)]
+    choice: Option<usize>,
 }
 
 /// A hand-off acted on from this page: check its token, pass it on, and
@@ -1281,6 +1285,7 @@ fn take_handed(stream: &TcpStream, body: &[u8], handing: &Handing, token: &str) 
         to: sent.to,
         from: sent.from,
         words: sent.words,
+        choice: sent.choice,
         asked: Instant::now(),
         answer,
     };
@@ -1526,6 +1531,8 @@ fn handoff_json(h: &crate::snapshot::HandoffCopy) -> Value {
         // Held back by the person's unfinished line in that agent.
         "waiting_for": h.waiting_for,
         "checklist": h.checklist,
+        // What a card raised for the person carries besides its words, as Lillignode checked it.
+        "extra": c.extra,
     })
 }
 

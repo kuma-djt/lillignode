@@ -118,6 +118,13 @@ pub struct Card {
     /// The key the connector gave with the proposal: Lillignode's own key for
     /// that seat, for this launch. Never shown. Ties the card to its sender.
     pub seat_key: Option<String>,
+    /// What a card raised for the person carries besides its words, checked
+    /// when it is read (see `checked_extra`): a finished-work record,
+    /// options with one recommended, or agents to start. Shown on the page.
+    pub extra: Option<Value>,
+    /// The proposal's own id (its file's name), where an answer for a
+    /// sender that waits is left (see `answer_file`).
+    pub proposal: Option<String>,
 }
 
 impl Card {
@@ -189,6 +196,22 @@ pub fn propose(
     seat_key: Option<&str>,
     words: &str,
 ) -> Result<PathBuf, String> {
+    propose_with(state, to, from, seat_key, words, None)
+}
+
+/// As `propose`, with what a card for the person carries besides its words
+/// (see `checked_extra`). Returns the proposal's file.
+pub fn propose_with(
+    state: &Path,
+    to: &str,
+    from: Option<&str>,
+    seat_key: Option<&str>,
+    words: &str,
+    extra: Option<&Value>,
+) -> Result<PathBuf, String> {
+    if let Some(extra) = extra {
+        checked_extra(extra)?;
+    }
     if let Some(why) = bad_words(words) {
         return Err(why);
     }
@@ -203,7 +226,8 @@ pub fn propose(
     }
     let id = uuid::Uuid::new_v4().simple().to_string();
     let text =
-        json!({ "version": 1, "to": to, "from": from, "words": words, "seat_key": seat_key }).to_string();
+        json!({ "version": 1, "to": to, "from": from, "words": words, "seat_key": seat_key, "extra": extra })
+            .to_string();
     if text.len() as u64 > MOST_FILE {
         return Err("the hand-off is too long to keep; make the words shorter".into());
     }
@@ -229,6 +253,11 @@ pub fn propose(
 /// and becomes a card, or a reason it was refused. Nothing in the folder is
 /// followed or run.
 pub fn take_in(state: &Path, now: SystemTime) -> Vec<Result<Card, String>> {
+    take_in_named(state, now).into_iter().map(|(_, c)| c).collect()
+}
+
+/// As `take_in`, with each proposal's own id (its file's name).
+pub fn take_in_named(state: &Path, now: SystemTime) -> Vec<(String, Result<Card, String>)> {
     let dir = folder(state);
     let Ok(entries) = std::fs::read_dir(&dir) else { return Vec::new() };
     let mut found: Vec<(SystemTime, PathBuf)> = entries
@@ -252,10 +281,16 @@ pub fn take_in(state: &Path, now: SystemTime) -> Vec<Result<Card, String>> {
             Some(text)
         });
         let _ = std::fs::remove_file(&path);
-        out.push(match read {
+        let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
+        let card = match read {
             None => Err("a hand-off that was too large, or could not be read, was refused".into()),
-            Some(text) => card_from(&text, now),
-        });
+            Some(text) => card_from(&text, now).map(|mut c| {
+                c.proposal =
+                    (stem.len() == 32 && stem.chars().all(|c| c.is_ascii_hexdigit())).then(|| stem.clone());
+                c
+            }),
+        };
+        out.push((stem, card));
     }
     out
 }
@@ -278,7 +313,104 @@ fn card_from(text: &str, now: SystemTime) -> Result<Card, String> {
         made_at: now,
         state: CardState::Waiting,
         seat_key: v["seat_key"].as_str().filter(|k| k.len() <= 64).map(str::to_string),
+        extra: match &v["extra"] {
+            Value::Null => None,
+            extra => Some(
+                checked_extra(extra).map_err(|why| format!("a card for {} was refused: {why}", clip(to)))?,
+            ),
+        },
+        proposal: None,
     })
+}
+
+/// The agent kinds a card may ask to start: the ones Lillignode knows.
+const START_KINDS: [&str; 3] = ["Claude Code", "Codex", "Grok Build"];
+/// The most agents one card may ask to start.
+pub const MOST_TO_START: usize = 6;
+
+/// What a card for the person may carry besides its words, rebuilt from
+/// only the fields Lillignode knows, each checked; anything else refused:
+/// `finished` (asked, why, changed, before, after, checked: text; path:
+/// a path; waits: whether it waits on the person), `options` (2 to 4, at
+/// most one `recommended`; `wait`: the sender waits for the choice), or
+/// `start` (1 to 6 agents, each a known kind and a model name or none).
+pub fn checked_extra(extra: &Value) -> Result<Value, String> {
+    let text = |v: &Value, most: usize, what: &str| -> Result<Option<String>, String> {
+        match v {
+            Value::Null => Ok(None),
+            Value::String(s) if s.chars().count() <= most && bad_words(s).is_none() => {
+                Ok(Some(s.trim().to_string()))
+            }
+            _ => Err(format!("{what} must be text of at most {most} characters, with no control characters")),
+        }
+    };
+    if !extra["finished"].is_null() {
+        let f = &extra["finished"];
+        let mut out = serde_json::Map::new();
+        for k in ["asked", "why", "changed", "before", "after", "checked"] {
+            if let Some(t) = text(&f[k], 600, k)? {
+                out.insert(k.into(), Value::String(t));
+            }
+        }
+        if let Some(p) = text(&f["path"], 300, "path")? {
+            out.insert("path".into(), Value::String(p));
+        }
+        out.insert("waits".into(), Value::Bool(f["waits"].as_bool().unwrap_or(true)));
+        return Ok(json!({ "finished": out }));
+    }
+    if !extra["options"].is_null() {
+        let Some(all) = extra["options"].as_array().filter(|a| (2..=4).contains(&a.len())) else {
+            return Err("give 2 to 4 options".into());
+        };
+        let mut options = Vec::new();
+        for o in all {
+            options.push(text(o, 120, "an option")?.filter(|t| !t.is_empty()).ok_or("an option is empty")?);
+        }
+        let recommended = match &extra["recommended"] {
+            Value::Null => None,
+            v => Some(
+                v.as_u64()
+                    .filter(|i| (*i as usize) < options.len())
+                    .ok_or("recommended must be the number of one option, from 0")?,
+            ),
+        };
+        return Ok(
+            json!({ "options": options, "recommended": recommended, "wait": extra["wait"].as_bool().unwrap_or(false) }),
+        );
+    }
+    if !extra["start"].is_null() {
+        let Some(all) = extra["start"].as_array().filter(|a| (1..=MOST_TO_START).contains(&a.len())) else {
+            return Err(format!("ask to start 1 to {MOST_TO_START} agents"));
+        };
+        let mut start = Vec::new();
+        for a in all {
+            let kind = a["kind"]
+                .as_str()
+                .and_then(|k| START_KINDS.iter().find(|n| n.eq_ignore_ascii_case(k.trim())))
+                .ok_or("each agent's kind must be Claude Code, Codex or Grok Build")?;
+            let model = match &a["model"] {
+                Value::Null => None,
+                Value::String(m)
+                    if !m.is_empty()
+                        && m.len() <= 40
+                        && m.chars().all(|c| c.is_ascii_alphanumeric() || "._-:".contains(c)) =>
+                {
+                    Some(m.clone())
+                }
+                _ => return Err("a model is a name of at most 40 letters, digits, . _ - or :".into()),
+            };
+            start.push(json!({ "kind": kind, "model": model }));
+        }
+        return Ok(json!({ "start": start }));
+    }
+    Err("a card carries finished work, options, or agents to start".into())
+}
+
+/// Where the answer to a proposal whose sender waits is left: the state
+/// folder's `handoff-answers`, by the proposal's id. Read by the
+/// connector, never by anyone else.
+pub fn answer_file(state: &Path, proposal: &str) -> PathBuf {
+    state.join("handoff-answers").join(format!("{proposal}.json"))
 }
 
 /// Names are shown, never long: at most 80 characters, no control ones.
@@ -349,6 +481,43 @@ mod tests {
     use super::*;
 
     #[test]
+    fn what_a_card_carries_is_rebuilt_from_known_fields_and_checked() {
+        let f = checked_extra(
+            &json!({ "finished": { "asked": "a", "path": "C:\\w\\x", "waits": false, "evil": "y" } }),
+        )
+        .unwrap();
+        assert_eq!(
+            f,
+            json!({ "finished": { "asked": "a", "path": "C:\\w\\x", "waits": false } }),
+            "unknown fields are dropped"
+        );
+        assert!(checked_extra(&json!({ "finished": { "why": "x".repeat(601) } })).is_err());
+        assert!(
+            checked_extra(&json!({ "finished": { "why": "a\u{1b}[2J" } })).is_err(),
+            "no control characters"
+        );
+        let o = checked_extra(&json!({ "options": ["Keep it", "Drop it"], "recommended": 1, "wait": true }))
+            .unwrap();
+        assert_eq!(o["recommended"], 1);
+        assert!(checked_extra(&json!({ "options": ["only one"] })).is_err());
+        assert!(checked_extra(&json!({ "options": ["a", "b"], "recommended": 2 })).is_err());
+        let st = checked_extra(
+            &json!({ "start": [{ "kind": "codex", "model": "o9-mini" }, { "kind": "Claude Code" }] }),
+        )
+        .unwrap();
+        assert_eq!(st["start"][0], json!({ "kind": "Codex", "model": "o9-mini" }));
+        assert!(
+            checked_extra(&json!({ "start": [{ "kind": "calc.exe" }] })).is_err(),
+            "a known kind only, never a command"
+        );
+        assert!(checked_extra(&json!({ "start": [{ "kind": "Codex", "model": "x; rm -rf /" }] })).is_err());
+        assert!(
+            checked_extra(&json!({ "start": vec![json!({ "kind": "Codex" }); MOST_TO_START + 1] })).is_err()
+        );
+        assert!(checked_extra(&json!({ "other": 1 })).is_err());
+    }
+
+    #[test]
     fn cards_for_the_person_stop_at_their_own_limit_and_leave_room_for_hand_offs() {
         let card = |i: usize, to: &str| Card {
             id: format!("c{i}"),
@@ -358,6 +527,8 @@ mod tests {
             made_at: SystemTime::now(),
             state: CardState::Waiting,
             seat_key: None,
+            extra: None,
+            proposal: None,
         };
         let mut cards = Cards::default();
         for i in 0..MOST_FOR_YOU {
@@ -449,6 +620,8 @@ mod tests {
             made_at: SystemTime::UNIX_EPOCH,
             state: CardState::Waiting,
             seat_key: None,
+            extra: None,
+            proposal: None,
         };
         for i in 0..MOST_WAITING {
             cards.add(card(i)).unwrap();

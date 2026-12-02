@@ -358,3 +358,4 @@ h1{font-size:30px;line-height:38px;font-weight:600;letter-spacing:-.02em;margin-
 .planpop .li{gap:var(--s2)}
 .planpop .li .v{margin-left:auto;text-align:right}
 .planpop > .d{margin-top:var(--s2);font-size:12px}
+.btn .tag{font-size:11px;font-weight:600;opacity:.85}
