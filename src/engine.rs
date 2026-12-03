@@ -2248,20 +2248,31 @@ impl<B: AgentBackend> Engine<B> {
         }) {
             return Err(Refused::AgentAsking);
         }
-        let sent = match self.paste(agent, text, left_out)? {
-            PasteOutcome::OnlyControls(left_out) => return Ok(PageTyped::OnlyControls(left_out)),
-            PasteOutcome::Sent(sent) => sent,
+        // Lillignode's own window may be asking something, or holding a paste
+        // of its own: the page is not held up by it, and it is left as it was.
+        let window = (self.question.take(), self.held.take());
+        let pasted = self.paste(agent, text, left_out);
+        let sent = match pasted {
+            Err(why) => Err(Err(why)),
+            Ok(PasteOutcome::OnlyControls(left_out)) => Err(Ok(PageTyped::OnlyControls(left_out))),
+            Ok(PasteOutcome::Sent(sent)) => Ok(sent),
             // The question is answered before this returns: a yes only
             // with the reader's agreement, and otherwise no.
-            PasteOutcome::Asked(question) => {
+            Ok(PasteOutcome::Asked(question)) => {
                 let lines = self.held_paste_lines().unwrap_or(0);
                 let label = self.ws.by_key(agent).map(Entry::label).unwrap_or_default();
-                match self.answer(question.id, line_by_line)? {
-                    Answered::Pasted(sent) => sent,
-                    Answered::Nothing => return Ok(PageTyped::MustAgree { lines, label }),
-                    _ => return Err(Refused::AgentStopped),
+                match self.answer(question.id, line_by_line) {
+                    Ok(Answered::Pasted(sent)) => Ok(sent),
+                    Ok(Answered::Nothing) => Err(Ok(PageTyped::MustAgree { lines, label })),
+                    Ok(_) => Err(Err(Refused::AgentStopped)),
+                    Err(why) => Err(Err(why)),
                 }
             }
+        };
+        (self.question, self.held) = window;
+        let sent = match sent {
+            Ok(sent) => sent,
+            Err(done) => return done,
         };
         // What was sent is kept for the lead's work, in memory only.
         let kept = self.sent_from_page.entry(agent).or_default();
@@ -2335,10 +2346,6 @@ impl<B: AgentBackend> Engine<B> {
             return Err(format!("{} has stopped. Nothing was typed.", entry.label()));
         }
         let label = entry.label();
-        if self.question.is_some() {
-            return Err("Lillignode's own window is asking something; answer it first. Nothing was typed."
-                .to_string());
-        }
         let Some(q) = self.question_of(agent) else {
             return Err(format!("{label} no longer needs you. Nothing was typed."));
         };
@@ -2370,10 +2377,6 @@ impl<B: AgentBackend> Engine<B> {
             return Err("Those keys are not passed on. Nothing was typed.".to_string());
         }
         let label = entry.label();
-        if self.question.is_some() {
-            return Err("Lillignode's own window is asking something; answer it first. Nothing was typed."
-                .to_string());
-        }
         // The person's own keys: their line, which nothing Lillignode types goes onto.
         if !self.ws.send_as_person(agent, keys.as_bytes()) {
             return Err(format!("{label} has stopped. Nothing was typed."));
@@ -2385,9 +2388,6 @@ impl<B: AgentBackend> Engine<B> {
         let entry = self.ws.by_key(agent).ok_or(Refused::NoSuchAgent)?;
         if !entry.is_running() {
             return Err(Refused::AgentStopped);
-        }
-        if self.question.is_some() {
-            return Err(Refused::QuestionOpen);
         }
         let label = entry.label();
         if !self.ws.send_to(agent, b"\r") {
@@ -3708,19 +3708,21 @@ mod tests {
             events.iter().map(|(n, ev)| ev.plain(*n)).filter(|p| p.what == "enter-from-page").collect();
         assert_eq!(said.len(), 1);
         assert_eq!(said[0].agent, Some(b));
-        // Refused as text is, and then nothing is sent or said.
+        // A question in the window does not hold it up, and is left open.
         let Ok(Outcome::Asked(q)) = e.close(a) else { panic!("asked") };
-        assert_eq!(e.enter_from_page(b), Err(Refused::QuestionOpen));
+        assert_eq!(e.enter_from_page(b), Ok("b (work)".to_string()));
+        assert_eq!(e.question(), Some(q));
         e.answer(q.id, false).unwrap();
+        // Refused when stopped or gone, and then nothing is sent or said.
         e.ws.handle(AgentEvent::Exited(AgentId(2), crate::agent::Exit { code: 0 }));
         assert_eq!(e.enter_from_page(b), Err(Refused::AgentStopped));
         let Ok(Outcome::Asked(q)) = e.close(b) else { panic!("asked") };
         e.answer(q.id, true).unwrap();
         assert_eq!(e.enter_from_page(b), Err(Refused::NoSuchAgent));
-        assert_eq!(got(&sent).len(), 1, "nothing more was sent");
+        assert_eq!(got(&sent).len(), 2, "nothing more was sent");
         let presses =
             e.events_after(0).events.iter().filter(|(n, ev)| ev.plain(*n).what == "enter-from-page").count();
-        assert_eq!(presses, 1);
+        assert_eq!(presses, 2);
     }
 
     #[test]
@@ -3752,11 +3754,6 @@ mod tests {
     fn text_from_the_page_is_refused_as_a_paste_is_and_then_nothing_is_sent_or_said() {
         let (mut e, sent) = engine_and_sent(&["state=working", "state=idle"]);
         let (a, b) = (key(&e, 0), key(&e, 1));
-        // A question is open in the terminal: it is answered first.
-        let Ok(Outcome::Asked(q)) = e.quit() else { panic!("asked") };
-        assert_eq!(e.type_from_page(b, "x".into(), vec![], true), Err(Refused::QuestionOpen));
-        assert_eq!(e.question(), Some(q), "the terminal's question is untouched");
-        e.answer(q.id, false).unwrap();
         // Only control characters.
         assert_eq!(
             e.type_from_page(b, String::new(), vec!['\x1b'], true),
@@ -3771,6 +3768,33 @@ mod tests {
         assert!(got(&sent).is_empty(), "not to it, and not to the agent that is still running");
         assert!(typed_events(&e).is_empty());
         let _ = a;
+    }
+
+    /// What the page does reaches the agent whatever Lillignode's own window
+    /// is asking; the window's question, and a paste it holds, are left as
+    /// they were for the person at the window to answer.
+    #[test]
+    fn the_page_is_never_held_up_by_a_question_in_the_window() {
+        let (mut e, sent) = engine_and_sent(&["state=working", "state=idle"]);
+        let (a, b) = (key(&e, 0), key(&e, 1));
+        let Ok(Outcome::Asked(q)) = e.quit() else { panic!("asked") };
+        let Ok(PageTyped::Sent { .. }) = e.type_from_page(b, "x".into(), vec![], true) else {
+            panic!("sent while the window asks")
+        };
+        assert_eq!(e.enter_from_page(b), Ok("b (work)".to_string()));
+        assert_eq!(e.keys_from_page(b, "y"), Ok("b (work)".to_string()));
+        assert_eq!(e.question(), Some(q), "the window's question is untouched");
+        e.answer(q.id, false).unwrap();
+        // A paste the window holds, with its question: the page's own several lines go, and
+        // the held paste and its question stay.
+        let Ok(PasteOutcome::Asked(held)) = e.paste(a, "one\ntwo".into(), vec![]) else { panic!("held") };
+        let before = got(&sent).len();
+        let Ok(PageTyped::Sent { .. }) = e.type_from_page(b, "three\nfour".into(), vec![], true) else {
+            panic!("sent while a paste is held")
+        };
+        assert!(got(&sent)[before..].iter().all(|(to, _)| *to == 2), "only to b: {:?}", got(&sent));
+        assert_eq!((e.question(), e.held_paste_lines()), (Some(held), Some(2)));
+        assert!(got(&sent).iter().all(|(to, _)| *to == 2), "nothing of the held paste went to a");
     }
 
     /// An empty folder of this test's own.

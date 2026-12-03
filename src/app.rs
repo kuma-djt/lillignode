@@ -1674,10 +1674,10 @@ impl<B: AgentBackend> App<B> {
 
     /// Start a team from the page, when the settings allow it: the team as
     /// the page showed it (`shown`, its fingerprint). Refused in the
-    /// terminal's words, as text and actions from the page are, and while
-    /// Lillignode's own window is asking something or being typed in, so a
-    /// start from the page never takes the keyboard or the screen from
-    /// whoever is at it. The agent in front stays in front.
+    /// terminal's words, as text and actions from the page are. Whatever
+    /// Lillignode's own window is showing, it is done, and the window is left
+    /// as it was: a start from the page never takes the keyboard or the
+    /// screen from whoever is at it. The agent in front stays in front.
     pub fn start_team_from_page(
         &mut self,
         run: &str,
@@ -1688,9 +1688,6 @@ impl<B: AgentBackend> App<B> {
     ) -> (TypedOutcome, String) {
         if !self.config.page_can_start {
             return (TypedOutcome::Refused, "This page cannot start teams. Nothing was started.".to_string());
-        }
-        if let Some(busy) = self.window_busy() {
-            return (TypedOutcome::Refused, format!("{busy} Nothing was started."));
         }
         if run != self.engine.run().to_string() {
             return (
@@ -1744,9 +1741,6 @@ impl<B: AgentBackend> App<B> {
     ) -> (TypedOutcome, String) {
         if !self.config.page_can_start {
             return (TypedOutcome::Refused, "This page cannot start crews. Nothing was started.".to_string());
-        }
-        if let Some(busy) = self.window_busy() {
-            return (TypedOutcome::Refused, format!("{busy} Nothing was started."));
         }
         if run != self.engine.run().to_string() {
             return (
@@ -1847,9 +1841,6 @@ impl<B: AgentBackend> App<B> {
                 TypedOutcome::Refused,
                 "This page cannot start agents. Nothing was started.".to_string(),
             );
-        }
-        if let Some(busy) = self.window_busy() {
-            return (TypedOutcome::Refused, format!("{busy} Nothing was started."));
         }
         if run != self.engine.run().to_string() {
             return (
@@ -2417,43 +2408,6 @@ impl<B: AgentBackend> App<B> {
             ),
             Refused::TooFewAgents(_) | Refused::TwoDoNotFit => self.view_refusal(why),
         }
-    }
-
-    /// What Lillignode's own window is doing, when it is not simply showing
-    /// an agent, and how to close it there: said when the page is refused
-    /// because of it. None while it shows an agent.
-    pub fn window_busy(&self) -> Option<String> {
-        let then = "then press it here again.";
-        Some(match &self.mode {
-            Mode::Normal => return None,
-            Mode::StatusReport => {
-                format!(
-                    "Lillignode's window is showing a status report. Press any key there to close it, {then}"
-                )
-            }
-            Mode::Menu => format!("Lillignode's menu is open. Press Esc there to close it, {then}"),
-            Mode::Guide(_) => format!(
-                "Lillignode's window is showing the guided setup. Press Esc there to close it, {then}"
-            ),
-            Mode::History => {
-                format!(
-                    "Lillignode's window is showing an agent's history. Press Esc there to go back, {then}"
-                )
-            }
-            Mode::NewAgent(_) => {
-                format!("Lillignode's window is asking which agent to start. Finish it or press Esc there, {then}")
-            }
-            Mode::TeamName(_) => {
-                format!(
-                    "Lillignode's window is asking for a team's name. Finish it or press Esc there, {then}"
-                )
-            }
-            Mode::Confirm(_) => {
-                format!(
-                    "Lillignode's window is asking a question on its bottom line. Answer it there, {then}"
-                )
-            }
-        })
     }
 
     /// The size of the window Lillignode last acted on.
@@ -4755,19 +4709,18 @@ mod tests {
             outcome == TypedOutcome::Refused && words.contains("has changed since it was shown"),
             "{words}"
         );
-        // Lillignode's window asking something: the page waits its turn.
+        // Whatever Lillignode's window is showing, the page's action is done, and
+        // the window is left as it was: its typing, its report, its question.
+        for mode in [Mode::TeamName("we".into()), Mode::StatusReport, Mode::Menu, Mode::History] {
+            app.mode = mode;
+            let (outcome, words) = app.start_team_from_page(&run, "web", &shown, &[], true);
+            assert!(outcome == TypedOutcome::Sent && words.contains("Already open"), "{words}");
+            assert!(!words.contains("Lillignode's window"), "{words}");
+        }
+        assert!(matches!(&app.mode, Mode::History), "the window is left as it was");
         app.mode = Mode::TeamName("we".into());
-        let (outcome, words) = app.start_team_from_page(&run, "web", &shown, &[], true);
-        assert!(outcome == TypedOutcome::Refused && words.contains("asking for a team's name"), "{words}");
+        let _ = app.start_team_from_page(&run, "web", &shown, &[], true);
         assert!(matches!(&app.mode, Mode::TeamName(typed) if typed == "we"), "the typing is left as it was");
-        // The status report open: said so, and how to close it.
-        app.mode = Mode::StatusReport;
-        let (_, words) = app.start_team_from_page(&run, "web", &shown, &[], true);
-        assert_eq!(
-            words,
-            "Lillignode's window is showing a status report. Press any key there to close it, then press it here \
-             again. Nothing was started."
-        );
         app.mode = Mode::Normal;
         let (outcome, words) = app.start_team_from_page(&run, "web", &shown, &[], true);
         assert!(outcome == TypedOutcome::Sent && words.contains("Already open"), "{words}");
@@ -7140,15 +7093,15 @@ Cost",
             refused(&mut app, &run, first, "\x03"),
             "Nothing was pasted: the text was only control characters (Ctrl+C). Nothing was sent."
         );
-        // A question open in the terminal is answered first.
+        // A question open in the window does not hold the page up, and stays open.
         app.on_key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL));
         app.on_key(press(KeyCode::Char('x')));
         assert!(matches!(app.mode, Mode::Confirm(_)));
-        assert_eq!(
-            refused(&mut app, &run, second, "x"),
-            "Answer the question on the bottom line first. Nothing was changed."
-        );
+        let (outcome, words) = app.typed_from_page(&run, second, "x", true);
+        assert_eq!(outcome, TypedOutcome::Sent, "{words}");
+        assert!(matches!(app.mode, Mode::Confirm(_)), "the window's question is left open");
         app.on_key(press(KeyCode::Char('n')));
+        sent.borrow_mut().clear();
         // A stopped agent: the words a paste into it gets.
         app.on_agent_event(AgentEvent::Exited(AgentId(2), crate::agent::Exit { code: 0 }));
         assert_eq!(
