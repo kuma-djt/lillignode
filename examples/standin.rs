@@ -299,6 +299,48 @@ fn ask_status() -> Option<bool> {
 
 /// Asks a question the way Claude Code 2.1 draws its permission box, and
 /// reports that it needs you; says which key answered it, then asks again.
+/// A folder trust question like Claude Code's first screen in a folder it
+/// has not seen: its question well above its options, so Lillignode cannot
+/// read it with certainty. 1 or Enter trusts the folder (kept in `home`);
+/// 2, Esc or Ctrl+D leaves.
+fn trust_first(home: &std::path::Path) {
+    let here = std::env::current_dir().map(|d| d.display().to_string()).unwrap_or_default();
+    let kept = home.join("trusted.txt");
+    let trusted = std::fs::read_to_string(&kept).unwrap_or_default();
+    if trusted.lines().any(|l| l == here) {
+        return;
+    }
+    let rule = "\u{2500}".repeat(60);
+    let mut out = std::io::stdout();
+    let _ = write!(
+        out,
+        "\x1b[2J\x1b[H\u{256d}{rule}\r\n\u{2502} Do you trust the files in this folder?\r\n\u{2502}\r\n\u{2502} {here}\r\n\u{2502}\r\n\u{2502} The stand-in may read, write, or execute files contained in this\r\n\u{2502} directory. This can pose security risks, so only use files from\r\n\u{2502} trusted sources.\r\n\u{2502}\r\n\u{2502} Learn more\r\n\u{2502}\r\n\u{2502} \u{276f} 1. Yes, proceed\r\n\u{2502}   2. No, exit\r\n\u{2570}{rule}\r\n   Enter to confirm \u{b7} Esc to exit\r\n"
+    );
+    let _ = out.flush();
+    // It says it needs you, as Claude Code with status reports does at a question.
+    report("state=blocked:app=claude-code:kind=permission");
+    let mut stdin = std::io::stdin();
+    let mut buf = [0u8; 64];
+    loop {
+        let n = match stdin.read(&mut buf) {
+            Ok(0) | Err(_) => std::process::exit(0),
+            Ok(n) => n,
+        };
+        match &buf[..n] {
+            [b'1'] | [b'\r'] => {
+                let _ = std::fs::write(&kept, format!("{trusted}{here}\n"));
+                let _ = write!(out, "\x1b[2J\x1b[H");
+                let _ = out.flush();
+                report("state=idle:app=claude-code");
+                say("TRUSTED");
+                return;
+            }
+            [b'2'] | [0x1b] | [0x04] => std::process::exit(0),
+            _ => {}
+        }
+    }
+}
+
 fn ask_mode() {
     let Some(answered) = ask_status() else { return };
     let ask = || {
@@ -565,7 +607,13 @@ fn reports_mode() {
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let mode = args.first().map(String::as_str).unwrap_or("echo");
+    // Copied in as claude.exe and started with Claude Code's own options (as
+    // Lillignode starts Claude Code), it is a stand-in Claude Code that first
+    // asks whether to trust the folder, once per folder.
+    let stem =
+        std::env::current_exe().ok().and_then(|p| p.file_stem().map(|s| s.to_string_lossy().to_lowercase()));
+    let as_claude = stem.as_deref() == Some("claude") && args.first().is_none_or(|a| a.starts_with('-'));
+    let mode = if as_claude { "claude-trust" } else { args.first().map(String::as_str).unwrap_or("echo") };
     console::raw();
     match mode {
         "echo" => {
@@ -627,9 +675,16 @@ fn main() {
             echo(|_| {});
             print!("\x1b[?1049l");
         }
-        "claude" => {
-            let home = PathBuf::from(std::env::var("STANDIN_HOME").expect("STANDIN_HOME must be set"));
+        "claude" | "claude-trust" => {
+            let home = match std::env::var("STANDIN_HOME") {
+                Ok(home) => PathBuf::from(home),
+                Err(_) if mode == "claude-trust" => std::env::temp_dir().join("standin-claude-home"),
+                Err(_) => panic!("STANDIN_HOME must be set"),
+            };
             let _ = std::fs::create_dir_all(&home);
+            if mode == "claude-trust" {
+                trust_first(&home);
+            }
             let value =
                 |flag: &str| args.iter().position(|a| a == flag).and_then(|i| args.get(i + 1)).cloned();
             let (id, resumed) = match (value("--resume"), value("--session-id")) {

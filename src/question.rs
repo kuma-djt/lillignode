@@ -84,6 +84,26 @@ fn option(line: &str) -> Option<(u32, String)> {
     (!label.is_empty()).then(|| (n, label.to_string()))
 }
 
+/// Whether the agent waits on a menu: numbered options near the bottom of
+/// its screen, one of them marked as the one chosen ("❯ 1. Yes, proceed"),
+/// whether or not the question above them can be read. A numbered list in
+/// what an agent wrote carries no such mark.
+pub fn asks(screen: &str) -> bool {
+    let lines: Vec<&str> = screen.lines().collect();
+    let last_text = lines.iter().rposition(|l| !plain(l).is_empty()).unwrap_or(0);
+    let Some(end) = lines.iter().rposition(|l| option(l).is_some()) else { return false };
+    if last_text.saturating_sub(end) > NEAR_BOTTOM {
+        return false;
+    }
+    let marked = |l: &str| l.trim_start_matches(['│', '|', '┃', ' ']).starts_with(['>', '›', '❯', '→', '▶']);
+    let from = end.saturating_sub(MOST_OPTIONS * 2);
+    let options: Vec<(u32, bool)> =
+        lines[from..=end].iter().filter_map(|l| option(l).map(|(n, _)| (n, marked(l)))).collect();
+    options.len() >= 2
+        && options.iter().any(|(n, _)| *n == 1)
+        && options.iter().filter(|(_, m)| *m).count() == 1
+}
+
 fn indent(line: &str) -> usize {
     line.chars().take_while(|c| *c == ' ' || *c == '│' || *c == '|').count()
 }

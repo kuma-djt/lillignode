@@ -404,7 +404,8 @@
     if (!a.running) { said(a.name + " has stopped; nothing can be typed to it."); return; }
     paneKeys.on = true; paneKeys.agent = a.key;
     term.classList.add("typing");
-    paneBar.replaceChildren(h("span", "", "Typing to " + a.label), h("span", "grow"), h("span", "d", "Esc to leave"));
+    paneBar.replaceChildren(h("span", "", "Typing to " + a.label), h("span", "d", "Esc to leave"));
+    paneBar.style.top = term.offsetTop + "px"; paneBar.style.right = (term.parentNode.clientWidth - term.offsetLeft - term.offsetWidth + 12) + "px";
     paneBar.hidden = false;
     if (document.activeElement !== paneIn) paneIn.focus({ preventScroll: true });
   }
@@ -427,7 +428,7 @@
       .catch(() => { said("No answer from Lillignode; it is not known whether those keys were typed."); paneStop(); }));
   }
   // A click anywhere in the agent's pane gives it the keyboard (a selection made by dragging is kept).
-  $("pane").addEventListener("mouseup", (e) => { if (e.target.closest && e.target.closest(".composer, .panebar, button, a, textarea, input")) return; if (!String(window.getSelection())) setTimeout(paneStart, 0); });
+  term.addEventListener("mouseup", (e) => { if (e.button !== 0 || (e.target.closest && e.target.closest("button, a, textarea, input"))) return; if (!String(window.getSelection())) setTimeout(paneStart, 0); });
   term.addEventListener("keydown", (e) => { if (!paneKeys.on && e.key === "Enter" && !e.repeat) { e.preventDefault(); paneStart(); } });
   paneIn.addEventListener("blur", () => paneStop());
   paneIn.addEventListener("paste", (e) => { e.preventDefault(); said("To paste, use the message box below: a paste is not typed key by key."); });
@@ -462,6 +463,23 @@
   // Who makes the agent, and its model: always shown. The model only as the agent's own options or
   // settings file say it; otherwise "model not reported", never a guess.
   const modelLine = (a) => [a.vendor, a.model ? a.model : "model not reported"].filter(Boolean).join(" · ");
+  // The agent's whole screen fits its pane, as a terminal shows it: the type is made smaller (to
+  // a floor) rather than the screen scrolled, so a redraw from its top never jumps out of view.
+  let fitFor = "";
+  const charWidth = (() => { let w = 0; return () => { if (!w) { const c = document.createElement("canvas").getContext("2d"); c.font = "13px " + getComputedStyle(term).fontFamily; w = c.measureText("M".repeat(20)).width / 20 || 7.8; } return w; }; })();
+  function fitTerm(screen) {
+    const rows = screen ? screen.lines.length : 0;
+    const cols = screen ? Math.max(1, ...screen.lines.map((runs) => runs.reduce((n, r) => n + [...r.t].length, 0))) : 0;
+    const cs = getComputedStyle(term);
+    const h = term.clientHeight - parseFloat(cs.paddingTop) - parseFloat(cs.paddingBottom);
+    const w = term.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    const sign = [rows, cols, h, w].join(",");
+    if (sign === fitFor || !rows || h <= 0) return;
+    fitFor = sign;
+    const k = Math.max(0.6, Math.min(1, h / (rows * 20), w / (cols * charWidth())));
+    term.style.fontSize = (13 * k).toFixed(2) + "px"; term.style.lineHeight = (Math.floor(20 * k * 100) / 100) + "px";
+  }
+  new ResizeObserver(() => { fitFor = ""; if (state && state.screen) fitTerm(state.screen); }).observe(term);
   function drawConversation() {
     const key = shownKey();
     const a = state && state.agents.find((x) => x.key === key);
@@ -505,6 +523,7 @@
           line.append(row + 1 < screen.lines.length ? "\n" : "");
           return line;
         }));
+        fitTerm(screen);
         if (atBottom) term.scrollTop = term.scrollHeight;
       }
     }
@@ -1043,9 +1062,17 @@
       card.append(acts);
     } else {
       card.append(h("p", "d", (a.words ? a.words + ". " : "") + "Lillignode could not read its options with certainty."));
-      const acts = h("div", "acts"); acts.append(btn("Open " + a.name, "pri", () => choose(a.key))); card.append(acts);
+      const acts = h("div", "acts"); const open = btn("Open " + a.name, "pri", () => openToAnswer(a.key)); open.title = "Show " + a.name + "'s pane, ready for you to answer there"; acts.append(open); card.append(acts);
     }
     return card;
+  }
+  // Open on a card that needs you: whatever sheet is over the page goes, the agent is shown, and its
+  // pane takes the keyboard, ready to answer, even when it was already the one shown.
+  function openToAnswer(key) {
+    for (const id of ["help", "review"]) $(id).hidden = true;
+    if (!$("start").hidden) closeStart();
+    choose(key);
+    setTimeout(paneStart, 0);
   }
   function answer(a, q, c) {
     answering.add(a.key); drawBoard();
@@ -1119,6 +1146,8 @@
     sw.focus();
   }
   function closeHelp() { $("help").hidden = true; $("qbtn").focus(); }
+  // A sheet is closed by a click outside it, as by Esc: what shows through its shade is not pressed.
+  $("help").addEventListener("click", (e) => { if (e.target === $("help")) closeHelp(); });
 
   // The tool servers each agent of yours has, read only, and what
   // Lillignode adds for its own runs. Read when asked: reading runs each
@@ -1261,7 +1290,7 @@
     }
     const acts = h("div", "acts");
     if (seenBefore) acts.append(btn("Close", "qui", () => { help.hidden = true; }));
-    else acts.append(btn("Use it", "pri", () => { try { localStorage.setItem(USED_SEEN, "1"); } catch {} help.hidden = true; }), btn("Back", "qui", () => { help.hidden = true; }));
+    else acts.append(btn("Got it", "pri", () => { try { localStorage.setItem(USED_SEEN, "1"); } catch {} help.hidden = true; }));
     sheet.append(acts);
     help.replaceChildren(sheet); help.hidden = false;
   }
@@ -1374,6 +1403,8 @@
 
   // ---------- the start page ----------
   let teams = null, tiles = [], startTyped = "", teamsAsked = false;
+  // Why the start box did nothing, said under it on the start page itself (the line at the foot is behind it).
+  let startHint = "";
   const start = $("start");
   function readTeams() {
     return fetch("teams", { cache: "no-store", signal: AbortSignal.timeout(5000) }).then((a) => (a.ok ? a.json() : null)).then((t) => { teams = t; }).catch(() => { teams = null; });
@@ -1416,11 +1447,12 @@
     const inp = h("div", "inp"); inp.id = "inp";
     const field = h("input"); field.id = "start-input"; field.placeholder = "What are you building?"; field.value = startTyped; field.autocomplete = "off";
     field.addEventListener("input", () => { startTyped = field.value; });
+    const hint = h("p", "hint", startHint); hint.setAttribute("role", "status"); hint.hidden = !startHint;
     field.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.repeat && !e.isComposing) { e.preventDefault(); go(); } });
     const chosen = h("span", "chosen"); chosen.id = "chosen";
     const goBtn = h("button", "go", "→"); goBtn.type = "button"; goBtn.setAttribute("aria-label", "Review the crew"); goBtn.addEventListener("click", go);
     inp.append(field, chosen, goBtn);
-    mid.append(inp);
+    mid.append(inp, hint);
     // Starter sentences the person finishes in their own words (pass 7, screen 1).
     const starters = h("div", "starters");
     for (const w of ["Work in a folder on my computer…", "Fix the failing tests in…", "Review what changed in…", "Plan a new feature for…"]) {
@@ -1513,12 +1545,14 @@
     const list = teams && teams.teams ? teams.teams : [];
     // A setup named the same as what was typed, or the crew chosen from the tiles.
     const named = list.find((t) => t.name.toLowerCase() === startTyped.trim().toLowerCase());
+    if (named || crew.length) { startHint = ""; const old = $("start").querySelector(".hint"); if (old) old.hidden = true; }
     if (named) return openReview({ team: named });
     if (crew.length) return scene.flip(() => newCrew(crew));
     // Nothing to start yet: said, not silent.
     const f = $("start-input"); f.focus();
+    startHint = "Pick one or more agents below, or type the name of a saved setup, then press Enter.";
     const hint = $("start").querySelector(".hint");
-    if (hint) hint.textContent = "Pick one or more agents below, or type the name of a saved setup, then press Enter.";
+    if (hint) { hint.textContent = startHint; hint.hidden = false; }
     said("Pick one or more agents below, or type the name of a saved setup, then press Enter.");
   }
 

@@ -2358,6 +2358,9 @@ impl<B: AgentBackend> App<B> {
                 format!("{label} is already running, so it was not started again. Nothing was changed.")
             }
             Refused::AgentStopped => format!("{label} is not running, so nothing was sent to it."),
+            Refused::AgentAsking => format!(
+                "{label} is asking something on its screen. Answer it in its pane first; nothing was typed, and your words are kept."
+            ),
             Refused::TooFewAgents(_) | Refused::TwoDoNotFit => self.view_refusal(why),
         }
     }

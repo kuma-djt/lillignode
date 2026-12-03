@@ -319,6 +319,9 @@ pub enum Refused {
     AlreadyRunning,
     /// The agent is not running, so nothing can be sent to it.
     AgentStopped,
+    /// The agent is asking something on its screen: a line with its Enter
+    /// would answer it. Nothing was typed.
+    AgentAsking,
     /// Two side by side takes two agents; this many are open.
     TooFewAgents(usize),
     /// The face said two do not fit.
@@ -2220,6 +2223,12 @@ impl<B: AgentBackend> Engine<B> {
         // box: one whose agent was typed into or started again is dropped
         // now, one that has settled is pressed now. Only what is left joins.
         self.tend_enters(std::time::Instant::now());
+        // An agent waiting on a question of its own is answered in its pane, never by a line's Enter.
+        if self.ws.by_key(agent).is_some_and(|e| {
+            e.is_running() && (e.needs_you().is_some() || crate::question::asks(&e.term.screen().contents()))
+        }) {
+            return Err(Refused::AgentAsking);
+        }
         let sent = match self.paste(agent, text, left_out)? {
             PasteOutcome::OnlyControls(left_out) => return Ok(PageTyped::OnlyControls(left_out)),
             PasteOutcome::Sent(sent) => sent,
@@ -3430,6 +3439,29 @@ mod tests {
         assert_eq!(enters(&sent), 1);
         assert!(matches!(card(&e).state, CardState::Sent { .. }), "{:?}", card(&e).state);
         let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn a_line_from_the_page_is_not_entered_into_an_agent_that_is_asking() {
+        // A menu the agent waits on, its question too far above to read: as a folder trust question.
+        let menu = "\x1b[2J\x1b[H\u{256d}\u{2500}\u{2500}\r\n\u{2502} Do you trust the files in this folder?\r\n\u{2502}\r\n\u{2502} C:\\work\r\n\u{2502}\r\n\u{2502} It may read, write, or execute files here.\r\n\u{2502} Only use files from trusted sources.\r\n\u{2502}\r\n\u{2502} Learn more\r\n\u{2502}\r\n\u{2502} \u{276f} 1. Yes, proceed\r\n\u{2502}   2. No, exit\r\n\u{2570}\u{2500}\u{2500}\r\n   Enter to confirm \u{b7} Esc to exit\r\n";
+        let (mut e, sent) = engine_and_sent(&["state=idle"]);
+        let a = key(&e, 0);
+        e.ws.handle(AgentEvent::Output(AgentId(1), menu.as_bytes().to_vec()));
+        let before = got(&sent).len();
+        assert!(e.type_from_page(a, "the walk app".into(), vec![], false).is_err(), "refused while it asks");
+        assert_eq!(got(&sent).len(), before, "nothing typed, no Enter");
+        // A numbered list in what an agent wrote is not a question: the line goes, with its Enter.
+        let (mut e, sent) = engine_and_sent(&["state=idle"]);
+        let a = key(&e, 0);
+        e.ws.handle(AgentEvent::Output(
+            AgentId(1),
+            b"Next steps:\r\n1. Add tests\r\n2. Ship it\r\n> ".to_vec(),
+        ));
+        let Ok(PageTyped::Sent { .. }) = e.type_from_page(a, "go".into(), vec![], false) else {
+            panic!("sent")
+        };
+        assert_eq!(got(&sent).last().map(|(_, s)| s.as_str()), Some("\r"));
     }
 
     #[test]
