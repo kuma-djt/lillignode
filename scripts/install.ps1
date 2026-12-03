@@ -50,9 +50,12 @@
 
     # Your user's PATH only, so no admin prompt. A new terminal sees it.
     $Path = [Environment]::GetEnvironmentVariable('Path', 'User')
-    $Parts = @($Path -split ';' | Where-Object { $_ })
-    $Added = $Parts -notcontains $Dest
-    if ($Added) { [Environment]::SetEnvironmentVariable('Path', (($Parts + $Dest) -join ';'), 'User') }
+    $Added = @($Path -split ';') -notcontains $Dest
+    if ($Added) {
+      # Added as written, so the removal line gives back your PATH exactly.
+      $New = if (-not $Path) { $Dest } elseif ($Path.EndsWith(';')) { "$Path$Dest;" } else { "$Path;$Dest" }
+      [Environment]::SetEnvironmentVariable('Path', $New, 'User')
+    }
 
     Write-Host ''
     Write-Host "Installed Lillignode $($Version):"
