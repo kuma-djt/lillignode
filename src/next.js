@@ -44,7 +44,7 @@
   // A project is its full folder path, never its last name: two folders called "work" are two projects.
   function proj(a) { return (a && (a.folder_shown || a.folder)) || ""; }
   function sameProj(x, y) { return proj(x) === proj(y); }
-  // The shortest ending of a project's path that no other open project shares ("work", or "lg-real-6\work").
+  // The shortest ending of a project's path that no other open project shares ("work", or "shop\work").
   function projName(a) {
     const full = proj(a); if (!full) return "";
     const parts = (p) => p.split(/[\\/]+/).filter(Boolean);
