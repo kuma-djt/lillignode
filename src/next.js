@@ -105,11 +105,12 @@
 
   function shownKey() {
     if (!state) return null;
-    if (chosen !== null && state.agents.some((a) => a.key === chosen)) return chosen;
-    const lead = state.agents.find((a) => a.lead);
+    const mine = here ? state.agents.filter((a) => agentIn(a, here)) : state.agents;
+    if (chosen !== null && mine.some((a) => a.key === chosen)) return chosen;
+    const lead = mine.find((a) => a.lead);
     if (lead) return lead.key;
-    const front = state.agents.find((a) => a.front);
-    return front ? front.key : state.agents.length ? state.agents[0].key : null;
+    const front = mine.find((a) => a.front);
+    return front ? front.key : mine.length ? mine[0].key : null;
   }
   function listen() {
     if (stream) stream.close();
@@ -160,37 +161,194 @@
   const counted = (c) => !c.sent && !c.hub_only && (c.status === "queued" || c.status === "more");
   const quietRecord = (c) => !!(c.extra && c.extra.finished && c.extra.finished.waits === false);
   const handWaiting = (c) => (c.state === "waiting" || c.state === "not-sent") && !quietRecord(c); // held here still waits: still counted; a record that waits on nobody does not
-  function decideCards() {
-    const hand = state && state.handoffs ? state.handoffs.cards.filter(handWaiting) : [];
-    const dec = board && board.decide ? board.decide.filter(counted) : [];
+  // Counted for one project (its key), for every project ("*"), or, by default, for what is in view:
+  // the project open, or every project on Home. The one function, applied per project.
+  function scopeOf(scope) { return scope === undefined ? (here || "*") : scope; }
+  function decideCards(scope) {
+    const k = scopeOf(scope);
+    const hand = state && state.handoffs ? state.handoffs.cards.filter(handWaiting).filter((c) => cardIn(c, k)) : [];
+    const dec = board && board.decide ? board.decide.filter(counted).filter((c) => cardIn(c, k)) : [];
     return hand.length + dec.length;
   }
-  function agentsNeeding() { return state ? state.agents.filter((a) => a.running && a.needs_you).length : 0; }
-  function needCount() { return agentsNeeding() + decideCards(); }
+  function agentsNeeding(scope) { const k = scopeOf(scope); return state ? state.agents.filter((a) => a.running && a.needs_you && agentIn(a, k)).length : 0; }
+  function needCount(scope) { return agentsNeeding(scope) + decideCards(scope); }
+
+  // ---------- projects (pass 11) ----------
+  // A project is a folder Lillignode has started agents in: its record says so (teams.projects.known),
+  // and so does any agent of the workspace in it. Each has its own crew, Board, away line and count.
+  // `here` is the project open, by its key; null is Home.
+  const HERE = "lillignode.here";
+  let here = null;
+  function projKey(a) { return folderKey(a && (a.folder_shown || a.folder_path || a.folder)); }
+  function agentIn(a, k) { return k === "*" || projKey(a) === k; }
+  // The agent a card or hand-off belongs to, if it can be told; its project then is the agent's.
+  function agentNamed(who) {
+    if (!who || !state) return null;
+    return state.agents.find((x) => x.label === who) || state.agents.find((x) => who.startsWith(x.name + " (")) || state.agents.find((x) => x.name === who) || null;
+  }
+  function cardAgent(c) { return agentNamed(c.raised_by) || agentNamed(c.from) || agentNamed(c.to_label) || agentNamed(c.to); }
+  // A card no agent can be found for belongs to no project: it is shown, and counted, in each one.
+  function cardIn(c, k) { if (k === "*") return true; const a = cardAgent(c); return !a || projKey(a) === k; }
+  const lastPart = (f) => String(f || "").split(/[\\/]+/).filter(Boolean).pop() || String(f || "");
+  // Every project: from the record, and from the agents. Name, folder as shown, its agents, its lead,
+  // when it was last used, and how many need you in it.
+  function projectList() {
+    const by = new Map();
+    const put = (folder, used) => {
+      const k = folderKey(folder); if (!k) return null;
+      if (!by.has(k)) by.set(k, { key: k, folder, agents: [], used: 0 });
+      const p = by.get(k); if (used) p.used = Math.max(p.used, used); return p;
+    };
+    const known = teams && teams.projects && teams.projects.known ? teams.projects.known : [];
+    for (const r of known) put(r.folder, r.used_at);
+    for (const a of state ? state.agents : []) {
+      const p = put(a.folder_shown || a.folder_path || a.folder); if (!p) continue;
+      p.agents.push(a);
+      const at = a.reported_at != null ? a.reported_at : a.text_changed_at;
+      if (at && state) p.used = Math.max(p.used, Date.now() - since(at));
+    }
+    const list = [...by.values()];
+    // Names: the folder's last part, or more of it where two share one.
+    for (const p of list) {
+      const parts = p.folder.split(/[\\/]+/).filter(Boolean);
+      let n = 1;
+      while (n < parts.length && list.some((o) => o !== p && o.folder.split(/[\\/]+/).filter(Boolean).slice(-n).join("/").toLowerCase() === parts.slice(-n).join("/").toLowerCase())) n++;
+      p.name = parts.slice(-n).join(p.folder.includes("\\") ? "\\" : "/") || p.folder;
+      p.lead = p.agents.find((a) => a.lead && a.running) || p.agents.find((a) => a.lead) || null;
+      p.need = needCount(p.key);
+      p.running = p.agents.some((a) => a.running);
+    }
+    return list;
+  }
+  const projectByKey = (k) => projectList().find((p) => p.key === k) || null;
+  // "active now", "last used 2d": from the agents' own reports and Lillignode's record.
+  function usedWords(p) {
+    if (p.running && p.agents.some((a) => a.running && stateOf(a) === "work")) return "active now";
+    if (!p.used) return p.running ? "open" : "";
+    const ago = short(Date.now() - p.used);
+    return ago === "now" ? "active now" : "last used " + ago;
+  }
+  function setHere(k) { here = k || null; try { if (here) localStorage.setItem(HERE, here); else localStorage.removeItem(HERE); } catch {} }
   const heldHere = new Set(); // hand-off cards the person put on Hold on this page
   const answering = new Set(); // agents whose option was just pressed, until Lillignode answers
 
   // ---------- header ----------
   const brand = $("brand");
-  brand.append(svg(MARK), h("span", "", "Lillignode"));
   brand.addEventListener("click", () => openStart());
+  // Inside a project: "Projects" (with the other projects' count) beside the mark goes home; then
+  // "/ name ▾", the project menu, and the project's folder. On Home: the mark and "Lillignode".
+  const crumbs = h("span", "crumbs"); crumbs.hidden = true;
+  const projBtn = h("button", "proj"); projBtn.type = "button"; projBtn.id = "proj";
+  projBtn.setAttribute("aria-haspopup", "menu"); projBtn.setAttribute("aria-expanded", "false");
+  const projFolder = h("span", "pfold mono");
+  crumbs.append(h("span", "sep", "/"), projBtn, projFolder);
+  brand.after(crumbs);
+  projBtn.addEventListener("click", (e) => { e.stopPropagation(); toggleProjMenu(); });
   const need = $("need");
+  let brandSig = "";
   function drawHeader() {
     const n = needCount();
+    const p = here ? projectByKey(here) : null;
+    if (here && !p) { setHere(null); }
+    const others = here ? needCount("*") - n : 0;
+    const bsig = JSON.stringify([!!p, p && p.name, p && p.folder, others]);
+    if (bsig !== brandSig) {
+      brandSig = bsig;
+      if (p) {
+        const parts = [svg(MARK), h("span", "", "Projects")];
+        if (others > 0) { const e = h("span", "else"); e.append(svg(SIGN.need), h("b", "", String(others)), h("span", "", "elsewhere")); parts.push(e); }
+        brand.replaceChildren(...parts);
+        brand.title = "All projects" + (others ? ": " + others + " need you in other projects" : "");
+        brand.setAttribute("aria-label", brand.title);
+        projBtn.replaceChildren(h("b", "", p.name), svg('<svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true"><path d="M2.5 4 5 6.5 7.5 4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>'));
+        projBtn.title = "Switch project";
+        projFolder.textContent = p.folder; projFolder.title = p.folder;
+        find.placeholder = "Find in " + p.name;
+        find.setAttribute("aria-label", "Find an agent in " + p.name + ", or in all projects");
+      } else {
+        brand.replaceChildren(svg(MARK), h("span", "", "Lillignode"));
+        brand.title = "Home: your projects"; brand.setAttribute("aria-label", "Home: your projects");
+        find.placeholder = "Find a project or agent";
+        find.setAttribute("aria-label", "Find a project or agent");
+      }
+      crumbs.hidden = !p;
+    }
+    // Nothing to count yet (no project at all): the count waits until there is something to count.
+    need.hidden = !here && !projectList().length && n === 0;
     need.replaceChildren(svg(SIGN.need), h("b", "num", String(n)));
     need.id = "need"; need.querySelector(".num").id = "num";
     need.classList.toggle("on", filterNeed);
     need.setAttribute("aria-pressed", String(filterNeed));
     drawFilterBar(n);
     drawPlan();
-    need.title = n ? n + " need you" : "Nothing needs you";
+    need.title = (n ? n + " need you" : "Nothing needs you") + (p ? " in " + p.name : here ? "" : ", in every project");
     const lostBar = $("lost");
     if (movedOn) { lostBar.hidden = false; lostBar.textContent = "This page's address has changed. Open the new one from Lillignode."; }
     else if (lostAt !== null) { lostBar.hidden = false; lostBar.textContent = "Lost contact " + short(Date.now() - lostAt).replace("now", "just now") + ". What you see is from then."; }
     else lostBar.hidden = true;
     document.body.classList.toggle("away", lostAt !== null || movedOn);
   }
-  need.addEventListener("click", () => { filterNeed = !filterNeed; draw(); });
+  need.addEventListener("click", () => {
+    // On Home the count is every project's: it opens the first project that needs you.
+    if (!here) { const p = projectList().filter((x) => x.need).sort((a, b) => b.need - a.need)[0]; if (p) { openProject(p.key); filterNeed = true; draw(); } return; }
+    filterNeed = !filterNeed; draw();
+  });
+  // ---------- the project menu: every project by name, folder and its own count. Never their agents. ----------
+  function toggleProjMenu(open) {
+    let menu = $("pmenu");
+    const want = open === undefined ? !menu : open;
+    if (menu) menu.remove();
+    projBtn.setAttribute("aria-expanded", String(want));
+    if (!want) return;
+    menu = h("div", "pmenu"); menu.id = "pmenu"; menu.setAttribute("role", "menu"); menu.setAttribute("aria-label", "Projects");
+    const list = projectList().sort((a, b) => (b.need > 0) - (a.need > 0) || b.used - a.used);
+    for (const p of list) {
+      const it = h("button", "pm" + (p.key === here ? " cur" : "")); it.type = "button"; it.setAttribute("role", "menuitem");
+      const t = h("span", "t"); t.append(h("b", "", p.name), h("span", "mono", p.folder));
+      it.append(t, h("span", "grow"));
+      if (p.key === here) it.append(h("span", "here", "here"));
+      if (p.need) { const c = h("span", "pm-need"); c.append(svg(SIGN.need), h("b", "", String(p.need))); it.append(c); }
+      else it.append(h("span", "age", usedWords(p).replace(/^last used /, "")));
+      it.addEventListener("click", () => { toggleProjMenu(false); openProject(p.key); });
+      menu.append(it);
+    }
+    const foot = h("div", "pm-foot");
+    foot.append(btn("All projects", "qui", () => { toggleProjMenu(false); openStart(); }), btn("+ New project", "qui", () => { toggleProjMenu(false); openStart(); openNewProject({}); }));
+    menu.append(foot);
+    document.body.append(menu);
+    const r = projBtn.getBoundingClientRect();
+    menu.style.left = Math.max(8, r.left) + "px"; menu.style.top = r.bottom + 6 + "px";
+    const first = menu.querySelector(".pm.cur") || menu.querySelector(".pm");
+    if (first) first.focus();
+    menu.addEventListener("keydown", (e) => {
+      const items = [...menu.querySelectorAll("button")];
+      const i = items.indexOf(document.activeElement);
+      if (e.key === "ArrowDown") { e.preventDefault(); (items[i + 1] || items[0]).focus(); }
+      if (e.key === "ArrowUp") { e.preventDefault(); (items[i - 1] || items[items.length - 1]).focus(); }
+      if (e.key === "Escape") { e.stopPropagation(); toggleProjMenu(false); projBtn.focus(); }
+    });
+  }
+  document.addEventListener("click", (e) => { const m = $("pmenu"); if (m && e.target.isConnected && !m.contains(e.target) && e.target !== projBtn) toggleProjMenu(false); });
+  // Opens a project: its crew, its Board, its count. With an agent, that agent is shown.
+  function openProject(k, agentKey) {
+    // Whose box this is, read while that agent is still the one shown.
+    const from = target();
+    if (here !== k) { filterNeed = false; findWords = ""; find.value = ""; rightTab = "board"; workFor = null; }
+    setHere(k);
+    closeStart(); toggleProjMenu(false); closeFind();
+    const p = projectByKey(k);
+    const pick = agentKey != null ? agentKey : p && p.lead ? p.lead.key : p && p.agents.length ? p.agents[0].key : null;
+    // Unsent words stay with the agent they were written for, across projects too.
+    if (from !== pick) {
+      if (msg.value.trim()) drafts.set(from, msg.value); else drafts.delete(from);
+      const mine = pick != null ? drafts.get(pick) || "" : ""; if (pick != null) drafts.delete(pick);
+      msg.value = mine; draftFor = mine ? pick : null;
+    }
+    chosen = pick;
+    if (pick != null) document.body.classList.add("view-agent"); else document.body.classList.remove("view-agent", "view-board");
+    boardSign = ""; topSig = null; brandSig = "";
+    draw();
+  }
   // ---------- the Plan pill (pass 7 screen 7, as far as real data goes) ----------
   // Per vendor of the agents here, only what an agent's own status report says: that it reached its
   // usage limit, and when that resets if it says. No vendor reports how much is used, so nothing is
@@ -226,7 +384,7 @@
     const r = planBtn.getBoundingClientRect(); pop.style.top = r.bottom + 6 + "px"; pop.style.right = Math.max(8, innerWidth - r.right) + "px";
   }
   planBtn.addEventListener("click", () => { planOpen = !planOpen; drawPlan(); });
-  document.addEventListener("click", (e) => { if (planOpen && !planBtn.contains(e.target) && !(e.target.closest && e.target.closest("#planpop"))) { planOpen = false; drawPlan(); } });
+  document.addEventListener("click", (e) => { if (planOpen && e.target.isConnected && !planBtn.contains(e.target) && !(e.target.closest && e.target.closest("#planpop"))) { planOpen = false; drawPlan(); } });
   // Pass 6, screen 6: while the count is pressed, a bar under the header says so, with the count
   // and how to end it (Clear, or Esc). The crew and the Board narrow to what needs you.
   let fbarSig = "";
@@ -246,7 +404,58 @@
     bar.replaceChildren(...parts);
   }
   const find = $("find");
-  find.addEventListener("input", () => { findWords = find.value.trim().toLowerCase(); drawSide(); });
+  find.addEventListener("input", () => { findWords = find.value.trim().toLowerCase(); findAll = false; drawSide(); drawFind(); });
+  find.addEventListener("focus", () => drawFind());
+  find.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { const first = $("findpop") && $("findpop").querySelector("button.hit"); if (first) { e.preventDefault(); first.click(); } }
+    if (e.key === "ArrowDown") { const first = $("findpop") && $("findpop").querySelector("button"); if (first) { e.preventDefault(); first.focus(); } }
+    if (e.key === "Escape") { closeFind(); }
+  });
+  let findAll = false;
+  function closeFind() { const pop = $("findpop"); if (pop) pop.remove(); }
+  // What the search finds: projects and agents by name. Inside a project, its own agents first (the
+  // list narrows to them) and "in all projects" for the rest; an agent in another project opens it.
+  function drawFind() {
+    closeFind();
+    const w = findWords;
+    if (!w || !state) return;
+    const pop = h("div", "findpop"); pop.id = "findpop"; pop.setAttribute("role", "listbox"); pop.setAttribute("aria-label", "Found");
+    const list = projectList();
+    const nameOf = (k) => { const p = list.find((x) => x.key === k); return p ? p.name : ""; };
+    const agentHit = (a) => {
+      const b = h("button", "hit"); b.type = "button"; b.setAttribute("role", "option");
+      b.append(ico(progOf(a), a.lead), h("span", "nm", a.name), sign(stateOf(a)), h("span", "grow"), h("span", "d", nameOf(projKey(a))));
+      b.addEventListener("click", () => { const k = projKey(a); find.value = ""; findWords = ""; closeFind(); openProject(k, a.key); });
+      return b;
+    };
+    const match = (t) => String(t || "").toLowerCase().includes(w);
+    const mine = here ? state.agents.filter((a) => agentIn(a, here) && match(a.name)) : [];
+    const others = state.agents.filter((a) => !(here && agentIn(a, here)) && match(a.name));
+    const projs = list.filter((p) => p.key !== here && (match(p.name) || match(p.folder)));
+    if (here) {
+      const p = list.find((x) => x.key === here);
+      pop.append(h("p", "h", (mine.length ? mine.length : "Nothing") + " in " + (p ? p.name : "this project")));
+      mine.forEach((a) => pop.append(agentHit(a)));
+      const rest = others.length + projs.length;
+      if (rest && !findAll) { const more = btn(rest + " in all projects", "qui", () => { findAll = true; drawFind(); find.focus(); }); more.classList.add("more"); pop.append(more); }
+    }
+    if (!here || findAll) {
+      if (projs.length) { pop.append(h("p", "h", "Projects")); for (const p of projs) { const b = h("button", "hit"); b.type = "button"; b.setAttribute("role", "option"); b.append(h("b", "", p.name), h("span", "d mono", p.folder), h("span", "grow")); if (p.need) { const c = h("span", "pm-need"); c.append(svg(SIGN.need), h("b", "", String(p.need))); b.append(c); } b.addEventListener("click", () => { find.value = ""; findWords = ""; closeFind(); openProject(p.key); }); pop.append(b); } }
+      if (others.length) { pop.append(h("p", "h", here ? "In other projects" : "Agents")); others.forEach((a) => pop.append(agentHit(a))); }
+      if (!projs.length && !others.length && !here) pop.append(h("p", "d", "No project or agent is called that."));
+    }
+    document.body.append(pop);
+    const r = $("search").getBoundingClientRect();
+    pop.style.left = r.left + "px"; pop.style.top = r.bottom + 6 + "px"; pop.style.width = Math.max(300, r.width) + "px";
+    pop.addEventListener("keydown", (e) => {
+      const items = [...pop.querySelectorAll("button")]; const i = items.indexOf(document.activeElement);
+      if (e.key === "ArrowDown") { e.preventDefault(); (items[i + 1] || items[0]).focus(); }
+      if (e.key === "ArrowUp") { e.preventDefault(); if (i <= 0) find.focus(); else items[i - 1].focus(); }
+      if (e.key === "Escape") { closeFind(); find.focus(); }
+    });
+  }
+  // A press inside that redrew it is not a press outside: the pressed button is gone from the page by now.
+  document.addEventListener("click", (e) => { const pop = $("findpop"); if (pop && e.target.isConnected && !pop.contains(e.target) && !$("search").contains(e.target)) closeFind(); });
   document.addEventListener("keydown", (e) => {
     if (e.key === "/" && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); find.focus(); }
     if (e.key === "Escape") { if (!$("help").hidden) closeHelp(); else if (!$("review").hidden) closeReview(); else if (filterNeed && $("start").hidden && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) { filterNeed = false; draw(); } }
@@ -269,9 +478,9 @@
     const box = h("section", "catchup");
     box.setAttribute("aria-label", "While you were away");
     const top = h("div", "top");
-    top.append(h("span", "h3", "While you were away"), h("span", "grow"), btn("Got it", "qui", () => { catchup.open = false; drawSide(); }));
+    top.append(h("span", "h3", "While you were away"), h("span", "grow"), btn("Got it", "qui", () => { catchup.open = false; catchup.expanded = false; drawSide(); }));
     box.append(top);
-    for (const a of state.agents.filter((x) => x.running && x.catch_up)) {
+    for (const a of state.agents.filter((x) => agentIn(x, here || "*") && x.running && x.catch_up)) {
       const c = a.catch_up;
       // Unsure: the agent's own status, never a guess.
       const line = c.needs === "unsure" || !c.line ? (a.words || WORD[stateOf(a)]) : c.line;
@@ -316,19 +525,21 @@
     // On load only: in the page's first eight seconds (the lines come a moment after the first state).
     if (!catchup.shownOnce && performance.now() > 8000) catchup.shownOnce = true;
     if (!catchup.shownOnce && state.agents.some((a) => a.catch_up && (a.catch_up.needs === "permission" || a.catch_up.needs === "answer"))) { catchup.open = true; catchup.shownOnce = true; }
-    let list = state.agents;
+    let list = here ? state.agents.filter((a) => agentIn(a, here)) : state.agents;
     if (filterNeed) list = list.filter((a) => a.running && a.needs_you);
     if (findWords) list = list.filter((a) => (a.label || "").toLowerCase().includes(findWords));
     // Above the rows: the catch-up box, and a bar saying any filter is on and how to clear it.
-    const showCatchup = catchup.open && state.agents.some((a) => a.running && a.catch_up);
-    const onBoard = needCount() - state.agents.filter((a) => a.running && a.needs_you).length;
-    const sig = JSON.stringify([showCatchup && state.agents.map((a) => [a.key, a.catch_up, a.words]), filterNeed, findWords, list.length, state.agents.length, onBoard]);
+    const mineAll = here ? state.agents.filter((a) => agentIn(a, here)) : state.agents;
+    const showCatchup = catchup.open && mineAll.some((a) => a.running && a.catch_up);
+    const onBoard = needCount() - agentsNeeding();
+    const sig = JSON.stringify([showCatchup && mineAll.map((a) => [a.key, a.catch_up, a.words]), catchup.expanded, filterNeed, findWords, list.length, mineAll.length, onBoard, here, pinnedSig()]);
     if (sig !== topSig) {
       topSig = sig;
       const parts = [];
-      if (showCatchup) parts.push(catchupBox());
-      if (findWords) parts.push(filterBar("Showing agents matching \u201c" + findWords + "\u201d.", () => { find.value = ""; findWords = ""; drawSide(); }));
-      if (!list.length && !filterNeed) parts.push(h("p", "empty", state.agents.length ? "None." : "No agents yet."));
+      const pin = pinned(); if (pin) parts.push(pin);
+      if (showCatchup) parts.push(catchup.expanded ? catchupBox() : awayLine());
+      if (findWords) parts.push(filterBar("Showing agents matching \u201c" + findWords + "\u201d.", () => { find.value = ""; findWords = ""; closeFind(); drawSide(); }));
+      if (!list.length && !filterNeed) parts.push(h("p", "empty", mineAll.length ? "None." : here ? "No agents in this project yet. + Add starts one." : "No agents yet."));
       sideTop.replaceChildren(...parts);
     }
     // Helpers sit under the agent they help, in the same folder (pass 6, screen 5).
@@ -347,7 +558,7 @@
       const lastSeen = seen.get(a.key);
       const fresh = a.key !== shown && a.text_changed_at && lastSeen !== undefined && a.text_changed_at > lastSeen;
       const age = short(since(a.reported_at != null ? a.reported_at : a.text_changed_at));
-      const rowSig = JSON.stringify([a.name, projName(a), a.lead, a.kind, s, a.key === shown, fresh, age, a.label, a.words, a.vendor, a.model, a.helper_of]);
+      const rowSig = JSON.stringify([a.name, a.lead, a.kind, s, a.key === shown, fresh, age, a.label, a.words, a.helper_of]);
       let e = rowEls.get(a.key);
       if (!e) {
         const row = h("button", "arow");
@@ -373,12 +584,11 @@
         row.classList.toggle("gone", s === "exit");
         row.classList.toggle("new", !!fresh);
         row.classList.toggle("helper", !!a.helper_of && list.some((y) => y.name === a.helper_of && sameProj(y, a)));
+        // The sign right after the name; the age at the end. Its project is the one open, so no folder.
         const nm = h("span", "nm", a.name);
-        const fd = h("span", "fd", projName(a)); fd.title = proj(a);
-        nm.append(fd, h("span", "fd model", (a.helper_of ? "helper of " + a.helper_of + " · " : "") + modelLine(a)));
         // Only the row's insides change: the row itself, and the keyboard on it, stay.
-        row.replaceChildren(ico(progOf(a), a.lead), nm, h("span", "age", age), sign(s));
-        row.title = a.label + ": " + (a.words || WORD[s]);
+        row.replaceChildren(ico(progOf(a), a.lead), nm, sign(s), h("span", "grow"), h("span", "age", age));
+        row.title = a.label + (a.helper_of ? ", helper of " + a.helper_of : "") + ": " + (a.words || WORD[s]) + " · " + modelLine(a);
       }
       const before = prevState.get(a.key);
       if (before && before !== s) { row.classList.remove("flash"); void row.offsetWidth; row.classList.add("flash"); }
@@ -386,8 +596,39 @@
       // In order; a row already in its place is not moved.
       if (rowsBox.children[i] !== row) rowsBox.insertBefore(row, rowsBox.children[i] || null);
     });
+    addBtn.hidden = !here;
+  }
+  // + Add, at the foot of the list: an agent, or a helper for the lead, in this project's folder.
+  const addBtn = h("button", "add", "+ Add"); addBtn.type = "button"; addBtn.hidden = true;
+  addBtn.setAttribute("aria-haspopup", "dialog");
+  addBtn.addEventListener("click", () => openAdder());
+  side.append(addBtn);
+  // While away: one row, "While away: 2 updates · Show"; Show opens what each agent needs.
+  function awayLine() {
+    const n = state.agents.filter((a) => agentIn(a, here || "*") && a.running && a.catch_up).length;
+    const b = h("button", "away"); b.type = "button";
+    b.append(h("span", "", "While away:"), h("b", "", n + (n === 1 ? " update" : " updates")), h("span", "grow"), h("span", "show", "Show"));
+    b.addEventListener("click", () => { catchup.expanded = true; topSig = null; drawSide(); });
+    return b;
+  }
+  // On a phone, a decision waiting in this project sits above the list, one line, with the way to it.
+  function pinnedSig() { const a = phone.matches && state ? state.agents.find((x) => agentIn(x, here || "*") && x.running && x.needs_you) : null; return a ? [a.key, a.question && a.question.title, a.words] : null; }
+  function pinned() {
+    if (!phone.matches || !state) return null;
+    const a = state.agents.find((x) => agentIn(x, here || "*") && x.running && x.needs_you);
+    if (!a) return null;
+    const b = h("button", "waiting"); b.type = "button";
+    const q = (a.question && (a.question.title || a.question.text)) || a.words || "needs you";
+    const t = h("span", "t"); t.append(h("b", "", a.name), document.createTextNode(" asks: " + q));
+    b.append(sign("need"), t, h("span", "grow"), h("span", "d", "Board \u203a"));
+    b.addEventListener("click", () => $("tab-board").click());
+    return b;
   }
   function choose(key) {
+    // An agent in another project, or chosen from Home, opens its own project: a project only ever
+    // shows its own agents and Board. openProject keeps the unsent words.
+    const other = state ? state.agents.find((x) => x.key === key) : null;
+    if (other && (projKey(other) !== here || !start.hidden)) { showTiles = false; openProject(projKey(other), key); if (lostAt === null && !movedOn && asked !== shownKey()) listen(); return; }
     // Unsent words stay with the agent they were written for; the one chosen shows its own.
     const from = target();
     if (from !== key) {
@@ -967,6 +1208,41 @@
     return box;
   }
 
+  // ---------- Done (pass 11): the project's finished work, from every agent ----------
+  let rightTab = "board";
+  function doneItems() {
+    if (!state) return [];
+    const scope = here || "*";
+    const recs = (state.handoffs ? state.handoffs.cards : []).filter((c) => c.extra && c.extra.finished && cardIn(c, scope)).map((c) => ({ rec: c, at: c.made_at }));
+    const agents = state.agents.filter((a) => agentIn(a, scope) && stateOf(a) === "done").map((a) => ({ agent: a, at: a.reported_at || a.text_changed_at }));
+    return [...recs, ...agents].sort((x, y) => (y.at || 0) - (x.at || 0));
+  }
+  function donePanel(items) {
+    const box = h("div", "work done");
+    if (!items.length) box.append(h("p", "empty", "Nothing finished yet" + (here ? " in " + ((projectByKey(here) || {}).name || "this project") : "") + "."));
+    for (const it of items) {
+      if (it.rec) {
+        const c = it.rec, by = cardAgent(c);
+        const li = h("button", "li rec-line"); li.type = "button"; li.title = "Open the full record";
+        const t = h("span", "wk"); t.append(h("b", "", shownWords(c.words).split("\n")[0].replace(/^Result: /, "")), h("span", "d", (by ? by.name : c.from || "") + (c.extra.finished.path ? " · " + c.extra.finished.path : "")));
+        li.append(sign("done"), t, h("span", "age v", short(since(c.made_at))));
+        li.addEventListener("click", () => recordView(c));
+        box.append(li);
+      } else {
+        const a = it.agent;
+        const li = h("button", "li"); li.type = "button"; li.title = "Show " + a.name;
+        const t = h("span", "wk"); t.append(h("b", "", a.name + " finished"), h("span", "d", a.words || WORD.done));
+        li.append(sign("done"), t, h("span", "age v", short(since(it.at))));
+        li.addEventListener("click", () => choose(a.key));
+        box.append(li);
+      }
+    }
+    // The lead's own work (what it was asked, handed off, and what is still out) is one press away.
+    const lead = state && state.agents.find((a) => a.lead && agentIn(a, here || "*"));
+    if (lead) { const w = btn(lead.name + "'s work", "qui", () => { workFor = lead.key; boardSign = ""; drawBoard(); }); box.append(w); }
+    return box;
+  }
+
   // ---------- save and edit a setup (pass 6, screen 4): a tab beside the Board ----------
   // "Save as setup" opens the form unsaved: the running crew (its agents and its lead), a name, one
   // Save. Once saved it says where it lives, with Show it, and an Undo that waits for no clock. The
@@ -1008,8 +1284,8 @@
     if (setupNew) box.append(h("p", "d", "Not saved yet. Name it, choose who is in it, then Save."));
     else {
       const w = h("div", "lives");
-      w.append(h("span", "", "Saved. It lives on the start page, under your setups, as \u201c" + t.name + "\u201d."), h("span", "grow"));
-      const go = btn("Show it", "sec", () => { openStart(t.name); }); go.title = "Open the start page at this setup";
+      w.append(h("span", "", "Saved. It is on Home, under Saved setups, as \u201c" + t.name + "\u201d."), h("span", "grow"));
+      const go = btn("Show it", "sec", () => { openStart(t.name); }); go.title = "Open Home at this setup";
       w.append(go);
       if (setupJustSaved) {
         const undo = btn("Undo", "qui", () => {
@@ -1089,9 +1365,10 @@
     if (boardEl.contains(document.activeElement) && /^(TEXTAREA|INPUT)$/.test(document.activeElement.tagName)) return;
     const ages = Math.floor(Date.now() / 60000); // ages are in minutes: a redraw a minute is enough
     const live = [...receipts.entries()].map(([id, r]) => id + ":" + (Date.now() - r.at < UNDO_MS)); // a receipt that runs out is redrawn at once
-    const asking = state ? state.agents.filter((a) => a.running && a.needs_you) : [];
+    const scope = here || "*";
+    const asking = state ? state.agents.filter((a) => a.running && a.needs_you && agentIn(a, scope)) : [];
     const lead = workFor !== null && state ? state.agents.find((x) => x.key === workFor) : null;
-    const sign = JSON.stringify([asking.map((a) => [a.key, a.name, a.lead, a.question, a.words]), state && state.handoffs, board, live, [...heldHere], revising, boardSaid, ages, [...answering], workFor, lead && state.agents.map((x) => [x.key, x.state, x.words, x.helper_of, x.asked]), setupFor, !!setupNew, setupJustSaved]);
+    const sign = JSON.stringify([here, rightTab, asking.map((a) => [a.key, a.name, a.lead, a.question, a.words]), state && state.handoffs, board, live, [...heldHere], revising, boardSaid, ages, [...answering], workFor, lead && state.agents.map((x) => [x.key, x.state, x.words, x.helper_of, x.asked]), setupFor, !!setupNew, setupJustSaved]);
     if (sign === boardSign) return;
     boardSign = sign;
     const focusId = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.id : null;
@@ -1120,10 +1397,25 @@
       return;
     }
     if (workFor !== null) workFor = null;
-    const hands = state && state.handoffs ? state.handoffs.cards : [];
-    const decide = board ? board.decide || [] : [];
-    const yours = board ? board.yours || [] : [];
-    const know = board ? board.know || [] : [];
+    const inScope = (c) => cardIn(c, scope);
+    const hands = (state && state.handoffs ? state.handoffs.cards : []).filter(inScope);
+    const decide = (board ? board.decide || [] : []).filter(inScope);
+    const yours = (board ? board.yours || [] : []).filter(inScope);
+    const know = (board ? board.know || [] : []).filter(inScope);
+    // Two tabs: the Board, with this project's count, and Done, this project's finished work.
+    const done = doneItems();
+    {
+      const tabs = h("div", "rtabs"); tabs.setAttribute("role", "tablist");
+      const bt = h("button", rightTab === "board" ? "on" : "", "Board"); bt.type = "button"; bt.setAttribute("role", "tab"); bt.setAttribute("aria-selected", String(rightTab === "board"));
+      const n = needCount(); if (n) { const c = h("span", "cnt"); c.append(svg(SIGN.need), h("b", "", String(n))); bt.append(c); }
+      bt.addEventListener("click", () => { rightTab = "board"; boardSign = ""; drawBoard(); });
+      const dt = h("button", rightTab === "done" ? "on" : "", "Done"); dt.type = "button"; dt.setAttribute("role", "tab"); dt.setAttribute("aria-selected", String(rightTab === "done"));
+      if (done.length) dt.append(h("span", "dn", String(done.length)));
+      dt.addEventListener("click", () => { rightTab = "done"; boardSign = ""; drawBoard(); });
+      tabs.append(bt, dt);
+      boardEl.append(tabs);
+    }
+    if (rightTab === "done") { boardEl.append(donePanel(done)); return; }
     // Told apart by form, not by headings: a decide card has its "!", a to-do a circle, a note a dot.
     // First, each agent that needs you: its own question, as a card. One card per agent, as the header counts them.
     for (const a of asking) boardEl.append(questionCard(a));
@@ -1208,6 +1500,8 @@
     const sheet = h("div", "sheet");
     const top = h("div", "top"); top.append(h("h2", "", "What the signs mean"), h("span", "grow"), btn("×", "qui", closeHelp));
     sheet.append(top);
+    const homes = h("div", "grp"); homes.append(h("p", "h3", "Projects"), projectsHomeEditor());
+    sheet.append(homes);
     const signs = h("div", "grp");
     for (const s of ["need", "work", "done", "idle", "stop", "unknown", "start", "exit"]) { const li = h("div", "li"); li.append(sign(s), h("span", "", WORD[s])); signs.append(li); }
     const lead = h("div", "li"); lead.append(ico("ring", true), h("span", "", "The lead")); signs.append(lead);
@@ -1228,7 +1522,7 @@
       const sl = h("div", "li");
       const ss = h("button", "sw"); ss.type = "button"; ss.setAttribute("role", "switch"); ss.setAttribute("aria-checked", String(scene.on())); ss.setAttribute("aria-label", "Workshop scene");
       ss.addEventListener("click", () => { const v = !scene.on(); scene.set(v); ss.setAttribute("aria-checked", String(v)); if (!$("start").hidden) drawStart(); });
-      sl.append(h("span", "", "Workshop scene on the start page"), ss);
+      sl.append(h("span", "", "Workshop scene on Home"), ss);
       g.append(sl);
     }
     if (canNotify) {
@@ -1324,6 +1618,11 @@
   const notified = new Set();
   let notifySeeded = false;
   function focusCard(id) {
+    // A card in another project, or opened from Home, opens its own project first.
+    const all = [...(state && state.handoffs ? state.handoffs.cards : []), ...(board ? [...(board.decide || []), ...(board.yours || []), ...(board.know || [])] : [])];
+    const c = all.find((x) => x.id === id);
+    const a = c ? cardAgent(c) : null;
+    if (a && (projKey(a) !== here || !start.hidden)) openProject(projKey(a));
     document.body.classList.add("view-board"); document.body.classList.remove("view-agent");
     drawBoard();
     const el = [...document.querySelectorAll(".card[data-id]")].find((c) => c.dataset.id === id);
@@ -1491,7 +1790,7 @@
         }
       }
       for (const a of state.agents.slice(0, fits)) {
-        const g = h("span", "g " + stateOf(a)); g.title = a.name + (a.vendor ? " · " + a.vendor : "") + " · " + (WORD[stateOf(a)] || "");
+        const g = h("span", "g " + stateOf(a)); g.title = a.name + " · " + (lastPart(proj(a)) || "") + " · " + (WORD[stateOf(a)] || "");
         row.append(g);
         screenSprites.push(sprite.mount(g, a.running ? "idle" : "stopped", a.lead, SCREEN_SPRITE, 1, STATE_TINT[stateOf(a)]));
       }
@@ -1544,16 +1843,24 @@
   function readTeams() {
     return fetch("teams", { cache: "no-store", signal: AbortSignal.timeout(5000) }).then((a) => (a.ok ? a.json() : null)).then((t) => { teams = t; }).catch(() => { teams = null; });
   }
-  // With a setup's name, the start page opens at that setup's card, marked and focused.
-  function openStart(setupName) {
+  // Home. With a setup's name, it opens at that setup's row, marked and focused.
+  function openStart(setupName) { np = null; showHome(setupName); }
+  function showHome(setupName) {
+    setHere(null); filterNeed = false; closeFind(); toggleProjMenu(false);
+    const a = $("adder"); if (a) a.remove();
+    brandSig = ""; drawHeader();
     Promise.all([readTeams(), scene.ready]).then(() => {
-      drawStart(); start.hidden = false; start.scrollTop = 0;
-      const c = typeof setupName === "string" ? [...start.querySelectorAll(".pc.setup")].find((x) => x.dataset.name === setupName) : null;
+      // The tiles' order is set as Home opens: whoever needs you first, then the most recent.
+      homeOrder = projectList().sort((x, y) => (y.need > 0) - (x.need > 0) || y.need - x.need || y.used - x.used).map((p) => p.key);
+      drawStart(); start.hidden = false; start.scrollTop = 0; document.body.classList.add("home");
+      brandSig = ""; drawHeader();
+      const c = typeof setupName === "string" ? [...start.querySelectorAll(".setup")].find((x) => x.dataset.name === setupName) : null;
       if (c) { c.classList.add("found"); c.scrollIntoView({ block: "nearest" }); c.focus({ preventScroll: true }); setTimeout(() => c.classList.remove("found"), 2400); }
-      else $("start-input").focus({ preventScroll: true });
+      else if (np) focusName();
+      else { const f = $("start-input"); if (f) f.focus({ preventScroll: true }); }
     });
   }
-  function closeStart() { start.hidden = true; }
+  function closeStart() { start.hidden = true; document.body.classList.remove("home"); }
   function crewIcons(progs, leadFirst) { const s = h("span", "crew"); progs.forEach((p, i) => s.append(ico(p, leadFirst && i === 0 && progs.length > 1))); return s; }
   // One icon per kind, in the order first met; a small count on it when there is more than one.
   function kindIcons(runs) {
@@ -1570,126 +1877,500 @@
     const order = ["need", "work", "stop", "unknown", "start", "done", "idle", "exit"];
     return agents.map(stateOf).sort((a, b) => order.indexOf(a) - order.indexOf(b))[0];
   }
+  // ---------- Home (pass 11): the box, the person's projects, saved setups ----------
+  // "Make it yours." and the box stay at the top. Enter opens New project in the same column, with a
+  // name taken from the words. Project tiles under it, sorted when Home opens; saved setups below.
+  let homeOrder = [];
+  let np = null; // the New project form, while it is open
   function drawStart() {
     start.replaceChildren();
-    const top = h("div", "top"); const b = h("button", "brand"); b.type = "button"; b.append(svg(MARK), h("span", "", "Lillignode")); b.addEventListener("click", closeStart);
-    const q = h("button", "qbtn", "?"); q.type = "button"; q.setAttribute("aria-label", "What the signs mean"); q.addEventListener("click", openHelp);
-    top.append(b, h("span", "grow"), q);
     const mid = h("div", "mid");
-    mid.append(h("h1", "", "Make it yours."));
-    // What Lillignode does, in one line (pass 8's hero copy).
-    mid.append(h("p", "lede", "It runs your coding agents on this machine and asks you before anything spends your plan."));
-    const inp = h("div", "inp"); inp.id = "inp";
-    const field = h("input"); field.id = "start-input"; field.placeholder = "What are you building?"; field.value = startTyped; field.autocomplete = "off";
-    field.addEventListener("input", () => { startTyped = field.value; });
-    const hint = h("p", "hint", startHint); hint.setAttribute("role", "status"); hint.hidden = !startHint;
-    field.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.repeat && !e.isComposing) { e.preventDefault(); go(); } });
-    const chosen = h("span", "chosen"); chosen.id = "chosen";
-    const goBtn = h("button", "go", "→"); goBtn.type = "button"; goBtn.setAttribute("aria-label", "Review the crew"); goBtn.addEventListener("click", go);
-    inp.append(field, chosen, goBtn);
-    mid.append(inp, hint);
-    // Starter sentences the person finishes in their own words (pass 7, screen 1).
-    const starters = h("div", "starters");
-    for (const w of ["Work in a folder on my computer…", "Fix the failing tests in…", "Review what changed in…", "Plan a new feature for…"]) {
-      const sb = btn(w, "sec", () => { field.value = w.replace("…", " "); startTyped = field.value; field.focus(); field.setSelectionRange(field.value.length, field.value.length); });
-      starters.append(sb);
-    }
-    mid.append(starters);
-    // The tour: four steps, shown once, skippable at every step. Off once Done or Skip is pressed.
-    let toured = true; try { toured = localStorage.getItem("lillignode-tour") === "done"; } catch {}
-    if (!toured) mid.append(tourBox());
-    // Active projects: the running crew, by folder. Then a hairline. Then saved setups.
-    const cards = h("div", "cards"); cards.id = "cards";
-    const groups = new Map();
-    for (const a of state ? state.agents.filter((x) => x.running) : []) { const k = proj(a); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(a); }
-    for (const [folder, agents] of groups) {
-      const c = h("button", "pc proj"); c.type = "button"; c.title = folder || "";
-      c.append(h("div", "nm", projName(agents[0]) || "here"));
-      const stat = h("span", "stat"); stat.append(sign(worst(agents)), h("span", "age", short(since(Math.max(...agents.map((a) => a.reported_at || a.text_changed_at || 0))))));
-      const lead = agents.find((a) => a.lead) || agents[0];
-      const ordered = [lead, ...agents.filter((a) => a !== lead)];
-      c.append(stat, crewIcons(ordered.map(progOf), true));
-      c.addEventListener("click", () => { closeStart(); choose(lead.key); });
-      cards.append(c);
-    }
-    const list = teams && teams.teams ? teams.teams : [];
-    if (groups.size && list.length) cards.append(h("span", "split"));
-    for (const t of list) {
-      const c = h("button", "pc setup"); c.type = "button";
-      c.dataset.name = t.name;
-      c.append(h("div", "nm", t.name), kindIcons(t.agents.map((a) => a.runs)));
-      c.addEventListener("click", () => openReview({ team: t }));
-      cards.append(c);
-    }
-    mid.append(cards);
-    // Why no setup is shown, when Lillignode would not read them: said, not hidden.
-    if (teams && teams.problem) mid.append(h("p", "why", teams.problem + "."));
-    if (!teams) mid.append(h("p", "why", "Lillignode's saved setups could not be read just now."));
-    // Your agents: one tile each. A tap cycles out → in the crew → lead → out.
-    const ag = h("div", "agents"); ag.append(h("div", "lab", "Your agents"));
-    const row = h("div", "tiles");
-    const known = teams && teams.agents ? teams.agents : [];
-    if (!tiles.length) tiles = known.map((a) => ({ name: a.name, found: a.found, on: false, lead: false }));
-    tiles.forEach((t, i) => {
-      const tile = h("button", "tile" + (t.on ? " in" : "") + (t.found ? "" : " off")); tile.type = "button";
-      tile.title = t.name + (t.found ? "" : ": not installed. In Lillignode's window, the menu key then g sets it up.");
-      tile.setAttribute("aria-pressed", String(t.on));
-      const icon = ico(progOfName(t.name), t.lead); tile.append(icon);
-      if (!t.found) tile.append(h("span", "su", "set up"));
-      tile.addEventListener("click", () => {
-        if (!t.found) { tile.title = tile.title; return; }
-        if (!t.on) t.on = true;
-        else if (!t.lead) { tiles.forEach((x) => (x.lead = false)); t.lead = true; }
-        else { t.on = false; t.lead = false; }
-        drawStart(); start.querySelectorAll(".tile")[i].focus();
-      });
-      row.append(tile);
-    });
-    ag.append(row); mid.append(ag);
-    // The full scene, whether or not agents run; with the scene off, the plain start page.
+    mid.append(...(np ? newProjectForm() : homeColumn()));
     const sc = scene.into();
     start.classList.toggle("scene-full", !!sc);
-    if (sc) start.append(sc, top, mid);
-    else start.append(top, mid);
-    const crew = tiles.filter((t) => t.on).sort((a, b) => (b.lead ? 1 : 0) - (a.lead ? 1 : 0));
-    chosen.replaceChildren(...crew.map((t) => ico(progOfName(t.name), t.lead)));
+    if (sc) start.append(sc, mid); else start.append(mid);
   }
-  const TOUR = [
-    ["Your agents", "Each agent you use is a tile below: Claude Code, Codex, Grok Build. Pick one or more to make a crew."],
-    ["What you're building", "Say it in the box above. The first message goes to the crew's lead, and waits for your Send."],
-    ["Questions come to the Board", "When an agent asks something, its question and its own options become a card on the Board. Nothing is answered for you."],
-    ["Start with a sentence", "Pick one of the sentences above and finish it in your own words."],
-  ];
-  let tourAt = 0;
-  function tourBox() {
-    const box = h("div", "tour"); box.setAttribute("role", "region"); box.setAttribute("aria-label", "A short tour");
-    const [title, line] = TOUR[tourAt];
-    const head = h("p", "step", (tourAt + 1) + " of " + TOUR.length);
-    const dots = h("span", "dots"); TOUR.forEach((_, i) => dots.append(h("i", i === tourAt ? "on" : ""))); head.append(dots);
-    const end = () => { try { localStorage.setItem("lillignode-tour", "done"); } catch {} box.remove(); };
-    const acts = h("div", "acts");
-    const last = tourAt === TOUR.length - 1;
-    acts.append(btn(last ? "Done" : "Next", "pri", () => { if (last) return end(); tourAt++; box.replaceWith(tourBox()); }));
-    if (tourAt > 0) acts.append(btn("Back", "qui", () => { tourAt--; box.replaceWith(tourBox()); }));
-    if (!last) acts.append(btn("Skip", "qui", end));
-    box.append(head, h("h2", "", title), h("p", "", line), acts);
+  function homeColumn() {
+    const out = [];
+    out.push(h("h1", "", "Make it yours."));
+    out.push(h("p", "lede", "It runs your coding agents on this machine and asks you before anything spends your plan."));
+    // The box stays open-ended: what the person is building. Enter makes a project of it.
+    const inp = h("div", "inp"); inp.id = "inp";
+    const field = h("input"); field.id = "start-input"; field.placeholder = "What are you building?"; field.value = startTyped; field.autocomplete = "off";
+    field.setAttribute("aria-label", "What are you building?");
+    const hint = h("p", "hint", startHint); hint.setAttribute("role", "status"); hint.hidden = !startHint;
+    field.addEventListener("input", () => { startTyped = field.value; if (startHint) { startHint = ""; hint.hidden = true; } });
+    field.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.repeat && !e.isComposing) { e.preventDefault(); go(); } });
+    const goBtn = h("button", "go", "→"); goBtn.type = "button"; goBtn.setAttribute("aria-label", "Make a project of this"); goBtn.addEventListener("click", go);
+    inp.append(field, goBtn);
+    out.push(inp, hint);
+    // Starter sentences the person finishes in their own words.
+    const starters = h("div", "starters");
+    for (const w of ["Work in a folder on my computer…", "Fix the failing tests in…", "Review what changed in…", "Plan a new feature for…"]) {
+      starters.append(btn(w, "sec", () => { field.value = w.replace("…", " "); startTyped = field.value; field.focus(); field.setSelectionRange(field.value.length, field.value.length); }));
+    }
+    out.push(starters);
+    const list = projectList();
+    // Before the first project: where projects will live, said before anything is made.
+    if (!list.length) out.push(projectsHomeEditor());
+    const head = h("div", "phead");
+    head.append(h("span", "lab", list.length ? "Projects" : ""), h("span", "grow"), btn("+ New project", "sec", () => openNewProject({})));
+    out.push(head);
+    if (list.length) {
+      const at = (k) => { const i = homeOrder.indexOf(k); return i < 0 ? 1e9 : i; };
+      const grid = h("div", "ptiles");
+      for (const p of list.sort((a, b) => at(a.key) - at(b.key))) grid.append(projectTile(p));
+      out.push(grid);
+    }
+    const setups = teams && teams.teams ? teams.teams : [];
+    if (setups.length) {
+      out.push(h("div", "lab setups-h", "Saved setups"));
+      const box = h("div", "setups");
+      for (const t of setups) {
+        const row = h("div", "setup"); row.dataset.name = t.name; row.tabIndex = -1;
+        const tx = h("span", "su-t"); tx.append(h("b", "", t.name), h("span", "d", setupWho(t)));
+        row.append(kindIcons(t.agents.map((a) => a.runs)), tx, h("span", "grow"),
+          btn("New project from it", "sec", () => openNewProject({ team: t })),
+          btn("Start as saved", "qui", () => openReview({ team: t })));
+        box.append(row);
+      }
+      out.push(box);
+    }
+    if (teams && teams.problem) out.push(h("p", "why", teams.problem + "."));
+    if (!teams) out.push(h("p", "why", "Lillignode's projects and saved setups could not be read just now."));
+    return out;
+  }
+  // Who is in a saved setup, in words: "reviewer (Claude Code) leads, tests (Codex)".
+  function setupWho(t) {
+    const nm = (a) => a.label.replace(/ \([^)]*\)$/, "");
+    const ordered = [...t.agents].sort((a, b) => (nm(b) === t.lead) - (nm(a) === t.lead));
+    return ordered.map((a, i) => nm(a) + " (" + programOf(a.runs) + ")" + (i === 0 && t.lead && nm(a) === t.lead ? " leads" : "")).join(", ");
+  }
+  // A project tile: its name, folder, lead and how many agents, and whether it needs you or its age.
+  function projectTile(p) {
+    const t = h("button", "ptile"); t.type = "button"; t.dataset.key = p.key;
+    const top = h("span", "pt-top"); top.append(h("b", "pt-name", p.name), h("span", "grow"));
+    if (p.need) { const n = h("span", "pt-need"); n.append(svg(SIGN.need), h("b", "", String(p.need)), h("span", "", p.need === 1 ? "needs you" : "need you")); top.append(n); }
+    else top.append(h("span", "age", usedWords(p)));
+    const fold = h("span", "pt-fold mono", p.folder); fold.title = p.folder;
+    const crew = h("span", "pt-crew");
+    const n = p.agents.length, count = n + (n === 1 ? " agent" : " agents");
+    if (p.lead) { crew.append(ico(progOf(p.lead), true), h("span", "pt-lead", p.lead.name), h("span", "d", "leads · " + count)); if (!p.need) crew.append(h("span", "grow"), sign(stateOf(p.lead))); }
+    else crew.append(h("span", "d", n ? count : "No agents open"));
+    t.append(top, fold, crew);
+    t.title = "Open " + p.name;
+    t.addEventListener("click", () => openProject(p.key));
+    return t;
+  }
+  // Enter in the box: a saved setup of that name opens as before; any other words make a new project.
+  function go() {
+    const words = startTyped.trim();
+    const list = teams && teams.teams ? teams.teams : [];
+    const named = list.find((t) => t.name.toLowerCase() === words.toLowerCase());
+    if (named) return openReview({ team: named });
+    if (!words) {
+      startHint = "Say what you're building, then press Enter. Or press + New project.";
+      const hint = $("start").querySelector(".hint"); if (hint) { hint.textContent = startHint; hint.hidden = false; }
+      $("start-input").focus();
+      return;
+    }
+    startHint = "";
+    openNewProject({ words });
+  }
+
+  // ---------- New project (pass 11): a name and Start; everything else under More ----------
+  const LAST_CREW = "lillignode.last-crew";
+  function suggestName(words) {
+    const w = String(words || "").toLowerCase().replace(/[^a-z0-9 _-]+/g, " ").split(/[\s_]+/).filter(Boolean);
+    const skip = new Set(["a", "an", "the", "my", "in", "on", "for", "of", "to", "and", "i", "want", "work", "folder", "computer"]);
+    const kept = w.filter((x) => !skip.has(x));
+    return (kept.length ? kept : w).slice(0, 4).join("-").replace(/-+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "new-project";
+  }
+  function foundKinds() { return (teams && teams.agents ? teams.agents : []).filter((k) => k.found); }
+  function openNewProject({ words = "", team = null } = {}) {
+    const found = foundKinds();
+    let members = [], remembered = false;
+    if (team) {
+      members = team.agents.map((a) => ({ kind: programOf(a.runs), name: a.label.replace(/ \([^)]*\)$/, "") }));
+      const li = team.lead ? members.findIndex((m) => m.name === team.lead) : -1;
+      if (li > 0) members.unshift(members.splice(li, 1)[0]);
+    } else {
+      let last = []; try { last = JSON.parse(localStorage.getItem(LAST_CREW) || "[]"); } catch {}
+      last = Array.isArray(last) ? last.filter((k) => found.some((f) => f.name === k)) : [];
+      if (last.length) { remembered = true; members = last.map((kind) => ({ kind, name: "" })); }
+      else { const first = ["Claude Code", "Codex", "Grok Build"].map((n) => found.find((f) => f.name === n)).find(Boolean) || found[0]; if (first) members = [{ kind: first.name, name: "" }]; }
+    }
+    np = { name: suggestName(words || (team && team.name) || ""), edited: false, first: words, picked: null, typing: false, more: !!team, check: null, problem: "", members, leadAt: 0, remembered, team, busy: false };
+    nameMembers();
+    if (start.hidden) showHome(); else drawStart();
+    focusName();
+    checkName();
+  }
+  function focusName() { const f = $("np-name"); if (f) { f.focus({ preventScroll: true }); f.select(); } }
+  // Each member a name of its own, never one an open agent has: "claude", then "claude-2".
+  function nameMembers() {
+    const taken = openNames();
+    for (const m of np.members) if (m.name) taken.add(m.name.toLowerCase());
+    for (const m of np.members) {
+      if (m.name) continue;
+      const base = SHORT[m.kind] || String(m.kind).toLowerCase().replace(/[^a-z0-9]+/g, "-");
+      let k = 1, name = base;
+      while (taken.has(name.toLowerCase())) name = base + "-" + ++k;
+      taken.add(name.toLowerCase()); m.name = name;
+    }
+  }
+  // What a name would make, asked of Lillignode as it is typed: nothing is made until Start.
+  let checkTimer = 0, checkSeq = 0;
+  function checkName() {
+    clearTimeout(checkTimer);
+    checkTimer = setTimeout(() => {
+      if (!np || np.picked || !teams || !teams.starting) return;
+      const seq = ++checkSeq, name = np.name;
+      fetch("project", { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: teams.starting, name }), signal: AbortSignal.timeout(5000) })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((c) => {
+          if (!np || seq !== checkSeq || name !== np.name) return;
+          // A suggested name that is taken by a folder of the person's: the next free one is suggested.
+          if (c && c.exists && !np.edited && !projectAtFolder(c.folder)) {
+            const m = np.name.match(/^(.*?)(?:-(\d+))?$/); np.name = m[1] + "-" + ((Number(m[2]) || 1) + 1);
+            const f = $("np-name"); if (f) f.value = np.name;
+            return checkName();
+          }
+          np.check = c; refreshForm();
+        })
+        .catch(() => { if (np && seq === checkSeq) { np.check = null; refreshForm(); } });
+    }, 120);
+  }
+  // The project at a folder, if Lillignode knows it as one.
+  function projectAtFolder(folder) { const k = folderKey(folder); return k ? projectList().find((p) => p.key === k) || null : null; }
+  // Why Start cannot run for the crew as set: no agent found, or one not signed in. Said, and Start is off.
+  function crewTrouble() {
+    const known = teams && teams.agents ? teams.agents : [];
+    if (!known.some((k) => k.found)) return "No agent was found on this machine. Install Claude Code, Codex or Grok Build, then reload this page.";
+    if (!np.members.length) return "Pick at least one agent under More.";
+    for (const m of np.members) {
+      const k = known.find((x) => x.name === m.kind);
+      if (!k || !k.found) return m.kind + " was not found on this machine. Pick another agent under More.";
+      if (k.sign_in === "not signed in") return m.kind + " is not signed in. Sign in to it in a terminal (" + (SHORT[m.kind] || m.kind) + "), then reload this page.";
+    }
+    const seen = new Set(), open = openNames();
+    for (const m of np.members) {
+      const n = m.name.trim();
+      if (!NAME_OK.test(n)) return "\"" + n + "\": an agent's name starts with a letter or digit, then those, spaces, - _ or . (32 at most).";
+      if (seen.has(n.toLowerCase())) return "Two agents are named \"" + n + "\".";
+      if (open.has(n.toLowerCase())) return "An agent named \"" + n + "\" is already open. Give this one another name.";
+      seen.add(n.toLowerCase());
+    }
+    if (np.members.length > 12) return "A project starts with at most 12 agents.";
+    return "";
+  }
+  function crewSummary() {
+    const by = new Map(); for (const m of np.members) by.set(m.kind, (by.get(m.kind) || 0) + 1);
+    const what = [...by].map(([k, n]) => n + " " + k).join(", ");
+    const lead = np.members[np.leadAt];
+    const more = np.members.length > 1 ? lead.name + " leads, " + np.members.filter((_, i) => i !== np.leadAt).map((m) => m.name).join(", ") : np.remembered && np.members.length === 1 ? "same as last time" : "";
+    return [what, more];
+  }
+  const ui = {}; // the form's live parts
+  function newProjectForm() {
+    const out = [];
+    const first = !projectList().length;
+    if (!first) { const back = btn("‹ Projects", "qui back", () => { np = null; drawStart(); const f = $("start-input"); if (f) f.focus(); }); out.push(back); }
+    out.push(h("h1", "", first ? "Your first project" : "New project"));
+    if (first) out.push(projectsHomeEditor());
+    const form = h("div", "nform");
+    const lab = h("label", "f-lab", "Name"); lab.htmlFor = "np-name";
+    const name = h("input", "f-name"); name.id = "np-name"; name.value = np.picked ? lastPart(np.picked) : np.name; name.spellcheck = false; name.autocomplete = "off"; name.maxLength = 64;
+    name.disabled = !!np.picked;
+    name.addEventListener("input", () => { np.name = name.value; np.edited = true; np.check = null; np.problem = ""; refreshForm(); checkName(); });
+    name.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.isComposing) { e.preventDefault(); if (!ui.start.disabled && !ui.start.hidden) ui.start.click(); } });
+    // The one line under the name: what Start makes, or why it cannot.
+    ui.where = h("div", "f-where"); ui.where.setAttribute("role", "status");
+    form.append(lab, name, ui.where);
+    ui.starts = h("div", "f-starts");
+    form.append(ui.starts);
+    if (np.more) form.append(moreBody());
+    const acts = h("div", "f-acts");
+    ui.start = btn("Start", "pri", startProject);
+    acts.append(ui.start);
+    ui.why = h("p", "why"); ui.why.setAttribute("role", "status");
+    form.append(acts, ui.why);
+    out.push(form);
+    setTimeout(refreshForm, 0);
+    return out;
+  }
+  function moreBody() {
+    const box = h("div", "f-more");
+    box.append(h("div", "fm-h", "Agents"));
+    for (const k of teams && teams.agents ? teams.agents : []) {
+      const row = h("div", "fm-row" + (k.found ? "" : " off"));
+      row.append(ico(progOfName(k.name), false), h("span", "", k.name), h("span", "grow"));
+      if (!k.found) { const s = h("span", "d", "Not found"); s.title = "Not installed. In Lillignode's window, the menu key then g sets it up."; row.append(s); box.append(row); continue; }
+      const n = np.members.filter((m) => m.kind === k.name).length;
+      const step = h("span", "stepper");
+      const minus = h("button", "", "−"); minus.type = "button"; minus.setAttribute("aria-label", "One fewer " + k.name); minus.disabled = n === 0;
+      const plus = h("button", "", "+"); plus.type = "button"; plus.setAttribute("aria-label", "One more " + k.name); plus.disabled = n >= 4;
+      const num = h("span", "n", String(n)); num.setAttribute("aria-live", "polite");
+      const set = (v) => {
+        const lead = np.members[np.leadAt];
+        if (v > n) np.members.push({ kind: k.name, name: "" });
+        else { const i = np.members.map((m) => m.kind).lastIndexOf(k.name); if (i >= 0) np.members.splice(i, 1); }
+        np.remembered = false; nameMembers();
+        np.leadAt = Math.max(0, np.members.indexOf(lead));
+        drawStart();
+        const again = $("start").querySelectorAll(".f-more .stepper")[foundKinds().indexOf(k)];
+        if (again) again.querySelector(v > n ? "button:last-child" : "button:first-child").focus();
+      };
+      minus.addEventListener("click", () => set(n - 1)); plus.addEventListener("click", () => set(n + 1));
+      step.append(minus, num, plus); row.append(step); box.append(row);
+    }
+    box.append(h("div", "fm-h", "Names and lead"));
+    np.members.forEach((m, i) => {
+      const row = h("div", "fm-row");
+      const f = h("input", "field"); f.value = m.name; f.maxLength = 32; f.spellcheck = false; f.autocomplete = "off"; f.setAttribute("aria-label", "Name of " + m.kind + " " + (i + 1));
+      f.addEventListener("input", () => { m.name = f.value; refreshForm(); });
+      row.append(ico(progOfName(m.kind), i === np.leadAt), f, h("span", "d", m.kind), h("span", "grow"));
+      if (i === np.leadAt) row.append(h("span", "d", "lead"));
+      else { const mk = btn("Make lead", "qui", () => { np.leadAt = i; drawStart(); }); row.append(mk); }
+      box.append(row);
+    });
+    if (state && state.typing) {
+      const lead = np.members[np.leadAt];
+      box.append(h("div", "fm-h", "First message" + (lead ? ", to " + lead.name : "")));
+      const fm = h("textarea", "fm-msg"); fm.value = np.first; fm.spellcheck = false; fm.setAttribute("aria-label", "First message");
+      fm.addEventListener("input", () => { np.first = fm.value; });
+      box.append(fm, h("p", "fm-note", "Put in " + (lead ? lead.name + "'s" : "the lead's") + " message box. Nothing is sent until you press Send."));
+    }
+    box.append(h("div", "fm-h", "Rules"), h("p", "fm-note", "Each agent starts with no options of its own: its own settings decide what it asks you first." + (np.team ? " The setup's own options are not used in a new project." : "")));
     return box;
   }
-  function go() {
-    const crew = tiles.filter((t) => t.on).sort((a, b) => (b.lead ? 1 : 0) - (a.lead ? 1 : 0));
-    const list = teams && teams.teams ? teams.teams : [];
-    // A setup named the same as what was typed, or the crew chosen from the tiles.
-    const named = list.find((t) => t.name.toLowerCase() === startTyped.trim().toLowerCase());
-    if (named || crew.length) { startHint = ""; const old = $("start").querySelector(".hint"); if (old) old.hidden = true; }
-    if (named) return openReview({ team: named });
-    if (crew.length) return scene.flip(() => newCrew(crew));
-    // Nothing to start yet: said, not silent.
-    const f = $("start-input"); f.focus();
-    startHint = "Pick one or more agents below, or type the name of a saved setup, then press Enter.";
-    const hint = $("start").querySelector(".hint");
-    if (hint) { hint.textContent = startHint; hint.hidden = false; }
-    said("Pick one or more agents below, or type the name of a saved setup, then press Enter.");
+  function refreshForm() {
+    if (!np || !ui.where || !ui.where.isConnected) return;
+    const w = ui.where; w.replaceChildren(); w.className = "f-where";
+    const useOther = () => { const b = h("button", "lnk", np.picked ? "Use another folder" : "Use a folder I already have"); b.type = "button"; b.addEventListener("click", pickFolder); return b; };
+    let shownStart = true, problem = "";
+    const existsBox = (p) => {
+      w.className = "f-where col";
+      const box = h("div", "f-exists");
+      const t = h("p", ""); t.append(h("b", "", "This folder is already the project " + p.name + "."), h("span", "", p.agents.length + (p.agents.length === 1 ? " agent" : " agents") + (p.lead ? " · " + p.lead.name + " leads" : "")));
+      box.append(p.lead ? ico(progOf(p.lead), true) : h("span"), t, btn("Open it", "pri", () => { np = null; openProject(p.key); }));
+      const alt = h("div", "f-where alt");
+      const mk = h("button", "lnk", "Make a new folder instead"); mk.type = "button"; mk.addEventListener("click", () => { const taken = !np.picked; np.picked = null; np.check = null; if (taken) { np.name = np.name.trim() + "-2"; np.edited = true; } drawStart(); focusName(); checkName(); });
+      alt.append(useOther(), mk);
+      w.append(box, alt);
+      shownStart = false;
+    };
+    if (np.picked) {
+      const p = projectAtFolder(np.picked);
+      w.append(h("span", "d", "You picked"), Object.assign(h("span", "mono path", np.picked), { title: np.picked }));
+      if (p) existsBox(p);
+      else { const mk = h("button", "lnk", "Make a new folder instead"); mk.type = "button"; mk.addEventListener("click", () => { np.picked = null; drawStart(); focusName(); checkName(); }); w.append(useOther(), mk); }
+    } else if (np.typing) {
+      // No folder dialog on this machine: the folder is typed in full.
+      const f = h("input", "field mono"); f.placeholder = "The folder's full path, from the drive"; f.spellcheck = false; f.autocomplete = "off"; f.setAttribute("aria-label", "A folder you already have, in full");
+      const use = btn("Use it", "sec", () => { const v = f.value.trim(); if (!/^([a-zA-Z]:[\\/]|~([\\/]|$)|\\\\|\/)/.test(v)) { ui.why.textContent = "Give the folder's full path, from the drive."; return; } np.picked = v; np.typing = false; drawStart(); });
+      f.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); use.click(); } });
+      w.append(f, use, btn("Cancel", "qui", () => { np.typing = false; refreshForm(); }));
+      setTimeout(() => f.focus(), 0);
+      shownStart = false;
+    } else {
+      const c = np.check;
+      const home = teams && teams.projects_folder ? teams.projects_folder : "";
+      if (c && c.exists) {
+        const p = projectAtFolder(c.folder);
+        if (p) existsBox(p);
+        else {
+          w.classList.add("bad");
+          w.append(h("span", "", c.problem || "There is already a folder of that name."));
+          const there = h("button", "lnk", "Use that folder"); there.type = "button"; there.addEventListener("click", () => { np.picked = c.folder; drawStart(); });
+          w.append(there);
+          problem = c.problem || "That folder is there already.";
+        }
+      } else if (c && c.problem) {
+        w.classList.add("bad"); w.append(h("span", "", c.problem)); problem = c.problem;
+        w.append(useOther());
+      } else {
+        const folder = c ? c.folder : home ? home.replace(/[\\/]+$/, "") + (home.includes("/") && !home.includes("\\") ? "/" : "\\") + np.name.trim() : "";
+        w.append(h("span", "d", "Makes"), Object.assign(h("span", "mono path", folder), { title: folder }), useOther());
+        if (!c) problem = "checking";
+      }
+    }
+    if (np.problem) { w.className = "f-where bad"; w.replaceChildren(h("span", "", np.problem), useOther()); problem = np.problem; }
+    // The crew line: who starts, or why nothing can.
+    const trouble = crewTrouble();
+    ui.starts.replaceChildren(h("span", "d", "Starts"));
+    if (trouble && !np.members.length) ui.starts.append(h("span", "bad", trouble));
+    else {
+      const [what, more] = crewSummary();
+      ui.starts.append(crewIcons(np.members.map((m) => progOfName(m.kind)), true), h("b", "", what));
+      if (more) ui.starts.append(h("span", "d", more));
+    }
+    ui.starts.append(h("span", "grow"));
+    const mb = h("button", "more" + (np.more ? " open" : ""), "More"); mb.type = "button"; mb.setAttribute("aria-expanded", String(np.more));
+    mb.append(svg('<svg width="10" height="10" viewBox="0 0 10 10" fill="none" aria-hidden="true"><path d="M2.5 4 5 6.5 7.5 4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>'));
+    mb.addEventListener("click", () => { np.more = !np.more; drawStart(); const again = $("start").querySelector(".f-starts .more"); if (again) again.focus(); });
+    ui.starts.append(mb);
+    if (trouble && np.members.length) { const t = h("p", "bad starts-why", trouble); ui.starts.after(t); const old = ui.starts.parentNode.querySelectorAll(".starts-why"); if (old.length > 1) old[0].remove(); }
+    else { const old = ui.starts.parentNode && ui.starts.parentNode.querySelector(".starts-why"); if (old) old.remove(); }
+    const may = teams && teams.starting ? "" : "This page may not start projects: \"page_can_start\" is off in Lillignode's settings.";
+    const why = may || trouble || (problem === "checking" ? "" : problem);
+    ui.start.hidden = !shownStart;
+    ui.start.textContent = np.busy ? "Starting…" : np.members.length > 1 ? "Start " + np.members.length + " agents" : "Start";
+    ui.start.disabled = !!why || problem === "checking" || np.busy;
+    ui.start.title = why;
+    ui.why.textContent = may || "";
   }
+  // "Use a folder I already have": the system's own folder dialog, opened only on this press.
+  function pickFolder() {
+    if (!teams || !teams.browse) { np.typing = true; refreshForm(); return; }
+    const was = ui.why.textContent; ui.why.textContent = "Choose the folder in the window that opened.";
+    fetch("folder", { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token: teams.starting, from: np.picked || (teams && teams.projects_folder) || "" }), signal: AbortSignal.timeout(30 * 60 * 1000) })
+      .then((r) => (r.ok ? r.json() : r.text().then((t) => ({ outcome: "refused", words: t }))))
+      .then((heard) => {
+        if (!np) return;
+        if (heard.outcome === "sent" && heard.folder) { np.picked = heard.folder; np.problem = ""; drawStart(); return; }
+        ui.why.textContent = heard.words || was || "";
+      })
+      .catch(() => { if (np) ui.why.textContent = "Lillignode did not answer. Try again."; });
+  }
+  // Start: the keeper reaches and switches on, the folder is made and the crew starts, then the
+  // project opens. The first message waits in the lead's box for Send.
+  function startProject() {
+    if (!np || ui.start.disabled) return;
+    const members = [np.members[np.leadAt], ...np.members.filter((_, i) => i !== np.leadAt)].map((m) => ({ kind: m.kind, name: m.name.trim() }));
+    const body = np.picked ? { folder: np.picked, members, create: false } : { project: np.name.trim(), members };
+    const first = np.first.trim();
+    const kinds = members.map((m) => m.kind);
+    const before = new Set(state ? state.agents.map((a) => a.key) : []);
+    np.busy = true; np.problem = ""; refreshForm();
+    const flipped = new Promise((done) => scene.flip(done));
+    Promise.all([post("start", { token: teams.starting, run: String(state ? state.run : ""), ...body }), flipped]).then(([heard]) => {
+      if (!np) return;
+      np.busy = false;
+      if (heard.outcome !== "sent") { np.problem = heard.words; refreshForm(); return; }
+      try { localStorage.setItem(LAST_CREW, JSON.stringify(kinds)); } catch {}
+      np = null; startTyped = "";
+      said(heard.words);
+      readTeams();
+      const until = Date.now() + 15000;
+      const look = () => {
+        const fresh = state ? state.agents.find((a) => !before.has(a.key)) : null;
+        if (fresh) {
+          openProject(projKey(fresh), fresh.key);
+          if (first && state.typing && !msg.value.trim()) { msg.value = first; draftFor = fresh.key; drawComposer(); msg.focus(); said(heard.words + " The first message is in " + fresh.name + "'s box: press Send when you are ready."); }
+          return;
+        }
+        if (Date.now() < until) return setTimeout(look, 300);
+        openStart();
+        if (first) said(heard.words + " No new agent appeared, so the first message was not put anywhere: " + first);
+      };
+      look();
+    });
+  }
+  // "Projects live in": where new projects are made. Changed here or on the "?" page; new projects only.
+  function projectsHomeEditor() {
+    const box = h("div", "f-home");
+    let editing = false;
+    const draw = () => {
+      const home = teams && teams.projects_folder ? teams.projects_folder : "";
+      box.replaceChildren();
+      if (!editing) {
+        box.append(h("span", "d", "Projects live in"), Object.assign(h("span", "mono path", home || "not set"), { title: home }));
+        if (teams && teams.starting) box.append(Object.assign(btn("Change", "lnk", () => { editing = true; draw(); }), {}));
+        if (teams && teams.projects && teams.projects.problem) box.append(h("p", "bad", teams.projects.problem));
+        return;
+      }
+      const f = h("input", "field mono"); f.value = home; f.spellcheck = false; f.autocomplete = "off"; f.setAttribute("aria-label", "Where new projects live, in full");
+      const why = h("p", "why"); why.setAttribute("role", "status");
+      const save = btn("Save", "sec", () => {
+        save.disabled = true;
+        post("start", { token: teams.starting, run: String(state ? state.run : ""), projects_folder: f.value.trim() }).then((heard) => {
+          save.disabled = false;
+          if (heard.outcome !== "sent") { why.textContent = heard.words; return; }
+          readTeams().then(() => { editing = false; draw(); if (np) { np.check = null; refreshForm(); checkName(); } said(heard.words); });
+        });
+      });
+      f.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); save.click(); } if (e.key === "Escape") { e.stopPropagation(); editing = false; draw(); } });
+      box.append(h("span", "d", "Projects live in"), f, save, btn("Cancel", "qui", () => { editing = false; draw(); }), h("p", "d", "Only new projects go there. Projects you already have stay where they are."), why);
+      setTimeout(() => { f.focus(); f.select(); }, 0);
+    };
+    draw();
+    return box;
+  }
+
+  // ---------- + Add (pass 11): an agent, or a helper for the lead, in this project ----------
+  function openAdder() {
+    const old = $("adder"); if (old) { old.remove(); addBtn.classList.remove("open"); return; }
+    const p = projectByKey(here); if (!p) return;
+    const lead = p.agents.find((a) => a.lead && a.running);
+    const kinds = foundKinds();
+    const form = { helper: false, kind: (kinds.find((k) => k.name === "Claude Code") || kinds[0] || {}).name, name: "" };
+    const pop = h("div", "adder"); pop.id = "adder"; pop.setAttribute("role", "dialog"); pop.setAttribute("aria-label", "Add to " + p.name);
+    const unique = (base) => { const taken = openNames(); let k = 1, n = base; while (taken.has(n.toLowerCase())) n = base + "-" + ++k; return n; };
+    const draw = () => {
+      pop.replaceChildren(h("div", "ad-h", "Add to " + p.name));
+      const opt = (on, title, line, pick, disabled) => {
+        const b = h("button", "ad-opt" + (on ? " on" : "")); b.type = "button"; b.setAttribute("role", "radio"); b.setAttribute("aria-checked", String(on)); b.disabled = !!disabled;
+        const t = h("span", "t"); t.append(h("b", "", title), h("span", on && pick === true ? "why" : "", line));
+        b.append(h("span", "radio" + (on ? " on" : "")), t);
+        b.addEventListener("click", () => { form.helper = pick; form.name = ""; draw(); });
+        return b;
+      };
+      const group = h("div", "ad-opts"); group.setAttribute("role", "radiogroup");
+      group.append(opt(!form.helper, "Agent", "Its own conversation in " + p.name, false),
+        opt(form.helper, lead ? "Helper for " + lead.name : "Helper", lead ? "Works for " + lead.name + ": it sits under " + lead.name + " in the list, and what it finishes shows in " + lead.name + "'s work." : "This project has no lead running to help.", true, !lead));
+      pop.append(group);
+      const row = h("div", "ad-f");
+      const seg = h("div", "seg");
+      for (const k of kinds) { const b = h("button", form.kind === k.name ? "on" : "", k.name); b.type = "button"; b.setAttribute("aria-pressed", String(form.kind === k.name)); b.addEventListener("click", () => { form.kind = k.name; form.name = ""; draw(); }); seg.append(b); }
+      if (!form.name) form.name = unique(form.helper && lead ? lead.name + "-helper" : SHORT[form.kind] || "agent");
+      const name = h("input", "field"); name.value = form.name; name.maxLength = 32; name.spellcheck = false; name.autocomplete = "off"; name.setAttribute("aria-label", "Its name");
+      name.addEventListener("input", () => { form.name = name.value; check(); });
+      name.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); add.click(); } if (e.key === "Escape") { e.stopPropagation(); close(); } });
+      row.append(ico(progOfName(form.kind || ""), false), name);
+      pop.append(seg, row);
+      const acts = h("div", "ad-acts"); const why = h("p", "why");
+      const add = btn(form.helper ? "Add helper" : "Add agent", "pri", () => {
+        const pr = problem(); if (pr) { why.textContent = pr; return; }
+        add.disabled = true; why.textContent = "";
+        const before = new Set(state.agents.map((a) => a.key));
+        const running = p.agents.find((a) => a.running);
+        const body = form.helper ? { beside: lead.key, helper: true } : running ? { beside: running.key, helper: false } : { folder: p.folder, join: true };
+        post("start", { token: teams.starting, run: String(state.run), ...body, members: [{ kind: form.kind, name: form.name.trim() }] }).then((heard) => {
+          if (heard.outcome !== "sent") { why.textContent = heard.words; add.disabled = false; return; }
+          close(); said(heard.words);
+          const until = Date.now() + 15000;
+          const look = () => { const fresh = state ? state.agents.find((a) => !before.has(a.key)) : null; if (fresh) { choose(fresh.key); return; } if (Date.now() < until) setTimeout(look, 300); };
+          look();
+        });
+      });
+      acts.append(add, btn("Cancel", "qui", close));
+      pop.append(acts, why);
+      const problem = () => {
+        if (!teams || !teams.starting) return "This page may not start agents: \"page_can_start\" is off in Lillignode's settings.";
+        if (!form.kind) return "No agent was found on this machine.";
+        const k = (teams.agents || []).find((x) => x.name === form.kind);
+        if (k && k.sign_in === "not signed in") return form.kind + " is not signed in. Sign in to it in a terminal, then reload this page.";
+        const n = form.name.trim();
+        if (!NAME_OK.test(n)) return "A name starts with a letter or digit, then letters, digits, spaces, - _ or . (32 at most).";
+        if (openNames().has(n.toLowerCase())) return "An agent named \"" + n + "\" is already open.";
+        return "";
+      };
+      const check = () => { const pr = problem(); add.disabled = !!pr; add.title = pr; why.textContent = form.name ? pr : ""; };
+      check();
+      setTimeout(() => { name.focus(); name.select(); }, 0);
+    };
+    const close = () => { pop.remove(); addBtn.classList.remove("open"); addBtn.focus(); };
+    draw();
+    document.body.append(pop);
+    addBtn.classList.add("open");
+    const r = addBtn.getBoundingClientRect();
+    if (phone.matches) { pop.classList.add("sheetish"); }
+    else { pop.style.left = Math.max(8, r.left) + "px"; pop.style.bottom = Math.max(8, innerHeight - r.top + 6) + "px"; }
+    readTeams().then(() => { if (pop.isConnected) draw(); });
+  }
+  document.addEventListener("click", (e) => { const a = $("adder"); if (a && e.target.isConnected && !a.contains(e.target) && e.target !== addBtn) { a.remove(); addBtn.classList.remove("open"); } });
 
   // ---------- the setup review: its crew and its rules, and it asks first ----------
   // Options that let an agent act without asking, as each agent's own options word them. What
@@ -2334,9 +3015,11 @@
     if (!showTiles || !state) return;
     if (!tilesEl.firstChild) { const top = h("div", "agview-top"); top.append(h("h2", "", "Agents"), h("span", "grow"), btn("Back to " + (state.agents.find((x) => x.key === shownKey()) || { name: "the agent" }).name, "qui", () => { showTiles = false; draw(); })); tilesEl.append(top, h("div", "grid")); }
     const grid = tilesEl.querySelector(".grid");
-    const keep = new Set(state.agents.map((a) => a.key));
+    // The project's own agents only, as its list.
+    const mine = state.agents.filter((a) => agentIn(a, here || "*"));
+    const keep = new Set(mine.map((a) => a.key));
     for (const [k, t] of tileEls) if (!keep.has(k)) { t.el.remove(); sprite.forget(t.sprite); tileEls.delete(k); }
-    state.agents.forEach((a, i) => {
+    mine.forEach((a, i) => {
       let t = tileEls.get(a.key);
       if (!t) {
         const el = h("button", "gtile"); el.type = "button";
@@ -2422,11 +3105,18 @@
   function tabWith(el, words, n) { el.replaceChildren(h("span", "", words)); if (n) { const c = h("span", "n"); c.append(svg(SIGN.need), h("b", "", String(n))); el.append(c); } }
   function drawTabs() {
     $("tabs").hidden = !phone.matches;
-    tabWith($("tab-agents"), "Crew", agentsNeeding());
+    tabWith($("tab-agents"), "Agents", agentsNeeding());
     tabWith($("tab-board"), "Board", decideCards());
+    tabWith($("tab-done"), "Done", 0);
   }
-  $("tab-agents").addEventListener("click", () => { document.body.classList.remove("view-agent", "view-board"); $("tab-agents").classList.add("on"); $("tab-board").classList.remove("on"); });
-  $("tab-board").addEventListener("click", () => { document.body.classList.remove("view-agent"); document.body.classList.add("view-board"); $("tab-board").classList.add("on"); $("tab-agents").classList.remove("on"); });
+  const phoneTab = (which) => {
+    for (const t of ["agents", "board", "done"]) $("tab-" + t).classList.toggle("on", t === which);
+    document.body.classList.remove("view-agent", "view-board");
+    if (which !== "agents") { document.body.classList.add("view-board"); rightTab = which; boardSign = ""; drawBoard(); }
+  };
+  $("tab-agents").addEventListener("click", () => phoneTab("agents"));
+  $("tab-board").addEventListener("click", () => phoneTab("board"));
+  $("tab-done").addEventListener("click", () => phoneTab("done"));
 
   // ---------- drawing ----------
   function say() {
@@ -2445,6 +3135,10 @@
   const firstLook = setInterval(() => {
     if (!state) return;
     clearInterval(firstLook);
-    if (!opened && state.agents.length === 0) { opened = true; openStart(); }
+    if (opened) return;
+    opened = true;
+    // The project open last time, if it is still a project; otherwise Home.
+    let last = null; try { last = localStorage.getItem(HERE); } catch {}
+    readTeams().then(() => { if (last && projectByKey(last)) openProject(last); else openStart(); });
   }, 200);
 })();

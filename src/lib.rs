@@ -24,6 +24,7 @@ pub mod local;
 pub mod look;
 pub mod page;
 pub mod private;
+pub mod projects;
 pub mod question;
 pub mod remote;
 pub mod snapshot;

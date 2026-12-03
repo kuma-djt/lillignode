@@ -523,6 +523,8 @@ fn main() -> ExitCode {
         app.engine.set_background(lillignode::background::Watcher::start(program));
         app.engine.show_all_background(app.config.claude_background_all);
     }
+    // Where new projects go, shared with the page: the "?" page can change it.
+    let projects_home = std::sync::Arc::new(std::sync::Mutex::new(app.config.projects_folder()));
     let publisher = app.config.page.then(snapshot::channel).and_then(|(publisher, reader)| {
         let typing = app.config.page_can_type.then(|| {
             let tx = tx.clone();
@@ -612,6 +614,34 @@ fn main() -> ExitCode {
                         .map(|chosen| chosen.map(|f| lillignode::agent_settings::shown_path(&f)))
                 });
                 choose
+            }),
+            // The projects Lillignode's own record knows, and what a new one's name would make.
+            projects: Some({
+                let home = projects_home.clone();
+                let state = page_folder.clone();
+                let read: page::Projects = std::sync::Arc::new(move |name: Option<&str>| {
+                    let home = home.lock().map(|h| h.clone()).unwrap_or_default();
+                    let shown = |p: &std::path::Path| lillignode::agent_settings::shown_path(p);
+                    match name {
+                        Some(name) => {
+                            let check = lillignode::projects::check_new(&home, name, &shown);
+                            serde_json::json!({
+                                "folder": shown(&check.folder),
+                                "exists": check.exists,
+                                "problem": check.problem,
+                            })
+                        }
+                        None => serde_json::json!({
+                            "folder": shown(&home),
+                            "problem": lillignode::projects::cannot_make_in(&home, &shown),
+                            "known": lillignode::projects::read(state.as_deref())
+                                .iter()
+                                .map(|k| serde_json::json!({ "folder": shown(&k.folder), "used_at": k.used_at }))
+                                .collect::<Vec<_>>(),
+                        }),
+                    }
+                });
+                read
             }),
             settings: app.config.page_settings.then(|| {
                 let folder = std::env::current_dir().unwrap_or_default();
@@ -716,6 +746,12 @@ fn main() -> ExitCode {
                 Msg::Started(started) => {
                     let (outcome, words) = if let Some(ask) = &started.setup {
                         app.setup_from_page(&started.run, ask, started.beside)
+                    } else if !started.projects_folder.trim().is_empty() {
+                        let done = app.projects_folder_from_page(&started.run, &started.projects_folder);
+                        if let Ok(mut home) = projects_home.lock() {
+                            *home = app.config.projects_folder();
+                        }
+                        done
                     } else if started.members.is_empty() {
                         app.start_team_from_page(
                             &started.run,

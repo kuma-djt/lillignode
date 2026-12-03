@@ -615,6 +615,48 @@ pub fn write_projects_folder(dir: &Path, folder: &Path) -> Result<(), String> {
     std::fs::write(&path, text).map_err(|e| format!("{} could not be written ({e})", path.display()))
 }
 
+/// Sets `"projects_folder"` in the settings file in `dir`: added as
+/// `write_projects_folder` adds it, or, where the file already names one,
+/// only that value is replaced and every other byte is kept. Written only
+/// if the file still reads as settings afterwards.
+pub fn set_projects_folder(dir: &Path, folder: &Path) -> Result<(), String> {
+    const KEY: &str = "\"projects_folder\"";
+    const ODD: &str = "the settings file names \"projects_folder\" in a way not understood";
+    let path = dir.join(FILE);
+    let text = match std::fs::read_to_string(&path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return write_projects_folder(dir, folder),
+        Err(e) => return Err(format!("the settings file could not be read ({e})")),
+        Ok(text) => text,
+    };
+    let parsed: serde_json::Value =
+        serde_json::from_str(&text).map_err(|_| "the settings file is not valid JSON".to_string())?;
+    if !parsed.get("projects_folder").is_some_and(|v| v.is_string()) {
+        return write_projects_folder(dir, folder);
+    }
+    // The key, its colon, then its string: only that string is replaced.
+    let key = text.find(KEY).ok_or(ODD)?;
+    let colon = key + KEY.len() + text[key + KEY.len()..].find(':').ok_or(ODD)?;
+    let open = colon + 1 + text[colon + 1..].find('"').ok_or(ODD)?;
+    let mut close = None;
+    let mut escaped = false;
+    for (i, c) in text[open + 1..].char_indices() {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' => escaped = true,
+            '"' => {
+                close = Some(open + 1 + i);
+                break;
+            }
+            _ => {}
+        }
+    }
+    let close = close.ok_or(ODD)?;
+    let value = serde_json::to_string(&folder.display().to_string()).map_err(|e| e.to_string())?;
+    let changed = format!("{}{}{}", &text[..open], value, &text[close + 1..]);
+    parse(&changed).map_err(|why| format!("the settings would not read after the change ({why})"))?;
+    std::fs::write(&path, changed).map_err(|e| format!("{} could not be written ({e})", path.display()))
+}
+
 /// Returns the settings to use and, if the file was there but unusable, what
 /// to tell the user. The file stays strict: one mistake and none of it is
 /// used. The message leads with how to fix it, so a message cut short for
@@ -745,6 +787,21 @@ mod tests {
         assert!(
             problem.is_none() && loaded.page && loaded.projects_folder.as_deref() == Some(home.as_path())
         );
+        // Changed later (from the page's "?"): only its value is replaced, every other byte kept.
+        let other = std::env::temp_dir().join("Other \"place\"");
+        set_projects_folder(&dir, &other).unwrap();
+        let after = std::fs::read_to_string(dir.join(FILE)).unwrap();
+        assert!(
+            after.contains(
+                "  \"page\": true,
+  \"page_port\": 7571
+}"
+            ),
+            "{after}"
+        );
+        assert_eq!(load(&dir).0.projects_folder.as_deref(), Some(other.as_path()));
+        set_projects_folder(&dir, &home).unwrap();
+        assert_eq!(load(&dir).0.projects_folder.as_deref(), Some(home.as_path()));
         // Not settings: left alone.
         std::fs::write(dir.join(FILE), "[1]").unwrap();
         assert!(write_projects_folder(&dir, &home).is_err());

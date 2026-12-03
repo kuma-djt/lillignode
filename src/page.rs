@@ -185,6 +185,8 @@ pub struct Started {
     pub project: String,
     /// Or something done to a saved setup (see `SetupAsk`); nothing starts.
     pub setup: Option<SetupAsk>,
+    /// Or, from the "?" page, where new projects go from now on; nothing starts.
+    pub projects_folder: String,
     /// When it arrived.
     pub asked: Instant,
     /// Where to say what became of it.
@@ -258,11 +260,20 @@ pub struct Ways {
     /// and gives the folder chosen (None if the person closed it). Only a
     /// page that may start crews is offered it, and only its Browse asks.
     pub choose_folder: Option<ChooseFolder>,
+    /// The person's projects, and the check of a new one's name.
+    pub projects: Option<Projects>,
 }
 
 /// Opens the system's folder dialog: the folder chosen, None when closed
 /// without one, or why there is no dialog.
 pub type ChooseFolder = Arc<dyn Fn(Option<String>) -> Result<Option<String>, String> + Send + Sync>;
+
+/// The person's projects as the page shows them. With no name: where new
+/// projects go, the projects Lillignode's record knows, and why none can
+/// be made, if none can. With a name: the folder a new project of that
+/// name would make, whether it is there already, and why it cannot be
+/// made, if it cannot. Nothing is made or written.
+pub type Projects = Arc<dyn Fn(Option<&str>) -> serde_json::Value + Send + Sync>;
 
 /// The last answer about the agents' tool servers, and when it was read.
 type LastRead = Option<(Instant, serde_json::Value)>;
@@ -288,6 +299,7 @@ impl From<Option<Typing>> for Ways {
             start_folder: None,
             projects_folder: None,
             choose_folder: None,
+            projects: None,
         }
     }
 }
@@ -509,6 +521,7 @@ struct Serving {
     start_folder: Option<String>,
     projects_folder: Option<String>,
     choose_folder: Option<ChooseFolder>,
+    projects: Option<Projects>,
     /// True while a folder dialog is open: one at a time.
     choosing: AtomicBool,
     /// Agents' pictures, from the `faces` folder beside the workspace.
@@ -624,6 +637,7 @@ pub fn serve(
         start_folder,
         projects_folder,
         choose_folder,
+        projects,
     } = ways.into();
     let sends = typing.is_some() || acting.is_some() || starting.is_some() || handing.is_some();
     let listener = listen_alone(port).map_err(|e| e.to_string())?;
@@ -664,6 +678,7 @@ pub fn serve(
         start_folder,
         projects_folder,
         choose_folder,
+        projects,
         choosing: AtomicBool::new(false),
         faces: Mutex::new(crate::faces::Faces::beside(folder)),
     });
@@ -976,6 +991,11 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
         {
             return take_folder_asked(stream, &request.body, choose, &serving.choosing, token);
         }
+        if let (Some(token), Some("project"), Some(_), Some(projects)) =
+            (token, rest, &serving.starting, &serving.projects)
+        {
+            return take_project_asked(stream, &request.body, projects, token);
+        }
         if let (Some(token), Some("handoff"), Some(handing)) = (token, rest, &serving.handing) {
             return take_handed(stream, &request.body, handing, token);
         }
@@ -1087,6 +1107,14 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
             // Where new projects live, and whether Browse can open the system's folder dialog.
             shown["projects_folder"] = json!(serving.projects_folder);
             shown["browse"] = json!(serving.starting.is_some() && serving.choose_folder.is_some());
+            // The projects Lillignode's record knows, and where new ones go now.
+            if let Some(projects) = &serving.projects {
+                let known = projects(None);
+                if let Some(home) = known.get("folder").filter(|f| f.is_string()) {
+                    shown["projects_folder"] = home.clone();
+                }
+                shown["projects"] = known;
+            }
             shown["agents"] = json!(serving
                 .agents
                 .iter()
@@ -1261,6 +1289,36 @@ struct StartBody {
     project: String,
     #[serde(default)]
     setup: Option<SetupAsk>,
+    #[serde(default)]
+    projects_folder: String,
+}
+
+/// What the page's New project form asks before Start: its token, and the
+/// name typed.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectBody {
+    token: String,
+    #[serde(default)]
+    name: String,
+}
+
+/// The New project form asks what a name would make: the folder, whether it
+/// is there, and why it cannot be made, if it cannot. Nothing is made.
+fn take_project_asked(
+    stream: &TcpStream,
+    body: &[u8],
+    projects: &Projects,
+    token: &str,
+) -> std::io::Result<()> {
+    let Ok(sent) = serde_json::from_slice::<ProjectBody>(body) else {
+        return refuse(stream, "400 Bad Request", "The request could not be read.");
+    };
+    if !same(&sent.token, token) {
+        return refuse(stream, "403 Forbidden", STALE);
+    }
+    let name: String = sent.name.chars().take(200).collect();
+    send(stream, "200 OK", "application/json", &projects(Some(&name)).to_string())
 }
 
 /// What the page's Browse sends: its token, and the folder to open at.
@@ -1358,6 +1416,7 @@ fn take_started(stream: &TcpStream, body: &[u8], starting: &Starting, token: &st
         join: sent.join,
         create: sent.create,
         project: sent.project,
+        projects_folder: sent.projects_folder,
         asked: Instant::now(),
         answer,
     };
@@ -2358,6 +2417,63 @@ mod tests {
         assert!(teams.contains("\"browse\":false"), "{teams}");
     }
 
+    /// The teams answer carries the projects, and a page that may start asks
+    /// what a name would make only with its token; the name is cut short.
+    #[test]
+    fn the_projects_come_with_the_teams_and_a_name_is_checked_only_with_the_token() {
+        let (_p, reader) = channel();
+        let starting: Starting = Arc::new(|_: Started| false);
+        let asked = Arc::new(Mutex::new(Vec::<Option<String>>::new()));
+        let kept = asked.clone();
+        let projects: Projects = Arc::new(move |name: Option<&str>| {
+            kept.lock().unwrap().push(name.map(str::to_string));
+            match name {
+                None => {
+                    json!({ "folder": "C:\\Home", "problem": null, "known": [{ "folder": "C:\\Home\\a", "used_at": 5 }] })
+                }
+                Some(n) => json!({ "folder": format!("C:\\Home\\{n}"), "exists": false, "problem": null }),
+            }
+        });
+        let served = serve(
+            reader,
+            0,
+            None,
+            Ways { starting: Some(starting), projects: Some(projects), ..Ways::default() },
+        )
+        .unwrap();
+        let word: &'static str = Box::leak(word_now(&served.word).into_boxed_str());
+        let at = At { address: served.address, word };
+        let teams = get(at, "/teams");
+        let teams: Value = serde_json::from_str(teams.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        assert_eq!(teams["projects"]["known"][0]["folder"], "C:\\Home\\a");
+        assert_eq!(teams["projects_folder"], "C:\\Home", "the folder shown is the one in use now");
+        let token = teams["starting"].as_str().unwrap().to_string();
+        let path = format!("/{word}/project");
+        let wrong = post_to(at, &path, &own(at), &json!({ "token": "nope", "name": "x" }).to_string());
+        assert!(wrong.starts_with("HTTP/1.1 403"), "{wrong}");
+        let long = "n".repeat(500);
+        let right = post_to(at, &path, &own(at), &json!({ "token": token, "name": long }).to_string());
+        assert!(right.starts_with("HTTP/1.1 200"), "{right}");
+        let said: Value = serde_json::from_str(right.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        assert_eq!(said["exists"], false);
+        let asked = asked.lock().unwrap();
+        assert_eq!(asked.iter().filter(|a| a.is_some()).count(), 1, "the wrong token asked nothing");
+        assert_eq!(asked.iter().flatten().next().unwrap().chars().count(), 200);
+        // A page that may not start has no such question.
+        let (_p, reader) = channel();
+        let projects: Projects = Arc::new(|_| json!({}));
+        let plain = serve(reader, 0, None, Ways { projects: Some(projects), ..Ways::default() }).unwrap();
+        let word: &'static str = Box::leak(word_now(&plain.word).into_boxed_str());
+        let at = At { address: plain.address, word };
+        let refused = post_to(
+            at,
+            &format!("/{word}/project"),
+            &own(at),
+            &json!({ "token": "x", "name": "a" }).to_string(),
+        );
+        assert!(!refused.starts_with("HTTP/1.1 200"), "{refused}");
+    }
+
     #[test]
     fn a_page_that_may_start_teams_keeps_a_new_word_nowhere_either() {
         let folder = scratch("starting-word");
@@ -2506,6 +2622,7 @@ mod tests {
                 start_folder: None,
                 projects_folder: None,
                 choose_folder: None,
+                projects: None,
             },
         )
         .unwrap();
@@ -2685,6 +2802,7 @@ mod tests {
                         start_folder: None,
                         projects_folder: None,
                         choose_folder: None,
+                        projects: None,
                     },
                 )
                 .unwrap(),

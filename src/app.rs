@@ -1119,6 +1119,67 @@ impl<B: AgentBackend> App<B> {
         }
     }
 
+    /// Notes in Lillignode's own record that agents were started in this
+    /// folder, which makes it a project (`projects`). A failure is said in
+    /// the notice; nothing else depends on it.
+    fn note_project(&mut self, folder: &std::path::Path) {
+        if let Err(why) = crate::projects::note(self.board_folder.as_deref(), folder) {
+            self.notice = Some(format!("The list of projects could not be updated ({why})."));
+        }
+    }
+
+    /// Where new projects are made, changed from the page's "?" page. Only
+    /// new projects go there; nothing is moved or made now.
+    pub fn projects_folder_from_page(&mut self, run: &str, typed: &str) -> (TypedOutcome, String) {
+        if !self.config.page_can_start {
+            return (
+                TypedOutcome::Refused,
+                "This page cannot change where projects go. Nothing was changed.".to_string(),
+            );
+        }
+        if run != self.engine.run().to_string() {
+            return (
+                TypedOutcome::Refused,
+                "Lillignode was started again since this page last heard from it. Nothing was changed."
+                    .to_string(),
+            );
+        }
+        let typed = typed.trim();
+        let folder = match typed.strip_prefix('~') {
+            Some(rest) if rest.is_empty() || rest.starts_with(['\\', '/']) => {
+                crate::agent_settings::home().join(rest.trim_start_matches(['\\', '/']))
+            }
+            _ => PathBuf::from(typed),
+        };
+        if typed.is_empty() || !folder.is_absolute() {
+            return (
+                TypedOutcome::Refused,
+                "Give the folder's full path, from the drive. Nothing was changed.".to_string(),
+            );
+        }
+        let shown = |p: &std::path::Path| crate::agent_settings::shown_path(p);
+        if let Some(why) = crate::projects::cannot_make_in(&folder, &shown) {
+            return (TypedOutcome::Refused, format!("{why} Nothing was changed."));
+        }
+        let kept = match &self.board_folder {
+            Some(dir) => crate::config::set_projects_folder(dir, &folder),
+            None => Err("there is no state folder".to_string()),
+        };
+        self.config.projects_folder = Some(folder.clone());
+        let words = match kept {
+            Ok(()) => format!(
+                "New projects go in {} from now on. Projects you already have stay where they are.",
+                shown(&folder)
+            ),
+            Err(why) => format!(
+                "New projects go in {} until Lillignode closes; it could not be kept in your settings file ({why}).",
+                shown(&folder)
+            ),
+        };
+        self.notice = Some(format!("From the page: {words}"));
+        (TypedOutcome::Sent, words)
+    }
+
     /// The answer to where new projects go: kept in the settings file, and
     /// used at once.
     fn keep_projects_folder(&mut self, folder: PathBuf) {
@@ -1791,6 +1852,13 @@ impl<B: AgentBackend> App<B> {
         }
         let done = self.engine.start_team(&team, front);
         self.say_events();
+        if !done.started.is_empty() {
+            let folders: std::collections::BTreeSet<PathBuf> =
+                team.agents.iter().map(|a| a.folder.clone()).collect();
+            for folder in folders {
+                self.note_project(&folder);
+            }
+        }
         let mut words = if done.started.is_empty() {
             format!("Started nothing from the team \"{}\".", team.name)
         } else {
@@ -2137,6 +2205,7 @@ impl<B: AgentBackend> App<B> {
             Some(Err(why)) => return Err(format!("{name} was not started: {why}. Nothing was started.")),
             None => return Err(format!("{name} was not started. Nothing was started.")),
         };
+        self.note_project(&folder);
         let label = self.engine.ws.by_key(added).map(|e| e.label()).unwrap_or_default();
         if let (true, Some(lead)) = (helper, lead.as_deref()) {
             self.engine.mark_helper(added, lead);
@@ -2249,6 +2318,7 @@ impl<B: AgentBackend> App<B> {
                 self.engine.ws.toggle_lead(lead);
             }
         }
+        self.note_project(&folder);
         Ok(format!(
             "Started the crew: {}, in {}. In new conversations.{made}{}",
             started.join(", "),
@@ -4122,30 +4192,9 @@ fn missing_folder(typed: &str) -> Option<PathBuf> {
 }
 
 /// Why a new project's name cannot be a folder's name, on any system: None
-/// if it can.
+/// if it can (`projects::name_problem`).
 fn project_name_problem(name: &str) -> Option<String> {
-    let name = name.trim();
-    if name.is_empty() {
-        return Some("Give the project a name.".to_string());
-    }
-    if name.chars().count() > 64 {
-        return Some("A project's name is 64 characters at most.".to_string());
-    }
-    if name.chars().any(|c| c.is_control() || "\\/:*?\"<>|".contains(c)) {
-        return Some(format!(
-            "\"{}\" has a character a folder's name cannot have (\\ / : * ? \" < > |).",
-            crate::fit::clip(name, 40)
-        ));
-    }
-    if name.ends_with('.') || name.starts_with('.') {
-        return Some("A project's name cannot start or end with a dot.".to_string());
-    }
-    let stem = name.split('.').next().unwrap_or(name).to_ascii_uppercase();
-    let reserved = ["CON", "PRN", "AUX", "NUL"].contains(&stem.as_str())
-        || (stem.len() == 4
-            && (stem.starts_with("COM") || stem.starts_with("LPT"))
-            && stem.as_bytes()[3].is_ascii_digit());
-    reserved.then(|| format!("\"{name}\" is a name Windows keeps for itself; give the project another."))
+    crate::projects::name_problem(name)
 }
 
 /// `check_crew_folder`, and whether the folder is still to be made. With
@@ -4686,6 +4735,56 @@ mod tests {
         let _ = std::fs::remove_dir_all(&folder);
     }
 
+    /// Where new projects go is changed from the page only when the page may
+    /// start, only for the run it heard from, only to a full path that can
+    /// be written; the settings file keeps it, and a start notes its folder
+    /// in the list of projects.
+    #[test]
+    fn where_projects_go_is_changed_from_the_page_and_a_start_is_noted() {
+        let base = std::env::temp_dir().join(format!("lillignode-app-projhome-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let state = base.join("state");
+        std::fs::create_dir_all(&state).unwrap();
+        let mut app = app_with_claude_agents(0);
+        app.board_folder = Some(state.clone());
+        let run = app.engine.run().to_string();
+        let new_home = base.join("Projects here");
+        let typed = new_home.display().to_string();
+        let (o, _) = app.projects_folder_from_page(&run, &typed);
+        assert_eq!(o, TypedOutcome::Refused, "a page that may not start changes nothing");
+        app.config.page_can_start = true;
+        let (o, _) = app.projects_folder_from_page("old-run", &typed);
+        assert_eq!(o, TypedOutcome::Refused, "a page from another run changes nothing");
+        let (o, w) = app.projects_folder_from_page(&run, "relative\\path");
+        assert_eq!(o, TypedOutcome::Refused, "{w}");
+        assert!(w.contains("full path"), "{w}");
+        let file = base.join("a-file");
+        std::fs::write(&file, b"x").unwrap();
+        let (o, w) = app.projects_folder_from_page(&run, &file.join("under").display().to_string());
+        assert_eq!(o, TypedOutcome::Refused, "{w}");
+        assert!(w.contains("is a file"), "{w}");
+        assert_eq!(app.config.projects_folder, None, "nothing was changed by a refusal");
+        let (o, w) = app.projects_folder_from_page(&run, &typed);
+        assert_eq!(o, TypedOutcome::Sent, "{w}");
+        assert!(w.contains("from now on") && w.contains("stay where they are"), "{w}");
+        assert_eq!(app.config.projects_folder.as_deref(), Some(new_home.as_path()));
+        assert!(!new_home.exists(), "nothing is made until a project is");
+        let (kept, problem) = crate::config::load(&state);
+        assert_eq!(problem, None);
+        assert_eq!(kept.projects_folder.as_deref(), Some(new_home.as_path()), "the settings file keeps it");
+        // A start notes its folder, so a project whose agents all close is still one.
+        let work = base.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let members = vec![("Codex".to_string(), "planner".to_string())];
+        let (o, w) = app.start_new_crew_from_page(&run, &work.display().to_string(), &members, false);
+        assert_eq!(o, TypedOutcome::Sent, "{w}");
+        let known = crate::projects::read(Some(&state));
+        assert_eq!(known.len(), 1, "{known:?}");
+        let canon = |p: &std::path::Path| std::fs::canonicalize(p).map(|f| plain_path(&f)).unwrap();
+        assert_eq!(canon(&known[0].folder), canon(&work));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     #[test]
     fn a_project_is_its_full_folder_and_has_one_lead_however_an_agent_arrives() {
         let base = std::env::temp_dir().join(format!("lillignode-app-onelead-{}", std::process::id()));
@@ -4883,10 +4982,14 @@ mod tests {
         assert!(home.join("Shop").is_dir());
         let shopper = app.engine.ws.entries().iter().find(|e| e.name() == "shopper").unwrap();
         assert!(shopper.saved.folder.ends_with("Shop"), "{:?}", shopper.saved.folder);
-        // A project whose folder is already there is not made again over it.
-        let (o, w) = app.start_crew_at_from_page(&run, &project("shop"), &m(&[("Codex", "again")]), false);
-        assert_eq!(o, TypedOutcome::Refused, "{w}");
-        assert!(w.contains("already a folder"), "{w}");
+        // A project whose folder is already there is not made again over it; on Windows,
+        // where a folder's name is the same in any case, not by another case either.
+        let names: &[&str] = if cfg!(windows) { &["Shop", "shop"] } else { &["Shop"] };
+        for name in names {
+            let (o, w) = app.start_crew_at_from_page(&run, &project(name), &m(&[("Codex", "again")]), false);
+            assert_eq!(o, TypedOutcome::Refused, "{name}: {w}");
+            assert!(w.contains("already a folder"), "{w}");
+        }
         let _ = std::fs::remove_dir_all(&base);
     }
 
