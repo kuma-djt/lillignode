@@ -625,7 +625,11 @@ impl<B: AgentBackend> Engine<B> {
     fn read_models(&mut self) {
         for e in self.ws.entries() {
             self.models.entry(e.key()).or_insert_with(|| {
-                crate::agent_settings::model_of(e.kind().shown_name(&e.saved.command), &e.saved.args)
+                let kind = crate::agent_settings::model_kind(
+                    e.kind().shown_name(&e.saved.command),
+                    &e.saved.command,
+                );
+                crate::agent_settings::model_of(kind, &e.saved.args, &e.saved.folder)
             });
         }
     }
@@ -1723,7 +1727,10 @@ impl<B: AgentBackend> Engine<B> {
                 label: e.label(),
                 kind: e.kind(),
                 kind_name: e.kind().shown_name(&e.saved.command),
-                vendor: crate::agent_settings::vendor_of(e.kind().shown_name(&e.saved.command)),
+                vendor: crate::agent_settings::vendor_of(crate::agent_settings::model_kind(
+                    e.kind().shown_name(&e.saved.command),
+                    &e.saved.command,
+                )),
                 model: self.models.get(&e.key()).cloned().flatten(),
                 from_home: crate::agent_settings::is_home_folder(&e.saved.folder),
                 folder_shown: crate::agent_settings::shown_path(&e.saved.folder),

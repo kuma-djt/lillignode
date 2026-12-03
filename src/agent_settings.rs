@@ -174,17 +174,52 @@ pub fn vendor_of(kind_name: &str) -> Option<&'static str> {
     }
 }
 
-/// The model an agent runs, and where that was read: its own options
-/// (`--model x`, `-m x`, `--model=x`, Codex's `-c model=x`), or else its
-/// settings file, read only (Claude Code's `settings.json`, Codex's and Grok
-/// Build's `config.toml`). Never a credential file, never a guess: None when
-/// neither says.
-pub fn model_of(kind_name: &str, args: &[String]) -> Option<(String, &'static str)> {
-    let clean = |v: &str| {
-        let v: String =
-            v.trim().trim_matches(['"', '\'']).chars().filter(|c| !c.is_control()).take(60).collect();
-        (!v.is_empty()).then_some(v)
+/// The kind whose model is read: a program run as `claude` or `codex` is
+/// that agent, whatever kind it was saved as, so every agent of a kind is
+/// read the same way.
+pub fn model_kind<'a>(shown: &'a str, command: &str) -> &'a str {
+    let file = command.trim().trim_matches('"').rsplit(['/', '\\']).next().unwrap_or("");
+    let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem).to_lowercase();
+    match stem.as_str() {
+        "claude" => "Claude Code",
+        "codex" => "Codex",
+        _ => shown,
+    }
+}
+
+fn clean_model(v: &str) -> Option<String> {
+    let v: String = v.trim().trim_matches(['"', '\'']).chars().filter(|c| !c.is_control()).take(60).collect();
+    (!v.is_empty()).then_some(v)
+}
+
+/// Claude Code's model where it reads it, in its own order: the
+/// `ANTHROPIC_MODEL` variable, then the folder's `.claude/settings.local.json`
+/// and `.claude/settings.json`, then the person's own settings file. Read only.
+pub fn claude_model(folder: &Path, user: &Path, env: Option<String>) -> Option<(String, &'static str)> {
+    if let Some(m) = env.as_deref().and_then(clean_model) {
+        return Some((m, "its environment"));
+    }
+    let read = |file: &Path| {
+        std::fs::read_to_string(file)
+            .ok()
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+            .and_then(|v| v["model"].as_str().and_then(clean_model))
     };
+    for name in ["settings.local.json", "settings.json"] {
+        if let Some(m) = read(&folder.join(".claude").join(name)) {
+            return Some((m, "its folder's settings"));
+        }
+    }
+    read(user).map(|m| (m, "its settings file"))
+}
+
+/// The model an agent runs, and where that was read: its own options
+/// (`--model x`, `-m x`, `--model=x`, Codex's `-c model=x`), or else where
+/// the agent itself reads it, read only (Claude Code: see `claude_model`;
+/// Codex's and Grok Build's `config.toml`). Never a credential file, never a
+/// guess: None when none says.
+pub fn model_of(kind_name: &str, args: &[String], folder: &Path) -> Option<(String, &'static str)> {
+    let clean = clean_model;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         if let Some(v) = a.strip_prefix("--model=") {
@@ -201,10 +236,11 @@ pub fn model_of(kind_name: &str, args: &[String]) -> Option<(String, &'static st
     }
     let env_dir = |name: &str| std::env::var_os(name).filter(|d| !d.is_empty()).map(PathBuf::from);
     let (file, json) = match kind_name {
-        "Claude Code" => (
-            env_dir("CLAUDE_CONFIG_DIR").unwrap_or_else(|| home().join(".claude")).join("settings.json"),
-            true,
-        ),
+        "Claude Code" => {
+            let user =
+                env_dir("CLAUDE_CONFIG_DIR").unwrap_or_else(|| home().join(".claude")).join("settings.json");
+            return claude_model(folder, &user, std::env::var("ANTHROPIC_MODEL").ok());
+        }
         "Codex" => {
             (env_dir("CODEX_HOME").unwrap_or_else(|| home().join(".codex")).join("config.toml"), false)
         }
@@ -766,12 +802,42 @@ mod tests {
     }
 
     #[test]
+    fn every_claude_code_reads_its_model_the_same_way() {
+        // Run as claude or codex, an agent is that kind for its model, whatever kind it was saved as.
+        assert_eq!(model_kind("program", r"C:\tools\claude.exe"), "Claude Code");
+        assert_eq!(model_kind("program", "codex"), "Codex");
+        assert_eq!(model_kind("program", "aider"), "program");
+        assert_eq!(model_kind("Grok Build", "grok"), "Grok Build");
+        // Claude Code's own order: the environment, then the folder's local settings, its settings, then the person's.
+        let base = std::env::temp_dir().join(format!("lillignode-model-{}", uuid::Uuid::new_v4().simple()));
+        let folder = base.join("work");
+        std::fs::create_dir_all(folder.join(".claude")).unwrap();
+        let user = base.join("user-settings.json");
+        std::fs::write(&user, r#"{"model": "haiku"}"#).unwrap();
+        assert_eq!(claude_model(&folder, &user, None), Some(("haiku".into(), "its settings file")));
+        std::fs::write(folder.join(".claude").join("settings.json"), r#"{"model": "sonnet"}"#).unwrap();
+        assert_eq!(claude_model(&folder, &user, None), Some(("sonnet".into(), "its folder's settings")));
+        std::fs::write(folder.join(".claude").join("settings.local.json"), r#"{"model": "opus"}"#).unwrap();
+        assert_eq!(claude_model(&folder, &user, None), Some(("opus".into(), "its folder's settings")));
+        assert_eq!(
+            claude_model(&folder, &user, Some("opus-4".into())),
+            Some(("opus-4".into(), "its environment"))
+        );
+        assert_eq!(claude_model(&base.join("none"), &base.join("none.json"), None), None);
+        let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
     fn the_model_is_read_from_options_and_never_guessed() {
         let o = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
-        assert_eq!(model_of("Claude Code", &o(&["--model", "haiku"])), Some(("haiku".into(), "its options")));
-        assert_eq!(model_of("Codex", &o(&["-c", "model=\"o9\""])), Some(("o9".into(), "its options")));
-        assert_eq!(model_of("Codex", &o(&["--model=gpt-x"])), Some(("gpt-x".into(), "its options")));
-        assert_eq!(model_of("program", &o(&[])), None);
+        let here = Path::new(".");
+        assert_eq!(
+            model_of("Claude Code", &o(&["--model", "haiku"]), here),
+            Some(("haiku".into(), "its options"))
+        );
+        assert_eq!(model_of("Codex", &o(&["-c", "model=\"o9\""]), here), Some(("o9".into(), "its options")));
+        assert_eq!(model_of("Codex", &o(&["--model=gpt-x"]), here), Some(("gpt-x".into(), "its options")));
+        assert_eq!(model_of("program", &o(&[]), here), None);
         assert_eq!(vendor_of("Grok Build"), Some("xAI"));
         assert_eq!(vendor_of("program"), None);
     }

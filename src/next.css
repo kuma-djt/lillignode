@@ -336,19 +336,17 @@ h1{font-size:30px;line-height:38px;font-weight:600;letter-spacing:-.02em;margin-
 .scene .stage{position:absolute}
 .scene .still{position:absolute;inset:0;width:100%;height:100%;display:block;opacity:0;z-index:1;transition:opacity 0s linear 110ms;user-select:none}
 .scene .still.on{opacity:1;z-index:2;transition:opacity 100ms linear}
-.scene .rim{position:absolute;z-index:3;opacity:0;transition:opacity 400ms ease;box-shadow:0 0 0 1px #5fd6c455,0 0 10px 2px #3fc7b466,0 0 28px 6px #3fc7b433,inset 0 0 14px 2px #3fc7b455}
-.scene .rim.lit{opacity:1;animation:hum 3.2s ease-in-out infinite}
-@keyframes hum{0%,100%{filter:brightness(1)}50%{filter:brightness(.82)}}
 .scene .glass{position:absolute;z-index:4;background:#0E1311;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;padding:6px;overflow:hidden;pointer-events:auto}
 .scene .glass .count{font-size:34px;line-height:36px;font-weight:700;color:var(--text);font-variant-numeric:tabular-nums}
 .scene .glass .gnomes{display:flex;flex-wrap:nowrap;justify-content:center;gap:2px;max-width:100%}
+.scene .glass .more{font-size:12px;line-height:16px;color:var(--muted);padding-left:4px;align-self:center}
 .scene .glass .g canvas{display:block;image-rendering:pixelated;width:var(--gw,auto)!important;height:var(--gh,auto)!important}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 #start.scene-full .scene::after{content:"";position:absolute;inset:0;z-index:5;background:linear-gradient(90deg,var(--ground) 0%,var(--ground) 30%,transparent 62%);pointer-events:none}
 #start.scene-full .top,#start.scene-full .mid{position:relative;z-index:6}
 #start.scene-full .mid{margin-left:clamp(16px,6vw,96px);margin-right:auto;max-width:min(560px,46vw);text-align:left}
 #start .lede{color:var(--muted);margin:6px 0 var(--s4)}
-@media (prefers-reduced-motion:reduce){.scene .still,.scene .still.on{transition:none}.scene .rim.lit{animation:none}}
+@media (prefers-reduced-motion:reduce){.scene .still,.scene .still.on{transition:none}}
 @media (max-width:767px){
   #start.scene-full .scene{position:relative;height:320px;inset:auto;flex:none}
   #start.scene-full .scene::after{display:none}
@@ -361,7 +359,9 @@ h1{font-size:30px;line-height:38px;font-weight:600;letter-spacing:-.02em;margin-
 .rec-line{width:100%;text-align:left;cursor:pointer}
 .rec-line:hover{background:var(--hover)}
 /* the Usage pill: what each vendor reports, nothing more (no bars: there is no meter data) */
-.plan{display:inline-flex;align-items:center;gap:4px;height:28px;padding:0 10px;border-radius:14px;box-shadow:inset 0 0 0 1px var(--line);color:var(--muted);font-size:12px}
+/* Usage reads as a button: the text colour, a secondary button's outline, a hover. */
+.plan{display:inline-flex;align-items:center;gap:4px;height:28px;padding:0 12px;border-radius:14px;box-shadow:inset 0 0 0 1px rgba(var(--rgb),.2);color:var(--text);font-size:12px;font-weight:600;cursor:pointer;transition:background .12s var(--ease)}
+.plan:hover,.plan[aria-expanded="true"]{background:var(--hover)}
 .plan.limit{color:var(--text)}
 .planpop{position:fixed;z-index:30;width:min(360px,calc(100vw - 16px));background:var(--ground);border-radius:10px;box-shadow:inset 0 0 0 1px var(--line),0 12px 40px rgba(0,0,0,.5);padding:var(--s3) var(--s4)}
 .planpop .li{gap:var(--s2)}
@@ -370,3 +370,7 @@ h1{font-size:30px;line-height:38px;font-weight:600;letter-spacing:-.02em;margin-
 .ico .n{position:absolute;right:-5px;bottom:-5px;min-width:14px;height:14px;padding:0 3px;border-radius:7px;background:var(--panel,#1b1b1b);box-shadow:0 0 0 1px var(--line,rgba(255,255,255,.18));color:var(--text);font:600 10px/14px var(--mono);text-align:center}
 .work .lives{display:flex;align-items:center;gap:var(--s2);padding:var(--s2) 0;color:var(--muted)}
 .pc.setup.found{box-shadow:0 0 0 2px var(--focus)}
+/* The review: what the person must know above; everything else under Details, closed. */
+.sheet details.more{margin-top:var(--s3);border-top:1px solid var(--line);padding-top:var(--s2)}
+.sheet details.more>summary{cursor:pointer;color:var(--muted);font-size:13px;line-height:20px;padding:var(--s1) 0}
+.sheet details.more>summary:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
