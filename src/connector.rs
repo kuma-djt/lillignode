@@ -312,7 +312,18 @@ fn raise_card(
     let file = crate::handoff::propose_with(state, TO_YOU, seat, key, &text, checked.as_ref())?;
     let waits_for_choice = checked.as_ref().is_some_and(|e| e["wait"] == true);
     if !waits_for_choice {
-        return Ok("Raised: a card waits on the person's Board. Nothing was sent to anyone.".into());
+        // Said as it was done: finished work that does not wait is a quiet line, not a card.
+        let finished = checked.as_ref().map(|e| &e["finished"]).filter(|f| !f.is_null());
+        return Ok(match finished {
+            Some(f) if f["waits"] == false => format!(
+                "Recorded: a quiet line on the person's Board, \"Finished: {title}\", that opens this record. \
+                 Nothing waits on the person and nothing was sent to anyone."
+            ),
+            Some(_) => "Raised: a card waits on the person's Board, for them to accept or send back. Nothing \
+                        was sent to anyone."
+                .into(),
+            None => "Raised: a card waits on the person's Board. Nothing was sent to anyone.".into(),
+        });
     }
     // Waiting here for the person's choice: Lillignode leaves it by this proposal's id.
     let proposal = file.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default();
@@ -756,6 +767,37 @@ mod tests {
         assert!(r["isError"].is_null(), "{r}");
         let r = call(&s, Some("planner (web)"), "propose_hand_off", json!({ "to": "you", "words": "x" }));
         assert_eq!(r["isError"], true, "a hand-off to the person is a card, not a hand-off");
+    }
+
+    /// What raise_card answers says what was done: a quiet line for finished
+    /// work that does not wait, a card only where one waits.
+    #[test]
+    fn raise_card_says_what_really_happened() {
+        let s = scratch("raised");
+        let seats = [Seat {
+            label: "a (w)".into(),
+            kind: "claude-code",
+            words: "Working".into(),
+            lead: true,
+            reported_at_s: None,
+        }];
+        std::fs::write(s.join(CREW_FILE), crew_text(&seats, 0, true)).unwrap();
+        let said = |args: Value| {
+            let r = call(&s, Some("a (w)"), "raise_card", args);
+            assert!(r["isError"].is_null(), "{r}");
+            r["content"][0]["text"].as_str().unwrap().to_string()
+        };
+        let quiet = said(
+            json!({ "kind": "result", "title": "note.txt", "finished": { "asked": "a file", "waits": false } }),
+        );
+        assert!(!quiet.contains("card waits"), "{quiet}");
+        assert!(quiet.contains("quiet line") && quiet.contains("Nothing waits on the person"), "{quiet}");
+        let card = said(
+            json!({ "kind": "result", "title": "plan.txt", "finished": { "asked": "a plan", "waits": true } }),
+        );
+        assert!(card.contains("a card waits on the person's Board") && card.contains("accept"), "{card}");
+        let question = said(json!({ "kind": "question", "title": "Which port?" }));
+        assert!(question.contains("a card waits on the person's Board"), "{question}");
     }
 
     #[test]
