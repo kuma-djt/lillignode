@@ -364,8 +364,14 @@
     });
   }
   function choose(key) {
+    // Unsent words stay with the agent they were written for; the one chosen shows its own.
+    const from = target();
+    if (from !== key) {
+      if (msg.value.trim()) drafts.set(from, msg.value); else drafts.delete(from);
+      const mine = drafts.get(key) || ""; drafts.delete(key);
+      msg.value = mine; draftFor = mine ? key : null;
+    }
     chosen = key; showTiles = false;
-    if (draftFor !== null) draftFor = key;
     document.body.classList.add("view-agent"); document.body.classList.remove("view-board");
     draw();
     if (lostAt === null && !movedOn && asked !== shownKey()) listen();
@@ -536,6 +542,7 @@
   // text is for the agent shown then, whatever comes to the front after (as the page beside it).
   const composer = $("composer"), msg = $("msg"), saidEl = $("said");
   let sending = false, asking = null, draftFor = null;
+  const drafts = new Map();
   const target = () => (draftFor !== null ? draftFor : shownKey());
   function drawComposer() {
     const a = state && state.agents.find((x) => x.key === target());
@@ -581,7 +588,7 @@
     const to = state.agents.find((x) => x.key === agent);
     if (to && !to.running) {
       const other = state.agents.find((x) => x.running && x.key !== to.key && sameProj(x, to) && x.lead) || state.agents.find((x) => x.running && x.key !== to.key && sameProj(x, to));
-      cantDo(to.name + " (" + to.kind_name + ") has stopped, so it can't take your message.", other, (o) => { choose(o.key); draftFor = o.key; drawComposer(); msg.focus(); said("Your message is in " + o.name + "'s box. Press Send when you are ready."); });
+      cantDo(to.name + " (" + to.kind_name + ") has stopped, so it can't take your message.", other, (o) => { const words = msg.value; choose(o.key); msg.value = words; draftFor = o.key; drawComposer(); msg.focus(); said("Your message is in " + o.name + "'s box. Press Send when you are ready."); });
       return;
     }
     if (sending) { said("Still sending the last one. Nothing more was sent."); return; }
@@ -945,15 +952,19 @@
     if (!t) { said(teams && teams.problem ? teams.problem + "." : "That setup could not be read back."); return; }
     setupFor = t.name; setupNew = null; workFor = null;
     setupDraft = { name: t.name, keep: t.agents.map((x) => x.label.replace(/ \([^)]*\)$/, "")), lead: t.lead || "", first: !!t.first_message };
+    setupDraft.was = draftSig(setupDraft);
     document.body.classList.add("view-board"); document.body.classList.remove("view-agent");
     boardSign = ""; drawBoard();
   }
+  // What a setup's form says, to tell a change from what is saved.
+  function draftSig(d) { return JSON.stringify([d.name.trim(), [...d.keep].sort(), d.lead, d.first]); }
   function setupPanel() {
     const t = setupNew ? { name: "", agents: setupNew.agents.map((x) => ({ label: x.label, runs: "", kind: x.kind })) }
       : teams && teams.teams ? teams.teams.find((x) => x.name === setupFor) : null;
     const box = h("div", "work setup");
     if (!t) { box.append(h("p", "d", "That setup is no longer saved.")); return box; }
     const d = setupDraft;
+    let quiet = () => {};
     if (setupNew) box.append(h("p", "d", "Not saved yet. Name it, choose who is in it, then Save."));
     else {
       const w = h("div", "lives");
@@ -971,7 +982,7 @@
     }
     const ng = h("div", "grp"); ng.append(h("p", "h3", "Name"));
     const nm = h("input", "field"); nm.value = d.name; nm.maxLength = 60; nm.spellcheck = false; nm.setAttribute("aria-label", "The setup's name");
-    nm.addEventListener("input", () => { d.name = nm.value; });
+    nm.addEventListener("input", () => { d.name = nm.value; quiet(); });
     ng.append(nm); box.append(ng);
     const cg = h("div", "grp"); cg.append(h("p", "h3", "Crew"));
     for (const a of t.agents) {
@@ -994,7 +1005,7 @@
     }
     const fg = h("div", "grp"); fg.append(h("p", "h3", "First message"));
     const fl = h("div", "li"); const sw = h("button", "sw"); sw.type = "button"; sw.setAttribute("role", "switch"); sw.setAttribute("aria-checked", String(d.first)); sw.setAttribute("aria-label", "Asked each run");
-    sw.addEventListener("click", () => { d.first = !d.first; sw.setAttribute("aria-checked", String(d.first)); });
+    sw.addEventListener("click", () => { d.first = !d.first; sw.setAttribute("aria-checked", String(d.first)); quiet(); });
     fl.append(h("span", "", "Asked each run"), sw); fg.append(fl); box.append(fg);
     const acts = h("div", "acts"); const why = h("p", "why");
     if (setupNew) {
@@ -1018,6 +1029,8 @@
       box.append(acts, why);
       return box;
     }
+    // Nothing changed since it was saved: nothing to save or discard.
+    quiet = () => { for (const b of acts.children) b.disabled = draftSig(d) === d.was; };
     acts.append(btn("Save changes", "pri", () => {
       setupPost({ setup: { action: "update", name: t.name, new_name: d.name.trim(), keep: d.keep, lead: d.lead, first_message: d.first } }).then((heard) => {
         said(heard.words);
@@ -1027,6 +1040,7 @@
         const now = d.name.trim() || t.name; readTeams().then(() => openSetup(now));
       });
     }), btn("Discard", "qui", () => { openSetup(t.name); }));
+    quiet();
     box.append(acts, why);
     return box;
   }
@@ -1197,8 +1211,17 @@
     sw.focus();
   }
   function closeHelp() { $("help").hidden = true; $("qbtn").focus(); }
-  // A sheet is closed by a click outside it, as by Esc: what shows through its shade is not pressed.
-  $("help").addEventListener("click", (e) => { if (e.target === $("help")) closeHelp(); });
+  // A press on the shade closes the sheet and also reaches what the person pressed under it, so a
+  // control never seems to do nothing because a sheet was over it.
+  $("help").addEventListener("click", (e) => {
+    if (e.target !== $("help")) return;
+    closeHelp();
+    const under = document.elementFromPoint(e.clientX, e.clientY);
+    const field = under && under.closest("input,textarea,select");
+    if (field) { field.focus(); return; }
+    const c = under && under.closest("button,a,[role=button],.tile");
+    if (c && c !== $("help")) c.click();
+  });
 
   // The tool servers each agent of yours has, read only, and what
   // Lillignode adds for its own runs. Read when asked: reading runs each
@@ -1676,11 +1699,20 @@
     drawCrewForm();
   }
   // One member per count, keeping names already typed; the lead stays the lead while it is there.
+  // A suggested name is never one an open agent or another member already has.
+  function openNames() { return new Set((state ? state.agents : []).map((a) => a.name.toLowerCase())); }
   function syncMembers(leadKind) {
-    const old = crewForm.members, out = [];
+    const old = crewForm.members, out = [], taken = openNames();
+    for (const [kind, n] of crewForm.counts) for (const m of old.filter((m) => m.kind === kind).slice(0, n)) taken.add(m.name.trim().toLowerCase());
     for (const [kind, n] of crewForm.counts) {
-      const mine = old.filter((m) => m.kind === kind);
-      for (let i = 0; i < n; i++) out.push(mine[i] || { kind, name: SHORT[kind] ? SHORT[kind] + (i ? "-" + (i + 1) : "") : kind.toLowerCase() + (i ? "-" + (i + 1) : "") });
+      const mine = old.filter((m) => m.kind === kind), base = SHORT[kind] || kind.toLowerCase();
+      for (let i = 0; i < n; i++) {
+        if (mine[i]) { out.push(mine[i]); continue; }
+        let k = 1, name = base;
+        while (taken.has(name.toLowerCase())) name = base + "-" + ++k;
+        taken.add(name.toLowerCase());
+        out.push({ kind, name });
+      }
     }
     const was = old[crewForm.leadAt];
     let at = was ? out.indexOf(was) : -1;
@@ -1693,11 +1725,12 @@
     if (!/^([a-zA-Z]:[\\/]|~([\\/]|$)|\\\\|\/)/.test(f)) return "Give the folder's full path, from the drive.";
     if (!crewForm.members.length) return "Add at least one agent.";
     if (crewForm.members.length > 12) return "A crew has at most 12 agents.";
-    const seen = new Set();
+    const seen = new Set(), open = openNames();
     for (const m of crewForm.members) {
       const n = m.name.trim();
       if (!NAME_OK.test(n)) return "\"" + n + "\": a name starts with a letter a to z or a digit, then those, spaces, - _ or . (32 at most).";
       if (seen.has(n.toLowerCase())) return "Two agents are named \"" + n + "\".";
+      if (open.has(n.toLowerCase())) return "An agent named \"" + n + "\" is already open. Give this one another name.";
       seen.add(n.toLowerCase());
     }
     return "";
@@ -2092,7 +2125,8 @@
       const W = sp.w, H = sp.h, g = c.g;
       const filled = (x, y) => x >= 0 && y >= 0 && x < W && y < H && g[y][x] !== ".";
       const edge = (x, y) => !filled(x, y) && (filled(x - 1, y) || filled(x + 1, y) || filled(x, y - 1) || filled(x, y + 1));
-      if (c.ghost) { ctx.fillStyle = h.col.__text; ctx.globalAlpha = 0.35; for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (edge(x, y)) ctx.fillRect(x * px, y * px, px, px); return; }
+      // No report: a still outline, never filled in, but strong enough to read as a gnome on a dark tile.
+      if (c.ghost) { ctx.fillStyle = h.col.__text; ctx.globalAlpha = 0.8; for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (edge(x, y)) ctx.fillRect(x * px, y * px, px, px); return; }
       ctx.globalAlpha = c.dim;
       ctx.fillStyle = h.col.__outline;
       for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (edge(x, y)) ctx.fillRect(x * px, y * px, px, px);
