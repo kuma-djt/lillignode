@@ -700,11 +700,22 @@ fn main() -> ExitCode {
                     let (outcome, words) = if let Some(ask) = &started.setup {
                         app.setup_from_page(&started.run, ask, started.beside)
                     } else if started.members.is_empty() {
-                        app.start_team_from_page(&started.run, &started.name, &started.shown, &started.crew)
+                        app.start_team_from_page(
+                            &started.run,
+                            &started.name,
+                            &started.shown,
+                            &started.crew,
+                            started.join,
+                        )
                     } else if let Some(beside) = started.beside {
                         app.add_to_crew_from_page(&started.run, beside, &started.members, started.helper)
                     } else {
-                        app.start_new_crew_from_page(&started.run, &started.folder, &started.members)
+                        app.start_new_crew_from_page(
+                            &started.run,
+                            &started.folder,
+                            &started.members,
+                            started.join,
+                        )
                     };
                     let _ = started.answer.send(page::TypedAnswer { outcome, words });
                 }

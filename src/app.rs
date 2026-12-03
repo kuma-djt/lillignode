@@ -1650,6 +1650,28 @@ impl<B: AgentBackend> App<B> {
         Ok(words)
     }
 
+    /// Where a crew already runs in one of these folders (the same folder
+    /// however it is spelled): the words that refuse to start there unless
+    /// the person chose to add to it. A person never lands inside a running
+    /// project without choosing to.
+    fn crew_running_in(&self, folders: &[PathBuf]) -> Option<String> {
+        let entries = self.engine.ws.entries();
+        let there = folders.iter().find_map(|f| {
+            entries.iter().find(|e| e.is_running() && crate::engine::same_folder(&e.saved.folder, f))
+        })?;
+        let folder = there.saved.folder.clone();
+        let lead = self.engine.ws.lead_of(&folder).and_then(|k| self.engine.ws.by_key(k)).map(|e| e.name());
+        let led = match lead {
+            Some(lead) => format!("led by {lead}"),
+            None => "with no lead".to_string(),
+        };
+        Some(format!(
+            "{} already has a crew running, {led}. Nothing was started. Add these agents to that crew, or pick another \
+             folder.",
+            crate::agent_settings::shown_path(&folder)
+        ))
+    }
+
     /// Start a team from the page, when the settings allow it: the team as
     /// the page showed it (`shown`, its fingerprint). Refused in the
     /// terminal's words, as text and actions from the page are, and while
@@ -1662,6 +1684,7 @@ impl<B: AgentBackend> App<B> {
         name: &str,
         shown: &str,
         crew: &[String],
+        join: bool,
     ) -> (TypedOutcome, String) {
         if !self.config.page_can_start {
             return (TypedOutcome::Refused, "This page cannot start teams. Nothing was started.".to_string());
@@ -1677,10 +1700,29 @@ impl<B: AgentBackend> App<B> {
                     .to_string(),
             );
         }
+        if crew.is_empty() && !join {
+            // The folders of the setup's agents not running already.
+            let team = crate::teams::read(self.board_folder.as_deref())
+                .ok()
+                .and_then(|teams| crate::teams::find(&teams, name).cloned());
+            if let Some(team) = team {
+                let open = self.engine.already_open(&team);
+                let folders: Vec<PathBuf> = team
+                    .agents
+                    .iter()
+                    .zip(open)
+                    .filter(|(_, open)| !open)
+                    .map(|(a, _)| a.folder.clone())
+                    .collect();
+                if let Some(why) = self.crew_running_in(&folders) {
+                    return (TypedOutcome::Refused, why);
+                }
+            }
+        }
         let done = if crew.is_empty() {
             self.start_team_named(name, Some(shown), false)
         } else {
-            self.start_crew(crew)
+            self.start_crew(crew, join)
         };
         match done {
             Ok(words) => {
@@ -1698,6 +1740,7 @@ impl<B: AgentBackend> App<B> {
         run: &str,
         folder: &str,
         members: &[(String, String)],
+        join: bool,
     ) -> (TypedOutcome, String) {
         if !self.config.page_can_start {
             return (TypedOutcome::Refused, "This page cannot start crews. Nothing was started.".to_string());
@@ -1713,7 +1756,7 @@ impl<B: AgentBackend> App<B> {
                     .to_string(),
             );
         }
-        match self.start_new_crew(folder, members) {
+        match self.start_new_crew(folder, members, join) {
             Ok(words) => {
                 self.notice = Some(format!("From the page: {words}"));
                 (TypedOutcome::Sent, words)
@@ -1910,8 +1953,16 @@ impl<B: AgentBackend> App<B> {
     /// command Lillignode knows for it and no options, under the name given,
     /// in the folder given; the first is made the lead. Everything is
     /// checked first: one thing wrong starts nothing.
-    pub fn start_new_crew(&mut self, folder: &str, members: &[(String, String)]) -> Result<String, String> {
+    pub fn start_new_crew(
+        &mut self,
+        folder: &str,
+        members: &[(String, String)],
+        join: bool,
+    ) -> Result<String, String> {
         let folder = check_crew_folder(folder)?;
+        if let Some(why) = (!join).then(|| self.crew_running_in(std::slice::from_ref(&folder))).flatten() {
+            return Err(why);
+        }
         if members.is_empty() || members.len() > 12 {
             return Err("A crew has 1 to 12 agents. Nothing was started.".to_string());
         }
@@ -1984,9 +2035,12 @@ impl<B: AgentBackend> App<B> {
     /// by the name Lillignode knows it by, with the command Lillignode knows
     /// for it and no options, in the folder Lillignode was started in. A
     /// name Lillignode does not know starts nothing at all.
-    pub fn start_crew(&mut self, crew: &[String]) -> Result<String, String> {
+    pub fn start_crew(&mut self, crew: &[String], join: bool) -> Result<String, String> {
         let folder = std::env::current_dir()
             .map_err(|e| format!("Lillignode's own folder could not be read ({e}). Nothing was started."))?;
+        if let Some(why) = (!join).then(|| self.crew_running_in(std::slice::from_ref(&folder))).flatten() {
+            return Err(why);
+        }
         let mut agents = Vec::new();
         for name in crew {
             let Some(known) = crate::guide::AGENTS.iter().find(|a| a.name == name.as_str()) else {
@@ -4383,13 +4437,17 @@ mod tests {
             let f = std::fs::canonicalize(f).map(|f| plain_path(&f)).unwrap();
             app.engine.ws.lead_of(&f).and_then(|k| app.engine.ws.by_key(k)).map(|e| e.name())
         };
-        let (o, w) =
-            app.start_new_crew_from_page(&run, &one.display().to_string(), &m(&[("Codex", "planner")]));
+        let (o, w) = app.start_new_crew_from_page(
+            &run,
+            &one.display().to_string(),
+            &m(&[("Codex", "planner")]),
+            false,
+        );
         assert_eq!(o, TypedOutcome::Sent, "{w}");
         check(&app, "the first crew");
         // Another folder with the same last name is another project, with its own lead.
         let (o, w) =
-            app.start_new_crew_from_page(&run, &two.display().to_string(), &m(&[("Codex", "scout")]));
+            app.start_new_crew_from_page(&run, &two.display().to_string(), &m(&[("Codex", "scout")]), false);
         assert_eq!(o, TypedOutcome::Sent, "{w}");
         check(&app, "a second folder of the same name");
         assert_eq!(lead_in(&app, &one).as_deref(), Some("planner"));
@@ -4405,7 +4463,7 @@ mod tests {
         if cfg!(windows) {
             again = again.to_uppercase();
         }
-        let (o, w) = app.start_new_crew_from_page(&run, &again, &m(&[("Codex", "late")]));
+        let (o, w) = app.start_new_crew_from_page(&run, &again, &m(&[("Codex", "late")]), true);
         assert_eq!(o, TypedOutcome::Sent, "{w}");
         check(&app, "a new crew in a folder with a lead");
         assert_eq!(folder_of(&app, "late"), folder_of(&app, "planner"), "the same folder, however spelled");
@@ -4429,6 +4487,74 @@ mod tests {
     }
 
     #[test]
+    fn a_crew_or_setup_in_a_running_projects_folder_starts_nothing_unless_joining_was_chosen() {
+        // A person never lands inside a running project without choosing to: a new crew, a
+        // setup or a crew picked on the page, in a folder where a crew runs, starts nothing
+        // until the page says the person chose to add to it. The words name the folder and lead.
+        let base = std::env::temp_dir().join(format!("lillignode-app-join-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let here = base.join("work");
+        std::fs::create_dir_all(&here).unwrap();
+        let mut app = app_with_claude_agents(0);
+        app.board_folder = Some(base.clone());
+        app.config.page_can_start = true;
+        let run = app.engine.run().to_string();
+        let m =
+            |v: &[(&str, &str)]| v.iter().map(|(k, n)| (k.to_string(), n.to_string())).collect::<Vec<_>>();
+        let (o, w) = app.start_new_crew_from_page(
+            &run,
+            &here.display().to_string(),
+            &m(&[("Codex", "planner")]),
+            false,
+        );
+        assert_eq!(o, TypedOutcome::Sent, "{w}");
+        let count = |app: &App<_>| app.engine.ws.entries().len();
+        let before = count(&app);
+        // The same folder, spelled another way.
+        let mut again = here.display().to_string();
+        again.push(std::path::MAIN_SEPARATOR);
+        if cfg!(windows) {
+            again = again.to_uppercase();
+        }
+        let (o, w) = app.start_new_crew_from_page(&run, &again, &m(&[("Codex", "late")]), false);
+        assert_eq!(o, TypedOutcome::Refused, "{w}");
+        assert!(
+            w.ends_with(
+                "already has a crew running, led by planner. Nothing was started. Add these agents to that crew, \
+                 or pick another folder."
+            ),
+            "{w}"
+        );
+        assert_eq!(count(&app), before, "nothing started");
+        // A saved setup whose folder is that project's.
+        let a = crate::teams::TeamAgent {
+            name: "helper".into(),
+            command: "claude".into(),
+            kind: Some("claude-code".into()),
+            args: Vec::new(),
+            folder: std::fs::canonicalize(&here).map(|f| plain_path(&f)).unwrap(),
+        };
+        let team =
+            crate::teams::Team { name: "web".into(), agents: vec![a], lead: None, first_message: false };
+        crate::teams::save(Some(&base), team.clone()).unwrap();
+        let shown = crate::teams::digest(&team);
+        let (o, w) = app.start_team_from_page(&run, "web", &shown, &[], false);
+        assert_eq!(o, TypedOutcome::Refused, "{w}");
+        assert!(w.contains("already has a crew running, led by planner"), "{w}");
+        assert_eq!(count(&app), before, "nothing started from the setup");
+        // Chosen: it joins, and the project keeps its lead.
+        let (o, w) = app.start_new_crew_from_page(&run, &again, &m(&[("Codex", "late")]), true);
+        assert_eq!(o, TypedOutcome::Sent, "{w}");
+        let (o, w) = app.start_team_from_page(&run, "web", &shown, &[], true);
+        assert_eq!(o, TypedOutcome::Sent, "{w}");
+        assert_eq!(count(&app), before + 2);
+        let f = std::fs::canonicalize(&here).map(|f| plain_path(&f)).unwrap();
+        let lead = app.engine.ws.lead_of(&f).and_then(|k| app.engine.ws.by_key(k)).map(|e| e.name());
+        assert_eq!(lead.as_deref(), Some("planner"), "the project keeps its lead");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn a_new_crew_from_the_page_is_checked_whole_before_anything_starts() {
         let folder = std::env::temp_dir().join(format!("lillignode-app-newcrew-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
@@ -4439,12 +4565,12 @@ mod tests {
         let m =
             |v: &[(&str, &str)]| v.iter().map(|(k, n)| (k.to_string(), n.to_string())).collect::<Vec<_>>();
         let two = m(&[("Claude Code", "planner"), ("Claude Code", "writer")]);
-        let (outcome, words) = app.start_new_crew_from_page(&run, &f, &two);
+        let (outcome, words) = app.start_new_crew_from_page(&run, &f, &two, false);
         assert!(outcome == TypedOutcome::Refused && words.contains("cannot start crews"), "{words}");
         app.config.page_can_start = true;
         let refused = |app: &mut App<_>, folder: &str, members: &[(String, String)], says: &str| {
             let before = app.engine.ws.entries().len();
-            let (outcome, words) = app.start_new_crew_from_page(&run, folder, members);
+            let (outcome, words) = app.start_new_crew_from_page(&run, folder, members, false);
             assert_eq!(outcome, TypedOutcome::Refused, "{words}");
             assert!(words.contains(says) && words.ends_with("Nothing was started."), "{says}: {words}");
             assert_eq!(app.engine.ws.entries().len(), before, "nothing started: {words}");
@@ -4484,7 +4610,7 @@ mod tests {
         refused(&mut app, &f, &m(&[("Codex", "same"), ("Claude Code", "Same")]), "Two agents are named");
         refused(&mut app, &f, &[], "1 to 12 agents");
         // Two of one kind, each its own name, the first the lead.
-        let (outcome, words) = app.start_new_crew_from_page(&run, &f, &two);
+        let (outcome, words) = app.start_new_crew_from_page(&run, &f, &two, false);
         assert_eq!(outcome, TypedOutcome::Sent, "{words}");
         let names: Vec<String> = app.engine.ws.entries().iter().map(|e| e.name()).collect();
         assert!(names.contains(&"planner".to_string()) && names.contains(&"writer".to_string()), "{names:?}");
@@ -4499,6 +4625,7 @@ mod tests {
             &run,
             &other.display().to_string(),
             &m(&[("Codex", "scout"), ("Claude Code", "aide")]),
+            false,
         );
         assert_eq!(outcome, TypedOutcome::Sent, "{words}");
         let leads: Vec<String> =
@@ -4609,40 +4736,40 @@ mod tests {
         crate::teams::save(Some(&folder), app.engine.team_of_open("web")).unwrap();
         let run = app.engine.run().to_string();
         let shown = crate::teams::digest(&crate::teams::read(Some(&folder)).unwrap()[0]);
-        let (outcome, words) = app.start_team_from_page(&run, "web", &shown, &[]);
+        let (outcome, words) = app.start_team_from_page(&run, "web", &shown, &[], true);
         assert!(
             outcome == TypedOutcome::Refused && words == "This page cannot start teams. Nothing was started."
         );
         app.config.page_can_start = true;
-        let (outcome, words) = app.start_team_from_page("0", "web", &shown, &[]);
+        let (outcome, words) = app.start_team_from_page("0", "web", &shown, &[], true);
         assert!(outcome == TypedOutcome::Refused && words.contains("started again"), "{words}");
-        let (outcome, words) = app.start_team_from_page(&run, "nope", &shown, &[]);
+        let (outcome, words) = app.start_team_from_page(&run, "nope", &shown, &[], true);
         assert!(outcome == TypedOutcome::Refused && words.contains("no team called \"nope\""), "{words}");
         // A crew picked on the page: only agents Lillignode knows, by name, never a command.
-        let (outcome, words) = app.start_team_from_page(&run, "", "", &["calc.exe".to_string()]);
+        let (outcome, words) = app.start_team_from_page(&run, "", "", &["calc.exe".to_string()], true);
         assert_eq!(outcome, TypedOutcome::Refused);
         assert!(words.contains("is not an agent Lillignode knows. Nothing was started."), "{words}");
         // Shown one way, changed since: nothing is started.
-        let (outcome, words) = app.start_team_from_page(&run, "web", "0000000000000000", &[]);
+        let (outcome, words) = app.start_team_from_page(&run, "web", "0000000000000000", &[], true);
         assert!(
             outcome == TypedOutcome::Refused && words.contains("has changed since it was shown"),
             "{words}"
         );
         // Lillignode's window asking something: the page waits its turn.
         app.mode = Mode::TeamName("we".into());
-        let (outcome, words) = app.start_team_from_page(&run, "web", &shown, &[]);
+        let (outcome, words) = app.start_team_from_page(&run, "web", &shown, &[], true);
         assert!(outcome == TypedOutcome::Refused && words.contains("asking for a team's name"), "{words}");
         assert!(matches!(&app.mode, Mode::TeamName(typed) if typed == "we"), "the typing is left as it was");
         // The status report open: said so, and how to close it.
         app.mode = Mode::StatusReport;
-        let (_, words) = app.start_team_from_page(&run, "web", &shown, &[]);
+        let (_, words) = app.start_team_from_page(&run, "web", &shown, &[], true);
         assert_eq!(
             words,
             "Lillignode's window is showing a status report. Press any key there to close it, then press it here \
              again. Nothing was started."
         );
         app.mode = Mode::Normal;
-        let (outcome, words) = app.start_team_from_page(&run, "web", &shown, &[]);
+        let (outcome, words) = app.start_team_from_page(&run, "web", &shown, &[], true);
         assert!(outcome == TypedOutcome::Sent && words.contains("Already open"), "{words}");
         assert!(
             app.notice.as_deref().unwrap().starts_with("From the page: Started nothing"),
@@ -4675,7 +4802,8 @@ mod tests {
         app.act(Action::ShowTwo);
         let before = (app.engine.ws.focused().unwrap().label(), app.engine.ws.pair());
         let run = app.engine.run().to_string();
-        let (outcome, words) = app.start_team_from_page(&run, "pair", &crate::teams::digest(&team), &[]);
+        let (outcome, words) =
+            app.start_team_from_page(&run, "pair", &crate::teams::digest(&team), &[], true);
         assert!(outcome == TypedOutcome::Sent, "{words}");
         assert!(
             words.contains("Started the team \"pair\": Claude Code (w).") && words.contains("Already open"),
@@ -4684,7 +4812,7 @@ mod tests {
         assert_eq!(app.engine.ws.entries().len(), 4);
         assert_eq!((app.engine.ws.focused().unwrap().label(), app.engine.ws.pair()), before, "nothing moved");
         // Started again: both are open now.
-        let (_, words) = app.start_team_from_page(&run, "pair", &crate::teams::digest(&team), &[]);
+        let (_, words) = app.start_team_from_page(&run, "pair", &crate::teams::digest(&team), &[], true);
         assert!(words.starts_with("Started nothing"), "{words}");
         assert_eq!(app.engine.ws.entries().len(), 4);
         let _ = std::fs::remove_dir_all(&folder);

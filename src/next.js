@@ -44,6 +44,30 @@
   // A project is its full folder path, never its last name: two folders called "work" are two projects.
   function proj(a) { return (a && (a.folder_shown || a.folder)) || ""; }
   function sameProj(x, y) { return proj(x) === proj(y); }
+  // The same folder however it is written: either slash, any case on Windows, a separator at the
+  // end, "." and "..". The engine checks again with the folder as it is on disk.
+  function folderKey(p) {
+    let t = String(p || "").trim(); if (!t) return "";
+    const win = /^[a-zA-Z]:/.test(t) || t.includes("\\");
+    t = t.replace(/\\/g, "/");
+    const root = t.startsWith("//") ? "//" : t.startsWith("/") ? "/" : "";
+    const out = [];
+    for (const part of t.split("/")) { if (!part || part === ".") continue; if (part === "..") out.pop(); else out.push(part); }
+    t = root + out.join("/");
+    return win ? t.toLowerCase() : t;
+  }
+  // The crew running in a folder, if one is: its project as the list shows it, its lead, and
+  // whether the folder was written another way than the project's own.
+  function crewAt(typed) {
+    const k = folderKey(typed); if (!k) return null;
+    const there = (state ? state.agents : []).filter((a) => a.running && (folderKey(a.folder_path) === k || folderKey(a.folder_shown) === k));
+    if (!there.length) return null;
+    const lead = there.find((a) => a.lead);
+    return { key: k, shown: proj(there[0]), name: projName(there[0]) || proj(there[0]), lead: lead ? lead.name : "", other: ![there[0].folder_path, there[0].folder_shown].includes(String(typed).trim()) };
+  }
+  // The sentences that say so, the same everywhere a crew can start.
+  const crewThereLine = (c) => c.shown + " already has a crew running, " + (c.lead ? "led by " + c.lead : "with no lead") + ".";
+  const joinsLine = (c, first) => "Joins " + c.name + ". " + (c.lead ? c.lead + " stays the lead." : "It has no lead: " + (first || "the first") + " becomes its lead.");
   // The shortest ending of a project's path that no other open project shares ("work", or "shop\work").
   function projName(a) {
     const full = proj(a); if (!full) return "";
@@ -740,6 +764,10 @@
         for (const a of x.start) { const li = h("div", "li"); li.append(ico(progOfName(a.kind), false), h("span", "", a.kind), h("span", "d", a.model || "its default model"), h("span", "d v", "limit: not reported")); list.append(li); }
         const why = rest.join("\n").split("\n- ")[0].trim(); if (why) card.append(h("div", "rec", why));
         card.append(list);
+        // They start in the proposer's folder, so they join its crew: said before the button.
+        const from = state.agents.find((a) => c.from && (c.from === a.label || c.from.startsWith(a.name + " (")));
+        const at = from ? crewAt(from.folder_path || from.folder_shown) : null;
+        if (at) card.append(h("p", "joins", joinsLine(at)));
       } else {
         const body = rest.join("\n").trim(); if (body) card.append(h("div", "rec", body));
       }
@@ -759,8 +787,8 @@
             const row = h("div", "acts"); row.append(go, back);
             acts.replaceWith(box, row); box.focus();
           }));
-        } else if (x.start && x.start.length === 1) acts.append(btn("Start", "pri", () => reply("approve-all")), h("span", "grow"), btn("Not now", "qui", () => reply("not-now")));
-        else if (x.start) acts.append(btn("Approve all " + x.start.length, "pri", () => reply("approve-all")), btn("Start 1 now", "sec", () => reply("start-one")), h("span", "grow"), btn("Not now", "qui", () => reply("not-now")));
+        } else if (x.start && x.start.length === 1) acts.append(btn("Add to crew", "pri", () => reply("approve-all")), h("span", "grow"), btn("Not now", "qui", () => reply("not-now")));
+        else if (x.start) acts.append(btn("Add all " + x.start.length + " to crew", "pri", () => reply("approve-all")), btn("Add 1 now", "sec", () => reply("start-one")), h("span", "grow"), btn("Not now", "qui", () => reply("not-now")));
         else acts.append(h("span", "grow"), btn("Got it", "sec", () => hand({ action: "dismiss", id: c.id, check: c.check })));
         card.append(acts);
       }
@@ -1694,7 +1722,7 @@
     if (!remembered && teams && teams.start_folder) remembered = teams.start_folder;
     const counts = new Map(known.map((a) => [a.name, picked.filter((t) => t.name === a.name).length]));
     const leadKind = (picked.find((t) => t.lead) || picked[0] || {}).name;
-    crewForm = { folder: crewForm ? crewForm.folder : remembered, first: crewForm ? crewForm.first : startTyped.trim(), counts, members: [], leadAt: 0 };
+    crewForm = { folder: crewForm ? crewForm.folder : remembered, first: crewForm ? crewForm.first : startTyped.trim(), counts, members: [], leadAt: 0, joinAt: null };
     syncMembers(leadKind);
     drawCrewForm();
   }
@@ -1719,10 +1747,13 @@
     if (at < 0 && leadKind) at = out.findIndex((m) => m.kind === leadKind);
     crewForm.members = out; crewForm.leadAt = Math.max(0, at);
   }
+  // Whether the person chose to add to the crew running in the folder typed, for that folder.
+  const joining = () => { const c = crewAt(crewForm.folder); return !!c && crewForm.joinAt === c.key; };
   function crewProblem() {
     const f = crewForm.folder.trim();
     if (!f) return "Type the folder the crew works in, in full.";
     if (!/^([a-zA-Z]:[\\/]|~([\\/]|$)|\\\\|\/)/.test(f)) return "Give the folder's full path, from the drive.";
+    if (crewAt(f) && !joining()) return "A crew is running in that folder: add these agents to it, or pick another folder.";
     if (!crewForm.members.length) return "Add at least one agent.";
     if (crewForm.members.length > 12) return "A crew has at most 12 agents.";
     const seen = new Set(), open = openNames();
@@ -1743,14 +1774,17 @@
     const fg = h("div", "grp"); fg.append(h("p", "h3", "Folder"));
     const folder = h("input", "field mono"); folder.value = crewForm.folder; folder.placeholder = "The full path, from the drive letter"; folder.spellcheck = false; folder.autocomplete = "off";
     folder.setAttribute("aria-label", "The folder the crew works in, in full");
-    folder.addEventListener("input", () => { crewForm.folder = folder.value; refresh(); });
+    const was = joining();
+    folder.addEventListener("input", () => { crewForm.folder = folder.value; if (joining() !== was) { drawCrewForm(); return; } refresh(); });
     fg.append(folder);
+    // A folder where a crew runs: said before Start, with the two plain choices. Nothing starts until one is made.
+    const there = h("div", "there"); there.setAttribute("role", "status"); fg.append(there);
     // Picks: the folder Lillignode was started in, and the recent ones; a click fills the field.
     const recent = (() => { try { return JSON.parse(localStorage.getItem("lillignode-crew-folders") || "[]"); } catch { return []; } })();
     const picks = [...new Set([teams && teams.start_folder, ...recent].filter(Boolean))].slice(0, 6);
     if (picks.length) {
       const row = h("div", "picks");
-      for (const f of picks) { const b = btn(f === (teams && teams.start_folder) ? f + "  (Lillignode's folder)" : f, "qui", () => { crewForm.folder = f; folder.value = f; refresh(); }); b.title = "Use " + f; row.append(b); }
+      for (const f of picks) { const b = btn(f === (teams && teams.start_folder) ? f + "  (Lillignode's folder)" : f, "qui", () => { crewForm.folder = f; folder.value = f; if (joining() !== was) { drawCrewForm(); return; } refresh(); }); b.title = "Use " + f; row.append(b); }
       fg.append(row);
     }
     if (crewForm.folder && crewForm.folder === (() => { try { return localStorage.getItem(CREW_FOLDER); } catch { return null; } })()) fg.append(h("p", "d", "The folder the last crew started in."));
@@ -1780,8 +1814,10 @@
       const name = h("input", "field"); name.value = m.name; name.spellcheck = false; name.autocomplete = "off"; name.maxLength = 32;
       name.setAttribute("aria-label", "Name of " + m.kind + " " + (i + 1));
       name.addEventListener("input", () => { m.name = name.value; refresh(); });
-      li.append(ico(progOfName(m.kind), i === crewForm.leadAt), name, h("span", "d", m.kind));
-      if (i === crewForm.leadAt) li.append(h("span", "d v", "lead"));
+      li.append(ico(progOfName(m.kind), !was && i === crewForm.leadAt), name, h("span", "d", m.kind));
+      // Joining a crew with a lead: that lead stays, so no lead is picked here.
+      if (was && crewAt(crewForm.folder).lead) { if (i === 0) li.append(h("span", "d v", "joins " + crewAt(crewForm.folder).lead + "'s crew")); }
+      else if (i === crewForm.leadAt) li.append(h("span", "d v", "lead"));
       else { const mk = h("button", "qui v", "Make lead"); mk.type = "button"; mk.addEventListener("click", () => { crewForm.leadAt = i; drawCrewForm(); }); li.append(mk); }
       ng.append(li);
     });
@@ -1803,13 +1839,26 @@
     const go = btn("", "pri", () => {
       const p = crewProblem(); if (p) { why.textContent = p; return; }
       const members = [crewForm.members[crewForm.leadAt], ...crewForm.members.filter((_, i) => i !== crewForm.leadAt)].map((m) => ({ kind: m.kind, name: m.name.trim() }));
-      openReview({ members, folder: crewForm.folder.trim(), first: crewForm.first });
+      openReview({ members, folder: crewForm.folder.trim(), first: crewForm.first, join: joining() ? crewAt(crewForm.folder) : null });
     });
     acts.append(go, btn("Back", "qui", closeReview));
     sheet.append(acts, why);
     function refresh() {
       const n = crewForm.members.length;
-      go.textContent = "Start " + n + (n === 1 ? " agent" : " agents");
+      const c = crewAt(crewForm.folder), joined = joining();
+      there.replaceChildren(); there.hidden = !c;
+      if (c && !joined) {
+        there.append(h("p", "", crewThereLine(c)));
+        if (c.other) there.append(h("p", "d", "\"" + crewForm.folder.trim() + "\" is the same folder, written another way."));
+        const row = h("div", "acts");
+        row.append(btn("Add these agents to that crew", "sec", () => { crewForm.joinAt = c.key; drawCrewForm(); const g = $("review").querySelector(".acts .pri"); if (g) g.focus(); }),
+          btn("Pick another folder", "qui", () => { crewForm.folder = ""; crewForm.joinAt = null; drawCrewForm(); }));
+        there.append(row);
+      } else if (c) {
+        there.append(h("p", "", joinsLine(c, crewForm.members[0] && crewForm.members[0].name.trim())));
+        const row = h("div", "acts"); row.append(btn("Pick another folder", "qui", () => { crewForm.folder = ""; crewForm.joinAt = null; drawCrewForm(); })); there.append(row);
+      }
+      go.textContent = joined ? "Add " + n + " to crew" : "Start " + n + (n === 1 ? " agent" : " agents");
       const p = teams && !teams.starting ? "This page may not start crews: \"page_can_start\" is off in Lillignode's settings." : crewProblem();
       go.disabled = !!p; go.title = p; why.textContent = p;
     }
@@ -1926,13 +1975,37 @@
     const kinds = new Map();
     for (const a of agents) { const prog = a.kind || (programOf(a.runs) !== "?" ? programOf(a.runs) : a.label); kinds.set(prog, (kinds.get(prog) || 0) + 1); }
     for (const [prog, n] of kinds) sheet.append(h("p", "", whoLine(prog, n)));
-    sheet.append(h("p", "", "Starts in " + (what.members ? what.folder : folder ? folder.folder : "the folder Lillignode was started in") + "."));
-    const leader = what.members ? what.members[0].name : team && team.lead ? team.lead : agents[0].label;
-    sheet.append(h("p", "", leader + " leads this crew."));
-    const more = h("details", "more"); more.append(h("summary", "", "Details"));
-    const crew = h("div", "grp"); crew.append(h("p", "h3", "Crew"));
     // Already running in its folder: not started again.
     const running = (a) => state && state.agents.some((x) => x.running && x.label === a.label);
+    // A crew running where this would start: said, and nothing starts until the person chooses to add to it.
+    const there = what.join || (team ? agents.filter((a) => !running(a)).map((a) => crewAt(a.folder)).find(Boolean) : null);
+    let joined = !!what.join;
+    const whereLine = h("p", "");
+    const leadLine = h("p", "");
+    const leader = what.members ? what.members[0].name : team && team.lead ? team.lead : agents[0].label;
+    const placeLines = () => {
+      if (there && joined) { whereLine.textContent = joinsLine(there, leader); leadLine.hidden = true; return; }
+      whereLine.textContent = "Starts in " + (what.members ? what.folder : folder ? folder.folder : "the folder Lillignode was started in") + ".";
+      leadLine.textContent = leader + " leads this crew."; leadLine.hidden = false;
+    };
+    placeLines();
+    sheet.append(whereLine, leadLine);
+    const ask = h("div", "there"); ask.setAttribute("role", "status");
+    if (there && !joined) {
+      ask.append(h("p", "", crewThereLine(there)));
+      const row = h("div", "acts");
+      row.append(btn("Add these agents to that crew", "sec", () => {
+        joined = true; ask.remove(); placeLines();
+        const b = $("review").querySelector(".acts .pri"); if (b) { b.disabled = !!why; b.title = why; b.textContent = "Add to crew"; b.focus(); }
+        const w = $("review").querySelector(".sheet > .why"); if (w) w.remove();
+      }));
+      // A setup's folder is part of it: another folder is a New crew, said so; Back leaves without starting.
+      if (team) ask.append(row, h("p", "d", "A setup starts in its own folder. To work in another, go Back and start a New crew there."));
+      else { row.append(btn("Pick another folder", "qui", closeReview)); ask.append(row); }
+      sheet.append(ask);
+    }
+    const more = h("details", "more"); more.append(h("summary", "", "Details"));
+    const crew = h("div", "grp"); crew.append(h("p", "h3", "Crew"));
     for (const a of agents) {
       const li = h("div", "li"); li.title = a.runs;
       li.append(ico(progOfRuns(a.runs) || progOfName(a.kind || a.label), false), h("span", "", a.label), h("span", "d v", (a.kind || programOf(a.runs)) + (running(a) ? " · running" : "")));
@@ -1976,7 +2049,13 @@
       : !toStart ? "Every agent in it is already running."
       : "";
     // Nothing to start: no Start at all, the reason on the one dim line.
-    if (toStart) { const startBtn = btn("Use it", "pri", () => startSetup(team, fm.value, team || what.members ? null : agents.map((a) => a.label), what.members ? what : null), why); startBtn.title = "Starts " + toStart + (toStart === 1 ? " agent" : " agents") + " as you"; acts.append(startBtn); }
+    if (toStart) {
+      const startBtn = btn(joined ? "Add to crew" : "Use it", "pri", () => { if (there && !joined) return; startSetup(team, fm.value, team || what.members ? null : agents.map((a) => a.label), what.members ? what : null, joined); }, why);
+      startBtn.title = (joined ? "Adds " : "Starts ") + toStart + (toStart === 1 ? " agent" : " agents") + " as you";
+      // Nothing starts in a running crew's folder until the person chooses to add to it.
+      if (there && !joined) { startBtn.disabled = true; startBtn.title = "Choose first: add these agents to that crew, or pick another folder."; }
+      acts.append(startBtn);
+    }
     // A crew picked here starts where Lillignode was started, with no options of its own.
     // Each crew has its own lead: this crew's first. Another crew's lead stays.
     if (what.members) more.append(h("p", "d", "Each crew has its own lead; no other crew's lead changes. Each agent starts with no options of its own; its own settings decide what it asks you first."));
@@ -1992,10 +2071,10 @@
     fm.focus();
   }
   function closeReview() { $("review").hidden = true; reviewFor = null; }
-  function startSetup(team, firstMessage, crew, made) {
-    const startBtn = $("review").querySelector(".btn.pri"); startBtn.disabled = true;
+  function startSetup(team, firstMessage, crew, made, join) {
+    const startBtn = $("review").querySelector(".acts .btn.pri"); startBtn.disabled = true;
     const before = new Set(state ? state.agents.map((a) => a.key) : []);
-    const body = team ? { name: team.name, shown: team.shown } : made ? { folder: made.folder, members: made.members } : { crew };
+    const body = Object.assign(team ? { name: team.name, shown: team.shown } : made ? { folder: made.folder, members: made.members } : { crew }, join ? { join: true } : {});
     post("start", { token: teams.starting, run: String(state ? state.run : ""), ...body })
       .then((heard) => {
         if (heard.outcome !== "sent") { const p = $("review").querySelector(".why") || h("p", "why"); p.textContent = heard.words; $("review").querySelector(".sheet").append(p); startBtn.disabled = false; return; }

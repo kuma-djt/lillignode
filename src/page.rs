@@ -175,6 +175,9 @@ pub struct Started {
     /// helper of the crew's lead.
     pub beside: Option<u64>,
     pub helper: bool,
+    /// The person chose to add these agents to the crew already running in
+    /// that folder. Without it, a folder where a crew runs starts nothing.
+    pub join: bool,
     /// Or something done to a saved setup (see `SetupAsk`); nothing starts.
     pub setup: Option<SetupAsk>,
     /// When it arrived.
@@ -1217,6 +1220,8 @@ struct StartBody {
     #[serde(default)]
     helper: bool,
     #[serde(default)]
+    join: bool,
+    #[serde(default)]
     setup: Option<SetupAsk>,
 }
 
@@ -1268,6 +1273,7 @@ fn take_started(stream: &TcpStream, body: &[u8], starting: &Starting, token: &st
         beside: sent.beside,
         setup: sent.setup,
         helper: sent.helper,
+        join: sent.join,
         asked: Instant::now(),
         answer,
     };
@@ -1614,6 +1620,8 @@ fn agent_json(agent: &AgentCopy, front: bool) -> Value {
         "name": agent.name,
         "folder": agent.folder_name,
         "folder_shown": agent.folder_shown,
+        // In full, so the page can tell a folder typed another way is this project's.
+        "folder_path": agent.folder.display().to_string(),
         "asked": agent.asked.iter().map(|(w, at)| json!({ "words": w, "at": millis(*at) })).collect::<Vec<_>>(),
         "label": agent.label,
         "kind": agent.kind.saved_word(),

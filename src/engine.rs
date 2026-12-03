@@ -2643,7 +2643,7 @@ fn same_program(a: &str, b: &str) -> bool {
 /// The same folder, written either way: on Windows in any case and with
 /// either slash; anywhere, with or without a separator at the end, and with
 /// `.` and `..` worked out. Nothing on disk is read.
-fn same_folder(a: &std::path::Path, b: &std::path::Path) -> bool {
+pub(crate) fn same_folder(a: &std::path::Path, b: &std::path::Path) -> bool {
     let plain = |p: &std::path::Path| {
         let mut worked = std::path::PathBuf::new();
         for part in p.components() {
