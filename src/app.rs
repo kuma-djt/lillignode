@@ -214,7 +214,7 @@ const PROJECTS_ASKED: &str = "projects-asked";
 pub enum FirstAsk {
     /// "Open the page in your browser, or stay here?"
     OpenPage,
-    /// "Put new projects in <folder>?"
+    /// "Where do new projects go?", with the folder shown.
     ProjectsFolder,
 }
 
@@ -1021,7 +1021,6 @@ impl<B: AgentBackend> App<B> {
         });
     }
 
-    /// Give the page a new address. The one before stops working at once.
     /// Where the page is, while it is served: shown large on the welcome screen.
     pub fn page_address(&self) -> Option<&str> {
         self.page_address.as_deref()
@@ -1143,6 +1142,7 @@ impl<B: AgentBackend> App<B> {
         self.config.projects_folder = Some(folder);
     }
 
+    /// Give the page a new address. The one before stops working at once.
     fn new_page_address(&mut self) {
         let menu = self.config.menu_keys.first().map(|k| k.label()).unwrap_or_default();
         let Some(served) = self.page.as_mut() else {
