@@ -41,6 +41,21 @@
     return { "needs-you": "need", working: "work", done: "done", idle: "idle", starting: "start", error: "stop", "usage-limit": "stop", unknown: "unknown" }[a.state] || "unknown";
   }
   function sign(s) { const e = h("span", "sg" + (s === "work" ? " work" : s === "start" ? " start" : "")); e.title = WORD[s]; e.append(svg(SIGN[s])); return e; }
+  // A project is its full folder path, never its last name: two folders called "work" are two projects.
+  function proj(a) { return (a && (a.folder_shown || a.folder)) || ""; }
+  function sameProj(x, y) { return proj(x) === proj(y); }
+  // The shortest ending of a project's path that no other open project shares ("work", or "lg-real-6\work").
+  function projName(a) {
+    const full = proj(a); if (!full) return "";
+    const parts = (p) => p.split(/[\\/]+/).filter(Boolean);
+    const mine = parts(full);
+    const others = [...new Set((state ? state.agents : []).map(proj))].filter((p) => p && p !== full).map(parts);
+    for (let n = 1; n <= mine.length; n++) {
+      const tail = mine.slice(-n).join("/");
+      if (!others.some((o) => o.slice(-n).join("/") === tail)) return mine.slice(-n).join(full.includes("\\") ? "\\" : "/");
+    }
+    return full;
+  }
   function ico(prog, lead, big) { const e = h("span", "ico" + (big ? " big" : "")); e.append(svg(PROG[prog])); if (lead) e.append(svg(HAT(big ? 13 : 10))); return e; }
 
   // Ages: by Lillignode's clock up to the state, then this page's since it came.
@@ -294,7 +309,7 @@
     }
     // Helpers sit under the agent they help, in the same folder (pass 6, screen 5).
     {
-      const helps = (x) => x.helper_of ? list.find((y) => y !== x && y.name === x.helper_of && y.folder === x.folder) : null;
+      const helps = (x) => x.helper_of ? list.find((y) => y !== x && y.name === x.helper_of && sameProj(y, x)) : null;
       const top = list.filter((x) => !helps(x));
       const ordered = [];
       for (const x of top) { ordered.push(x); for (const y of list) if (helps(y) === x) ordered.push(y); }
@@ -308,7 +323,7 @@
       const lastSeen = seen.get(a.key);
       const fresh = a.key !== shown && a.text_changed_at && lastSeen !== undefined && a.text_changed_at > lastSeen;
       const age = short(since(a.reported_at != null ? a.reported_at : a.text_changed_at));
-      const rowSig = JSON.stringify([a.name, a.folder, a.lead, a.kind, s, a.key === shown, fresh, age, a.label, a.words, a.vendor, a.model, a.helper_of]);
+      const rowSig = JSON.stringify([a.name, projName(a), a.lead, a.kind, s, a.key === shown, fresh, age, a.label, a.words, a.vendor, a.model, a.helper_of]);
       let e = rowEls.get(a.key);
       if (!e) {
         const row = h("button", "arow");
@@ -333,9 +348,10 @@
         row.classList.toggle("quiet", s === "idle" || s === "unknown");
         row.classList.toggle("gone", s === "exit");
         row.classList.toggle("new", !!fresh);
-        row.classList.toggle("helper", !!a.helper_of && list.some((y) => y.name === a.helper_of && y.folder === a.folder));
+        row.classList.toggle("helper", !!a.helper_of && list.some((y) => y.name === a.helper_of && sameProj(y, a)));
         const nm = h("span", "nm", a.name);
-        nm.append(h("span", "fd", a.folder || ""), h("span", "fd model", (a.helper_of ? "helper of " + a.helper_of + " · " : "") + modelLine(a)));
+        const fd = h("span", "fd", projName(a)); fd.title = proj(a);
+        nm.append(fd, h("span", "fd model", (a.helper_of ? "helper of " + a.helper_of + " · " : "") + modelLine(a)));
         // Only the row's insides change: the row itself, and the keyboard on it, stay.
         row.replaceChildren(ico(progOf(a), a.lead), nm, h("span", "age", age), sign(s));
         row.title = a.label + ": " + (a.words || WORD[s]);
@@ -457,7 +473,7 @@
     if (s !== "work" && s !== "done" && s !== "idle") st.append(h("span", "", s === "need" ? "Needs you" + (a.needs ? ": " + a.needs : "") : s === "unknown" ? WORD.unknown : a.words || WORD[s]));
     const mdl = h("span", "dim model", modelLine(a));
     if (a.model_from) mdl.title = "Read from " + a.model_from;
-    chead.append(ico(progOf(a), a.lead), h("span", "nm", a.name), h("span", "dim", a.folder || ""), mdl, h("span", "grow"), st);
+    chead.append(ico(progOf(a), a.lead), h("span", "nm", a.name), h("span", "dim", projName(a)), mdl, h("span", "grow"), st);
     if (a.from_home) chead.append(h("span", "dim home", "runs in a home folder"));
     if (a.helper_of) chead.insertBefore(h("span", "dim", "helper of " + a.helper_of), mdl);
     if (teams && teams.starting && a.running) { const sv = btn("Save as setup", "qui", () => saveSetup(a)); sv.title = "Keep the crew running in " + (a.folder_shown || a.folder) + " as a setup you can start again"; chead.append(sv); }
@@ -543,7 +559,7 @@
     // An agent that has stopped can't take a message: said plainly, with who in its crew can.
     const to = state.agents.find((x) => x.key === agent);
     if (to && !to.running) {
-      const other = state.agents.find((x) => x.running && x.key !== to.key && x.folder === to.folder && x.lead) || state.agents.find((x) => x.running && x.key !== to.key && x.folder === to.folder);
+      const other = state.agents.find((x) => x.running && x.key !== to.key && sameProj(x, to) && x.lead) || state.agents.find((x) => x.running && x.key !== to.key && sameProj(x, to));
       cantDo(to.name + " (" + to.kind_name + ") has stopped, so it can't take your message.", other, (o) => { choose(o.key); draftFor = o.key; drawComposer(); msg.focus(); said("Your message is in " + o.name + "'s box. Press Send when you are ready."); });
       return;
     }
@@ -846,7 +862,7 @@
     }
     box.append(off);
     // Finished work that waits on nobody: a row each, with where it is in full.
-    const done = (state.handoffs ? state.handoffs.cards : []).filter((c) => c.extra && c.extra.finished && state.agents.some((x) => x.folder === lead.folder && c.from && (c.from === x.label || c.from.startsWith(x.name + " ("))));
+    const done = (state.handoffs ? state.handoffs.cards : []).filter((c) => c.extra && c.extra.finished && state.agents.some((x) => sameProj(x, lead) && c.from && (c.from === x.label || c.from.startsWith(x.name + " ("))));
     if (done.length) {
       const fin = h("div", "grp"); fin.append(h("p", "h3", "Finished"));
       for (const c of done) { const li = h("button", "li rec-line"); li.type = "button"; li.title = "Open the full record"; const f = c.extra.finished; li.append(sign("done"), h("span", "wk", shownWords(c.words).split("\n")[0].replace(/^Result: /, "")), h("span", "age v", ago(c.made_at))); li.addEventListener("click", () => recordView(c)); fin.append(li); if (f.path) fin.append(h("p", "d mono", f.path)); }
@@ -854,7 +870,7 @@
     }
     const out = h("div", "grp"); out.append(h("p", "h3", "Still out"));
     const sentTo = new Set(hands.filter((c) => c.state === "sent").map((c) => c.to_label));
-    const busy = state.agents.filter((x) => x.key !== lead.key && x.running && (x.helper_of === lead.name && x.folder === lead.folder || sentTo.has(x.label)) && stateOf(x) === "work");
+    const busy = state.agents.filter((x) => x.key !== lead.key && x.running && (x.helper_of === lead.name && sameProj(x, lead) || sentTo.has(x.label)) && stateOf(x) === "work");
     for (const x of busy) { const li = h("div", "li"); li.append(sign("work"), h("b", "", x.name), h("span", "d wk", x.words || WORD.work), h("span", "age v", ago(x.reported_at || x.text_changed_at))); out.append(li); }
     const mine = hands.filter((c) => c.state === "waiting" || c.state === "not-sent");
     for (const c of mine) { const li = h("div", "li"); li.append(sign("need"), h("span", "wk", "Send this to " + (c.to_label || c.to) + "?"), h("span", "grow"), btn("Open", "sec", () => { workFor = null; boardSign = ""; focusCard(c.id); })); out.append(li); }
@@ -872,7 +888,7 @@
   }
   function saveSetup(a) {
     if (!teams || !teams.starting) { said("This page may not save setups: \"page_can_start\" is off in Lillignode's settings."); return; }
-    const name = (a.folder || "My") + " crew";
+    const name = (projName(a) || "My") + " crew";
     setupPost({ beside: a.key, setup: { action: "save", name } }).then((heard) => {
       said(heard.words);
       if (heard.outcome !== "sent") return;
@@ -1418,10 +1434,10 @@
     // Active projects: the running crew, by folder. Then a hairline. Then saved setups.
     const cards = h("div", "cards"); cards.id = "cards";
     const groups = new Map();
-    for (const a of state ? state.agents.filter((x) => x.running) : []) { if (!groups.has(a.folder)) groups.set(a.folder, []); groups.get(a.folder).push(a); }
+    for (const a of state ? state.agents.filter((x) => x.running) : []) { const k = proj(a); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(a); }
     for (const [folder, agents] of groups) {
-      const c = h("button", "pc proj"); c.type = "button";
-      c.append(h("div", "nm", folder || "here"));
+      const c = h("button", "pc proj"); c.type = "button"; c.title = folder || "";
+      c.append(h("div", "nm", projName(agents[0]) || "here"));
       const stat = h("span", "stat"); stat.append(sign(worst(agents)), h("span", "age", short(since(Math.max(...agents.map((a) => a.reported_at || a.text_changed_at || 0))))));
       const lead = agents.find((a) => a.lead) || agents[0];
       const ordered = [lead, ...agents.filter((a) => a !== lead)];
@@ -1670,13 +1686,13 @@
   // it starts with no options of its own. Lillignode checks it all again before starting it.
   function addToCrew(beside) {
     const known = (teams && teams.agents ? teams.agents : []).filter((k) => k.found);
-    const crew = state.agents.filter((x) => x.folder === beside.folder && x.folder_shown === beside.folder_shown);
+    const crew = state.agents.filter((x) => sameProj(x, beside));
     const lead = crew.find((x) => x.lead);
     const form = { kind: (known[0] || {}).name, name: "", helper: !!lead, first: "" };
     const review = $("review");
     function draw() {
       const sheet = h("div", "sheet newcrew");
-      const top = h("div", "top"); top.append(h("h2", "", "Add to the crew in " + (beside.folder || "this folder"))); sheet.append(top);
+      const top = h("div", "top"); top.append(h("h2", "", "Add to the crew in " + (projName(beside) || "this folder"))); sheet.append(top);
       const kg = h("div", "grp"); kg.append(h("p", "h3", "Kind"));
       const kinds = h("div", "kinds");
       for (const k of teams && teams.agents ? teams.agents : []) {

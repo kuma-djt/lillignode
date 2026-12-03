@@ -2024,7 +2024,8 @@ impl<B: AgentBackend> Engine<B> {
                 Err(why) => out.not_started.push((agent.label(), why.to_string())),
             }
         }
-        // The setup's lead leads its crew, where it is running there.
+        // The setup's lead leads its crew, where it is running there and its folder has no
+        // lead yet: a crew already running in that folder keeps its own.
         if let Some(lead) = team.lead.as_deref() {
             let key = team
                 .agents
@@ -2037,7 +2038,9 @@ impl<B: AgentBackend> Engine<B> {
                         .find(|e| e.saved.name == lead && e.saved.folder == a.folder && e.is_running())
                 })
                 .map(Entry::key);
-            if let Some(key) = key.filter(|k| !self.ws.is_lead(*k)) {
+            let free =
+                |k: &AgentKey| self.ws.by_key(*k).is_some_and(|x| self.ws.lead_of(&x.saved.folder).is_none());
+            if let Some(key) = key.filter(free) {
                 self.ws.toggle_lead(key);
             }
         }
@@ -3242,6 +3245,33 @@ mod tests {
             }
             assert!(got(&sent).iter().any(|(n, t)| *n == 2 && t.contains(says)), "{says}: {:?}", got(&sent));
         }
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
+    fn a_setup_started_where_a_crew_runs_leaves_that_crews_lead() {
+        let (mut e, _) = engine_and_sent(&[]);
+        let folder =
+            std::env::temp_dir().join(format!("lillignode-setup-lead-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let team = |name: &str, agent: &str| crate::teams::Team {
+            name: name.into(),
+            agents: vec![crate::teams::TeamAgent {
+                name: agent.into(),
+                command: agent.into(),
+                kind: Some("program".into()),
+                args: Vec::new(),
+                folder: folder.clone(),
+            }],
+            lead: Some(agent.into()),
+            first_message: false,
+        };
+        let lead = |e: &Engine<Fake>| e.ws.lead_of(&folder).and_then(|k| e.ws.by_key(k)).map(|x| x.name());
+        e.start_team(&team("first", "one"), false);
+        assert_eq!(lead(&e).as_deref(), Some("one"), "a setup's lead leads where no crew runs");
+        e.start_team(&team("second", "two"), false);
+        assert_eq!(lead(&e).as_deref(), Some("one"), "the crew already there keeps its lead");
+        assert_eq!(e.ws.leads().len(), 1, "one lead in that folder");
         let _ = std::fs::remove_dir_all(folder);
     }
 

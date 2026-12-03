@@ -1963,9 +1963,12 @@ impl<B: AgentBackend> App<B> {
         if started.is_empty() {
             return Err(format!("Started nothing from the crew.{}", not.concat()));
         }
-        // The lead of this crew: the first, if it started. Another crew's lead stays.
+        // The lead of this crew: the first, if it started and its folder has no lead yet.
+        // A project is its folder: one already running there keeps its lead, and another
+        // crew's lead stays.
         if let Some(Ok(lead)) = done.first().map(|(_, k)| k.clone()) {
-            if !self.engine.ws.is_lead(lead) {
+            let has_lead = self.engine.ws.by_key(lead).and_then(|e| self.engine.ws.lead_of(&e.saved.folder));
+            if has_lead.is_none() {
                 self.engine.ws.toggle_lead(lead);
             }
         }
@@ -4344,6 +4347,82 @@ mod tests {
         assert_eq!(app.notice.as_deref(), Some("No team was saved or started."));
         assert_eq!(app.engine.ws.entries().len(), 3);
         let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_project_is_its_full_folder_and_has_one_lead_however_an_agent_arrives() {
+        let base = std::env::temp_dir().join(format!("lillignode-app-onelead-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (one, two) = (base.join("a").join("work"), base.join("b").join("work"));
+        std::fs::create_dir_all(&one).unwrap();
+        std::fs::create_dir_all(&two).unwrap();
+        let mut app = app_with_claude_agents(1);
+        app.config.page_can_start = true;
+        let run = app.engine.run().to_string();
+        let m =
+            |v: &[(&str, &str)]| v.iter().map(|(k, n)| (k.to_string(), n.to_string())).collect::<Vec<_>>();
+        // Every folder with agents has at most one lead, and every lead is in its own folder.
+        let check = |app: &App<_>, when: &str| {
+            let folders: Vec<PathBuf> = app
+                .engine
+                .ws
+                .leads()
+                .iter()
+                .filter_map(|k| app.engine.ws.by_key(*k))
+                .map(|e| e.saved.folder.clone())
+                .collect();
+            let mut seen = folders.clone();
+            seen.sort();
+            seen.dedup();
+            assert_eq!(seen.len(), folders.len(), "{when}: two leads in one folder: {folders:?}");
+        };
+        let lead_in = |app: &App<_>, f: &std::path::Path| {
+            let f = std::fs::canonicalize(f).map(|f| plain_path(&f)).unwrap();
+            app.engine.ws.lead_of(&f).and_then(|k| app.engine.ws.by_key(k)).map(|e| e.name())
+        };
+        let (o, w) =
+            app.start_new_crew_from_page(&run, &one.display().to_string(), &m(&[("Codex", "planner")]));
+        assert_eq!(o, TypedOutcome::Sent, "{w}");
+        check(&app, "the first crew");
+        // Another folder with the same last name is another project, with its own lead.
+        let (o, w) =
+            app.start_new_crew_from_page(&run, &two.display().to_string(), &m(&[("Codex", "scout")]));
+        assert_eq!(o, TypedOutcome::Sent, "{w}");
+        check(&app, "a second folder of the same name");
+        assert_eq!(lead_in(&app, &one).as_deref(), Some("planner"));
+        assert_eq!(lead_in(&app, &two).as_deref(), Some("scout"));
+        let folder_of = |app: &App<_>, n: &str| {
+            app.engine.ws.entries().iter().find(|e| e.name() == n).map(|e| e.saved.folder.clone()).unwrap()
+        };
+        assert_ne!(folder_of(&app, "planner"), folder_of(&app, "scout"));
+        // A new crew in a folder that already has a crew, spelled another way: it joins that
+        // project, and the project keeps its lead.
+        let mut again = one.display().to_string();
+        again.push(std::path::MAIN_SEPARATOR);
+        if cfg!(windows) {
+            again = again.to_uppercase();
+        }
+        let (o, w) = app.start_new_crew_from_page(&run, &again, &m(&[("Codex", "late")]));
+        assert_eq!(o, TypedOutcome::Sent, "{w}");
+        check(&app, "a new crew in a folder with a lead");
+        assert_eq!(folder_of(&app, "late"), folder_of(&app, "planner"), "the same folder, however spelled");
+        assert_eq!(lead_in(&app, &one).as_deref(), Some("planner"), "the project keeps its lead");
+        // Added to a crew: the lead does not change.
+        let scout = app.engine.ws.entries().iter().find(|e| e.name() == "scout").unwrap().key().number();
+        let (o, w) = app.add_to_crew_from_page(&run, scout, &m(&[("Codex", "aide")]), true);
+        assert_eq!(o, TypedOutcome::Sent, "{w}");
+        check(&app, "an agent added to a crew");
+        assert_eq!(lead_in(&app, &two).as_deref(), Some("scout"));
+        // Made the lead by hand: the old lead of that project steps down; the other project's stays.
+        let late = app.engine.ws.entries().iter().find(|e| e.name() == "late").unwrap().key();
+        app.engine.ws.toggle_lead(late);
+        check(&app, "a lead chosen by hand");
+        assert_eq!(lead_in(&app, &one).as_deref(), Some("late"));
+        assert_eq!(lead_in(&app, &two).as_deref(), Some("scout"));
+        // Saved and read back: still one each.
+        let saved = app.engine.ws.to_saved();
+        assert_eq!(saved.other["leads"].as_array().map(Vec::len), Some(2), "{:?}", saved.other);
+        let _ = std::fs::remove_dir_all(&base);
     }
 
     #[test]
