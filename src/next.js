@@ -1829,7 +1829,7 @@
     mg.append(h("p", "h3", "First message" + (lead ? ", to " + lead.name.trim() : "")));
     const fm = h("textarea"); fm.value = crewForm.first; fm.spellcheck = false;
     fm.addEventListener("input", () => { crewForm.first = fm.value; });
-    mg.append(fm, h("p", "d", "Put in the lead's message box once it starts. Nothing is sent until you press Send."));
+    mg.append(fm, h("p", "d", "Put in " + (was ? (lead ? lead.name.trim() + "'s" : "its") : "the lead's") + " message box once it starts. Nothing is sent until you press Send."));
     sheet.append(mg);
     // Rules: what is true, nothing more
     const rg = h("div", "grp"); rg.append(h("p", "h3", "Rules"), h("p", "", "Each agent starts with no options of its own: its own settings decide what it asks you first."));
@@ -1962,7 +1962,7 @@
     const review = $("review");
     const sheet = h("div", "sheet");
     const top = h("div", "top");
-    const name = h("h2", "", team ? team.name : what.members ? "New crew" : startTyped.trim() || "A new crew"); name.id = "review-name";
+    const name = h("h2", "", team ? team.name : what.join ? "Add to the crew in " + what.join.name : what.members ? "New crew" : startTyped.trim() || "A new crew"); name.id = "review-name";
     top.append(name, crewIcons(agents.map((a) => progOfRuns(a.runs) || progOfName(a.kind || a.label)), what.members));
     sheet.append(top);
     const folder = agents.find((a) => a.folder);
