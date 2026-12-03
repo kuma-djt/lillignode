@@ -512,24 +512,36 @@
     term.style.fontSize = (13 * k).toFixed(2) + "px"; term.style.lineHeight = (Math.floor(20 * k * 100) / 100) + "px";
   }
   new ResizeObserver(() => { fitFor = ""; if (state && state.screen) fitTerm(state.screen); }).observe(term);
+  // The header's buttons, kept from one redraw to the next while they would be the same: a press
+  // and its release must land on one button, or the click is lost while the agent redraws.
+  let headBtns = [], headSign = "";
   function drawConversation() {
     const key = shownKey();
     const a = state && state.agents.find((x) => x.key === key);
-    chead.replaceChildren();
-    if (!a) { term.replaceChildren(h("span", "note", state && state.agents.length ? "Choose an agent." : "No agents yet.")); drawn = null; drawComposer(null); return; }
+    if (!a) { chead.replaceChildren(); headBtns = []; headSign = ""; term.replaceChildren(h("span", "note", state && state.agents.length ? "Choose an agent." : "No agents yet.")); drawn = null; drawComposer(null); return; }
+    const now = () => (state && state.agents.find((x) => x.key === key)) || a;
+    const btnSign = [key, a.name, a.lead ? 1 : 0, a.running ? 1 : 0, teams && teams.starting ? 1 : 0, a.folder_shown || a.folder || ""].join("\u0001");
+    if (btnSign !== headSign) {
+      headSign = btnSign; headBtns = [];
+      if (teams && teams.starting && a.running) { const sv = btn("Save as setup", "qui", () => saveSetup(now())); sv.title = "Keep the crew running in " + (a.folder_shown || a.folder) + " as a setup you can start again"; headBtns.push(sv); }
+      if (a.lead) { const w = btn(a.name + "'s work", "qui", () => { workFor = key; boardSign = ""; document.body.classList.add("view-board"); document.body.classList.remove("view-agent"); drawBoard(); }); w.title = "What " + a.name + " was asked, handed off, and what is still out"; headBtns.push(w); }
+      // Pass 6, screen 3: another agent for this agent's crew, in its folder.
+      if (teams && teams.starting) { const add = btn("Add to crew", "qui", () => addToCrew(now())); add.title = "Start another agent in " + (a.folder_shown || a.folder || "this folder") + ", in this crew"; headBtns.push(add); }
+    }
+    // Everything but the kept buttons is drawn again; the buttons stay where they are, last.
+    for (const c of [...chead.childNodes]) if (!headBtns.includes(c)) c.remove();
+    const firstBtn = headBtns.find((b) => b.parentNode === chead) || null;
+    const put = (...nodes) => { for (const n of nodes) chead.insertBefore(n, firstBtn); };
     const s = stateOf(a);
     const st = h("span", "state");
     st.append(h("span", "age", short(since(a.reported_at != null ? a.reported_at : a.text_changed_at))), sign(s));
     if (s !== "work" && s !== "done" && s !== "idle") st.append(h("span", "", s === "need" ? "Needs you" + (a.needs ? ": " + a.needs : "") : s === "unknown" ? WORD.unknown : a.words || WORD[s]));
     const mdl = h("span", "dim model", modelLine(a));
     if (a.model_from) mdl.title = "Read from " + a.model_from;
-    chead.append(ico(progOf(a), a.lead), h("span", "nm", a.name), h("span", "dim", projName(a)), mdl, h("span", "grow"), st);
-    if (a.from_home) chead.append(h("span", "dim home", "runs in a home folder"));
+    put(ico(progOf(a), a.lead), h("span", "nm", a.name), h("span", "dim", projName(a)), mdl, h("span", "grow"), st);
+    if (a.from_home) put(h("span", "dim home", "runs in a home folder"));
     if (a.helper_of) chead.insertBefore(h("span", "dim", "helper of " + a.helper_of), mdl);
-    if (teams && teams.starting && a.running) { const sv = btn("Save as setup", "qui", () => saveSetup(a)); sv.title = "Keep the crew running in " + (a.folder_shown || a.folder) + " as a setup you can start again"; chead.append(sv); }
-    if (a.lead) { const w = btn(a.name + "'s work", "qui", () => { workFor = a.key; boardSign = ""; document.body.classList.add("view-board"); document.body.classList.remove("view-agent"); drawBoard(); }); w.title = "What " + a.name + " was asked, handed off, and what is still out"; chead.append(w); }
-    // Pass 6, screen 3: another agent for this agent's crew, in its folder.
-    if (teams && teams.starting) { const add = btn("Add to crew", "qui", () => addToCrew(a)); add.title = "Start another agent in " + (a.folder_shown || a.folder || "this folder") + ", in this crew"; chead.append(add); }
+    for (const b of headBtns) if (b.parentNode !== chead) chead.append(b);
     seen.set(a.key, a.text_changed_at || 0);
     const screen = state.screen && state.screen.key === key ? state.screen : null;
     if (!screen) { if (drawn !== "none") { term.replaceChildren(h("span", "note", a.program_note || "Waiting for its screen.")); drawn = "none"; } }
