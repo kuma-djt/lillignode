@@ -525,6 +525,8 @@ pub struct Engine<B: AgentBackend> {
     proposals_seen: std::collections::HashSet<String>,
     /// Agents started from cards this run (see `card_reply`): at most `MOST_FROM_CARDS`.
     started_from_cards: usize,
+    /// Finished work the person sent back from its record after it was put away: once each.
+    sent_back: std::collections::HashSet<String>,
     /// What the person sent each agent from the page, newest last: the
     /// lead's work shows it. In memory only, never saved; the last eight.
     sent_from_page: std::collections::HashMap<AgentKey, Vec<(String, SystemTime)>>,
@@ -586,6 +588,7 @@ impl<B: AgentBackend> Engine<B> {
             proposals_seen: std::collections::HashSet::new(),
             running_seen: None,
             started_from_cards: 0,
+            sent_back: std::collections::HashSet::new(),
             draft_waits: std::collections::HashMap::new(),
             stop_on_quit: false,
             background_all: false,
@@ -1078,8 +1081,13 @@ impl<B: AgentBackend> Engine<B> {
             if card.check() != check {
                 return Err("the card is not the one the page showed; look again".into());
             }
+            // Finished work put away (accepted, or read) can still be sent back once, from its record.
+            let again = action == "send-back"
+                && matches!(card.state, CardState::Dismissed)
+                && card.extra.as_ref().is_some_and(|x| x["finished"].is_object())
+                && !self.sent_back.contains(id);
             if !card.to.trim().eq_ignore_ascii_case(crate::connector::TO_YOU)
-                || !matches!(card.state, CardState::Waiting | CardState::NotSent(_))
+                || !(again || matches!(card.state, CardState::Waiting | CardState::NotSent(_)))
             {
                 return Err("that card cannot be answered".into());
             }
@@ -1138,6 +1146,10 @@ impl<B: AgentBackend> Engine<B> {
                 } else {
                     format!("The person sent back your finished work: \"{title}\". What to change: {what}")
                 };
+                if !tied {
+                    return Err("this record did not come through an agent's own connector, so no agent can be told; say it in that agent's pane".into());
+                }
+                self.sent_back.insert(id.to_string());
                 ("Sent back: the agent is told what you wrote.".into(), Some(note))
             }
             "approve-all" | "start-one" if extra["start"].is_array() => {
@@ -3254,6 +3266,34 @@ mod tests {
             }
             assert!(got(&sent).iter().any(|(n, t)| *n == 2 && t.contains(says)), "{says}: {:?}", got(&sent));
         }
+        // From its open record, finished work is sent back whether or not it waited, and after
+        // it was accepted; once only.
+        let tend = |e: &mut Engine<_>| {
+            for _ in 0..8 {
+                e.ws.handle(AgentEvent::Output(AgentId(2), b"]7501;state=idle\\".to_vec()));
+                e.tend_enters(std::time::Instant::now() + Duration::from_secs(30));
+                e.tend_notes(std::time::Instant::now());
+            }
+        };
+        let id = raised(&mut e, serde_json::json!({ "finished": { "asked": "a", "waits": false } }), true);
+        let check = card_of(&e, &id).check();
+        e.card_reply(&id, &check, "send-back", None, "Quiet one back").unwrap();
+        tend(&mut e);
+        assert!(got(&sent).iter().any(|(n, t)| *n == 2 && t.contains("Quiet one back")), "{:?}", got(&sent));
+        let id = raised(&mut e, serde_json::json!({ "finished": { "asked": "a", "waits": true } }), true);
+        let check = card_of(&e, &id).check();
+        e.card_reply(&id, &check, "accept", None, "").unwrap();
+        let said = e.card_reply(&id, &check, "send-back", None, "Changed my mind").unwrap();
+        assert!(said.starts_with("Sent back"), "{said}");
+        tend(&mut e);
+        assert!(got(&sent).iter().any(|(n, t)| *n == 2 && t.contains("Changed my mind")), "{:?}", got(&sent));
+        assert!(e.card_reply(&id, &check, "send-back", None, "again").is_err(), "sent back once only");
+        assert!(e.card_reply(&id, &check, "accept", None, "").is_err(), "accepted once only");
+        // A record not tied to an agent's seat: no agent can be told, and the page says so.
+        let id = raised(&mut e, serde_json::json!({ "finished": { "asked": "a", "waits": false } }), false);
+        let check = card_of(&e, &id).check();
+        let why = e.card_reply(&id, &check, "send-back", None, "x").unwrap_err();
+        assert!(why.contains("no agent can be told"), "{why}");
         let _ = std::fs::remove_dir_all(folder);
     }
 

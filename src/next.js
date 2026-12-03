@@ -688,8 +688,27 @@
       sheet.append(list);
     } else sheet.append(h("div", "quote", shownWords(c.words)));
     sheet.append(h("p", "d", "From " + (c.from || "an agent not said") + " · " + short(since(c.made_at)) + " · " + (c.state === "dismissed" ? "done" : c.state)));
+    // Finished work can be sent back from its record, whether or not it waited: what to change goes with it.
+    if (f && state.handoffs && state.handoffs.token) {
+      const acts = h("div", "acts");
+      acts.append(btn("Send back", "sec", () => {
+        const box = h("textarea"); box.placeholder = "What to change (optional)"; box.maxLength = 2000;
+        const go = btn("Send back", "pri", () => hand({ action: "send-back", id: c.id, check: c.check, words: box.value }).then(closeReview));
+        const row = h("div", "acts"); row.append(go, btn("Cancel", "qui", closeReview));
+        acts.replaceWith(box, row); box.focus();
+      }));
+      sheet.append(acts);
+    }
     review.replaceChildren(sheet); review.hidden = false;
     review.onclick = (e) => { if (e.target === review) closeReview(); };
+  }
+  // Finished work, once nothing waits on it: one quiet line on the Board that opens the full record.
+  function finishedLine(c) {
+    const n = h("button", "note rec-line"); n.type = "button"; n.title = "Open the full record";
+    const title = shownWords(c.words).split("\n")[0].replace(/^Result: /, "");
+    n.append(h("span", "dot"), h("span", "grow", "Finished: " + title + ", from " + (c.from || "an agent not said")), h("span", "age", short(since(c.made_at))));
+    n.addEventListener("click", () => recordView(c));
+    return n;
   }
   function handoffCard(c) {
     const to = agentByLabel(c.to_label), from = state.agents.find((a) => a.label === c.from || a.name === c.from);
@@ -741,6 +760,7 @@
     if (c.state === "sending") { const n = h("div", "note"); n.append(h("span", "dot"), h("span", "grow", "Typed into " + c.sent_to + ". Enter follows once it has taken the words in.")); return n; }
     if (c.state === "dismissed" && String(c.to).trim().toLowerCase() === "you") {
       const f = c.extra && c.extra.finished;
+      if (f) return finishedLine(c);
       const n = h("button", "note rec-line"); n.type = "button"; n.title = "Open the full record";
       n.append(h("span", "dot"), h("span", "grow", shownWords(c.words).split("\n")[0] + " · " + (f ? "finished work, from " : "answered, from ") + (c.from || "?")), h("span", "age", short(since(c.made_at))));
       n.addEventListener("click", () => recordView(c));
@@ -1022,7 +1042,7 @@
     // Told apart by form, not by headings: a decide card has its "!", a to-do a circle, a note a dot.
     // First, each agent that needs you: its own question, as a card. One card per agent, as the header counts them.
     for (const a of asking) boardEl.append(questionCard(a));
-    for (const c of [...hands].reverse()) if (!quietRecord(c)) boardEl.append(handoffCard(c));
+    for (const c of [...hands].reverse()) boardEl.append(quietRecord(c) ? finishedLine(c) : handoffCard(c));
     decide.forEach((c) => boardEl.append(boardCard(c)));
     yours.forEach((c) => boardEl.append(todoCard(c)));
     know.forEach((c) => boardEl.append(noteCard(c)));

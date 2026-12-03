@@ -98,12 +98,12 @@ fn tools() -> Value {
                     "wait": { "type": "boolean", "description": "With options: wait here for the person's choice (up to ten minutes) and get it as this tool's result. Otherwise it comes back to you later as one line." },
                     "finished": {
                         "type": "object",
-                        "description": "For a result: finished work, as a record. With waits true it is a card for the person to accept or send back; with waits false it is only a row in the lead's work.",
+                        "description": "For a result: finished work, as a record. With waits true it is a card for the person to accept or send back; with waits false it is a quiet line on their Board. Set waits true when the person asked for this work and will want to check it.",
                         "properties": {
                             "asked": { "type": "string" }, "why": { "type": "string" }, "changed": { "type": "string" },
                             "before": { "type": "string" }, "after": { "type": "string" }, "checked": { "type": "string" },
                             "path": { "type": "string", "description": "Where the work is, in full." },
-                            "waits": { "type": "boolean" }
+                            "waits": { "type": "boolean", "description": "True when the person asked for this work and will want to check it: a card for them to accept or send back. False: a quiet line on the Board that opens this record." }
                         },
                         "additionalProperties": false
                     }
@@ -625,6 +625,16 @@ pub fn write_project_file(path: &Path, text: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_finished_record_says_when_to_wait() {
+        let t = tools();
+        let raise = t.as_array().unwrap().iter().find(|x| x["name"] == "raise_card").unwrap();
+        let waits = &raise["inputSchema"]["properties"]["finished"]["properties"]["waits"];
+        let said = waits["description"].as_str().unwrap_or("");
+        assert!(said.contains("the person asked for this work and will want to check it"), "{said}");
+        assert!(said.contains("quiet line on the Board"), "{said}");
+    }
 
     #[test]
     fn the_crew_file_does_not_change_while_nothing_in_it_does() {
