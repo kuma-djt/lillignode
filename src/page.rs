@@ -48,7 +48,7 @@
 use std::io::{BufRead, BufReader, Read as _, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -178,6 +178,11 @@ pub struct Started {
     /// The person chose to add these agents to the crew already running in
     /// that folder. Without it, a folder where a crew runs starts nothing.
     pub join: bool,
+    /// The person said to make `folder` if it is not there ("Create it").
+    pub create: bool,
+    /// Or, in place of `folder`, a new project by this name: the projects
+    /// folder plus it, made on Start.
+    pub project: String,
     /// Or something done to a saved setup (see `SetupAsk`); nothing starts.
     pub setup: Option<SetupAsk>,
     /// When it arrived.
@@ -247,7 +252,17 @@ pub struct Ways {
     /// The folder Lillignode was started in, as the page shows paths: the
     /// New crew form's default folder.
     pub start_folder: Option<String>,
+    /// Where new projects live, as the page shows paths.
+    pub projects_folder: Option<String>,
+    /// Opens the system's own folder dialog, at the folder given if any,
+    /// and gives the folder chosen (None if the person closed it). Only a
+    /// page that may start crews is offered it, and only its Browse asks.
+    pub choose_folder: Option<ChooseFolder>,
 }
+
+/// Opens the system's folder dialog: the folder chosen, None when closed
+/// without one, or why there is no dialog.
+pub type ChooseFolder = Arc<dyn Fn(Option<String>) -> Result<Option<String>, String> + Send + Sync>;
 
 /// The last answer about the agents' tool servers, and when it was read.
 type LastRead = Option<(Instant, serde_json::Value)>;
@@ -271,6 +286,8 @@ impl From<Option<Typing>> for Ways {
             connector: false,
             tell_sender: false,
             start_folder: None,
+            projects_folder: None,
+            choose_folder: None,
         }
     }
 }
@@ -490,6 +507,10 @@ struct Serving {
     connector: bool,
     tell_sender: bool,
     start_folder: Option<String>,
+    projects_folder: Option<String>,
+    choose_folder: Option<ChooseFolder>,
+    /// True while a folder dialog is open: one at a time.
+    choosing: AtomicBool,
     /// Agents' pictures, from the `faces` folder beside the workspace.
     faces: Mutex<crate::faces::Faces>,
 }
@@ -601,6 +622,8 @@ pub fn serve(
         connector,
         tell_sender,
         start_folder,
+        projects_folder,
+        choose_folder,
     } = ways.into();
     let sends = typing.is_some() || acting.is_some() || starting.is_some() || handing.is_some();
     let listener = listen_alone(port).map_err(|e| e.to_string())?;
@@ -639,6 +662,9 @@ pub fn serve(
         connector,
         tell_sender,
         start_folder,
+        projects_folder,
+        choose_folder,
+        choosing: AtomicBool::new(false),
         faces: Mutex::new(crate::faces::Faces::beside(folder)),
     });
     let open = Arc::new(AtomicUsize::new(0));
@@ -945,6 +971,11 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
         if let (Some(token), Some("start"), Some(starting)) = (token, rest, &serving.starting) {
             return take_started(stream, &request.body, starting, token);
         }
+        if let (Some(token), Some("folder"), Some(_), Some(choose)) =
+            (token, rest, &serving.starting, &serving.choose_folder)
+        {
+            return take_folder_asked(stream, &request.body, choose, &serving.choosing, token);
+        }
         if let (Some(token), Some("handoff"), Some(handing)) = (token, rest, &serving.handing) {
             return take_handed(stream, &request.body, handing, token);
         }
@@ -1053,6 +1084,9 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
             shown["tell_sender"] = json!(serving.tell_sender);
             // The folder Lillignode was started in, as the page shows paths ("~" for the home folder).
             shown["start_folder"] = json!(serving.start_folder);
+            // Where new projects live, and whether Browse can open the system's folder dialog.
+            shown["projects_folder"] = json!(serving.projects_folder);
+            shown["browse"] = json!(serving.starting.is_some() && serving.choose_folder.is_some());
             shown["agents"] = json!(serving
                 .agents
                 .iter()
@@ -1222,7 +1256,55 @@ struct StartBody {
     #[serde(default)]
     join: bool,
     #[serde(default)]
+    create: bool,
+    #[serde(default)]
+    project: String,
+    #[serde(default)]
     setup: Option<SetupAsk>,
+}
+
+/// What the page's Browse sends: its token, and the folder to open at.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct FolderBody {
+    token: String,
+    #[serde(default)]
+    from: String,
+}
+
+/// The person pressed Browse: the system's folder dialog is opened, one at
+/// a time, and the answer waits until it closes. The folder chosen, or
+/// none, is said back; nothing is started.
+fn take_folder_asked(
+    stream: &TcpStream,
+    body: &[u8],
+    choose: &ChooseFolder,
+    choosing: &AtomicBool,
+    token: &str,
+) -> std::io::Result<()> {
+    let Ok(sent) = serde_json::from_slice::<FolderBody>(body) else {
+        return refuse(stream, "400 Bad Request", "The request could not be read.");
+    };
+    if !same(&sent.token, token) {
+        return refuse(stream, "403 Forbidden", STALE);
+    }
+    if choosing.swap(true, Ordering::SeqCst) {
+        let body = json!({ "outcome": "refused", "words": "The folder dialog is already open: look for it on your screen." });
+        return send(stream, "200 OK", "application/json", &body.to_string());
+    }
+    let from = Some(sent.from.trim().to_string()).filter(|f| !f.is_empty());
+    let chosen = choose(from);
+    choosing.store(false, Ordering::SeqCst);
+    // The dialog may have been open for minutes: the answer is written now, however long that was.
+    let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
+    let body = match chosen {
+        Ok(Some(folder)) => json!({ "outcome": "sent", "folder": folder, "words": "" }),
+        Ok(None) => json!({ "outcome": "refused", "words": "" }),
+        Err(why) => {
+            json!({ "outcome": "refused", "words": format!("{why} Type the folder's full path instead.") })
+        }
+    };
+    send(stream, "200 OK", "application/json", &body.to_string())
 }
 
 /// Something done to a saved setup from the page: `save` the crew of the
@@ -1274,6 +1356,8 @@ fn take_started(stream: &TcpStream, body: &[u8], starting: &Starting, token: &st
         setup: sent.setup,
         helper: sent.helper,
         join: sent.join,
+        create: sent.create,
+        project: sent.project,
         asked: Instant::now(),
         answer,
     };
@@ -2222,6 +2306,58 @@ mod tests {
         assert!(teams.contains("\"agents\""), "{teams}");
     }
 
+    /// Browse opens the folder dialog only for a page that may start crews,
+    /// only with its token, one at a time, and says back what was chosen.
+    #[test]
+    fn browse_asks_for_a_folder_only_with_the_token_and_says_what_was_chosen() {
+        let (_p, reader) = channel();
+        let starting: Starting = Arc::new(|_: Started| false);
+        let opened = Arc::new(AtomicUsize::new(0));
+        let counted = opened.clone();
+        let choose: ChooseFolder = Arc::new(move |from: Option<String>| {
+            counted.fetch_add(1, Ordering::SeqCst);
+            Ok(Some(format!("{}\\picked", from.unwrap_or_default())))
+        });
+        let served = serve(
+            reader,
+            0,
+            None,
+            Ways {
+                starting: Some(starting),
+                choose_folder: Some(choose),
+                projects_folder: Some("~\\Documents\\Lillignode".into()),
+                ..Ways::default()
+            },
+        )
+        .unwrap();
+        let word: &'static str = Box::leak(word_now(&served.word).into_boxed_str());
+        let at = At { address: served.address, word };
+        let teams = get(at, "/teams");
+        let teams: Value = serde_json::from_str(teams.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        assert_eq!(teams["browse"], true);
+        assert_eq!(teams["projects_folder"], "~\\Documents\\Lillignode");
+        let token = teams["starting"].as_str().unwrap().to_string();
+        let path = format!("/{word}/folder");
+        let wrong = post_to(at, &path, &own(at), &json!({ "token": "nope", "from": "C:\\x" }).to_string());
+        assert!(wrong.starts_with("HTTP/1.1 403"), "{wrong}");
+        assert_eq!(opened.load(Ordering::SeqCst), 0, "no dialog without the token");
+        let right = post_to(at, &path, &own(at), &json!({ "token": token, "from": "C:\\x" }).to_string());
+        let said: Value = serde_json::from_str(right.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        assert_eq!(
+            (said["outcome"].as_str(), said["folder"].as_str()),
+            (Some("sent"), Some("C:\\x\\picked"))
+        );
+        assert_eq!(opened.load(Ordering::SeqCst), 1);
+        // A page that may not start crews has no Browse at all.
+        let (_p, reader) = channel();
+        let choose: ChooseFolder = Arc::new(|_| Ok(None));
+        let plain = serve(reader, 0, None, Ways { choose_folder: Some(choose), ..Ways::default() }).unwrap();
+        let word: &'static str = Box::leak(word_now(&plain.word).into_boxed_str());
+        let at = At { address: plain.address, word };
+        let teams = get(at, "/teams");
+        assert!(teams.contains("\"browse\":false"), "{teams}");
+    }
+
     #[test]
     fn a_page_that_may_start_teams_keeps_a_new_word_nowhere_either() {
         let folder = scratch("starting-word");
@@ -2368,6 +2504,8 @@ mod tests {
                 connector: false,
                 tell_sender: false,
                 start_folder: None,
+                projects_folder: None,
+                choose_folder: None,
             },
         )
         .unwrap();
@@ -2545,6 +2683,8 @@ mod tests {
                         connector: false,
                         tell_sender: false,
                         start_folder: None,
+                        projects_folder: None,
+                        choose_folder: None,
                     },
                 )
                 .unwrap(),

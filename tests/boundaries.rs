@@ -42,7 +42,7 @@ const ENGINE: &[&str] = &[
 ];
 
 /// Draws, reads keys, and words what the engine decided.
-const FACE: &[&str] = &["app", "fit", "input", "keys", "look", "main", "ui", "view"];
+const FACE: &[&str] = &["app", "desktop", "fit", "input", "keys", "look", "main", "ui", "view"];
 
 /// Reads the engine's published copies and nothing else: the page, and
 /// the Board it reads from a file.

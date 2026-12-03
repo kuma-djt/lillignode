@@ -88,6 +88,8 @@ More for the page (the first two are off unless you add them):
   \"lead_gnomes\": \"<folder>\" the catch-up line and hand-off checklist (two scripts, no model)
   \"page_notify\": true      a browser notification when an agent needs you
   \"page_look\": \"cards\"     or \"soft\", \"bold\", \"plain\", \"next\" (the new look, to try)
+  \"projects_folder\": \"<folder>\" where a new project's folder is made (asked at the
+                           first start; Documents\\Lillignode unless you say)
 A faces folder beside your workspace holds pictures (PNG, JPEG or WebP, at
 most 512 KB) named after an agent or its kind, shown on the page in place of
 its initials.
@@ -596,6 +598,21 @@ fn main() -> ExitCode {
             connector: app.config.connector,
             tell_sender: app.config.tell_sender,
             start_folder: std::env::current_dir().ok().map(|d| lillignode::agent_settings::shown_path(&d)),
+            projects_folder: Some(lillignode::agent_settings::shown_path(&app.config.projects_folder())),
+            // The system's own folder dialog, opened only by Browse on a page that may start crews.
+            choose_folder: app.config.page_can_start.then(|| {
+                let choose: page::ChooseFolder = std::sync::Arc::new(|from: Option<String>| {
+                    let from = from.map(|f| match f.strip_prefix('~') {
+                        Some(rest) if rest.is_empty() || rest.starts_with(['\\', '/']) => {
+                            lillignode::agent_settings::home().join(rest.trim_start_matches(['\\', '/']))
+                        }
+                        _ => std::path::PathBuf::from(f),
+                    });
+                    lillignode::desktop::choose_folder(from.as_deref())
+                        .map(|chosen| chosen.map(|f| lillignode::agent_settings::shown_path(&f)))
+                });
+                choose
+            }),
             settings: app.config.page_settings.then(|| {
                 let folder = std::env::current_dir().unwrap_or_default();
                 let read: page::Settings =
@@ -710,12 +727,15 @@ fn main() -> ExitCode {
                     } else if let Some(beside) = started.beside {
                         app.add_to_crew_from_page(&started.run, beside, &started.members, started.helper)
                     } else {
-                        app.start_new_crew_from_page(
-                            &started.run,
-                            &started.folder,
-                            &started.members,
-                            started.join,
-                        )
+                        let place = if started.project.trim().is_empty() {
+                            lillignode::app::Place::Folder {
+                                typed: started.folder.clone(),
+                                create: started.create,
+                            }
+                        } else {
+                            lillignode::app::Place::Project(started.project.clone())
+                        };
+                        app.start_crew_at_from_page(&started.run, &place, &started.members, started.join)
                     };
                     let _ = started.answer.send(page::TypedAnswer { outcome, words });
                 }
@@ -827,6 +847,7 @@ mod tests {
             "claude_supervisor",
             "claude_background_all",
             "welcome_look",
+            "projects_folder",
         ] {
             assert!(said.contains(&format!("\"{setting}\"")), "--help names {setting}");
         }

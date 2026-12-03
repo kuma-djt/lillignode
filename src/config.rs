@@ -208,6 +208,11 @@ pub struct Config {
     /// How the page looks: "cards" unless the settings name "soft", "bold"
     /// or "plain" (the page as it was in 0.2).
     pub page_look: PageLook,
+    /// Where new projects live: each new project named N is this folder
+    /// plus N, made only when the person presses Start. None until the
+    /// settings name one (asked once, at the first start); until then
+    /// `projects_folder()` gives the default, Documents\Lillignode.
+    pub projects_folder: Option<std::path::PathBuf>,
 }
 
 /// The page's looks: the same page, styled four ways. "Cards" unless the
@@ -312,11 +317,18 @@ impl Default for Config {
             claude_background_all: false,
             welcome_look: WelcomeLook::Wide,
             page_look: PageLook::Cards,
+            projects_folder: None,
         }
     }
 }
 
 impl Config {
+    /// Where new projects live: the settings' `projects_folder`, else the
+    /// user's Documents\Lillignode.
+    pub fn projects_folder(&self) -> std::path::PathBuf {
+        self.projects_folder.clone().unwrap_or_else(default_projects_folder)
+    }
+
     /// "Ctrl+Q or F12"
     pub fn menu_keys_label(&self) -> String {
         self.menu_keys.iter().map(MenuKey::label).collect::<Vec<_>>().join(" or ")
@@ -373,6 +385,7 @@ struct File {
     claude_background_all: Option<bool>,
     welcome_look: Option<String>,
     page_look: Option<String>,
+    projects_folder: Option<std::path::PathBuf>,
 }
 
 fn parse(text: &str) -> Result<Config, String> {
@@ -536,6 +549,12 @@ fn parse(text: &str) -> Result<Config, String> {
                 .to_string(),
         ),
     };
+    config.projects_folder = match file.projects_folder {
+        Some(f) if !f.is_absolute() => {
+            return Err("give \"projects_folder\" as a full path, from the drive, or take it out".to_string());
+        }
+        f => f,
+    };
     let Some(specs) = file.menu_keys else { return Ok(config) };
     if specs.is_empty() {
         return Err(
@@ -558,6 +577,42 @@ fn json_fix(e: &serde_json::Error) -> String {
         return format!("take out or correct \"{name}\" at {at}; Lillignode has no such setting");
     }
     format!("correct {at}: {what}")
+}
+
+/// The default home for new projects: the user's Documents\Lillignode.
+pub fn default_projects_folder() -> std::path::PathBuf {
+    crate::agent_settings::home().join("Documents").join("Lillignode")
+}
+
+/// Names `projects_folder` in the settings file, as the person answered at
+/// the first start. The file's own text is kept as it is: the one setting
+/// goes in after its opening brace. A file that is not a settings object,
+/// or that names one already, is left alone and said.
+pub fn write_projects_folder(dir: &Path, folder: &Path) -> Result<(), String> {
+    let path = dir.join(FILE);
+    let value = serde_json::to_string(&folder.display().to_string()).map_err(|e| e.to_string())?;
+    let line = format!("\"projects_folder\": {value}");
+    let text = match std::fs::read_to_string(&path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => format!("{{\n  {line}\n}}\n"),
+        Err(e) => return Err(format!("the settings file could not be read ({e})")),
+        Ok(text) => {
+            let parsed: serde_json::Value =
+                serde_json::from_str(&text).map_err(|_| "the settings file is not valid JSON".to_string())?;
+            let Some(object) = parsed.as_object() else {
+                return Err("the settings file is not a list of settings".to_string());
+            };
+            if object.contains_key("projects_folder") {
+                return Err("the settings file already names \"projects_folder\"".to_string());
+            }
+            let brace = text.find('{').ok_or("the settings file has no opening brace")?;
+            let comma = if object.is_empty() { "" } else { "," };
+            format!("{}{{\n  {line}{comma}{}", &text[..brace], &text[brace + 1..])
+        }
+    };
+    // Written only if it still reads as settings, with the one setting added.
+    parse(&text).map_err(|why| format!("the settings would not read after the change ({why})"))?;
+    std::fs::create_dir_all(dir).map_err(|e| format!("{} could not be made ({e})", dir.display()))?;
+    std::fs::write(&path, text).map_err(|e| format!("{} could not be written ({e})", path.display()))
 }
 
 /// Returns the settings to use and, if the file was there but unusable, what
@@ -657,6 +712,44 @@ mod tests {
         let mut c = parse(r#"{"menu_keys": ["alt+m", "f9", "ctrl+t", "f2"]}"#).unwrap();
         c.function_keys_first();
         assert_eq!(c.menu_keys_label(), "F9 or F2 or Alt+M or Ctrl+T");
+    }
+
+    #[test]
+    fn the_projects_folder_is_documents_unless_said_and_is_written_keeping_the_file() {
+        assert_eq!(Config::default().projects_folder, None);
+        assert!(Config::default()
+            .projects_folder()
+            .ends_with(std::path::Path::new("Documents").join("Lillignode")));
+        let full = if cfg!(windows) {
+            r#"{"projects_folder": "D:\\Work"}"#
+        } else {
+            r#"{"projects_folder": "/work"}"#
+        };
+        assert!(parse(full).unwrap().projects_folder.unwrap().is_absolute());
+        assert!(parse(r#"{"projects_folder": "work"}"#).unwrap_err().contains("\"projects_folder\""));
+        let dir = std::env::temp_dir().join(format!("lillignode-config-projects-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let home = std::env::temp_dir().join("Projects here");
+        // No file: one is made, with that one setting.
+        write_projects_folder(&dir, &home).unwrap();
+        assert_eq!(load(&dir).0.projects_folder.as_deref(), Some(home.as_path()));
+        assert!(write_projects_folder(&dir, &home).unwrap_err().contains("already names"));
+        // A file of the person's: its own text kept, the one setting added.
+        let theirs = "{\n  \"page\": true,\n  \"page_port\": 7571\n}\n";
+        std::fs::write(dir.join(FILE), theirs).unwrap();
+        write_projects_folder(&dir, &home).unwrap();
+        let now = std::fs::read_to_string(dir.join(FILE)).unwrap();
+        assert!(now.contains("  \"page\": true,\n  \"page_port\": 7571\n}"), "{now}");
+        let (loaded, problem) = load(&dir);
+        assert!(
+            problem.is_none() && loaded.page && loaded.projects_folder.as_deref() == Some(home.as_path())
+        );
+        // Not settings: left alone.
+        std::fs::write(dir.join(FILE), "[1]").unwrap();
+        assert!(write_projects_folder(&dir, &home).is_err());
+        assert_eq!(std::fs::read_to_string(dir.join(FILE)).unwrap(), "[1]");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

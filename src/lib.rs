@@ -8,6 +8,7 @@ pub mod board;
 pub mod config;
 pub mod connector;
 pub mod cost;
+pub mod desktop;
 pub mod engine;
 pub mod faces;
 pub mod fit;

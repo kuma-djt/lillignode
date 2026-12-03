@@ -1718,13 +1718,37 @@
   function newCrew(picked) {
     const known = teams && teams.agents ? teams.agents : [];
     let remembered = ""; try { remembered = localStorage.getItem(CREW_FOLDER) || ""; } catch {}
-    // The default: the folder last used, else the folder Lillignode was started in.
-    if (!remembered && teams && teams.start_folder) remembered = teams.start_folder;
+    // The default: the folder last used, else the folder Lillignode was started in, but never a folder
+    // that already holds a project; then a new folder for it in the projects folder.
+    const free = [remembered, teams && teams.start_folder].filter(Boolean).find((f) => !projectAt(f))
+      || newProjectFolder(startTyped.trim());
     const counts = new Map(known.map((a) => [a.name, picked.filter((t) => t.name === a.name).length]));
     const leadKind = (picked.find((t) => t.lead) || picked[0] || {}).name;
-    crewForm = { folder: crewForm ? crewForm.folder : remembered, first: crewForm ? crewForm.first : startTyped.trim(), counts, members: [], leadAt: 0, joinAt: null };
+    crewForm = { folder: crewForm ? crewForm.folder : free, first: crewForm ? crewForm.first : startTyped.trim(), counts, members: [], leadAt: 0, joinAt: null };
     syncMembers(leadKind);
     drawCrewForm();
+  }
+  // A project is a folder with an agent of the workspace in it, running or not.
+  function projectAt(typed) {
+    const k = folderKey(typed); if (!k) return false;
+    return (state ? state.agents : []).some((a) => folderKey(a.folder_path) === k || folderKey(a.folder_shown) === k);
+  }
+  // A new folder in the projects folder, named from what the person is building, never one that holds a
+  // project. Made by Lillignode only when Start is pressed. "" with no projects folder.
+  function newProjectFolder(words) {
+    const home = teams && teams.projects_folder; if (!home) return "";
+    const sep = home.includes("\\") ? "\\" : "/";
+    let name = String(words || "").replace(/[\\/:*?"<>|\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 40).replace(/^[. ]+|[. ]+$/g, "");
+    if (!name || /^(con|prn|aux|nul|com\d|lpt\d)$/i.test(name)) name = "New project";
+    let at = home.replace(/[\\/]+$/, "") + sep + name;
+    for (let n = 2; projectAt(at); n++) at = home.replace(/[\\/]+$/, "") + sep + name + " " + n;
+    return at;
+  }
+  // Directly in the projects folder: made on Start without asking, as a new project is.
+  function inProjects(typed) {
+    const home = teams && teams.projects_folder; if (!home) return false;
+    const k = folderKey(typed), parent = k.replace(/\/[^/]*$/, "");
+    return !!k && parent !== k && parent === folderKey(home);
   }
   // One member per count, keeping names already typed; the lead stays the lead while it is there.
   // A suggested name is never one an open agent or another member already has.
@@ -1782,10 +1806,26 @@
     // Picks: the folder Lillignode was started in, and the recent ones; a click fills the field.
     const recent = (() => { try { return JSON.parse(localStorage.getItem("lillignode-crew-folders") || "[]"); } catch { return []; } })();
     const picks = [...new Set([teams && teams.start_folder, ...recent].filter(Boolean))].slice(0, 6);
-    if (picks.length) {
+    // Browse: the system's own folder dialog, opened by Lillignode only on this press.
+    const browsed = h("p", "d"); browsed.setAttribute("role", "status"); browsed.hidden = true;
+    const browseBtn = teams && teams.browse ? btn("Browse\u2026", "sec", () => {
+      browseBtn.disabled = true; browseBtn.textContent = "Choosing\u2026"; browsed.hidden = true;
+      fetch("folder", { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token: teams.starting, from: crewForm.folder.trim() }), signal: AbortSignal.timeout(30 * 60 * 1000) })
+        .then((r) => (r.ok ? r.json() : r.text().then((t) => ({ outcome: "refused", words: t }))))
+        .then((heard) => {
+          if (heard.outcome === "sent" && heard.folder) { crewForm.folder = heard.folder; crewForm.joinAt = null; drawCrewForm(); return; }
+          browseBtn.disabled = false; browseBtn.textContent = "Browse\u2026";
+          if (heard.words) { browsed.textContent = heard.words; browsed.hidden = false; }
+        })
+        .catch(() => { browseBtn.disabled = false; browseBtn.textContent = "Browse\u2026"; browsed.textContent = "Lillignode did not answer. Type the folder's full path instead."; browsed.hidden = false; });
+    }) : null;
+    if (browseBtn) browseBtn.title = "Opens your system's own folder dialog";
+    if (picks.length || browseBtn) {
       const row = h("div", "picks");
+      if (browseBtn) row.append(browseBtn);
       for (const f of picks) { const b = btn(f === (teams && teams.start_folder) ? f + "  (Lillignode's folder)" : f, "qui", () => { crewForm.folder = f; folder.value = f; if (joining() !== was) { drawCrewForm(); return; } refresh(); }); b.title = "Use " + f; row.append(b); }
-      fg.append(row);
+      fg.append(row, browsed);
     }
     if (crewForm.folder && crewForm.folder === (() => { try { return localStorage.getItem(CREW_FOLDER); } catch { return null; } })()) fg.append(h("p", "d", "The folder the last crew started in."));
     sheet.append(fg);
@@ -1839,7 +1879,7 @@
     const go = btn("", "pri", () => {
       const p = crewProblem(); if (p) { why.textContent = p; return; }
       const members = [crewForm.members[crewForm.leadAt], ...crewForm.members.filter((_, i) => i !== crewForm.leadAt)].map((m) => ({ kind: m.kind, name: m.name.trim() }));
-      openReview({ members, folder: crewForm.folder.trim(), first: crewForm.first, join: joining() ? crewAt(crewForm.folder) : null });
+      openReview({ members, folder: crewForm.folder.trim(), first: crewForm.first, join: joining() ? crewAt(crewForm.folder) : null, create: inProjects(crewForm.folder) });
     });
     acts.append(go, btn("Back", "qui", closeReview));
     sheet.append(acts, why);
@@ -1985,7 +2025,7 @@
     const leader = what.members ? what.members[0].name : team && team.lead ? team.lead : agents[0].label;
     const placeLines = () => {
       if (there && joined) { whereLine.textContent = joinsLine(there, leader); leadLine.hidden = true; return; }
-      whereLine.textContent = "Starts in " + (what.members ? what.folder : folder ? folder.folder : "the folder Lillignode was started in") + ".";
+      whereLine.textContent = "Starts in " + (what.members ? what.folder : folder ? folder.folder : "the folder Lillignode was started in") + (what.members && what.create ? ", a new folder Lillignode makes when you press Start." : ".");
       leadLine.textContent = leader + " leads this crew."; leadLine.hidden = false;
     };
     placeLines();
@@ -2074,10 +2114,17 @@
   function startSetup(team, firstMessage, crew, made, join) {
     const startBtn = $("review").querySelector(".acts .btn.pri"); startBtn.disabled = true;
     const before = new Set(state ? state.agents.map((a) => a.key) : []);
-    const body = Object.assign(team ? { name: team.name, shown: team.shown } : made ? { folder: made.folder, members: made.members } : { crew }, join ? { join: true } : {});
+    const body = Object.assign(team ? { name: team.name, shown: team.shown } : made ? { folder: made.folder, members: made.members } : { crew }, join ? { join: true } : {}, made && made.create ? { create: true } : {});
     post("start", { token: teams.starting, run: String(state ? state.run : ""), ...body })
       .then((heard) => {
-        if (heard.outcome !== "sent") { const p = $("review").querySelector(".why") || h("p", "why"); p.textContent = heard.words; $("review").querySelector(".sheet").append(p); startBtn.disabled = false; return; }
+        if (heard.outcome !== "sent") {
+          const p = $("review").querySelector(".why") || h("p", "why"); p.textContent = heard.words; $("review").querySelector(".sheet").append(p); startBtn.disabled = false;
+          // A folder that is not there: offered, with one button, and made only by that press.
+          if (heard.outcome === "ask" && made && !made.create) {
+            p.append(" ", btn("Create it", "sec", () => { made.create = true; p.textContent = ""; startSetup(team, firstMessage, crew, made, join); }));
+          }
+          return;
+        }
         if (made) {
           try {
             localStorage.setItem(CREW_FOLDER, made.folder);

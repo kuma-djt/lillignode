@@ -1,0 +1,328 @@
+//! What Lillignode opens on the person's own desktop, and only because the
+//! person asked: the page in their browser, and the system's own folder
+//! dialog. Nothing here runs by itself.
+//!
+//! The folder dialog is the system's own: on Windows the standard folder
+//! picker, through the system's own libraries (no other program is run); on
+//! macOS `choose folder`, through `osascript`; on Linux `zenity` or
+//! `kdialog`, if one is installed.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+/// The program and arguments that open `url` in the default browser, for
+/// this system (`os` as `std::env::consts::OS` names it). Only the page's
+/// own address is opened: anything else is refused.
+pub fn browser_command(url: &str, os: &str) -> Result<(String, Vec<String>), String> {
+    let plain = url.starts_with("http://127.0.0.1:")
+        && url.chars().all(|c| c.is_ascii_alphanumeric() || ":/.-_".contains(c));
+    if !plain {
+        return Err("only the page's own address is opened".to_string());
+    }
+    Ok(match os {
+        // No shell between: the address goes to the system's own URL handler as one argument.
+        "windows" => {
+            ("rundll32".to_string(), vec!["url.dll,FileProtocolHandler".to_string(), url.to_string()])
+        }
+        "macos" => ("open".to_string(), vec![url.to_string()]),
+        _ => ("xdg-open".to_string(), vec![url.to_string()]),
+    })
+}
+
+/// Opens the page's address in the default browser. Lillignode does not
+/// wait for the browser, and nothing the opener says reaches the screen.
+pub fn open_in_browser(url: &str) -> Result<(), String> {
+    let (program, args) = browser_command(url, std::env::consts::OS)?;
+    Command::new(&program)
+        .args(&args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("{program} could not be started ({e})"))
+}
+
+/// The nearest folder that is there, at or above `from`: where a folder
+/// dialog opens.
+fn nearest_folder(from: &Path) -> Option<PathBuf> {
+    from.ancestors().find(|p| p.is_dir()).map(Path::to_path_buf)
+}
+
+/// The command that shows the folder dialog on macOS or Linux, opened at
+/// `from` where it can be said safely. None where there is none to try.
+pub fn folder_dialog_commands(os: &str, from: Option<&Path>) -> Vec<(String, Vec<String>)> {
+    let prompt = "Pick the folder the crew works in";
+    let from = from.map(|f| f.display().to_string());
+    match os {
+        "macos" => {
+            // The folder is put into the script only if it has nothing that could end its string.
+            let at = from
+                .filter(|f| !f.contains(['"', '\\']) && !f.chars().any(char::is_control))
+                .map(|f| format!(" default location POSIX file \"{f}\""))
+                .unwrap_or_default();
+            let script = format!("POSIX path of (choose folder with prompt \"{prompt}\"{at})");
+            vec![("osascript".to_string(), vec!["-e".to_string(), script])]
+        }
+        "windows" => Vec::new(),
+        _ => {
+            let mut zenity =
+                vec!["--file-selection".to_string(), "--directory".to_string(), format!("--title={prompt}")];
+            if let Some(f) = &from {
+                zenity.push(format!("--filename={f}/"));
+            }
+            let kdialog =
+                vec!["--getexistingdirectory".to_string(), from.clone().unwrap_or_else(|| ".".to_string())];
+            vec![("zenity".to_string(), zenity), ("kdialog".to_string(), kdialog)]
+        }
+    }
+}
+
+/// Shows the system's own folder dialog, opened at `from` (or the nearest
+/// folder above it that is there), and waits for the person. The folder
+/// chosen, None if they closed it without one, or why there is no dialog.
+pub fn choose_folder(from: Option<&Path>) -> Result<Option<PathBuf>, String> {
+    let from = from.and_then(nearest_folder);
+    #[cfg(windows)]
+    {
+        let from = from.clone();
+        // A thread of its own, so the dialog has the kind of thread it needs.
+        std::thread::spawn(move || windows::choose(from.as_deref()))
+            .join()
+            .map_err(|_| "The folder dialog stopped unexpectedly.".to_string())?
+    }
+    #[cfg(not(windows))]
+    {
+        let mut tried = Vec::new();
+        for (program, args) in folder_dialog_commands(std::env::consts::OS, from.as_deref()) {
+            let out = match Command::new(&program).args(&args).stdin(Stdio::null()).output() {
+                Ok(out) => out,
+                Err(_) => {
+                    tried.push(program);
+                    continue;
+                }
+            };
+            let said = String::from_utf8_lossy(&out.stdout).trim().trim_end_matches('/').to_string();
+            // Closed without a folder: the dialogs end with a failure and say nothing.
+            if !out.status.success() || said.is_empty() {
+                return Ok(None);
+            }
+            return Ok(Some(PathBuf::from(said)));
+        }
+        Err(format!("No folder dialog was found on this computer ({}).", tried.join(" or ")))
+    }
+}
+
+#[cfg(windows)]
+mod windows {
+    //! The standard folder picker, called through the system's own
+    //! libraries. Every pointer is checked before use and released after.
+
+    use std::ffi::c_void;
+    use std::path::{Path, PathBuf};
+    use std::ptr::null_mut;
+
+    #[repr(C)]
+    struct Guid(u32, u16, u16, [u8; 8]);
+
+    const CLSID_FILE_OPEN_DIALOG: Guid =
+        Guid(0xDC1C_5A9C, 0xE88A, 0x4DDE, [0xA5, 0xA1, 0x60, 0xF8, 0x2A, 0x20, 0xAE, 0xF7]);
+    const IID_IFILE_OPEN_DIALOG: Guid =
+        Guid(0xD57C_7288, 0xD4AD, 0x4768, [0xBE, 0x02, 0x9D, 0x96, 0x95, 0x32, 0xD9, 0x60]);
+    const IID_ISHELL_ITEM: Guid =
+        Guid(0x4382_6D1E, 0xE718, 0x42EE, [0xBC, 0x55, 0xA1, 0xE2, 0x61, 0xC3, 0x7B, 0xFE]);
+    const COINIT_APARTMENTTHREADED: u32 = 0x2;
+    const COINIT_DISABLE_OLE1DDE: u32 = 0x4;
+    const CLSCTX_INPROC_SERVER: u32 = 0x1;
+    const FOS_PICKFOLDERS: u32 = 0x20;
+    const FOS_FORCEFILESYSTEM: u32 = 0x40;
+    const FOS_PATHMUSTEXIST: u32 = 0x800;
+    const SIGDN_FILESYSPATH: i32 = 0x8005_8000_u32 as i32;
+    /// What Show answers when the person closes the dialog without a folder.
+    const CANCELLED: i32 = 0x8007_04C7_u32 as i32;
+
+    #[link(name = "ole32")]
+    extern "system" {
+        fn CoInitializeEx(reserved: *mut c_void, coinit: u32) -> i32;
+        fn CoUninitialize();
+        fn CoCreateInstance(
+            clsid: *const Guid,
+            outer: *mut c_void,
+            context: u32,
+            iid: *const Guid,
+            out: *mut *mut c_void,
+        ) -> i32;
+        fn CoTaskMemFree(p: *mut c_void);
+    }
+    #[link(name = "shell32")]
+    extern "system" {
+        fn SHCreateItemFromParsingName(
+            path: *const u16,
+            bind: *mut c_void,
+            iid: *const Guid,
+            out: *mut *mut c_void,
+        ) -> i32;
+    }
+    #[link(name = "user32")]
+    extern "system" {
+        fn GetForegroundWindow() -> *mut c_void;
+    }
+
+    type Unused = usize;
+
+    /// IFileOpenDialog, as far as it is used: the slots in their order.
+    #[repr(C)]
+    struct DialogTable {
+        query_interface: Unused,
+        add_ref: Unused,
+        release: unsafe extern "system" fn(*mut c_void) -> u32,
+        show: unsafe extern "system" fn(*mut c_void, *mut c_void) -> i32,
+        set_file_types: Unused,
+        set_file_type_index: Unused,
+        get_file_type_index: Unused,
+        advise: Unused,
+        unadvise: Unused,
+        set_options: unsafe extern "system" fn(*mut c_void, u32) -> i32,
+        get_options: unsafe extern "system" fn(*mut c_void, *mut u32) -> i32,
+        set_default_folder: Unused,
+        set_folder: unsafe extern "system" fn(*mut c_void, *mut c_void) -> i32,
+        get_folder: Unused,
+        get_current_selection: Unused,
+        set_file_name: Unused,
+        get_file_name: Unused,
+        set_title: unsafe extern "system" fn(*mut c_void, *const u16) -> i32,
+        set_ok_button_label: Unused,
+        set_file_name_label: Unused,
+        get_result: unsafe extern "system" fn(*mut c_void, *mut *mut c_void) -> i32,
+    }
+
+    /// IShellItem, as far as it is used.
+    #[repr(C)]
+    struct ItemTable {
+        query_interface: Unused,
+        add_ref: Unused,
+        release: unsafe extern "system" fn(*mut c_void) -> u32,
+        bind_to_handler: Unused,
+        get_parent: Unused,
+        get_display_name: unsafe extern "system" fn(*mut c_void, i32, *mut *mut u16) -> i32,
+    }
+
+    fn wide(text: &str) -> Vec<u16> {
+        text.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    pub fn choose(from: Option<&Path>) -> Result<Option<PathBuf>, String> {
+        // SAFETY: COM is started on this thread, which is Lillignode's own and
+        // does nothing else, and is ended on it after the dialog is released.
+        unsafe {
+            let started = CoInitializeEx(null_mut(), COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
+            if started < 0 {
+                return Err(format!("The folder dialog could not be opened (code {started:#x})."));
+            }
+            let chosen = show(from);
+            CoUninitialize();
+            chosen
+        }
+    }
+
+    /// SAFETY: called with COM started on this thread.
+    unsafe fn show(from: Option<&Path>) -> Result<Option<PathBuf>, String> {
+        let failed = |code: i32| format!("The folder dialog could not be opened (code {code:#x}).");
+        let mut dialog: *mut c_void = null_mut();
+        let made = CoCreateInstance(
+            &CLSID_FILE_OPEN_DIALOG,
+            null_mut(),
+            CLSCTX_INPROC_SERVER,
+            &IID_IFILE_OPEN_DIALOG,
+            &mut dialog,
+        );
+        if made < 0 || dialog.is_null() {
+            return Err(failed(made));
+        }
+        let table = &**(dialog as *mut *const DialogTable);
+        let mut options = 0u32;
+        (table.get_options)(dialog, &mut options);
+        (table.set_options)(dialog, options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
+        let title = wide("Pick the folder the crew works in");
+        (table.set_title)(dialog, title.as_ptr());
+        if let Some(from) = from {
+            let path = wide(&from.display().to_string());
+            let mut item: *mut c_void = null_mut();
+            if SHCreateItemFromParsingName(path.as_ptr(), null_mut(), &IID_ISHELL_ITEM, &mut item) >= 0
+                && !item.is_null()
+            {
+                (table.set_folder)(dialog, item);
+                ((**(item as *mut *const ItemTable)).release)(item);
+            }
+        }
+        // Over the window the person pressed Browse in, so it is not hidden behind it.
+        let shown = (table.show)(dialog, GetForegroundWindow());
+        let answer = if shown == CANCELLED {
+            Ok(None)
+        } else if shown < 0 {
+            Err(failed(shown))
+        } else {
+            let mut item: *mut c_void = null_mut();
+            let got = (table.get_result)(dialog, &mut item);
+            if got < 0 || item.is_null() {
+                Err(failed(got))
+            } else {
+                let item_table = &**(item as *mut *const ItemTable);
+                let mut name: *mut u16 = null_mut();
+                let named = (item_table.get_display_name)(item, SIGDN_FILESYSPATH, &mut name);
+                let answer = if named < 0 || name.is_null() {
+                    Err(failed(named))
+                } else {
+                    let mut len = 0;
+                    while *name.add(len) != 0 {
+                        len += 1;
+                    }
+                    let text = String::from_utf16_lossy(std::slice::from_raw_parts(name, len));
+                    CoTaskMemFree(name.cast());
+                    Ok(Some(PathBuf::from(text)))
+                };
+                (item_table.release)(item);
+                answer
+            }
+        };
+        (table.release)(dialog);
+        answer
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_pages_own_address_is_opened_and_no_shell_reads_it() {
+        let url = "http://127.0.0.1:7571/abcDEF123/";
+        let (program, args) = browser_command(url, "windows").unwrap();
+        assert_eq!(
+            (program.as_str(), args.as_slice()),
+            ("rundll32", &["url.dll,FileProtocolHandler".to_string(), url.to_string()][..])
+        );
+        assert_eq!(browser_command(url, "macos").unwrap().0, "open");
+        assert_eq!(browser_command(url, "linux").unwrap().0, "xdg-open");
+        for bad in
+            ["https://example.com/", "http://127.0.0.1:7571/a&calc", "file:///C:/x", "http://127.0.0.1:1/\"x"]
+        {
+            assert!(browser_command(bad, "windows").is_err(), "{bad}");
+        }
+    }
+
+    #[test]
+    fn the_folder_dialog_is_the_systems_own_and_a_folder_is_put_in_only_when_safe() {
+        let mac = folder_dialog_commands("macos", Some(Path::new("/Users/x/work")));
+        assert_eq!(mac[0].0, "osascript");
+        assert!(
+            mac[0].1[1].contains("choose folder") && mac[0].1[1].contains("POSIX file \"/Users/x/work\"")
+        );
+        let odd = folder_dialog_commands("macos", Some(Path::new("/tmp/a\" & do shell script \"x")));
+        assert!(!odd[0].1[1].contains("do shell script"), "{:?}", odd[0].1);
+        let linux = folder_dialog_commands("linux", Some(Path::new("/home/x")));
+        assert_eq!((linux[0].0.as_str(), linux[1].0.as_str()), ("zenity", "kdialog"));
+        assert!(linux[0].1.contains(&"--directory".to_string()));
+        assert!(folder_dialog_commands("windows", None).is_empty(), "Windows calls no other program");
+    }
+}

@@ -1730,12 +1730,30 @@ impl<B: AgentBackend> App<B> {
         }
     }
 
-    /// Start a new crew from the page's form, when the settings allow it,
-    /// with the same guards as a team (see `start_team_from_page`).
+    /// Start a new crew from the page's form in the folder typed, when the
+    /// settings allow it, with the same guards as a team (see
+    /// `start_team_from_page`). A folder that is not there is offered, not
+    /// made (see `start_crew_at_from_page`).
     pub fn start_new_crew_from_page(
         &mut self,
         run: &str,
         folder: &str,
+        members: &[(String, String)],
+        join: bool,
+    ) -> (TypedOutcome, String) {
+        let place = Place::Folder { typed: folder.to_string(), create: false };
+        self.start_crew_at_from_page(run, &place, members, join)
+    }
+
+    /// Start a new crew from the page in a place: a folder as typed, made
+    /// on Start if it is not there and the person asked for that; or a new
+    /// project, the projects folder plus its name, made on Start. A folder
+    /// not there and not asked for is offered: "There is no folder X.
+    /// Create it?", and nothing is made or started.
+    pub fn start_crew_at_from_page(
+        &mut self,
+        run: &str,
+        place: &Place,
         members: &[(String, String)],
         join: bool,
     ) -> (TypedOutcome, String) {
@@ -1750,7 +1768,45 @@ impl<B: AgentBackend> App<B> {
                     .to_string(),
             );
         }
-        match self.start_new_crew(folder, members, join) {
+        let (folder, create) = match place {
+            Place::Folder { typed, create } => {
+                if !create {
+                    if let Some(missing) = missing_folder(typed) {
+                        return (
+                            TypedOutcome::Ask,
+                            format!(
+                                "There is no folder {}. Create it?",
+                                crate::agent_settings::shown_path(&missing)
+                            ),
+                        );
+                    }
+                }
+                (typed.clone(), *create)
+            }
+            Place::Project(name) => {
+                let home = self.config.projects_folder();
+                let name = match project_name_problem(name) {
+                    Some(why) => {
+                        return (TypedOutcome::Refused, format!("{why} Nothing was made or started."))
+                    }
+                    None => name.trim(),
+                };
+                let there = home.join(name);
+                if std::fs::symlink_metadata(&there).is_ok() {
+                    return (
+                        TypedOutcome::Refused,
+                        format!(
+                            "There is already a folder {} in {}. Give the project another name, or start the crew \
+                             in that folder. Nothing was made or started.",
+                            name,
+                            crate::agent_settings::shown_path(&home)
+                        ),
+                    );
+                }
+                (there.display().to_string(), true)
+            }
+        };
+        match self.start_new_crew_making(&folder, members, join, create) {
             Ok(words) => {
                 self.notice = Some(format!("From the page: {words}"));
                 (TypedOutcome::Sent, words)
@@ -1950,7 +2006,19 @@ impl<B: AgentBackend> App<B> {
         members: &[(String, String)],
         join: bool,
     ) -> Result<String, String> {
-        let folder = check_crew_folder(folder)?;
+        self.start_new_crew_making(folder, members, join, false)
+    }
+
+    /// As `start_new_crew`; with `create`, a folder that is not there is
+    /// made, once everything else has been checked, just before the start.
+    fn start_new_crew_making(
+        &mut self,
+        folder: &str,
+        members: &[(String, String)],
+        join: bool,
+        create: bool,
+    ) -> Result<String, String> {
+        let (folder, to_make) = check_crew_folder_making(folder, create)?;
         if let Some(why) = (!join).then(|| self.crew_running_in(std::slice::from_ref(&folder))).flatten() {
             return Err(why);
         }
@@ -1992,6 +2060,18 @@ impl<B: AgentBackend> App<B> {
                 folder: folder.clone(),
             });
         }
+        // Made only now, when nothing else stands in the way.
+        let made = if to_make {
+            std::fs::create_dir_all(&folder).map_err(|e| {
+                format!(
+                    "The folder {} could not be made ({e}). Nothing was started.",
+                    crate::agent_settings::shown_path(&folder)
+                )
+            })?;
+            format!(" Made the folder {}.", crate::agent_settings::shown_path(&folder))
+        } else {
+            String::new()
+        };
         let done = self.engine.start_crew(&agents);
         self.say_events();
         let label_of =
@@ -2003,7 +2083,7 @@ impl<B: AgentBackend> App<B> {
             .filter_map(|(l, k)| k.as_ref().err().map(|why| format!(" Not started: {l}: {why}.")))
             .collect();
         if started.is_empty() {
-            return Err(format!("Started nothing from the crew.{}", not.concat()));
+            return Err(format!("Started nothing from the crew.{made}{}", not.concat()));
         }
         // The lead of this crew: the first, if it started and its folder has no lead yet.
         // A project is its folder: one already running there keeps its lead, and another
@@ -2015,7 +2095,7 @@ impl<B: AgentBackend> App<B> {
             }
         }
         Ok(format!(
-            "Started the crew: {}, in {}. In new conversations.{}",
+            "Started the crew: {}, in {}. In new conversations.{made}{}",
             started.join(", "),
             crate::agent_settings::shown_path(&folder),
             not.concat()
@@ -3856,6 +3936,67 @@ fn update_setup(folder: Option<&std::path::Path>, ask: &crate::page::SetupAsk) -
 /// (such as `C:\Users`), or the system's own folders. Handed on resolved.
 /// Said back with `~` for a home folder.
 pub(crate) fn check_crew_folder(typed: &str) -> Result<PathBuf, String> {
+    check_crew_folder_making(typed, false).map(|(folder, _)| folder)
+}
+
+/// Where a new crew can be started from the page: a folder as typed, or a
+/// new project in the projects folder. Nothing is made until Start.
+#[derive(Clone, Debug)]
+pub enum Place {
+    /// A folder as typed; with `create`, made on Start if it is not there.
+    Folder { typed: String, create: bool },
+    /// A new project: the projects folder plus this name, made on Start.
+    Project(String),
+}
+
+/// The folder typed, if it is a full path on a local drive that is not
+/// there: what "There is no folder X. Create it?" names.
+fn missing_folder(typed: &str) -> Option<PathBuf> {
+    let typed = typed.trim();
+    let path = match typed.strip_prefix('~') {
+        Some(rest) if rest.is_empty() || rest.starts_with(['\\', '/']) => {
+            crate::agent_settings::home().join(rest.trim_start_matches(['\\', '/']))
+        }
+        _ => PathBuf::from(typed),
+    };
+    (!typed.is_empty()
+        && path.is_absolute()
+        && on_a_local_drive(&path)
+        && std::fs::symlink_metadata(&path).is_err())
+    .then_some(path)
+}
+
+/// Why a new project's name cannot be a folder's name, on any system: None
+/// if it can.
+fn project_name_problem(name: &str) -> Option<String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Some("Give the project a name.".to_string());
+    }
+    if name.chars().count() > 64 {
+        return Some("A project's name is 64 characters at most.".to_string());
+    }
+    if name.chars().any(|c| c.is_control() || "\\/:*?\"<>|".contains(c)) {
+        return Some(format!(
+            "\"{}\" has a character a folder's name cannot have (\\ / : * ? \" < > |).",
+            crate::fit::clip(name, 40)
+        ));
+    }
+    if name.ends_with('.') || name.starts_with('.') {
+        return Some("A project's name cannot start or end with a dot.".to_string());
+    }
+    let stem = name.split('.').next().unwrap_or(name).to_ascii_uppercase();
+    let reserved = ["CON", "PRN", "AUX", "NUL"].contains(&stem.as_str())
+        || (stem.len() == 4
+            && (stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem.as_bytes()[3].is_ascii_digit());
+    reserved.then(|| format!("\"{name}\" is a name Windows keeps for itself; give the project another."))
+}
+
+/// `check_crew_folder`, and whether the folder is still to be made. With
+/// `create`, a folder that is not there is checked as it would be once
+/// made, under the nearest folder that is there; nothing is made here.
+fn check_crew_folder_making(typed: &str, create: bool) -> Result<(PathBuf, bool), String> {
     let typed = typed.trim();
     if typed.is_empty() {
         return Err("Say which folder the crew works in. Nothing was started.".to_string());
@@ -3874,8 +4015,38 @@ pub(crate) fn check_crew_folder(typed: &str) -> Result<PathBuf, String> {
         ));
     }
     let found = std::fs::canonicalize(&path).ok().map(|f| plain_path(&f)).filter(|f| f.is_dir());
-    let Some(found) = found else {
-        return Err(format!("There is no folder {said}. Nothing was started."));
+    let (found, to_make) = match found {
+        Some(found) => (found, false),
+        None if create && std::fs::symlink_metadata(&path).is_err() => {
+            // The nearest folder that is there, resolved, and the plain names under it.
+            let mut rest = Vec::new();
+            let mut at = path.as_path();
+            let base = loop {
+                match std::fs::canonicalize(at).ok().map(|f| plain_path(&f)) {
+                    Some(f) if f.is_dir() => break f,
+                    Some(_) => {
+                        return Err(format!("{said} is under a file, not a folder. Nothing was started."))
+                    }
+                    None => {}
+                }
+                let Some(name) = at.file_name() else {
+                    return Err(format!("There is no drive for {said}. Nothing was started."));
+                };
+                rest.push(name.to_os_string());
+                at = at
+                    .parent()
+                    .ok_or_else(|| format!("There is no drive for {said}. Nothing was started."))?;
+            };
+            let plain = |n: &std::ffi::OsString| {
+                let n = n.to_string_lossy();
+                n != "." && n != ".." && project_name_problem(&n).is_none()
+            };
+            if !rest.iter().all(plain) {
+                return Err(format!("{said} has a part a folder's name cannot be. Nothing was started."));
+            }
+            (rest.iter().rev().fold(base, |p, n| p.join(n)), true)
+        }
+        None => return Err(format!("There is no folder {said}. Nothing was started.")),
     };
     let home = crate::agent_settings::home();
     let under = |f: &std::path::Path, root: &std::path::Path| {
@@ -3899,7 +4070,7 @@ pub(crate) fn check_crew_folder(typed: &str) -> Result<PathBuf, String> {
             "{said} is a drive's root, a home folder, a folder that holds one, or a system folder: an agent there would work on far more than one project. Pick the project's own folder. Nothing was started."
         ));
     }
-    Ok(found)
+    Ok((found, to_make))
 }
 
 /// Whether a full path is on a drive of this computer: on Windows a drive
@@ -4508,6 +4679,62 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
+    /// A folder that is not there is made only when the person asked for it
+    /// and pressed Start, and only once everything else is right. A new
+    /// project named N is the projects folder plus N, made the same way.
+    #[test]
+    fn a_missing_folder_is_made_only_on_start_and_a_new_project_goes_in_the_projects_folder() {
+        let base = std::env::temp_dir().join(format!("lillignode-app-make-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let mut app = app_with_claude_agents(1);
+        app.config.page_can_start = true;
+        let run = app.engine.run().to_string();
+        let m =
+            |v: &[(&str, &str)]| v.iter().map(|(k, n)| (k.to_string(), n.to_string())).collect::<Vec<_>>();
+        let made = base.join("one").join("work");
+        let at = |typed: &std::path::Path| Place::Folder { typed: typed.display().to_string(), create: true };
+        // Something else wrong: nothing is made.
+        let (o, w) = app.start_crew_at_from_page(&run, &at(&made), &m(&[("Codex", "a\"b")]), false);
+        assert_eq!(o, TypedOutcome::Refused, "{w}");
+        assert!(!base.join("one").exists(), "nothing made when the start is refused: {w}");
+        if cfg!(windows) {
+            let (o, w) = app.start_crew_at_from_page(
+                &run,
+                &at(std::path::Path::new(r"C:\Windows\lillignode-never-made")),
+                &m(&[("Codex", "x")]),
+                false,
+            );
+            assert_eq!(o, TypedOutcome::Refused, "{w}");
+            assert!(!std::path::Path::new(r"C:\Windows\lillignode-never-made").exists());
+        }
+        // Asked for, and everything right: made, and the crew starts in it.
+        let (o, w) = app.start_crew_at_from_page(&run, &at(&made), &m(&[("Codex", "maker")]), false);
+        assert_eq!(o, TypedOutcome::Sent, "{w}");
+        assert!(made.is_dir(), "made on Start");
+        assert!(w.contains("Made the folder"), "said: {w}");
+
+        // A new project: the projects folder (made too, if it is not there) plus its name.
+        let home = base.join("Lillignode");
+        app.config.projects_folder = Some(home.clone());
+        let project = |n: &str| Place::Project(n.to_string());
+        for bad in ["", "..", "a/b", r"a\b", "con", "x:", "trailing."] {
+            let (o, w) = app.start_crew_at_from_page(&run, &project(bad), &m(&[("Codex", "p")]), false);
+            assert_eq!(o, TypedOutcome::Refused, "{bad}: {w}");
+        }
+        assert!(!home.exists(), "nothing made for a name refused");
+        let (o, w) = app.start_crew_at_from_page(&run, &project("Shop"), &m(&[("Codex", "shopper")]), false);
+        assert_eq!(o, TypedOutcome::Sent, "{w}");
+        assert!(home.join("Shop").is_dir());
+        let shopper = app.engine.ws.entries().iter().find(|e| e.name() == "shopper").unwrap();
+        assert!(shopper.saved.folder.ends_with("Shop"), "{:?}", shopper.saved.folder);
+        // A project whose folder is already there is not made again over it.
+        let (o, w) = app.start_crew_at_from_page(&run, &project("shop"), &m(&[("Codex", "again")]), false);
+        assert_eq!(o, TypedOutcome::Refused, "{w}");
+        assert!(w.contains("already a folder"), "{w}");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     #[test]
     fn a_new_crew_from_the_page_is_checked_whole_before_anything_starts() {
         let folder = std::env::temp_dir().join(format!("lillignode-app-newcrew-{}", std::process::id()));
@@ -4531,18 +4758,27 @@ mod tests {
         };
         refused(&mut app, "", &two, "Say which folder");
         refused(&mut app, "relative\\path", &two, "is not a full path");
-        refused(&mut app, &folder.join("gone").display().to_string(), &two, "There is no folder");
+        // A folder that is not there is offered, not refused: nothing is made until the person says so.
+        let gone = folder.join("gone");
+        let (outcome, words) = app.start_new_crew_from_page(&run, &gone.display().to_string(), &two, false);
+        assert_eq!(outcome, TypedOutcome::Ask, "{words}");
+        assert_eq!(
+            words,
+            format!("There is no folder {}. Create it?", crate::agent_settings::shown_path(&gone))
+        );
+        assert!(!gone.exists(), "nothing made before the person says so");
         let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap();
         let held = "a home folder, a folder that holds one, or a system folder";
         refused(&mut app, &home.to_string_lossy(), &two, held);
         // "~" is the home folder, as the page writes it: refused as the home folder, and looked for under it.
         refused(&mut app, "~", &two, held);
-        refused(
-            &mut app,
+        let (outcome, words) = app.start_new_crew_from_page(
+            &run,
             &format!("~{}no-such-folder-here", std::path::MAIN_SEPARATOR),
             &two,
-            "There is no folder",
+            false,
         );
+        assert!(outcome == TypedOutcome::Ask && words.starts_with("There is no folder"), "{words}");
         if cfg!(windows) {
             // The home folder by another spelling, the folder that holds every home folder,
             // a drive's root, a system folder, and network or device paths (never touched).
