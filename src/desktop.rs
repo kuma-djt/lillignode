@@ -313,14 +313,12 @@ mod tests {
 
     #[test]
     fn the_folder_dialog_is_the_systems_own_and_a_folder_is_put_in_only_when_safe() {
-        let mac = folder_dialog_commands("macos", Some(Path::new("/Users/x/work")));
+        let mac = folder_dialog_commands("macos", Some(Path::new("/srv/work")));
         assert_eq!(mac[0].0, "osascript");
-        assert!(
-            mac[0].1[1].contains("choose folder") && mac[0].1[1].contains("POSIX file \"/Users/x/work\"")
-        );
+        assert!(mac[0].1[1].contains("choose folder") && mac[0].1[1].contains("POSIX file \"/srv/work\""));
         let odd = folder_dialog_commands("macos", Some(Path::new("/tmp/a\" & do shell script \"x")));
         assert!(!odd[0].1[1].contains("do shell script"), "{:?}", odd[0].1);
-        let linux = folder_dialog_commands("linux", Some(Path::new("/home/x")));
+        let linux = folder_dialog_commands("linux", Some(Path::new("/srv/work")));
         assert_eq!((linux[0].0.as_str(), linux[1].0.as_str()), ("zenity", "kdialog"));
         assert!(linux[0].1.contains(&"--directory".to_string()));
         assert!(folder_dialog_commands("windows", None).is_empty(), "Windows calls no other program");
