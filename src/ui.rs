@@ -33,7 +33,7 @@ use ratatui::widgets::{Block, Paragraph, Wrap};
 use ratatui::{Frame, Terminal};
 
 use crate::agent::{AgentBackend, Size};
-use crate::app::{App, BarPart, Mode};
+use crate::app::{App, BarPart, FirstAsk, Mode};
 use crate::background::{BgList, BgState};
 use crate::cost::Cost;
 use crate::fit;
@@ -682,9 +682,45 @@ fn draw_key(frame: &mut Frame, x: u16, y: u16, bounds: Rect, p: Palette) -> u16 
 }
 
 fn small_lines<B: AgentBackend>(app: &App<B>, p: Palette) -> Vec<Line<'static>> {
-    let mut text = vec![Line::from(Span::raw(
+    let mut text = Vec::new();
+    // The page, first: its question with its keys, then its address on a row of its own.
+    if let Some(address) = app.page_address() {
+        let bold = Style::default().add_modifier(Modifier::BOLD);
+        match app.first_ask() {
+            Some(FirstAsk::OpenPage) => text.push(Line::from(vec![
+                Span::styled("Open the page in your browser, or stay here?", bold),
+                Span::raw("  "),
+                Span::styled("o", p.key()),
+                Span::raw(" open · "),
+                Span::styled("Enter", p.key()),
+                Span::raw(" stay"),
+            ])),
+            Some(FirstAsk::ProjectsFolder) => {
+                let home = crate::config::default_projects_folder();
+                text.push(Line::from(vec![
+                    Span::styled("Where do new projects go?", bold),
+                    Span::raw("  "),
+                    Span::styled("Enter", p.key()),
+                    Span::raw(" in this folder · "),
+                    Span::styled("c", p.key()),
+                    Span::raw(" choose another"),
+                ]));
+                text.push(Line::from(Span::styled(home.display().to_string(), bold)));
+                text.push(Line::from(Span::styled(
+                    "A new project named on the page gets a folder of its own in it, made when you press Start.",
+                    p.dim(),
+                )));
+                text.push(Line::default());
+                text.push(Line::from(Span::raw("Your agents on a page, in your browser:")));
+            }
+            None => text.push(Line::from(Span::raw("Your agents on a page, in your browser:"))),
+        }
+        text.push(Line::from(Span::styled(address.to_string(), p.key().add_modifier(Modifier::BOLD))));
+        text.push(Line::default());
+    }
+    text.push(Line::from(Span::raw(
         "Lillignode runs AI coding agents side by side and shows what each one is doing.",
-    ))];
+    )));
     text.extend(first_agent_lines(app, p).into_iter().skip_while(|l| {
         // The key above says "start an agent"; the sentence that says the
         // same is not said twice.

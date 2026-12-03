@@ -1560,15 +1560,15 @@ fn teams_section(sb: &Sandbox, port: u16) {
     s.expect("the agent is running", "STANDIN READY echo-plain");
     s.expect("and the terminal says the page started it", "From the page: Started the team");
     // Lillignode's own window asking for a team's name: a start from the
-    // page waits its turn, and what is typed there is left as it was.
+    // page is not held up by it, and what is typed there is left as it was.
     s.raw(CTRL_Q);
     s.keys(b"t");
     s.expect("the window asks for a team's name", "Team:");
     s.keys(b"we");
     let (outcome, words) = start_team(&page, &token, &run, "web", &print);
     check(
-        "a start from the page while the window is asking is refused",
-        outcome == "refused" && words.contains("asking for a team's name. Finish it or press Esc there"),
+        "a start from the page while the window is asking goes ahead",
+        outcome == "sent" && words.contains("Already open, left as they were: plain (team-web)."),
         &words,
     );
     s.expect("and the name being typed is still there", "Team: we");
@@ -1624,6 +1624,8 @@ fn helper_section(sb: &Sandbox, port: u16, standin: &std::path::Path) {
         let log_value = log.to_string_lossy().to_string();
         let mut s = Session::start_with(sb, &sb.state, &[("HELPER_STANDIN_LOG", log_value.as_str())]);
         let page = page_on_screen(&mut s, port);
+        // The welcome screen shows the address too: the start's notice is what says the rest.
+        s.expect("the start's notice", "The page is on:");
         let said = s.flat();
         s.new_agent("plain");
         s.expect("an agent that reports nothing starts", "STANDIN READY echo-plain");

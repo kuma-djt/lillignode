@@ -204,6 +204,20 @@ fn kind_means(kind: AgentKind) -> &'static str {
     }
 }
 
+/// In the state folder: the first start's offer to open the page was made.
+const PAGE_OFFERED: &str = "page-offered";
+/// In the state folder: where new projects go was asked.
+const PROJECTS_ASKED: &str = "projects-asked";
+
+/// What the first start asks on the welcome screen, after the page is served.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FirstAsk {
+    /// "Open the page in your browser, or stay here?"
+    OpenPage,
+    /// "Put new projects in <folder>?"
+    ProjectsFolder,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Confirm {
     /// The engine's question about closing an agent, by its id.
@@ -318,6 +332,15 @@ pub struct App<B: AgentBackend> {
     /// Why the page's address will not be the same next start, if it will
     /// not.
     page_word_not_kept: Option<String>,
+    /// What the first start asks on the welcome screen, one at a time: open
+    /// the page, then where new projects go. Each is asked once.
+    first_ask: Option<FirstAsk>,
+    /// Opens the page in the person's browser. Only `o` at the offer calls it;
+    /// tests put a stand-in here.
+    pub open_page: fn(&str) -> Result<(), String>,
+    /// The system's own folder dialog. Only `c` at the projects question
+    /// calls it; tests put a stand-in here.
+    pub choose_folder: fn(Option<&Path>) -> Result<Option<PathBuf>, String>,
 }
 
 /// Said when the workspace could not be saved, with the reason.
@@ -628,6 +651,9 @@ impl<B: AgentBackend> App<B> {
             found_agents: None,
             no_settings_file: false,
             page_word_not_kept: None,
+            first_ask: None,
+            open_page: crate::desktop::open_in_browser,
+            choose_folder: crate::desktop::choose_folder,
         };
         app.say_events();
         app
@@ -887,6 +913,7 @@ impl<B: AgentBackend> App<B> {
         let address = served.url();
         self.page = Some(served);
         self.page_started(Ok(address));
+        self.ask_first();
         if let Some(why) = &self.page_word_not_kept {
             self.say_first(format!(
                 "The page's address could not be kept ({why}), so it lasts only until Lillignode closes."
@@ -995,6 +1022,127 @@ impl<B: AgentBackend> App<B> {
     }
 
     /// Give the page a new address. The one before stops working at once.
+    /// Where the page is, while it is served: shown large on the welcome screen.
+    pub fn page_address(&self) -> Option<&str> {
+        self.page_address.as_deref()
+    }
+
+    /// What the first start is asking on the welcome screen, if anything.
+    pub fn first_ask(&self) -> Option<FirstAsk> {
+        self.first_ask
+    }
+
+    /// The first start's questions, each asked once and only while nothing
+    /// runs: the offer to open the page, then where new projects go when the
+    /// settings file does not say. Asked only with a state folder to remember
+    /// the answer in.
+    fn ask_first(&mut self) {
+        self.first_ask = None;
+        let Some(dir) = self.board_folder.clone() else { return };
+        if !self.engine.ws.entries().is_empty() {
+            return;
+        }
+        if self.page_address.is_some() && !dir.join(PAGE_OFFERED).exists() {
+            self.first_ask = Some(FirstAsk::OpenPage);
+        } else if self.config.page_can_start
+            && self.config.projects_folder.is_none()
+            && !dir.join(PROJECTS_ASKED).exists()
+        {
+            self.first_ask = Some(FirstAsk::ProjectsFolder);
+        }
+    }
+
+    /// Remembers in the state folder that a first-start question was asked.
+    fn asked(&self, file: &str) {
+        if let Some(dir) = &self.board_folder {
+            let _ = std::fs::write(dir.join(file), "");
+        }
+    }
+
+    /// A key while a first-start question is shown. True when it answered
+    /// the question; false when it only put it away, to do what it does.
+    fn first_ask_key(&mut self, key: KeyEvent) -> bool {
+        let Some(ask) = self.first_ask else { return false };
+        let plain = key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT;
+        match (ask, key.code) {
+            (FirstAsk::OpenPage, KeyCode::Char('o')) if plain => {
+                self.asked(PAGE_OFFERED);
+                let address = self.page_address.clone().unwrap_or_default();
+                self.notice = Some(match (self.open_page)(&address) {
+                    Ok(()) => format!("Opening the page in your browser: {address}"),
+                    Err(why) => {
+                        format!("The page could not be opened ({why}). Open {address} in your browser.")
+                    }
+                });
+                self.ask_first();
+                true
+            }
+            (FirstAsk::OpenPage, KeyCode::Enter) => {
+                self.asked(PAGE_OFFERED);
+                self.ask_first();
+                true
+            }
+            (FirstAsk::ProjectsFolder, KeyCode::Enter) => {
+                self.keep_projects_folder(crate::config::default_projects_folder());
+                true
+            }
+            (FirstAsk::ProjectsFolder, KeyCode::Char('c')) if plain => {
+                let home = crate::config::default_projects_folder();
+                let from = home.parent().filter(|p| p.is_dir()).map(Path::to_path_buf);
+                match (self.choose_folder)(from.as_deref()) {
+                    Ok(Some(folder)) => self.keep_projects_folder(folder),
+                    Ok(None) => {
+                        self.notice = Some(format!(
+                            "No folder was chosen. Enter puts new projects in {}; c opens the folder dialog again.",
+                            home.display()
+                        ))
+                    }
+                    Err(why) => {
+                        self.notice = Some(format!(
+                            "The folder dialog did not open ({why}). Enter puts new projects in {}; or name \
+                             another as \"projects_folder\" in your settings file.",
+                            home.display()
+                        ))
+                    }
+                }
+                true
+            }
+            (FirstAsk::OpenPage, _) => {
+                self.asked(PAGE_OFFERED);
+                self.ask_first();
+                false
+            }
+            (FirstAsk::ProjectsFolder, _) => {
+                self.asked(PROJECTS_ASKED);
+                self.first_ask = None;
+                false
+            }
+        }
+    }
+
+    /// The answer to where new projects go: kept in the settings file, and
+    /// used at once.
+    fn keep_projects_folder(&mut self, folder: PathBuf) {
+        self.asked(PROJECTS_ASKED);
+        self.first_ask = None;
+        let written = match &self.board_folder {
+            Some(dir) => crate::config::write_projects_folder(dir, &folder),
+            None => Err("there is no state folder".to_string()),
+        };
+        self.notice = Some(match written {
+            Ok(()) => format!(
+                "New projects go in {}. Kept in your settings file as \"projects_folder\". Nothing is made until \
+                 you start a project.",
+                folder.display()
+            ),
+            Err(why) => format!(
+                "New projects go in {} until Lillignode closes; it could not be kept in your settings file ({why}).",
+                folder.display()
+            ),
+        });
+        self.config.projects_folder = Some(folder);
+    }
+
     fn new_page_address(&mut self) {
         let menu = self.config.menu_keys.first().map(|k| k.label()).unwrap_or_default();
         let Some(served) = self.page.as_mut() else {
@@ -1269,6 +1417,13 @@ impl<B: AgentBackend> App<B> {
             // land in an agent the user cannot see. The menu still works, so
             // there is always a way to quit.
             Mode::Normal if self.too_small => {}
+            // The first start's question on the welcome screen: its keys answer it, and any other
+            // key puts it away and does what it does there.
+            Mode::Normal if self.first_ask.is_some() && self.engine.ws.entries().is_empty() => {
+                if !self.first_ask_key(key) {
+                    self.command(key);
+                }
+            }
             Mode::Normal if running => {
                 let shift = key.modifiers == KeyModifiers::SHIFT;
                 if shift && matches!(key.code, KeyCode::PageUp | KeyCode::PageDown) {
@@ -6883,6 +7038,111 @@ Cost",
         std::fs::create_dir_all(&folder).unwrap();
         let (_publisher, reader) = crate::snapshot::channel();
         (page::serve(reader, 0, Some(&folder), None).unwrap(), folder)
+    }
+
+    thread_local! {
+        static OPENED: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
+    }
+
+    /// The first start with nothing running: the page's address large, one offer to open it, then
+    /// where new projects go. Each asked once; any other key closes the ask and does what it does.
+    #[test]
+    fn the_first_start_offers_the_page_once_then_asks_where_projects_go() {
+        use ratatui::backend::TestBackend;
+        use ratatui::style::Modifier;
+        let launch = |dir: &PathBuf| {
+            let config = Config { page: true, page_can_start: true, ..Config::default() };
+            let mut app = App::launch(
+                Fake::default(),
+                Size { rows: 30, cols: 100 },
+                Ok(dir.clone()),
+                dir.clone(),
+                config,
+                None,
+            );
+            // Never a real browser or dialog in a test.
+            app.open_page = |url| {
+                OPENED.with(|o| o.borrow_mut().push(url.to_string()));
+                Ok(())
+            };
+            app.choose_folder = |_| Ok(None);
+            app
+        };
+        let drawn = |app: &App<Fake>| {
+            let mut term = ratatui::Terminal::new(TestBackend::new(100, 30)).unwrap();
+            term.draw(|f| crate::ui::draw(f, app)).unwrap();
+            let buf = term.backend().buffer().clone();
+            (0..30u16)
+                .map(|y| {
+                    let row: String = (0..100u16).map(|x| buf[(x, y)].symbol().to_string()).collect();
+                    let bold = (0..100u16).any(|x| {
+                        buf[(x, y)].symbol() != " " && buf[(x, y)].modifier.contains(Modifier::BOLD)
+                    });
+                    (row.trim().trim_start_matches('│').trim().to_string(), bold)
+                })
+                .collect::<Vec<_>>()
+        };
+        let dir = std::env::temp_dir().join(format!("lillignode-first-run-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let mut app = launch(&dir);
+        let (served, _page) = page_in("first-run");
+        let address = served.url();
+        app.page_serving(served);
+        let rows = drawn(&app);
+        assert!(
+            rows.iter().any(|(r, bold)| r == &address && *bold),
+            "the address on its own row, bold: {rows:?}"
+        );
+        assert!(
+            rows.iter()
+                .any(|(r, _)| r
+                    .starts_with("Open the page in your browser, or stay here?  o open · Enter stay")),
+            "{rows:?}"
+        );
+        app.on_key(press(KeyCode::Char('o')));
+        assert_eq!(OPENED.with(|o| o.borrow().clone()), vec![address.clone()]);
+        // Then where new projects go, with the path shown.
+        let home = crate::config::default_projects_folder();
+        let rows = drawn(&app);
+        let asked = "Where do new projects go?  Enter in this folder · c choose another".to_string();
+        assert!(rows.iter().any(|(r, _)| r.starts_with(&asked)), "{asked} in {rows:?}");
+        assert!(rows.iter().any(|(r, _)| r == &home.display().to_string()), "the folder shown: {rows:?}");
+        // c with nothing chosen keeps the question.
+        app.on_key(press(KeyCode::Char('c')));
+        assert!(drawn(&app).iter().any(|(r, _)| r.starts_with(&asked)));
+        app.on_key(press(KeyCode::Enter));
+        assert_eq!(app.config.projects_folder.as_deref(), Some(home.as_path()));
+        let file = std::fs::read_to_string(dir.join(crate::config::FILE)).unwrap();
+        assert!(file.contains("\"projects_folder\""), "{file}");
+        assert!(!drawn(&app)
+            .iter()
+            .any(|(r, _)| r.starts_with("Where do new projects") || r.starts_with("Open the page")));
+        // Started again: neither is asked, and the address is still shown.
+        let mut again = launch(&dir);
+        again.config.projects_folder = Some(home.clone());
+        let (served, _page) = page_in("first-run-2");
+        let address = served.url();
+        again.page_serving(served);
+        let rows = drawn(&again);
+        assert!(rows.iter().any(|(r, _)| r == &address));
+        assert!(!rows.iter().any(|(r, _)| r.starts_with("Open the page")), "{rows:?}");
+
+        // Another first start: a key that is not an answer closes the offer and does what it does.
+        let other = dir.join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        let mut app = launch(&other);
+        let (served, _page) = page_in("first-run-3");
+        app.page_serving(served);
+        app.on_key(press(KeyCode::Char('n')));
+        assert!(matches!(app.mode, Mode::NewAgent(_)), "n still starts an agent");
+        let mut again = launch(&other);
+        let (served, _page) = page_in("first-run-4");
+        again.page_serving(served);
+        assert!(!drawn(&again).iter().any(|(r, _)| r.starts_with("Open the page")), "offered once");
+        assert_eq!(OPENED.with(|o| o.borrow().len()), 1, "opened only on o");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
