@@ -72,5 +72,5 @@ The pin is five values at the top of `scripts\package-windows.ps1`: the release,
 - **The folder holds the program, not its source.** The README in the folder links to the source. Lillignode is under the Apache License 2.0 from 0.3.0; anyone passing the folder on passes on `LICENSE` and `NOTICE` with it.
 - **x64 only.** The package also holds arm64 and x86 files; the script refuses to run on anything but x64.
 - **`lillignode.exe` is not signed.** Windows may warn when a downloaded copy is first run.
-- **No installer and no archive.**
+- **The one-line installer** (`scripts\install.ps1`) downloads this zip from the GitHub release and checks it against its `.sha256`. The release archives for Windows and macOS are built by `.github/workflows/release.yml` on GitHub's runners.
 - **Not checked:** a file validly signed by someone other than Microsoft (none was to hand; the script compares the signer's name); a failed download (the message is written, the path was not exercised); PowerShell 7 (run under Windows PowerShell 5.1 only); the release folder used by hand on a machine that never built Lillignode.
