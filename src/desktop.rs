@@ -9,6 +9,19 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::mpsc::{Receiver, RecvTimeoutError};
+use std::time::{Duration, Instant};
+
+/// The dialog's title when the first start asks where new projects go.
+pub const TITLE_PROJECTS_HOME: &str = "Choose where new projects go";
+/// The dialog's title when a project's folder is being picked.
+pub const TITLE_PROJECT_FOLDER: &str = "Choose the folder for this project";
+/// What is said when the dialog was asked for but never appeared.
+pub const NOT_SHOWN: &str =
+    "The folder dialog could not be shown on this screen (Lillignode may have been started in a hidden window).";
+/// How long a dialog has to appear before it is taken as never shown.
+#[cfg_attr(not(windows), allow(dead_code))]
+const SHOW_LIMIT: Duration = Duration::from_secs(10);
 
 /// The program and arguments that open `url` in the default browser, for
 /// this system (`os` as `std::env::consts::OS` names it). Only the page's
@@ -51,8 +64,9 @@ fn nearest_folder(from: &Path) -> Option<PathBuf> {
 
 /// The command that shows the folder dialog on macOS or Linux, opened at
 /// `from` where it can be said safely. None where there is none to try.
-pub fn folder_dialog_commands(os: &str, from: Option<&Path>) -> Vec<(String, Vec<String>)> {
-    let prompt = "Pick the folder the crew works in";
+pub fn folder_dialog_commands(os: &str, from: Option<&Path>, title: &str) -> Vec<(String, Vec<String>)> {
+    // The title goes into the script only if it has nothing that could end its string.
+    let prompt: String = title.chars().filter(|c| !matches!(c, '"' | '\\') && !c.is_control()).collect();
     let from = from.map(|f| f.display().to_string());
     match os {
         "macos" => {
@@ -78,23 +92,87 @@ pub fn folder_dialog_commands(os: &str, from: Option<&Path>) -> Vec<(String, Vec
     }
 }
 
-/// Shows the system's own folder dialog, opened at `from` (or the nearest
-/// folder above it that is there), and waits for the person. The folder
-/// chosen, None if they closed it without one, or why there is no dialog.
-pub fn choose_folder(from: Option<&Path>) -> Result<Option<PathBuf>, String> {
+/// What waiting on a dialog came to.
+#[derive(Debug, PartialEq)]
+#[cfg_attr(not(windows), allow(dead_code))]
+enum Waited<T> {
+    /// The dialog answered.
+    Answer(T),
+    /// The dialog was never shown within the limit.
+    NotShown,
+    /// The dialog's thread ended without an answer.
+    Gone,
+}
+
+/// Waits for the dialog's answer on `answers`. Until `shown` says it is on
+/// the screen it has `limit` to appear; once seen, the person may take as
+/// long as they like.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn wait_for_shown<T>(
+    answers: &Receiver<T>,
+    shown: impl Fn() -> bool,
+    limit: Duration,
+    poll: Duration,
+) -> Waited<T> {
+    let began = Instant::now();
+    let mut seen = false;
+    loop {
+        match answers.recv_timeout(poll) {
+            Ok(answer) => return Waited::Answer(answer),
+            Err(RecvTimeoutError::Disconnected) => return Waited::Gone,
+            Err(RecvTimeoutError::Timeout) => {}
+        }
+        if !seen {
+            if shown() {
+                seen = true;
+            } else if began.elapsed() >= limit {
+                return Waited::NotShown;
+            }
+        }
+    }
+}
+
+/// Shows the system's own folder dialog, titled `title` and opened at
+/// `from` (or the nearest folder above it that is there), and waits for
+/// the person. The folder chosen, None if they closed it without one, or
+/// why there is no dialog: a dialog that never appears on the screen is
+/// said to be so ([`NOT_SHOWN`]), never waited on.
+pub fn choose_folder(from: Option<&Path>, title: &str) -> Result<Option<PathBuf>, String> {
     let from = from.and_then(nearest_folder);
     #[cfg(windows)]
     {
-        let from = from.clone();
+        use std::sync::atomic::{AtomicU32, Ordering};
+        use std::sync::Arc;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let thread = Arc::new(AtomicU32::new(0));
+        let its = Arc::clone(&thread);
+        let title = title.to_string();
         // A thread of its own, so the dialog has the kind of thread it needs.
-        std::thread::spawn(move || windows::choose(from.as_deref()))
-            .join()
-            .map_err(|_| "The folder dialog stopped unexpectedly.".to_string())?
+        std::thread::spawn(move || {
+            its.store(windows::this_thread(), Ordering::SeqCst);
+            let _ = tx.send(windows::choose(from.as_deref(), &title));
+        });
+        let shown = || windows::has_visible_window(thread.load(Ordering::SeqCst));
+        match wait_for_shown(&rx, shown, SHOW_LIMIT, Duration::from_millis(50)) {
+            Waited::Answer(answer) => answer,
+            Waited::Gone => Err("The folder dialog stopped unexpectedly.".to_string()),
+            Waited::NotShown => {
+                // Whatever it made is closed, so nothing is left waiting unseen.
+                windows::close_windows(thread.load(Ordering::SeqCst));
+                Err(NOT_SHOWN.to_string())
+            }
+        }
     }
     #[cfg(not(windows))]
     {
+        if std::env::consts::OS == "linux"
+            && std::env::var_os("DISPLAY").is_none()
+            && std::env::var_os("WAYLAND_DISPLAY").is_none()
+        {
+            return Err(NOT_SHOWN.to_string());
+        }
         let mut tried = Vec::new();
-        for (program, args) in folder_dialog_commands(std::env::consts::OS, from.as_deref()) {
+        for (program, args) in folder_dialog_commands(std::env::consts::OS, from.as_deref(), title) {
             let out = match Command::new(&program).args(&args).stdin(Stdio::null()).output() {
                 Ok(out) => out,
                 Err(_) => {
@@ -166,6 +244,56 @@ mod windows {
     #[link(name = "user32")]
     extern "system" {
         fn GetForegroundWindow() -> *mut c_void;
+        fn EnumThreadWindows(
+            thread: u32,
+            each: unsafe extern "system" fn(*mut c_void, isize) -> i32,
+            data: isize,
+        ) -> i32;
+        fn IsWindowVisible(window: *mut c_void) -> i32;
+        fn PostMessageW(window: *mut c_void, message: u32, w: usize, l: isize) -> i32;
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetCurrentThreadId() -> u32;
+    }
+    const WM_CLOSE: u32 = 0x0010;
+
+    /// The thread this is called on, as the system numbers it.
+    pub fn this_thread() -> u32 {
+        // SAFETY: takes nothing and only reads.
+        unsafe { GetCurrentThreadId() }
+    }
+
+    unsafe extern "system" fn note_visible(window: *mut c_void, seen: isize) -> i32 {
+        if IsWindowVisible(window) != 0 {
+            *(seen as *mut bool) = true;
+            return 0;
+        }
+        1
+    }
+
+    /// Whether the thread numbered `thread` has a window on the screen.
+    pub fn has_visible_window(thread: u32) -> bool {
+        if thread == 0 {
+            return false;
+        }
+        let mut seen = false;
+        // SAFETY: `seen` outlives the call, which reads the thread's windows only.
+        unsafe { EnumThreadWindows(thread, note_visible, &mut seen as *mut bool as isize) };
+        seen
+    }
+
+    unsafe extern "system" fn close_one(window: *mut c_void, _: isize) -> i32 {
+        PostMessageW(window, WM_CLOSE, 0, 0);
+        1
+    }
+
+    /// Asks every window of the thread numbered `thread` to close.
+    pub fn close_windows(thread: u32) {
+        if thread != 0 {
+            // SAFETY: only posts a close request to that thread's own windows.
+            unsafe { EnumThreadWindows(thread, close_one, 0) };
+        }
     }
 
     type Unused = usize;
@@ -211,7 +339,7 @@ mod windows {
         text.encode_utf16().chain(std::iter::once(0)).collect()
     }
 
-    pub fn choose(from: Option<&Path>) -> Result<Option<PathBuf>, String> {
+    pub fn choose(from: Option<&Path>, title: &str) -> Result<Option<PathBuf>, String> {
         // SAFETY: COM is started on this thread, which is Lillignode's own and
         // does nothing else, and is ended on it after the dialog is released.
         unsafe {
@@ -219,14 +347,14 @@ mod windows {
             if started < 0 {
                 return Err(format!("The folder dialog could not be opened (code {started:#x})."));
             }
-            let chosen = show(from);
+            let chosen = show(from, title);
             CoUninitialize();
             chosen
         }
     }
 
     /// SAFETY: called with COM started on this thread.
-    unsafe fn show(from: Option<&Path>) -> Result<Option<PathBuf>, String> {
+    unsafe fn show(from: Option<&Path>, title: &str) -> Result<Option<PathBuf>, String> {
         let failed = |code: i32| format!("The folder dialog could not be opened (code {code:#x}).");
         let mut dialog: *mut c_void = null_mut();
         let made = CoCreateInstance(
@@ -243,7 +371,7 @@ mod windows {
         let mut options = 0u32;
         (table.get_options)(dialog, &mut options);
         (table.set_options)(dialog, options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
-        let title = wide("Pick the folder the crew works in");
+        let title = wide(title);
         (table.set_title)(dialog, title.as_ptr());
         if let Some(from) = from {
             let path = wide(&from.display().to_string());
@@ -313,14 +441,57 @@ mod tests {
 
     #[test]
     fn the_folder_dialog_is_the_systems_own_and_a_folder_is_put_in_only_when_safe() {
-        let mac = folder_dialog_commands("macos", Some(Path::new("/srv/work")));
+        let mac = folder_dialog_commands("macos", Some(Path::new("/srv/work")), TITLE_PROJECT_FOLDER);
         assert_eq!(mac[0].0, "osascript");
         assert!(mac[0].1[1].contains("choose folder") && mac[0].1[1].contains("POSIX file \"/srv/work\""));
-        let odd = folder_dialog_commands("macos", Some(Path::new("/tmp/a\" & do shell script \"x")));
+        let odd = folder_dialog_commands(
+            "macos",
+            Some(Path::new("/tmp/a\" & do shell script \"x")),
+            TITLE_PROJECT_FOLDER,
+        );
         assert!(!odd[0].1[1].contains("do shell script"), "{:?}", odd[0].1);
-        let linux = folder_dialog_commands("linux", Some(Path::new("/srv/work")));
+        let linux = folder_dialog_commands("linux", Some(Path::new("/srv/work")), TITLE_PROJECT_FOLDER);
         assert_eq!((linux[0].0.as_str(), linux[1].0.as_str()), ("zenity", "kdialog"));
         assert!(linux[0].1.contains(&"--directory".to_string()));
-        assert!(folder_dialog_commands("windows", None).is_empty(), "Windows calls no other program");
+        assert!(
+            folder_dialog_commands("windows", None, TITLE_PROJECT_FOLDER).is_empty(),
+            "Windows calls no other program"
+        );
+        // The title is the one asked for, on each system that shows one.
+        let titled = folder_dialog_commands("linux", None, TITLE_PROJECTS_HOME);
+        assert!(titled[0].1.contains(&format!("--title={TITLE_PROJECTS_HOME}")), "{titled:?}");
+        let mac = folder_dialog_commands("macos", None, TITLE_PROJECT_FOLDER);
+        assert!(mac[0].1[1].contains(&format!("with prompt \"{TITLE_PROJECT_FOLDER}\"")), "{mac:?}");
+        let quoted = folder_dialog_commands("macos", None, "a\" & do shell script \"x");
+        assert!(!quoted[0].1[1].contains("\" & do"), "{quoted:?}");
+        for title in [TITLE_PROJECTS_HOME, TITLE_PROJECT_FOLDER] {
+            assert!(!title.contains("crew"), "{title}");
+        }
+    }
+
+    /// A dialog that never appears is not waited on past the limit.
+    #[test]
+    fn a_dialog_never_shown_is_given_up_on_and_one_shown_is_waited_for() {
+        let (_keep, rx) = std::sync::mpsc::channel::<u8>();
+        let began = Instant::now();
+        let waited = wait_for_shown(&rx, || false, Duration::from_millis(200), Duration::from_millis(10));
+        assert_eq!(waited, Waited::NotShown);
+        assert!(began.elapsed() < Duration::from_secs(2), "{:?}", began.elapsed());
+
+        // Shown at once, answered later than the limit: the answer is waited for.
+        let (tx, rx) = std::sync::mpsc::channel::<u8>();
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(400));
+            let _ = tx.send(7);
+        });
+        let waited = wait_for_shown(&rx, || true, Duration::from_millis(100), Duration::from_millis(10));
+        assert_eq!(waited, Waited::Answer(7));
+
+        let (tx, rx) = std::sync::mpsc::channel::<u8>();
+        drop(tx);
+        assert_eq!(
+            wait_for_shown(&rx, || true, Duration::from_secs(1), Duration::from_millis(10)),
+            Waited::Gone
+        );
     }
 }

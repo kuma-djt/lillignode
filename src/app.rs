@@ -216,6 +216,31 @@ pub enum FirstAsk {
     OpenPage,
     /// "Where do new projects go?", with the folder shown.
     ProjectsFolder,
+    /// The folder dialog could not be shown: the folder is typed instead.
+    ProjectsFolderTyped,
+}
+
+/// What the folder dialog answers: the folder picked, none, or why there is no dialog.
+type Chosen = Result<Option<PathBuf>, String>;
+
+/// A folder for new projects as typed: a full path (or `~`), where folders
+/// can be made. Why not, if not.
+fn typed_projects_folder(typed: &str) -> Result<PathBuf, String> {
+    let typed = typed.trim();
+    let folder = match typed.strip_prefix('~') {
+        Some(rest) if rest.is_empty() || rest.starts_with(['\\', '/']) => {
+            crate::agent_settings::home().join(rest.trim_start_matches(['\\', '/']))
+        }
+        _ => PathBuf::from(typed),
+    };
+    if typed.is_empty() || !folder.is_absolute() {
+        return Err("Give the folder's full path, from the drive.".to_string());
+    }
+    let shown = |p: &std::path::Path| crate::agent_settings::shown_path(p);
+    match crate::projects::cannot_make_in(&folder, &shown) {
+        Some(why) => Err(why),
+        None => Ok(folder),
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -338,9 +363,15 @@ pub struct App<B: AgentBackend> {
     /// Opens the page in the person's browser. Only `o` at the offer calls it;
     /// tests put a stand-in here.
     pub open_page: fn(&str) -> Result<(), String>,
-    /// The system's own folder dialog. Only `c` at the projects question
-    /// calls it; tests put a stand-in here.
-    pub choose_folder: fn(Option<&Path>) -> Result<Option<PathBuf>, String>,
+    /// The system's own folder dialog, given where it opens and its title.
+    /// Only `c` at the projects question calls it, on a thread of its own so
+    /// Lillignode and the page go on while it is open; tests put a stand-in
+    /// here.
+    pub choose_folder: fn(Option<&Path>, &str) -> Chosen,
+    /// The folder dialog's answer, while it is open.
+    choosing: Option<std::sync::mpsc::Receiver<Chosen>>,
+    /// The folder typed where the dialog could not be shown.
+    typed_folder: String,
 }
 
 /// Said when the workspace could not be saved, with the reason.
@@ -654,6 +685,8 @@ impl<B: AgentBackend> App<B> {
             first_ask: None,
             open_page: crate::desktop::open_in_browser,
             choose_folder: crate::desktop::choose_folder,
+            choosing: None,
+            typed_folder: String::new(),
         };
         app.say_events();
         app
@@ -1086,26 +1119,53 @@ impl<B: AgentBackend> App<B> {
                 true
             }
             (FirstAsk::ProjectsFolder, KeyCode::Char('c')) if plain => {
+                if self.choosing.is_some() {
+                    self.notice = Some(
+                        "The folder dialog is already open: pick the folder there, or close it.".to_string(),
+                    );
+                    return true;
+                }
                 let home = crate::config::default_projects_folder();
                 let from = home.parent().filter(|p| p.is_dir()).map(Path::to_path_buf);
-                match (self.choose_folder)(from.as_deref()) {
-                    Ok(Some(folder)) => self.keep_projects_folder(folder),
-                    Ok(None) => {
-                        self.notice = Some(format!(
-                            "No folder was chosen. Enter puts new projects in {}; c opens the folder dialog again.",
-                            home.display()
-                        ))
+                let (tx, rx) = std::sync::mpsc::channel();
+                let choose = self.choose_folder;
+                // Its own thread: while the dialog is open, keys, agents and the page are answered.
+                std::thread::spawn(move || {
+                    let _ = tx.send(choose(from.as_deref(), crate::desktop::TITLE_PROJECTS_HOME));
+                });
+                self.choosing = Some(rx);
+                self.notice = Some(
+                    "The folder dialog is open: pick where new projects go there. Lillignode and the page keep \
+                     working meanwhile."
+                        .to_string(),
+                );
+                true
+            }
+            (FirstAsk::ProjectsFolderTyped, KeyCode::Enter) => {
+                match typed_projects_folder(&self.typed_folder) {
+                    Ok(folder) => {
+                        self.typed_folder.clear();
+                        self.keep_projects_folder(folder);
                     }
-                    Err(why) => {
-                        self.notice = Some(format!(
-                            "The folder dialog did not open ({why}). Enter puts new projects in {}; or name \
-                             another as \"projects_folder\" in your settings file.",
-                            home.display()
-                        ))
-                    }
+                    Err(why) => self.notice = Some(format!("{why} Type it again, or Esc to go back.")),
                 }
                 true
             }
+            (FirstAsk::ProjectsFolderTyped, KeyCode::Esc) => {
+                self.typed_folder.clear();
+                self.first_ask = Some(FirstAsk::ProjectsFolder);
+                true
+            }
+            (FirstAsk::ProjectsFolderTyped, KeyCode::Backspace) => {
+                self.typed_folder.pop();
+                true
+            }
+            (FirstAsk::ProjectsFolderTyped, KeyCode::Char(c)) if plain => {
+                self.typed_folder.push(c);
+                true
+            }
+            // Typing a folder: other keys do nothing, so none is taken by surprise.
+            (FirstAsk::ProjectsFolderTyped, _) => true,
             (FirstAsk::OpenPage, _) => {
                 self.asked(PAGE_OFFERED);
                 self.ask_first();
@@ -1117,6 +1177,56 @@ impl<B: AgentBackend> App<B> {
                 false
             }
         }
+    }
+
+    /// The folder dialog's answer, once it has one. A folder picked is kept
+    /// unless one was given some other way meanwhile; a dialog that could
+    /// not be shown turns the question into typing the folder.
+    fn poll_chosen(&mut self) {
+        let Some(rx) = &self.choosing else { return };
+        let chosen = match rx.try_recv() {
+            Ok(chosen) => chosen,
+            Err(std::sync::mpsc::TryRecvError::Empty) => return,
+            Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                Err("The folder dialog stopped unexpectedly.".to_string())
+            }
+        };
+        self.choosing = None;
+        let home = crate::config::default_projects_folder();
+        let asking = matches!(self.first_ask, Some(FirstAsk::ProjectsFolder | FirstAsk::ProjectsFolderTyped));
+        match chosen {
+            Ok(Some(folder)) if asking || self.config.projects_folder.is_none() => self.keep_projects_folder(folder),
+            Ok(Some(folder)) => {
+                self.notice = Some(format!(
+                    "The folder picked in the dialog ({}) was not used: new projects already go in {}.",
+                    folder.display(),
+                    self.config.projects_folder().display()
+                ))
+            }
+            Ok(None) if asking => {
+                self.notice = Some(format!(
+                    "No folder was chosen. Enter puts new projects in {}; c opens the folder dialog again.",
+                    home.display()
+                ))
+            }
+            Ok(None) => {}
+            Err(why) if asking => {
+                self.first_ask = Some(FirstAsk::ProjectsFolderTyped);
+                self.typed_folder.clear();
+                self.notice = Some(format!("{why} Type the folder's full path, then Enter. Esc goes back."));
+            }
+            Err(why) => {
+                self.notice = Some(format!(
+                    "{why} Name the folder as \"projects_folder\" in your settings file, or change it on the page's \
+                     \"?\" page."
+                ))
+            }
+        }
+    }
+
+    /// The folder typed for new projects, where the dialog could not be shown.
+    pub fn typed_folder(&self) -> &str {
+        &self.typed_folder
     }
 
     /// Notes in Lillignode's own record that agents were started in this
@@ -1144,23 +1254,11 @@ impl<B: AgentBackend> App<B> {
                     .to_string(),
             );
         }
-        let typed = typed.trim();
-        let folder = match typed.strip_prefix('~') {
-            Some(rest) if rest.is_empty() || rest.starts_with(['\\', '/']) => {
-                crate::agent_settings::home().join(rest.trim_start_matches(['\\', '/']))
-            }
-            _ => PathBuf::from(typed),
+        let folder = match typed_projects_folder(typed) {
+            Ok(folder) => folder,
+            Err(why) => return (TypedOutcome::Refused, format!("{why} Nothing was changed.")),
         };
-        if typed.is_empty() || !folder.is_absolute() {
-            return (
-                TypedOutcome::Refused,
-                "Give the folder's full path, from the drive. Nothing was changed.".to_string(),
-            );
-        }
         let shown = |p: &std::path::Path| crate::agent_settings::shown_path(p);
-        if let Some(why) = crate::projects::cannot_make_in(&folder, &shown) {
-            return (TypedOutcome::Refused, format!("{why} Nothing was changed."));
-        }
         let kept = match &self.board_folder {
             Some(dir) => crate::config::set_projects_folder(dir, &folder),
             None => Err("there is no state folder".to_string()),
@@ -1629,6 +1727,11 @@ impl<B: AgentBackend> App<B> {
     /// turned into spaces, so none is taken as a press of Tab.
     pub fn on_paste(&mut self, pasted: Pasted) {
         let Pasted { text, left_out } = pasted;
+        if matches!(self.mode, Mode::Normal) && self.first_ask == Some(FirstAsk::ProjectsFolderTyped) {
+            let line = text.lines().next().unwrap_or("").trim();
+            self.typed_folder.extend(line.chars().filter(|c| !c.is_control()));
+            return;
+        }
         if let Mode::NewAgent(form) = &mut self.mode {
             // A pasted folder path: take the first line only, and nothing
             // that draws no character. Such a character would put the
@@ -3310,6 +3413,7 @@ impl<B: AgentBackend> App<B> {
     /// just started needing you, and the bell is not switched off.
     pub fn after_events(&mut self) -> bool {
         self.engine.settle();
+        self.poll_chosen();
         let began = self.say_events();
         // An agent started later than the restore, whose connector could
         // not be given: said, not left silent.
@@ -7168,7 +7272,7 @@ Cost",
                 OPENED.with(|o| o.borrow_mut().push(url.to_string()));
                 Ok(())
             };
-            app.choose_folder = |_| Ok(None);
+            app.choose_folder = |_, _| Ok(None);
             app
         };
         let drawn = |app: &App<Fake>| {
@@ -7245,6 +7349,122 @@ Cost",
         again.page_serving(served);
         assert!(!drawn(&again).iter().any(|(r, _)| r.starts_with("Open the page")), "offered once");
         assert_eq!(OPENED.with(|o| o.borrow().len()), 1, "opened only on o");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A first start for the folder dialog's tests: the page served, its offer answered, and
+    /// "Where do new projects go?" asked. Never a real browser or dialog.
+    fn at_projects_ask(name: &str, choose: fn(Option<&Path>, &str) -> Chosen) -> (App<Fake>, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("lillignode-chooser-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let config = Config { page: true, page_can_start: true, ..Config::default() };
+        let mut app = App::launch(
+            Fake::default(),
+            Size { rows: 30, cols: 100 },
+            Ok(dir.clone()),
+            dir.clone(),
+            config,
+            None,
+        );
+        app.open_page = |_| Ok(());
+        app.choose_folder = choose;
+        let (served, _page) = page_in(&format!("chooser-{name}"));
+        app.page_serving(served);
+        app.on_key(press(KeyCode::Enter));
+        assert_eq!(app.first_ask(), Some(FirstAsk::ProjectsFolder));
+        (app, dir)
+    }
+
+    static SLOW_RELEASE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    static SLOW_PICKS: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+    /// A dialog the person takes their time over: open until released (four seconds at most).
+    fn slow_chooser(_from: Option<&Path>, _title: &str) -> Result<Option<PathBuf>, String> {
+        let began = Instant::now();
+        while !SLOW_RELEASE.load(std::sync::atomic::Ordering::SeqCst)
+            && began.elapsed() < Duration::from_secs(4)
+        {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        Ok(SLOW_PICKS.lock().unwrap().clone())
+    }
+
+    /// While the folder dialog is open, Lillignode goes on: keys, agents and the page are
+    /// answered, and the folder picked is taken when the dialog closes.
+    #[test]
+    fn lillignode_keeps_answering_while_the_folder_dialog_is_open() {
+        let (mut app, dir) = at_projects_ask("open", slow_chooser);
+        let picked = dir.join("picked");
+        *SLOW_PICKS.lock().unwrap() = Some(picked.clone());
+        let began = Instant::now();
+        app.on_key(press(KeyCode::Char('c')));
+        assert!(began.elapsed() < Duration::from_secs(1), "c waited {:?} on the dialog", began.elapsed());
+        app.after_events();
+        let said = app.notice.clone().unwrap_or_default();
+        assert!(said.contains("The folder dialog is open"), "{said}");
+        assert_eq!(app.config.projects_folder, None, "nothing until a folder is picked");
+        SLOW_RELEASE.store(true, std::sync::atomic::Ordering::SeqCst);
+        let until = Instant::now() + Duration::from_secs(5);
+        while app.config.projects_folder.is_none() && Instant::now() < until {
+            app.after_events();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(app.config.projects_folder.as_deref(), Some(picked.as_path()));
+        assert_eq!(app.first_ask(), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    static TITLES: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+    fn titled_chooser(_from: Option<&Path>, title: &str) -> Result<Option<PathBuf>, String> {
+        TITLES.lock().unwrap().push(title.to_string());
+        Ok(None)
+    }
+
+    /// The dialog's title fits the question asked: where new projects go, not a crew's folder.
+    #[test]
+    fn the_folder_dialog_for_new_projects_says_so_in_its_title() {
+        let (mut app, dir) = at_projects_ask("title", titled_chooser);
+        app.on_key(press(KeyCode::Char('c')));
+        let until = Instant::now() + Duration::from_secs(5);
+        while TITLES.lock().unwrap().is_empty() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let titles = TITLES.lock().unwrap().clone();
+        assert_eq!(titles, vec![crate::desktop::TITLE_PROJECTS_HOME.to_string()]);
+        assert!(titles[0].contains("new projects") && !titles[0].contains("crew"), "{titles:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A dialog that cannot be shown (Lillignode started in a hidden window, say).
+    fn unshown_chooser(_from: Option<&Path>, _title: &str) -> Result<Option<PathBuf>, String> {
+        Err("The folder dialog could not be shown on this screen.".to_string())
+    }
+
+    /// When the dialog cannot be shown, that is said, and the folder is typed instead.
+    #[test]
+    fn a_folder_dialog_that_cannot_be_shown_falls_back_to_typing_the_path() {
+        let (mut app, dir) = at_projects_ask("unshown", unshown_chooser);
+        app.on_key(press(KeyCode::Char('c')));
+        let until = Instant::now() + Duration::from_secs(5);
+        while !app.notice.clone().unwrap_or_default().contains("could not be shown") && Instant::now() < until
+        {
+            app.after_events();
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let said = app.notice.clone().unwrap_or_default();
+        assert!(
+            said.contains("could not be shown") && said.contains("Type the folder's full path"),
+            "{said}"
+        );
+        let typed = dir.join("typed here");
+        for c in typed.display().to_string().chars() {
+            app.on_key(press(KeyCode::Char(c)));
+        }
+        app.on_key(press(KeyCode::Enter));
+        assert_eq!(app.config.projects_folder.as_deref(), Some(typed.as_path()), "{:?}", app.notice);
+        assert_eq!(app.first_ask(), None);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

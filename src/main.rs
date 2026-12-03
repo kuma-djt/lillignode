@@ -610,7 +610,7 @@ fn main() -> ExitCode {
                         }
                         _ => std::path::PathBuf::from(f),
                     });
-                    lillignode::desktop::choose_folder(from.as_deref())
+                    lillignode::desktop::choose_folder(from.as_deref(), lillignode::desktop::TITLE_PROJECT_FOLDER)
                         .map(|chosen| chosen.map(|f| lillignode::agent_settings::shown_path(&f)))
                 });
                 choose

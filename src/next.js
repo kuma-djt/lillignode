@@ -2230,6 +2230,8 @@
       .then((heard) => {
         if (!np) return;
         if (heard.outcome === "sent" && heard.folder) { np.picked = heard.folder; np.problem = ""; drawStart(); return; }
+        // No dialog could be shown: the folder is typed in full instead, with the reason kept in view.
+        if (heard.type_instead) { np.typing = true; refreshForm(); }
         ui.why.textContent = heard.words || was || "";
       })
       .catch(() => { if (np) ui.why.textContent = "Lillignode did not answer. Try again."; });

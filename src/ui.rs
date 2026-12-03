@@ -713,6 +713,26 @@ fn small_lines<B: AgentBackend>(app: &App<B>, p: Palette) -> Vec<Line<'static>> 
                 text.push(Line::default());
                 text.push(Line::from(Span::raw("Your agents on a page, in your browser:")));
             }
+            Some(FirstAsk::ProjectsFolderTyped) => {
+                text.push(Line::from(vec![
+                    Span::styled("Type where new projects go", bold),
+                    Span::raw("  "),
+                    Span::styled("Enter", p.key()),
+                    Span::raw(" keep · "),
+                    Span::styled("Esc", p.key()),
+                    Span::raw(" back"),
+                ]));
+                text.push(Line::from(vec![
+                    Span::styled(app.typed_folder().to_string(), bold),
+                    Span::styled("_", p.key()),
+                ]));
+                text.push(Line::from(Span::styled(
+                    "The folder's full path, from the drive. It is made when you start a project.",
+                    p.dim(),
+                )));
+                text.push(Line::default());
+                text.push(Line::from(Span::raw("Your agents on a page, in your browser:")));
+            }
             None => text.push(Line::from(Span::raw("Your agents on a page, in your browser:"))),
         }
         text.push(Line::from(Span::styled(address.to_string(), p.key().add_modifier(Modifier::BOLD))));

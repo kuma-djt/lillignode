@@ -1359,7 +1359,7 @@ fn take_folder_asked(
         Ok(Some(folder)) => json!({ "outcome": "sent", "folder": folder, "words": "" }),
         Ok(None) => json!({ "outcome": "refused", "words": "" }),
         Err(why) => {
-            json!({ "outcome": "refused", "words": format!("{why} Type the folder's full path instead.") })
+            json!({ "outcome": "refused", "type_instead": true, "words": format!("{why} Type the folder's full path instead.") })
         }
     };
     send(stream, "200 OK", "application/json", &body.to_string())
@@ -2407,6 +2407,28 @@ mod tests {
             (Some("sent"), Some("C:\\x\\picked"))
         );
         assert_eq!(opened.load(Ordering::SeqCst), 1);
+        // A dialog that cannot be shown: said, and the page is told to offer typing instead.
+        let (_q, reader) = channel();
+        let starting: Starting = Arc::new(|_: Started| false);
+        let unshown: ChooseFolder =
+            Arc::new(|_| Err("The folder dialog could not be shown on this screen.".into()));
+        let served = serve(
+            reader,
+            0,
+            None,
+            Ways { starting: Some(starting), choose_folder: Some(unshown), ..Ways::default() },
+        )
+        .unwrap();
+        let word: &'static str = Box::leak(word_now(&served.word).into_boxed_str());
+        let at = At { address: served.address, word };
+        let teams: Value = serde_json::from_str(get(at, "/teams").split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        let token = teams["starting"].as_str().unwrap().to_string();
+        let path = format!("/{word}/folder");
+        let answer = post_to(at, &path, &own(at), &json!({ "token": token, "from": "" }).to_string());
+        let said: Value = serde_json::from_str(answer.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        assert_eq!(said["outcome"], "refused");
+        assert_eq!(said["type_instead"], true, "{said}");
+        assert!(said["words"].as_str().unwrap().contains("could not be shown"), "{said}");
         // A page that may not start crews has no Browse at all.
         let (_p, reader) = channel();
         let choose: ChooseFolder = Arc::new(|_| Ok(None));
