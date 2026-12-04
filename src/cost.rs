@@ -333,6 +333,8 @@ pub struct Reader {
     /// One entry per reply. Claude Code writes a reply on several lines as
     /// it arrives, each with the counts so far; the last one read stands.
     replies: HashMap<String, (String, Tokens)>,
+    /// The model that wrote the latest reply read: the one the agent runs now.
+    last_model: Option<String>,
     state: Cost,
     /// What the conversation had already used when Lillignode first read
     /// its record in full: the starting point for "since started". Empty
@@ -363,6 +365,7 @@ impl Reader {
             partial: Vec::new(),
             lines: 0,
             replies: HashMap::new(),
+            last_model: None,
             state: Cost::Pending(Waiting::NotLooked),
             baseline: None,
             replaced: false,
@@ -473,7 +476,14 @@ impl Reader {
         Cost::Known(usage)
     }
 
+    /// The model that wrote the latest reply in the record, as the record
+    /// names it. None until a reply has been read.
+    pub fn last_model(&self) -> Option<&str> {
+        self.last_model.as_deref()
+    }
+
     fn start_over(&mut self) {
+        self.last_model = None;
         self.file = None;
         self.offset = 0;
         self.start.clear();
@@ -530,6 +540,7 @@ impl Reader {
             match read_line(line) {
                 Ok(None) => {}
                 Ok(Some((id, model, tokens))) => {
+                    self.last_model = Some(model.clone());
                     self.replies.insert(id, (model, tokens));
                 }
                 // Nothing more is read from this record after this, so what
@@ -716,6 +727,8 @@ mod tests {
         assert_eq!(usage.by_model.len(), 2);
         assert_eq!(usage.by_model["claude-haiku-4-5"].cache_read, 300);
         assert!(reader.last_grew.is_some());
+        // The model now is the one that wrote the latest reply.
+        assert_eq!(reader.last_model(), Some("claude-haiku-4-5"));
     }
 
     #[test]

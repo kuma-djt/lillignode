@@ -13,6 +13,9 @@ use crate::status;
 /// memory only, never written to disk, and gone when the agent is closed.
 pub const HISTORY_ROWS: usize = 5000;
 
+/// How many of those rows the page is sent, most recent last.
+pub const PAGE_HISTORY_ROWS: usize = 1000;
+
 /// A status message from the agent, in the order it arrived.
 #[derive(Debug, PartialEq, Eq)]
 pub enum StatusMessage {
@@ -95,6 +98,18 @@ pub struct Terminal {
     /// How many times the screen has changed, as `changed_at` moves: a count
     /// no clock can set back.
     changes: u64,
+    /// The last copy of the history made for a reader, and what it was made from.
+    history: History,
+}
+
+/// A copy of the rows that have scrolled off the top, kept until they change.
+#[derive(Default)]
+struct History {
+    /// How many rows were kept, and the last few of them, as one number.
+    sign: (usize, u64),
+    /// Counts the copies that differed from the one before.
+    version: u64,
+    rows: std::sync::Arc<Vec<Vec<Run>>>,
 }
 
 /// A colour of text or of what is behind it, as the agent asked for it.
@@ -149,6 +164,9 @@ pub struct ScreenCopy {
     pub cursor: Option<(u16, u16)>,
     /// The view is scrolled back: this is history, not the live screen.
     pub scrolled_back: bool,
+    /// For a reader that scrolls back by itself: the rows that scrolled off,
+    /// oldest first, and a number that changes only when they do.
+    pub history: Option<(u64, std::sync::Arc<Vec<Vec<Run>>>)>,
 }
 
 fn nz(n: u16) -> NonZeroU16 {
@@ -167,6 +185,7 @@ impl Terminal {
             changed_at: None,
             text_changed_at: None,
             changes: 0,
+            history: History::default(),
         }
     }
 
@@ -281,48 +300,128 @@ impl Terminal {
         let screen = self.parser.screen();
         let (rows, cols) = screen.size();
         let (rows, cols) = (rows.get(), cols.get());
-        let mut lines = Vec::with_capacity(rows as usize);
-        for row in 0..rows {
-            let mut runs: Vec<Run> = Vec::new();
-            for col in 0..cols {
-                let Some(cell) = screen.cell(row, col) else { continue };
-                // The second half of a double-width letter: already drawn.
-                if cell.is_wide_continuation() {
-                    continue;
-                }
-                let drawn = Drawn {
-                    fg: cell.fgcolor().into(),
-                    bg: cell.bgcolor().into(),
-                    bold: cell.bold(),
-                    dim: cell.dim(),
-                    italic: cell.italic(),
-                    underline: cell.underline(),
-                    inverse: cell.inverse(),
-                };
-                let text = if cell.has_contents() { cell.contents() } else { " " };
-                match runs.last_mut() {
-                    Some(run) if run.drawn == drawn => run.text.push_str(text),
-                    _ => runs.push(Run { text: text.to_string(), drawn }),
-                }
-            }
-            // Blank space at the end, drawn plainly, says nothing.
-            if let Some(last) = runs.last_mut().filter(|run| run.drawn == Drawn::default()) {
-                last.text.truncate(last.text.trim_end_matches(' ').len());
-                if last.text.is_empty() {
-                    runs.pop();
-                }
-            }
-            lines.push(runs);
-        }
+        let lines = (0..rows).map(|row| row_runs(screen, row, cols)).collect();
         let scrolled_back = screen.scrollback() > 0;
         let cursor = (!screen.hide_cursor() && !scrolled_back).then(|| screen.cursor_position());
-        ScreenCopy { rows, cols, lines, cursor, scrolled_back }
+        ScreenCopy { rows, cols, lines, cursor, scrolled_back, history: None }
     }
+
+    /// The rows that have scrolled off the top, oldest first, at most `max`
+    /// of the most recent, and a number that changes only when they do. The
+    /// view the person has scrolled to is left where it was. While the agent
+    /// shows a full-screen display, the copy made before it is kept.
+    pub fn copy_history(&mut self, max: usize) -> (u64, std::sync::Arc<Vec<Vec<Run>>>) {
+        if self.full_screen() {
+            return (self.history.version, self.history.rows.clone());
+        }
+        let was = self.scrolled_back();
+        let screen = self.parser.screen_mut();
+        screen.set_scrollback(usize::MAX);
+        let kept = screen.scrollback();
+        let (rows, cols) = screen.size();
+        let (rows, cols) = (rows.get() as usize, cols.get());
+        // The last few rows kept, with how many: they change whenever a row scrolls off.
+        let tail = kept.min(3);
+        screen.set_scrollback(tail);
+        let sign = {
+            use std::hash::{Hash, Hasher};
+            let mut hasher = std::collections::hash_map::DefaultHasher::new();
+            for row in self.parser.screen().rows_formatted(0, cols).take(tail) {
+                row.hash(&mut hasher);
+            }
+            (kept, hasher.finish())
+        };
+        if sign != self.history.sign {
+            let want = kept.min(max);
+            let mut copy = Vec::with_capacity(want);
+            // With the view `back` rows back, its top rows are the kept rows
+            // from `kept - back`, one screen of them at a time.
+            let mut back = want;
+            while back > 0 {
+                self.parser.screen_mut().set_scrollback(back);
+                let screen = self.parser.screen();
+                for row in 0..back.min(rows) {
+                    copy.push(row_runs(screen, row as u16, cols));
+                }
+                back = back.saturating_sub(rows);
+            }
+            self.history.sign = sign;
+            self.history.version += 1;
+            self.history.rows = std::sync::Arc::new(copy);
+        }
+        self.parser.screen_mut().set_scrollback(was);
+        (self.history.version, self.history.rows.clone())
+    }
+}
+
+/// One row of what the view shows, as runs of text drawn alike.
+fn row_runs(screen: &vt100::Screen, row: u16, cols: u16) -> Vec<Run> {
+    let mut runs: Vec<Run> = Vec::new();
+    for col in 0..cols {
+        let Some(cell) = screen.cell(row, col) else { continue };
+        // The second half of a double-width letter: already drawn.
+        if cell.is_wide_continuation() {
+            continue;
+        }
+        let drawn = Drawn {
+            fg: cell.fgcolor().into(),
+            bg: cell.bgcolor().into(),
+            bold: cell.bold(),
+            dim: cell.dim(),
+            italic: cell.italic(),
+            underline: cell.underline(),
+            inverse: cell.inverse(),
+        };
+        let text = if cell.has_contents() { cell.contents() } else { " " };
+        match runs.last_mut() {
+            Some(run) if run.drawn == drawn => run.text.push_str(text),
+            _ => runs.push(Run { text: text.to_string(), drawn }),
+        }
+    }
+    // Blank space at the end, drawn plainly, says nothing.
+    if let Some(last) = runs.last_mut().filter(|run| run.drawn == Drawn::default()) {
+        last.text.truncate(last.text.trim_end_matches(' ').len());
+        if last.text.is_empty() {
+            runs.pop();
+        }
+    }
+    runs
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn plain(rows: &[Vec<Run>]) -> Vec<String> {
+        rows.iter().map(|runs| runs.iter().map(|r| r.text.as_str()).collect()).collect()
+    }
+
+    /// The page can scroll back: the rows that scrolled off are copied in order,
+    /// the newest last, without moving the view the person scrolled to, and
+    /// the number moves only when they change.
+    #[test]
+    fn the_history_is_copied_in_order_and_only_anew_when_it_changes() {
+        let mut t = Terminal::new(5, 20);
+        for n in 1..=30 {
+            let _ = t.feed(format!("line {n}\r\n").as_bytes());
+        }
+        t.scroll(2);
+        let (v1, rows) = t.copy_history(PAGE_HISTORY_ROWS);
+        let want: Vec<String> = (1..=26).map(|n| format!("line {n}")).collect();
+        assert_eq!(plain(&rows), want);
+        assert_eq!(t.scrolled_back(), 2, "the view is where the person left it");
+        // A spinner on the live screen is not history.
+        let _ = t.feed(b"|");
+        let (v2, _) = t.copy_history(PAGE_HISTORY_ROWS);
+        assert_eq!(v1, v2);
+        let _ = t.feed(b"\r\nline 31\r\n");
+        let (v3, rows) = t.copy_history(3);
+        assert_ne!(v3, v2);
+        assert_eq!(plain(&rows), vec!["line 26", "line 27", "line 28"]);
+        // A full-screen display keeps the copy from before it.
+        let _ = t.feed(b"\x1b[?1049h\x1b[2Jfull");
+        assert_eq!(t.copy_history(3).0, v3);
+    }
 
     #[test]
     fn the_time_the_screen_changed_moves_only_when_what_is_on_it_does() {

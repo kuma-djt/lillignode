@@ -551,3 +551,24 @@ body.home .cols,body.home .fbar,body.home .tabs{visibility:hidden}
   .crumbs .proj{max-width:none;height:44px}
   .hdr .brand .else{margin-left:0}
 }
+/* The line under Home's box says what Enter does, before it is pressed. */
+.goline{display:flex;align-items:baseline;gap:var(--s2);margin-top:var(--s2);font-size:12px;min-width:0;flex-wrap:wrap}
+.goline[hidden]{display:none}
+.goline .d,.goline .dot{color:var(--muted)}
+.goline .path{color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;max-width:100%}
+.goline .bad{flex-basis:100%;margin:0;color:var(--text)}
+.f-starts .trusts{font-size:12px}
+/* The agent's pane scrolled back: a way straight to its newest lines. */
+.latest{position:absolute;z-index:2;padding:4px 10px;font-size:12px;box-shadow:0 2px 8px rgba(0,0,0,.35)}
+.term .hist{color:rgba(var(--rgb),.7)}
+/* Open beside a finished record's file. */
+.btn.open{padding:1px 8px;font-size:11px;line-height:18px;margin-left:6px;vertical-align:baseline}
+.opensaid{margin-top:4px}
+/* About an agent: read only. */
+.sheet.about{max-width:760px}
+.about-part{margin-top:var(--s4)}
+.about-part h3{font-size:13px;margin:0 0 var(--s2)}
+.about-part h4{font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin:var(--s3) 0 var(--s1)}
+.about-part .li{display:flex;align-items:center;gap:var(--s2);padding:3px 0;min-width:0}
+.about-part .li .mono{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.sheet.about .filetext{max-height:60vh;overflow:auto;background:var(--deep);padding:var(--s3);border-radius:var(--r-md);font:12px/18px var(--mono);white-space:pre-wrap;word-break:break-word}

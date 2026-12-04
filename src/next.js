@@ -231,6 +231,7 @@
   // The line under the message box belongs to one project: each keeps its own last line, and
   // another project never shows it.
   const saidBy = new Map();
+  const trustNotes = new Map();
   function setHere(k) {
     const was = here;
     here = k || null; try { if (here) localStorage.setItem(HERE, here); else localStorage.removeItem(HERE); } catch {}
@@ -423,17 +424,17 @@
     bar.replaceChildren(...parts);
   }
   const find = $("find");
-  find.addEventListener("input", () => { findWords = find.value.trim().toLowerCase(); findAll = false; drawSide(); drawFind(); });
+  find.addEventListener("input", () => { findWords = find.value.trim().toLowerCase(); drawSide(); drawFind(); });
   find.addEventListener("focus", () => drawFind());
   find.addEventListener("keydown", (e) => {
     if (e.key === "Enter") { const first = $("findpop") && $("findpop").querySelector("button.hit"); if (first) { e.preventDefault(); first.click(); } }
     if (e.key === "ArrowDown") { const first = $("findpop") && $("findpop").querySelector("button"); if (first) { e.preventDefault(); first.focus(); } }
     if (e.key === "Escape") { closeFind(); }
   });
-  let findAll = false;
   function closeFind() { const pop = $("findpop"); if (pop) pop.remove(); }
   // What the search finds: projects and agents by name. Inside a project, its own agents first (the
-  // list narrows to them) and "in all projects" for the rest; an agent in another project opens it.
+  // list narrows to them); then every other project's matches at once, each under its project's name.
+  // An agent in another project opens that project.
   function drawFind() {
     closeFind();
     const w = findWords;
@@ -455,14 +456,14 @@
       const p = list.find((x) => x.key === here);
       pop.append(h("p", "h", (mine.length ? mine.length : "Nothing") + " in " + (p ? p.name : "this project")));
       mine.forEach((a) => pop.append(agentHit(a)));
-      const rest = others.length + projs.length;
-      if (rest && !findAll) { const more = btn(rest + " in all projects", "qui", () => { findAll = true; drawFind(); find.focus(); }); more.classList.add("more"); pop.append(more); }
     }
-    if (!here || findAll) {
-      if (projs.length) { pop.append(h("p", "h", "Projects")); for (const p of projs) { const b = h("button", "hit"); b.type = "button"; b.setAttribute("role", "option"); b.append(h("b", "", p.name), h("span", "d mono", p.folder), h("span", "grow")); if (p.need) { const c = h("span", "pm-need"); c.append(svg(SIGN.need), h("b", "", String(p.need))); b.append(c); } b.addEventListener("click", () => { find.value = ""; findWords = ""; closeFind(); openProject(p.key); }); pop.append(b); } }
-      if (others.length) { pop.append(h("p", "h", here ? "In other projects" : "Agents")); others.forEach((a) => pop.append(agentHit(a))); }
-      if (!projs.length && !others.length && !here) pop.append(h("p", "d", "No project or agent is called that."));
-    }
+    if (projs.length) { pop.append(h("p", "h", "Projects")); for (const p of projs) { const b = h("button", "hit"); b.type = "button"; b.setAttribute("role", "option"); b.append(h("b", "", p.name), h("span", "d mono", p.folder), h("span", "grow")); if (p.need) { const c = h("span", "pm-need"); c.append(svg(SIGN.need), h("b", "", String(p.need))); b.append(c); } b.addEventListener("click", () => { find.value = ""; findWords = ""; closeFind(); openProject(p.key); }); pop.append(b); } }
+    // Each other project's agents under its own name, in the order the projects are listed.
+    const groups = new Map();
+    for (const a of others) { const k = projKey(a); if (!groups.has(k)) groups.set(k, []); groups.get(k).push(a); }
+    const order = [...groups.keys()].sort((x, y) => list.findIndex((p) => p.key === x) - list.findIndex((p) => p.key === y));
+    for (const k of order) { const g = h("p", "h grp", "In " + (nameOf(k) || "another project")); pop.append(g); groups.get(k).forEach((a) => pop.append(agentHit(a))); }
+    if (!projs.length && !others.length && !here) pop.append(h("p", "d", "No project or agent is called that."));
     document.body.append(pop);
     const r = $("search").getBoundingClientRect();
     pop.style.left = r.left + "px"; pop.style.top = r.bottom + 6 + "px"; pop.style.width = Math.max(300, r.width) + "px";
@@ -673,6 +674,21 @@
   const colour = (c) => (c == null ? null : typeof c === "number" ? indexed(c) : "#" + hex(c[0]) + hex(c[1]) + hex(c[2]));
   let drawn = null;
   const term = $("term"), chead = $("chead");
+  // What scrolled off the agent's screen, kept above it: rebuilt only when it changes.
+  const hist = { key: null, n: null, el: null };
+  // Scrolled back from the newest line: a way straight back to it.
+  const latest = h("button", "btn sec latest", "Jump to latest ↓"); latest.type = "button"; latest.hidden = true;
+  latest.title = "Back to the agent's newest lines (End)";
+  const atLatest = () => term.scrollTop + term.clientHeight >= term.scrollHeight - 4;
+  const toLatest = () => { term.scrollTop = term.scrollHeight; latest.hidden = true; };
+  // Kept at the foot of the pane, over its right corner.
+  const showLatest = (on) => {
+    latest.hidden = !on;
+    if (on) { latest.style.top = (term.offsetTop + term.offsetHeight - 40) + "px"; latest.style.right = (term.parentNode.clientWidth - term.offsetLeft - term.offsetWidth + 16) + "px"; }
+  };
+  latest.addEventListener("click", () => { toLatest(); if (paneKeys.on) paneIn.focus({ preventScroll: true }); });
+  term.addEventListener("scroll", () => showLatest(!atLatest()));
+  term.addEventListener("keydown", (e) => { if (!paneKeys.on && e.key === "End" && !e.ctrlKey) { e.preventDefault(); toLatest(); } });
 
   // ---------- typing in the pane ----------
   // A click in the agent's pane (or Enter while the pane has the keyboard) sends what is typed
@@ -682,6 +698,7 @@
   const paneKeys = { on: false, agent: null, queue: "", timer: null };
   const paneBar = h("div", "panebar"); paneBar.hidden = true; paneBar.setAttribute("role", "status");
   term.parentNode.insertBefore(paneBar, term);
+  term.parentNode.insertBefore(latest, term.nextSibling);
   // Typing goes to a hidden text box while the pane has the keyboard: it takes key presses and text
   // that comes as input (an input method, autocomplete, dictation, typing tools) alike.
   const paneIn = h("textarea", "sr panein"); paneIn.setAttribute("aria-label", "Typing to the agent in front"); paneIn.autocomplete = "off"; paneIn.spellcheck = false;
@@ -727,6 +744,7 @@
     const t = paneIn.value; paneIn.value = "";
     if (!paneKeys.on || !t || e.isComposing) return;
     if (paneKeys.agent !== shownKey()) { paneStop(); return; }
+    if (!atLatest()) toLatest();
     paneKeys.queue += t.replace(/\n/g, "\r");
     if (!paneKeys.timer) paneKeys.timer = setTimeout(paneFlush, 40);
   });
@@ -735,6 +753,9 @@
     if (!paneKeys.on) return;
     if (e.key === "Escape") { e.preventDefault(); paneStop(); return; }
     if (e.isComposing || e.metaKey) return;
+    // Shift with Page Up, Page Down or End moves through what scrolled off; the agent is not sent them.
+    if (e.shiftKey && (e.key === "PageUp" || e.key === "PageDown")) { e.preventDefault(); term.scrollBy(0, (e.key === "PageUp" ? -1 : 1) * term.clientHeight * 0.9); return; }
+    if (e.shiftKey && e.key === "End") { e.preventDefault(); toLatest(); return; }
     // Ctrl+C with text selected copies it; Ctrl+V pastes (pointed to the message box).
     if (e.ctrlKey && /^c$/i.test(e.key) && String(window.getSelection())) return;
     if (e.ctrlKey && /^v$/i.test(e.key)) return;
@@ -746,15 +767,16 @@
     if (k === null) return;
     e.preventDefault();
     if (paneKeys.agent !== shownKey()) { paneStop(); return; }
+    // What is typed is seen: the pane goes back to the newest lines.
+    if (!atLatest()) toLatest();
     paneKeys.queue += k;
     if (paneKeys.queue.length > 200) paneFlush();
     else if (!paneKeys.timer) paneKeys.timer = setTimeout(paneFlush, 40);
   });
-  // Who makes the agent, and its model: always shown. The model only as the agent's own options or
-  // settings file say it; otherwise "model not reported", never a guess.
-  // A known agent that names no model in its options, environment or settings runs its own default
-  // (its own screen names it); any other program that says nothing is "model not reported".
-  const modelLine = (a) => [a.vendor, a.model ? a.model : a.vendor ? "default model" : "model not reported"].filter(Boolean).join(" · ");
+  // Who makes the agent, and its model: always shown. The model only as a real source says it: the
+  // agent's own options, environment or settings file, or its own conversation record (the model
+  // that wrote its latest reply). Where none says, "model not reported": never a guess from its screen.
+  const modelLine = (a) => [a.vendor, a.model ? a.model : "model not reported"].filter(Boolean).join(" · ");
   // The agent's whole screen fits its pane, as a terminal shows it: the type is made smaller (to
   // a floor) rather than the screen scrolled, so a redraw from its top never jumps out of view.
   let fitFor = "";
@@ -780,13 +802,14 @@
     const a = state && state.agents.find((x) => x.key === key);
     if (!a) { chead.replaceChildren(); headBtns = []; headSign = ""; term.replaceChildren(h("span", "note", state && state.agents.length ? "Choose an agent." : "No agents yet.")); drawn = null; drawComposer(null); return; }
     const now = () => (state && state.agents.find((x) => x.key === key)) || a;
-    const btnSign = [key, a.name, a.lead ? 1 : 0, a.running ? 1 : 0, teams && teams.starting ? 1 : 0, a.folder_shown || a.folder || ""].join("\u0001");
+    const btnSign = [key, a.name, a.lead ? 1 : 0, a.running ? 1 : 0, teams && teams.starting ? 1 : 0, teams && teams.about ? 1 : 0, a.folder_shown || a.folder || ""].join("\u0001");
     if (btnSign !== headSign) {
       headSign = btnSign; headBtns = [];
       if (teams && teams.starting && a.running) { const sv = btn("Save as setup", "qui", () => saveSetup(now())); sv.title = "Keep the crew running in " + (a.folder_shown || a.folder) + " as a setup you can start again"; headBtns.push(sv); }
       if (a.lead) { const w = btn(a.name + "'s work", "qui", () => { workFor = key; boardSign = ""; document.body.classList.add("view-board"); document.body.classList.remove("view-agent"); drawBoard(); }); w.title = "What " + a.name + " was asked, handed off, and what is still out"; headBtns.push(w); }
       // Pass 6, screen 3: another agent for this agent's crew, in its folder.
       if (teams && teams.starting) { const add = btn("Add to crew", "qui", () => addToCrew(now())); add.title = "Start another agent in " + (a.folder_shown || a.folder || "this folder") + ", in this crew"; headBtns.push(add); }
+      if (teams && teams.about) { const ab = btn("About " + a.name, "qui", () => aboutView(now())); ab.title = "What " + a.name + " is, what it can call, the files it reads, and its work: read only"; headBtns.push(ab); }
     }
     // Everything but the kept buttons is drawn again; the buttons stay where they are, last.
     for (const c of [...chead.childNodes]) if (!headBtns.includes(c)) c.remove();
@@ -809,8 +832,8 @@
       const text = JSON.stringify(screen);
       if (drawn !== text) {
         drawn = text;
-        const atBottom = term.scrollTop + term.clientHeight >= term.scrollHeight - 4;
-        term.replaceChildren(...screen.lines.map((runs, row) => {
+        const atBottom = !term.firstChild || term.firstChild.classList.contains("note") || atLatest();
+        const lineOf = (runs, more) => {
           const line = h("span");
           for (const r of runs) {
             const sp = h("span", "", r.t);
@@ -824,11 +847,21 @@
             if (r.u) sp.style.textDecoration = "underline";
             line.append(sp);
           }
-          line.append(row + 1 < screen.lines.length ? "\n" : "");
+          line.append(more ? "\n" : "");
           return line;
-        }));
+        };
+        // The history is drawn again only when it changed, or for another agent.
+        if (hist.key !== key) { hist.key = key; hist.n = null; hist.el = null; }
+        if (screen.history && screen.history_n !== hist.n) {
+          hist.n = screen.history_n;
+          hist.el = h("span", "hist");
+          hist.el.append(...screen.history.map((runs) => lineOf(runs, true)));
+        }
+        const now = h("span", "live");
+        now.append(...screen.lines.map((runs, row) => lineOf(runs, row + 1 < screen.lines.length)));
+        term.replaceChildren(...(hist.el ? [hist.el] : []), now);
         fitTerm(screen);
-        if (atBottom) term.scrollTop = term.scrollHeight;
+        if (atBottom) toLatest(); else showLatest(true);
       }
     }
     drawComposer(a);
@@ -853,6 +886,8 @@
   // Said in the project open, unless another is named.
   function said(words, ask, at) {
     const k = at === undefined ? here : at;
+    // What Lillignode did for the project since it started (its trust question answered) stays on its line.
+    const note = trustNotes.get(k); if (note && !words.includes(note)) words += " " + note;
     saidBy.set(k, [words, ask]);
     if (k === here) drawSaid(words, ask);
   }
@@ -995,8 +1030,12 @@
     const f = c.extra && c.extra.finished;
     if (f) {
       const list = h("dl", "quote parts");
-      for (const [label, k] of [["Asked", "asked"], ["Why", "why"], ["Changed", "changed"], ["Before", "before"], ["After", "after"], ["Checked", "checked"], ["Where", "path"]]) list.append(h("dt", "", label), h("dd", "", f[k] || "not given"));
-      sheet.append(list);
+      for (const [label, k] of [["Asked", "asked"], ["Why", "why"], ["Changed", "changed"], ["Before", "before"], ["After", "after"], ["Checked", "checked"], ["Where", "path"]]) {
+        const dd = h("dd", "", f[k] || "not given");
+        if (k === "path" && f.path && state && state.handoffs && state.handoffs.token) dd.append(" ", openBtn(c));
+        list.append(h("dt", "", label), dd);
+      }
+      sheet.append(list, openSaid(c));
     } else sheet.append(h("div", "quote", shownWords(c.words)));
     sheet.append(h("p", "d", "From " + (c.from || "an agent not said") + " · " + short(since(c.made_at)) + " · " + (c.state === "dismissed" ? "done" : c.state)));
     // Finished work can be sent back from its record, whether or not it waited: what to change goes with it.
@@ -1012,6 +1051,95 @@
     }
     review.replaceChildren(sheet); review.hidden = false;
     review.onclick = (e) => { if (e.target === review) closeReview(); };
+  }
+  // ---------- About an agent ----------
+  // Read only: what it is, the tool servers it can call, the instruction, memory and skill files it
+  // reads (each opens as text here), and its finished work and hand-offs. Nothing here changes a setting.
+  function aboutView(a) {
+    const review = $("review");
+    const sheet = h("div", "sheet about");
+    const top = h("div", "top"); top.append(h("h2", "", "About " + a.name), h("span", "grow"), btn("\u00d7", "qui", closeReview)); sheet.append(top);
+    const s0 = stateOf(a);
+    const facts = h("dl", "quote parts");
+    const heardAgo = since(a.reported_at != null ? a.reported_at : a.text_changed_at);
+    for (const [label, value] of [
+      ["Made by", a.vendor || "not said"],
+      ["Model", a.model ? a.model + (a.model_from ? " (read from " + a.model_from + ")" : "") : "not reported"],
+      ["Kind", a.kind_name || "a program"],
+      ["Folder", a.folder_shown || a.folder || "not said"],
+      ["State", s0 === "need" ? "Needs you" + (a.needs ? ": " + a.needs : "") : a.words || WORD[s0] || s0],
+      ["Last heard from", heardAgo == null ? "not yet" : short(heardAgo) + " ago"],
+    ]) facts.append(h("dt", "", label), h("dd", "", value));
+    sheet.append(facts);
+    const servers = h("div", "about-part"); servers.append(h("h3", "", "Tool servers it can call"), h("p", "d", "Reading\u2026"));
+    const files = h("div", "about-part"); files.append(h("h3", "", "Files it reads"), h("p", "d", "Reading\u2026"));
+    const work = h("div", "about-part"); work.append(h("h3", "", "Finished work and hand-offs"));
+    const mineCard = (c) => [a.label, a.name].includes(c.from) || [a.label, a.name].includes(c.to) || c.to_label === a.label;
+    const cards = ((state && state.handoffs && state.handoffs.cards) || []).filter(mineCard);
+    if (!cards.length) work.append(h("p", "d", "None yet."));
+    for (const c of cards) {
+      const f = c.extra && c.extra.finished;
+      const row = h("div", "li");
+      const title = shownWords(c.words).split("\n")[0];
+      const by = c.from === a.label || c.from === a.name ? "from " + a.name : "to " + a.name + (c.from ? ", from " + c.from : "");
+      row.append(sign(f ? "done" : stateOf(a) === "need" && c.state === "waiting" ? "need" : "idle"), h("span", "wk", (f ? "Finished: " : "Hand-off: ") + title), h("span", "d", by + " \u00b7 " + (c.state === "dismissed" ? "done" : c.state)), h("span", "age v", short(since(c.made_at))));
+      if (f) { const look = btn("Record", "qui", () => recordView(c)); row.append(look); if (f.path && state.handoffs.token) row.append(openBtn(c)); }
+      work.append(row);
+      if (f && f.path) work.append(openSaid(c));
+    }
+    sheet.append(servers, files, work, h("p", "d", "Read only. Nothing on this page changes a setting."));
+    review.replaceChildren(sheet); review.hidden = false;
+    review.onclick = (e) => { if (e.target === review) closeReview(); };
+    fetch("about?agent=" + a.key, { cache: "no-store", signal: AbortSignal.timeout(10000) })
+      .then((r) => (r.ok ? r.json() : r.text().then((t) => ({ problem: t }))))
+      .then((x) => {
+        servers.replaceChildren(h("h3", "", "Tool servers it can call"));
+        if (x.servers_problem || x.problem) servers.append(h("p", "d", x.servers_problem || x.problem));
+        for (const sv of x.servers || []) { const row = h("div", "li"); row.append(h("b", "", sv.name), h("span", "d", sv.scope + " \u00b7 " + sv.state), h("span", "d mono", sv.program)); servers.append(row); }
+        if (x.servers && !x.servers.length && !x.servers_problem) servers.append(h("p", "d", "None in " + (x.servers_from || "its settings") + "."));
+        else if (x.servers_from) servers.append(h("p", "d", "As " + x.servers_from + " list them."));
+        if (teams && teams.connector && (a.kind === "claude-code" || a.kind === "codex")) servers.append(h("p", "d", "Lillignode also gives it its own connector, for cards and hand-offs, while Lillignode runs it."));
+        files.replaceChildren(h("h3", "", "Files it reads"));
+        const list = x.files || [];
+        if (!list.length) files.append(h("p", "d", x.problem || "None found where " + (a.kind_name || "it") + " reads them."));
+        let group = null;
+        list.forEach((f, i) => {
+          if (f.group !== group) { group = f.group; files.append(h("h4", "", group)); }
+          const row = h("div", "li");
+          row.append(h("span", "mono", f.path), h("span", "d", f.whose), h("span", "grow"), btn("Read", "sec open", () => readAboutFile(a, i, f)));
+          files.append(row);
+        });
+      })
+      .catch(() => { servers.replaceChildren(h("h3", "", "Tool servers it can call"), h("p", "d", "Lillignode did not answer.")); files.replaceChildren(h("h3", "", "Files it reads")); });
+  }
+  // One of its files, as text, read only; Back returns to About.
+  function readAboutFile(a, i, f) {
+    const review = $("review");
+    const sheet = h("div", "sheet about");
+    const top = h("div", "top"); top.append(h("h2", "mono", f.path), h("span", "grow"), btn("Back", "qui", () => aboutView((state && state.agents.find((x) => x.key === a.key)) || a)), btn("\u00d7", "qui", closeReview)); sheet.append(top);
+    const body = h("pre", "filetext", "Reading\u2026"); sheet.append(body, h("p", "d", "Read only: " + f.group.toLowerCase() + ", in " + f.whose + "."));
+    review.replaceChildren(sheet); review.hidden = false;
+    fetch("about?agent=" + a.key + "&file=" + i + "&check=" + f.check, { cache: "no-store", signal: AbortSignal.timeout(10000) })
+      .then((r) => (r.ok ? r.json() : r.text().then((t) => ({ problem: t }))))
+      .then((x) => { body.textContent = x.problem ? x.problem : x.text + (x.cut ? "\n\n[Only the first 256 KB is shown.]" : ""); })
+      .catch(() => { body.textContent = "Lillignode did not answer."; });
+  }
+  // A file a finished record names: opened with its own program on this machine, only on this press,
+  // and only as Lillignode allows (inside the agent's folder, never a program). What happened is said.
+  const openWords = new Map();
+  function openSaid(c) { const p = h("p", "d opensaid"); p.setAttribute("role", "status"); p.dataset.card = c.id; p.textContent = openWords.get(c.id) || ""; p.hidden = !p.textContent; return p; }
+  function openBtn(c) {
+    const b = btn("Open", "sec sm open", () => {
+      if (!state || !state.handoffs || !state.handoffs.token) return;
+      b.disabled = true;
+      post("handoff", { token: state.handoffs.token, action: "open", id: c.id, check: c.check }).then((heard) => {
+        b.disabled = false;
+        openWords.set(c.id, heard.words || (heard.outcome === "sent" ? "Opened." : "Not opened."));
+        for (const p of document.querySelectorAll(".opensaid")) if (p.dataset.card === c.id) { p.textContent = openWords.get(c.id); p.hidden = false; }
+      }).catch(() => { b.disabled = false; });
+    });
+    b.title = "Open " + c.extra.finished.path + " with its own program, on the machine Lillignode runs on";
+    return b;
   }
   // Finished work, once nothing waits on it: one quiet line on the Board that opens the full record.
   function finishedLine(c) {
@@ -1219,7 +1347,7 @@
     const done = (state.handoffs ? state.handoffs.cards : []).filter((c) => c.extra && c.extra.finished && state.agents.some((x) => sameProj(x, lead) && c.from && (c.from === x.label || c.from.startsWith(x.name + " ("))));
     if (done.length) {
       const fin = h("div", "grp"); fin.append(h("p", "h3", "Finished"));
-      for (const c of done) { const li = h("button", "li rec-line"); li.type = "button"; li.title = "Open the full record"; const f = c.extra.finished; li.append(sign("done"), h("span", "wk", shownWords(c.words).split("\n")[0].replace(/^Result: /, "")), h("span", "age v", ago(c.made_at))); li.addEventListener("click", () => recordView(c)); fin.append(li); if (f.path) fin.append(h("p", "d mono", f.path)); }
+      for (const c of done) { const li = h("button", "li rec-line"); li.type = "button"; li.title = "Open the full record"; const f = c.extra.finished; li.append(sign("done"), h("span", "wk", shownWords(c.words).split("\n")[0].replace(/^Result: /, "")), h("span", "age v", ago(c.made_at))); li.addEventListener("click", () => recordView(c)); fin.append(li); if (f.path) { const where = h("p", "d mono", f.path + " "); if (state && state.handoffs && state.handoffs.token) where.append(openBtn(c)); fin.append(where, openSaid(c)); } }
       box.append(fin);
     }
     const out = h("div", "grp"); out.append(h("p", "h3", "Still out"));
@@ -1467,12 +1595,14 @@
   function questionCard(a) {
     const q = a.question;
     const card = h("div", "card qcard"); card.tabIndex = 0; card.dataset.id = "q:" + a.key;
-    const ti = h("div", "ti"); ti.append(sign("need"), h("span", "", a.name + (q && q.certain ? " asks" : " needs you")));
+    const trust = q && q.certain && q.about === "trust-folder";
+    const ti = h("div", "ti"); ti.append(sign("need"), h("span", "", trust ? (a.kind_name || a.name) + " asks: trust this folder?" : a.name + (q && q.certain ? " asks" : " needs you")));
     const who = h("div", "who"); who.append(ico(progOf(a), a.lead), h("span", "", a.label));
     card.append(ti, who);
     if (q && q.certain) {
-      // What it asks about, then the question: both as the agent shows them.
-      card.append(h("div", "quote", [...(q.context || []), q.text].join("\n")));
+      // What it asks about, then the question: both as the agent shows them. A trust question: the folder it names.
+      if (trust) { const f = h("div", "quote mono", q.folder || proj(a)); card.append(f, h("p", "d", "It asks before it reads, edits or runs anything in this folder. Its answer is kept by " + (a.kind_name || a.name) + ", not by Lillignode.")); }
+      else card.append(h("div", "quote", [...(q.context || []), q.text].join("\n")));
       const acts = h("div", "acts opts");
       for (const c of q.choices) {
         const b = btn(c.label, c.marked ? "pri" : "sec", () => answer(a, q, c), answering.has(a.key) ? "Sending…" : (state && state.typing ? "" : "This page cannot type to your agents."));
@@ -1482,6 +1612,8 @@
         if (c.stops_asking) acts.append(h("p", "stops", c.stops_asking === "always" ? "Stops all future asks: " + a.name + " runs without you." : "Stops asks for the rest of this session: " + a.name + " runs without you until it restarts."));
       }
       card.append(acts);
+      // Its own screen, for a closer look: quiet, beside the answer, never instead of it.
+      const look = h("div", "acts"); const open = btn("Open " + a.name, "qui", () => openToAnswer(a.key)); open.title = "Show " + a.name + "'s pane"; look.append(open); card.append(look);
     } else {
       card.append(h("p", "d", (a.words ? a.words + ". " : "") + "Lillignode could not read its options with certainty."));
       const acts = h("div", "acts"); const open = btn("Open " + a.name, "pri", () => openToAnswer(a.key)); open.title = "Show " + a.name + "'s pane, ready for you to answer there"; acts.append(open); card.append(acts);
@@ -1517,6 +1649,15 @@
   function onEvents(events) {
     // The engine's "agent started": the switch, on the start page.
     if (events.some((ev) => ev.what === "agent-started") && !$("start").hidden) scene.flip();
+    // Claude Code's trust question for a folder Lillignode had just made empty, answered: said on that project's line.
+    for (const ev of events.filter((e) => e.what === "trusted-new-folder")) {
+      const a = state ? state.agents.find((x) => x.key === ev.agent || x.label === ev.label) : null;
+      if (!a) continue;
+      const k = projKey(a), was = saidBy.get(k);
+      const words = (a.kind_name || "Claude Code") + " asked whether to trust the new empty folder; Lillignode answered yes for " + a.name + ".";
+      trustNotes.set(k, words);
+      said(was && was[0] ? was[0] : "", null, k);
+    }
   }
 
   // ---------- the "?" panel: what the signs mean, the Gnomes switch ----------
@@ -1556,10 +1697,27 @@
       ns.addEventListener("click", () => { const on = notifyChoice() !== "on"; setNotify(on); ns.setAttribute("aria-checked", String(on)); });
       nl.append(h("span", "", "Notify me when I'm needed, while this page is not in front"), ns);
       g.append(nl);
+      g.append(h("p", "d", "A notification from your browser when an agent asks you something or a hand-off waits for you. Clicking it opens that card. Off unless you turn it on."));
       if (notifyChoice() === "on" && Notification.permission === "denied") g.append(h("p", "d", "Your browser blocks this page's notifications; its site settings allow them."));
     }
     if (gnomes.reduced) g.append(h("p", "d", "Off while this device asks for reduced motion."));
     sheet.append(g);
+    if (teams && teams.starting) {
+      const t = h("div", "grp"); const tl = h("div", "li");
+      const ts = h("button", "sw"); ts.type = "button"; ts.setAttribute("role", "switch"); ts.setAttribute("aria-checked", String(!!teams.trust_new_folders)); ts.setAttribute("aria-label", "Trust new empty folders for Claude Code");
+      const tw = h("p", "d", "When Lillignode makes a project's folder, empty, in the same start, it answers Claude Code's question whether to trust it with Yes. Never for a folder that was there before or has anything in it. Nothing is written into Claude Code's settings."); tw.setAttribute("role", "status");
+      ts.addEventListener("click", () => {
+        const on = ts.getAttribute("aria-checked") !== "true"; ts.disabled = true;
+        post("start", { token: teams.starting, run: String(state ? state.run : ""), trust_new_folders: on }).then((heard) => {
+          ts.disabled = false;
+          if (heard.outcome !== "sent") { tw.textContent = heard.words; return; }
+          readTeams().then(() => { ts.setAttribute("aria-checked", String(!!(teams && teams.trust_new_folders))); tw.textContent = heard.words; });
+        });
+      });
+      tl.append(h("span", "", "Trust new empty folders for Claude Code"), ts);
+      t.append(tl, tw);
+      sheet.append(t);
+    }
     const can = h("div", "grp");
     const words = [state && state.typing ? "This page can type to your agents." : "This page cannot type to your agents.", state && state.acting ? "It can act on the Board." : "", state && state.handoffs && state.handoffs.token ? "It can approve hand-offs." : ""].filter(Boolean).join(" ");
     can.append(h("p", "d", words));
@@ -1705,7 +1863,16 @@
   // its vendor and its model. "Use it" is remembered; "Back" shows it again next time.
   const USED_SEEN = "lillignode-used-seen";
   let usedShown = false;
+  function usedNote(kinds) {
+    let seen = false; try { seen = localStorage.getItem(USED_SEEN) === "1"; } catch {}
+    if (seen) return "";
+    try { localStorage.setItem(USED_SEEN, "1"); } catch {}
+    return " " + [...new Set(kinds)].map(usedLine).join(" ") + " Every message is spent from that agent's own account.";
+  }
+  // Was a sheet over the page after the first start; now a line in the project (usedWords), and the
+  // notification offer is the "?" page's switch.
   function firstStart() {
+    return;
     if (usedShown || !state || !state.agents.length) return;
     // After the agents' own sign-in commands have answered (a few seconds at most), so the lines say what they reported.
     const waiting = !teams || (performance.now() < 7000 && (teams.agents || []).some((k) => k.found && VENDOR[k.name] && k.name !== "Grok Build" && !k.sign_in));
@@ -1728,7 +1895,7 @@
     // Notifications: offered once, here. Off until the person says yes.
     if (askNotify) {
       const n = h("div", "grp notify-offer"); n.append(h("p", "h3", "Tell you when you're needed"));
-      n.append(h("p", "", "A Windows notification when an agent asks you something or a hand-off waits for you, while this page is not in front. Clicking it opens that card."));
+      n.append(h("p", "", "A notification from your browser when an agent asks you something or a hand-off waits for you, while this page is not in front. Clicking it opens that card."));
       const say = h("p", "d", "Off unless you say yes. The \"?\" page turns it off again.");
       const yes = btn("Notify me", "sec", () => { setNotify(true); say.textContent = "On. Your browser asks once whether this page may notify you."; yes.disabled = true; no.disabled = true; });
       const no = btn("Not now", "qui", () => { setNotify(false); say.textContent = "Off. The \"?\" page turns it on."; yes.disabled = true; no.disabled = true; });
@@ -1910,7 +2077,7 @@
   function drawStart() {
     start.replaceChildren();
     const mid = h("div", "mid");
-    mid.append(...(np ? newProjectForm() : homeColumn()));
+    mid.append(...(np && !np.fromHome ? newProjectForm() : homeColumn()));
     const sc = scene.into();
     start.classList.toggle("scene-full", !!sc);
     if (sc) start.append(sc, mid); else start.append(mid);
@@ -1924,15 +2091,18 @@
     const field = h("input"); field.id = "start-input"; field.placeholder = "What are you building?"; field.value = startTyped; field.autocomplete = "off";
     field.setAttribute("aria-label", "What are you building?");
     const hint = h("p", "hint", startHint); hint.setAttribute("role", "status"); hint.hidden = !startHint;
-    field.addEventListener("input", () => { startTyped = field.value; if (startHint) { startHint = ""; hint.hidden = true; } });
+    // Before Enter: what it will do, in one line (goLine).
+    const gl = h("div", "goline"); gl.setAttribute("role", "status"); gl.setAttribute("aria-live", "polite"); ui.go = gl;
+    field.addEventListener("input", () => { startTyped = field.value; if (startHint) { startHint = ""; hint.hidden = true; } planQuick(); });
     field.addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.repeat && !e.isComposing) { e.preventDefault(); go(); } });
     const goBtn = h("button", "go", "→"); goBtn.type = "button"; goBtn.setAttribute("aria-label", "Make a project of this"); goBtn.addEventListener("click", go);
     inp.append(field, goBtn);
-    out.push(inp, hint);
+    out.push(inp, gl, hint);
+    setTimeout(drawGoLine, 0);
     // Starter sentences the person finishes in their own words.
     const starters = h("div", "starters");
     for (const w of ["Work in a folder on my computer…", "Fix the failing tests in…", "Review what changed in…", "Plan a new feature for…"]) {
-      starters.append(btn(w, "sec", () => { field.value = w.replace("…", " "); startTyped = field.value; field.focus(); field.setSelectionRange(field.value.length, field.value.length); }));
+      starters.append(btn(w, "sec", () => { field.value = w.replace("…", " "); startTyped = field.value; planQuick(); field.focus(); field.setSelectionRange(field.value.length, field.value.length); }));
     }
     out.push(starters);
     const list = projectList();
@@ -2000,7 +2170,58 @@
       return;
     }
     startHint = "";
-    openNewProject({ words });
+    // What the line under the box said is what Enter does: the project starts. Anything in the way
+    // opens the full form, where it is said.
+    if (np && np.busy) return;
+    if (!quick || quick.first !== startTyped) { clearTimeout(quickTimer); quick = makeNp({ words: startTyped }); drawGoLine(); }
+    // Pressed before the name was checked: started as soon as it is, or the form if no answer comes.
+    if (!quick.check) {
+      const n = quick;
+      checkFor(n, () => { drawGoLine(); if (quick === n) go(); });
+      setTimeout(() => { if (quick === n && !n.check) openNewProject({ words, more: false }); }, 4000);
+      return;
+    }
+    if (!quickReady()) { const n = quick; openNewProject({ words, more: false }); np.name = n.name; np.check = null; refreshForm(); checkName(); return; }
+    np = quick; quick = null; np.fromHome = true;
+    startProject();
+  }
+  // The line under Home's box: the name, "Makes <folder>", who starts, and More for the whole form.
+  let quick = null, quickTimer = 0;
+  function planQuick() {
+    clearTimeout(quickTimer);
+    const words = startTyped.trim();
+    const list = teams && teams.teams ? teams.teams : [];
+    if (!words || list.some((t) => t.name.toLowerCase() === words.toLowerCase())) { quick = null; drawGoLine(); return; }
+    quickTimer = setTimeout(() => {
+      quick = makeNp({ words: startTyped });
+      drawGoLine();
+      checkFor(quick, drawGoLine);
+    }, 150);
+  }
+  // Ready to start from the line: the name checked, nothing in the way.
+  function quickReady() { return !!quick && !!quick.check && !quick.check.exists && !quick.check.problem && !crewTroubleOf(quick) && !!(teams && teams.starting); }
+  function trustsLine(n) { return !!(teams && teams.trust_new_folders) && !n.picked && n.members.some((m) => m.kind === "Claude Code") ? "Trusts the new empty folder for Claude Code" : ""; }
+  function drawGoLine() {
+    const gl = ui.go; if (!gl || !gl.isConnected) return;
+    gl.replaceChildren();
+    const words = startTyped.trim();
+    const setup = (teams && teams.teams ? teams.teams : []).find((t) => t.name.toLowerCase() === words.toLowerCase());
+    if (setup) { gl.append(h("span", "d", "Enter opens the saved setup " + setup.name + ".")); gl.hidden = false; return; }
+    if (!quick || !words) { gl.hidden = true; return; }
+    gl.hidden = false;
+    const c = quick.check, trouble = crewTroubleOf(quick);
+    const home = teams && teams.projects_folder ? teams.projects_folder : "";
+    const folder = c ? c.folder : home ? home.replace(/[\\/]+$/, "") + (home.includes("/") && !home.includes("\\") ? "/" : "\\") + quick.name : "";
+    gl.append(h("b", "", quick.name), h("span", "dot", "·"), h("span", "d", "Makes"), Object.assign(h("span", "mono path", folder), { title: folder }));
+    const [what] = crewSummaryOf(quick);
+    gl.append(h("span", "dot", "·"), h("span", "", "Starts " + what));
+    const t = trustsLine(quick); if (t) gl.append(h("span", "dot", "·"), h("span", "d", t));
+    const more = h("button", "lnk", "More"); more.type = "button"; more.title = "Everything Start sets up: agents, names, the lead, the first message";
+    more.addEventListener("click", () => { const n = quick || makeNp({ words: startTyped }); n.more = true; np = n; quick = null; drawStart(); focusName(); checkName(); });
+    gl.append(h("span", "grow"), more);
+    const why = (c && (c.problem || (c.exists ? "There is already a folder of that name: Enter opens the form." : ""))) || trouble;
+    if (why) gl.append(h("p", "bad", why));
+    else if (!(teams && teams.starting)) gl.append(h("p", "bad", "This page may not start projects: \"page_can_start\" is off in Lillignode's settings."));
   }
 
   // ---------- New project (pass 11): a name and Start; everything else under More ----------
@@ -2012,7 +2233,16 @@
     return (kept.length ? kept : w).slice(0, 4).join("-").replace(/-+/g, "-").replace(/^-|-$/g, "").slice(0, 40) || "new-project";
   }
   function foundKinds() { return (teams && teams.agents ? teams.agents : []).filter((k) => k.found); }
-  function openNewProject({ words = "", team = null } = {}) {
+  function openNewProject({ words = "", team = null, more } = {}) {
+    np = makeNp({ words, team });
+    if (more !== undefined) np.more = more || !!team;
+    quick = null;
+    if (start.hidden) showHome(); else drawStart();
+    focusName();
+    checkName();
+  }
+  // A New project as it would start: its name from the words, the crew used last (or one Claude Code).
+  function makeNp({ words = "", team = null } = {}) {
     const found = foundKinds();
     let members = [], remembered = false;
     if (team) {
@@ -2025,18 +2255,16 @@
       if (last.length) { remembered = true; members = last.map((kind) => ({ kind, name: "" })); }
       else { const first = ["Claude Code", "Codex", "Grok Build"].map((n) => found.find((f) => f.name === n)).find(Boolean) || found[0]; if (first) members = [{ kind: first.name, name: "" }]; }
     }
-    np = { name: suggestName(words || (team && team.name) || ""), edited: false, first: words, picked: null, typing: false, more: !!team, check: null, problem: "", members, leadAt: 0, remembered, team, busy: false };
-    nameMembers();
-    if (start.hidden) showHome(); else drawStart();
-    focusName();
-    checkName();
+    const made = { name: suggestName(words || (team && team.name) || ""), edited: false, first: words, picked: null, typing: false, more: !!team, check: null, problem: "", members, leadAt: 0, remembered, team, busy: false };
+    nameMembers(made);
+    return made;
   }
   function focusName() { const f = $("np-name"); if (f) { f.focus({ preventScroll: true }); f.select(); } }
   // Each member a name of its own, never one an open agent has: "claude", then "claude-2".
-  function nameMembers() {
+  function nameMembers(of = np) {
     const taken = openNames();
-    for (const m of np.members) if (m.name) taken.add(m.name.toLowerCase());
-    for (const m of np.members) {
+    for (const m of of.members) if (m.name) taken.add(m.name.toLowerCase());
+    for (const m of of.members) {
       if (m.name) continue;
       const base = SHORT[m.kind] || String(m.kind).toLowerCase().replace(/[^a-z0-9]+/g, "-");
       let k = 1, name = base;
@@ -2046,6 +2274,20 @@
   }
   // What a name would make, asked of Lillignode as it is typed: nothing is made until Start.
   let checkTimer = 0, checkSeq = 0;
+  // The same check for the line under Home's box, which has no form yet.
+  let quickSeq = 0;
+  function checkFor(n, then) {
+    if (!n || !teams || !teams.starting) return;
+    const seq = ++quickSeq, name = n.name;
+    fetch("project", { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: teams.starting, name }), signal: AbortSignal.timeout(5000) })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((c) => {
+        if (seq !== quickSeq || n !== quick) return;
+        if (c && c.exists && !projectAtFolder(c.folder)) { const m = n.name.match(/^(.*?)(?:-(\d+))?$/); n.name = m[1] + "-" + ((Number(m[2]) || 1) + 1); return checkFor(n, then); }
+        n.check = c; then();
+      })
+      .catch(() => {});
+  }
   function checkName() {
     clearTimeout(checkTimer);
     checkTimer = setTimeout(() => {
@@ -2069,7 +2311,8 @@
   // The project at a folder, if Lillignode knows it as one.
   function projectAtFolder(folder) { const k = folderKey(folder); return k ? projectList().find((p) => p.key === k) || null : null; }
   // Why Start cannot run for the crew as set: no agent found, or one not signed in. Said, and Start is off.
-  function crewTrouble() {
+  function crewTrouble() { return crewTroubleOf(np); }
+  function crewTroubleOf(np) {
     const known = teams && teams.agents ? teams.agents : [];
     if (!known.some((k) => k.found)) return "No agent was found on this machine. Install Claude Code, Codex or Grok Build, then reload this page.";
     if (!np.members.length) return "Pick at least one agent under More.";
@@ -2089,7 +2332,8 @@
     if (np.members.length > 12) return "A project starts with at most 12 agents.";
     return "";
   }
-  function crewSummary() {
+  function crewSummary() { return crewSummaryOf(np); }
+  function crewSummaryOf(np) {
     const by = new Map(); for (const m of np.members) by.set(m.kind, (by.get(m.kind) || 0) + 1);
     const what = [...by].map(([k, n]) => n + " " + k).join(", ");
     const lead = np.members[np.leadAt];
@@ -2232,6 +2476,7 @@
       const [what, more] = crewSummary();
       ui.starts.append(crewIcons(np.members.map((m) => progOfName(m.kind)), true), h("b", "", what));
       if (more) ui.starts.append(h("span", "d", more));
+      const t = trustsLine(np); if (t) ui.starts.append(h("span", "d trusts", "· " + t));
     }
     ui.starts.append(h("span", "grow"));
     const mb = h("button", "more" + (np.more ? " open" : ""), "More"); mb.type = "button"; mb.setAttribute("aria-expanded", String(np.more));
@@ -2267,7 +2512,7 @@
   // Start: the keeper reaches and switches on, the folder is made and the crew starts, then the
   // project opens. The first message waits in the lead's box for Send.
   function startProject() {
-    if (!np || ui.start.disabled) return;
+    if (!np || (!np.fromHome && ui.start.disabled)) return;
     const members = [np.members[np.leadAt], ...np.members.filter((_, i) => i !== np.leadAt)].map((m) => ({ kind: m.kind, name: m.name.trim() }));
     const body = np.picked ? { folder: np.picked, members, create: false } : { project: np.name.trim(), members };
     const first = np.first.trim();
@@ -2278,8 +2523,9 @@
     Promise.all([post("start", { token: teams.starting, run: String(state ? state.run : ""), ...body }), flipped]).then(([heard]) => {
       if (!np) return;
       np.busy = false;
-      if (heard.outcome !== "sent") { np.problem = heard.words; refreshForm(); return; }
+      if (heard.outcome !== "sent") { np.problem = heard.words; if (np.fromHome) { np.fromHome = false; drawStart(); } else refreshForm(); return; }
       try { localStorage.setItem(LAST_CREW, JSON.stringify(kinds)); } catch {}
+      heard.words += usedNote(kinds);
       np = null; startTyped = "";
       readTeams();
       const until = Date.now() + 15000;

@@ -168,6 +168,11 @@ pub struct Config {
     /// The page may offer a notification, with a sound, when an agent comes
     /// to need you. Off unless `"page_notify": true`.
     pub page_notify: bool,
+    /// When Lillignode itself makes a project's folder, empty, in a start,
+    /// it answers Claude Code's question whether to trust that folder with
+    /// its Yes, for the person. On unless `"trust_new_folders": false`;
+    /// never for a folder that was there before.
+    pub trust_new_folders: bool,
     /// What a settings file with a mistake in it names for another
     /// program: withheld from agents all the same.
     pub withheld_anyway: Vec<String>,
@@ -305,6 +310,7 @@ impl Default for Config {
             page_settings: false,
             lead_gnomes: None,
             page_notify: false,
+            trust_new_folders: true,
             withheld_anyway: Vec::new(),
             board_adapter: None,
             helper: None,
@@ -374,6 +380,7 @@ struct File {
     page_settings: Option<bool>,
     lead_gnomes: Option<std::path::PathBuf>,
     page_notify: Option<bool>,
+    trust_new_folders: Option<bool>,
     board_adapter: Option<BoardAdapter>,
     helper: Option<BoardAdapter>,
     claude_background: Option<OnOrProgram>,
@@ -451,6 +458,7 @@ fn parse(text: &str) -> Result<Config, String> {
         }
         on => on.unwrap_or(false),
     };
+    config.trust_new_folders = file.trust_new_folders.unwrap_or(true);
     config.page_can_start = match file.page_can_start {
         // Said, so the user does not look for buttons that are not there.
         Some(true) if !config.page => {
@@ -655,6 +663,49 @@ pub fn set_projects_folder(dir: &Path, folder: &Path) -> Result<(), String> {
     let changed = format!("{}{}{}", &text[..open], value, &text[close + 1..]);
     parse(&changed).map_err(|why| format!("the settings would not read after the change ({why})"))?;
     std::fs::write(&path, changed).map_err(|e| format!("{} could not be written ({e})", path.display()))
+}
+
+/// Sets `"trust_new_folders"` in the settings file to `on`, changing only
+/// that value (or adding it), and keeping every other byte.
+pub fn set_trust_new_folders(dir: &Path, on: bool) -> Result<(), String> {
+    const KEY: &str = "\"trust_new_folders\"";
+    let path = dir.join(FILE);
+    let value = if on { "true" } else { "false" };
+    let text =
+        match std::fs::read_to_string(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => format!("{{\n  {KEY}: {value}\n}}\n"),
+            Err(e) => return Err(format!("the settings file could not be read ({e})")),
+            Ok(text) => {
+                let parsed: serde_json::Value = serde_json::from_str(&text)
+                    .map_err(|_| "the settings file is not valid JSON".to_string())?;
+                let Some(object) = parsed.as_object() else {
+                    return Err("the settings file is not a list of settings".to_string());
+                };
+                match object.get("trust_new_folders") {
+                    Some(serde_json::Value::Bool(was)) => {
+                        let odd = "the settings file names \"trust_new_folders\" in a way not understood";
+                        let key = text.find(KEY).ok_or(odd)?;
+                        let after = key + KEY.len();
+                        let colon = after + text[after..].find(':').ok_or(odd)?;
+                        let old = if *was { "true" } else { "false" };
+                        let at = colon + 1 + text[colon + 1..].find(old).ok_or(odd)?;
+                        format!("{}{value}{}", &text[..at], &text[at + old.len()..])
+                    }
+                    Some(_) => return Err(
+                        "the settings file names \"trust_new_folders\" as something other than true or false"
+                            .to_string(),
+                    ),
+                    None => {
+                        let brace = text.find('{').ok_or("the settings file has no opening brace")?;
+                        let comma = if object.is_empty() { "" } else { "," };
+                        format!("{}{{\n  {KEY}: {value}{comma}{}", &text[..brace], &text[brace + 1..])
+                    }
+                }
+            }
+        };
+    parse(&text).map_err(|why| format!("the settings would not read after the change ({why})"))?;
+    std::fs::create_dir_all(dir).map_err(|e| format!("{} could not be made ({e})", dir.display()))?;
+    std::fs::write(&path, text).map_err(|e| format!("{} could not be written ({e})", path.display()))
 }
 
 /// Returns the settings to use and, if the file was there but unusable, what

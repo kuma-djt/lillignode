@@ -262,6 +262,202 @@ pub fn model_of(kind_name: &str, args: &[String], folder: &Path) -> Option<(Stri
     found.and_then(|m| clean(&m)).map(|m| (m, "its settings file"))
 }
 
+/// A file an agent reads besides the person's words: its instructions, its
+/// memory, a skill, a helper agent or a command. Found only by the names the
+/// agent itself reads, so nothing else (a credential file, say) is ever listed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentFile {
+    /// "Instructions", "Memory", "Skills", "Helper agents" or "Commands".
+    pub group: &'static str,
+    /// "this project" or "its own folder".
+    pub whose: &'static str,
+    pub path: PathBuf,
+}
+
+/// At most this many files are listed for one agent.
+const MOST_FILES: usize = 200;
+/// At most this much of one file is shown.
+const MOST_SHOWN: u64 = 256 * 1024;
+
+/// Claude Code's name for a project's own folder under its `projects`: the
+/// path with every letter that is not a plain letter or digit made a dash.
+pub fn claude_project_name(folder: &Path) -> String {
+    folder.display().to_string().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect()
+}
+
+/// The files an agent of this kind reads, in `folder` (and the folders above
+/// it, for instructions) and in its own settings folder. Only files there now.
+pub fn agent_files(kind_name: &str, folder: &Path) -> Vec<AgentFile> {
+    let env_dir = |name: &str| std::env::var_os(name).filter(|d| !d.is_empty()).map(PathBuf::from);
+    match kind_name {
+        "Claude Code" => {
+            let own = env_dir("CLAUDE_CONFIG_DIR").unwrap_or_else(|| home().join(".claude"));
+            claude_files(folder, &own)
+        }
+        "Codex" => {
+            let own = env_dir("CODEX_HOME").unwrap_or_else(|| home().join(".codex"));
+            codex_files(folder, &own)
+        }
+        _ => {
+            let mut found = Vec::new();
+            up_from(folder, &["AGENTS.md"], &mut found);
+            found
+        }
+    }
+}
+
+/// Claude Code's: CLAUDE.md here and above, its own CLAUDE.md, this project's
+/// memory, and skills, helper agents and commands in both places.
+pub fn claude_files(folder: &Path, own: &Path) -> Vec<AgentFile> {
+    let mut found = Vec::new();
+    up_from(folder, &["CLAUDE.md", "CLAUDE.local.md"], &mut found);
+    add(&mut found, "Instructions", "this project", folder.join(".claude").join("CLAUDE.md"));
+    add(&mut found, "Instructions", "its own folder", own.join("CLAUDE.md"));
+    let memory = own.join("projects").join(claude_project_name(folder)).join("memory");
+    for f in files_in(&memory, "md") {
+        add(&mut found, "Memory", "its own folder", f);
+    }
+    for (whose, base) in [("this project", folder.join(".claude")), ("its own folder", own.to_path_buf())] {
+        for skill in folders_in(&base.join("skills")) {
+            add(&mut found, "Skills", whose, skill.join("SKILL.md"));
+        }
+        for f in files_in(&base.join("agents"), "md") {
+            add(&mut found, "Helper agents", whose, f);
+        }
+        for f in files_in(&base.join("commands"), "md") {
+            add(&mut found, "Commands", whose, f);
+        }
+    }
+    found.truncate(MOST_FILES);
+    found
+}
+
+/// Codex's: AGENTS.md here and above, its own AGENTS.md, its skills and prompts.
+pub fn codex_files(folder: &Path, own: &Path) -> Vec<AgentFile> {
+    let mut found = Vec::new();
+    up_from(folder, &["AGENTS.override.md", "AGENTS.md"], &mut found);
+    add(&mut found, "Instructions", "its own folder", own.join("AGENTS.override.md"));
+    add(&mut found, "Instructions", "its own folder", own.join("AGENTS.md"));
+    for (whose, base) in [("this project", folder.join(".codex")), ("its own folder", own.to_path_buf())] {
+        for skill in folders_in(&base.join("skills")) {
+            add(&mut found, "Skills", whose, skill.join("SKILL.md"));
+        }
+    }
+    for f in files_in(&own.join("prompts"), "md") {
+        add(&mut found, "Commands", "its own folder", f);
+    }
+    found.truncate(MOST_FILES);
+    found
+}
+
+fn add(found: &mut Vec<AgentFile>, group: &'static str, whose: &'static str, path: PathBuf) {
+    if path.is_file() && !found.iter().any(|f| f.path == path) {
+        found.push(AgentFile { group, whose, path });
+    }
+}
+
+/// Instruction files of these names in `folder` and each folder above it.
+fn up_from(folder: &Path, names: &[&str], found: &mut Vec<AgentFile>) {
+    for (n, dir) in folder.ancestors().enumerate() {
+        for name in names {
+            add(
+                found,
+                "Instructions",
+                if n == 0 { "this project" } else { "a folder above it" },
+                dir.join(name),
+            );
+        }
+    }
+}
+
+fn files_in(dir: &Path, ext: &str) -> Vec<PathBuf> {
+    let mut all: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map(|d| {
+            d.flatten()
+                .map(|e| e.path())
+                .filter(|p| p.is_file() && p.extension().is_some_and(|e| e.eq_ignore_ascii_case(ext)))
+                .collect()
+        })
+        .unwrap_or_default();
+    all.sort();
+    all
+}
+
+fn folders_in(dir: &Path) -> Vec<PathBuf> {
+    let mut all: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map(|d| d.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect())
+        .unwrap_or_default();
+    all.sort();
+    all
+}
+
+/// What the About page shows of an agent besides what the page already has:
+/// the tool servers it can call, as its own settings list them, and its files.
+/// Read only; nothing is run and nothing is changed.
+pub fn about(kind_name: &str, folder: &Path) -> Value {
+    let (servers, read_from) = match kind_name {
+        "Claude Code" => {
+            (claude(&claude_file(), folder).map(|(s, _)| s), "its settings file and this project's .mcp.json")
+        }
+        "Codex" => (codex(&codex_file(), folder).map(|(s, _)| s), "its settings file"),
+        "Grok Build" => (
+            Err("Grok Build says its servers only through its own list command, which is not run from here"
+                .to_string()),
+            "",
+        ),
+        _ => (Err("Lillignode does not know where this program keeps its servers".to_string()), ""),
+    };
+    let (servers, problem) = match servers {
+        Ok(found) => (found, Value::Null),
+        Err(why) => (Vec::new(), Value::String(why)),
+    };
+    serde_json::json!({
+        "servers": servers.iter().map(|s| serde_json::json!({
+            "name": s.name, "scope": s.scope, "state": s.state, "program": s.program,
+        })).collect::<Vec<_>>(),
+        "servers_from": read_from,
+        "servers_problem": problem,
+        "files": agent_files(kind_name, folder).iter().map(|f| serde_json::json!({
+            "group": f.group, "whose": f.whose, "path": shown_path(&f.path), "check": path_check(&f.path),
+        })).collect::<Vec<_>>(),
+    })
+}
+
+/// A short check of a listed file's path, so a file is read only as the
+/// page was shown it.
+fn path_check(path: &Path) -> String {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    path.hash(&mut hasher);
+    format!("{:016x}", hasher.finish())
+}
+
+/// One of the files `about` listed, by its place in that list, for reading
+/// only. `check` is the check the list gave it: if the list has changed
+/// since, nothing is read.
+pub fn about_file(kind_name: &str, folder: &Path, at: usize, check: &str) -> Value {
+    let files = agent_files(kind_name, folder);
+    let Some(file) = files.get(at).filter(|f| path_check(&f.path) == check) else {
+        return serde_json::json!({ "problem": "That list has changed since it was shown. Look again." });
+    };
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    let read = std::fs::File::open(&file.path).and_then(|f| f.take(MOST_SHOWN + 1).read_to_end(&mut bytes));
+    if let Err(e) = read {
+        return serde_json::json!({ "problem": format!("{} could not be read ({e}).", shown_path(&file.path)) });
+    }
+    let cut = bytes.len() as u64 > MOST_SHOWN;
+    bytes.truncate(MOST_SHOWN as usize);
+    if bytes.contains(&0) {
+        return serde_json::json!({ "problem": format!("{} is not text.", shown_path(&file.path)) });
+    }
+    serde_json::json!({
+        "path": shown_path(&file.path),
+        "text": String::from_utf8_lossy(&bytes),
+        "cut": cut,
+    })
+}
+
 /// Every agent kind Lillignode knows that is on this machine, for `folder`.
 pub fn read_all(folder: &Path) -> Vec<Listing> {
     let mut all = Vec::new();
@@ -680,6 +876,80 @@ pub fn from_list(agent: &str, text: &str) -> Result<Vec<Server>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The About page lists an agent's own files by the names it reads, here and in its own folder,
+    /// and nothing else there; a file is read only as listed, and only as text.
+    #[test]
+    fn an_agents_files_are_found_by_the_names_it_reads_and_nothing_else() {
+        let root = std::env::temp_dir().join(format!("lillignode-about-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let folder = root.join("work").join("shop");
+        let own = root.join("own");
+        let write = |p: PathBuf, t: &str| {
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, t).unwrap();
+        };
+        write(folder.join("CLAUDE.md"), "be brief");
+        write(root.join("work").join("CLAUDE.md"), "above");
+        write(folder.join(".claude").join("skills").join("tidy").join("SKILL.md"), "tidy");
+        write(folder.join(".claude").join("settings.json"), "{}");
+        write(own.join("CLAUDE.md"), "mine");
+        write(own.join(".credentials.json"), "secret");
+        write(own.join("agents").join("reviewer.md"), "review");
+        write(
+            own.join("projects").join(claude_project_name(&folder)).join("memory").join("MEMORY.md"),
+            "remember",
+        );
+        write(own.join("projects").join("other-project").join("memory").join("MEMORY.md"), "not this one");
+        let found = claude_files(&folder, &own);
+        let names: Vec<(&str, &str, String)> = found
+            .iter()
+            .map(|f| {
+                (
+                    f.group,
+                    f.whose,
+                    f.path.strip_prefix(&root).unwrap().display().to_string().replace('\\', "/"),
+                )
+            })
+            .collect();
+        assert_eq!(
+            names,
+            [
+                ("Instructions", "this project", "work/shop/CLAUDE.md".to_string()),
+                ("Instructions", "a folder above it", "work/CLAUDE.md".to_string()),
+                ("Instructions", "its own folder", "own/CLAUDE.md".to_string()),
+                (
+                    "Memory",
+                    "its own folder",
+                    format!("own/projects/{}/memory/MEMORY.md", claude_project_name(&folder))
+                ),
+                ("Skills", "this project", "work/shop/.claude/skills/tidy/SKILL.md".to_string()),
+                ("Helper agents", "its own folder", "own/agents/reviewer.md".to_string()),
+            ]
+        );
+        assert!(
+            !found.iter().any(|f| f.path.to_string_lossy().contains("credentials")),
+            "never a credential file"
+        );
+        // Read only as listed: by its place and its check.
+        let check = path_check(&found[0].path);
+        let read = |at: usize, check: &str| {
+            let files = claude_files(&folder, &own);
+            files
+                .get(at)
+                .filter(|f| path_check(&f.path) == check)
+                .map(|f| std::fs::read_to_string(&f.path).unwrap())
+        };
+        assert_eq!(read(0, &check).as_deref(), Some("be brief"));
+        assert_eq!(read(1, &check), None, "another place with the first one's check reads nothing");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn claude_codes_name_for_a_projects_folder_makes_every_other_letter_a_dash() {
+        assert_eq!(claude_project_name(Path::new(r"C:\work\shop")), "C--work-shop");
+        assert_eq!(claude_project_name(Path::new("/home/x/my app")), "-home-x-my-app");
+    }
     use serde_json::json;
 
     fn scratch(name: &str) -> PathBuf {

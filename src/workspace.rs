@@ -159,6 +159,12 @@ impl Entry {
         }
     }
 
+    /// The model that wrote the latest reply in the agent's conversation
+    /// record, while that record is read (cost on). None otherwise.
+    pub fn record_model(&self) -> Option<&str> {
+        self.usage.as_ref().and_then(cost::Reader::last_model)
+    }
+
     /// What the agent's conversation has used so far, or why that is not
     /// known. Read only for Claude Code, running or not: the cost
     /// belongs to the conversation, which outlives the program.
@@ -710,6 +716,11 @@ impl<B: AgentBackend> Workspace<B> {
 
     pub fn entries(&self) -> &[Entry] {
         &self.entries
+    }
+
+    /// Each open agent, to read its terminal where reading moves it (its history).
+    pub fn entries_mut(&mut self) -> impl Iterator<Item = &mut Entry> {
+        self.entries.iter_mut()
     }
 
     /// Where the agent with this key is in the list now. None once it has

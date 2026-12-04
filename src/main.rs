@@ -525,6 +525,7 @@ fn main() -> ExitCode {
     }
     // Where new projects go, shared with the page: the "?" page can change it.
     let projects_home = std::sync::Arc::new(std::sync::Mutex::new(app.config.projects_folder()));
+    let trust_new = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(app.config.trust_new_folders));
     let publisher = app.config.page.then(snapshot::channel).and_then(|(publisher, reader)| {
         let typing = app.config.page_can_type.then(|| {
             let tx = tx.clone();
@@ -603,7 +604,12 @@ fn main() -> ExitCode {
             projects_folder: Some(lillignode::agent_settings::shown_path(&app.config.projects_folder())),
             // The system's own folder dialog, opened only by Browse on a page that may start crews.
             choose_folder: app.config.page_can_start.then(|| {
-                let choose: page::ChooseFolder = std::sync::Arc::new(|from: Option<String>| {
+                let home = projects_home.clone();
+                let choose: page::ChooseFolder = std::sync::Arc::new(move |from: Option<String>| {
+                    // Nothing typed yet: the dialog opens where new projects go now.
+                    let from = from.filter(|f| !f.trim().is_empty()).or_else(|| {
+                        home.lock().ok().map(|h| h.display().to_string())
+                    });
                     let from = from.map(|f| match f.strip_prefix('~') {
                         Some(rest) if rest.is_empty() || rest.starts_with(['\\', '/']) => {
                             lillignode::agent_settings::home().join(rest.trim_start_matches(['\\', '/']))
@@ -618,6 +624,7 @@ fn main() -> ExitCode {
             // The projects Lillignode's own record knows, and what a new one's name would make.
             projects: Some({
                 let home = projects_home.clone();
+                let trust_new = trust_new.clone();
                 let state = page_folder.clone();
                 let read: page::Projects = std::sync::Arc::new(move |name: Option<&str>| {
                     let home = home.lock().map(|h| h.clone()).unwrap_or_default();
@@ -633,6 +640,7 @@ fn main() -> ExitCode {
                         }
                         None => serde_json::json!({
                             "folder": shown(&home),
+                            "trust_new_folders": trust_new.load(std::sync::atomic::Ordering::SeqCst),
                             "problem": lillignode::projects::cannot_make_in(&home, &shown),
                             "known": lillignode::projects::read(state.as_deref())
                                 .iter()
@@ -642,6 +650,15 @@ fn main() -> ExitCode {
                     }
                 });
                 read
+            }),
+            // An agent's About page: read only. It reads files by the names the agent reads and
+            // runs nothing, so it is offered wherever the page is.
+            about: Some({
+                let about: page::About = std::sync::Arc::new(|kind, folder, file| match file {
+                    Some((at, check)) => lillignode::agent_settings::about_file(kind, folder, at, check),
+                    None => lillignode::agent_settings::about(kind, folder),
+                });
+                about
             }),
             settings: app.config.page_settings.then(|| {
                 let folder = std::env::current_dir().unwrap_or_default();
@@ -746,6 +763,10 @@ fn main() -> ExitCode {
                 Msg::Started(started) => {
                     let (outcome, words) = if let Some(ask) = &started.setup {
                         app.setup_from_page(&started.run, ask, started.beside)
+                    } else if let Some(on) = started.trust_new_folders {
+                        let done = app.trust_new_folders_from_page(&started.run, on);
+                        trust_new.store(app.config.trust_new_folders, std::sync::atomic::Ordering::SeqCst);
+                        done
                     } else if !started.projects_folder.trim().is_empty() {
                         let done = app.projects_folder_from_page(&started.run, &started.projects_folder);
                         if let Ok(mut home) = projects_home.lock() {
@@ -828,6 +849,8 @@ fn main() -> ExitCode {
     let stopped = app.engine.ws.running_labels();
     let ended = app.engine.ws.ended_labels();
     let saved = app.save();
+    // Cards for the person and finished-work records, as they are at the quit.
+    app.engine.keep_cards(std::time::Instant::now());
     let everything = app.engine.stops_everything_on_quit();
     // Those that go on: under the background host, or Claude Code's own.
     let kept = if everything { Vec::new() } else { app.engine.ws.kept_on_quit() };

@@ -97,6 +97,10 @@ pub enum Event {
     HandoffNotSent { card: String, to: String, why: String },
     /// A proposal was refused on its way in, and why.
     HandoffRefused { why: String },
+    /// This agent asked whether to trust the folder it was started in, a
+    /// folder Lillignode made empty for it in the same start, and
+    /// Lillignode answered its one-time Yes (`Engine::trust_new_folder`).
+    TrustedNewFolder { agent: AgentKey, label: String, folder: String },
 }
 
 /// How many of the latest events are kept for a reader that asks late.
@@ -149,6 +153,7 @@ impl Event {
             Event::HandoffSent { agent, label, .. } => ("handoff-sent", Some(*agent), Some(label)),
             Event::HandoffNotSent { card, .. } => ("handoff-not-sent", None, Some(card)),
             Event::HandoffRefused { why } => ("handoff-refused", None, Some(why)),
+            Event::TrustedNewFolder { agent, label, .. } => ("trusted-new-folder", Some(*agent), Some(label)),
         };
         EventCopy { number, what, agent, label: label.cloned() }
     }
@@ -418,6 +423,9 @@ const NOTE_WAITS: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 /// The most agents started from cards in one run: a card's agents could
 /// ask for more, each with its own card; this ends the chain.
 const MOST_FROM_CARDS: usize = 12;
+/// How long after its start an agent's trust question for a folder Lillignode made
+/// for it may be answered for the person (`Engine::trust_new_folder`).
+const TRUST_NEW_FOR: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 
 /// How long a sent hand-off is watched for its receiver finishing.
 const WATCH_FOR: std::time::Duration = std::time::Duration::from_secs(4 * 3600);
@@ -507,6 +515,11 @@ pub struct Engine<B: AgentBackend> {
     /// beside the workspace proposals are read from.
     handoffs: Option<(crate::handoff::Cards, std::path::PathBuf)>,
     handoffs_read_at: Option<std::time::Instant>,
+    /// The cards as last kept for the next start, and when (see `keep_cards`).
+    kept: Option<(String, std::time::Instant)>,
+    /// Cards kept at the last quit that came through their sender's own
+    /// connector then: a seat's key is new each launch, so they are known by id.
+    kept_tied: std::collections::HashSet<String>,
     /// Enter to press once an agent has taken in a paste (see `type_from_page`).
     enter_due: Vec<EnterDue>,
     /// The folder the crew's file is written in, while the connector is on.
@@ -550,6 +563,9 @@ pub struct Engine<B: AgentBackend> {
     /// Every line this run added to the Board's outbox and has not taken
     /// back: its own record, which the file cannot stand in for.
     outbox_written: Vec<String>,
+    /// Agents started in a folder Lillignode made empty for them in the
+    /// same start, whose trust question it may answer, until when.
+    trust_new: Vec<(AgentKey, PathBuf, std::time::Instant)>,
 }
 
 impl<B: AgentBackend> Engine<B> {
@@ -577,6 +593,8 @@ impl<B: AgentBackend> Engine<B> {
             background: None,
             handoffs: None,
             handoffs_read_at: None,
+            kept: None,
+            kept_tied: std::collections::HashSet::new(),
             enter_due: Vec::new(),
             connector: None,
             crew_written: None,
@@ -597,6 +615,7 @@ impl<B: AgentBackend> Engine<B> {
             cost_said: false,
             save_failing: false,
             outbox_written: Vec::new(),
+            trust_new: Vec::new(),
         }
     }
 
@@ -988,8 +1007,33 @@ impl<B: AgentBackend> Engine<B> {
         }
     }
 
+    /// Hand-offs on, with the cards kept at the last quit: those still for
+    /// the person, and finished-work records (see `handoff::read_kept`).
     pub fn allow_handoffs(&mut self, state: std::path::PathBuf) {
-        self.handoffs = Some((crate::handoff::Cards::default(), state));
+        let mut cards = crate::handoff::Cards::default();
+        // A file that cannot be read starts with none; it is replaced at the next change.
+        for (card, tied) in crate::handoff::read_kept(&state).unwrap_or_default() {
+            if tied {
+                self.kept_tied.insert(card.id.clone());
+            }
+            cards.cards.push(card);
+        }
+        self.handoffs = Some((cards, state));
+    }
+
+    /// Keep the cards for the next start, in the state folder, readable by
+    /// this user only, when they have changed since they were last kept.
+    pub fn keep_cards(&mut self, clock: std::time::Instant) {
+        let Some((cards, state)) = &self.handoffs else { return };
+        let (ws, kept_tied) = (&self.ws, &self.kept_tied);
+        let text = crate::handoff::kept_text(cards, &|c| card_tied(ws, kept_tied, c));
+        if self.kept.as_ref().is_some_and(|(was, _)| *was == text) {
+            return;
+        }
+        // Not kept: tried again at the next change or tick.
+        if crate::private::write_whole(state, crate::handoff::KEPT, &text).is_ok() {
+            self.kept = Some((text, clock));
+        }
     }
 
     /// A card for "lead" names a crew's lead: the sender's crew's, or the
@@ -1059,9 +1103,53 @@ impl<B: AgentBackend> Engine<B> {
         Ok(id)
     }
 
-    /// The person approved, undid or dismissed a hand-off on the page.
-    /// `check` is the check of the words the page showed: a card whose
-    /// words are not those is refused. Returns what to say.
+    /// The file a finished-work record names, for the person to open with its
+    /// own program. Only from a card tied to its sender's seat, with that agent
+    /// still open; only a file inside that agent's folder, there now; and never
+    /// a program or script, which "open" would run. Returns the file, in full.
+    pub fn finished_file(&self, id: &str, check: &str) -> Result<std::path::PathBuf, String> {
+        let Some((cards, _)) = &self.handoffs else { return Err("hand-offs are off".into()) };
+        let card = cards.cards.iter().find(|c| c.id == id).ok_or("there is no such card")?;
+        if card.check() != check {
+            return Err("the card is not the one the page showed; look again".into());
+        }
+        let named = card
+            .extra
+            .as_ref()
+            .and_then(|x| x["finished"]["path"].as_str())
+            .map(str::trim)
+            .filter(|p| !p.is_empty())
+            .ok_or("that record names no file")?;
+        if !card_tied(&self.ws, &self.kept_tied, card) {
+            return Err("this record did not come through an agent's own connector, so whose folder it is in is not known; open it yourself".into());
+        }
+        let sender = card
+            .from
+            .as_deref()
+            .and_then(|f| self.handoff_target(f))
+            .and_then(|k| self.ws.by_key(k))
+            .ok_or("the agent that wrote it is no longer open, so its folder is not known")?;
+        let folder = std::fs::canonicalize(&sender.saved.folder)
+            .map_err(|_| "the agent's folder is not there any more".to_string())?;
+        let file =
+            std::fs::canonicalize(folder.join(named)).map_err(|_| format!("{named} is not there now"))?;
+        if !file.starts_with(&folder) {
+            return Err(format!(
+                "{named} is not inside {}'s folder, and only files inside it are opened",
+                sender.label()
+            ));
+        }
+        if !file.is_file() {
+            return Err(format!("{named} is not a file"));
+        }
+        if runs_when_opened(&file) {
+            return Err(format!(
+                "{named} is a program or script, and opening it would run it; open its folder yourself"
+            ));
+        }
+        Ok(file)
+    }
+
     /// The person's reply to a card an agent raised for them: a choice among
     /// its options ("choose", with `choice`), finished work accepted or sent
     /// back ("accept", "send-back"), or agents to start ("approve-all",
@@ -1244,6 +1332,9 @@ impl<B: AgentBackend> Engine<B> {
         Ok(said)
     }
 
+    /// The person approved, undid or dismissed a hand-off on the page.
+    /// `check` is the check of the words the page showed: a card whose
+    /// words are not those is refused. Returns what to say.
     pub fn handoff_act(
         &mut self,
         id: &str,
@@ -1607,7 +1698,17 @@ impl<B: AgentBackend> Engine<B> {
         self.tend_notes(std::time::Instant::now());
         self.read_models();
         self.tend_enters(std::time::Instant::now());
+        self.tend_trust(std::time::Instant::now());
         self.write_crew(std::time::Instant::now());
+        // At most once a second; and at the quit (see main).
+        let clock = std::time::Instant::now();
+        if self
+            .kept
+            .as_ref()
+            .is_none_or(|(_, at)| clock.duration_since(*at) >= std::time::Duration::from_secs(1))
+        {
+            self.keep_cards(clock);
+        }
         let mut said = Vec::new();
         for (agent, label) in self.ws.take_began_needing_you_each() {
             said.push(Event::BeganNeedingYou { agent, label });
@@ -1731,7 +1832,13 @@ impl<B: AgentBackend> Engine<B> {
                     e.kind().shown_name(&e.saved.command),
                     &e.saved.command,
                 )),
-                model: self.models.get(&e.key()).cloned().flatten(),
+                // Its own options or settings first; else the model its record says answered last.
+                model: self
+                    .models
+                    .get(&e.key())
+                    .cloned()
+                    .flatten()
+                    .or_else(|| e.record_model().map(|m| (m.to_string(), "its conversation record"))),
                 from_home: crate::agent_settings::is_home_folder(&e.saved.folder),
                 folder_shown: crate::agent_settings::shown_path(&e.saved.folder),
                 asked: self.sent_from_page.get(&e.key()).cloned().unwrap_or_default(),
@@ -1827,17 +1934,23 @@ impl<B: AgentBackend> Engine<B> {
     /// the events still kept, and the screens of the agents with these key
     /// numbers, as text. A screen is the costly part to copy, so only
     /// those a reader is showing are.
-    pub fn published(&self, now: SystemTime, screens: &[u64]) -> Published {
-        let shown = |e: &&Entry| screens.contains(&e.key().number());
+    pub fn published(&mut self, now: SystemTime, screens: &[u64]) -> Published {
+        let state = self.copy(now);
+        // Each with the rows that scrolled off it, so a reader can scroll back
+        // on its own without moving the view here.
+        let screens = self
+            .ws
+            .entries_mut()
+            .filter(|e| screens.contains(&e.key().number()))
+            .map(|e| {
+                let mut screen = e.term.copy_screen();
+                screen.history = Some(e.term.copy_history(crate::terminal::PAGE_HISTORY_ROWS));
+                (e.key(), screen)
+            })
+            .collect();
         Published {
-            state: self.copy(now),
-            screens: self
-                .ws
-                .entries()
-                .iter()
-                .filter(shown)
-                .map(|e| (e.key(), e.term.copy_screen()))
-                .collect(),
+            state,
+            screens,
             events: self.events.iter().map(|(number, event)| event.plain(*number)).collect(),
             events_let_go: self.happened - self.events.len() as u64,
         }
@@ -2331,6 +2444,64 @@ impl<B: AgentBackend> Engine<B> {
         Some(crate::question::read(&e.term.screen().contents()))
     }
 
+    /// This agent was started in `folder`, which Lillignode made, empty,
+    /// for it in this same start: when it asks whether to trust that
+    /// folder, in the next few minutes, its one-time Yes is typed for the
+    /// person, once. Only that question, only that folder, and only while
+    /// the folder still holds nothing; anything else is left on its card.
+    /// Nothing is written into the agent's own settings.
+    pub fn trust_new_folder(&mut self, agent: AgentKey, folder: PathBuf) {
+        self.trust_new.retain(|(a, _, _)| *a != agent);
+        self.trust_new.push((agent, folder, std::time::Instant::now() + TRUST_NEW_FOR));
+    }
+
+    /// Whether this agent's trust question for its new folder is to be answered.
+    pub fn trusting(&self, agent: AgentKey) -> bool {
+        self.trust_new.iter().any(|(a, _, _)| *a == agent)
+    }
+
+    fn tend_trust(&mut self, clock: std::time::Instant) {
+        if self.trust_new.is_empty() {
+            return;
+        }
+        let pending = std::mem::take(&mut self.trust_new);
+        for (agent, folder, until) in pending {
+            let Some(entry) = self.ws.by_key(agent) else { continue };
+            if !entry.is_running() || clock >= until {
+                continue;
+            }
+            let same = |p: &std::path::Path| {
+                let n = |p: &std::path::Path| {
+                    p.display().to_string().replace('/', "\\").trim_end_matches('\\').to_lowercase()
+                };
+                n(p) == n(&folder)
+            };
+            if !same(&entry.saved.folder) {
+                continue;
+            }
+            let Some(q) = self.question_of(agent) else {
+                self.trust_new.push((agent, folder, until));
+                continue;
+            };
+            if !q.certain || q.about != Some(crate::question::TRUST_FOLDER) {
+                // Asking something else first: kept, the trust question may come after it.
+                self.trust_new.push((agent, folder, until));
+                continue;
+            }
+            let named_here = q.folder.as_deref().is_none_or(|f| same(std::path::Path::new(f)));
+            let empty = std::fs::read_dir(&folder).map(|mut d| d.next().is_none()).unwrap_or(false);
+            let Some(yes) = q.choices.iter().find(|c| c.marked) else { continue };
+            if !named_here || !empty {
+                continue;
+            }
+            let label = entry.label();
+            if self.ws.send_to(agent, yes.key.as_bytes()) {
+                let folder = crate::agent_settings::shown_path(&folder);
+                self.say(Event::TrustedNewFolder { agent, label, folder });
+            }
+        }
+    }
+
     /// One of an agent's own options, chosen on the page: its key is typed
     /// to that agent, and nothing else, only if the agent still needs you
     /// and still shows the question as the page showed it (`check`). The
@@ -2674,6 +2845,87 @@ pub struct TeamStarted {
     pub started: Vec<String>,
     pub already: Vec<String>,
     pub not_started: Vec<(String, String)>,
+}
+
+/// Whether opening a file with its own program would run it: programs,
+/// scripts, shortcuts and installers, on any system.
+fn runs_when_opened(file: &std::path::Path) -> bool {
+    const RUN: &[&str] = &[
+        "exe",
+        "com",
+        "bat",
+        "cmd",
+        "ps1",
+        "psm1",
+        "psd1",
+        "vbs",
+        "vbe",
+        "js",
+        "jse",
+        "wsf",
+        "wsh",
+        "msi",
+        "msp",
+        "msc",
+        "scr",
+        "pif",
+        "cpl",
+        "hta",
+        "lnk",
+        "url",
+        "reg",
+        "inf",
+        "jar",
+        "app",
+        "command",
+        "sh",
+        "bash",
+        "zsh",
+        "fish",
+        "csh",
+        "ksh",
+        "desktop",
+        "appimage",
+        "run",
+        "py",
+        "pyw",
+        "rb",
+        "pl",
+        "applescript",
+        "scpt",
+        "workflow",
+        "action",
+        "pkg",
+        "dmg",
+        "deb",
+        "rpm",
+        "dll",
+        "sys",
+        "ocx",
+        "chm",
+        "settingcontent-ms",
+        "appref-ms",
+        "application",
+        "gadget",
+        "xbap",
+        "library-ms",
+        "searchconnector-ms",
+        "diagcab",
+    ];
+    let ext = file.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    RUN.contains(&ext.as_str())
+}
+
+/// Whether a card came through its sender's own connector: proposed through
+/// that seat's connector with this launch's key, or so when it was kept at
+/// the last quit.
+fn card_tied<B: AgentBackend>(
+    ws: &Workspace<B>,
+    kept_tied: &std::collections::HashSet<String>,
+    card: &crate::handoff::Card,
+) -> bool {
+    card.from.as_deref().is_some_and(|f| ws.seat_tied(f, card.seat_key.as_deref()))
+        || kept_tied.contains(&card.id)
 }
 
 #[cfg(test)]
@@ -3199,6 +3451,112 @@ mod tests {
         id
     }
 
+    /// A finished record's file opens only from a card tied to its sender's seat, only inside that
+    /// agent's folder, only a file there now, and never a program or script.
+    #[test]
+    fn a_finished_records_file_is_opened_only_inside_its_agents_folder_and_never_a_program() {
+        let (mut e, _sent) = engine_and_sent(&["state=idle", "state=idle"]);
+        let state = std::env::temp_dir().join(format!("lillignode-open-{}", uuid::Uuid::new_v4().simple()));
+        let folder = state.join("project");
+        std::fs::create_dir_all(folder.join("src")).unwrap();
+        std::fs::write(folder.join("src").join("cart.rs"), "fn main() {}").unwrap();
+        std::fs::write(folder.join("run.bat"), "echo hi").unwrap();
+        std::fs::write(state.join("outside.txt"), "x").unwrap();
+        e.allow_handoffs(state.clone());
+        for entry in e.ws.entries_mut() {
+            if entry.name() == "b" {
+                entry.saved.folder = folder.clone();
+            }
+        }
+        let record = |e: &mut Engine<Fake>, path: &str, tied: bool| {
+            // One at a time: no more than five may wait.
+            if let Some((cards, _)) = &mut e.handoffs {
+                cards.cards.clear();
+            }
+            let id = raised(e, serde_json::json!({ "finished": { "asked": "a", "path": path } }), tied);
+            let check = card_of(e, &id).check();
+            (id, check)
+        };
+        // Inside the folder, named from it or in full: the file itself.
+        let want = std::fs::canonicalize(folder.join("src").join("cart.rs")).unwrap();
+        let (id, check) = record(&mut e, "src/cart.rs", true);
+        assert_eq!(e.finished_file(&id, &check).unwrap(), want);
+        let full = folder.join("src").join("cart.rs").display().to_string();
+        let (id, check) = record(&mut e, &full, true);
+        assert_eq!(e.finished_file(&id, &check).unwrap(), want);
+        assert!(e.finished_file(&id, "not-the-check").is_err(), "bound to what the page showed");
+        // Refused: outside the folder, by name or by climbing out of it; a program; not there; a folder.
+        for (path, why) in [
+            (state.join("outside.txt").display().to_string(), "inside"),
+            ("../outside.txt".to_string(), "inside"),
+            ("run.bat".to_string(), "program"),
+            ("src/gone.rs".to_string(), "not there"),
+            ("src".to_string(), "not a file"),
+        ] {
+            let (id, check) = record(&mut e, &path, true);
+            let said = e.finished_file(&id, &check).unwrap_err();
+            assert!(said.contains(why), "{path}: {said}");
+        }
+        // A record that did not come through the agent's own connector names no folder to trust.
+        let (id, check) = record(&mut e, "src/cart.rs", false);
+        assert!(e.finished_file(&id, &check).unwrap_err().contains("connector"));
+        let _ = std::fs::remove_dir_all(&state);
+    }
+
+    /// A card an agent raised survives a quit and a start: it is there again, still waiting for
+    /// the person, and a record that came through its sender's own connector still opens its file.
+    #[test]
+    fn a_card_an_agent_raised_survives_a_quit_and_a_start() {
+        let state = std::env::temp_dir().join(format!("lillignode-kept-{}", uuid::Uuid::new_v4().simple()));
+        let folder = state.join("project");
+        std::fs::create_dir_all(&folder).unwrap();
+        std::fs::write(folder.join("notes.md"), "done").unwrap();
+        let to_folder = |e: &mut Engine<Fake>| {
+            for entry in e.ws.entries_mut() {
+                if entry.name() == "b" {
+                    entry.saved.folder = folder.clone();
+                }
+            }
+        };
+        let (mut e, _sent) = engine_and_sent(&["state=idle", "state=idle"]);
+        e.allow_handoffs(state.clone());
+        to_folder(&mut e);
+        let asks = raised(
+            &mut e,
+            serde_json::json!({ "options": ["Keep", "Drop"], "recommended": 0, "wait": true }),
+            true,
+        );
+        let record =
+            raised(&mut e, serde_json::json!({ "finished": { "asked": "a", "path": "notes.md" } }), true);
+        let loose =
+            raised(&mut e, serde_json::json!({ "finished": { "asked": "a", "path": "notes.md" } }), false);
+        e.keep_cards(std::time::Instant::now());
+        drop(e);
+
+        let (mut e, _sent) = engine_and_sent(&["state=idle", "state=idle"]);
+        e.allow_handoffs(state.clone());
+        to_folder(&mut e);
+        let back = card_of(&e, &asks);
+        assert_eq!(back.state.slug(), "waiting");
+        assert_eq!(back.extra.as_ref().unwrap()["wait"], false, "its sender's wait ended with the quit");
+        assert!(card_of(&e, &record).extra.is_some());
+        let check = card_of(&e, &record).check();
+        assert_eq!(
+            e.finished_file(&record, &check).unwrap(),
+            std::fs::canonicalize(folder.join("notes.md")).unwrap()
+        );
+        let check = card_of(&e, &loose).check();
+        assert!(e.finished_file(&loose, &check).unwrap_err().contains("connector"), "untied stays untied");
+        // What changes is kept again: dismissed, it is not there at the next start.
+        let check = card_of(&e, &asks).check();
+        e.handoff_act(&asks, &check, "dismiss", SystemTime::now()).unwrap();
+        e.keep_cards(std::time::Instant::now());
+        let (mut e, _sent) = engine_and_sent(&["state=idle", "state=idle"]);
+        e.allow_handoffs(state.clone());
+        assert!(e.handoffs.as_ref().unwrap().0.cards.iter().all(|c| c.id != asks));
+        let _ = std::fs::remove_dir_all(&state);
+    }
+
     #[test]
     fn a_choice_goes_back_as_one_line_and_agents_start_only_from_a_tied_card() {
         let (mut e, sent) = engine_and_sent(&["state=idle", "state=idle"]);
@@ -3486,6 +3844,62 @@ mod tests {
         assert_eq!(enters(&sent), 1);
         assert!(matches!(card(&e).state, CardState::Sent { .. }), "{:?}", card(&e).state);
         let _ = std::fs::remove_dir_all(folder);
+    }
+
+    /// A Claude Code agent (id 1) started in `folder`, showing the folder trust question.
+    fn trusting_in(folder: &std::path::Path) -> (Engine<Fake>, Sent) {
+        let fake = Fake::default();
+        let sent = fake.sent.clone();
+        let mut ws = Workspace::new(fake, Size { rows: 30, cols: 100 });
+        ws.start_new("claude", Vec::new(), AgentKind::ClaudeCode, folder.to_path_buf()).unwrap();
+        let screen = format!(
+            "\x1b]7501;state=blocked:kind=permission\x1b\\\x1b[2J\x1b[H\u{256d}\u{2500}\u{2500}\r\n\u{2502} Do you trust the files in this folder?\r\n\u{2502}\r\n\u{2502} {}\r\n\u{2502}\r\n\u{2502} It may read, write, or execute files here.\r\n\u{2502} Only use files from trusted sources.\r\n\u{2502}\r\n\u{2502} Learn more\r\n\u{2502}\r\n\u{2502} \u{276f} 1. Yes, proceed\r\n\u{2502}   2. No, exit\r\n\u{2570}\u{2500}\u{2500}\r\n   Enter to confirm \u{b7} Esc to exit\r\n",
+            folder.display()
+        );
+        ws.handle(AgentEvent::Output(AgentId(1), screen.into_bytes()));
+        (Engine::new(ws), sent)
+    }
+
+    #[test]
+    fn the_trust_question_is_answered_yes_only_for_a_folder_lillignode_just_made_empty() {
+        let base = std::env::temp_dir().join(format!("lillignode-trust-{}", uuid::Uuid::new_v4().simple()));
+        // Made empty by this start, and marked: answered with its one-time Yes, once, and said.
+        let made = base.join("made");
+        std::fs::create_dir_all(&made).unwrap();
+        let (mut e, sent) = trusting_in(&made);
+        let a = key(&e, 0);
+        assert_eq!(e.question_of(a).and_then(|q| q.about), Some(crate::question::TRUST_FOLDER));
+        e.trust_new_folder(a, made.clone());
+        e.settle();
+        assert_eq!(got(&sent), [(1, "1".to_string())], "its Yes typed, nothing else");
+        let said: Vec<_> = e.events_after(0).events.into_iter().map(|(_, ev)| ev.plain(0).what).collect();
+        assert!(said.contains(&"trusted-new-folder"), "{said:?}");
+        e.settle();
+        assert_eq!(got(&sent).len(), 1, "once");
+        // A folder that was there before: never marked, so never answered; the card asks.
+        let had = base.join("had");
+        std::fs::create_dir_all(&had).unwrap();
+        let (mut e, sent) = trusting_in(&had);
+        e.settle();
+        assert!(got(&sent).is_empty());
+        // Marked, but something is in it by the time it asks: not answered.
+        let filled = base.join("filled");
+        std::fs::create_dir_all(&filled).unwrap();
+        let (mut e, sent) = trusting_in(&filled);
+        let a = key(&e, 0);
+        e.trust_new_folder(a, filled.clone());
+        std::fs::write(filled.join("x.txt"), "x").unwrap();
+        e.settle();
+        assert!(got(&sent).is_empty(), "a folder with anything in it is asked about on a card");
+        // Marked for another folder than the one it asks about: not answered.
+        let other = base.join("other");
+        std::fs::create_dir_all(&other).unwrap();
+        let (mut e, sent) = trusting_in(&had);
+        let a = key(&e, 0);
+        e.trust_new_folder(a, other);
+        e.settle();
+        assert!(got(&sent).is_empty());
+        let _ = std::fs::remove_dir_all(base);
     }
 
     #[test]

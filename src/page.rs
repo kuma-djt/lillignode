@@ -187,6 +187,9 @@ pub struct Started {
     pub setup: Option<SetupAsk>,
     /// Or, from the "?" page, where new projects go from now on; nothing starts.
     pub projects_folder: String,
+    /// The "?" page's switch for answering Claude Code's trust question for
+    /// a folder Lillignode has just made empty.
+    pub trust_new_folders: Option<bool>,
     /// When it arrived.
     pub asked: Instant,
     /// Where to say what became of it.
@@ -262,6 +265,9 @@ pub struct Ways {
     pub choose_folder: Option<ChooseFolder>,
     /// The person's projects, and the check of a new one's name.
     pub projects: Option<Projects>,
+    /// What an agent can call and reads (its servers and its files), for its
+    /// About page, read only; and one of those files, by its place and check.
+    pub about: Option<About>,
 }
 
 /// Opens the system's folder dialog: the folder chosen, None when closed
@@ -274,6 +280,10 @@ pub type ChooseFolder = Arc<dyn Fn(Option<String>) -> Result<Option<String>, Str
 /// name would make, whether it is there already, and why it cannot be
 /// made, if it cannot. Nothing is made or written.
 pub type Projects = Arc<dyn Fn(Option<&str>) -> serde_json::Value + Send + Sync>;
+
+/// An agent's kind, as a person reads it, and its folder; and, to read one of
+/// its files, that file's place in the list and its check. Read only.
+pub type About = Arc<dyn Fn(&str, &Path, Option<(usize, &str)>) -> serde_json::Value + Send + Sync>;
 
 /// The last answer about the agents' tool servers, and when it was read.
 type LastRead = Option<(Instant, serde_json::Value)>;
@@ -300,6 +310,7 @@ impl From<Option<Typing>> for Ways {
             projects_folder: None,
             choose_folder: None,
             projects: None,
+            about: None,
         }
     }
 }
@@ -522,6 +533,7 @@ struct Serving {
     projects_folder: Option<String>,
     choose_folder: Option<ChooseFolder>,
     projects: Option<Projects>,
+    about: Option<About>,
     /// True while a folder dialog is open: one at a time.
     choosing: AtomicBool,
     /// Agents' pictures, from the `faces` folder beside the workspace.
@@ -638,6 +650,7 @@ pub fn serve(
         projects_folder,
         choose_folder,
         projects,
+        about,
     } = ways.into();
     let sends = typing.is_some() || acting.is_some() || starting.is_some() || handing.is_some();
     let listener = listen_alone(port).map_err(|e| e.to_string())?;
@@ -679,6 +692,7 @@ pub fn serve(
         projects_folder,
         choose_folder,
         projects,
+        about,
         choosing: AtomicBool::new(false),
         faces: Mutex::new(crate::faces::Faces::beside(folder)),
     });
@@ -1075,6 +1089,32 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
             )
         }
         "stream" => stream_states(stream, serving, &word, &request.query),
+        // An agent's About page: what it can call and the files it reads, read only.
+        "about" => {
+            let Some(about) = &serving.about else {
+                return refuse(stream, "404 Not Found", "The About page is off in Lillignode's settings.");
+            };
+            let agent = number(&request.query, "agent");
+            let found = reader.latest().and_then(|(_, published)| {
+                published
+                    .state
+                    .agents
+                    .iter()
+                    .find(|a| Some(a.key.number()) == agent)
+                    .map(|a| (a.kind_name, a.folder.clone()))
+            });
+            let Some((kind, folder)) = found else {
+                return refuse(stream, "404 Not Found", "There is no such agent.");
+            };
+            // A file: by its place in the list, and the check the list gave it (letters and digits only).
+            let check = request.query.split('&').find_map(|pair| pair.strip_prefix("check=")).unwrap_or("");
+            let file = number(&request.query, "file")
+                .filter(|_| {
+                    !check.is_empty() && check.len() <= 32 && check.bytes().all(|b| b.is_ascii_hexdigit())
+                })
+                .map(|at| (at as usize, check));
+            send(stream, "200 OK", "application/json", &about(kind, &folder, file).to_string())
+        }
         // The saved teams, read again at each request, and, where the
         // settings allow starting one from here, the token a start carries.
         "teams" => {
@@ -1107,12 +1147,14 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
             // Where new projects live, and whether Browse can open the system's folder dialog.
             shown["projects_folder"] = json!(serving.projects_folder);
             shown["browse"] = json!(serving.starting.is_some() && serving.choose_folder.is_some());
+            shown["about"] = json!(serving.about.is_some());
             // The projects Lillignode's record knows, and where new ones go now.
             if let Some(projects) = &serving.projects {
                 let known = projects(None);
                 if let Some(home) = known.get("folder").filter(|f| f.is_string()) {
                     shown["projects_folder"] = home.clone();
                 }
+                shown["trust_new_folders"] = known.get("trust_new_folders").cloned().unwrap_or(json!(false));
                 shown["projects"] = known;
             }
             shown["agents"] = json!(serving
@@ -1291,6 +1333,8 @@ struct StartBody {
     setup: Option<SetupAsk>,
     #[serde(default)]
     projects_folder: String,
+    #[serde(default)]
+    trust_new_folders: Option<bool>,
 }
 
 /// What the page's New project form asks before Start: its token, and the
@@ -1417,6 +1461,7 @@ fn take_started(stream: &TcpStream, body: &[u8], starting: &Starting, token: &st
         create: sent.create,
         project: sent.project,
         projects_folder: sent.projects_folder,
+        trust_new_folders: sent.trust_new_folders,
         asked: Instant::now(),
         answer,
     };
@@ -1574,8 +1619,16 @@ fn stream_states(mut stream: &TcpStream, serving: &Serving, word: &str, query: &
     let mut after = None;
     stream.write_all(format!("{}\r\n", head("200 OK", "text/event-stream")).as_bytes())?;
     let (mut count, mut sent) = (0, String::new());
+    // The history last sent, and a copy whose newer history waits its turn.
+    let (mut history_sent, mut waiting): (Option<(u64, Instant)>, Option<Arc<Published>>) = (None, None);
     loop {
-        let read = reader.newer_than(count, Duration::from_secs(1));
+        let mut read = reader.newer_than(count, Duration::from_secs(1));
+        // Nothing newer, but a history held back is due now: that copy is sent again.
+        if let (Read::NothingNewer, Some(held)) = (&read, &waiting) {
+            if history_sent.is_some_and(|(_, at)| at.elapsed() >= HISTORY_EVERY) {
+                read = Read::Copy(count, held.clone());
+            }
+        }
         if !same(word, &word_now(&serving.word)) {
             return stream.flush();
         }
@@ -1585,6 +1638,8 @@ fn stream_states(mut stream: &TcpStream, serving: &Serving, word: &str, query: &
                 let at = millis(published.state.taken_at);
                 let from = after.unwrap_or_else(|| after_in(query, &published));
                 let mut state = state_json(&published, agent, from, tokens, serving.notify, &serving.faces);
+                waiting =
+                    hold_history(&mut state, &mut history_sent, Instant::now()).then(|| published.clone());
                 after = Some(from.max(published.state.as_of));
                 // Events are sent once. Apart from them, has anything
                 // changed since the last state sent?
@@ -1837,7 +1892,38 @@ fn screen_json(key: u64, screen: &ScreenCopy) -> Value {
         "lines": lines,
         "cursor": screen.cursor.map(|(row, col)| [row, col]),
         "scrolled_back": screen.scrolled_back,
+        // The rows that scrolled off, for the page to scroll back through.
+        "history_n": screen.history.as_ref().map(|(n, _)| *n),
+        "history": screen.history.as_ref().map(|(_, rows)| {
+            rows.iter().map(|runs| runs.iter().map(run_json).collect::<Vec<_>>()).collect::<Vec<_>>()
+        }),
     })
+}
+
+/// How often a stream sends a screen's history anew while it keeps changing.
+const HISTORY_EVERY: Duration = Duration::from_secs(1);
+
+/// On a stream, a screen's history is sent only when it has changed since the
+/// last sent, and at most once each `HISTORY_EVERY`; otherwise the copy says
+/// the history last sent. Whether a newer one is still waiting.
+fn hold_history(state: &mut Value, sent: &mut Option<(u64, Instant)>, now: Instant) -> bool {
+    let Some(screen) = state.get_mut("screen").filter(|s| s.is_object()) else { return false };
+    let Some(n) = screen["history_n"].as_u64() else { return false };
+    match *sent {
+        Some((last, _)) if last == n => {}
+        Some((_, at)) if now.duration_since(at) < HISTORY_EVERY => {}
+        _ => {
+            *sent = Some((n, now));
+            return false;
+        }
+    }
+    // The page already has it, or a newer one waits its turn.
+    let (last, _) = sent.expect("matched above");
+    screen["history_n"] = json!(last);
+    if let Some(map) = screen.as_object_mut() {
+        map.remove("history");
+    }
+    last != n
 }
 
 #[cfg(test)]
@@ -1913,6 +1999,30 @@ mod tests {
         assert_eq!(v["unknown"], "Claude Code did not answer in time");
         assert_eq!(v["sessions"][0]["state"], "unknown");
         assert_eq!(v["sessions"][0]["why"], "Claude Code did not answer in time");
+    }
+
+    /// The history goes with a screen once, then again only when it changed,
+    /// and no more than once a second; one held back is said to wait.
+    #[test]
+    fn a_stream_sends_a_screens_history_only_when_it_changed_and_not_too_often() {
+        let screen = |n: u64| json!({ "screen": { "history_n": n, "history": [[{ "t": "old" }]] } });
+        let (mut sent, start) = (None, Instant::now());
+        let mut first = screen(1);
+        assert!(!hold_history(&mut first, &mut sent, start));
+        assert_eq!(first["screen"]["history"][0][0]["t"], "old", "the first is sent");
+        let mut same = screen(1);
+        assert!(!hold_history(&mut same, &mut sent, start + Duration::from_millis(100)));
+        assert!(same["screen"].get("history").is_none(), "not sent twice");
+        let mut soon = screen(2);
+        assert!(hold_history(&mut soon, &mut sent, start + Duration::from_millis(200)), "a newer one waits");
+        assert!(soon["screen"].get("history").is_none());
+        assert_eq!(soon["screen"]["history_n"], 1, "the copy names the history the page has");
+        let mut later = screen(2);
+        assert!(!hold_history(&mut later, &mut sent, start + Duration::from_millis(1200)));
+        assert_eq!(later["screen"]["history_n"], 2);
+        assert!(later["screen"]["history"].is_array(), "sent once its turn comes");
+        // No screen, or a screen without history: nothing to hold.
+        assert!(!hold_history(&mut json!({ "screen": null }), &mut sent, start));
     }
 
     fn published(as_of: u64) -> Published {
@@ -2645,6 +2755,7 @@ mod tests {
                 projects_folder: None,
                 choose_folder: None,
                 projects: None,
+                about: None,
             },
         )
         .unwrap();
@@ -2825,6 +2936,7 @@ mod tests {
                         projects_folder: None,
                         choose_folder: None,
                         projects: None,
+                        about: None,
                     },
                 )
                 .unwrap(),

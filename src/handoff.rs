@@ -431,6 +431,128 @@ fn clip(text: &str) -> String {
     text.chars().filter(|c| !c.is_control()).take(80).collect()
 }
 
+/// The file in the state folder where cards are kept across a quit and a
+/// start: those still for the person, and finished-work records.
+pub const KEPT: &str = "cards.json";
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct KeptCard {
+    id: String,
+    from: Option<String>,
+    to: String,
+    words: String,
+    /// Milliseconds since 1970.
+    made_at: u64,
+    /// "waiting", "not-sent" or "dismissed".
+    state: String,
+    #[serde(default)]
+    why: Option<String>,
+    /// It came through its sender's own connector when it was kept.
+    #[serde(default)]
+    tied: bool,
+    #[serde(default)]
+    extra: Option<Value>,
+}
+
+/// Whether a card is kept: still for the person to act on, or a finished
+/// record. A card approved and on its way is not: the agent it was for has
+/// gone with the quit. One approved and still held is kept as waiting.
+fn kept_state(card: &Card) -> Option<(&'static str, Option<String>)> {
+    match &card.state {
+        CardState::Waiting | CardState::Held { .. } => Some(("waiting", None)),
+        CardState::NotSent(why) => Some(("not-sent", Some(why.clone()))),
+        CardState::Dismissed if card.extra.as_ref().is_some_and(|x| x["finished"].is_object()) => {
+            Some(("dismissed", None))
+        }
+        _ => None,
+    }
+}
+
+/// The cards to keep, as the file holds them. `tied` says whether a card came
+/// through its sender's own connector.
+pub fn kept_text(cards: &Cards, tied: &dyn Fn(&Card) -> bool) -> String {
+    let millis = |t: SystemTime| t.duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
+    let kept: Vec<KeptCard> = cards
+        .cards
+        .iter()
+        .filter_map(|c| {
+            let (state, why) = kept_state(c)?;
+            Some(KeptCard {
+                id: c.id.clone(),
+                from: c.from.clone(),
+                to: c.to.clone(),
+                words: c.words.clone(),
+                made_at: millis(c.made_at),
+                state: state.to_string(),
+                why,
+                tied: tied(c),
+                extra: c.extra.clone(),
+            })
+        })
+        .collect();
+    serde_json::to_string_pretty(&serde_json::json!({ "version": 1, "cards": kept })).unwrap_or_default()
+}
+
+/// The cards kept at the last quit, and for each whether it came through its
+/// sender's own connector. Each is checked as a new one is: words, what it
+/// carries. A sender that waited for its answer has gone with the quit, so an
+/// answer now goes to it as a line. Nothing, if there is no such file; why
+/// not, if it could not be read.
+pub fn read_kept(state: &Path) -> Result<Vec<(Card, bool)>, String> {
+    let text = match std::fs::read_to_string(state.join(KEPT)) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => return Err(format!("the cards kept at the last quit could not be read ({e})")),
+    };
+    #[derive(serde::Deserialize)]
+    struct File {
+        cards: Vec<KeptCard>,
+    }
+    let file: File = serde_json::from_str(&text)
+        .map_err(|_| "the cards kept at the last quit were not readable".to_string())?;
+    let mut cards = Vec::new();
+    for k in file.cards.into_iter().take(MOST_WAITING + MOST_FOR_YOU + KEEP_DONE) {
+        if bad_words(&k.words).is_some() || k.id.is_empty() || k.id.len() > 64 {
+            continue;
+        }
+        let for_you = k.to.trim().eq_ignore_ascii_case("you");
+        let extra = match k.extra.filter(|_| for_you).map(|x| checked_extra(&x)) {
+            Some(Ok(mut x)) => {
+                if x["wait"].as_bool() == Some(true) {
+                    x["wait"] = Value::Bool(false);
+                }
+                Some(x)
+            }
+            Some(Err(_)) => continue,
+            None => None,
+        };
+        let state = match (k.state.as_str(), k.why) {
+            ("waiting", _) => CardState::Waiting,
+            ("not-sent", Some(why)) => CardState::NotSent(why),
+            ("dismissed", _) if extra.as_ref().is_some_and(|x| x["finished"].is_object()) => {
+                CardState::Dismissed
+            }
+            _ => continue,
+        };
+        let clip = |t: String| t.chars().filter(|c| !c.is_control()).take(80).collect::<String>();
+        cards.push((
+            Card {
+                id: k.id,
+                from: k.from.map(clip),
+                to: clip(k.to),
+                words: k.words,
+                made_at: SystemTime::UNIX_EPOCH + Duration::from_millis(k.made_at),
+                state,
+                seat_key: None,
+                extra,
+                proposal: None,
+            },
+            k.tied,
+        ));
+    }
+    Ok(cards)
+}
+
 /// The cards, oldest first, with what became of each.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Cards {
@@ -492,6 +614,68 @@ impl Cards {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Cards an agent raised are kept across a quit and a start: those still waiting, those not
+    /// sent, and finished records. One on its way to an agent is not. Each is checked again.
+    #[test]
+    fn cards_for_the_person_and_finished_records_are_kept_across_a_quit() {
+        let dir = std::env::temp_dir().join(format!("lillignode-kept-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let card = |id: &str, to: &str, state: CardState, extra: Option<Value>| Card {
+            id: id.into(),
+            from: Some("b (w2)".into()),
+            to: to.into(),
+            words: format!("Words of {id}"),
+            made_at: SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000),
+            state,
+            seat_key: Some("this-launch".into()),
+            extra,
+            proposal: Some("p1".into()),
+        };
+        let choice =
+            checked_extra(&json!({ "options": ["Keep", "Drop"], "recommended": 0, "wait": true })).unwrap();
+        let record =
+            checked_extra(&json!({ "finished": { "asked": "a", "path": "src/x.rs", "waits": false } }))
+                .unwrap();
+        let cards = Cards {
+            cards: vec![
+                card("waits", "you", CardState::Waiting, Some(choice)),
+                card("record", "you", CardState::Dismissed, Some(record)),
+                card("handoff", "c", CardState::NotSent("c had stopped".into()), None),
+                card("gone", "c", CardState::Sent { at: SystemTime::now(), to_label: "c".into() }, None),
+                card("thrown", "c", CardState::Dismissed, None),
+            ],
+        };
+        let text = kept_text(&cards, &|c| c.id != "handoff");
+        assert!(!text.contains("this-launch"), "a launch's own key is never kept");
+        std::fs::write(dir.join(KEPT), text).unwrap();
+        let back = read_kept(&dir).unwrap();
+        let ids: Vec<(&str, &str, bool)> =
+            back.iter().map(|(c, t)| (c.id.as_str(), c.state.slug(), *t)).collect();
+        assert_eq!(
+            ids,
+            [("waits", "waiting", true), ("record", "dismissed", true), ("handoff", "not-sent", false)]
+        );
+        let (waits, _) = &back[0];
+        assert_eq!(waits.words, "Words of waits");
+        assert_eq!(waits.made_at, SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000));
+        assert_eq!(waits.extra.as_ref().unwrap()["wait"], false, "its sender's wait ended with the quit");
+        assert_eq!(waits.seat_key, None);
+        assert_eq!(back[1].0.extra.as_ref().unwrap()["finished"]["path"], "src/x.rs");
+        // A file someone changed is checked as a new card is.
+        std::fs::write(dir.join(KEPT), r#"{"cards":[{"id":"x","to":"you","words":"ok","made_at":1,"state":"waiting","extra":{"evil":1}},{"id":"y","to":"c","words":"fine","made_at":1,"state":"held"}]}"#).unwrap();
+        assert!(read_kept(&dir)
+            .unwrap()
+            .iter()
+            .all(|(c, _)| c.extra.as_ref().is_none_or(|x| x.get("evil").is_none())));
+        assert!(!read_kept(&dir).unwrap().iter().any(|(c, _)| c.id == "y"), "only the states kept");
+        std::fs::write(dir.join(KEPT), "not json").unwrap();
+        assert!(read_kept(&dir).is_err());
+        std::fs::remove_file(dir.join(KEPT)).unwrap();
+        assert!(read_kept(&dir).unwrap().is_empty(), "none kept: none");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn what_a_card_carries_is_rebuilt_from_known_fields_and_checked() {

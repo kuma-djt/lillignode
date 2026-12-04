@@ -930,6 +930,23 @@ fn draw_agent<B: AgentBackend>(frame: &mut Frame, area: Rect, app: &App<B>, stat
 /// The sentence about who needs you is yellow, the one meaning of yellow.
 /// Everything else is plain text.
 fn draw_notice<B: AgentBackend>(frame: &mut Frame, area: Rect, app: &App<B>, p: Palette) {
+    // A start with agents back: the offer to open the page, its keys first, and the address bold.
+    if let (Some(FirstAsk::OpenPage), Some(address)) = (app.first_ask(), app.page_address()) {
+        let bold = Style::default().add_modifier(Modifier::BOLD);
+        let lines = vec![
+            Line::from(vec![
+                Span::styled("Open the page in your browser, or stay here?", bold),
+                Span::raw("  "),
+                Span::styled("o", p.key()),
+                Span::raw(" open · "),
+                Span::styled("Enter", p.key()),
+                Span::raw(" stay"),
+            ]),
+            Line::from(Span::styled(address.to_string(), p.key().add_modifier(Modifier::BOLD))),
+        ];
+        frame.render_widget(Paragraph::new(lines), area);
+        return;
+    }
     let width = (area.width as usize).max(1);
     let rows = area.height as usize;
     let Some(Wrapped { chars, yellow, lines: ranges }) =

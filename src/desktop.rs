@@ -56,6 +56,50 @@ pub fn open_in_browser(url: &str) -> Result<(), String> {
         .map_err(|e| format!("{program} could not be started ({e})"))
 }
 
+/// A path as the system's own programs take it: Windows' long-path form
+/// (`\\?\C:\...`, as a full path is read back) written the ordinary way.
+pub fn plain_path(path: &Path) -> PathBuf {
+    let text = path.display().to_string();
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        return PathBuf::from(format!(r"\\{rest}"));
+    }
+    match text.strip_prefix(r"\\?\") {
+        Some(rest) => PathBuf::from(rest),
+        None => path.to_path_buf(),
+    }
+}
+
+/// The program and arguments that open a file with the program the system
+/// gives files of its kind. No shell between: the file goes as one argument.
+pub fn file_command(file: &Path, os: &str) -> (PathBuf, Vec<String>) {
+    let file = plain_path(file).display().to_string();
+    match os {
+        // Explorer from the Windows folder itself, never one found elsewhere first.
+        "windows" => {
+            let windows = std::env::var_os("SystemRoot")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
+            (windows.join("explorer.exe"), vec![file])
+        }
+        "macos" => (PathBuf::from("open"), vec![file]),
+        _ => (PathBuf::from("xdg-open"), vec![file]),
+    }
+}
+
+/// Opens a file with its own program. Lillignode does not wait for it, and
+/// nothing it says reaches the screen. The caller has checked the file.
+pub fn open_file(file: &Path) -> Result<(), String> {
+    let (program, args) = file_command(file, std::env::consts::OS);
+    Command::new(&program)
+        .args(&args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(|_| ())
+        .map_err(|e| format!("{} could not be started ({e})", program.display()))
+}
+
 /// The nearest folder that is there, at or above `from`: where a folder
 /// dialog opens.
 fn nearest_folder(from: &Path) -> Option<PathBuf> {
@@ -437,6 +481,29 @@ mod tests {
         {
             assert!(browser_command(bad, "windows").is_err(), "{bad}");
         }
+    }
+
+    /// A file is opened by the system's own opener, with no shell between, and a
+    /// full path read back in Windows' long form is given the ordinary way.
+    #[test]
+    fn a_file_is_opened_by_the_systems_own_opener_with_the_path_written_plainly() {
+        assert_eq!(plain_path(Path::new(r"\\?\C:\work\cart.rs")), PathBuf::from(r"C:\work\cart.rs"));
+        assert_eq!(
+            plain_path(Path::new(r"\\?\UNC\server\share\a.md")),
+            PathBuf::from(r"\\server\share\a.md")
+        );
+        assert_eq!(plain_path(Path::new("/home/x/a.md")), PathBuf::from("/home/x/a.md"));
+        let (program, args) = file_command(Path::new(r"\\?\C:\work\a b.md"), "windows");
+        assert!(program.ends_with("explorer.exe"), "{program:?}");
+        // A whole path, so no other explorer.exe found first is run.
+        #[cfg(windows)]
+        assert!(program.is_absolute(), "{program:?}");
+        assert_eq!(args, vec![r"C:\work\a b.md".to_string()]);
+        assert_eq!(
+            file_command(Path::new("/w/a.md"), "macos"),
+            (PathBuf::from("open"), vec!["/w/a.md".to_string()])
+        );
+        assert_eq!(file_command(Path::new("/w/a.md"), "linux").0, PathBuf::from("xdg-open"));
     }
 
     #[test]

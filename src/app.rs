@@ -204,8 +204,6 @@ fn kind_means(kind: AgentKind) -> &'static str {
     }
 }
 
-/// In the state folder: the first start's offer to open the page was made.
-const PAGE_OFFERED: &str = "page-offered";
 /// In the state folder: where new projects go was asked.
 const PROJECTS_ASKED: &str = "projects-asked";
 
@@ -222,6 +220,12 @@ pub enum FirstAsk {
 
 /// What the folder dialog answers: the folder picked, none, or why there is no dialog.
 type Chosen = Result<Option<PathBuf>, String>;
+
+/// Where the folder dialog opens: the projects folder itself, or the nearest folder
+/// above it that exists. Never left to the system's own starting place.
+fn dialog_start(projects: &Path) -> Option<PathBuf> {
+    projects.ancestors().find(|p| p.is_dir()).map(Path::to_path_buf)
+}
 
 /// A folder for new projects as typed: a full path (or `~`), where folders
 /// can be made. Why not, if not.
@@ -357,12 +361,18 @@ pub struct App<B: AgentBackend> {
     /// Why the page's address will not be the same next start, if it will
     /// not.
     page_word_not_kept: Option<String>,
-    /// What the first start asks on the welcome screen, one at a time: open
-    /// the page, then where new projects go. Each is asked once.
+    /// What a start asks, one at a time: open the page (every start, once
+    /// in it), then where new projects go (once ever, on the welcome screen).
     first_ask: Option<FirstAsk>,
+    /// The offer to open the page was made in this run.
+    page_offered: bool,
     /// Opens the page in the person's browser. Only `o` at the offer calls it;
     /// tests put a stand-in here.
     pub open_page: fn(&str) -> Result<(), String>,
+    /// Opens a file a finished-work record names, with its own program. Only
+    /// Open on that record calls it, once the engine has checked the file;
+    /// tests put a stand-in here.
+    pub open_file: fn(&Path) -> Result<(), String>,
     /// The system's own folder dialog, given where it opens and its title.
     /// Only `c` at the projects question calls it, on a thread of its own so
     /// Lillignode and the page go on while it is open; tests put a stand-in
@@ -683,7 +693,9 @@ impl<B: AgentBackend> App<B> {
             no_settings_file: false,
             page_word_not_kept: None,
             first_ask: None,
+            page_offered: false,
             open_page: crate::desktop::open_in_browser,
+            open_file: crate::desktop::open_file,
             choose_folder: crate::desktop::choose_folder,
             choosing: None,
             typed_folder: String::new(),
@@ -880,6 +892,9 @@ impl<B: AgentBackend> App<B> {
                     format!("An approved hand-off for {to} was not sent: {why}. It waits on the page to be approved again.")
                 }
                 Event::HandoffRefused { why } => format!("{why}. Nothing was sent."),
+                Event::TrustedNewFolder { label, folder, .. } => format!(
+                    "{label} asked whether to trust {folder}. Lillignode made that folder empty for it in this start, so it answered yes. Nothing was written into {label}'s settings."
+                ),
                 Event::TypedFromPage { label, entered: false, why, .. } => {
                     let why = why.as_deref().unwrap_or("the agent stopped just then");
                     format!("The page typed to {label}. Enter was not sent after it: {why}.")
@@ -997,6 +1012,11 @@ impl<B: AgentBackend> App<B> {
                 }
                 None => Err(format!("no agent is named {}", handed.to)),
             },
+            // A finished record's file, with its own program: only as the engine allows.
+            "open" => self.engine.finished_file(&handed.id, &handed.check).and_then(|file| {
+                let name = file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                (self.open_file)(&file).map(|()| format!("Opened {name} with its own program."))
+            }),
             "choose" | "accept" | "send-back" | "approve-all" | "start-one" | "not-now" => self
                 .engine
                 .card_reply(&handed.id, &handed.check, &handed.action, handed.choice, &handed.words),
@@ -1006,6 +1026,7 @@ impl<B: AgentBackend> App<B> {
         };
         match outcome {
             Ok(words) => (TypedOutcome::Sent, words),
+            Err(why) if handed.action == "open" => (TypedOutcome::Refused, format!("Not opened: {why}.")),
             Err(why) => (TypedOutcome::Refused, format!("Nothing was sent: {why}.")),
         }
     }
@@ -1071,12 +1092,15 @@ impl<B: AgentBackend> App<B> {
     fn ask_first(&mut self) {
         self.first_ask = None;
         let Some(dir) = self.board_folder.clone() else { return };
+        // Every start: the page's address and the offer to open it, with agents back or not.
+        if self.page_address.is_some() && !self.page_offered {
+            self.first_ask = Some(FirstAsk::OpenPage);
+            return;
+        }
         if !self.engine.ws.entries().is_empty() {
             return;
         }
-        if self.page_address.is_some() && !dir.join(PAGE_OFFERED).exists() {
-            self.first_ask = Some(FirstAsk::OpenPage);
-        } else if self.config.page_can_start
+        if self.config.page_can_start
             && self.config.projects_folder.is_none()
             && !dir.join(PROJECTS_ASKED).exists()
         {
@@ -1098,7 +1122,7 @@ impl<B: AgentBackend> App<B> {
         let plain = key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT;
         match (ask, key.code) {
             (FirstAsk::OpenPage, KeyCode::Char('o')) if plain => {
-                self.asked(PAGE_OFFERED);
+                self.page_offered = true;
                 let address = self.page_address.clone().unwrap_or_default();
                 self.notice = Some(match (self.open_page)(&address) {
                     Ok(()) => format!("Opening the page in your browser: {address}"),
@@ -1110,7 +1134,7 @@ impl<B: AgentBackend> App<B> {
                 true
             }
             (FirstAsk::OpenPage, KeyCode::Enter) => {
-                self.asked(PAGE_OFFERED);
+                self.page_offered = true;
                 self.ask_first();
                 true
             }
@@ -1125,8 +1149,7 @@ impl<B: AgentBackend> App<B> {
                     );
                     return true;
                 }
-                let home = crate::config::default_projects_folder();
-                let from = home.parent().filter(|p| p.is_dir()).map(Path::to_path_buf);
+                let from = dialog_start(&self.config.projects_folder());
                 let (tx, rx) = std::sync::mpsc::channel();
                 let choose = self.choose_folder;
                 // Its own thread: while the dialog is open, keys, agents and the page are answered.
@@ -1167,7 +1190,7 @@ impl<B: AgentBackend> App<B> {
             // Typing a folder: other keys do nothing, so none is taken by surprise.
             (FirstAsk::ProjectsFolderTyped, _) => true,
             (FirstAsk::OpenPage, _) => {
-                self.asked(PAGE_OFFERED);
+                self.page_offered = true;
                 self.ask_first();
                 false
             }
@@ -1273,6 +1296,40 @@ impl<B: AgentBackend> App<B> {
                 "New projects go in {} until Lillignode closes; it could not be kept in your settings file ({why}).",
                 shown(&folder)
             ),
+        };
+        self.notice = Some(format!("From the page: {words}"));
+        (TypedOutcome::Sent, words)
+    }
+
+    /// The "?" page's switch: whether Claude Code's trust question for a
+    /// folder Lillignode made empty in the same start is answered yes for
+    /// the person. Kept in the settings file.
+    pub fn trust_new_folders_from_page(&mut self, run: &str, on: bool) -> (TypedOutcome, String) {
+        if !self.config.page_can_start {
+            return (TypedOutcome::Refused, "This page cannot change that. Nothing was changed.".to_string());
+        }
+        if run != self.engine.run().to_string() {
+            return (
+                TypedOutcome::Refused,
+                "Lillignode was started again since this page last heard from it. Nothing was changed."
+                    .to_string(),
+            );
+        }
+        self.config.trust_new_folders = on;
+        let kept = match &self.board_folder {
+            Some(dir) => crate::config::set_trust_new_folders(dir, on),
+            None => Err("there is no state folder".to_string()),
+        };
+        let what = if on {
+            "Claude Code's trust question for a folder Lillignode has just made empty is answered yes for you."
+        } else {
+            "Claude Code's trust question is always left for you to answer, on its card."
+        };
+        let words = match kept {
+            Ok(()) => what.to_string(),
+            Err(why) => {
+                format!("{what} Until Lillignode closes: it could not be kept in your settings file ({why}).")
+            }
         };
         self.notice = Some(format!("From the page: {words}"));
         (TypedOutcome::Sent, words)
@@ -1569,6 +1626,16 @@ impl<B: AgentBackend> App<B> {
 
     pub fn on_key(&mut self, key: KeyEvent) {
         let menu_key = keys::is_menu_key(&self.config, &key);
+        // The offer in the bar, with agents back: its keys answer it; any other key puts it away
+        // and goes where it would have gone.
+        if matches!(self.mode, Mode::Normal)
+            && !menu_key
+            && self.first_ask == Some(FirstAsk::OpenPage)
+            && !self.engine.ws.entries().is_empty()
+            && self.first_ask_key(key)
+        {
+            return;
+        }
         let running = self.focused_running();
         match self.mode {
             Mode::Normal if menu_key => self.mode = Mode::Menu,
@@ -2421,9 +2488,24 @@ impl<B: AgentBackend> App<B> {
                 self.engine.ws.toggle_lead(lead);
             }
         }
+        // A folder made now, empty: Claude Code's trust question for it is answered for the person.
+        let mut trusts = String::new();
+        if to_make && self.config.trust_new_folders {
+            let claude: Vec<AgentKey> = done
+                .iter()
+                .filter_map(|(_, k)| k.as_ref().ok().copied())
+                .filter(|k| self.engine.ws.by_key(*k).is_some_and(|e| e.kind() == AgentKind::ClaudeCode))
+                .collect();
+            for k in &claude {
+                self.engine.trust_new_folder(*k, folder.clone());
+            }
+            if !claude.is_empty() {
+                trusts = " Trusts the new empty folder for Claude Code when it asks.".to_string();
+            }
+        }
         self.note_project(&folder);
         Ok(format!(
-            "Started the crew: {}, in {}. In new conversations.{made}{}",
+            "Started the crew: {}, in {}. In new conversations.{made}{trusts}{}",
             started.join(", "),
             crate::agent_settings::shown_path(&folder),
             not.concat()
@@ -5098,6 +5180,56 @@ mod tests {
     }
 
     #[test]
+    fn only_a_folder_made_empty_in_this_start_is_trusted_for_claude_code_and_the_switch_turns_it_off() {
+        let base = std::env::temp_dir().join(format!("lillignode-app-trust-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(base.join("had")).unwrap();
+        let mut app = app_with_claude_agents(1);
+        app.config.page_can_start = true;
+        app.config.projects_folder = Some(base.join("Lillignode"));
+        assert!(app.config.trust_new_folders, "on unless the person turns it off");
+        let run = app.engine.run().to_string();
+        let m =
+            |v: &[(&str, &str)]| v.iter().map(|(k, n)| (k.to_string(), n.to_string())).collect::<Vec<_>>();
+        let key_of =
+            |app: &App<Fake>, n: &str| app.engine.ws.entries().iter().find(|e| e.name() == n).unwrap().key();
+        // A new project: made empty now, so Claude Code's trust question for it is answered, and said so.
+        let (o, w) = app.start_crew_at_from_page(
+            &run,
+            &Place::Project("fresh".into()),
+            &m(&[("Claude Code", "cc1"), ("Codex", "cx1")]),
+            false,
+        );
+        assert_eq!(o, TypedOutcome::Sent, "{w}");
+        assert!(w.contains("Trusts the new empty folder for Claude Code"), "{w}");
+        assert!(app.engine.trusting(key_of(&app, "cc1")));
+        assert!(!app.engine.trusting(key_of(&app, "cx1")), "only Claude Code's question");
+        // A folder that was already there: never.
+        let had = Place::Folder { typed: base.join("had").display().to_string(), create: false };
+        let (o, w) = app.start_crew_at_from_page(&run, &had, &m(&[("Claude Code", "cc2")]), false);
+        assert_eq!(o, TypedOutcome::Sent, "{w}");
+        assert!(!w.contains("Trusts"), "{w}");
+        assert!(!app.engine.trusting(key_of(&app, "cc2")));
+        // The switch off: a new folder is asked about on its card like any other, and it is kept.
+        let state = base.join("state");
+        std::fs::create_dir_all(&state).unwrap();
+        app.board_folder = Some(state.clone());
+        let (o, w) = app.trust_new_folders_from_page(&run, false);
+        assert_eq!(o, TypedOutcome::Sent, "{w}");
+        assert!(!crate::config::load(&state).0.trust_new_folders, "kept in the settings file");
+        let (o, w) = app.start_crew_at_from_page(
+            &run,
+            &Place::Project("fresh-2".into()),
+            &m(&[("Claude Code", "cc3")]),
+            false,
+        );
+        assert_eq!(o, TypedOutcome::Sent, "{w}");
+        assert!(!w.contains("Trusts"), "{w}");
+        assert!(!app.engine.trusting(key_of(&app, "cc3")));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
     fn a_new_crew_from_the_page_is_checked_whole_before_anything_starts() {
         let folder = std::env::temp_dir().join(format!("lillignode-app-newcrew-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
@@ -7254,7 +7386,7 @@ Cost",
     /// The first start with nothing running: the page's address large, one offer to open it, then
     /// where new projects go. Each asked once; any other key closes the ask and does what it does.
     #[test]
-    fn the_first_start_offers_the_page_once_then_asks_where_projects_go() {
+    fn every_start_offers_the_page_and_the_first_asks_where_projects_go() {
         use ratatui::backend::TestBackend;
         use ratatui::style::Modifier;
         let launch = |dir: &PathBuf| {
@@ -7326,15 +7458,38 @@ Cost",
         assert!(!drawn(&app)
             .iter()
             .any(|(r, _)| r.starts_with("Where do new projects") || r.starts_with("Open the page")));
-        // Started again: neither is asked, and the address is still shown.
+        // Started again: the address large and the offer again, every start; where projects go is not asked.
         let mut again = launch(&dir);
         again.config.projects_folder = Some(home.clone());
         let (served, _page) = page_in("first-run-2");
         let address = served.url();
         again.page_serving(served);
         let rows = drawn(&again);
-        assert!(rows.iter().any(|(r, _)| r == &address));
-        assert!(!rows.iter().any(|(r, _)| r.starts_with("Open the page")), "{rows:?}");
+        assert!(rows.iter().any(|(r, bold)| r == &address && *bold), "{rows:?}");
+        assert!(
+            rows.iter().any(|(r, _)| r.starts_with("Open the page in your browser, or stay here?")),
+            "{rows:?}"
+        );
+        assert!(!rows.iter().any(|(r, _)| r.starts_with("Where do new projects")), "{rows:?}");
+        again.on_key(press(KeyCode::Enter));
+        // Started again with an agent back from the last run: the offer and the address in the bar, bold;
+        // o opens the page, and the agent gets every key after it.
+        let mut with = launch(&dir);
+        with.config.projects_folder = Some(home.clone());
+        with.engine.ws.start_new("w", Vec::new(), crate::kind::AgentKind::Program, dir.clone()).unwrap();
+        let (served, _page) = page_in("first-run-5");
+        let address = served.url();
+        with.page_serving(served);
+        let rows = drawn(&with);
+        assert!(
+            rows.iter().any(|(r, _)| r.starts_with("Open the page in your browser, or stay here?")),
+            "{rows:?}"
+        );
+        assert!(rows.iter().any(|(r, bold)| r.contains(&address) && *bold), "{rows:?}");
+        let opened = OPENED.with(|o| o.borrow().len());
+        with.on_key(press(KeyCode::Char('o')));
+        assert_eq!(OPENED.with(|o| o.borrow().len()), opened + 1);
+        assert!(!drawn(&with).iter().any(|(r, _)| r.starts_with("Open the page")), "answered");
 
         // Another first start: a key that is not an answer closes the offer and does what it does.
         let other = dir.join("other");
@@ -7347,8 +7502,11 @@ Cost",
         let mut again = launch(&other);
         let (served, _page) = page_in("first-run-4");
         again.page_serving(served);
-        assert!(!drawn(&again).iter().any(|(r, _)| r.starts_with("Open the page")), "offered once");
-        assert_eq!(OPENED.with(|o| o.borrow().len()), 1, "opened only on o");
+        assert!(
+            drawn(&again).iter().any(|(r, _)| r.starts_with("Open the page")),
+            "offered again on the next start"
+        );
+        assert_eq!(OPENED.with(|o| o.borrow().len()), 2, "opened only on o");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -7434,6 +7592,35 @@ Cost",
         let titles = TITLES.lock().unwrap().clone();
         assert_eq!(titles, vec![crate::desktop::TITLE_PROJECTS_HOME.to_string()]);
         assert!(titles[0].contains("new projects") && !titles[0].contains("crew"), "{titles:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    static FROMS: std::sync::Mutex<Vec<Option<PathBuf>>> = std::sync::Mutex::new(Vec::new());
+
+    fn from_chooser(from: Option<&Path>, _title: &str) -> Result<Option<PathBuf>, String> {
+        FROMS.lock().unwrap().push(from.map(Path::to_path_buf));
+        Ok(None)
+    }
+
+    /// The dialog opens where new projects would go now (or the nearest folder of it that
+    /// exists), never left to the system's own starting place.
+    #[test]
+    fn the_folder_dialog_opens_at_the_current_projects_folder() {
+        let (mut app, dir) = at_projects_ask("from", from_chooser);
+        app.on_key(press(KeyCode::Char('c')));
+        let until = Instant::now() + Duration::from_secs(5);
+        while FROMS.lock().unwrap().is_empty() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        let froms = FROMS.lock().unwrap().clone();
+        let current = app.config.projects_folder();
+        let nearest = current.ancestors().find(|p| p.is_dir()).map(Path::to_path_buf);
+        assert!(nearest.is_some(), "some folder of {current:?} exists");
+        assert_eq!(froms, vec![nearest], "opened at the projects folder {current:?}");
+        // A projects folder whose parents are not made yet opens at the nearest one that is.
+        let deep = dir.join("not-yet").join("made").join("Lillignode");
+        assert_eq!(dialog_start(&deep), Some(dir.clone()));
+        assert_eq!(dialog_start(&dir), Some(dir.clone()), "an existing folder opens at itself");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
