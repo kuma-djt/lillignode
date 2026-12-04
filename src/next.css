@@ -474,9 +474,9 @@ body.home .cols,body.home .fbar,body.home .tabs{visibility:hidden}
 .pt-crew .d{color:var(--muted)}
 .pt-lead{font-weight:600}
 .setups{display:flex;flex-direction:column;width:640px;max-width:100%}
-.setup{display:flex;align-items:center;gap:var(--s3);min-height:52px;border-top:1px solid var(--line);padding:4px 2px 4px 0}
-.setup:last-child{border-bottom:1px solid var(--line)}
-.setup.found{background:var(--sel)}
+.setups .setup{display:flex;align-items:center;gap:var(--s3);min-height:52px;border-top:1px solid var(--line);padding:4px 2px 4px 0}
+.setups .setup:last-child{border-bottom:1px solid var(--line)}
+.setups .setup.found{background:var(--sel)}
 .su-t{display:flex;flex-direction:column;min-width:0;flex:1 1 0}
 .su-t b{font-weight:600}
 .su-t .d{font-size:12px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -525,12 +525,12 @@ body.home .cols,body.home .fbar,body.home .tabs{visibility:hidden}
   .crumbs .pfold{display:none}
   .hdr .brand .else span{display:none}
   .ptiles{grid-template-columns:1fr}
-  .phead .btn,.setup .btn,.f-acts .btn,.f-exists .btn{height:44px}
+  .phead .btn,.setups .setup .btn,.f-acts .btn,.f-exists .btn{height:44px}
   .f-acts .btn.pri{flex:1;justify-content:center}
   .f-exists{flex-wrap:wrap}
   .f-exists .btn{width:100%;justify-content:center}
-  .setup{flex-wrap:wrap;padding:8px 0}
-  .setup .btn{flex:1 1 auto;justify-content:center}
+  .setups .setup{flex-wrap:wrap;padding:8px 0}
+  .setups .setup .btn{flex:1 1 auto;justify-content:center}
   .su-t .d{white-space:normal}
   .pmenu{left:8px!important;right:8px;width:auto}
   .side .add{height:44px;padding:0 12px}
@@ -541,6 +541,8 @@ body.home .cols,body.home .fbar,body.home .tabs{visibility:hidden}
 #start .mid > h1,#start .mid > .lede{text-align:left}
 .crumbs .proj b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 .crumbs .proj{min-width:0;max-width:320px}
+/* Short of room, the folder gives way before the project's name. */
+.crumbs .pfold{flex-shrink:20;min-width:0}
 @media (max-width:767px){
   /* On the phone the mark alone goes back to all projects; the project's name gets the room. */
   .hdr .brand > span:not(.else){display:none}

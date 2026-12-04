@@ -228,7 +228,14 @@
     const ago = short(Date.now() - p.used);
     return ago === "now" ? "active now" : "last used " + ago;
   }
-  function setHere(k) { here = k || null; try { if (here) localStorage.setItem(HERE, here); else localStorage.removeItem(HERE); } catch {} }
+  // The line under the message box belongs to one project: each keeps its own last line, and
+  // another project never shows it.
+  const saidBy = new Map();
+  function setHere(k) {
+    const was = here;
+    here = k || null; try { if (here) localStorage.setItem(HERE, here); else localStorage.removeItem(HERE); } catch {}
+    if (was !== here) { const s = saidBy.get(here); if (s) drawSaid(s[0], s[1]); else $("said").replaceChildren(); }
+  }
   const heldHere = new Set(); // hand-off cards the person put on Hold on this page
   const answering = new Set(); // agents whose option was just pressed, until Lillignode answers
 
@@ -272,6 +279,7 @@
         find.setAttribute("aria-label", "Find a project or agent");
       }
       crumbs.hidden = !p;
+      fitCrumbs();
     }
     // Nothing to count yet (no project at all): the count waits until there is something to count.
     need.hidden = !here && !projectList().length && n === 0;
@@ -288,6 +296,17 @@
     else lostBar.hidden = true;
     document.body.classList.toggle("away", lostAt !== null || movedOn);
   }
+  // The search box sits in the middle of the header, so the project's name and folder are given only
+  // the room left of it: the folder, then the name, end in an ellipsis rather than run under it.
+  function fitCrumbs() {
+    crumbs.style.maxWidth = "";
+    const box = $("search");
+    if (crumbs.hidden || !box) return;
+    const s = box.getBoundingClientRect(), c = crumbs.getBoundingClientRect();
+    if (!s.width || s.left <= c.left) return;
+    crumbs.style.maxWidth = Math.max(0, Math.floor(s.left - 12 - c.left)) + "px";
+  }
+  addEventListener("resize", fitCrumbs);
   need.addEventListener("click", () => {
     // On Home the count is every project's: it opens the first project that needs you.
     if (!here) { const p = projectList().filter((x) => x.need).sort((a, b) => b.need - a.need)[0]; if (p) { openProject(p.key); filterNeed = true; draw(); } return; }
@@ -831,7 +850,13 @@
     $("send").disabled = sending || !msg.value.trim();
     $("enter").title = a ? "Press Enter in " + a.name : "";
   }
-  function said(words, ask) {
+  // Said in the project open, unless another is named.
+  function said(words, ask, at) {
+    const k = at === undefined ? here : at;
+    saidBy.set(k, [words, ask]);
+    if (k === here) drawSaid(words, ask);
+  }
+  function drawSaid(words, ask) {
     saidEl.replaceChildren(h("span", "", words));
     if (ask) {
       const yes = h("button", "btn pri", "Yes"); yes.type = "button";
@@ -2166,11 +2191,14 @@
       if (p) existsBox(p);
       else { const mk = h("button", "lnk", "Make a new folder instead"); mk.type = "button"; mk.addEventListener("click", () => { np.picked = null; drawStart(); focusName(); checkName(); }); w.append(useOther(), mk); }
     } else if (np.typing) {
-      // No folder dialog on this machine: the folder is typed in full.
+      // A folder the person already has, typed in full: it works from any device the page is open on.
       const f = h("input", "field mono"); f.placeholder = "The folder's full path, from the drive"; f.spellcheck = false; f.autocomplete = "off"; f.setAttribute("aria-label", "A folder you already have, in full");
       const use = btn("Use it", "sec", () => { const v = f.value.trim(); if (!/^([a-zA-Z]:[\\/]|~([\\/]|$)|\\\\|\/)/.test(v)) { ui.why.textContent = "Give the folder's full path, from the drive."; return; } np.picked = v; np.typing = false; drawStart(); });
       f.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); use.click(); } });
-      w.append(f, use, btn("Cancel", "qui", () => { np.typing = false; refreshForm(); }));
+      w.append(f, use);
+      // The system's own folder dialog opens on the machine Lillignode runs on, so only on this press.
+      if (teams && teams.browse && !np.noDialog) { const b = btn("Browse…", "sec", browseFolder); b.title = "Opens your system's own folder dialog, on the machine Lillignode runs on"; w.append(b); }
+      w.append(btn("Cancel", "qui", () => { np.typing = false; refreshForm(); }));
       setTimeout(() => f.focus(), 0);
       shownStart = false;
     } else {
@@ -2220,9 +2248,9 @@
     ui.start.title = why;
     ui.why.textContent = may || "";
   }
-  // "Use a folder I already have": the system's own folder dialog, opened only on this press.
-  function pickFolder() {
-    if (!teams || !teams.browse) { np.typing = true; refreshForm(); return; }
+  // "Use a folder I already have": the folder is typed in full, with Browse beside it for the dialog.
+  function pickFolder() { np.typing = true; refreshForm(); }
+  function browseFolder() {
     const was = ui.why.textContent; ui.why.textContent = "Choose the folder in the window that opened.";
     fetch("folder", { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ token: teams.starting, from: np.picked || (teams && teams.projects_folder) || "" }), signal: AbortSignal.timeout(30 * 60 * 1000) })
@@ -2231,7 +2259,7 @@
         if (!np) return;
         if (heard.outcome === "sent" && heard.folder) { np.picked = heard.folder; np.problem = ""; drawStart(); return; }
         // No dialog could be shown: the folder is typed in full instead, with the reason kept in view.
-        if (heard.type_instead) { np.typing = true; refreshForm(); }
+        if (heard.type_instead) { np.typing = true; np.noDialog = true; refreshForm(); }
         ui.why.textContent = heard.words || was || "";
       })
       .catch(() => { if (np) ui.why.textContent = "Lillignode did not answer. Try again."; });
@@ -2253,7 +2281,6 @@
       if (heard.outcome !== "sent") { np.problem = heard.words; refreshForm(); return; }
       try { localStorage.setItem(LAST_CREW, JSON.stringify(kinds)); } catch {}
       np = null; startTyped = "";
-      said(heard.words);
       readTeams();
       const until = Date.now() + 15000;
       const look = () => {
@@ -2261,11 +2288,12 @@
         if (fresh) {
           openProject(projKey(fresh), fresh.key);
           if (first && state.typing && !msg.value.trim()) { msg.value = first; draftFor = fresh.key; drawComposer(); msg.focus(); said(heard.words + " The first message is in " + fresh.name + "'s box: press Send when you are ready."); }
+          else said(heard.words);
           return;
         }
         if (Date.now() < until) return setTimeout(look, 300);
         openStart();
-        if (first) said(heard.words + " No new agent appeared, so the first message was not put anywhere: " + first);
+        said(first ? heard.words + " No new agent appeared, so the first message was not put anywhere: " + first : heard.words);
       };
       look();
     });
@@ -2829,19 +2857,20 @@
           crewForm = null; tiles = [];
         }
         closeReview(); closeStart();
-        said(heard.words);
         // The first message goes into the message box of the first agent this press started,
         // and waits there for Send. Nothing is sent by itself, and no other agent is given it.
+        // What was done is said in that agent's project, once it is open.
         const until = Date.now() + 15000;
         const look = () => {
           const fresh = state ? state.agents.find((a) => !before.has(a.key)) : null;
           if (fresh) {
             choose(fresh.key);
             if (firstMessage.trim() && state.typing && !msg.value.trim()) { msg.value = firstMessage.trim(); draftFor = fresh.key; drawComposer(); msg.focus(); said(heard.words + " The first message is in " + fresh.name + "'s box: press Send when you are ready."); }
+            else said(heard.words);
             return;
           }
           if (Date.now() < until) return setTimeout(look, 300);
-          if (firstMessage.trim()) said(heard.words + " No new agent appeared, so the first message was not put anywhere: " + firstMessage.trim());
+          said(firstMessage.trim() ? heard.words + " No new agent appeared, so the first message was not put anywhere: " + firstMessage.trim() : heard.words);
         };
         look();
       });
