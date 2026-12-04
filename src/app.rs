@@ -325,6 +325,8 @@ pub struct App<B: AgentBackend> {
     pub newer_pty_missing: bool,
     /// The page's address, word and all, while it is being served.
     page_address: Option<String>,
+    /// Who can do what with that address, said with it wherever it is shown.
+    page_who: Option<String>,
     /// The page being served: held to give it a new address when asked.
     page: Option<page::Served>,
     /// The page was handed the way to type to agents.
@@ -678,6 +680,7 @@ impl<B: AgentBackend> App<B> {
             unknown_notice_up: Vec::new(),
             newer_pty_missing: newer_pty_missing(),
             page_address: None,
+            page_who: None,
             page: None,
             page_types: false,
             page_acts: false,
@@ -900,6 +903,7 @@ impl<B: AgentBackend> App<B> {
                     format!("The page typed to {label}. Enter was not sent after it: {why}.")
                 }
             };
+            self.page_in_use();
             self.notice = Some(text);
         }
         began
@@ -937,6 +941,7 @@ impl<B: AgentBackend> App<B> {
                 } else {
                     who.to_string()
                 };
+                self.page_who = Some(who.clone());
                 format!("The page is on: {address}  {who} {menu} then s shows it again.")
             }
             Err(why) => format!(
@@ -1078,6 +1083,26 @@ impl<B: AgentBackend> App<B> {
     /// Where the page is, while it is served: shown large on the welcome screen.
     pub fn page_address(&self) -> Option<&str> {
         self.page_address.as_deref()
+    }
+
+    /// What the person did from the page, said in the bar.
+    pub fn said_from_page(&mut self, words: &str) {
+        self.page_in_use();
+        self.notice = Some(format!("From the page: {words}"));
+    }
+
+    /// The page is open and in use: the offer to open it is put away, so it
+    /// covers nothing the bar says about what the page did.
+    fn page_in_use(&mut self) {
+        if self.first_ask == Some(FirstAsk::OpenPage) {
+            self.page_offered = true;
+            self.ask_first();
+        }
+    }
+
+    /// Who can see, type or act with the page's address: one sentence.
+    pub fn page_who(&self) -> Option<&str> {
+        self.page_who.as_deref()
     }
 
     /// What the first start is asking on the welcome screen, if anything.
@@ -1297,7 +1322,7 @@ impl<B: AgentBackend> App<B> {
                 shown(&folder)
             ),
         };
-        self.notice = Some(format!("From the page: {words}"));
+        self.said_from_page(&words);
         (TypedOutcome::Sent, words)
     }
 
@@ -1331,7 +1356,7 @@ impl<B: AgentBackend> App<B> {
                 format!("{what} Until Lillignode closes: it could not be kept in your settings file ({why}).")
             }
         };
-        self.notice = Some(format!("From the page: {words}"));
+        self.said_from_page(&words);
         (TypedOutcome::Sent, words)
     }
 
@@ -1564,7 +1589,7 @@ impl<B: AgentBackend> App<B> {
         match self.engine.answer_from_page(key_of, check, key) {
             Ok((label, option)) => {
                 let words = format!("Chose \"{}\" in {label}.", crate::fit::clip(&option, 60));
-                self.notice = Some(format!("From the page: {words}"));
+                self.said_from_page(&words);
                 (TypedOutcome::Sent, words)
             }
             Err(why) => (TypedOutcome::Refused, why),
@@ -1626,6 +1651,12 @@ impl<B: AgentBackend> App<B> {
 
     pub fn on_key(&mut self, key: KeyEvent) {
         let menu_key = keys::is_menu_key(&self.config, &key);
+        // The menu key puts the offer to open the page away, as any key that does not answer it does:
+        // left up, it would cover in the bar whatever is done from the menu.
+        if menu_key && matches!(self.mode, Mode::Normal) && self.first_ask == Some(FirstAsk::OpenPage) {
+            self.page_offered = true;
+            self.ask_first();
+        }
         // The offer in the bar, with agents back: its keys answer it; any other key puts it away
         // and goes where it would have gone.
         if matches!(self.mode, Mode::Normal)
@@ -2116,7 +2147,7 @@ impl<B: AgentBackend> App<B> {
         };
         match done {
             Ok(words) => {
-                self.notice = Some(format!("From the page: {words}"));
+                self.said_from_page(&words);
                 (TypedOutcome::Sent, words)
             }
             Err(why) => (TypedOutcome::Refused, why),
@@ -2201,7 +2232,7 @@ impl<B: AgentBackend> App<B> {
         };
         match self.start_new_crew_making(&folder, members, join, create) {
             Ok(words) => {
-                self.notice = Some(format!("From the page: {words}"));
+                self.said_from_page(&words);
                 (TypedOutcome::Sent, words)
             }
             Err(why) => (TypedOutcome::Refused, why),
@@ -2301,7 +2332,7 @@ impl<B: AgentBackend> App<B> {
         }
         match self.add_to_crew(beside, members, helper) {
             Ok(words) => {
-                self.notice = Some(format!("From the page: {words}"));
+                self.said_from_page(&words);
                 (TypedOutcome::Sent, words)
             }
             Err(why) => (TypedOutcome::Refused, why),
@@ -7434,6 +7465,17 @@ Cost",
             rows.iter().any(|(r, bold)| r == &address && *bold),
             "the address on its own row, bold: {rows:?}"
         );
+        let at = rows.iter().position(|(r, _)| r == &address).unwrap();
+        // With nothing running the offer is on the welcome screen, and the bar keeps the start's notice.
+        assert!(
+            rows.iter().any(|(r, _)| r.starts_with("The page is on:")),
+            "the notice in the bar: {rows:?}"
+        );
+        assert_eq!(
+            rows[at + 1].0,
+            "Anyone with this address can see your agents.",
+            "who can read it, under the address: {rows:?}"
+        );
         assert!(
             rows.iter()
                 .any(|(r, _)| r
@@ -7472,6 +7514,26 @@ Cost",
         );
         assert!(!rows.iter().any(|(r, _)| r.starts_with("Where do new projects")), "{rows:?}");
         again.on_key(press(KeyCode::Enter));
+        // The menu key puts the offer away too and opens the menu: what is done from the menu is said in the bar.
+        let mut menu = launch(&dir);
+        menu.config.projects_folder = Some(home.clone());
+        let (served, _page) = page_in("first-run-menu");
+        menu.page_serving(served);
+        assert_eq!(menu.first_ask(), Some(FirstAsk::OpenPage));
+        menu.on_key(KeyEvent::new(KeyCode::Char('q'), KeyModifiers::CONTROL));
+        assert_eq!(menu.first_ask(), None, "the offer put away");
+        assert!(matches!(menu.mode, Mode::Menu), "and the menu open");
+        // Something done from the page puts the offer away too: the page is open, and the bar says what it did.
+        let mut used = launch(&dir);
+        used.config.projects_folder = Some(home.clone());
+        used.engine.ws.start_new("u", Vec::new(), crate::kind::AgentKind::Program, dir.clone()).unwrap();
+        let (served, _page) = page_in("first-run-used");
+        used.page_serving(served);
+        assert_eq!(used.first_ask(), Some(FirstAsk::OpenPage));
+        used.said_from_page("Started the team \"web\".");
+        assert_eq!(used.first_ask(), None, "the offer put away");
+        let rows = drawn(&used);
+        assert!(rows.iter().any(|(r, _)| r.starts_with("From the page: Started the team")), "{rows:?}");
         // Started again with an agent back from the last run: the offer and the address in the bar, bold;
         // o opens the page, and the agent gets every key after it.
         let mut with = launch(&dir);
@@ -7486,6 +7548,12 @@ Cost",
             "{rows:?}"
         );
         assert!(rows.iter().any(|(r, bold)| r.contains(&address) && *bold), "{rows:?}");
+        assert!(
+            rows.iter()
+                .any(|(r, _)| r.contains(&address)
+                    && r.ends_with("Anyone with this address can see your agents.")),
+            "who can read it, beside the address in the bar: {rows:?}"
+        );
         let opened = OPENED.with(|o| o.borrow().len());
         with.on_key(press(KeyCode::Char('o')));
         assert_eq!(OPENED.with(|o| o.borrow().len()), opened + 1);

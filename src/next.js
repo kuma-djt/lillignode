@@ -687,7 +687,10 @@
     if (on) { latest.style.top = (term.offsetTop + term.offsetHeight - 40) + "px"; latest.style.right = (term.parentNode.clientWidth - term.offsetLeft - term.offsetWidth + 16) + "px"; }
   };
   latest.addEventListener("click", () => { toLatest(); if (paneKeys.on) paneIn.focus({ preventScroll: true }); });
-  term.addEventListener("scroll", () => showLatest(!atLatest()));
+  // At the latest when last scrolled stays at the latest when the pane changes size.
+  let stuck = true;
+  term.addEventListener("scroll", () => { stuck = atLatest(); showLatest(!stuck); });
+  if (window.ResizeObserver) new ResizeObserver(() => { if (stuck && !atLatest()) toLatest(); }).observe(term);
   term.addEventListener("keydown", (e) => { if (!paneKeys.on && e.key === "End" && !e.ctrlKey) { e.preventDefault(); toLatest(); } });
 
   // ---------- typing in the pane ----------
@@ -1029,7 +1032,7 @@
     const top = h("div", "top"); top.append(h("h2", "", shownWords(c.words).split("\n")[0]), h("span", "grow"), btn("×", "qui", closeReview)); sheet.append(top);
     const f = c.extra && c.extra.finished;
     if (f) {
-      const list = h("dl", "quote parts");
+      const list = h("dl", "quote parts whole");
       for (const [label, k] of [["Asked", "asked"], ["Why", "why"], ["Changed", "changed"], ["Before", "before"], ["After", "after"], ["Checked", "checked"], ["Where", "path"]]) {
         const dd = h("dd", "", f[k] || "not given");
         if (k === "path" && f.path && state && state.handoffs && state.handoffs.token) dd.append(" ", openBtn(c));
@@ -2175,7 +2178,7 @@
     if (np && np.busy) return;
     if (!quick || quick.first !== startTyped) { clearTimeout(quickTimer); quick = makeNp({ words: startTyped }); drawGoLine(); }
     // Pressed before the name was checked: started as soon as it is, or the form if no answer comes.
-    if (!quick.check) {
+    if (!quick.check && !quick.picked) {
       const n = quick;
       checkFor(n, () => { drawGoLine(); if (quick === n) go(); });
       setTimeout(() => { if (quick === n && !n.check) openNewProject({ words, more: false }); }, 4000);
@@ -2195,11 +2198,12 @@
     quickTimer = setTimeout(() => {
       quick = makeNp({ words: startTyped });
       drawGoLine();
-      checkFor(quick, drawGoLine);
+      if (!quick.picked) checkFor(quick, drawGoLine);
     }, 150);
   }
   // Ready to start from the line: the name checked, nothing in the way.
-  function quickReady() { return !!quick && !!quick.check && !quick.check.exists && !quick.check.problem && !crewTroubleOf(quick) && !!(teams && teams.starting); }
+  // A folder the person has, named in the words, needs no name checked.
+  function quickReady() { const c = quick && quick.check; return !!quick && (!!quick.picked || !!c) && !(c && (c.exists || c.problem)) && !crewTroubleOf(quick) && !!(teams && teams.starting); }
   function trustsLine(n) { return !!(teams && teams.trust_new_folders) && !n.picked && n.members.some((m) => m.kind === "Claude Code") ? "Trusts the new empty folder for Claude Code" : ""; }
   function drawGoLine() {
     const gl = ui.go; if (!gl || !gl.isConnected) return;
@@ -2212,10 +2216,12 @@
     const c = quick.check, trouble = crewTroubleOf(quick);
     const home = teams && teams.projects_folder ? teams.projects_folder : "";
     const folder = c ? c.folder : home ? home.replace(/[\\/]+$/, "") + (home.includes("/") && !home.includes("\\") ? "/" : "\\") + quick.name : "";
-    gl.append(h("b", "", quick.name), h("span", "dot", "·"), h("span", "d", "Makes"), Object.assign(h("span", "mono path", folder), { title: folder }));
+    const seg = (...parts) => { const s = h("span", "seg"); s.append(h("span", "dot", "·"), ...parts); return s; };
+    const where = quick.picked || folder;
+    gl.append(h("b", "", quick.name), seg(h("span", "d", quick.picked ? "Works in" : "Makes"), Object.assign(h("span", "mono path", where), { title: where })));
     const [what] = crewSummaryOf(quick);
-    gl.append(h("span", "dot", "·"), h("span", "", "Starts " + what));
-    const t = trustsLine(quick); if (t) gl.append(h("span", "dot", "·"), h("span", "d", t));
+    gl.append(seg(h("span", "", "Starts " + what)));
+    const t = trustsLine(quick); if (t) gl.append(seg(h("span", "d", t)));
     const more = h("button", "lnk", "More"); more.type = "button"; more.title = "Everything Start sets up: agents, names, the lead, the first message";
     more.addEventListener("click", () => { const n = quick || makeNp({ words: startTyped }); n.more = true; np = n; quick = null; drawStart(); focusName(); checkName(); });
     gl.append(h("span", "grow"), more);
@@ -2255,9 +2261,18 @@
       if (last.length) { remembered = true; members = last.map((kind) => ({ kind, name: "" })); }
       else { const first = ["Claude Code", "Codex", "Grok Build"].map((n) => found.find((f) => f.name === n)).find(Boolean) || found[0]; if (first) members = [{ kind: first.name, name: "" }]; }
     }
-    const made = { name: suggestName(words || (team && team.name) || ""), edited: false, first: words, picked: null, typing: false, more: !!team, check: null, problem: "", members, leadAt: 0, remembered, team, busy: false };
+    const at = team ? null : pathIn(words);
+    const made = { name: at ? suggestName(at.split(/[\\/]/).filter(Boolean).pop() || "") : suggestName(words || (team && team.name) || ""), edited: false, first: words, picked: at, typing: false, more: !!team, check: null, problem: "", members, leadAt: 0, remembered, team, busy: false };
     nameMembers(made);
     return made;
+  }
+  // A folder's full path in the words ("Fix the failing tests in C:\work\shop"), in quotes when it has
+  // spaces: the folder the project works in. A full stop or comma after it is not part of it.
+  function pathIn(words) {
+    const m = String(words || "").match(/"((?:[a-zA-Z]:[\\/]|\\\\|~[\\/]|\/)[^"]*)"|(?:^|\s)((?:[a-zA-Z]:[\\/]|\\\\|~[\\/])\S*)/);
+    if (!m) return null;
+    const p = (m[1] || m[2]).replace(/[.,;:!?]+$/, "");
+    return /^[a-zA-Z]:[\\/]?$/.test(p) ? null : p;
   }
   function focusName() { const f = $("np-name"); if (f) { f.focus({ preventScroll: true }); f.select(); } }
   // Each member a name of its own, never one an open agent has: "claude", then "claude-2".

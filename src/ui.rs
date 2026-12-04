@@ -736,6 +736,9 @@ fn small_lines<B: AgentBackend>(app: &App<B>, p: Palette) -> Vec<Line<'static>> 
             None => text.push(Line::from(Span::raw("Your agents on a page, in your browser:"))),
         }
         text.push(Line::from(Span::styled(address.to_string(), p.key().add_modifier(Modifier::BOLD))));
+        if let Some(who) = app.page_who() {
+            text.push(Line::from(Span::raw(who.to_string())));
+        }
         text.push(Line::default());
     }
     text.push(Line::from(Span::raw(
@@ -931,7 +934,11 @@ fn draw_agent<B: AgentBackend>(frame: &mut Frame, area: Rect, app: &App<B>, stat
 /// Everything else is plain text.
 fn draw_notice<B: AgentBackend>(frame: &mut Frame, area: Rect, app: &App<B>, p: Palette) {
     // A start with agents back: the offer to open the page, its keys first, and the address bold.
-    if let (Some(FirstAsk::OpenPage), Some(address)) = (app.first_ask(), app.page_address()) {
+    // With nothing running the offer is on the welcome screen, and the bar keeps the start's notice.
+    let agents_back = !app.engine.ws.entries().is_empty();
+    if let (true, Some(FirstAsk::OpenPage), Some(address)) =
+        (agents_back, app.first_ask(), app.page_address())
+    {
         let bold = Style::default().add_modifier(Modifier::BOLD);
         let lines = vec![
             Line::from(vec![
@@ -942,7 +949,11 @@ fn draw_notice<B: AgentBackend>(frame: &mut Frame, area: Rect, app: &App<B>, p: 
                 Span::styled("Enter", p.key()),
                 Span::raw(" stay"),
             ]),
-            Line::from(Span::styled(address.to_string(), p.key().add_modifier(Modifier::BOLD))),
+            // Who can read it goes with it: the offer covers the notice that says so.
+            Line::from(vec![
+                Span::styled(address.to_string(), p.key().add_modifier(Modifier::BOLD)),
+                Span::raw(app.page_who().map(|w| format!("  {w}")).unwrap_or_default()),
+            ]),
         ];
         frame.render_widget(Paragraph::new(lines), area);
         return;
