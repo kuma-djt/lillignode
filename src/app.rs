@@ -7191,10 +7191,11 @@ Cost",
         app.found_agents = Some(vec![]);
         let text = words(&app);
         assert!(
-            text.contains("No coding agent Lillignode knows was found. n starts any program by its name;"),
+            text.contains("No coding agent Lillignode knows was found. n starts any program by its name."),
             "{text}"
         );
-        assert!(text.contains("g installs one, signs in, checks"), "{text}");
+        // The guided setup is offered in the same words whether an agent was found or not.
+        assert!(text.contains("g sets up Claude Code, Codex or Grok Build, step by step."), "{text}");
         assert!(!text.contains("n asks the agent"), "{text}");
         app.found_agents = Some(vec![("codex", "Codex")]);
         let text = words(&app);

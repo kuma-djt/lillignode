@@ -673,10 +673,9 @@ fn first_agent_lines<B: AgentBackend>(app: &App<B>, p: Palette) -> Vec<Line<'sta
             lines.push(Line::from(vec![
                 Span::raw("No coding agent Lillignode knows was found. "),
                 Span::styled("n", p.key()),
-                Span::raw(" starts any program by its name; "),
-                Span::styled("g", p.key()),
-                Span::raw(" installs one, signs in, checks it and starts it, step by step."),
+                Span::raw(" starts any program by its name."),
             ]));
+            lines.push(guided_setup_line(p));
             return lines;
         }
         Some(found) => {
@@ -694,11 +693,16 @@ fn first_agent_lines<B: AgentBackend>(app: &App<B>, p: Palette) -> Vec<Line<'sta
             app.default_command()
         )),
     ]));
-    lines.push(Line::from(vec![
+    lines.push(guided_setup_line(p));
+    lines
+}
+
+/// The guided setup, offered in the same words whether an agent was found or not.
+fn guided_setup_line(p: Palette) -> Line<'static> {
+    Line::from(vec![
         Span::styled("g", p.key()),
         Span::raw(" sets up Claude Code, Codex or Grok Build, step by step."),
-    ]));
-    lines
+    ])
 }
 
 /// What an agent that was not started shows in place of its screen. A

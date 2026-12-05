@@ -87,7 +87,22 @@ fn page_on_screen(s: &mut Session, port: u16) -> Page {
     let after = &flat[flat.find(&start).unwrap() + start.len()..];
     let word: String = after.chars().take_while(char::is_ascii_alphanumeric).collect();
     check("and a word in it", word.len() == 16 && after[word.len()..].starts_with('/'), &flat);
-    Page { port, word }
+    let page = Page { port, word };
+    // Its first copy of state follows its first screen; on a slow machine, a moment later.
+    // Waited for, up to five seconds; if none comes, Lillignode's own screen says why.
+    let until = Instant::now() + Duration::from_secs(5);
+    loop {
+        let answer = get(&page, "/state").unwrap_or_default();
+        if answer.starts_with("HTTP/1.1 200") {
+            break;
+        }
+        if Instant::now() > until {
+            println!("  FAIL  no copy of state within five seconds of the address\n        {answer}\n--- screen ---\n{}", s.screen());
+            std::process::exit(1);
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    page
 }
 
 /// Send one request and read the whole answer. The word is put before the
@@ -1602,7 +1617,7 @@ fn row_when(
         if let Some(row) = row.filter(|r| ready(r) || std::time::Instant::now() > until) {
             return row;
         }
-        if std::time::Instant::now() > until {
+        if Instant::now() > until {
             return serde_json::Value::Null;
         }
         std::thread::sleep(Duration::from_millis(100));

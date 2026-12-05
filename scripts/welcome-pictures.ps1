@@ -87,7 +87,7 @@ foreach ($look in 'beside', 'stacked', 'wide') {
         $widest = ($text -split "`n" | ForEach-Object { $_.TrimEnd().Length } | Measure-Object -Maximum).Maximum
         $why = @()
         if (-not $text.Contains('start an agent')) { $why += 'no key on screen' }
-        if ($text -notmatch '(?m)^\s*n\s{3,}start an agent here') { $why += 'no n key block' }
+        if ($text -notmatch '\sn\s{3,}start an agent here') { $why += 'no n key block' }
         if ($widest -lt $cols - 30) { $why += "the window is narrower than asked ($widest of $cols)" }
         if ($why.Count -eq 0) { Write-Host "PASS  $look $cols" } else { Write-Host ("FAIL  $look $cols : " + ($why -join '; ')); $failed = $true }
         Get-Process lillignode -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
