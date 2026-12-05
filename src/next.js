@@ -1088,7 +1088,7 @@
       ["Permission mode", a.permission_mode ? a.permission_mode + " (read from " + a.permission_mode_from + ")" : "not shown on its screen"],
       ["Folder", a.folder_shown || a.folder || "not said"],
       ["State", s0 === "need" ? "Needs you" + (a.needs ? ": " + a.needs : "") : a.words || WORD[s0] || s0],
-      ["Last heard from", heardAgo == null ? "not yet" : short(heardAgo) + " ago"],
+      ["Last heard from", heardAgo == null ? "not yet" : short(heardAgo) === "now" ? "just now" : short(heardAgo) + " ago"],
     ]) facts.append(h("dt", "", label), h("dd", "", value));
     sheet.append(facts);
     const servers = h("div", "about-part"); servers.append(h("h3", "", "Tool servers, plugins and tools"), h("p", "d", "Reading\u2026"));
@@ -1100,7 +1100,8 @@
     for (const c of cards) {
       const f = c.extra && c.extra.finished;
       const row = h("div", "li");
-      const title = shownWords(c.words).split("\n")[0];
+      // A record's own "Result: " is not said twice ("Finished: Result: …").
+      const title = f ? shownWords(c.words).split("\n")[0].replace(/^Result: /, "") : shownWords(c.words).split("\n")[0];
       const by = c.from === a.label || c.from === a.name ? "from " + a.name : "to " + a.name + (c.from ? ", from " + c.from : "");
       row.append(sign(f ? "done" : stateOf(a) === "need" && c.state === "waiting" ? "need" : "idle"), h("span", "wk", (f ? "Finished: " : "Hand-off: ") + title), h("span", "d", by + " \u00b7 " + (c.state === "dismissed" ? "done" : c.state)), h("span", "age v", short(since(c.made_at))));
       if (f) { const look = btn("Record", "qui", () => recordView(c)); row.append(look); if (f.path && state.handoffs.token) row.append(openBtn(c)); }
