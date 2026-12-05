@@ -154,10 +154,10 @@ try {
     $env:PATH = $basePath
     Open-Lillignode "$Out\state-a"
     $s = Wait-Text 'No agents yet' 40
-    $s = Wait-Text 'No agents yet. Press n to start any program' 10
+    $s = Wait-Text 'No coding agent Lillignode knows was found' 10
     Save-Look 'first-screen-no-agent-found'
-    Step 'the first screen says what Lillignode is and how to start the first agent' ($s.Contains('runs AI coding agents side by side') -and $s.Contains('to start any program by its name')) 'looked for both'
-    Step 'with no known agent on the path, it says so' $s.Contains('No agents yet. Press n to start any program') ''
+    Step 'the first screen says what Lillignode is and how to start the first agent' ($s.Contains('runs AI coding agents side by side') -and $s.Contains('starts any program by its name')) 'looked for both'
+    Step 'with no known agent on the path, it says so' $s.Contains('No coding agent Lillignode knows was found') ''
     Step 'with no settings file, it says none is needed' $s.Contains('No settings file') ''
     Close-Lillignode
 
@@ -169,7 +169,7 @@ try {
     $s = Wait-Text 'Found on this machine' 40
     Save-Look 'first-screen-claude-found'
     Step 'with claude on the path, it names it' $s.Contains('claude (Claude Code)') ''
-    Step 'and says what n asks, with the folder' ($s.Contains('n asks which agent (Enter alone: claude)') -and $s.Contains('Esc stops at any point')) ''
+    Step 'and says what n asks, with the folder' ($s.Contains('n asks the agent (Enter alone: claude)') -and $s.Contains('Esc stops.')) ''
     Close-Lillignode
 }
 catch { Step 'run' $false $_.Exception.Message }

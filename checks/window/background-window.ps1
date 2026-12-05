@@ -164,6 +164,8 @@ try {
     $env:BG_STANDIN_FILE = $listFile
     $env:PATH = $basePath
     Open-Lillignode "$Out\state-b"
+    # A start with agents back lands on the first screen; Enter goes to them.
+    $s = Wait-Text 'goes to your agents' 40; Press '{ENTER}'
     $s = Wait-Text 'STANDIN READY echo-plain' 40
     Step 'the stand-in starts' $true ''
     $s = Wait-Text 'Claude Code sessions' 10

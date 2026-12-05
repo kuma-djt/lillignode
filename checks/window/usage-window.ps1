@@ -157,6 +157,8 @@ try {
     $ws | ConvertTo-Json -Depth 5 | Set-Content -Encoding ascii "$Out\state-u\workspace.json"
     $env:PATH = $basePath
     Open-Lillignode "$Out\state-u"
+    # A start with agents back lands on the first screen; Enter goes to them.
+    $s = Wait-Text 'goes to your agents' 40; Press '{ENTER}'
     $s = Wait-Text 'STATUS QUESTION ANSWERED' 40
     Step 'the stand-in starts and is answered' $true ''
     Press 'L'

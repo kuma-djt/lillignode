@@ -161,6 +161,8 @@ try {
     $named | ConvertTo-Json -Depth 5 | Set-Content -Encoding ascii "$Out\state-g\config.json"
     $env:PATH = $basePath
     Open-Lillignode "$Out\state-g"
+    # A start with agents back lands on the first screen; Enter goes to them.
+    $s = Wait-Text 'goes to your agents' 40; Press '{ENTER}'
     $s = Wait-Text 'STANDIN READY echo-plain' 40
     Step 'the stand-in starts' $true ''
     $s = Wait-Text 'is on: it is sent the screen' 10

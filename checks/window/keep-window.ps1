@@ -170,6 +170,8 @@ try {
     $env:PATH = $basePath
     Open-Lillignode "$Out\state-k"
     Find-Readable
+    # A start with agents back lands on the first screen; Enter goes to them.
+    $s = Wait-Text 'goes to your agents' 40; Press '{ENTER}'
     $s = Wait-Text 'STANDIN READY echo-plain' 40
     Step 'the stand-in starts' $true ''
     foreach ($c in 'typed before closing'.ToCharArray()) { Press ([string]$c) }
@@ -187,6 +189,8 @@ try {
     Open-Lillignode "$Out\state-k"
     Find-Readable
     $s = Wait-Text '(still running)' 30
+    # A start with agents back lands on the first screen; Enter goes to them.
+    $s = Wait-Text 'goes to your agents' 40; Press '{ENTER}'
     $s = Wait-Text 'typed before closing' 10
     Save-Look 'back'
     Step 'started again in a new window: the same agent, with what it showed' ($s.Contains('typed before closing') -and ([regex]::Matches($s, 'STANDIN READY').Count -eq 1)) ''
