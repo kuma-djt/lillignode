@@ -232,6 +232,16 @@
   // another project never shows it.
   const saidBy = new Map();
   const trustNotes = new Map();
+  // Words a project was started with, by its lead's key, until Lillignode says they were sent.
+  const firstSent = new Map();
+  // The agents the person asked for something from this page: typed to, or sent their first words.
+  // Kept for the tab, so a result asked for in it stands out on the Board when it comes back.
+  const personAsked = new Set(JSON.parse(sessionStorage.getItem("lillignode.asked") || "[]"));
+  function askedOf(key) { personAsked.add(String(key)); try { sessionStorage.setItem("lillignode.asked", JSON.stringify([...personAsked])); } catch (_) {} }
+  // The page is drawn at 90% size (body's zoom in next.css). A rectangle the browser measures is in
+  // screen pixels; a place set in a style is in the page's own, which the zoom shrinks again. px() turns
+  // the first into the second, so a menu opens under its button and not 10% short of it.
+  const px = (v) => v / (parseFloat(getComputedStyle(document.body).zoom) || 1);
   function setHere(k) {
     const was = here;
     here = k || null; try { if (here) localStorage.setItem(HERE, here); else localStorage.removeItem(HERE); } catch {}
@@ -305,7 +315,7 @@
     if (crumbs.hidden || !box) return;
     const s = box.getBoundingClientRect(), c = crumbs.getBoundingClientRect();
     if (!s.width || s.left <= c.left) return;
-    crumbs.style.maxWidth = Math.max(0, Math.floor(s.left - 12 - c.left)) + "px";
+    crumbs.style.maxWidth = Math.max(0, Math.floor(px(s.left - c.left) - 12)) + "px";
   }
   addEventListener("resize", fitCrumbs);
   need.addEventListener("click", () => {
@@ -337,7 +347,7 @@
     menu.append(foot);
     document.body.append(menu);
     const r = projBtn.getBoundingClientRect();
-    menu.style.left = Math.max(8, r.left) + "px"; menu.style.top = r.bottom + 6 + "px";
+    menu.style.left = Math.max(8, px(r.left)) + "px"; menu.style.top = px(r.bottom) + 6 + "px";
     const first = menu.querySelector(".pm.cur") || menu.querySelector(".pm");
     if (first) first.focus();
     menu.addEventListener("keydown", (e) => {
@@ -401,7 +411,7 @@
     if (!rows.length) list.append(h("p", "d", "No agents yet."));
     pop.replaceChildren(h("p", "h3", "Usage, as each vendor reports it"), list,
       h("p", "d", "Lillignode shows a limit only when an agent's own status report says it reached one, with the reset time if it gives one. No vendor reports how much of a plan is used, so there is no share, bar or estimate here."));
-    const r = planBtn.getBoundingClientRect(); pop.style.top = r.bottom + 6 + "px"; pop.style.right = Math.max(8, innerWidth - r.right) + "px";
+    const r = planBtn.getBoundingClientRect(); pop.style.top = px(r.bottom) + 6 + "px"; pop.style.right = Math.max(8, px(innerWidth - r.right)) + "px";
   }
   planBtn.addEventListener("click", () => { planOpen = !planOpen; drawPlan(); });
   document.addEventListener("click", (e) => { if (planOpen && e.target.isConnected && !planBtn.contains(e.target) && !(e.target.closest && e.target.closest("#planpop"))) { planOpen = false; drawPlan(); } });
@@ -466,7 +476,7 @@
     if (!projs.length && !others.length && !here) pop.append(h("p", "d", "No project or agent is called that."));
     document.body.append(pop);
     const r = $("search").getBoundingClientRect();
-    pop.style.left = r.left + "px"; pop.style.top = r.bottom + 6 + "px"; pop.style.width = Math.max(300, r.width) + "px";
+    pop.style.left = px(r.left) + "px"; pop.style.top = px(r.bottom) + 6 + "px"; pop.style.width = Math.max(300, px(r.width)) + "px";
     pop.addEventListener("keydown", (e) => {
       const items = [...pop.querySelectorAll("button")]; const i = items.indexOf(document.activeElement);
       if (e.key === "ArrowDown") { e.preventDefault(); (items[i + 1] || items[0]).focus(); }
@@ -778,7 +788,7 @@
   });
   // Who makes the agent, and its model: always shown. The model only as a real source says it: the
   // agent's own options, environment or settings file, or its own conversation record (the model
-  // that wrote its latest reply). Where none says, "model not reported": never a guess from its screen.
+  // that wrote its latest reply), else Claude Code's start banner, labelled so. Where none says, "model not reported".
   const modelLine = (a) => [a.vendor, a.model ? a.model : "model not reported"].filter(Boolean).join(" · ");
   // The agent's whole screen fits its pane, as a terminal shows it: the type is made smaller (to
   // a floor) rather than the screen scrolled, so a redraw from its top never jumps out of view.
@@ -889,8 +899,9 @@
   // Said in the project open, unless another is named.
   function said(words, ask, at) {
     const k = at === undefined ? here : at;
-    // What Lillignode did for the project since it started (its trust question answered) stays on its line.
+    // What Lillignode did for the project (its trust question answered) is said once, then goes.
     const note = trustNotes.get(k); if (note && !words.includes(note)) words += " " + note;
+    trustNotes.delete(k);
     saidBy.set(k, [words, ask]);
     if (k === here) drawSaid(words, ask);
   }
@@ -939,7 +950,7 @@
       .then((heard) => {
         sending = false;
         if (heard.outcome === "ask") { asking = { agent, text }; said(heard.words, asking); }
-        else { if (heard.outcome === "sent" && !enter && msg.value === text) { msg.value = ""; draftFor = null; } said(heard.words); }
+        else { if (heard.outcome === "sent") askedOf(agent); if (heard.outcome === "sent" && !enter && msg.value === text) { msg.value = ""; draftFor = null; } said(heard.words); }
         draw();
       })
       .catch(() => { sending = false; said("No answer from Lillignode, so it is not known whether this was sent. Look at the agent's terminal before sending it again."); draw(); });
@@ -1032,13 +1043,17 @@
     const top = h("div", "top"); top.append(h("h2", "", shownWords(c.words).split("\n")[0]), h("span", "grow"), btn("×", "qui", closeReview)); sheet.append(top);
     const f = c.extra && c.extra.finished;
     if (f) {
-      const list = h("dl", "quote parts whole");
-      for (const [label, k] of [["Asked", "asked"], ["Why", "why"], ["Changed", "changed"], ["Before", "before"], ["After", "after"], ["Checked", "checked"], ["Where", "path"]]) {
-        const dd = h("dd", "", f[k] || "not given");
-        if (k === "path" && f.path && state && state.handoffs && state.handoffs.token) dd.append(" ", openBtn(c));
+      // What the record gives, each labelled; what it leaves out, named once in one line.
+      const list = h("dl", "quote parts whole"), missing = [];
+      for (const [label, k] of RECORD_FIELDS) {
+        if (!f[k]) { missing.push(label); continue; }
+        const dd = h("dd", "", f[k]);
+        if (k === "path" && state && state.handoffs && state.handoffs.token) dd.append(" ", openBtn(c));
         list.append(h("dt", "", label), dd);
       }
-      sheet.append(list, openSaid(c));
+      if (list.children.length) sheet.append(list);
+      if (missing.length) sheet.append(h("p", "d notgiven", "Not given: " + missing.join(", ") + "."));
+      sheet.append(openSaid(c));
     } else sheet.append(h("div", "quote", shownWords(c.words)));
     sheet.append(h("p", "d", "From " + (c.from || "an agent not said") + " · " + short(since(c.made_at)) + " · " + (c.state === "dismissed" ? "done" : c.state)));
     // Finished work can be sent back from its record, whether or not it waited: what to change goes with it.
@@ -1068,13 +1083,15 @@
     for (const [label, value] of [
       ["Made by", a.vendor || "not said"],
       ["Model", a.model ? a.model + (a.model_from ? " (read from " + a.model_from + ")" : "") : "not reported"],
-      ["Kind", a.kind_name || "a program"],
+      ["Kind", (a.kind_name || "a program") + (a.agent_version ? " " + a.agent_version + " (read from its start banner)" : "")],
+      ["Plan", a.plan ? a.plan + " (read from its start banner)" : "not shown"],
+      ["Permission mode", a.permission_mode ? a.permission_mode + " (read from " + a.permission_mode_from + ")" : "not shown on its screen"],
       ["Folder", a.folder_shown || a.folder || "not said"],
       ["State", s0 === "need" ? "Needs you" + (a.needs ? ": " + a.needs : "") : a.words || WORD[s0] || s0],
       ["Last heard from", heardAgo == null ? "not yet" : short(heardAgo) + " ago"],
     ]) facts.append(h("dt", "", label), h("dd", "", value));
     sheet.append(facts);
-    const servers = h("div", "about-part"); servers.append(h("h3", "", "Tool servers it can call"), h("p", "d", "Reading\u2026"));
+    const servers = h("div", "about-part"); servers.append(h("h3", "", "Tool servers, plugins and tools"), h("p", "d", "Reading\u2026"));
     const files = h("div", "about-part"); files.append(h("h3", "", "Files it reads"), h("p", "d", "Reading\u2026"));
     const work = h("div", "about-part"); work.append(h("h3", "", "Finished work and hand-offs"));
     const mineCard = (c) => [a.label, a.name].includes(c.from) || [a.label, a.name].includes(c.to) || c.to_label === a.label;
@@ -1096,12 +1113,19 @@
     fetch("about?agent=" + a.key, { cache: "no-store", signal: AbortSignal.timeout(10000) })
       .then((r) => (r.ok ? r.json() : r.text().then((t) => ({ problem: t }))))
       .then((x) => {
-        servers.replaceChildren(h("h3", "", "Tool servers it can call"));
+        servers.replaceChildren(h("h3", "", "Tool servers, plugins and tools"));
         if (x.servers_problem || x.problem) servers.append(h("p", "d", x.servers_problem || x.problem));
         for (const sv of x.servers || []) { const row = h("div", "li"); row.append(h("b", "", sv.name), h("span", "d", sv.scope + " \u00b7 " + sv.state), h("span", "d mono", sv.program)); servers.append(row); }
         if (x.servers && !x.servers.length && !x.servers_problem) servers.append(h("p", "d", "None in " + (x.servers_from || "its settings") + "."));
         else if (x.servers_from) servers.append(h("p", "d", "As " + x.servers_from + " list them."));
-        if (teams && teams.connector && (a.kind === "claude-code" || a.kind === "codex")) servers.append(h("p", "d", "Lillignode also gives it its own connector, for cards and hand-offs, while Lillignode runs it."));
+        if (teams && teams.connector && (a.kind === "claude-code" || a.kind === "codex")) {
+          servers.append(h("h4", "", "Lillignode's own connector, while Lillignode runs it"));
+          for (const tl of x.connector_tools || []) { const row = h("div", "li"); row.append(h("b", "mono", tl.name), h("span", "d", tl.what)); servers.append(row); }
+        }
+        if (x.plugins && x.plugins.length) {
+          servers.append(h("h4", "", "Plugins"));
+          for (const p of x.plugins) { const row = h("div", "li"); row.append(h("b", "", p.name), h("span", "d", p.state)); servers.append(row); }
+        } else if (a.kind === "claude-code") servers.append(h("p", "d", "No plugins in its settings."));
         files.replaceChildren(h("h3", "", "Files it reads"));
         const list = x.files || [];
         if (!list.length) files.append(h("p", "d", x.problem || "None found where " + (a.kind_name || "it") + " reads them."));
@@ -1143,6 +1167,27 @@
     });
     b.title = "Open " + c.extra.finished.path + " with its own program, on the machine Lillignode runs on";
     return b;
+  }
+  const RECORD_FIELDS = [["Asked", "asked"], ["Why", "why"], ["Changed", "changed"], ["Before", "before"], ["After", "after"], ["Checked", "checked"], ["Where", "path"]];
+  // A finished record from an agent the person asked something of on this page: the result they
+  // asked for, so it stands out: an accent edge, its title, one line, and Open first.
+  function askedFor(c) {
+    const from = state.agents.find((a) => c.from && (c.from === a.label || c.from === a.name || c.from.startsWith(a.name + " (")));
+    return !!from && personAsked.has(String(from.key));
+  }
+  function resultCard(c) {
+    const f = c.extra.finished;
+    const card = h("div", "card result"); card.tabIndex = 0; card.dataset.id = c.id;
+    const title = shownWords(c.words).split("\n")[0].replace(/^Result: /, "");
+    const ti = h("div", "ti"); ti.append(sign("done"), h("span", "", title)); card.append(ti);
+    const line = f.changed || f.after || f.why || shownWords(c.words).split("\n").slice(1).join(" ").trim();
+    if (line) card.append(h("div", "rec one", line));
+    card.append(h("div", "meta", "Your result, from " + (c.from || "an agent not said") + " \u00b7 " + short(since(c.made_at))));
+    const acts = h("div", "acts");
+    if (f.path && state.handoffs && state.handoffs.token) { const o = openBtn(c); o.className = "pri"; acts.append(o); }
+    acts.append(btn(f.path ? "The record" : "Open", f.path ? "qui" : "pri", () => recordView(c)));
+    card.append(acts, openSaid(c));
+    return card;
   }
   // Finished work, once nothing waits on it: one quiet line on the Board that opens the full record.
   function finishedLine(c) {
@@ -1575,7 +1620,7 @@
     // Told apart by form, not by headings: a decide card has its "!", a to-do a circle, a note a dot.
     // First, each agent that needs you: its own question, as a card. One card per agent, as the header counts them.
     for (const a of asking) boardEl.append(questionCard(a));
-    for (const c of [...hands].reverse()) boardEl.append(quietRecord(c) ? finishedLine(c) : handoffCard(c));
+    for (const c of [...hands].reverse()) boardEl.append(quietRecord(c) ? (askedFor(c) ? resultCard(c) : finishedLine(c)) : handoffCard(c));
     decide.forEach((c) => boardEl.append(boardCard(c)));
     yours.forEach((c) => boardEl.append(todoCard(c)));
     know.forEach((c) => boardEl.append(noteCard(c)));
@@ -1609,7 +1654,7 @@
       const acts = h("div", "acts opts");
       for (const c of q.choices) {
         const b = btn(c.label, c.marked ? "pri" : "sec", () => answer(a, q, c), answering.has(a.key) ? "Sending…" : (state && state.typing ? "" : "This page cannot type to your agents."));
-        b.title = "Types " + c.key + " in " + a.name + (c.marked ? " (its one-time Yes)" : "");
+        b.title = (q.by_arrows ? "Moves to it and presses Enter in " : "Types " + c.key + " in ") + a.name + (c.marked ? " (its one-time Yes)" : "");
         acts.append(b);
         // Lillignode's own line under an option that stops future asks: beside it, never inside it.
         if (c.stops_asking) acts.append(h("p", "stops", c.stops_asking === "always" ? "Stops all future asks: " + a.name + " runs without you." : "Stops asks for the rest of this session: " + a.name + " runs without you until it restarts."));
@@ -1657,9 +1702,26 @@
       const a = state ? state.agents.find((x) => x.key === ev.agent || x.label === ev.label) : null;
       if (!a) continue;
       const k = projKey(a), was = saidBy.get(k);
-      const words = (a.kind_name || "Claude Code") + " asked whether to trust the new empty folder; Lillignode answered yes for " + a.name + ".";
+      const words = "Trusted the new folder for " + a.name + ".";
       trustNotes.set(k, words);
       said(was && was[0] ? was[0] : "", null, k);
+    }
+    // Said plainly when it could not answer: the question stays on its card for the person.
+    for (const ev of events.filter((e) => e.what === "trust-not-answered")) {
+      const a = state ? state.agents.find((x) => x.key === ev.agent || x.label === ev.label) : null;
+      if (a) said("Lillignode could not answer " + a.name + "'s trust question. Answer it on its card.", null, projKey(a));
+    }
+    // A project's first words: sent once its lead was ready, or put back in its box with why.
+    for (const ev of events.filter((e) => e.what === "first-message-sent" || e.what === "first-message-not-sent")) {
+      const a = state ? state.agents.find((x) => x.key === ev.agent || x.label === ev.label) : null;
+      if (!a) continue;
+      // Added to the project's line, after what Start and the trust answer said: one line, built up.
+      // "Your words go to … when it is ready" was a promise: what happened takes its place.
+      const k = projKey(a), was = saidBy.get(k), kept = was && was[0] ? was[0].replace(/ Your words go to [^.]+ when it is ready\./, "") : "", before = kept ? kept + " " : "";
+      if (ev.what === "first-message-sent") { askedOf(a.key); said(before + "Sent your words.", null, k); continue; }
+      const words = firstSent.get(a.key) || "";
+      if (words && shownKey() === a.key && !msg.value.trim()) { msg.value = words; draftFor = a.key; drawComposer(); }
+      said(before + "Your words were not sent" + (words && shownKey() === a.key ? "; they are in its box." : "."), null, k);
     }
   }
 
@@ -2111,10 +2173,11 @@
     const list = projectList();
     // Before the first project: where projects will live, said before anything is made.
     if (!list.length) out.push(projectsHomeEditor());
-    const head = h("div", "phead");
-    head.append(h("span", "lab", list.length ? "Projects" : ""), h("span", "grow"), btn("+ New project", "sec", () => openNewProject({})));
-    out.push(head);
+    // The box and Enter make a project; "+ New project" sits with the projects, when there are any.
     if (list.length) {
+      const head = h("div", "phead");
+      head.append(h("span", "lab", "Projects"), h("span", "grow"), btn("+ New project", "sec", () => openNewProject({})));
+      out.push(head);
       const at = (k) => { const i = homeOrder.indexOf(k); return i < 0 ? 1e9 : i; };
       const grid = h("div", "ptiles");
       for (const p of list.sort((a, b) => at(a.key) - at(b.key))) grid.append(projectTile(p));
@@ -2167,7 +2230,7 @@
     const named = list.find((t) => t.name.toLowerCase() === words.toLowerCase());
     if (named) return openReview({ team: named });
     if (!words) {
-      startHint = "Say what you're building, then press Enter. Or press + New project.";
+      startHint = "Say what you're building, then press Enter.";
       const hint = $("start").querySelector(".hint"); if (hint) { hint.textContent = startHint; hint.hidden = false; }
       $("start-input").focus();
       return;
@@ -2204,7 +2267,7 @@
   // Ready to start from the line: the name checked, nothing in the way.
   // A folder the person has, named in the words, needs no name checked.
   function quickReady() { const c = quick && quick.check; return !!quick && (!!quick.picked || !!c) && !(c && (c.exists || c.problem)) && !crewTroubleOf(quick) && !!(teams && teams.starting); }
-  function trustsLine(n) { return !!(teams && teams.trust_new_folders) && !n.picked && n.members.some((m) => m.kind === "Claude Code") ? "Trusts the new empty folder for Claude Code" : ""; }
+  function trustsLine(n) { return !!(teams && teams.trust_new_folders) && !n.picked && n.members.some((m) => m.kind === "Claude Code") ? "Trusts the new folder" : ""; }
   function drawGoLine() {
     const gl = ui.go; if (!gl || !gl.isConnected) return;
     gl.replaceChildren();
@@ -2220,7 +2283,7 @@
     const where = quick.picked || folder;
     gl.append(h("b", "", quick.name), seg(h("span", "d", quick.picked ? "Works in" : "Makes"), Object.assign(h("span", "mono path", where), { title: where })));
     const [what] = crewSummaryOf(quick);
-    gl.append(seg(h("span", "", "Starts " + what)));
+    gl.append(seg(h("span", "", "Starts " + what + (state && state.typing ? " and sends this" : ""))));
     const t = trustsLine(quick); if (t) gl.append(seg(h("span", "d", t)));
     const more = h("button", "lnk", "More"); more.type = "button"; more.title = "Everything Start sets up: agents, names, the lead, the first message";
     more.addEventListener("click", () => { const n = quick || makeNp({ words: startTyped }); n.more = true; np = n; quick = null; drawStart(); focusName(); checkName(); });
@@ -2525,12 +2588,14 @@
       .catch(() => { if (np) ui.why.textContent = "Lillignode did not answer. Try again."; });
   }
   // Start: the keeper reaches and switches on, the folder is made and the crew starts, then the
-  // project opens. The first message waits in the lead's box for Send.
+  // project opens. Lillignode sends the first message to the lead once it is ready.
   function startProject() {
     if (!np || (!np.fromHome && ui.start.disabled)) return;
     const members = [np.members[np.leadAt], ...np.members.filter((_, i) => i !== np.leadAt)].map((m) => ({ kind: m.kind, name: m.name.trim() }));
-    const body = np.picked ? { folder: np.picked, members, create: false } : { project: np.name.trim(), members };
     const first = np.first.trim();
+    // The words go with the start: Lillignode sends them to the lead once it is ready, page open or not.
+    const sendFirst = first && state && state.typing ? { first_message: first } : {};
+    const body = np.picked ? { folder: np.picked, members, create: false, ...sendFirst } : { project: np.name.trim(), members, ...sendFirst };
     const kinds = members.map((m) => m.kind);
     const before = new Set(state ? state.agents.map((a) => a.key) : []);
     np.busy = true; np.problem = ""; refreshForm();
@@ -2540,7 +2605,6 @@
       np.busy = false;
       if (heard.outcome !== "sent") { np.problem = heard.words; if (np.fromHome) { np.fromHome = false; drawStart(); } else refreshForm(); return; }
       try { localStorage.setItem(LAST_CREW, JSON.stringify(kinds)); } catch {}
-      heard.words += usedNote(kinds);
       np = null; startTyped = "";
       readTeams();
       const until = Date.now() + 15000;
@@ -2548,8 +2612,8 @@
         const fresh = state ? state.agents.find((a) => !before.has(a.key)) : null;
         if (fresh) {
           openProject(projKey(fresh), fresh.key);
-          if (first && state.typing && !msg.value.trim()) { msg.value = first; draftFor = fresh.key; drawComposer(); msg.focus(); said(heard.words + " The first message is in " + fresh.name + "'s box: press Send when you are ready."); }
-          else said(heard.words);
+          if (first) firstSent.set(fresh.key, first);
+          said(heard.words);
           return;
         }
         if (Date.now() < until) return setTimeout(look, 300);
@@ -2658,7 +2722,7 @@
     addBtn.classList.add("open");
     const r = addBtn.getBoundingClientRect();
     if (phone.matches) { pop.classList.add("sheetish"); }
-    else { pop.style.left = Math.max(8, r.left) + "px"; pop.style.bottom = Math.max(8, innerHeight - r.top + 6) + "px"; }
+    else { pop.style.left = Math.max(8, px(r.left)) + "px"; pop.style.bottom = Math.max(8, px(innerHeight - r.top) + 6) + "px"; }
     readTeams().then(() => { if (pop.isConnected) draw(); });
   }
   document.addEventListener("click", (e) => { const a = $("adder"); if (a && e.target.isConnected && !a.contains(e.target) && e.target !== addBtn) { a.remove(); addBtn.classList.remove("open"); } });
@@ -3290,7 +3354,7 @@
       g.forEach((r, y) => [...r].forEach((ch, x) => { if (ch !== "." && col[ch]) { ctx.fillStyle = col[ch]; ctx.fillRect(x * px, y * px, px, px); } }));
       document.body.appendChild(cv);
       const a = fromEl.getBoundingClientRect(), b = toEl.getBoundingClientRect();
-      const p0 = [Math.round(a.left + a.width / 2), Math.round(a.top + a.height / 2)], p1 = [Math.round(b.left + b.width / 2), Math.round(b.top + b.height / 2)];
+      const p0 = [Math.round(px(a.left + a.width / 2)), Math.round(px(a.top + a.height / 2))], p1 = [Math.round(px(b.left + b.width / 2)), Math.round(px(b.top + b.height / 2))];
       cv.animate([{ transform: `translate(${p0[0]}px,${p0[1]}px)` }, { transform: `translate(${p1[0]}px,${p1[1]}px)` }], { duration: ms, easing: "steps(8, end)" }).finished.then(() => cv.remove(), () => cv.remove());
     }
     const all = new Set();

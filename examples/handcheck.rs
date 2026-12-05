@@ -109,6 +109,7 @@ fn since_fixes(sb: &Sandbox, standin: &std::path::Path) {
     std::fs::write(state.join("workspace.json"), saved.to_string()).unwrap();
 
     let mut s = Session::start_in(sb, &state);
+    s.enter_to_agents();
     s.expect("       the saved agent starts", "STANDIN READY echo-plain");
     s.resize(95, ROWS);
     s.raw(CTRL_Q);

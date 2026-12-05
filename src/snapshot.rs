@@ -43,6 +43,12 @@ pub struct AgentCopy {
     pub vendor: Option<&'static str>,
     /// Its model and where that was read (its options, or its settings file); None: not reported.
     pub model: Option<(String, &'static str)>,
+    /// The agent program's own version, as its start banner says it.
+    pub agent_version: Option<String>,
+    /// Its plan's name, as its start banner says it; never an account.
+    pub plan: Option<String>,
+    /// Its permission mode and where that was read; None: not shown.
+    pub permission_mode: Option<(String, &'static str)>,
     /// Whether it runs in a home folder.
     pub from_home: bool,
     /// Its folder in full, a home folder at its start written `~`.

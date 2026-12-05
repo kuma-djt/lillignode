@@ -877,6 +877,7 @@ fn main() {
     .unwrap();
     let mut s = Session::start_in(&sb, &refused_state);
     s.expect("Lillignode is up", "Ctrl+Q or F12:");
+    s.enter_to_agents();
     if cfg!(windows) {
         s.expect(
             "an argument a .cmd launcher would act on: not started, and why",
@@ -998,6 +999,7 @@ fn main() {
 
     println!("I. Paste");
     let mut s = Session::start(&sb);
+    s.enter_to_agents();
     s.expect("stand-in agent is back", "STANDIN READY echo");
     check(
         "Lillignode asks the terminal to mark pastes",
@@ -1146,6 +1148,7 @@ fn main() {
         "restore says it is continuing",
         "Restored 1 agent: Claude Code (work) (continuing its conversation).",
     );
+    s.enter_to_agents();
     s.expect("the agent was asked for that same conversation", &format!("STANDIN CLAUDE resumed {id}"));
     s.expect("and the earlier conversation is there", "EARLIER remember-this");
     drop(s.quit("quit", true));
@@ -1163,6 +1166,7 @@ fn main() {
     let mut s = Session::start_in(&sb, &state);
     s.expect("when there is nothing to continue, it says so", "could not continue its earlier conversation");
     s.expect("and says it started a new one", "so it started a new conversation.");
+    s.enter_to_agents();
     s.expect("the agent is running with a new conversation", "STANDIN CLAUDE new ");
     // This stand-in does not report status, so the sidebar shows Starting
     // or Unknown; what matters is that it is not shown as ended.

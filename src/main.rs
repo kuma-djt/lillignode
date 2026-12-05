@@ -26,7 +26,7 @@ enum Msg {
     Typed(page::Typed),
     /// Something done to a card of the Board on the page.
     Acted(page::Acted),
-    Started(page::Started),
+    Started(Box<page::Started>),
     /// Something done to a hand-off on the page.
     Handed(page::Handed),
 }
@@ -552,7 +552,7 @@ fn main() -> ExitCode {
         let starting = app.config.page_can_start.then(|| {
             let tx = tx.clone();
             let pass: page::Starting =
-                std::sync::Arc::new(move |started| tx.send(Msg::Started(started)).is_ok());
+                std::sync::Arc::new(move |started| tx.send(Msg::Started(Box::new(started))).is_ok());
             pass
         });
         let look = match app.config.page_look {
@@ -792,7 +792,13 @@ fn main() -> ExitCode {
                         } else {
                             lillignode::app::Place::Project(started.project.clone())
                         };
-                        app.start_crew_at_from_page(&started.run, &place, &started.members, started.join)
+                        app.start_crew_at_from_page_with(
+                            &started.run,
+                            &place,
+                            &started.members,
+                            started.join,
+                            &started.first_message,
+                        )
                     };
                     let _ = started.answer.send(page::TypedAnswer { outcome, words });
                 }

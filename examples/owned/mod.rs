@@ -200,6 +200,15 @@ impl Session {
         self.fail(step, &format!("expected to see: {needle}"));
     }
 
+    /// A start with agents back lands on the first screen; Enter goes to them.
+    pub fn enter_to_agents(&mut self) {
+        self.expect(
+            "a start lands on the first screen, the agents one key away",
+            "Enter goes to your agents",
+        );
+        self.keys(b"\r");
+    }
+
     pub fn expect_gone(&mut self, step: &str, needle: &str) {
         let end = Instant::now() + Duration::from_secs(10);
         while Instant::now() < end {

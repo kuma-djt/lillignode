@@ -276,6 +276,8 @@ pub enum Confirm {
 
 pub struct App<B: AgentBackend> {
     pub engine: Engine<B>,
+    /// The first agent the last crew start started, if one did.
+    started_first: Option<AgentKey>,
     pub mode: Mode,
     pub config: Config,
     /// The latest thing the user should know. Stays until replaced, except
@@ -368,6 +370,10 @@ pub struct App<B: AgentBackend> {
     first_ask: Option<FirstAsk>,
     /// The offer to open the page was made in this run.
     page_offered: bool,
+    /// Every start lands on the first screen, agents back or not; Enter or Tab goes to them.
+    home: bool,
+    /// How many agents there were while the first screen was shown: one more, and it is left.
+    home_count: usize,
     /// Opens the page in the person's browser. Only `o` at the offer calls it;
     /// tests put a stand-in here.
     pub open_page: fn(&str) -> Result<(), String>,
@@ -468,6 +474,15 @@ fn left_out_sentence(left_out: &[char]) -> String {
         0 => String::new(),
         1 => format!(" 1 control character was left out ({}).", control_names(left_out)),
         n => format!(" {n} control characters were left out ({}).", control_names(left_out)),
+    }
+}
+
+/// "a", "a and b", "a, b and c".
+fn and_list(names: &[String]) -> String {
+    match names {
+        [] => String::new(),
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
     }
 }
 
@@ -660,7 +675,11 @@ impl<B: AgentBackend> App<B> {
             )),
         }
         let notice = (!said.is_empty()).then(|| said.join(" "));
+        let home_count = engine.ws.entries().len();
         let mut app = Self {
+            home: true,
+            home_count,
+            started_first: None,
             engine,
             mode: Mode::Normal,
             config,
@@ -723,6 +742,7 @@ impl<B: AgentBackend> App<B> {
     /// things said. Returns true if an agent began to need you or a
     /// hand-off card began to wait for you.
     fn say_events(&mut self) -> bool {
+        self.settle_home();
         let still_here =
             "It is still in your workspace. Switch to it, then r to start it again or x to remove it.";
         let mut began = false;
@@ -897,6 +917,14 @@ impl<B: AgentBackend> App<B> {
                 Event::HandoffRefused { why } => format!("{why}. Nothing was sent."),
                 Event::TrustedNewFolder { label, folder, .. } => format!(
                     "{label} asked whether to trust {folder}. Lillignode made that folder empty for it in this start, so it answered yes. Nothing was written into {label}'s settings."
+                ),
+                Event::TrustNotAnswered { label, why, .. } => format!(
+                    "Lillignode did not answer {label}'s trust question: {why}. Answer it on its card or in its pane."
+                ),
+                Event::FirstMessageSent { label, .. } => format!("Sent your words to {label}."),
+                Event::FirstMessageNotSent { label, why, words, .. } => format!(
+                    "Your words were not sent to {label}: {why}. They were: {}",
+                    crate::fit::clip(&words, 120)
                 ),
                 Event::TypedFromPage { label, entered: false, why, .. } => {
                     let why = why.as_deref().unwrap_or("the agent stopped just then");
@@ -1089,6 +1117,72 @@ impl<B: AgentBackend> App<B> {
     pub fn said_from_page(&mut self, words: &str) {
         self.page_in_use();
         self.notice = Some(format!("From the page: {words}"));
+    }
+
+    /// The first screen is shown: with no agents, and at every start until
+    /// Enter or Tab goes to the agents or a new one starts.
+    pub fn on_home(&self) -> bool {
+        let n = self.engine.ws.entries().len();
+        n == 0 || (self.home && n <= self.home_count)
+    }
+
+    /// A new agent leaves the first screen for it; one removed keeps it.
+    fn settle_home(&mut self) {
+        let n = self.engine.ws.entries().len();
+        if n > self.home_count {
+            self.home = false;
+        } else {
+            self.home_count = n;
+        }
+    }
+
+    /// The first screen's keys: n starts an agent, o opens the page, Enter or
+    /// Tab goes to the agents. A key that would act on an agent not on screen
+    /// (x, r, l, v) is refused and says how to reach them.
+    fn home_key(&mut self, key: KeyEvent) {
+        let plain = key.modifiers.is_empty() || key.modifiers == KeyModifiers::SHIFT;
+        let agents = self.engine.ws.entries().len();
+        // Where new projects go, asked or typed: its keys first, so a typed o is part of the path.
+        if self.first_ask.is_some_and(|a| a != FirstAsk::OpenPage) && self.first_ask_key(key) {
+            return;
+        }
+        match key.code {
+            KeyCode::Enter | KeyCode::Tab | KeyCode::BackTab if agents > 0 => {
+                self.page_offered = true;
+                self.ask_first();
+                self.home = false;
+            }
+            KeyCode::Char('o') if plain => {
+                self.page_offered = true;
+                self.open_page_now();
+                self.ask_first();
+            }
+            _ if self.first_ask.is_some() && self.first_ask_key(key) => {}
+            KeyCode::Char('j') if plain && agents > 0 => {
+                self.home = false;
+                self.command(key);
+            }
+            KeyCode::Char('x' | 'r' | 'l' | 'v' | 's') if plain && agents > 0 => {
+                let n = if agents == 1 { "your agent".to_string() } else { format!("your {agents} agents") };
+                self.refuse(format!("Enter goes to {n} first."));
+            }
+            _ => self.command(key),
+        }
+    }
+
+    /// Opens the page in the browser, and says so or why not.
+    fn open_page_now(&mut self) {
+        let Some(address) = self.page_address.clone() else {
+            self.refuse(
+                "The page is off. \"page\": true in the settings file turns it on at the next start."
+                    .to_string(),
+            );
+            return;
+        };
+        self.notice = Some(match (self.open_page)(&address) {
+            Ok(()) => format!("Opening the page in your browser: {address}"),
+            Err(why) => format!("The page could not be opened ({why}). Open {address} in your browser."),
+        });
     }
 
     /// The page is open and in use: the offer to open it is put away, so it
@@ -1657,16 +1751,7 @@ impl<B: AgentBackend> App<B> {
             self.page_offered = true;
             self.ask_first();
         }
-        // The offer in the bar, with agents back: its keys answer it; any other key puts it away
-        // and goes where it would have gone.
-        if matches!(self.mode, Mode::Normal)
-            && !menu_key
-            && self.first_ask == Some(FirstAsk::OpenPage)
-            && !self.engine.ws.entries().is_empty()
-            && self.first_ask_key(key)
-        {
-            return;
-        }
+        self.settle_home();
         let running = self.focused_running();
         match self.mode {
             Mode::Normal if menu_key => self.mode = Mode::Menu,
@@ -1674,13 +1759,8 @@ impl<B: AgentBackend> App<B> {
             // land in an agent the user cannot see. The menu still works, so
             // there is always a way to quit.
             Mode::Normal if self.too_small => {}
-            // The first start's question on the welcome screen: its keys answer it, and any other
-            // key puts it away and does what it does there.
-            Mode::Normal if self.first_ask.is_some() && self.engine.ws.entries().is_empty() => {
-                if !self.first_ask_key(key) {
-                    self.command(key);
-                }
-            }
+            // The first screen, agents back or not: its own keys, and the agents one key away.
+            Mode::Normal if self.on_home() => self.home_key(key),
             Mode::Normal if running => {
                 let shift = key.modifiers == KeyModifiers::SHIFT;
                 if shift && matches!(key.code, KeyCode::PageUp | KeyCode::PageDown) {
@@ -1693,8 +1773,6 @@ impl<B: AgentBackend> App<B> {
                     self.engine.ws.send_to_focused(&bytes);
                 }
             }
-            // No agents yet: the welcome screen's keys work as they are.
-            Mode::Normal if self.engine.ws.entries().is_empty() => self.command(key),
             // The agent in front has stopped. Typing meant for it must not
             // turn into commands (x would remove it, q would quit), so
             // commands need the menu key here too, and a typed key says so.
@@ -1884,6 +1962,13 @@ impl<B: AgentBackend> App<B> {
             if self.notice.as_ref() == Some(&refused) {
                 self.notice = None;
             }
+        }
+        // A key that acts on an agent, from the menu: the first screen gives way to that agent.
+        if matches!(
+            key.code,
+            KeyCode::Tab | KeyCode::BackTab | KeyCode::Char('x' | 'r' | 'l' | 'v' | 's' | 'j')
+        ) {
+            self.home = false;
         }
         match key.code {
             KeyCode::Char('n') => {
@@ -2181,6 +2266,19 @@ impl<B: AgentBackend> App<B> {
         members: &[(String, String)],
         join: bool,
     ) -> (TypedOutcome, String) {
+        self.start_crew_at_from_page_with(run, place, members, join, "")
+    }
+
+    /// As `start_crew_at_from_page`, with words typed on Home: sent to the
+    /// first agent started as its first message once it is ready.
+    pub fn start_crew_at_from_page_with(
+        &mut self,
+        run: &str,
+        place: &Place,
+        members: &[(String, String)],
+        join: bool,
+        first: &str,
+    ) -> (TypedOutcome, String) {
         if !self.config.page_can_start {
             return (TypedOutcome::Refused, "This page cannot start crews. Nothing was started.".to_string());
         }
@@ -2230,8 +2328,20 @@ impl<B: AgentBackend> App<B> {
                 (there.display().to_string(), true)
             }
         };
+        self.started_first = None;
         match self.start_new_crew_making(&folder, members, join, create) {
-            Ok(words) => {
+            Ok(mut words) => {
+                // The words typed on Home: sent to the first agent started, once it is ready.
+                let first = first.trim();
+                if let (false, Some(lead)) = (first.is_empty(), self.started_first) {
+                    let name = self.engine.ws.by_key(lead).map(|e| e.name()).unwrap_or_default();
+                    if self.config.page_can_type {
+                        self.engine.send_when_ready(lead, first.to_string());
+                        words.push_str(&format!(" Your words go to {name} when it is ready."));
+                    } else {
+                        words.push_str(" This page cannot type to agents, so your words were not sent.");
+                    }
+                }
                 self.said_from_page(&words);
                 (TypedOutcome::Sent, words)
             }
@@ -2493,16 +2603,21 @@ impl<B: AgentBackend> App<B> {
                     crate::agent_settings::shown_path(&folder)
                 )
             })?;
-            format!(" Made the folder {}.", crate::agent_settings::shown_path(&folder))
+            " (a new folder)".to_string()
         } else {
             String::new()
         };
         let done = self.engine.start_crew(&agents);
+        self.started_first = done.first().and_then(|(_, k)| k.as_ref().ok().copied());
         self.say_events();
         let label_of =
             |app: &Self, k: AgentKey| app.engine.ws.by_key(k).map(|e| e.label()).unwrap_or_default();
-        let started: Vec<String> =
-            done.iter().filter_map(|(_, k)| k.as_ref().ok()).map(|k| label_of(self, *k)).collect();
+        // The names alone: the folder is said once, after them.
+        let started: Vec<String> = done
+            .iter()
+            .filter_map(|(_, k)| k.as_ref().ok())
+            .map(|k| self.engine.ws.by_key(*k).map(|e| e.name()).unwrap_or_else(|| label_of(self, *k)))
+            .collect();
         let not: Vec<String> = done
             .iter()
             .filter_map(|(l, k)| k.as_ref().err().map(|why| format!(" Not started: {l}: {why}.")))
@@ -2519,8 +2634,8 @@ impl<B: AgentBackend> App<B> {
                 self.engine.ws.toggle_lead(lead);
             }
         }
-        // A folder made now, empty: Claude Code's trust question for it is answered for the person.
-        let mut trusts = String::new();
+        // A folder made now, empty: Claude Code's trust question for it is answered for the person,
+        // and said when it is (`Event::TrustedNewFolder`), not here.
         if to_make && self.config.trust_new_folders {
             let claude: Vec<AgentKey> = done
                 .iter()
@@ -2530,17 +2645,13 @@ impl<B: AgentBackend> App<B> {
             for k in &claude {
                 self.engine.trust_new_folder(*k, folder.clone());
             }
-            if !claude.is_empty() {
-                trusts = " Trusts the new empty folder for Claude Code when it asks.".to_string();
-            }
         }
         self.note_project(&folder);
-        Ok(format!(
-            "Started the crew: {}, in {}. In new conversations.{made}{trusts}{}",
-            started.join(", "),
-            crate::agent_settings::shown_path(&folder),
-            not.concat()
-        ))
+        let place = folder
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| folder.display().to_string());
+        Ok(format!("Started {} in {place}{made}.{}", and_list(&started), not.concat()))
     }
 
     /// Starts a crew picked on the page, not saved as a team: each agent
@@ -3217,13 +3328,34 @@ impl<B: AgentBackend> App<B> {
                     plural(n, "agent needs", "agents need")
                 ),
             },
+            // The first screen with agents back: typing goes to none of them until Enter.
+            Mode::Normal if self.on_home() && !self.engine.ws.entries().is_empty() => format!(
+                "{menu}: Lillignode menu   {} your agents   {} new agent{}   {} quit",
+                key("Enter"),
+                key("n"),
+                if self.page_address.is_some() {
+                    format!("   {} open the page", key("o"))
+                } else {
+                    String::new()
+                },
+                key("q")
+            ),
             Mode::Normal if self.focused_running() => format!(
                 "{menu}: Lillignode menu   Typing goes to {}{}.",
                 self.focused_label(),
                 self.side_in_front()
             ),
             Mode::Normal if self.engine.ws.entries().is_empty() => {
-                format!("{menu}: menu   {} new agent   {} quit", key("n"), key("q"))
+                format!(
+                    "{menu}: menu   {} new agent{}   {} quit",
+                    key("n"),
+                    if self.page_address.is_some() {
+                        format!("   {} open the page", key("o"))
+                    } else {
+                        String::new()
+                    },
+                    key("q")
+                )
             }
             // A key that cannot help is not offered.
             Mode::Normal if self.engine.ws.focused().is_some_and(Entry::start_again_cannot_help) => format!(
@@ -5183,7 +5315,7 @@ mod tests {
         let (o, w) = app.start_crew_at_from_page(&run, &at(&made), &m(&[("Codex", "maker")]), false);
         assert_eq!(o, TypedOutcome::Sent, "{w}");
         assert!(made.is_dir(), "made on Start");
-        assert!(w.contains("Made the folder"), "said: {w}");
+        assert!(w.contains("(a new folder)"), "said: {w}");
 
         // A new project: the projects folder (made too, if it is not there) plus its name.
         let home = base.join("Lillignode");
@@ -5232,7 +5364,7 @@ mod tests {
             false,
         );
         assert_eq!(o, TypedOutcome::Sent, "{w}");
-        assert!(w.contains("Trusts the new empty folder for Claude Code"), "{w}");
+        assert!(w.starts_with("Started cc1 and cx1 in fresh (a new folder)."), "one short line: {w}");
         assert!(app.engine.trusting(key_of(&app, "cc1")));
         assert!(!app.engine.trusting(key_of(&app, "cx1")), "only Claude Code's question");
         // A folder that was already there: never.
@@ -5331,7 +5463,12 @@ mod tests {
         assert!(names.contains(&"planner".to_string()) && names.contains(&"writer".to_string()), "{names:?}");
         let lead = app.engine.ws.lead().and_then(|k| app.engine.ws.by_key(k)).map(|e| e.name());
         assert_eq!(lead.as_deref(), Some("planner"));
-        assert!(words.contains(&crate::agent_settings::shown_path(&folder)), "the folder in full: {words}");
+        let named = folder.file_name().unwrap().to_string_lossy().into_owned();
+        assert_eq!(
+            words,
+            format!("Started planner and writer in {named}."),
+            "one short line, the folder once"
+        );
 
         // A second crew, in another folder, has its own lead; the first crew's lead stays.
         let other = folder.join("second");
@@ -7035,14 +7172,14 @@ Cost",
         };
         let mut app = app_with_claude_agents(0);
         let text = words(&app);
+        // n says what it asks, with what Enter alone gives, the folder named, and the way out.
+        let folder = app.launch_dir().display().to_string();
         assert!(
-            text.contains("n asks which agent (Enter alone: claude), any options for it (Enter alone: none)"),
+            text.contains("n asks the agent (Enter alone: claude), its options and its folder"),
             "{text}"
         );
-        // The folder an agent would work in, named, and the way out.
-        let folder = app.launch_dir().display().to_string();
-        assert!(text.contains(&format!("(Enter alone: {folder})")), "{text}");
-        assert!(text.contains("Esc stops at any point."), "{text}");
+        assert!(text.contains(&folder) && text.contains("). Esc stops."), "{text}");
+        assert!(text.contains("g sets up Claude Code, Codex or Grok Build, step by step."), "{text}");
         assert!(!text.contains("Found on this machine"), "not looked for: nothing said: {text}");
         assert!(!text.contains("No settings file"), "{text}");
         app.found_agents = Some(vec![("claude", "Claude Code"), ("codex", "Codex")]);
@@ -7050,16 +7187,18 @@ Cost",
         let text = words(&app);
         assert!(text.contains("Found on this machine: claude (Claude Code), codex (Codex)."), "{text}");
         assert!(text.contains("No settings file: none is needed"), "{text}");
-        // None found: the way forward first, then how to get a known agent.
+        // None found: one way forward, and how to get a known agent.
         app.found_agents = Some(vec![]);
         let text = words(&app);
-        assert!(text.contains("No agents yet. Press n to start any program by its name."), "{text}");
-        assert!(text.contains("No coding agent Lillignode knows by name was found on this"), "{text}");
-        assert!(text.contains("g opens a guided setup: installing one, signing in, checking it"), "{text}");
-        assert!(!text.contains("Press n to start one."), "{text}");
+        assert!(
+            text.contains("No coding agent Lillignode knows was found. n starts any program by its name;"),
+            "{text}"
+        );
+        assert!(text.contains("g installs one, signs in, checks"), "{text}");
+        assert!(!text.contains("n asks the agent"), "{text}");
         app.found_agents = Some(vec![("codex", "Codex")]);
         let text = words(&app);
-        assert!(text.contains("n asks which agent (Enter alone: codex)"), "{text}");
+        assert!(text.contains("n asks the agent (Enter alone: codex)"), "{text}");
         assert!(!text.contains("Enter alone: claude"), "{text}");
         // And n then offers what the screen said.
         app.on_key(press(KeyCode::Char('n')));
@@ -7071,7 +7210,7 @@ Cost",
         let rows = screen(&app, crate::ui::MIN_COLS, crate::ui::MIN_ROWS);
         let text: String =
             rows.iter().map(|r| part(r, 30, 80).trim().to_string()).collect::<Vec<_>>().join(" ");
-        assert!(text.contains("start an agent"), "{text}");
+        assert!(text.contains("start an agent here"), "{text}");
         assert!(rows[1].contains("No agents yet. Press n."), "{}", rows[1]);
         // The menu keys: on the bar, at all times.
         let bar = &rows[crate::ui::MIN_ROWS as usize - 1];
@@ -7079,91 +7218,129 @@ Cost",
     }
 
     #[test]
-    fn the_welcome_screen_shows_the_gnome_then_the_name_then_the_key_in_each_look() {
-        use crate::config::WelcomeLook;
+    fn the_first_screen_has_its_keys_at_the_top_side_by_side_then_a_line_then_the_rest() {
         let mut app = app_with_claude_agents(0);
         app.found_agents = Some(vec![("claude", "Claude Code")]);
-        // Where on the screen something first is: its row and column.
         let find = |rows: &[String], what: &str| -> Option<(usize, usize)> {
             rows.iter().enumerate().find_map(|(y, r)| r.find(what).map(|x| (y, r[..x].chars().count())))
         };
         let gnome_hat = crate::look::GNOME[0].trim();
-        let name_single = "████ ███ ████ ████ ███";
-        let name_wide = "████████  ██████  ████████";
-        for look in [WelcomeLook::Beside, WelcomeLook::Stacked, WelcomeLook::Wide] {
-            app.config.welcome_look = look;
-            for cols in [100u16, 140, 180] {
-                let rows = screen(&app, cols, 40);
+        // Without the page: n alone, at the top.
+        let rows = screen(&app, 140, 40);
+        let all = rows.join("\n");
+        let n = find(&rows, "   n     start an agent here").unwrap_or_else(|| panic!("no n key\n{all}"));
+        assert!(n.0 <= 3, "at the top\n{all}");
+        assert!(!all.contains("open the page"), "no page, no o\n{all}");
+        // With the page: o beside n, on the same row.
+        let (served, _page) = page_in("first-screen-keys");
+        let address = served.url();
+        app.page_serving(served);
+        for cols in [100u16, 140, 180] {
+            let rows = screen(&app, cols, 40);
+            let all = rows.join("\n");
+            let n =
+                find(&rows, "   n     start an agent here").unwrap_or_else(|| panic!("{cols}: no n\n{all}"));
+            let o = find(&rows, "   o     open the page").unwrap_or_else(|| panic!("{cols}: no o\n{all}"));
+            assert_eq!(n.0, o.0, "{cols}: side by side\n{all}");
+            assert!(o.1 > n.1, "{cols}: n first\n{all}");
+            // Each key three rows: the rows over and under the letter are the key too.
+            assert_eq!(part(&rows[n.0 - 1], n.1, n.1 + 7), "", "{cols}: nothing written over the key\n{all}");
+            // The line under them, then the rest at the normal size: the address first.
+            let rule =
+                find(&rows, "\u{2500}\u{2500}\u{2500}").unwrap_or_else(|| panic!("{cols}: no line\n{all}"));
+            assert_eq!(rule.0, n.0 + 3, "{cols}: the line under the keys\n{all}");
+            let at = find(&rows, &address).unwrap_or_else(|| panic!("{cols}: no address\n{all}"));
+            assert!(at.0 > rule.0, "{cols}\n{all}");
+            let small = find(&rows, "Lillignode runs AI coding agents side by side.")
+                .unwrap_or_else(|| panic!("{cols}: no small text\n{all}"));
+            assert!(small.0 > at.0, "{cols}\n{all}");
+            for line in
+                ["Found on this machine: claude (Claude Code).", "opens Lillignode's menu.", "never asks"]
+            {
+                assert!(all.contains(line), "{cols}: {line}\n{all}");
+            }
+            // No large name.
+            assert!(!all.contains('\u{2588}'), "{cols}\n{all}");
+        }
+        // The gnome where there is room, beside the text.
+        let rows = screen(&app, 180, 40);
+        assert!(find(&rows, gnome_hat).is_some(), "{}", rows.join("\n"));
+        // Every size from the smallest up: both keys whole.
+        for cols in (80u16..=100).step_by(4) {
+            for height in (12u16..=40).step_by(2) {
+                let rows = screen(&app, cols, height);
                 let all = rows.join("\n");
-                let gnome =
-                    find(&rows, gnome_hat).unwrap_or_else(|| panic!("{look:?} {cols}: no gnome\n{all}"));
-                let wide = look == WelcomeLook::Wide && cols >= 140;
-                let name = find(&rows, if wide { name_wide } else { name_single })
-                    .unwrap_or_else(|| panic!("{look:?} {cols}: no large name\n{all}"));
-                let key = find(&rows, "    n       start an agent")
-                    .unwrap_or_else(|| panic!("{look:?} {cols}: no key\n{all}"));
-                // Gnome, name, key: in that order, down or across.
-                match look {
-                    WelcomeLook::Beside => {
-                        assert!(gnome.1 < name.1 && name.0 < key.0, "{look:?} {cols}\n{all}")
-                    }
-                    _ => assert!(gnome.0 < name.0 && name.0 < key.0, "{look:?} {cols}\n{all}"),
-                }
-                // Everything else smaller and lower: under the key.
-                let small = find(&rows, "Lillignode runs AI coding agents side by side")
-                    .unwrap_or_else(|| panic!("{look:?} {cols}: no small text\n{all}"));
-                assert!(small.0 > key.0, "{look:?} {cols}\n{all}");
-                for line in
-                    ["Found on this machine: claude (Claude Code).", "opens Lillignode's menu.", "never asks"]
-                {
-                    assert!(all.contains(line), "{look:?} {cols}: {line}\n{all}");
-                }
-                // The room is used: the large name is not at the top row.
-                assert!(name.0 > 2 || gnome.0 > 2, "{look:?} {cols}: all of it at the top\n{all}");
-            }
-            // A narrow or short window drops the large name first and keeps the key whole.
-            let rows = screen(&app, crate::ui::MIN_COLS, crate::ui::MIN_ROWS);
-            let all = rows.join("\n");
-            assert!(!all.contains('█'), "{look:?}: the large name is dropped first\n{all}");
-            assert!(all.contains("    n       start an agent"), "{look:?}: the key stays\n{all}");
-            assert!(rows[11].starts_with("Ctrl+Q or F12: menu   n new agent   q quit"), "{}", rows[11]);
-            // Short but wide: no large name, the key whole.
-            let rows = screen(&app, 140, 14);
-            let all = rows.join("\n");
-            assert!(all.contains("    n       start an agent"), "{look:?}: the key stays\n{all}");
-        }
-        // Every size from the smallest up to 100 by 30: the key whole, and
-        // nothing of the small text on the key's rows or above it.
-        for look in [WelcomeLook::Beside, WelcomeLook::Stacked, WelcomeLook::Wide] {
-            app.config.welcome_look = look;
-            for cols in (80u16..=100).step_by(4) {
-                for height in (12u16..=40).step_by(2) {
-                    let rows = screen(&app, cols, height);
-                    let all = rows.join("\n");
-                    let key = find(&rows, "    n       start an agent")
-                        .unwrap_or_else(|| panic!("{look:?} {cols}x{height}: no key\n{all}"));
-                    let bottom = key.0 + 2;
-                    assert!(bottom > key.0, "{look:?} {cols}x{height}: the key is whole\n{all}");
-                    if let Some(small) = find(&rows, "Lillignode runs AI coding agents") {
-                        assert!(small.0 > bottom, "{look:?} {cols}x{height}: small text over the key\n{all}");
-                    }
-                    // The large name is given up before the gnome: never the
-                    // name without the gnome.
-                    if all.contains('█') {
-                        assert!(
-                            all.contains(gnome_hat),
-                            "{look:?} {cols}x{height}: the name without the gnome
-{all}"
-                        );
-                    }
-                    // Wide below 140 columns uses the single-width name, if any.
-                    assert!(!all.contains(name_wide), "{look:?} {cols}x{height}\n{all}");
-                }
+                assert!(
+                    find(&rows, "   n     start an agent here").is_some(),
+                    "{cols}x{height}: no n\n{all}"
+                );
+                assert!(find(&rows, "   o     open the page").is_some(), "{cols}x{height}: no o\n{all}");
             }
         }
+        // o opens the page from the first screen.
+        OPENED.with(|o| o.borrow_mut().clear());
+        app.open_page = |a| {
+            OPENED.with(|o| o.borrow_mut().push(a.to_string()));
+            Ok(())
+        };
+        app.on_key(press(KeyCode::Char('o')));
+        assert_eq!(OPENED.with(|o| o.borrow().clone()), vec![address.clone()]);
         // The sidebar says the way forward at every size.
         let rows = screen(&app, 100, 20);
         assert_eq!(part(&rows[1], 0, 27), " No agents yet. Press n.");
+    }
+
+    #[test]
+    fn a_start_with_agents_back_lands_on_the_first_screen_and_enter_goes_to_them() {
+        let dir = std::env::temp_dir().join(format!("lillignode-test-home-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let config = Config { page: true, ..Config::default() };
+        let mut app = App::launch(
+            Fake::default(),
+            Size { rows: 30, cols: 140 },
+            Ok(dir.clone()),
+            dir.clone(),
+            config,
+            None,
+        );
+        app.open_page = |_| Ok(());
+        app.engine.ws.start_new("w", Vec::new(), crate::kind::AgentKind::Program, dir.clone()).unwrap();
+        // As after a restore: the first screen counts the agents that are back.
+        app.home = true;
+        app.home_count = app.engine.ws.entries().len();
+        let (served, _page) = page_in("home-back");
+        let address = served.url();
+        app.page_serving(served);
+        let rows = screen(&app, 140, 30);
+        let all = rows.join("\n");
+        assert!(all.contains("open the page"), "{all}");
+        assert!(all.contains(&address), "{all}");
+        assert!(all.contains("Enter goes to your agents: w"), "{all}");
+        // Not in the agent's pane: typing there sends nothing.
+        app.on_key(press(KeyCode::Char('x')));
+        assert_eq!(app.engine.ws.entries().len(), 1, "x refused on the first screen");
+        assert!(
+            app.notice.as_deref().unwrap_or("").contains("Enter goes to your agent first."),
+            "{:?}",
+            app.notice
+        );
+        assert!(
+            app.bar().contains("Enter your agents   n new agent   o open the page   q quit"),
+            "{}",
+            app.bar()
+        );
+        // Enter: the agent, one key away.
+        app.on_key(press(KeyCode::Enter));
+        assert!(!app.on_home());
+        let rows = screen(&app, 140, 30);
+        assert!(!rows.join("\n").contains("open the page"), "{}", rows.join("\n"));
+        // A new start lands on the first screen again; a new agent leaves it.
+        app.home = true;
+        app.home_count = 1;
+        app.engine.ws.start_new("v", Vec::new(), crate::kind::AgentKind::Program, dir.clone()).unwrap();
+        app.settle_home();
+        assert!(!app.on_home(), "a new agent leaves the first screen for it");
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     /// A window wide enough for two agents side by side.
@@ -7476,12 +7653,8 @@ Cost",
             "Anyone with this address can see your agents.",
             "who can read it, under the address: {rows:?}"
         );
-        assert!(
-            rows.iter()
-                .any(|(r, _)| r
-                    .starts_with("Open the page in your browser, or stay here?  o open · Enter stay")),
-            "{rows:?}"
-        );
+        // The offer is the o key, at the top beside n.
+        assert!(rows.iter().any(|(r, _)| r.contains("o     open the page")), "{rows:?}");
         app.on_key(press(KeyCode::Char('o')));
         assert_eq!(OPENED.with(|o| o.borrow().clone()), vec![address.clone()]);
         // Then where new projects go, with the path shown.
@@ -7497,9 +7670,7 @@ Cost",
         assert_eq!(app.config.projects_folder.as_deref(), Some(home.as_path()));
         let file = std::fs::read_to_string(dir.join(crate::config::FILE)).unwrap();
         assert!(file.contains("\"projects_folder\""), "{file}");
-        assert!(!drawn(&app)
-            .iter()
-            .any(|(r, _)| r.starts_with("Where do new projects") || r.starts_with("Open the page")));
+        assert!(!drawn(&app).iter().any(|(r, _)| r.starts_with("Where do new projects")));
         // Started again: the address large and the offer again, every start; where projects go is not asked.
         let mut again = launch(&dir);
         again.config.projects_folder = Some(home.clone());
@@ -7508,10 +7679,7 @@ Cost",
         again.page_serving(served);
         let rows = drawn(&again);
         assert!(rows.iter().any(|(r, bold)| r == &address && *bold), "{rows:?}");
-        assert!(
-            rows.iter().any(|(r, _)| r.starts_with("Open the page in your browser, or stay here?")),
-            "{rows:?}"
-        );
+        assert!(rows.iter().any(|(r, _)| r.contains("o     open the page")), "{rows:?}");
         assert!(!rows.iter().any(|(r, _)| r.starts_with("Where do new projects")), "{rows:?}");
         again.on_key(press(KeyCode::Enter));
         // The menu key puts the offer away too and opens the menu: what is done from the menu is said in the bar.
@@ -7534,30 +7702,27 @@ Cost",
         assert_eq!(used.first_ask(), None, "the offer put away");
         let rows = drawn(&used);
         assert!(rows.iter().any(|(r, _)| r.starts_with("From the page: Started the team")), "{rows:?}");
-        // Started again with an agent back from the last run: the offer and the address in the bar, bold;
-        // o opens the page, and the agent gets every key after it.
+        // Started again with an agent back from the last run: the first screen, with o and the address;
+        // o opens the page, and Enter goes to the agent.
         let mut with = launch(&dir);
         with.config.projects_folder = Some(home.clone());
         with.engine.ws.start_new("w", Vec::new(), crate::kind::AgentKind::Program, dir.clone()).unwrap();
+        // As a restore does: the agent is back before the first screen is shown.
+        (with.home, with.home_count) = (true, 1);
         let (served, _page) = page_in("first-run-5");
         let address = served.url();
         with.page_serving(served);
         let rows = drawn(&with);
-        assert!(
-            rows.iter().any(|(r, _)| r.starts_with("Open the page in your browser, or stay here?")),
-            "{rows:?}"
-        );
-        assert!(rows.iter().any(|(r, bold)| r.contains(&address) && *bold), "{rows:?}");
-        assert!(
-            rows.iter()
-                .any(|(r, _)| r.contains(&address)
-                    && r.ends_with("Anyone with this address can see your agents.")),
-            "who can read it, beside the address in the bar: {rows:?}"
-        );
+        assert!(rows.iter().any(|(r, _)| r.contains("o     open the page")), "{rows:?}");
+        assert!(rows.iter().any(|(r, bold)| r == &address && *bold), "{rows:?}");
+        let at = rows.iter().position(|(r, _)| r == &address).unwrap();
+        assert_eq!(rows[at + 1].0, "Anyone with this address can see your agents.", "{rows:?}");
         let opened = OPENED.with(|o| o.borrow().len());
         with.on_key(press(KeyCode::Char('o')));
         assert_eq!(OPENED.with(|o| o.borrow().len()), opened + 1);
-        assert!(!drawn(&with).iter().any(|(r, _)| r.starts_with("Open the page")), "answered");
+        assert!(with.on_home(), "still on the first screen");
+        with.on_key(press(KeyCode::Enter));
+        assert!(!drawn(&with).iter().any(|(r, _)| r.contains("open the page")), "at the agent");
 
         // Another first start: a key that is not an answer closes the offer and does what it does.
         let other = dir.join("other");
@@ -7570,10 +7735,7 @@ Cost",
         let mut again = launch(&other);
         let (served, _page) = page_in("first-run-4");
         again.page_serving(served);
-        assert!(
-            drawn(&again).iter().any(|(r, _)| r.starts_with("Open the page")),
-            "offered again on the next start"
-        );
+        assert_eq!(again.first_ask(), Some(FirstAsk::OpenPage), "offered again on the next start");
         assert_eq!(OPENED.with(|o| o.borrow().len()), 2, "opened only on o");
         let _ = std::fs::remove_dir_all(&dir);
     }

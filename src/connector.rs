@@ -59,6 +59,24 @@ pub fn instructions(seat: Option<&str>) -> String {
     )
 }
 
+/// The connector's own tools: each one's name and the first sentence of
+/// what it does, as an agent is told them.
+pub fn tool_list() -> Vec<(String, String)> {
+    tools()
+        .as_array()
+        .map(|all| {
+            all.iter()
+                .map(|t| {
+                    let name = t["name"].as_str().unwrap_or_default().to_string();
+                    let what = t["description"].as_str().unwrap_or_default();
+                    let first = what.split_inclusive(". ").next().unwrap_or(what).trim().to_string();
+                    (name, first)
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
 fn tools() -> Value {
     json!([
         {

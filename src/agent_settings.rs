@@ -391,6 +391,97 @@ fn folders_in(dir: &Path) -> Vec<PathBuf> {
     all
 }
 
+/// What Claude Code's banner says at its start: "Claude Code v2.1.332", and
+/// under it "Haiku 5.5 · Claude Max". Read from its screen only, never run.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ClaudeBanner {
+    pub version: Option<String>,
+    pub model: Option<String>,
+    /// The plan's name ("Claude Max", "Claude Pro", "API Usage Billing"):
+    /// never an organisation, an email or a user name.
+    pub plan: Option<String>,
+}
+
+/// Claude Code's start banner on `screen`, if it shows one.
+pub fn claude_banner(screen: &str) -> Option<ClaudeBanner> {
+    let lines: Vec<&str> = screen.lines().collect();
+    let at = lines.iter().position(|l| l.contains("Claude Code v"))?;
+    let version = lines[at]
+        .split("Claude Code v")
+        .nth(1)
+        .map(|v| {
+            v.chars().take_while(|c| c.is_ascii_alphanumeric() || *c == '.' || *c == '-').collect::<String>()
+        })
+        .filter(|v| v.chars().next().is_some_and(|c| c.is_ascii_digit()));
+    let next = lines.get(at + 1).copied().unwrap_or("");
+    // Past the drawn mark, to its first letter.
+    let words: String = next.chars().skip_while(|c| !c.is_ascii_alphabetic()).collect();
+    let mut parts = words.split(" \u{b7} ").map(str::trim);
+    let safe = |s: &str| {
+        !s.is_empty() && s.len() <= 40 && !s.contains('@') && !s.contains("'s") && !s.contains('\u{2019}')
+    };
+    let model = parts.next().filter(|m| {
+        safe(m) && ["Opus", "Sonnet", "Haiku", "Fable", "Claude"].iter().any(|w| m.starts_with(w))
+    });
+    let plan = parts.next().filter(|p| safe(p) && (p.starts_with("Claude ") || p.starts_with("API")));
+    Some(ClaudeBanner { version, model: model.map(str::to_string), plan: plan.map(str::to_string) })
+}
+
+/// The permission mode an agent runs in: its options first, else what
+/// Claude Code's own footer says ("⏵⏵ auto mode on"). With where it was read.
+pub fn permission_mode(args: &[String], screen: &str) -> Option<(String, &'static str)> {
+    if args.iter().any(|a| a == "--dangerously-skip-permissions") {
+        return Some(("bypass permissions".into(), "its options"));
+    }
+    if let Some(i) = args.iter().position(|a| a == "--permission-mode") {
+        return args.get(i + 1).map(|m| (m.clone(), "its options"));
+    }
+    let footer = screen
+        .lines()
+        .rev()
+        .take(4)
+        .map(|l| l.trim().to_lowercase())
+        .find(|l| l.contains(" on (shift+tab"))?;
+    let mode = footer
+        .trim_start_matches(|c: char| !c.is_ascii_alphabetic())
+        .split(" on (")
+        .next()?
+        .trim()
+        .to_string();
+    (!mode.is_empty() && mode.len() < 40).then_some((mode, "its screen"))
+}
+/// Claude Code's plugins, by name, as its own files list them: those its
+/// settings switch on, and those installed. Names only; nothing is run.
+pub fn claude_plugins(own: &Path) -> Vec<(String, &'static str)> {
+    let read = |p: PathBuf| -> Option<Value> {
+        let text = std::fs::read_to_string(p).ok()?;
+        serde_json::from_str(&text).ok()
+    };
+    let mut found: Vec<(String, &'static str)> = Vec::new();
+    let shown = |n: &str| n.chars().filter(|c| !c.is_control()).take(80).collect::<String>();
+    if let Some(Value::Object(on)) =
+        read(own.join("settings.json")).and_then(|s| s.get("enabledPlugins").cloned())
+    {
+        for (name, v) in on {
+            found.push((
+                shown(&name),
+                if v.as_bool() == Some(false) { "installed, switched off" } else { "switched on" },
+            ));
+        }
+    }
+    if let Some(Value::Object(all)) =
+        read(own.join("plugins").join("installed_plugins.json")).and_then(|s| s.get("plugins").cloned())
+    {
+        for name in all.keys() {
+            if !found.iter().any(|(n, _)| n == name) {
+                found.push((shown(name), "installed"));
+            }
+        }
+    }
+    found.sort();
+    found.truncate(MOST_FILES);
+    found
+}
 /// What the About page shows of an agent besides what the page already has:
 /// the tool servers it can call, as its own settings list them, and its files.
 /// Read only; nothing is run and nothing is changed.
@@ -417,6 +508,11 @@ pub fn about(kind_name: &str, folder: &Path) -> Value {
         })).collect::<Vec<_>>(),
         "servers_from": read_from,
         "servers_problem": problem,
+        "plugins": if kind_name == "Claude Code" {
+            let own = std::env::var_os("CLAUDE_CONFIG_DIR").filter(|d| !d.is_empty()).map(PathBuf::from).unwrap_or_else(|| home().join(".claude"));
+            claude_plugins(&own).iter().map(|(n, s)| serde_json::json!({ "name": n, "state": s })).collect::<Vec<_>>()
+        } else { Vec::new() },
+        "connector_tools": crate::connector::tool_list().iter().map(|(n, w)| serde_json::json!({ "name": n, "what": w })).collect::<Vec<_>>(),
         "files": agent_files(kind_name, folder).iter().map(|f| serde_json::json!({
             "group": f.group, "whose": f.whose, "path": shown_path(&f.path), "check": path_check(&f.path),
         })).collect::<Vec<_>>(),
@@ -877,6 +973,45 @@ pub fn from_list(agent: &str, text: &str) -> Result<Vec<Server>, String> {
 mod tests {
     use super::*;
 
+    /// Claude Code 2.1.332's banner, as captured from the real program, and
+    /// its footer in auto mode.
+    #[test]
+    fn the_start_banner_gives_version_model_and_plan_and_never_an_account() {
+        let screen = " \u{2590}\u{259b}\u{2588}\u{2588}\u{2588}\u{259c}\u{258c}   Claude Code v2.1.332\n\u{259d}\u{259c}\u{2588}\u{2588}\u{2588}\u{2588}\u{2588}\u{259b}\u{2598}  Haiku 5.5 \u{b7} Claude Max\n  \u{2598}\u{2598} \u{259d}\u{259d}    C:\\work\\new-app\n\n> Try \"how does <filepath> work?\"\n  \u{23f5}\u{23f5} auto mode on (shift+tab to cycle)\n";
+        let b = claude_banner(screen).expect("a banner");
+        assert_eq!(b.version.as_deref(), Some("2.1.332"));
+        assert_eq!(b.model.as_deref(), Some("Haiku 5.5"));
+        assert_eq!(b.plan.as_deref(), Some("Claude Max"));
+        assert_eq!(permission_mode(&[], screen), Some(("auto mode".to_string(), "its screen")));
+        let args = vec!["--permission-mode".to_string(), "plan".to_string()];
+        assert_eq!(permission_mode(&args, screen), Some(("plan".to_string(), "its options")));
+        // An account or organisation in that place is never kept.
+        let org = "Claude Code v2.1.332\nOpus 5.5 \u{b7} someone@example.com's Organization\n";
+        assert_eq!(claude_banner(org).unwrap().plan, None);
+        assert_eq!(claude_banner("no banner here\n"), None);
+        assert_eq!(permission_mode(&[], "> \n"), None, "nothing shown: not guessed");
+    }
+
+    #[test]
+    fn plugins_are_read_by_name_from_its_own_files() {
+        let own = std::env::temp_dir().join(format!("lillignode-plugins-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(own.join("plugins")).unwrap();
+        std::fs::write(own.join("settings.json"), r#"{"enabledPlugins":{"a@m":true,"b@m":false}}"#).unwrap();
+        std::fs::write(
+            own.join("plugins").join("installed_plugins.json"),
+            r#"{"plugins":{"c@m":[{}],"a@m":[{}]}}"#,
+        )
+        .unwrap();
+        assert_eq!(
+            claude_plugins(&own),
+            [
+                ("a@m".to_string(), "switched on"),
+                ("b@m".to_string(), "installed, switched off"),
+                ("c@m".to_string(), "installed")
+            ]
+        );
+        let _ = std::fs::remove_dir_all(own);
+    }
     /// The About page lists an agent's own files by the names it reads, here and in its own folder,
     /// and nothing else there; a file is read only as listed, and only as text.
     #[test]

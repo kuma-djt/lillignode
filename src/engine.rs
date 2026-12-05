@@ -101,6 +101,27 @@ pub enum Event {
     /// folder Lillignode made empty for it in the same start, and
     /// Lillignode answered its one-time Yes (`Engine::trust_new_folder`).
     TrustedNewFolder { agent: AgentKey, label: String, folder: String },
+    /// Lillignode was to answer that trust question and did not: why, in
+    /// plain words. The question is left on its card for the person.
+    TrustNotAnswered { agent: AgentKey, label: String, why: String },
+    /// The words a project was started with were sent to its lead once it
+    /// was ready (`Engine::send_when_ready`).
+    FirstMessageSent { agent: AgentKey, label: String },
+    /// They were not: why. The words are kept in the event for the page.
+    FirstMessageNotSent { agent: AgentKey, label: String, why: String, words: String },
+}
+
+/// The question an agent waits on: read from its screen when it says it
+/// needs you, or, with no such report, when its screen shows a menu chosen
+/// with the arrows and Enter that is read with certainty (Claude Code asks
+/// some questions, such as whether to use its browser extension, without
+/// saying it waits).
+fn asking_question(e: &Entry) -> Option<crate::question::Question> {
+    if !e.is_running() {
+        return None;
+    }
+    let q = crate::question::read(&e.term.screen().contents());
+    (e.needs_you().is_some() || (q.certain && q.by_arrows)).then_some(q)
 }
 
 /// How many of the latest events are kept for a reader that asks late.
@@ -154,6 +175,11 @@ impl Event {
             Event::HandoffNotSent { card, .. } => ("handoff-not-sent", None, Some(card)),
             Event::HandoffRefused { why } => ("handoff-refused", None, Some(why)),
             Event::TrustedNewFolder { agent, label, .. } => ("trusted-new-folder", Some(*agent), Some(label)),
+            Event::TrustNotAnswered { agent, label, .. } => ("trust-not-answered", Some(*agent), Some(label)),
+            Event::FirstMessageSent { agent, label } => ("first-message-sent", Some(*agent), Some(label)),
+            Event::FirstMessageNotSent { agent, label, .. } => {
+                ("first-message-not-sent", Some(*agent), Some(label))
+            }
         };
         EventCopy { number, what, agent, label: label.cloned() }
     }
@@ -426,6 +452,14 @@ const MOST_FROM_CARDS: usize = 12;
 /// How long after its start an agent's trust question for a folder Lillignode made
 /// for it may be answered for the person (`Engine::trust_new_folder`).
 const TRUST_NEW_FOR: std::time::Duration = std::time::Duration::from_secs(5 * 60);
+/// How long after choosing Yes its trust question must have gone.
+const TRUST_SEEN_GONE: std::time::Duration = std::time::Duration::from_secs(10);
+/// How long a project's first message waits for its lead to be ready.
+const FIRST_SEND_WITHIN: std::time::Duration = std::time::Duration::from_secs(180);
+/// With no status report, how long its screen must have been still.
+const STILL_FOR: std::time::Duration = std::time::Duration::from_secs(3);
+/// Between the keys that choose an option in a menu without numbers.
+const KEY_GAP: std::time::Duration = std::time::Duration::from_millis(150);
 
 /// How long a sent hand-off is watched for its receiver finishing.
 const WATCH_FOR: std::time::Duration = std::time::Duration::from_secs(4 * 3600);
@@ -532,6 +566,10 @@ pub struct Engine<B: AgentBackend> {
     notes: Option<Notes>,
     /// Each agent's model and where it was read, read once (see `agent_settings::model_of`).
     models: std::collections::HashMap<AgentKey, Option<(String, &'static str)>>,
+    /// Each Claude Code agent's start banner, once read from its screen.
+    banners: std::collections::HashMap<AgentKey, crate::agent_settings::ClaudeBanner>,
+    /// The last permission mode an agent's own footer showed.
+    modes: std::collections::HashMap<AgentKey, (String, &'static str)>,
     /// The agents running at the last look (see `tend_started`); None before the first.
     running_seen: Option<std::collections::HashSet<AgentKey>>,
     /// Proposal ids taken in this run (see `take_in`).
@@ -566,6 +604,15 @@ pub struct Engine<B: AgentBackend> {
     /// Agents started in a folder Lillignode made empty for them in the
     /// same start, whose trust question it may answer, until when.
     trust_new: Vec<(AgentKey, PathBuf, std::time::Instant)>,
+    /// Keys to type to an agent later, one press at a time: a menu without
+    /// numbers is chosen by arrows and then Enter, which an agent may read
+    /// wrongly if they arrive together.
+    keys_later: Vec<(AgentKey, Vec<u8>, std::time::Instant)>,
+    /// Trust questions Lillignode chose Yes in, until when it waits to see
+    /// the question go before saying it was answered.
+    trust_sent: Vec<(AgentKey, PathBuf, std::time::Instant)>,
+    /// Words to send an agent as its first message once it is ready, until when.
+    first_sends: Vec<(AgentKey, String, std::time::Instant)>,
 }
 
 impl<B: AgentBackend> Engine<B> {
@@ -602,6 +649,8 @@ impl<B: AgentBackend> Engine<B> {
             lead: None,
             notes: None,
             models: std::collections::HashMap::new(),
+            banners: std::collections::HashMap::new(),
+            modes: std::collections::HashMap::new(),
             sent_from_page: std::collections::HashMap::new(),
             proposals_seen: std::collections::HashSet::new(),
             running_seen: None,
@@ -616,6 +665,9 @@ impl<B: AgentBackend> Engine<B> {
             save_failing: false,
             outbox_written: Vec::new(),
             trust_new: Vec::new(),
+            keys_later: Vec::new(),
+            trust_sent: Vec::new(),
+            first_sends: Vec::new(),
         }
     }
 
@@ -650,6 +702,18 @@ impl<B: AgentBackend> Engine<B> {
                 );
                 crate::agent_settings::model_of(kind, &e.saved.args, &e.saved.folder)
             });
+            // The banner is on screen only at its start: read once, while it shows.
+            if e.kind() == AgentKind::ClaudeCode && e.is_running() {
+                let screen = e.term.screen().contents();
+                if !self.banners.get(&e.key()).is_some_and(|b| b.model.is_some()) {
+                    if let Some(b) = crate::agent_settings::claude_banner(&screen) {
+                        self.banners.insert(e.key(), b);
+                    }
+                }
+                if let Some(m) = crate::agent_settings::permission_mode(&[], &screen) {
+                    self.modes.insert(e.key(), m);
+                }
+            }
         }
     }
 
@@ -1699,6 +1763,8 @@ impl<B: AgentBackend> Engine<B> {
         self.read_models();
         self.tend_enters(std::time::Instant::now());
         self.tend_trust(std::time::Instant::now());
+        self.tend_keys(std::time::Instant::now());
+        self.tend_first_sends(std::time::Instant::now());
         self.write_crew(std::time::Instant::now());
         // At most once a second; and at the quit (see main).
         let clock = std::time::Instant::now();
@@ -1838,11 +1904,22 @@ impl<B: AgentBackend> Engine<B> {
                     .get(&e.key())
                     .cloned()
                     .flatten()
-                    .or_else(|| e.record_model().map(|m| (m.to_string(), "its conversation record"))),
+                    .or_else(|| e.record_model().map(|m| (m.to_string(), "its conversation record")))
+                    .or_else(|| {
+                        let b = self.banners.get(&e.key())?;
+                        b.model.clone().map(|m| (m, "its start banner"))
+                    }),
+                agent_version: self.banners.get(&e.key()).and_then(|b| b.version.clone()),
+                plan: self.banners.get(&e.key()).and_then(|b| b.plan.clone()),
+                permission_mode: crate::agent_settings::permission_mode(
+                    &e.saved.args,
+                    &e.term.screen().contents(),
+                )
+                .or_else(|| self.modes.get(&e.key()).cloned()),
                 from_home: crate::agent_settings::is_home_folder(&e.saved.folder),
                 folder_shown: crate::agent_settings::shown_path(&e.saved.folder),
                 asked: self.sent_from_page.get(&e.key()).cloned().unwrap_or_default(),
-                question: e.needs_you().map(|_| crate::question::read(&e.term.screen().contents())),
+                question: asking_question(e),
                 // Only while the agent's status is still the one the line was about.
                 catch_up: self
                     .lead
@@ -1852,7 +1929,7 @@ impl<B: AgentBackend> Engine<B> {
                     .map(|(_, c)| c.clone()),
                 program: e.status.clone(),
                 status: e.reported(),
-                needs_you: e.needs_you(),
+                needs_you: e.needs_you().or_else(|| asking_question(e).map(|_| None)),
                 needs_you_since: e.track.needs_you_since().filter(|_| e.is_running()),
                 reported_at: e.track.reported_at().filter(|_| e.is_running()),
                 screen_changed_at: e.term.screen_changed_at(),
@@ -2439,9 +2516,7 @@ impl<B: AgentBackend> Engine<B> {
     /// an event that names the agent. Returns the agent's label.
     /// The question an agent that needs you shows, read from its screen.
     pub fn question_of(&self, agent: AgentKey) -> Option<crate::question::Question> {
-        let e = self.ws.by_key(agent)?;
-        e.needs_you()?;
-        Some(crate::question::read(&e.term.screen().contents()))
+        asking_question(self.ws.by_key(agent)?)
     }
 
     /// This agent was started in `folder`, which Lillignode made, empty,
@@ -2461,13 +2536,43 @@ impl<B: AgentBackend> Engine<B> {
     }
 
     fn tend_trust(&mut self, clock: std::time::Instant) {
+        // Yes chosen: said only once its question has gone; said plainly if it stays.
+        for (agent, folder, until) in std::mem::take(&mut self.trust_sent) {
+            let Some(entry) = self.ws.by_key(agent) else { continue };
+            let label = entry.label();
+            let still = entry.is_running()
+                && crate::question::read(&entry.term.screen().contents()).about
+                    == Some(crate::question::TRUST_FOLDER);
+            let typing = self.keys_later.iter().any(|k| k.0 == agent);
+            if !entry.is_running() {
+                let why = "it stopped just after Lillignode chose Yes".to_string();
+                self.say(Event::TrustNotAnswered { agent, label, why });
+            } else if !still && !typing {
+                let folder = crate::agent_settings::shown_path(&folder);
+                self.say(Event::TrustedNewFolder { agent, label, folder });
+            } else if clock >= until {
+                let why = "its trust question was still showing after Lillignode chose Yes".to_string();
+                self.say(Event::TrustNotAnswered { agent, label, why });
+            } else {
+                self.trust_sent.push((agent, folder, until));
+            }
+        }
         if self.trust_new.is_empty() {
             return;
         }
         let pending = std::mem::take(&mut self.trust_new);
         for (agent, folder, until) in pending {
             let Some(entry) = self.ws.by_key(agent) else { continue };
-            if !entry.is_running() || clock >= until {
+            if !entry.is_running() {
+                continue;
+            }
+            if clock >= until {
+                // Its window has passed: if a menu still waits, it was one Lillignode could not read.
+                if crate::question::asks(&entry.term.screen().contents()) {
+                    let label = entry.label();
+                    let why = "Lillignode could not read its question with certainty".to_string();
+                    self.say(Event::TrustNotAnswered { agent, label, why });
+                }
                 continue;
             }
             let same = |p: &std::path::Path| {
@@ -2490,14 +2595,23 @@ impl<B: AgentBackend> Engine<B> {
             }
             let named_here = q.folder.as_deref().is_none_or(|f| same(std::path::Path::new(f)));
             let empty = std::fs::read_dir(&folder).map(|mut d| d.next().is_none()).unwrap_or(false);
-            let Some(yes) = q.choices.iter().find(|c| c.marked) else { continue };
-            if !named_here || !empty {
+            let label = entry.label();
+            let yes = q.choices.iter().find(|c| c.marked).map(|c| c.typed.clone());
+            let why = match (&yes, named_here, empty) {
+                (None, _, _) => Some("Lillignode could not tell which of its options is its one-time Yes"),
+                (_, false, _) => Some("it named another folder than the one Lillignode made"),
+                (_, _, false) => Some("the folder was no longer empty"),
+                _ => None,
+            };
+            if let Some(why) = why {
+                self.say(Event::TrustNotAnswered { agent, label, why: why.to_string() });
                 continue;
             }
-            let label = entry.label();
-            if self.ws.send_to(agent, yes.key.as_bytes()) {
-                let folder = crate::agent_settings::shown_path(&folder);
-                self.say(Event::TrustedNewFolder { agent, label, folder });
+            if self.type_choice(agent, yes.as_deref().unwrap_or_default()) {
+                self.trust_sent.push((agent, folder, clock + TRUST_SEEN_GONE));
+            } else {
+                let why = "it could not be typed to".to_string();
+                self.say(Event::TrustNotAnswered { agent, label, why });
             }
         }
     }
@@ -2528,10 +2642,102 @@ impl<B: AgentBackend> Engine<B> {
         let Some(choice) = q.choices.iter().find(|c| c.key == key) else {
             return Err("That is not one of its options. Nothing was typed.".to_string());
         };
-        if !self.ws.send_to(agent, choice.key.as_bytes()) {
+        let typed = choice.typed.clone();
+        let words = choice.label.clone();
+        if !self.type_choice(agent, &typed) {
             return Err(format!("{label} has stopped. Nothing was typed."));
         }
-        Ok((label, choice.label.clone()))
+        Ok((label, words))
+    }
+
+    /// Types an option's keys: the first now, each one after it a moment
+    /// later. False when the agent could not be typed to.
+    fn type_choice(&mut self, agent: AgentKey, typed: &[Vec<u8>]) -> bool {
+        let Some((first, rest)) = typed.split_first() else { return false };
+        if !self.ws.send_to(agent, first) {
+            return false;
+        }
+        let now = std::time::Instant::now();
+        for (i, keys) in rest.iter().enumerate() {
+            self.keys_later.push((agent, keys.clone(), now + KEY_GAP * (i as u32 + 1)));
+        }
+        true
+    }
+
+    /// `words` are sent to `agent` as one message, with Enter, once it is
+    /// ready: running, its trust question settled, no question of its own
+    /// open, and Idle by its own report (or, with no report, its screen
+    /// still a moment). Said either way; the words are never lost silently.
+    pub fn send_when_ready(&mut self, agent: AgentKey, words: String) {
+        self.first_sends.retain(|(a, _, _)| *a != agent);
+        self.first_sends.push((agent, words, std::time::Instant::now() + FIRST_SEND_WITHIN));
+    }
+
+    /// Whether `agent` has a first message waiting to be sent.
+    pub fn first_waiting(&self, agent: AgentKey) -> bool {
+        self.first_sends.iter().any(|(a, _, _)| *a == agent)
+    }
+
+    fn ready_for_first(&self, agent: AgentKey) -> bool {
+        let Some(e) = self.ws.by_key(agent) else { return false };
+        let busy = self.trust_new.iter().any(|t| t.0 == agent)
+            && crate::question::asks(&e.term.screen().contents())
+            || self.trust_sent.iter().any(|t| t.0 == agent)
+            || self.keys_later.iter().any(|k| k.0 == agent);
+        if busy
+            || !e.is_running()
+            || asking_question(e).is_some()
+            || crate::question::asks(&e.term.screen().contents())
+        {
+            return false;
+        }
+        match e.own_status() {
+            Some(AgentStatus::Idle | AgentStatus::Done) => true,
+            _ if e.track.reported_at().is_none() => e
+                .term
+                .screen_changed_at()
+                .and_then(|at| at.elapsed().ok())
+                .is_some_and(|still| still >= STILL_FOR),
+            _ => false,
+        }
+    }
+
+    fn tend_first_sends(&mut self, clock: std::time::Instant) {
+        for (agent, words, until) in std::mem::take(&mut self.first_sends) {
+            let Some(e) = self.ws.by_key(agent) else { continue };
+            let label = e.label();
+            if !e.is_running() {
+                let why = "it stopped before it was ready".to_string();
+                self.say(Event::FirstMessageNotSent { agent, label, why, words });
+            } else if self.ready_for_first(agent) {
+                match self.type_from_page(agent, words.clone(), Vec::new(), false) {
+                    Ok(_) => self.say(Event::FirstMessageSent { agent, label }),
+                    Err(Refused::AgentAsking) => self.first_sends.push((agent, words, until)),
+                    Err(r) => {
+                        let why = format!("{r:?}").to_lowercase();
+                        self.say(Event::FirstMessageNotSent { agent, label, why, words });
+                    }
+                }
+            } else if clock >= until {
+                let why = "it was not ready within three minutes".to_string();
+                self.say(Event::FirstMessageNotSent { agent, label, why, words });
+            } else {
+                self.first_sends.push((agent, words, until));
+            }
+        }
+    }
+    fn tend_keys(&mut self, clock: std::time::Instant) {
+        if self.keys_later.is_empty() {
+            return;
+        }
+        let (due, later): (Vec<_>, Vec<_>) =
+            std::mem::take(&mut self.keys_later).into_iter().partition(|k| k.2 <= clock);
+        self.keys_later = later;
+        for (agent, keys, _) in due {
+            if self.ws.by_key(agent).is_some_and(|e| e.is_running()) {
+                self.ws.send_to(agent, &keys);
+            }
+        }
     }
 
     /// Keys typed in the agent's pane on the page, passed on as they are.
@@ -3872,8 +4078,13 @@ mod tests {
         e.trust_new_folder(a, made.clone());
         e.settle();
         assert_eq!(got(&sent), [(1, "1".to_string())], "its Yes typed, nothing else");
-        let said: Vec<_> = e.events_after(0).events.into_iter().map(|(_, ev)| ev.plain(0).what).collect();
-        assert!(said.contains(&"trusted-new-folder"), "{said:?}");
+        let said = |e: &Engine<Fake>| -> Vec<&'static str> {
+            e.events_after(0).events.into_iter().map(|(_, ev)| ev.plain(0).what).collect()
+        };
+        assert!(!said(&e).contains(&"trusted-new-folder"), "not said until its question has gone");
+        e.ws.handle(AgentEvent::Output(AgentId(1), b"\x1b[2J\x1b[H> ".to_vec()));
+        e.settle();
+        assert!(said(&e).contains(&"trusted-new-folder"), "{:?}", said(&e));
         e.settle();
         assert_eq!(got(&sent).len(), 1, "once");
         // A folder that was there before: never marked, so never answered; the card asks.
@@ -3902,6 +4113,103 @@ mod tests {
         let _ = std::fs::remove_dir_all(base);
     }
 
+    /// As Claude Code 2.1.332 asks in a folder it has never seen: no numbers, the cursor on No.
+    fn trusting_332_in(folder: &std::path::Path) -> (Engine<Fake>, Sent) {
+        let fake = Fake::default();
+        let sent = fake.sent.clone();
+        let mut ws = Workspace::new(fake, Size { rows: 30, cols: 120 });
+        ws.start_new("claude", Vec::new(), AgentKind::ClaudeCode, folder.to_path_buf()).unwrap();
+        let screen = format!(
+            "\x1b]7501;state=blocked:kind=permission\x1b\\\x1b[2J\x1b[H{}\r\n Accessing workspace:\r\n\r\n {}\r\n\r\n Quick safety check: Is this a project you created or one you trust? (Like your own code, a\r\n well-known open source project, or work from your team).\r\n\r\n Claude Code'll be able to read, edit, and execute files here.\r\n\r\n Security guide\r\n\r\n > No, exit\r\n   Yes, I trust this folder\r\n\r\n Enter to confirm \u{b7} Esc to cancel\r\n",
+            "\u{2500}".repeat(80),
+            folder.display()
+        );
+        ws.handle(AgentEvent::Output(AgentId(1), screen.into_bytes()));
+        (Engine::new(ws), sent)
+    }
+
+    #[test]
+    fn claude_codes_trust_menu_without_numbers_is_answered_with_down_then_enter_and_said_only_when_gone() {
+        let base =
+            std::env::temp_dir().join(format!("lillignode-trust332-{}", uuid::Uuid::new_v4().simple()));
+        let made = base.join("made");
+        std::fs::create_dir_all(&made).unwrap();
+        let (mut e, sent) = trusting_332_in(&made);
+        let a = key(&e, 0);
+        let said = |e: &Engine<Fake>| -> Vec<&'static str> {
+            e.events_after(0).events.into_iter().map(|(_, ev)| ev.plain(0).what).collect()
+        };
+        e.trust_new_folder(a, made.clone());
+        e.settle();
+        assert_eq!(
+            got(&sent),
+            [(1, "\x1b[B".to_string())],
+            "Down first, alone; never Enter on No, never a number"
+        );
+        std::thread::sleep(KEY_GAP + std::time::Duration::from_millis(50));
+        e.settle();
+        assert_eq!(got(&sent), [(1, "\x1b[B".to_string()), (1, "\r".to_string())], "then Enter");
+        assert!(said(&e).is_empty() || !said(&e).contains(&"trusted-new-folder"));
+        // The question stays: after its wait, said plainly as not answered, never as answered.
+        e.tend_trust(std::time::Instant::now() + TRUST_SEEN_GONE + std::time::Duration::from_secs(1));
+        assert!(said(&e).contains(&"trust-not-answered"), "{:?}", said(&e));
+        assert!(!said(&e).contains(&"trusted-new-folder"));
+        // The same, and the question goes: said as answered.
+        let (mut e, _sent) = trusting_332_in(&made);
+        let a = key(&e, 0);
+        e.trust_new_folder(a, made.clone());
+        e.settle();
+        std::thread::sleep(KEY_GAP + std::time::Duration::from_millis(50));
+        e.settle();
+        e.ws.handle(AgentEvent::Output(AgentId(1), b"\x1b[2J\x1b[H> Try something".to_vec()));
+        e.settle();
+        assert!(said(&e).contains(&"trusted-new-folder"), "{:?}", said(&e));
+        // Something in the folder by the time it asks: not answered, and said why.
+        std::fs::write(made.join("x.txt"), "x").unwrap();
+        let (mut e, sent) = trusting_332_in(&made);
+        let a = key(&e, 0);
+        e.trust_new_folder(a, made.clone());
+        e.settle();
+        assert!(got(&sent).is_empty());
+        assert!(said(&e).contains(&"trust-not-answered"), "{:?}", said(&e));
+        let _ = std::fs::remove_dir_all(base);
+    }
+    #[test]
+    fn a_projects_first_message_is_sent_once_its_lead_is_ready_and_never_into_a_question() {
+        let said = |e: &Engine<Fake>| -> Vec<&'static str> {
+            e.events_after(0).events.into_iter().map(|(_, ev)| ev.plain(0).what).collect()
+        };
+        // Asking whether to trust its folder: nothing sent yet.
+        let base = std::env::temp_dir().join(format!("lillignode-first-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&base).unwrap();
+        let (mut e, sent) = trusting_332_in(&base);
+        let a = key(&e, 0);
+        e.send_when_ready(a, "Build a recipe tracker".into());
+        e.settle();
+        assert!(got(&sent).is_empty(), "never typed into its question");
+        assert!(e.first_waiting(a));
+        // Its question gone and Idle by its own report: sent once, as a message with Enter.
+        e.ws.handle(AgentEvent::Output(AgentId(1), b"\x1b]7501;state=idle\x1b\\\x1b[2J\x1b[H> ".to_vec()));
+        e.settle();
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        e.settle();
+        let typed: String = got(&sent).into_iter().map(|(_, s)| s).collect();
+        assert!(typed.contains("Build a recipe tracker"), "{typed:?}");
+        assert!(typed.ends_with('\r'), "with its Enter: {typed:?}");
+        assert!(said(&e).contains(&"first-message-sent"), "{:?}", said(&e));
+        assert!(!e.first_waiting(a));
+        let n = got(&sent).len();
+        e.settle();
+        assert_eq!(got(&sent).len(), n, "once");
+        // Never ready in time: said, with the words, never dropped silently.
+        let (mut e, sent) = trusting_332_in(&base);
+        let a = key(&e, 0);
+        e.send_when_ready(a, "later".into());
+        e.tend_first_sends(std::time::Instant::now() + FIRST_SEND_WITHIN + std::time::Duration::from_secs(1));
+        assert!(got(&sent).is_empty());
+        assert!(said(&e).contains(&"first-message-not-sent"), "{:?}", said(&e));
+        let _ = std::fs::remove_dir_all(base);
+    }
     #[test]
     fn a_line_from_the_page_is_not_entered_into_an_agent_that_is_asking() {
         // A menu the agent waits on, its question too far above to read: as a folder trust question.

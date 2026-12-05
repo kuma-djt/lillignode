@@ -31,8 +31,13 @@ pub const TRUST_FOLDER: &str = "trust-folder";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Choice {
-    /// What to type to choose it: its number.
+    /// Which option it is: its number, or for a menu with none, its place
+    /// from the top (1, 2 …). What the page sends back.
     pub key: String,
+    /// The keys that choose it, typed one at a time: its number, or the
+    /// arrow presses from the marked option to it and then Enter.
+    #[serde(skip)]
+    pub typed: Vec<Vec<u8>>,
     /// Its words, as the agent shows them.
     pub label: String,
     /// The agent's one-time Yes.
@@ -61,6 +66,9 @@ pub struct Question {
     pub about: Option<&'static str>,
     /// The folder a trust question names, as the agent shows it.
     pub folder: Option<String>,
+    /// A menu without numbers: chosen by moving to an option and pressing
+    /// Enter, as Claude Code 2.1.332 asks whether to trust a folder.
+    pub by_arrows: bool,
 }
 
 /// A line without the box an agent draws around it.
@@ -100,6 +108,9 @@ fn option(line: &str) -> Option<(u32, String)> {
 /// what an agent wrote carries no such mark.
 pub fn asks(screen: &str) -> bool {
     let lines: Vec<&str> = screen.lines().collect();
+    if arrow_menu(&lines).is_some() {
+        return true;
+    }
     let last_text = lines.iter().rposition(|l| !plain(l).is_empty()).unwrap_or(0);
     let Some(end) = lines.iter().rposition(|l| option(l).is_some()) else { return false };
     if last_text.saturating_sub(end) > NEAR_BOTTOM {
@@ -160,9 +171,13 @@ pub fn read(screen: &str) -> Question {
         check: String::new(),
         about: None,
         folder: None,
+        by_arrows: false,
     };
     let lines: Vec<&str> = screen.lines().collect();
     let last_text = lines.iter().rposition(|l| !plain(l).is_empty()).unwrap_or(0);
+    if let Some(menu) = arrow_menu(&lines) {
+        return read_arrow_menu(&lines, menu).unwrap_or_else(unreadable);
+    }
     // The last option line on the screen, then its block upward from there.
     let Some(end) = lines.iter().rposition(|l| option(l).is_some()) else { return unreadable() };
     if last_text.saturating_sub(end) > NEAR_BOTTOM {
@@ -248,6 +263,7 @@ pub fn read(screen: &str) -> Question {
         .enumerate()
         .map(|(i, (n, label, _))| Choice {
             key: n.to_string(),
+            typed: vec![n.to_string().into_bytes()],
             label: cut(label),
             marked: yes.len() == 1 && yes[0] == i,
             stops_asking: stops_asking(label),
@@ -268,7 +284,143 @@ pub fn read(screen: &str) -> Question {
         check,
         about: trust.is_some().then_some(TRUST_FOLDER),
         folder,
+        by_arrows: false,
     }
+}
+
+/// The marks an agent puts before the option its cursor is on.
+const CURSOR: [char; 5] = ['>', '›', '❯', '→', '▶'];
+
+/// A menu line without a number: whether the cursor is on it, the column
+/// its words start at, and its words.
+fn menu_line(line: &str) -> Option<(bool, usize, String)> {
+    let inner = line.trim_start_matches(['│', '|', '┃']);
+    let pad = line.chars().count() - inner.chars().count();
+    let lead = inner.chars().take_while(|c| *c == ' ').count();
+    let rest: String = inner.chars().skip(lead).collect();
+    let (marked, words_at, words) = match rest.strip_prefix(CURSOR) {
+        Some(after) if after.starts_with(' ') => {
+            let gap = after.chars().take_while(|c| *c == ' ').count();
+            (true, pad + lead + 1 + gap, after.trim().to_string())
+        }
+        _ => (false, pad + lead, rest.trim_end_matches(['│', '|', '┃', ' ']).trim().to_string()),
+    };
+    let words: String =
+        words.trim_end_matches(['│', '|', '┃', ' ']).chars().filter(|c| !c.is_control()).collect();
+    (!words.is_empty()).then_some((marked, words_at, words))
+}
+
+/// The footer an agent shows under a menu chosen with the arrows and Enter.
+fn menu_footer(line: &str) -> bool {
+    let t = plain(line).to_lowercase();
+    t.starts_with("enter to confirm")
+        || t.starts_with("enter to select")
+        || t.starts_with("↑/↓ to")
+        || t.starts_with("↑↓ to")
+}
+
+/// A menu with no numbers, near the bottom: its first and last line and
+/// which of them the cursor is on. Only one the agent says is chosen with
+/// Enter (its footer), with the cursor on exactly one option and every
+/// other option's words starting in the same column as that one's.
+fn arrow_menu(lines: &[&str]) -> Option<(usize, usize, usize)> {
+    let last_text = lines.iter().rposition(|l| !plain(l).is_empty())?;
+    let footer = (last_text.saturating_sub(3)..=last_text).rev().find(|i| menu_footer(lines[*i]))?;
+    // Up from the footer, past blank lines, to the block of options.
+    let end = (0..footer).rev().find(|i| !plain(lines[*i]).is_empty())?;
+    if footer - end > 3 {
+        return None;
+    }
+    let mut first = end;
+    while first > 0 && !plain(lines[first - 1]).is_empty() && end - first + 1 < MOST_OPTIONS {
+        first -= 1;
+    }
+    let read: Vec<(bool, usize, String)> =
+        lines[first..=end].iter().map(|l| menu_line(l)).collect::<Option<_>>()?;
+    let marked: Vec<usize> = read.iter().enumerate().filter(|(_, r)| r.0).map(|(i, _)| i).collect();
+    let [at] = marked.as_slice() else { return None };
+    let column = read[*at].1;
+    // The block may start with words above the options: those are not options.
+    let start = (0..=*at).rev().take_while(|i| read[*i].1 == column).last()?;
+    let stop = (*at..read.len()).take_while(|i| read[*i].1 == column).last()?;
+    if stop != read.len() - 1 || stop - start + 1 < 2 || read.iter().any(|r| option(&r.2).is_some()) {
+        return None;
+    }
+    Some((first + start, first + stop, first + at))
+}
+
+fn read_arrow_menu(lines: &[&str], (first, end, at): (usize, usize, usize)) -> Option<Question> {
+    let labels: Vec<String> =
+        lines[first..=end].iter().filter_map(|l| menu_line(l)).map(|r| cut(&r.2)).collect();
+    let numbered: Vec<(u32, String, usize)> =
+        labels.iter().enumerate().map(|(i, l)| (i as u32 + 1, l.clone(), 0)).collect();
+    let trust_from = first.saturating_sub(TRUST_WITHIN);
+    let trust = trust_asked(&lines[trust_from..first], &numbered);
+    // The question: a line asking one just above; a trust question's own
+    // sentence; or else the heading the menu sits under.
+    let asked =
+        (first.saturating_sub(QUESTION_WITHIN)..first).rev().find(|i| plain(lines[*i]).ends_with('?'));
+    let heading = || {
+        let top = first.saturating_sub(TRUST_WITHIN);
+        let rule = (top..first).rev().find(|i| {
+            let t = plain(lines[*i]);
+            !t.is_empty() && t.chars().all(|c| "─╌━═-_~╭╮╰╯ ".contains(c))
+        });
+        (rule.map_or(top, |r| r + 1)..first).find(|i| !plain(lines[*i]).is_empty())
+    };
+    let q_at = asked.or(trust.as_ref().map(|(at, _)| at + trust_from)).or_else(heading)?;
+    let line = plain(lines[q_at]);
+    let text = if trust.is_some() && !line.ends_with('?') {
+        line.split_inclusive('?')
+            .find(|part| part.to_lowercase().contains("trust"))
+            .map(|part| part.rsplit_once(": ").map_or(part, |(_, q)| q).trim().to_string())
+            .unwrap_or(line)
+    } else {
+        line
+    };
+    let context: Vec<String> = lines[q_at.saturating_sub(6)..q_at]
+        .iter()
+        .chain(lines[q_at + 1..first].iter())
+        .map(|l| plain(l))
+        .filter(|l| !l.is_empty() && !l.chars().all(|c| "─╌━═-_~ ".contains(c)))
+        .take(8)
+        .map(|l| cut(&l))
+        .collect();
+    let cursor = at - first;
+    let yes: Vec<usize> =
+        labels.iter().enumerate().filter(|(_, l)| is_one_time_yes(l)).map(|(i, _)| i).collect();
+    let choices: Vec<Choice> = labels
+        .iter()
+        .enumerate()
+        .map(|(i, label)| {
+            let arrow: &[u8] = if i > cursor { b"\x1b[B" } else { b"\x1b[A" };
+            let mut typed: Vec<Vec<u8>> = vec![arrow.to_vec(); i.abs_diff(cursor)];
+            typed.push(b"\r".to_vec());
+            Choice {
+                key: (i + 1).to_string(),
+                typed,
+                label: label.clone(),
+                marked: yes.len() == 1 && yes[0] == i,
+                stops_asking: stops_asking(label),
+            }
+        })
+        .collect();
+    let text = cut(&text);
+    let check = crate::handoff::check(&format!(
+        "{}\n{text}\n{}\ncursor={cursor}",
+        context.join("\n"),
+        choices.iter().map(|c| format!("{}={}", c.key, c.label)).collect::<Vec<_>>().join("\n")
+    ));
+    Some(Question {
+        certain: true,
+        text,
+        context,
+        choices,
+        check,
+        about: trust.as_ref().map(|_| TRUST_FOLDER),
+        folder: trust.and_then(|(_, f)| f),
+        by_arrows: true,
+    })
 }
 
 /// Whether the lines above a menu ask to trust a folder: they say trust,
@@ -276,7 +428,8 @@ pub fn read(screen: &str) -> Question {
 /// and a No. The line it is asked on, counted in `above`, and the folder
 /// they name, when one is written out in full.
 fn trust_asked(above: &[&str], choices: &[(u32, String, usize)]) -> Option<(usize, Option<String>)> {
-    let yes = choices.first().is_some_and(|c| c.1.to_lowercase().starts_with("yes"));
+    // Its Yes may come first or after its No (Claude Code 2.1.332 puts "No, exit" first).
+    let yes = choices.iter().any(|c| c.1.to_lowercase().starts_with("yes"));
     let no = choices.iter().any(|c| c.1.to_lowercase().starts_with("no"));
     if !yes || !no || choices.len() > 3 {
         return None;
@@ -384,6 +537,53 @@ mod tests {
         assert_eq!(read(ask).about, None);
         let far = "Proceed?\n\n\n\n\n\n\n\n\n\n > 1. Yes\n   2. No\n";
         assert!(!read(far).certain);
+    }
+
+    /// Claude Code 2.1.332's first screen in a folder it has never seen, as
+    /// captured from the real program (120 columns): no numbers, the cursor
+    /// on "No, exit", and "Yes, I trust this folder" under it.
+    const TRUST_2_1_332: &str = "────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────\n Accessing workspace:\n\n C:\\work\\new-app\n\n Quick safety check: Is this a project you created or one you trust? (Like your own code, a well-known open source\n project, or work from your team). If not, take a moment to review what's in this folder first.\n\n Claude Code'll be able to read, edit, and execute files here.\n\n Security guide\n\n > No, exit\n   Yes, I trust this folder\n\n Enter to confirm · Esc to cancel\n";
+
+    #[test]
+    fn claude_codes_trust_menu_without_numbers_is_read_with_its_own_options() {
+        assert!(asks(TRUST_2_1_332), "a menu waits");
+        let q = read(TRUST_2_1_332);
+        assert!(q.certain, "{q:?}");
+        assert!(q.by_arrows);
+        assert_eq!(q.about, Some(TRUST_FOLDER));
+        assert_eq!(q.folder.as_deref(), Some("C:\\work\\new-app"));
+        assert_eq!(q.text, "Is this a project you created or one you trust?");
+        assert_eq!(
+            q.choices.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(),
+            ["No, exit", "Yes, I trust this folder"]
+        );
+        // Its one-time Yes is the second, under the cursor's No.
+        assert_eq!(q.choices.iter().filter(|c| c.marked).map(|c| c.key.as_str()).collect::<Vec<_>>(), ["2"]);
+        // Chosen by moving to it and pressing Enter, one key at a time; never by its number.
+        assert_eq!(q.choices[1].typed, [b"\x1b[B".to_vec(), b"\r".to_vec()]);
+        assert_eq!(q.choices[0].typed, [b"\r".to_vec()]);
+        // The cursor moved is another question as shown.
+        let moved = TRUST_2_1_332.replace(" > No, exit\n   Yes,", "   No, exit\n > Yes,");
+        let m = read(&moved);
+        assert!(m.certain);
+        assert_ne!(m.check, q.check);
+        assert_eq!(m.choices[1].typed, [b"\r".to_vec()]);
+        assert_eq!(m.choices[0].typed, [b"\x1b[A".to_vec(), b"\r".to_vec()]);
+    }
+
+    #[test]
+    fn any_menu_chosen_with_enter_is_read_and_only_its_one_time_yes_is_marked() {
+        let chrome = "─────────────────\n Claude in Chrome extension detected\n\n Let Claude Code use your browser through the extension.\n\n > Yes, use it in this session\n   Not now\n   Don't ask again\n\n Enter to confirm · Esc to cancel\n";
+        let q = read(chrome);
+        assert!(q.certain && q.by_arrows, "{q:?}");
+        assert_eq!(q.about, None, "not a folder trust question");
+        assert_eq!(q.text, "Claude in Chrome extension detected");
+        assert_eq!(q.choices.len(), 3);
+        assert_eq!(q.choices[2].stops_asking, Some("session"));
+        // Arrows before the menu, a quoted list in an answer, or no footer: not a menu.
+        assert!(!asks("Here is a list:\n > one\n   two\n"));
+        assert!(!read("Pick:\n > one\n > two\n\n Enter to confirm\n").certain);
+        assert!(!asks(" > only one\n\n Enter to confirm\n"));
     }
 
     #[test]

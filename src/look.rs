@@ -56,10 +56,13 @@ pub fn block_name(wide: bool) -> [String; 5] {
     rows
 }
 
-/// The key a person presses to start an agent, drawn as a large key.
-// Nine columns by five rows, about square in a terminal's tall cells, and
-// drawn filled (in reverse), so it reads as a key to press, not a box to fill.
-pub const START_KEY: [&str; 5] = ["         ", "         ", "    n    ", "         ", "         "];
+/// A key a person presses on the first screen, drawn as a key: seven
+/// columns by three rows, drawn filled (in reverse), so it reads as a key to
+/// press, not a box to fill.
+pub fn key_block(letter: char) -> [String; 3] {
+    let blank = " ".repeat(7);
+    [blank.clone(), format!("   {letter}   "), blank]
+}
 
 /// The hat every gnome mark wears.
 pub const HAT: &str = "/\\";

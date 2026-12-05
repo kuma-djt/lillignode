@@ -310,13 +310,20 @@ fn trust_first(home: &std::path::Path) {
     if trusted.lines().any(|l| l == here) {
         return;
     }
+    // As Claude Code 2.1.332 draws it: no numbers, the cursor on "No, exit",
+    // chosen with the arrows and Enter. A number does nothing.
     let rule = "\u{2500}".repeat(60);
     let mut out = std::io::stdout();
-    let _ = write!(
-        out,
-        "\x1b[2J\x1b[H\u{256d}{rule}\r\n\u{2502} Do you trust the files in this folder?\r\n\u{2502}\r\n\u{2502} {here}\r\n\u{2502}\r\n\u{2502} The stand-in may read, write, or execute files contained in this\r\n\u{2502} directory. This can pose security risks, so only use files from\r\n\u{2502} trusted sources.\r\n\u{2502}\r\n\u{2502} Learn more\r\n\u{2502}\r\n\u{2502} \u{276f} 1. Yes, proceed\r\n\u{2502}   2. No, exit\r\n\u{2570}{rule}\r\n   Enter to confirm \u{b7} Esc to exit\r\n"
-    );
-    let _ = out.flush();
+    let draw = |out: &mut std::io::Stdout, on_yes: bool| {
+        let (no, yes) = if on_yes { ("  ", "> ") } else { ("> ", "  ") };
+        let _ = write!(
+            out,
+            "\x1b[2J\x1b[H{rule}\r\n Accessing workspace:\r\n\r\n {here}\r\n\r\n Quick safety check: Is this a project you created or one you trust? (Like your own code, a\r\n well-known open source project, or work from your team). If not, take a moment to review\r\n what's in this folder first.\r\n\r\n The stand-in'll be able to read, edit, and execute files here.\r\n\r\n Security guide\r\n\r\n {no}No, exit\r\n {yes}Yes, I trust this folder\r\n\r\n Enter to confirm \u{b7} Esc to cancel\r\n"
+        );
+        let _ = out.flush();
+    };
+    let mut on_yes = false;
+    draw(&mut out, on_yes);
     // It says it needs you, as Claude Code with status reports does at a question.
     report("state=blocked:app=claude-code:kind=permission");
     let mut stdin = std::io::stdin();
@@ -327,7 +334,15 @@ fn trust_first(home: &std::path::Path) {
             Ok(n) => n,
         };
         match &buf[..n] {
-            [b'1'] | [b'\r'] => {
+            b"\x1b[B" => {
+                on_yes = true;
+                draw(&mut out, on_yes);
+            }
+            b"\x1b[A" => {
+                on_yes = false;
+                draw(&mut out, on_yes);
+            }
+            [b'\r'] if on_yes => {
                 let _ = std::fs::write(&kept, format!("{trusted}{here}\n"));
                 let _ = write!(out, "\x1b[2J\x1b[H");
                 let _ = out.flush();
@@ -335,7 +350,7 @@ fn trust_first(home: &std::path::Path) {
                 say("TRUSTED");
                 return;
             }
-            [b'2'] | [0x1b] | [0x04] => std::process::exit(0),
+            [b'\r'] | [0x1b] | [0x04] => std::process::exit(0),
             _ => {}
         }
     }

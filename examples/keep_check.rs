@@ -83,6 +83,7 @@ fn main() {
     println!("C. Started again: the same agent, with what it showed");
     let mut s = Session::start(&sb);
     s.expect("the restore notice says it is still running", "(still running)");
+    s.enter_to_agents();
     s.expect("its screen is back", "before quitting");
     s.never("it was not started again", "STANDIN READY echo-plain\nSTANDIN READY");
     ok(
@@ -120,6 +121,7 @@ fn main() {
     std::thread::sleep(Duration::from_millis(500));
     let mut s = Session::start(&sb);
     s.expect("back again after the window was stopped outright", "(still running)");
+    s.enter_to_agents();
     s.expect("with its screen", "before quitting and after");
 
     println!("E. The menu key, then Shift+Q, quits and stops it; then the host ends itself");
@@ -222,6 +224,7 @@ fn main() {
         "started again, the next start says it kept running",
         "1 agent kept running while Lillignode was closed",
     );
+    s.enter_to_agents();
     s.expect("and it attaches to the same session", &format!("ATTACHED {id}"));
     s.raw(CTRL_Q);
     s.keys(b"x");

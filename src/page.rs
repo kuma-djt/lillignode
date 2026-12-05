@@ -190,6 +190,9 @@ pub struct Started {
     /// The "?" page's switch for answering Claude Code's trust question for
     /// a folder Lillignode has just made empty.
     pub trust_new_folders: Option<bool>,
+    /// For a new crew: words to send its lead as its first message once it
+    /// is ready. Empty for none.
+    pub first_message: String,
     /// When it arrived.
     pub asked: Instant,
     /// Where to say what became of it.
@@ -1335,6 +1338,8 @@ struct StartBody {
     projects_folder: String,
     #[serde(default)]
     trust_new_folders: Option<bool>,
+    #[serde(default)]
+    first_message: String,
 }
 
 /// What the page's New project form asks before Start: its token, and the
@@ -1462,6 +1467,7 @@ fn take_started(stream: &TcpStream, body: &[u8], starting: &Starting, token: &st
         project: sent.project,
         projects_folder: sent.projects_folder,
         trust_new_folders: sent.trust_new_folders,
+        first_message: sent.first_message.chars().take(20_000).collect(),
         asked: Instant::now(),
         answer,
     };
@@ -1827,6 +1833,10 @@ fn agent_json(agent: &AgentCopy, front: bool) -> Value {
         "vendor": agent.vendor,
         "model": agent.model.as_ref().map(|(m, _)| m.clone()),
         "model_from": agent.model.as_ref().map(|(_, f)| *f),
+        "agent_version": agent.agent_version,
+        "plan": agent.plan,
+        "permission_mode": agent.permission_mode.as_ref().map(|(m, _)| m.clone()),
+        "permission_mode_from": agent.permission_mode.as_ref().map(|(_, f)| *f),
         "from_home": agent.from_home,
         "question": agent.question,
         "catch_up": agent.catch_up.as_ref().map(|c| json!({ "needs": c.needs, "line": c.line })),

@@ -23,7 +23,6 @@
 //! once for each draw. An agent's own screen is the one thing read from the
 //! engine directly, because it is the emulator's.
 
-use crate::config::WelcomeLook;
 use ratatui::backend::Backend;
 use ratatui::buffer::Buffer;
 use ratatui::layout::{Position, Rect};
@@ -484,140 +483,46 @@ fn draw_report<B: AgentBackend>(frame: &mut Frame, area: Rect, app: &App<B>, p: 
     frame.render_widget(Paragraph::new(rows), padded(area));
 }
 
-/// Draws a part of the welcome screen from a row; returns the row under it.
-type DrawFrom = Box<dyn Fn(&mut Frame, u16) -> u16>;
+/// A key drawn on the first screen: its rows and columns.
+const KEY_H: u16 = 3;
+const KEY_W: u16 = 7;
 
-/// The key drawn on the welcome screen: its rows and columns.
-const KEY_H: u16 = look::START_KEY.len() as u16;
-const KEY_W: u16 = 9;
-
-/// No agents are open. Seen in this order, without reading: the gnome, the
-/// name drawn large, and the key that starts an agent, drawn as a key. All
-/// else is smaller and lower. Laid out one of three ways (the settings'
-/// `welcome_look`). A window too small for everything gives up the large
-/// name first, then the gnome, then the small text; never the key.
+/// The first screen, with no agents and at every start. Seen first, at the
+/// top: the keys, drawn as keys (n starts an agent here, o opens the page
+/// while it is served). A line under them, then everything else at the
+/// normal size, the gnome beside it where there is room. A window too small
+/// gives up the gnome, then the small text; never the keys.
 fn draw_welcome<B: AgentBackend>(frame: &mut Frame, area: Rect, app: &App<B>, p: Palette) {
     let area = Rect::new(area.x + 2, area.y + 1, area.width.saturating_sub(4), area.height.saturating_sub(1));
-    let gnome_w = look::GNOME.iter().map(|row| row.len()).max().unwrap_or(0) as u16;
-    let gnome_h = look::GNOME.len() as u16;
-    let name_w = |wide: bool| fit::width(&look::block_name(wide)[0]) as u16;
-    let key_w = KEY_W + 3 + "start an agent".len() as u16;
-    // The small text goes at the foot of the screen; the gnome, the name and
-    // the key are set in the middle of the room above it, so the screen is
-    // used and the one action is where the eye lands.
-    let small = small_lines(app, p);
-    let small_h = wrapped_height(&small, area.width).min(area.height.saturating_sub(4));
-    let above = area.height.saturating_sub(small_h + 1);
-    let fits_tall = |h: u16| above >= h;
-    // Decide what fits, give up the large name first, then the gnome.
-    let (hero_h, draw): (u16, DrawFrom) = match app.config.welcome_look {
-        WelcomeLook::Beside => {
-            // Gnome | name over key.
-            let gnome = area.width >= gnome_w + 4 + key_w && fits_tall(gnome_h);
-            let right_x = if gnome { area.x + gnome_w + 4 } else { area.x };
-            let room = (area.x + area.width).saturating_sub(right_x);
-            let big = room >= name_w(false) && fits_tall(5 + 1 + KEY_H);
-            let stack = if big { 5 } else { 1 } + 1 + KEY_H;
-            let h = if gnome { stack.max(gnome_h) } else { stack };
-            (
-                h,
-                Box::new(move |frame: &mut Frame, y: u16| {
-                    if gnome {
-                        draw_gnome(frame, area.x, y, area, p);
-                    }
-                    // The name and key level with the gnome's middle.
-                    let top = y + h.saturating_sub(stack) / 2;
-                    let under = draw_name_or_word(frame, right_x, top, room, big, false, p);
-                    draw_key(frame, right_x, under + 1, area, p);
-                    y + h
-                }),
-            )
-        }
-        WelcomeLook::Stacked => {
-            // One column in the middle: gnome, name, key.
-            let centre = move |w: u16| area.x + area.width.saturating_sub(w) / 2;
-            // What fits, giving up the large name first, then the gnome.
-            let room_for_name = area.width >= name_w(false);
-            let (gnome, big) = if room_for_name && fits_tall(gnome_h + 1 + 5 + 1 + KEY_H) {
-                (true, true)
-            } else if fits_tall(gnome_h + 1 + 1 + 1 + KEY_H) && area.width >= gnome_w {
-                (true, false)
-            } else {
-                (false, false)
-            };
-            let h = if gnome { gnome_h + 1 } else { 0 } + if big { 5 } else { 1 } + 1 + KEY_H;
-            (
-                h,
-                Box::new(move |frame: &mut Frame, mut y: u16| {
-                    if gnome {
-                        draw_gnome(frame, centre(gnome_w), y, area, p);
-                        y += gnome_h + 1;
-                    }
-                    let w = if big { name_w(false) } else { "Lillignode".len() as u16 };
-                    let under = draw_name_or_word(frame, centre(w), y, area.width, big, false, p);
-                    draw_key(frame, centre(key_w), under + 1, area, p)
-                }),
-            )
-        }
-        WelcomeLook::Wide => {
-            // Down the left, read top to bottom: the gnome, the name twice
-            // as wide where there is room, then the key.
-            // What fits, giving up the large name first, then the gnome.
-            let with_gnome = fits_tall(gnome_h + 1 + 5 + 1 + KEY_H);
-            let wide = area.width >= name_w(true) && with_gnome;
-            let big = wide || (area.width >= name_w(false) && with_gnome);
-            let name_h = if big { 5 } else { 1 };
-            let gnome = fits_tall(gnome_h + 1 + name_h + 1 + KEY_H) && area.width >= gnome_w;
-            let h = if gnome { gnome_h + 1 } else { 0 } + name_h + 1 + KEY_H;
-            (
-                h,
-                Box::new(move |frame: &mut Frame, mut y: u16| {
-                    if gnome {
-                        draw_gnome(frame, area.x, y, area, p);
-                        y += gnome_h + 1;
-                    }
-                    let under = draw_name_or_word(frame, area.x, y, area.width, big, wide, p);
-                    draw_key(frame, area.x, under + 1, area, p)
-                }),
-            )
-        }
-    };
-    let top = area.y + above.saturating_sub(hero_h) / 2;
-    let under = draw(frame, top);
-    // At the foot, or right under the key where the window is short.
-    let small_top = (area.y + area.height).saturating_sub(small_h).max(under + 1);
-    let room = (area.y + area.height).saturating_sub(small_top);
-    if room > 0 && area.width >= 20 {
+    let mut keys = vec![('n', "start an agent here")];
+    if app.page_address().is_some() {
+        keys.push(('o', "open the page"));
+    }
+    let (under, wide) = draw_keys(frame, area, &keys, p);
+    let bottom = area.y + area.height;
+    // The line under the keys, as wide as they are.
+    let rule = under + 1;
+    if rule < bottom {
         frame.render_widget(
-            Paragraph::new(small).wrap(Wrap { trim: false }),
-            Rect::new(area.x, small_top, area.width, room),
+            Paragraph::new(Line::from(Span::styled("\u{2500}".repeat(usize::from(wide)), p.dim()))),
+            Rect::new(area.x, rule, area.width, 1),
         );
     }
-}
-
-/// How many rows `lines` take when wrapped to `width` columns, near enough
-/// to place them: a word that does not fit moves the rest down a row.
-fn wrapped_height(lines: &[Line], width: u16) -> u16 {
-    let width = usize::from(width.max(1));
-    lines
-        .iter()
-        .map(|line| {
-            let text: String = line.spans.iter().map(|s| s.content.as_ref()).collect();
-            let (mut rows, mut col) = (1usize, 0usize);
-            for word in text.split(' ') {
-                let w = fit::width(word);
-                if col > 0 && col + 1 + w > width {
-                    rows += 1;
-                    col = 0;
-                }
-                // A word wider than the line is split across rows.
-                let at = col + if col > 0 { 1 } else { 0 } + w;
-                rows += at.saturating_sub(1) / width;
-                col = if at > width { at % width } else { at };
-            }
-            rows as u16
-        })
-        .sum()
+    let top = rule + 2;
+    let room = bottom.saturating_sub(top);
+    if room == 0 || area.width < 20 {
+        return;
+    }
+    let gnome_w = look::GNOME.iter().map(|row| row.len()).max().unwrap_or(0) as u16;
+    let gnome = area.width >= 64 + gnome_w && room >= look::GNOME.len() as u16;
+    let text_w = if gnome { area.width - gnome_w - 4 } else { area.width };
+    if gnome {
+        draw_gnome(frame, area.x + text_w + 4, top, area, p);
+    }
+    frame.render_widget(
+        Paragraph::new(small_lines(app, p)).wrap(Wrap { trim: false }),
+        Rect::new(area.x, top, text_w, room),
+    );
 }
 
 /// The gnome, its hat in copper.
@@ -638,87 +543,79 @@ fn draw_gnome(frame: &mut Frame, x: u16, y: u16, bounds: Rect, p: Palette) {
     frame.render_widget(Paragraph::new(rows), Rect::new(x, y, width, height));
 }
 
-/// The name, drawn large in copper where `big`, or as one copper word.
-/// Returns the row under it.
-fn draw_name_or_word(frame: &mut Frame, x: u16, y: u16, room: u16, big: bool, wide: bool, p: Palette) -> u16 {
-    let bold_copper = p.copper().add_modifier(Modifier::BOLD);
-    if big {
-        let rows: Vec<Line> =
-            look::block_name(wide).into_iter().map(|r| Line::from(Span::styled(r, bold_copper))).collect();
-        let width = fit::width(&look::block_name(wide)[0]) as u16;
-        frame.render_widget(Paragraph::new(rows), Rect::new(x, y, width.min(room), 5));
-        y + 5
-    } else {
-        frame.render_widget(
-            Paragraph::new(Line::from(Span::styled("Lillignode", bold_copper))),
-            Rect::new(x, y, room.min(10), 1),
-        );
-        y + 1
-    }
-}
-
-/// The key that starts an agent, drawn as a large key, and what it does
-/// beside its middle row. Returns the row under it.
-fn draw_key(frame: &mut Frame, x: u16, y: u16, bounds: Rect, p: Palette) -> u16 {
+/// The first screen's keys, each a block of three rows with its letter in
+/// the middle and what it does beside it: side by side where they fit, one
+/// under the other where not. Returns the row under them and how wide they are.
+fn draw_keys(frame: &mut Frame, area: Rect, keys: &[(char, &str)], p: Palette) -> (u16, u16) {
+    const GAP: u16 = 6;
     let bold = Style::default().add_modifier(Modifier::BOLD);
-    let rows: Vec<Line> = look::START_KEY
-        .iter()
-        .enumerate()
-        .map(|(i, row)| {
-            let mut spans =
-                vec![Span::styled(*row, p.key().add_modifier(Modifier::REVERSED | Modifier::BOLD))];
-            if i == look::START_KEY.len() / 2 {
-                spans.push(Span::raw("   "));
-                spans.push(Span::styled("start an agent", bold));
-            }
-            Line::from(spans)
-        })
-        .collect();
-    let room = bounds;
-    let height = KEY_H.min((room.y + room.height).saturating_sub(y));
-    let width = (KEY_W + 3 + "start an agent".len() as u16).min((room.x + room.width).saturating_sub(x));
-    frame.render_widget(Paragraph::new(rows), Rect::new(x, y, width, height));
-    y + KEY_H
+    let one = |label: &str| KEY_W + 2 + fit::width(label) as u16;
+    let across: u16 =
+        keys.iter().map(|(_, l)| one(l)).sum::<u16>() + GAP * (keys.len() as u16).saturating_sub(1);
+    let side_by_side = across <= area.width;
+    let (mut x, mut y, mut widest) = (area.x, area.y, 0u16);
+    for (letter, label) in keys {
+        let block = look::key_block(*letter);
+        let rows: Vec<Line> = block
+            .iter()
+            .enumerate()
+            .map(|(i, row)| {
+                let mut spans = vec![Span::styled(
+                    row.clone(),
+                    p.key().add_modifier(Modifier::REVERSED | Modifier::BOLD),
+                )];
+                if i == block.len() / 2 {
+                    spans.push(Span::raw("  "));
+                    spans.push(Span::styled(label.to_string(), bold));
+                }
+                Line::from(spans)
+            })
+            .collect();
+        let w = one(label).min((area.x + area.width).saturating_sub(x));
+        let h = KEY_H.min((area.y + area.height).saturating_sub(y));
+        frame.render_widget(Paragraph::new(rows), Rect::new(x, y, w, h));
+        if side_by_side {
+            widest = x + one(label) - area.x;
+            x += one(label) + GAP;
+        } else {
+            widest = widest.max(one(label));
+            y += KEY_H + 1;
+        }
+    }
+    let under = if side_by_side { area.y + KEY_H } else { y.saturating_sub(1) };
+    (under.min(area.y + area.height), widest.min(area.width))
 }
 
 fn small_lines<B: AgentBackend>(app: &App<B>, p: Palette) -> Vec<Line<'static>> {
+    let bold = Style::default().add_modifier(Modifier::BOLD);
     let mut text = Vec::new();
-    // The page, first: its question with its keys, then its address on a row of its own.
+    // The page first: where new projects go when that is asked, then the address on a row of its own.
+    // The offer to open it is the o key above.
     if let Some(address) = app.page_address() {
-        let bold = Style::default().add_modifier(Modifier::BOLD);
         match app.first_ask() {
-            Some(FirstAsk::OpenPage) => text.push(Line::from(vec![
-                Span::styled("Open the page in your browser, or stay here?", bold),
-                Span::raw("  "),
-                Span::styled("o", p.key()),
-                Span::raw(" open · "),
-                Span::styled("Enter", p.key()),
-                Span::raw(" stay"),
-            ])),
             Some(FirstAsk::ProjectsFolder) => {
                 let home = crate::config::default_projects_folder();
                 text.push(Line::from(vec![
                     Span::styled("Where do new projects go?", bold),
                     Span::raw("  "),
                     Span::styled("Enter", p.key()),
-                    Span::raw(" in this folder · "),
+                    Span::raw(" in this folder \u{b7} "),
                     Span::styled("c", p.key()),
                     Span::raw(" choose another"),
                 ]));
                 text.push(Line::from(Span::styled(home.display().to_string(), bold)));
                 text.push(Line::from(Span::styled(
-                    "A new project named on the page gets a folder of its own in it, made when you press Start.",
+                    "Each new project gets a folder of its own in it.",
                     p.dim(),
                 )));
                 text.push(Line::default());
-                text.push(Line::from(Span::raw("Your agents on a page, in your browser:")));
             }
             Some(FirstAsk::ProjectsFolderTyped) => {
                 text.push(Line::from(vec![
                     Span::styled("Type where new projects go", bold),
                     Span::raw("  "),
                     Span::styled("Enter", p.key()),
-                    Span::raw(" keep · "),
+                    Span::raw(" keep \u{b7} "),
                     Span::styled("Esc", p.key()),
                     Span::raw(" back"),
                 ]));
@@ -726,14 +623,10 @@ fn small_lines<B: AgentBackend>(app: &App<B>, p: Palette) -> Vec<Line<'static>> 
                     Span::styled(app.typed_folder().to_string(), bold),
                     Span::styled("_", p.key()),
                 ]));
-                text.push(Line::from(Span::styled(
-                    "The folder's full path, from the drive. It is made when you start a project.",
-                    p.dim(),
-                )));
+                text.push(Line::from(Span::styled("The folder's full path, from the drive.", p.dim())));
                 text.push(Line::default());
-                text.push(Line::from(Span::raw("Your agents on a page, in your browser:")));
             }
-            None => text.push(Line::from(Span::raw("Your agents on a page, in your browser:"))),
+            _ => {}
         }
         text.push(Line::from(Span::styled(address.to_string(), p.key().add_modifier(Modifier::BOLD))));
         if let Some(who) = app.page_who() {
@@ -741,20 +634,24 @@ fn small_lines<B: AgentBackend>(app: &App<B>, p: Palette) -> Vec<Line<'static>> 
         }
         text.push(Line::default());
     }
-    text.push(Line::from(Span::raw(
-        "Lillignode runs AI coding agents side by side and shows what each one is doing.",
-    )));
-    text.extend(first_agent_lines(app, p).into_iter().skip_while(|l| {
-        // The key above says "start an agent"; the sentence that says the
-        // same is not said twice.
-        l.spans.iter().map(|s| s.content.as_ref()).collect::<String>()
-            == "No agents yet. Press n to start one."
-    }));
+    // Agents back from the last run: one key away.
+    let back: Vec<String> = app.engine.ws.entries().iter().map(|e| e.label()).collect();
+    if !back.is_empty() {
+        text.push(Line::from(vec![
+            Span::styled("Enter", p.key()),
+            Span::raw(format!(" goes to your agents: {}.", back.join(", "))),
+        ]));
+        text.push(Line::default());
+    }
+    text.push(Line::from(vec![
+        Span::styled("Lillignode", p.copper().add_modifier(Modifier::BOLD)),
+        Span::raw(" runs AI coding agents side by side."),
+    ]));
+    text.extend(first_agent_lines(app, p));
     text.push(Line::from(Span::raw(format!("{} opens Lillignode's menu.", app.config.menu_keys_label()))));
     text.push(Line::default());
     text.push(Line::from(Span::styled(
-        "Each agent works in its own folder with the account it already has. Lillignode never asks \
-         for your API keys or passwords.",
+        "Each agent uses the account it already has. Lillignode never asks for your API keys or passwords.",
         p.dim(),
     )));
     if app.no_settings_file {
@@ -766,56 +663,40 @@ fn small_lines<B: AgentBackend>(app: &App<B>, p: Palette) -> Vec<Line<'static>> 
     text
 }
 
-/// The one step to take, which agents are on this machine, and what `n`
-/// asks, naming the folder an agent would work in.
+/// Which agents are on this machine, and what `n` asks, naming the folder
+/// an agent would work in.
 fn first_agent_lines<B: AgentBackend>(app: &App<B>, p: Palette) -> Vec<Line<'static>> {
-    let bold = Style::default().add_modifier(Modifier::BOLD);
-    let found = app.found_agents.as_deref();
     let mut lines = Vec::new();
-    match found {
+    match app.found_agents.as_deref() {
         // None found: one path, not two.
         Some([]) => {
             lines.push(Line::from(vec![
-                Span::styled("No agents yet. ", bold),
-                Span::raw("Press "),
+                Span::raw("No coding agent Lillignode knows was found. "),
                 Span::styled("n", p.key()),
-                Span::raw(
-                    " to start any program by its name. No coding agent Lillignode knows by name was found on this \
-                     machine. ",
-                ),
+                Span::raw(" starts any program by its name; "),
                 Span::styled("g", p.key()),
-                Span::raw(" opens a guided setup: installing one, signing in, checking it and starting it, step by step."),
+                Span::raw(" installs one, signs in, checks it and starts it, step by step."),
             ]));
             return lines;
         }
         Some(found) => {
-            lines.push(Line::from(vec![
-                Span::styled("No agents yet. ", bold),
-                Span::raw("Press "),
-                Span::styled("n", p.key()),
-                Span::raw(" to start one."),
-            ]));
             let names: Vec<String> =
                 found.iter().map(|(command, name)| format!("{command} ({name})")).collect();
             lines.push(Line::from(Span::raw(format!("Found on this machine: {}.", names.join(", ")))));
         }
-        None => lines.push(Line::from(vec![
-            Span::styled("No agents yet. ", bold),
-            Span::raw("Press "),
-            Span::styled("n", p.key()),
-            Span::raw(" to start one."),
-        ])),
+        None => {}
     }
-    // What Enter alone starts, as the "Agent to start" question will offer it.
-    let which = format!("Enter alone: {}", app.default_command());
     let folder = fit::clip(&app.launch_dir().display().to_string(), 60);
-    lines.push(Line::from(Span::raw(format!(
-        "n asks which agent ({which}), any options for it (Enter alone: none), and the folder it \
-         works in (Enter alone: {folder}). Esc stops at any point."
-    ))));
+    lines.push(Line::from(vec![
+        Span::styled("n", p.key()),
+        Span::raw(format!(
+            " asks the agent (Enter alone: {}), its options and its folder (Enter alone: {folder}). Esc stops.",
+            app.default_command()
+        )),
+    ]));
     lines.push(Line::from(vec![
         Span::styled("g", p.key()),
-        Span::raw(": a guided setup for Claude Code, Codex or Grok Build: install, sign in, check, start."),
+        Span::raw(" sets up Claude Code, Codex or Grok Build, step by step."),
     ]));
     lines
 }
@@ -900,7 +781,7 @@ fn draw_agent<B: AgentBackend>(frame: &mut Frame, area: Rect, app: &App<B>, stat
         frame.render_widget(Paragraph::new(rows).wrap(ratatui::widgets::Wrap { trim: false }), padded(area));
         return;
     }
-    let Some(front) = app.engine.ws.focused() else {
+    let Some(front) = app.engine.ws.focused().filter(|_| !app.on_home()) else {
         draw_welcome(frame, area, app, p);
         return;
     };
@@ -935,7 +816,7 @@ fn draw_agent<B: AgentBackend>(frame: &mut Frame, area: Rect, app: &App<B>, stat
 fn draw_notice<B: AgentBackend>(frame: &mut Frame, area: Rect, app: &App<B>, p: Palette) {
     // A start with agents back: the offer to open the page, its keys first, and the address bold.
     // With nothing running the offer is on the welcome screen, and the bar keeps the start's notice.
-    let agents_back = !app.engine.ws.entries().is_empty();
+    let agents_back = !app.engine.ws.entries().is_empty() && !app.on_home();
     if let (true, Some(FirstAsk::OpenPage), Some(address)) =
         (agents_back, app.first_ask(), app.page_address())
     {
