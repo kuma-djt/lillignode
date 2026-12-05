@@ -117,6 +117,7 @@ fn main() {
         .take_while(char::is_ascii_alphanumeric)
         .collect();
     let page = Page { port, word };
+    s.enter_to_agents();
     s.expect("the three stand-ins start", "STANDIN READY echo");
     s.raw(CTRL_Q);
     s.keys(b"l");
