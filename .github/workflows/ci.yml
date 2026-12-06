@@ -96,8 +96,8 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  # The first screen in a real Windows Terminal window: each of its three
-  # layouts at 100, 140 and 180 columns, as pictures. Nothing is typed and
+  # The first screen in a real Windows Terminal window at 100, 140 and 180
+  # columns, as pictures. Nothing is typed and
   # no agent starts. The pictures are kept with the run.
   welcome-pictures:
     name: The first screen in a real Windows Terminal window

@@ -287,7 +287,7 @@ And to let it act on the cards of its Board, which is off unless you ask whateve
 
 If the colours come out wrong, add `"colors"` with `"full"`, `"256"`, `"16"` or `"none"`. Setting the `NO_COLOR` environment variable also switches colour off.
 
-The first screen, before any agent is open, is laid out `"wide"`: down the left, the gnome, the name drawn large (twice as wide where there is room), then the key that starts an agent. `"welcome_look"` can name another layout: `"beside"` (the gnome on the left, the name beside it, the key under the name) or `"stacked"` (the three one under another, in the middle). A window too small for all of it drops the large name first and always keeps the key.
+The first screen, before any agent is open, has the gnome at the top, then lower down the keys as blocks (`n` starts an agent; `o` opens the page while it is served), a thin line, and the rest of the text under them, full width. A window too short for all of it drops the gnome first, never the keys.
 
 The page's look is `"cards"`: each agent a card with a round picture slot holding its initials, its state as a badge, and touch-sized buttons. `"page_look"` can name another: `"soft"`, `"bold"`, or `"plain"` (the page as it was in 0.2). Each changes only how the page looks; the colours keep their meanings.
 

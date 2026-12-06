@@ -1,5 +1,5 @@
-# Pictures of the first screen in a real Windows Terminal window: each of the
-# three layouts ("welcome_look" in the settings) at 100, 140 and 180 columns.
+# Pictures of the first screen in a real Windows Terminal window, at 100, 140
+# and 180 columns.
 # For CI on a machine that belongs to the run: it starts Lillignode with no
 # agents in a throwaway state folder, waits for the screen, and saves a
 # picture and the screen's text. It types nothing and starts no agent.
@@ -55,44 +55,48 @@ function Save-Picture($hwnd, [string]$path) {
 }
 
 $n = 0
-foreach ($look in 'beside', 'stacked', 'wide') {
-    foreach ($cols in 100, 140, 180) {
-        $n++
-        $state = Join-Path $Out "state-$look-$cols"
-        $cc = Join-Path $Out "cc-none-$look-$cols"
-        New-Item -ItemType Directory -Force $state, $cc | Out-Null
-        Set-Content -Encoding ascii (Join-Path $state 'config.json') "{ `"welcome_look`": `"$look`" }"
-        $env:LILLIGNODE_STATE_DIR = $state
-        $env:CLAUDE_CONFIG_DIR = $cc
-        $before = @(Get-Process WindowsTerminal -ErrorAction SilentlyContinue | ForEach-Object Id)
-        Start-Process $Terminal -ArgumentList "--size $cols,$rows new-tab `"$Program`""
-        $window = $null
-        foreach ($i in 1..60) { $window = Find-Window $before; if ($window) { break }; Start-Sleep -Milliseconds 500 }
-        if (-not $window) { Write-Host "FAIL  $look $cols : no window"; $failed = $true; continue }
-        $hwnd = [IntPtr]$window.Current.NativeWindowHandle
-        [void][Win]::SetForegroundWindow($hwnd)
-        $text = ''
-        foreach ($i in 1..40) {
-            $text = Read-Screen $window
-            if ($text.Contains('start an agent')) { break }
-            Start-Sleep -Milliseconds 250
-        }
-        Start-Sleep -Milliseconds 800
-        $stem = Join-Path $Out ('{0:00}-{1}-{2}' -f $n, $look, $cols)
-        $text | Set-Content -Encoding utf8 "$stem.txt"
-        Save-Picture $hwnd "$stem.png"
-        # The key as a block (its letter alone in the block's middle row, its
-        # words beside it), and a window as wide as asked (its widest line is
-        # near the column count).
-        $widest = ($text -split "`n" | ForEach-Object { $_.TrimEnd().Length } | Measure-Object -Maximum).Maximum
-        $why = @()
-        if (-not $text.Contains('start an agent')) { $why += 'no key on screen' }
-        if ($text -notmatch '\sn\s{3,}start an agent here') { $why += 'no n key block' }
-        if ($widest -lt $cols - 30) { $why += "the window is narrower than asked ($widest of $cols)" }
-        if ($why.Count -eq 0) { Write-Host "PASS  $look $cols" } else { Write-Host ("FAIL  $look $cols : " + ($why -join '; ')); $failed = $true }
-        Get-Process lillignode -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
-        Get-Process WindowsTerminal -ErrorAction SilentlyContinue | Where-Object { $before -notcontains $_.Id } | Stop-Process -Force -ErrorAction SilentlyContinue
-        Start-Sleep -Seconds 1
+$pxPerCol = $null
+$look = 'first'
+foreach ($cols in 100, 140, 180) {
+    $n++
+    $state = Join-Path $Out "state-$look-$cols"
+    $cc = Join-Path $Out "cc-none-$look-$cols"
+    New-Item -ItemType Directory -Force $state, $cc | Out-Null
+    Set-Content -Encoding ascii (Join-Path $state 'config.json') "{}"
+    $env:LILLIGNODE_STATE_DIR = $state
+    $env:CLAUDE_CONFIG_DIR = $cc
+    $before = @(Get-Process WindowsTerminal -ErrorAction SilentlyContinue | ForEach-Object Id)
+    Start-Process $Terminal -ArgumentList "--size $cols,$rows new-tab `"$Program`""
+    $window = $null
+    foreach ($i in 1..60) { $window = Find-Window $before; if ($window) { break }; Start-Sleep -Milliseconds 500 }
+    if (-not $window) { Write-Host "FAIL  $look $cols : no window"; $failed = $true; continue }
+    $hwnd = [IntPtr]$window.Current.NativeWindowHandle
+    [void][Win]::SetForegroundWindow($hwnd)
+    $text = ''
+    foreach ($i in 1..40) {
+        $text = Read-Screen $window
+        if ($text.Contains('start an agent')) { break }
+        Start-Sleep -Milliseconds 250
     }
+    Start-Sleep -Milliseconds 800
+    $stem = Join-Path $Out ('{0:00}-{1}-{2}' -f $n, $look, $cols)
+    $text | Set-Content -Encoding utf8 "$stem.txt"
+    Save-Picture $hwnd "$stem.png"
+    # The key as a block (its letter alone in the block's middle row, its
+    # words beside it), and a window as wide as asked: its width in pixels
+    # for each column the same as the first window's (the text wraps, so
+    # its widest line says nothing of the window's width).
+    $r = New-Object Win+RECT
+    [void][Win]::GetWindowRect($hwnd, [ref]$r)
+    $px = ($r.R - $r.L) / $cols
+    if (-not $pxPerCol) { $pxPerCol = $px }
+    $why = @()
+    if (-not $text.Contains('start an agent')) { $why += 'no key on screen' }
+    if ($text -notmatch '\sn\s{3,}start an agent here') { $why += 'no n key block' }
+    if ([math]::Abs($px - $pxPerCol) -gt $pxPerCol * 0.1) { $why += ("the window is narrower than asked ({0:N1} pixels a column, {1:N1} at 100)" -f $px, $pxPerCol) }
+    if ($why.Count -eq 0) { Write-Host "PASS  $look $cols" } else { Write-Host ("FAIL  $look $cols : " + ($why -join '; ')); $failed = $true }
+    Get-Process lillignode -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue
+    Get-Process WindowsTerminal -ErrorAction SilentlyContinue | Where-Object { $before -notcontains $_.Id } | Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Seconds 1
 }
 if ($failed) { exit 1 }
