@@ -622,6 +622,6 @@ body.home .cols,body.home .fbar,body.home .tabs{visibility:hidden}
 .about-part .cmd{font-family:var(--mono)}
 .sheet.about .filetext{max-height:60vh;overflow:auto;background:var(--deep);padding:var(--s3);border-radius:var(--r-md);font:12px/18px var(--mono);white-space:pre-wrap;word-break:break-word}
 /* A stopped agent: said under its screen, with Start again beside it. */
-.stopbar{flex:none;display:flex;align-items:center;gap:var(--s2);margin:var(--s3) 10px 0;padding:6px 6px 6px 12px;border-radius:var(--r-md);box-shadow:inset 0 0 0 1px rgba(var(--rgb),.2);color:var(--muted)}
+.stopbar{flex:none;box-sizing:border-box;display:flex;align-items:center;gap:var(--s2);margin:var(--s3) 10px 10px;padding:6px 6px 6px 12px;border-radius:var(--r-md);box-shadow:inset 0 0 0 1px rgba(var(--rgb),.2);color:var(--muted)}
 .stopbar[hidden]{display:none}
 .stopbar>span:not(.sg){flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

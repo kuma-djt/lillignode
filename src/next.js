@@ -913,13 +913,16 @@
     drawStopped(a);
     drawComposer(a);
   }
-  // In the pane, under its screen: a stopped agent says so, with Start again beside it.
+  // In the pane, under its screen: a stopped agent says so, with Start again beside it. It takes the
+  // message box's place and height, so the screen above it neither moves nor shrinks.
+  let slotH = 0;
   function drawStopped(a) {
     let bar = $("stopped");
     if (!bar) { bar = h("div", "stopbar"); bar.id = "stopped"; bar.setAttribute("role", "status"); term.after(bar); }
     if (a.running) { bar.hidden = true; bar.replaceChildren(); bar.dataset.sig = ""; return; }
     const sig = [a.key, a.state, a.words || "", againBusy.has(a.key) ? 1 : 0, state && state.typing ? 1 : 0].join("");
     bar.hidden = false;
+    bar.style.height = slotH ? slotH + "px" : "";
     if (bar.dataset.sig === sig) return;
     bar.dataset.sig = sig;
     bar.replaceChildren(sign(stateOf(a)), h("span", "", a.name + (a.words ? ": " + a.words : " has stopped.")), againButton(a, "pri"));
@@ -933,9 +936,10 @@
   const target = () => (draftFor !== null ? draftFor : shownKey());
   function drawComposer() {
     const a = state && state.agents.find((x) => x.key === target());
-    // Shown for a stopped agent too: a message to it is answered with what can be done instead.
+    // For the stopped agent shown, its place is the stopped bar's; its words wait in it for Start again.
     const can = !!(state && state.typing && a);
-    composer.hidden = !can;
+    composer.hidden = !can || (!a.running && a.key === shownKey());
+    if (!composer.hidden && composer.offsetHeight) slotH = composer.offsetHeight;
     if (a) msg.placeholder = a.running ? "Message " + a.name : a.name + " has stopped";
     $("enter").disabled = !!(a && !a.running);
     $("send").disabled = sending || !msg.value.trim();
