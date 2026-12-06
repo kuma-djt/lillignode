@@ -7848,8 +7848,7 @@ Cost",
         };
         let mut app = start(&dir);
         assert_eq!(app.first_ask(), Some(FirstAsk::ProjectsFolder), "asked with an agent open");
-        let shown = screen(&app, 100, 30).join("
-");
+        let shown = screen(&app, 100, 30).join("\n");
         assert!(shown.contains("Where do new projects go?"), "{shown}");
         app.on_key(press(KeyCode::Char('x')));
         assert_eq!(app.first_ask(), None, "put away");
