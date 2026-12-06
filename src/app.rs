@@ -7401,7 +7401,7 @@ Cost",
         std::fs::write(dir.join(crate::config::FILE), r#"{"cost_warning_tokens": 500000}"#).unwrap();
         let (config, problem) = crate::config::load(&dir);
         std::fs::remove_dir_all(&dir).ok();
-        let fix = "To fix your settings file: add \"cost\": true, or take out \"cost_warning_tokens\", which needs it.";
+        let fix = "The page is off; to fix settings: add \"cost\": true, or take out \"cost_warning_tokens\", which needs it.";
         assert!(problem.as_deref().unwrap().starts_with(fix), "{problem:?}");
         let mut app = App::launch(
             Fake::default(),

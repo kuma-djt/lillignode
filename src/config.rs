@@ -727,8 +727,9 @@ pub fn set_trust_new_folders(dir: &Path, on: bool) -> Result<(), String> {
 
 /// Returns the settings to use and, if the file was there but unusable, what
 /// to tell the user. The file stays strict: one mistake and none of it is
-/// used. The message leads with how to fix it, so a message cut short for
-/// lack of room keeps the fix (`App::notice_parts`).
+/// used. The message's first sentence says what that means and how to fix
+/// it, so a message cut short for lack of room keeps both
+/// (`App::notice_parts`).
 pub fn load(dir: &Path) -> (Config, Option<String>) {
     let path = dir.join(FILE);
     let mut config = Config::default();
@@ -749,8 +750,8 @@ pub fn load(dir: &Path) -> (Config, Option<String>) {
         },
     };
     let problem = format!(
-        "To fix your settings file: {fix}. Until then none of it is used: every setting is at its default \
-         ({} opens the menu), and the file was not changed. It is {}.",
+        "The page is off; to fix settings: {fix}. Until then none of the settings file is used: every setting \
+         is at its default ({} opens the menu), and the file was not changed. It is {}.",
         config.menu_keys_label(),
         path.display()
     );
@@ -1161,29 +1162,32 @@ mod tests {
         let (config, problem) = load(&dir);
         assert_eq!(config, Config::default());
         let problem = problem.unwrap();
-        // How to fix it comes first.
+        // What it means comes first, then how to fix it, in one sentence.
         assert!(
             problem.starts_with(
-                "To fix your settings file: pick another menu key than \"ctrl+c\"; agents need it."
+                "The page is off; to fix settings: pick another menu key than \"ctrl+c\"; agents need it."
             ),
             "{problem}"
         );
         assert!(problem.contains("Ctrl+Q or F12 opens the menu"), "{problem}");
         assert!(problem.contains("was not changed"), "{problem}");
+        assert!(problem.contains("every setting is at its default"), "{problem}");
 
         // Not JSON, or a setting that does not exist: the place is named.
         std::fs::write(dir.join(FILE), "{\n  \"colours\": \"none\"\n}").unwrap();
         let problem = load(&dir).1.unwrap();
         assert!(
             problem.starts_with(
-                "To fix your settings file: take out or correct \"colours\" at line 2, column 11; Lillignode \
-                 has no such setting."
+                "The page is off; to fix settings: take out or correct \"colours\" at line 2, column 11; Lillignode has no such setting."
             ),
             "{problem}"
         );
         std::fs::write(dir.join(FILE), "{\"bell\": off}").unwrap();
         let problem = load(&dir).1.unwrap();
-        assert!(problem.starts_with("To fix your settings file: correct line 1, column 10: "), "{problem}");
+        assert!(
+            problem.starts_with("The page is off; to fix settings: correct line 1, column 10: "),
+            "{problem}"
+        );
         std::fs::remove_dir_all(&dir).ok();
     }
 
