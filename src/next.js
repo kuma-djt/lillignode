@@ -387,8 +387,8 @@
   }
   // ---------- the Plan pill (pass 7 screen 7, as far as real data goes) ----------
   // Per vendor of the agents here, only what an agent's own status report says: that it reached its
-  // usage limit, and when that resets if it says. No vendor reports how much is used, so nothing is
-  // shown as a share or a bar, and nothing is estimated: otherwise "not reported".
+  // usage limit, and when that resets if it says. Nothing is shown as a share or a bar, and nothing
+  // is estimated: otherwise "not reported".
   const planBtn = h("button", "plan", "Usage"); planBtn.type = "button"; planBtn.id = "plan";
   planBtn.setAttribute("aria-haspopup", "dialog"); planBtn.title = "What each vendor reports about your usage";
   need.before(planBtn);
@@ -406,7 +406,6 @@
   function drawPlan() {
     const rows = planRows();
     planBtn.classList.toggle("limit", rows.some((r) => r.limit));
-    // No bars: no vendor reports a share used, so nothing here looks like a meter.
     planBtn.replaceChildren(h("span", "", "Usage"));
     planBtn.title = rows.map((r) => r.vendor + ": " + (r.limit || "not reported")).join("\n") || "What each vendor reports about your usage";
     let pop = $("planpop");
@@ -416,7 +415,7 @@
     for (const r of rows) { const li = h("div", "li"); li.append(h("b", "", r.vendor), h("span", "d", [...r.kinds].join(", ")), h("span", "v" + (r.limit ? "" : " d"), r.limit || "not reported")); list.append(li); }
     if (!rows.length) list.append(h("p", "d", "No agents yet."));
     pop.replaceChildren(h("p", "h3", "Usage, as each vendor reports it"), list,
-      h("p", "d", "Lillignode shows a limit only when an agent's own status report says it reached one, with the reset time if it gives one. No vendor reports how much of a plan is used, so there is no share, bar or estimate here."));
+      h("p", "d", "Lillignode shows a limit only when an agent's own status report says it reached one, with the reset time if it gives one."));
     const r = planBtn.getBoundingClientRect(); pop.style.top = px(r.bottom) + 6 + "px"; pop.style.right = Math.max(8, px(innerWidth - r.right)) + "px";
   }
   planBtn.addEventListener("click", () => { planOpen = !planOpen; drawPlan(); });
