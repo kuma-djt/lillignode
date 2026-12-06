@@ -104,6 +104,10 @@ pub enum Event {
     /// Lillignode was to answer that trust question and did not: why, in
     /// plain words. The question is left on its card for the person.
     TrustNotAnswered { agent: AgentKey, label: String, why: String },
+    /// An option chosen on a card, in a menu chosen with the arrows, was
+    /// not pressed: its cursor was never seen on it, so Enter was not
+    /// pressed. The question is left on its card.
+    ChoiceNotPressed { agent: AgentKey, label: String, words: String, why: String },
     /// The words a project was started with were sent to its lead once it
     /// was ready (`Engine::send_when_ready`).
     FirstMessageSent { agent: AgentKey, label: String },
@@ -176,6 +180,7 @@ impl Event {
             Event::HandoffRefused { why } => ("handoff-refused", None, Some(why)),
             Event::TrustedNewFolder { agent, label, .. } => ("trusted-new-folder", Some(*agent), Some(label)),
             Event::TrustNotAnswered { agent, label, .. } => ("trust-not-answered", Some(*agent), Some(label)),
+            Event::ChoiceNotPressed { agent, label, .. } => ("choice-not-pressed", Some(*agent), Some(label)),
             Event::FirstMessageSent { agent, label } => ("first-message-sent", Some(*agent), Some(label)),
             Event::FirstMessageNotSent { agent, label, .. } => {
                 ("first-message-not-sent", Some(*agent), Some(label))
@@ -454,10 +459,44 @@ const MOST_FROM_CARDS: usize = 12;
 const TRUST_NEW_FOR: std::time::Duration = std::time::Duration::from_secs(5 * 60);
 /// How long after choosing Yes its trust question must have gone.
 const TRUST_SEEN_GONE: std::time::Duration = std::time::Duration::from_secs(10);
+/// How long a trust question's screen must have been still before the
+/// first key goes to it: an agent that has just drawn its menu may not be
+/// reading keys yet, and a key sent then is lost.
+const TRUST_STILL: std::time::Duration = std::time::Duration::from_millis(300);
+/// How long after moving its cursor the screen is read again to see that
+/// it moved.
+const TRUST_MOVE_WAIT: std::time::Duration = std::time::Duration::from_millis(800);
+/// How many times the cursor is moved toward Yes before Lillignode gives up
+/// and leaves the question on its card. Enter is never pressed until the
+/// screen shows the cursor on Yes.
+const TRUST_MOVE_TRIES: u32 = 5;
 /// How long a project's first message waits for its lead to be ready.
 const FIRST_SEND_WITHIN: std::time::Duration = std::time::Duration::from_secs(180);
 /// With no status report, how long its screen must have been still.
 const STILL_FOR: std::time::Duration = std::time::Duration::from_secs(3);
+/// An option chosen on a card, in a menu chosen with the arrows: its
+/// cursor is being moved there, and Enter waits until the screen shows it.
+struct ChoiceMove {
+    agent: AgentKey,
+    /// The option's place and words, as the card showed them.
+    to: usize,
+    words: String,
+    tries: u32,
+    next: std::time::Instant,
+}
+
+/// A trust menu without numbers whose cursor Lillignode is moving to Yes.
+struct TrustMove {
+    agent: AgentKey,
+    folder: PathBuf,
+    /// The place of its one-time Yes among its options.
+    yes: usize,
+    /// How many times the cursor was moved.
+    tries: u32,
+    /// When to read the screen again if the cursor is not on Yes yet.
+    next: std::time::Instant,
+}
+
 /// Between the keys that choose an option in a menu without numbers.
 const KEY_GAP: std::time::Duration = std::time::Duration::from_millis(150);
 
@@ -611,6 +650,13 @@ pub struct Engine<B: AgentBackend> {
     /// Trust questions Lillignode chose Yes in, until when it waits to see
     /// the question go before saying it was answered.
     trust_sent: Vec<(AgentKey, PathBuf, std::time::Instant)>,
+    /// Trust menus without numbers whose cursor Lillignode is moving to Yes:
+    /// Enter goes only once the screen shows the cursor there.
+    trust_moving: Vec<TrustMove>,
+    choice_moving: Vec<ChoiceMove>,
+    /// Folders Lillignode made empty for an agent in this run: started
+    /// again while still empty, its trust question may be answered again.
+    made_folders: Vec<(AgentKey, PathBuf)>,
     /// Words to send an agent as its first message once it is ready, until when.
     first_sends: Vec<(AgentKey, String, std::time::Instant)>,
 }
@@ -667,6 +713,9 @@ impl<B: AgentBackend> Engine<B> {
             trust_new: Vec::new(),
             keys_later: Vec::new(),
             trust_sent: Vec::new(),
+            trust_moving: Vec::new(),
+            choice_moving: Vec::new(),
+            made_folders: Vec::new(),
             first_sends: Vec::new(),
         }
     }
@@ -1763,6 +1812,7 @@ impl<B: AgentBackend> Engine<B> {
         self.read_models();
         self.tend_enters(std::time::Instant::now());
         self.tend_trust(std::time::Instant::now());
+        self.tend_choices(std::time::Instant::now());
         self.tend_keys(std::time::Instant::now());
         self.tend_first_sends(std::time::Instant::now());
         self.write_crew(std::time::Instant::now());
@@ -2526,6 +2576,8 @@ impl<B: AgentBackend> Engine<B> {
     /// the folder still holds nothing; anything else is left on its card.
     /// Nothing is written into the agent's own settings.
     pub fn trust_new_folder(&mut self, agent: AgentKey, folder: PathBuf) {
+        self.made_folders.retain(|(a, _)| *a != agent);
+        self.made_folders.push((agent, folder.clone()));
         self.trust_new.retain(|(a, _, _)| *a != agent);
         self.trust_new.push((agent, folder, std::time::Instant::now() + TRUST_NEW_FOR));
     }
@@ -2536,6 +2588,55 @@ impl<B: AgentBackend> Engine<B> {
     }
 
     fn tend_trust(&mut self, clock: std::time::Instant) {
+        // Moving a menu's cursor to Yes: Enter only once the screen shows it there.
+        for m in std::mem::take(&mut self.trust_moving) {
+            let Some(entry) = self.ws.by_key(m.agent) else { continue };
+            let label = entry.label();
+            if !entry.is_running() {
+                let why = "it stopped before Lillignode chose Yes".to_string();
+                self.say(Event::TrustNotAnswered { agent: m.agent, label, why });
+                continue;
+            }
+            if self.keys_later.iter().any(|k| k.0 == m.agent) {
+                self.trust_moving.push(m);
+                continue;
+            }
+            let q = crate::question::read(&entry.term.screen().contents());
+            let yes_there = q.choices.get(m.yes).is_some_and(|c| c.marked);
+            if !q.certain || q.about != Some(crate::question::TRUST_FOLDER) || !q.by_arrows || !yes_there {
+                let why = "its question changed while Lillignode was moving to Yes; Enter was not pressed"
+                    .to_string();
+                self.say(Event::TrustNotAnswered { agent: m.agent, label, why });
+                continue;
+            }
+            if q.cursor == Some(m.yes) {
+                // Seen on Yes: now, and only now, Enter.
+                if self.ws.send_to(m.agent, b"\r") {
+                    self.trust_sent.push((m.agent, m.folder, clock + TRUST_SEEN_GONE));
+                } else {
+                    let why = "it could not be typed to".to_string();
+                    self.say(Event::TrustNotAnswered { agent: m.agent, label, why });
+                }
+                continue;
+            }
+            if clock < m.next {
+                self.trust_moving.push(m);
+                continue;
+            }
+            if m.tries >= TRUST_MOVE_TRIES {
+                let why = "its cursor did not move to \"Yes, I trust this folder\", so Lillignode did not press Enter"
+                    .to_string();
+                self.say(Event::TrustNotAnswered { agent: m.agent, label, why });
+                continue;
+            }
+            let at = q.cursor.unwrap_or(0);
+            if self.move_cursor(m.agent, at, m.yes) {
+                self.trust_moving.push(TrustMove { tries: m.tries + 1, next: clock + TRUST_MOVE_WAIT, ..m });
+            } else {
+                let why = "it could not be typed to".to_string();
+                self.say(Event::TrustNotAnswered { agent: m.agent, label, why });
+            }
+        }
         // Yes chosen: said only once its question has gone; said plainly if it stays.
         for (agent, folder, until) in std::mem::take(&mut self.trust_sent) {
             let Some(entry) = self.ws.by_key(agent) else { continue };
@@ -2607,6 +2708,43 @@ impl<B: AgentBackend> Engine<B> {
                 self.say(Event::TrustNotAnswered { agent, label, why: why.to_string() });
                 continue;
             }
+            if q.by_arrows {
+                // A menu chosen with the arrows and Enter: never typed blind. Its screen
+                // must be still (an agent that has just drawn it may not be reading keys
+                // yet), then the cursor is moved alone, and Enter waits until the screen
+                // shows the cursor on Yes.
+                let still = entry
+                    .term
+                    .screen_changed_at()
+                    .and_then(|at| at.elapsed().ok())
+                    .is_none_or(|still| still >= TRUST_STILL);
+                if !still {
+                    self.trust_new.push((agent, folder, until));
+                    continue;
+                }
+                let yes_at = q.choices.iter().position(|c| c.marked).unwrap_or_default();
+                let at = q.cursor.unwrap_or(0);
+                if at == yes_at {
+                    if self.ws.send_to(agent, b"\r") {
+                        self.trust_sent.push((agent, folder, clock + TRUST_SEEN_GONE));
+                    } else {
+                        let why = "it could not be typed to".to_string();
+                        self.say(Event::TrustNotAnswered { agent, label, why });
+                    }
+                } else if self.move_cursor(agent, at, yes_at) {
+                    self.trust_moving.push(TrustMove {
+                        agent,
+                        folder,
+                        yes: yes_at,
+                        tries: 1,
+                        next: clock + TRUST_MOVE_WAIT,
+                    });
+                } else {
+                    let why = "it could not be typed to".to_string();
+                    self.say(Event::TrustNotAnswered { agent, label, why });
+                }
+                continue;
+            }
             if self.type_choice(agent, yes.as_deref().unwrap_or_default()) {
                 self.trust_sent.push((agent, folder, clock + TRUST_SEEN_GONE));
             } else {
@@ -2614,6 +2752,67 @@ impl<B: AgentBackend> Engine<B> {
                 self.say(Event::TrustNotAnswered { agent, label, why });
             }
         }
+    }
+
+    /// Options chosen on cards in arrow menus: Enter once the screen shows the
+    /// cursor on the option; the cursor moved again if not; given up, and said,
+    /// after a few tries. Never Enter on an option the screen does not show chosen.
+    fn tend_choices(&mut self, clock: std::time::Instant) {
+        for m in std::mem::take(&mut self.choice_moving) {
+            let Some(entry) = self.ws.by_key(m.agent) else { continue };
+            let label = entry.label();
+            let words = m.words.clone();
+            if !entry.is_running() {
+                continue;
+            }
+            if self.keys_later.iter().any(|k| k.0 == m.agent) {
+                self.choice_moving.push(m);
+                continue;
+            }
+            let q = crate::question::read(&entry.term.screen().contents());
+            let same = q.certain && q.by_arrows && q.choices.get(m.to).is_some_and(|c| c.label == m.words);
+            if !same {
+                let why = "its question changed while Lillignode was moving to it; Enter was not pressed"
+                    .to_string();
+                self.say(Event::ChoiceNotPressed { agent: m.agent, label, words, why });
+                continue;
+            }
+            if q.cursor == Some(m.to) {
+                if !self.ws.send_to(m.agent, b"\r") {
+                    let why = "it could not be typed to".to_string();
+                    self.say(Event::ChoiceNotPressed { agent: m.agent, label, words, why });
+                }
+                continue;
+            }
+            if clock < m.next {
+                self.choice_moving.push(m);
+                continue;
+            }
+            if m.tries >= TRUST_MOVE_TRIES {
+                let why = "its cursor did not move there, so Lillignode did not press Enter".to_string();
+                self.say(Event::ChoiceNotPressed { agent: m.agent, label, words, why });
+                continue;
+            }
+            let at = q.cursor.unwrap_or(0);
+            if self.move_cursor(m.agent, at, m.to) {
+                self.choice_moving.push(ChoiceMove {
+                    tries: m.tries + 1,
+                    next: clock + TRUST_MOVE_WAIT,
+                    ..m
+                });
+            } else {
+                let why = "it could not be typed to".to_string();
+                self.say(Event::ChoiceNotPressed { agent: m.agent, label, words, why });
+            }
+        }
+    }
+
+    /// Moves a menu's cursor from option `from` to option `to` with the
+    /// arrow keys, one press at a time, and nothing else: no Enter.
+    fn move_cursor(&mut self, agent: AgentKey, from: usize, to: usize) -> bool {
+        let arrow: &[u8] = if to > from { b"\x1b[B" } else { b"\x1b[A" };
+        let presses: Vec<Vec<u8>> = vec![arrow.to_vec(); from.abs_diff(to)];
+        presses.is_empty() || self.type_choice(agent, &presses)
     }
 
     /// One of an agent's own options, chosen on the page: its key is typed
@@ -2644,6 +2843,30 @@ impl<B: AgentBackend> Engine<B> {
         };
         let typed = choice.typed.clone();
         let words = choice.label.clone();
+        if q.by_arrows {
+            // A menu chosen with the arrows and Enter: Enter only once its screen
+            // shows the cursor on this option, never typed blind.
+            let to = q.choices.iter().position(|c| c.key == key).unwrap_or_default();
+            let Some(at) = q.cursor else {
+                return Err(format!(
+                    "Lillignode cannot see {label}'s cursor. Nothing was typed. Answer it in its pane."
+                ));
+            };
+            self.choice_moving.retain(|m| m.agent != agent);
+            let typed_ok = if at == to {
+                self.ws.send_to(agent, b"\r")
+            } else if self.move_cursor(agent, at, to) {
+                let next = std::time::Instant::now() + TRUST_MOVE_WAIT;
+                self.choice_moving.push(ChoiceMove { agent, to, words: words.clone(), tries: 1, next });
+                true
+            } else {
+                false
+            };
+            if !typed_ok {
+                return Err(format!("{label} has stopped. Nothing was typed."));
+            }
+            return Ok((label, words));
+        }
         if !self.type_choice(agent, &typed) {
             return Err(format!("{label} has stopped. Nothing was typed."));
         }
@@ -2683,6 +2906,8 @@ impl<B: AgentBackend> Engine<B> {
         let busy = self.trust_new.iter().any(|t| t.0 == agent)
             && crate::question::asks(&e.term.screen().contents())
             || self.trust_sent.iter().any(|t| t.0 == agent)
+            || self.trust_moving.iter().any(|t| t.agent == agent)
+            || self.choice_moving.iter().any(|t| t.agent == agent)
             || self.keys_later.iter().any(|k| k.0 == agent);
         if busy
             || !e.is_running()
@@ -2897,6 +3122,15 @@ impl<B: AgentBackend> Engine<B> {
             return Err(Refused::QuestionOpen);
         }
         let continuing = self.ws.restart(agent).ok_or(Refused::NoSuchAgent)?;
+        // A folder Lillignode made for it in this run, still empty: its trust
+        // question, asked again, is answered again as it was the first time.
+        let made = self.made_folders.iter().find(|(a, _)| *a == agent).map(|(_, f)| f.clone());
+        if let Some(folder) = made {
+            let empty = std::fs::read_dir(&folder).map(|mut d| d.next().is_none()).unwrap_or(false);
+            if empty && self.ws.by_key(agent).is_some_and(Entry::is_running) {
+                self.trust_new_folder(agent, folder);
+            }
+        }
         self.changed();
         Ok(continuing)
     }
@@ -3378,6 +3612,8 @@ mod tests {
         ws.start_new("claude", Vec::new(), AgentKind::ClaudeCode, std::env::temp_dir().join("work")).unwrap();
         let mut e = Engine::new(ws);
         let a = key(&e, 0);
+        // Its conversation began (it reported Working), then it stopped.
+        e.ws.handle(AgentEvent::Output(AgentId(1), b"\x1b]7501;state=working\x1b\\".to_vec()));
         e.ws.handle(AgentEvent::Exited(AgentId(1), crate::agent::Exit { code: 0 }));
         assert_eq!(e.start_again(a), Ok(true));
         assert!(e.ws.entries()[0].is_running());
@@ -4128,52 +4364,161 @@ mod tests {
         (Engine::new(ws), sent)
     }
 
+    /// Claude Code 2.1.332's trust menu as it shows with its cursor on Yes.
+    fn on_yes_332(folder: &std::path::Path) -> Vec<u8> {
+        format!(
+            "\x1b[2J\x1b[H{}\r\n Accessing workspace:\r\n\r\n {}\r\n\r\n Quick safety check: Is this a project you created or one you trust? (Like your own code, a\r\n well-known open source project, or work from your team).\r\n\r\n Claude Code'll be able to read, edit, and execute files here.\r\n\r\n Security guide\r\n\r\n   No, exit\r\n > Yes, I trust this folder\r\n\r\n Enter to confirm \u{b7} Esc to cancel\r\n",
+            "\u{2500}".repeat(80),
+            folder.display()
+        )
+        .into_bytes()
+    }
+
     #[test]
-    fn claude_codes_trust_menu_without_numbers_is_answered_with_down_then_enter_and_said_only_when_gone() {
+    fn an_answer_from_its_card_to_an_arrow_menu_presses_enter_only_once_the_cursor_is_seen_there() {
+        let base = std::env::temp_dir().join(format!("lillignode-card332-{}", uuid::Uuid::new_v4().simple()));
+        let made = base.join("there");
+        std::fs::create_dir_all(&made).unwrap();
+        let said = |e: &Engine<Fake>| -> Vec<&'static str> {
+            e.events_after(0).events.into_iter().map(|(_, ev)| ev.plain(0).what).collect()
+        };
+        let down = (1, "\x1b[B".to_string());
+        let enter = (1, "\r".to_string());
+        let yes_key = |e: &Engine<Fake>, a| {
+            let q = e.question_of(a).expect("its question");
+            let yes = q.choices.iter().find(|c| c.label.starts_with("Yes")).expect("a Yes").key.clone();
+            (q.check, yes)
+        };
+
+        // The cursor on No: the card's Yes moves it, and Enter waits for the screen.
+        let (mut e, sent) = trusting_332_in(&made);
+        let a = key(&e, 0);
+        let (check, yes) = yes_key(&e, a);
+        e.answer_from_page(a, &check, &yes).expect("taken");
+        std::thread::sleep(KEY_GAP + std::time::Duration::from_millis(50));
+        e.settle();
+        assert_eq!(got(&sent), std::slice::from_ref(&down), "Down alone, never Enter on No");
+        e.ws.handle(AgentEvent::Output(AgentId(1), on_yes_332(&made)));
+        e.settle();
+        assert_eq!(got(&sent), [down.clone(), enter.clone()], "Enter once the cursor is seen on Yes");
+
+        // The Down is lost: no Enter, ever; tried again, then said plainly.
+        let (mut e, sent) = trusting_332_in(&made);
+        let a = key(&e, 0);
+        let (check, yes) = yes_key(&e, a);
+        e.answer_from_page(a, &check, &yes).expect("taken");
+        let mut clock = std::time::Instant::now();
+        for _ in 0..TRUST_MOVE_TRIES + 1 {
+            clock += TRUST_MOVE_WAIT + std::time::Duration::from_millis(10);
+            std::thread::sleep(KEY_GAP + std::time::Duration::from_millis(20));
+            e.settle();
+            e.tend_choices(clock);
+        }
+        assert!(!got(&sent).contains(&enter), "{:?}", got(&sent));
+        assert!(said(&e).contains(&"choice-not-pressed"), "{:?}", said(&e));
+        assert!(e.question_of(a).is_some(), "the question stays, for its card");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn claude_codes_trust_menu_is_confirmed_only_once_its_screen_shows_the_cursor_on_yes() {
         let base =
             std::env::temp_dir().join(format!("lillignode-trust332-{}", uuid::Uuid::new_v4().simple()));
         let made = base.join("made");
         std::fs::create_dir_all(&made).unwrap();
-        let (mut e, sent) = trusting_332_in(&made);
-        let a = key(&e, 0);
         let said = |e: &Engine<Fake>| -> Vec<&'static str> {
             e.events_after(0).events.into_iter().map(|(_, ev)| ev.plain(0).what).collect()
         };
-        e.trust_new_folder(a, made.clone());
-        e.settle();
-        assert_eq!(
-            got(&sent),
-            [(1, "\x1b[B".to_string())],
-            "Down first, alone; never Enter on No, never a number"
-        );
-        std::thread::sleep(KEY_GAP + std::time::Duration::from_millis(50));
-        e.settle();
-        assert_eq!(got(&sent), [(1, "\x1b[B".to_string()), (1, "\r".to_string())], "then Enter");
-        assert!(said(&e).is_empty() || !said(&e).contains(&"trusted-new-folder"));
-        // The question stays: after its wait, said plainly as not answered, never as answered.
-        e.tend_trust(std::time::Instant::now() + TRUST_SEEN_GONE + std::time::Duration::from_secs(1));
-        assert!(said(&e).contains(&"trust-not-answered"), "{:?}", said(&e));
-        assert!(!said(&e).contains(&"trusted-new-folder"));
-        // The same, and the question goes: said as answered.
-        let (mut e, _sent) = trusting_332_in(&made);
+        let down = (1, "\x1b[B".to_string());
+        let enter = (1, "\r".to_string());
+        let still = || std::thread::sleep(TRUST_STILL + std::time::Duration::from_millis(50));
+
+        // Just drawn: nothing is typed until its screen has been still a moment.
+        let (mut e, sent) = trusting_332_in(&made);
         let a = key(&e, 0);
         e.trust_new_folder(a, made.clone());
         e.settle();
+        assert!(got(&sent).is_empty(), "nothing typed into a menu that has just been drawn");
+        still();
+        e.settle();
+        assert_eq!(got(&sent), std::slice::from_ref(&down), "Down alone: never Enter with the cursor on No");
+
+        // The Down was lost (the agent was not reading keys yet): the cursor is still on No.
+        // Enter is never pressed; Down is tried again, and in the end Lillignode gives up.
         std::thread::sleep(KEY_GAP + std::time::Duration::from_millis(50));
         e.settle();
+        assert!(!got(&sent).contains(&enter), "no Enter while the screen shows the cursor on No");
+        let mut clock = std::time::Instant::now();
+        for _ in 0..TRUST_MOVE_TRIES + 1 {
+            clock += TRUST_MOVE_WAIT + std::time::Duration::from_millis(10);
+            e.tend_trust(clock);
+        }
+        assert!(!got(&sent).contains(&enter), "{:?}", got(&sent));
+        assert_eq!(got(&sent).iter().filter(|k| **k == down).count(), TRUST_MOVE_TRIES as usize);
+        assert!(said(&e).contains(&"trust-not-answered"), "{:?}", said(&e));
+        assert!(e.question_of(a).is_some(), "the question stays, for its card");
+
+        // The Down lands: the screen shows the cursor on Yes, and only then Enter.
+        let (mut e, sent) = trusting_332_in(&made);
+        let a = key(&e, 0);
+        e.trust_new_folder(a, made.clone());
+        still();
+        e.settle();
+        assert_eq!(got(&sent), std::slice::from_ref(&down));
+        e.ws.handle(AgentEvent::Output(AgentId(1), on_yes_332(&made)));
+        e.settle();
+        assert_eq!(got(&sent), [down.clone(), enter.clone()], "Enter once the cursor is seen on Yes");
+        assert!(!said(&e).contains(&"trusted-new-folder"), "not said until its question has gone");
         e.ws.handle(AgentEvent::Output(AgentId(1), b"\x1b[2J\x1b[H> Try something".to_vec()));
         e.settle();
         assert!(said(&e).contains(&"trusted-new-folder"), "{:?}", said(&e));
+
+        // Confirmed, but the question stays: said plainly as not answered, never as answered.
+        let (mut e, sent) = trusting_332_in(&made);
+        let a = key(&e, 0);
+        e.trust_new_folder(a, made.clone());
+        still();
+        e.settle();
+        e.ws.handle(AgentEvent::Output(AgentId(1), on_yes_332(&made)));
+        e.settle();
+        assert_eq!(got(&sent), [down.clone(), enter.clone()]);
+        e.tend_trust(std::time::Instant::now() + TRUST_SEEN_GONE + std::time::Duration::from_secs(1));
+        assert!(said(&e).contains(&"trust-not-answered"), "{:?}", said(&e));
+        assert!(!said(&e).contains(&"trusted-new-folder"));
+
         // Something in the folder by the time it asks: not answered, and said why.
         std::fs::write(made.join("x.txt"), "x").unwrap();
         let (mut e, sent) = trusting_332_in(&made);
         let a = key(&e, 0);
         e.trust_new_folder(a, made.clone());
+        still();
         e.settle();
         assert!(got(&sent).is_empty());
         assert!(said(&e).contains(&"trust-not-answered"), "{:?}", said(&e));
         let _ = std::fs::remove_dir_all(base);
     }
+    #[test]
+    fn started_again_in_the_empty_folder_lillignode_made_its_trust_question_is_answered_again() {
+        let base = std::env::temp_dir().join(format!("lillignode-again-{}", uuid::Uuid::new_v4().simple()));
+        let made = base.join("made");
+        std::fs::create_dir_all(&made).unwrap();
+        let (mut e, _sent) = trusting_332_in(&made);
+        let a = key(&e, 0);
+        e.trust_new_folder(a, made.clone());
+        e.ws.handle(AgentEvent::Exited(AgentId(1), crate::agent::Exit { code: 1 }));
+        e.settle();
+        assert!(!e.ws.by_key(a).unwrap().is_running());
+        assert_eq!(e.start_again(a), Ok(false), "a new conversation: it never had one");
+        assert!(e.trusting(a), "its trust question is to be answered again");
+        // Something in it now: started again, it is left for the person.
+        std::fs::write(made.join("x.txt"), "x").unwrap();
+        e.ws.handle(AgentEvent::Exited(AgentId(2), crate::agent::Exit { code: 1 }));
+        e.trust_new.clear();
+        e.start_again(a).unwrap();
+        assert!(!e.trusting(a));
+        let _ = std::fs::remove_dir_all(base);
+    }
+
     #[test]
     fn a_projects_first_message_is_sent_once_its_lead_is_ready_and_never_into_a_question() {
         let said = |e: &Engine<Fake>| -> Vec<&'static str> {

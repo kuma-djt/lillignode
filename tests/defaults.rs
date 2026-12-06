@@ -2,7 +2,7 @@
 //! outside program, is off; the page itself is not served. What a person
 //! must switch on is never on by itself.
 
-use lillignode::config::{self, Colors, Config, PageLook, WelcomeLook};
+use lillignode::config::{self, Colors, Config, PageLook};
 
 #[test]
 fn a_plain_download_has_every_page_ability_and_every_outside_program_off() {
@@ -29,7 +29,6 @@ fn a_plain_download_has_every_page_ability_and_every_outside_program_off() {
         assert!(!c.cost, "cost is off");
         // How things look is chosen, not switched on: the defaults the owner picked.
         assert_eq!(c.page_look, PageLook::Cards);
-        assert_eq!(c.welcome_look, WelcomeLook::Wide);
         assert_eq!(c.colors, Colors::default());
     }
 }

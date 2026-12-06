@@ -80,6 +80,11 @@ pub struct Entry {
     resuming_since: Option<Instant>,
     /// The user has been told this conversation passed their cost warning.
     cost_warned: bool,
+    /// Whether its conversation is known to have begun: it was opened to
+    /// continue one, or it has reported Working since it started. One that
+    /// never got past its start (its folder trust question, say) has no
+    /// conversation to continue, so it is started again with a new one.
+    begun: bool,
 }
 
 impl Entry {
@@ -867,6 +872,7 @@ impl<B: AgentBackend> Workspace<B> {
             cost_warned: false,
             sends: 0,
             typed_since: None,
+            begun: continuing,
         };
         (entry, continuing)
     }
@@ -1015,6 +1021,7 @@ impl<B: AgentBackend> Workspace<B> {
             cost_warned: false,
             sends: 0,
             typed_since: None,
+            begun: false,
         });
         if front || self.entries.len() == 1 {
             self.bring_to_front(self.entries.len() - 1);
@@ -1040,8 +1047,15 @@ impl<B: AgentBackend> Workspace<B> {
             return None;
         }
         let conversation = entry.saved.conversation.clone();
+        let mut saved = entry.saved.clone();
+        if !entry.begun {
+            // It never got as far as a conversation (it stopped at its start,
+            // at its folder trust question, say): there is none to continue,
+            // so it starts a new one rather than ask to continue nothing.
+            saved.conversation = None;
+        }
         // Started again, it is still the same agent.
-        let (mut entry, continuing) = self.open(entry.key, entry.saved.clone());
+        let (mut entry, continuing) = self.open(entry.key, saved);
         if entry.saved.conversation == conversation {
             // The same conversation, so the same record: what it had used
             // when Lillignode started, and whether its warning was given,
@@ -1268,6 +1282,9 @@ impl<B: AgentBackend> Workspace<B> {
                         StatusMessage::Report(body) => entry.track.received(&body, SystemTime::now()),
                         StatusMessage::Prompt => entry.track.prompt(),
                     }
+                }
+                if matches!(entry.track.shown, AgentStatus::Working | AgentStatus::WorkingQuiet(_)) {
+                    entry.begun = true;
                 }
                 None
             }
@@ -1846,9 +1863,29 @@ mod tests {
         ws.send_to_focused(b"x");
         assert!(!log(&ws).iter().any(|l| l.starts_with("send")));
 
-        assert_eq!(ws.restart_focused(), Some(true));
+        // It never worked, so it has no conversation: a new one, not --resume.
+        assert_eq!(ws.restart_focused(), Some(false));
         assert_eq!(ws.focused().unwrap().status, Status::Running);
-        assert!(log(&ws).last().unwrap().contains("--resume"));
+        assert!(log(&ws).last().unwrap().contains("--session-id"), "{:?}", log(&ws));
+        assert!(!log(&ws).last().unwrap().contains("--resume"));
+    }
+
+    #[test]
+    fn an_agent_that_stopped_before_its_conversation_began_starts_a_new_one_and_one_that_worked_continues() {
+        // Stopped at its start (its folder trust question, say): nothing to continue.
+        let mut ws = Workspace::new(Fake::default(), SIZE);
+        ws.start_as_named("claude", root("api")).unwrap();
+        let first = ws.to_saved().agents[0].conversation.clone().unwrap();
+        ws.handle(AgentEvent::Exited(AgentId(1), Exit { code: 1 }));
+        assert_eq!(ws.restart_focused(), Some(false), "not asked to continue");
+        let new = ws.to_saved().agents[0].conversation.clone().unwrap();
+        assert_ne!(new, first, "a new conversation");
+        assert_eq!(log(&ws).last().unwrap(), &format!("start 2 --session-id {new}"));
+        // It worked (a conversation began), then stopped: started again, it continues it.
+        ws.handle(AgentEvent::Output(AgentId(2), b"\x1b]7501;state=working\x1b\\".to_vec()));
+        ws.handle(AgentEvent::Exited(AgentId(2), Exit { code: 0 }));
+        assert_eq!(ws.restart_focused(), Some(true));
+        assert_eq!(log(&ws).last().unwrap(), &format!("start 3 --resume {new}"));
     }
 
     #[test]

@@ -92,6 +92,9 @@ pub struct Typed {
     pub agreed: bool,
     /// Enter alone, from the page's own button for it. `text` is empty.
     pub enter: bool,
+    /// Start this agent again: it has stopped, and the page's Start again
+    /// button was pressed. `text` is empty.
+    pub again: bool,
     /// Keys typed in the agent's pane, passed on as they are. `text` is empty.
     pub keys: String,
     /// One of the agent's own options, by its key, chosen on its question's
@@ -1144,6 +1147,15 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
             let mut shown = shown;
             shown["starting"] = json!(serving.starting.as_ref().and(token));
             shown["connector"] = json!(serving.connector);
+            // Lillignode's own connector tools, listed once on the ? page.
+            shown["connector_tools"] = if serving.connector {
+                json!(crate::connector::tool_list()
+                    .iter()
+                    .map(|(n, w)| json!({ "name": n, "what": w }))
+                    .collect::<Vec<_>>())
+            } else {
+                json!([])
+            };
             shown["tell_sender"] = json!(serving.tell_sender);
             // The folder Lillignode was started in, as the page shows paths ("~" for the home folder).
             shown["start_folder"] = json!(serving.start_folder);
@@ -1244,6 +1256,9 @@ struct SendBody {
     /// The button that presses Enter alone. Left out by an older page: no.
     #[serde(default)]
     enter: bool,
+    /// Start again, for an agent that has stopped. Left out by an older page: no.
+    #[serde(default)]
+    again: bool,
     #[serde(default)]
     keys: String,
     #[serde(default)]
@@ -1552,7 +1567,8 @@ fn take_typed(stream: &TcpStream, body: &[u8], typing: &Typing, token: &str) -> 
     let (answer, heard) = mpsc::channel();
     // Enter alone, keys, or an answer: each alone, with no text. One that
     // mixes them is not the page's own.
-    let ways = [!sent.text.is_empty(), sent.enter, !sent.keys.is_empty(), !sent.answer.is_empty()];
+    let ways =
+        [!sent.text.is_empty(), sent.enter, sent.again, !sent.keys.is_empty(), !sent.answer.is_empty()];
     if ways.iter().filter(|w| **w).count() > 1 {
         return refuse(stream, "400 Bad Request", "The request could not be read.");
     }
@@ -1562,6 +1578,7 @@ fn take_typed(stream: &TcpStream, body: &[u8], typing: &Typing, token: &str) -> 
         text: sent.text,
         agreed: sent.agreed,
         enter: sent.enter,
+        again: sent.again,
         keys: sent.keys,
         choose: sent.answer,
         check: sent.check,

@@ -323,6 +323,10 @@ fn trust_first(home: &std::path::Path) {
         let _ = out.flush();
     };
     let mut on_yes = false;
+    // In a folder whose name has "deaf" in it, the arrows are never read: as
+    // when a real agent has drawn its menu before it reads keys. For checks
+    // that Lillignode never presses Enter on an option it has not seen chosen.
+    let deaf = here.to_lowercase().rsplit(['\\', '/']).next().is_some_and(|f| f.contains("deaf"));
     draw(&mut out, on_yes);
     // It says it needs you, as Claude Code with status reports does at a question.
     report("state=blocked:app=claude-code:kind=permission");
@@ -334,6 +338,7 @@ fn trust_first(home: &std::path::Path) {
             Ok(n) => n,
         };
         match &buf[..n] {
+            b"\x1b[B" | b"\x1b[A" if deaf => {}
             b"\x1b[B" => {
                 on_yes = true;
                 draw(&mut out, on_yes);

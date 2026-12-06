@@ -97,8 +97,7 @@ its initials.
 \"helper\": {{ \"command\": \"...\", \"args\": [], \"env\": [] }} names a program
 Lillignode asks what an agent that reports nothing seems to be doing. It is
 sent that agent's screen; its answers are shown as guesses. It does not need
-the page. \"welcome_look\": \"wide\" (or \"beside\", \"stacked\") chooses the first
-screen.
+the page.
 
 \"claude_background\": true shows Claude Code's own background sessions (those
 started with claude --bg) under the agents and on the page: what Claude Code's
@@ -824,6 +823,8 @@ fn main() -> ExitCode {
                         app.keys_from_page(&typed.run, typed.agent, &typed.keys)
                     } else if typed.enter {
                         app.enter_from_page(&typed.run, typed.agent)
+                    } else if typed.again {
+                        app.again_from_page(&typed.run, typed.agent)
                     } else {
                         app.typed_from_page(&typed.run, typed.agent, &typed.text, typed.agreed)
                     };
@@ -911,7 +912,6 @@ mod tests {
             "handoffs",
             "claude_supervisor",
             "claude_background_all",
-            "welcome_look",
             "projects_folder",
         ] {
             assert!(said.contains(&format!("\"{setting}\"")), "--help names {setting}");

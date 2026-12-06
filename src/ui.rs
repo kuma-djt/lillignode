@@ -487,19 +487,32 @@ fn draw_report<B: AgentBackend>(frame: &mut Frame, area: Rect, app: &App<B>, p: 
 const KEY_H: u16 = 3;
 const KEY_W: u16 = 7;
 
-/// The first screen, with no agents and at every start. Seen first, at the
-/// top: the keys, drawn as keys (n starts an agent here, o opens the page
-/// while it is served). A line under them, then everything else at the
-/// normal size, the gnome beside it where there is room. A window too small
-/// gives up the gnome, then the small text; never the keys.
+/// The first screen, with no agents and at every start. The gnome at the
+/// top; under it, lower, near the middle of the window, the keys, drawn as
+/// keys (n starts an agent here, o opens the page while it is served); a
+/// line under them, then everything else at the normal size. A window too
+/// small gives up the gnome, then the small text; never the keys.
 fn draw_welcome<B: AgentBackend>(frame: &mut Frame, area: Rect, app: &App<B>, p: Palette) {
     let area = Rect::new(area.x + 2, area.y + 1, area.width.saturating_sub(4), area.height.saturating_sub(1));
     let mut keys = vec![('n', "start an agent here")];
     if app.page_address().is_some() {
         keys.push(('o', "open the page"));
     }
-    let (under, wide) = draw_keys(frame, area, &keys, p);
     let bottom = area.y + area.height;
+    let gnome_h = look::GNOME.len() as u16;
+    // What the keys, their line and the first rows of text need under the gnome.
+    let below = KEY_H + 2 + 6;
+    let gnome = area.height >= gnome_h + 2 + below && area.width >= 20;
+    let keys_at = if gnome {
+        draw_gnome(frame, area.x, area.y, area, p);
+        // Near the middle of the window, never closer to the gnome than one row.
+        let middle = area.y + area.height.saturating_sub(KEY_H) * 2 / 5;
+        middle.max(area.y + gnome_h + 2).min(bottom.saturating_sub(below))
+    } else {
+        area.y
+    };
+    let keys_area = Rect::new(area.x, keys_at, area.width, bottom.saturating_sub(keys_at));
+    let (under, wide) = draw_keys(frame, keys_area, &keys, p);
     // The line under the keys, as wide as they are.
     let rule = under + 1;
     if rule < bottom {
@@ -513,15 +526,9 @@ fn draw_welcome<B: AgentBackend>(frame: &mut Frame, area: Rect, app: &App<B>, p:
     if room == 0 || area.width < 20 {
         return;
     }
-    let gnome_w = look::GNOME.iter().map(|row| row.len()).max().unwrap_or(0) as u16;
-    let gnome = area.width >= 64 + gnome_w && room >= look::GNOME.len() as u16;
-    let text_w = if gnome { area.width - gnome_w - 4 } else { area.width };
-    if gnome {
-        draw_gnome(frame, area.x + text_w + 4, top, area, p);
-    }
     frame.render_widget(
         Paragraph::new(small_lines(app, p)).wrap(Wrap { trim: false }),
-        Rect::new(area.x, top, text_w, room),
+        Rect::new(area.x, top, area.width, room),
     );
 }
 

@@ -502,21 +502,150 @@ pub fn about(kind_name: &str, folder: &Path) -> Value {
         Ok(found) => (found, Value::Null),
         Err(why) => (Vec::new(), Value::String(why)),
     };
+    let own = own_folder(kind_name);
     serde_json::json!({
         "servers": servers.iter().map(|s| serde_json::json!({
             "name": s.name, "scope": s.scope, "state": s.state, "program": s.program,
         })).collect::<Vec<_>>(),
         "servers_from": read_from,
         "servers_problem": problem,
-        "plugins": if kind_name == "Claude Code" {
-            let own = std::env::var_os("CLAUDE_CONFIG_DIR").filter(|d| !d.is_empty()).map(PathBuf::from).unwrap_or_else(|| home().join(".claude"));
-            claude_plugins(&own).iter().map(|(n, s)| serde_json::json!({ "name": n, "state": s })).collect::<Vec<_>>()
-        } else { Vec::new() },
-        "connector_tools": crate::connector::tool_list().iter().map(|(n, w)| serde_json::json!({ "name": n, "what": w })).collect::<Vec<_>>(),
+        "plugins": match (kind_name, &own) {
+            ("Claude Code", Some(own)) => claude_plugins(own).iter().map(|(n, s)| serde_json::json!({ "name": n, "state": s })).collect::<Vec<_>>(),
+            _ => Vec::new(),
+        },
+        "skills": own.as_deref().map(|o| named_json(&skills(kind_name, folder, o))),
+        "hooks": own.as_deref().map(|o| named_json(&hooks(kind_name, folder, o))),
+        "tasks": named_json(&tasks(kind_name, folder, own.as_deref().unwrap_or(Path::new("")))),
         "files": agent_files(kind_name, folder).iter().map(|f| serde_json::json!({
             "group": f.group, "whose": f.whose, "path": shown_path(&f.path), "check": path_check(&f.path),
         })).collect::<Vec<_>>(),
     })
+}
+
+/// One thing an agent has that the About page lists by name: a skill, a
+/// hook or a scheduled task, with where it was found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Named {
+    pub name: String,
+    pub whose: &'static str,
+    pub what: String,
+}
+
+fn shown_name(n: &str) -> String {
+    n.chars().filter(|c| !c.is_control()).take(80).collect()
+}
+
+/// Its skills, by folder name: the project's and its own.
+pub fn skills(kind_name: &str, folder: &Path, own: &Path) -> Vec<Named> {
+    let project = match kind_name {
+        "Claude Code" => folder.join(".claude"),
+        "Codex" => folder.join(".codex"),
+        _ => return Vec::new(),
+    };
+    let mut found = Vec::new();
+    for (whose, base) in [("this project", project), ("its own folder", own.to_path_buf())] {
+        for skill in folders_in(&base.join("skills")) {
+            if skill.join("SKILL.md").is_file() {
+                let name = skill.file_name().map(|n| shown_name(&n.to_string_lossy())).unwrap_or_default();
+                found.push(Named { name, whose, what: String::new() });
+            }
+        }
+    }
+    found.truncate(MOST_FILES);
+    found
+}
+
+/// Its hooks, by the event each answers and how many commands it runs. The
+/// commands themselves are not shown.
+pub fn hooks(kind_name: &str, folder: &Path, own: &Path) -> Vec<Named> {
+    let mut found = Vec::new();
+    match kind_name {
+        "Claude Code" => {
+            let claude = folder.join(".claude");
+            for (whose, file) in [
+                ("its own folder", own.join("settings.json")),
+                ("this project", claude.join("settings.json")),
+                ("this project, this machine only", claude.join("settings.local.json")),
+            ] {
+                let Some(Value::Object(events)) = std::fs::read_to_string(&file)
+                    .ok()
+                    .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+                    .and_then(|s| s.get("hooks").cloned())
+                else {
+                    continue;
+                };
+                for (event, groups) in events {
+                    let n: usize = groups
+                        .as_array()
+                        .map(|g| g.iter().map(|m| m["hooks"].as_array().map_or(0, |h| h.len())).sum())
+                        .unwrap_or(0);
+                    let what = match n {
+                        1 => "runs 1 command".to_string(),
+                        n => format!("runs {n} commands"),
+                    };
+                    found.push(Named { name: shown_name(&event), whose, what });
+                }
+            }
+        }
+        "Codex" => {
+            let has_notify = std::fs::read_to_string(own.join("config.toml"))
+                .ok()
+                .and_then(|t| toml::from_str::<toml::Table>(&t).ok())
+                .is_some_and(|t| t.contains_key("notify"));
+            if has_notify {
+                found.push(Named {
+                    name: "notify".to_string(),
+                    whose: "its own folder",
+                    what: "runs a program when a turn ends".to_string(),
+                });
+            }
+        }
+        _ => {}
+    }
+    found.truncate(MOST_FILES);
+    found
+}
+
+/// Its scheduled or automated tasks: Claude Code's own scheduled tasks, and
+/// this project's GitHub workflows, by name.
+pub fn tasks(kind_name: &str, folder: &Path, own: &Path) -> Vec<Named> {
+    let mut found = Vec::new();
+    if kind_name == "Claude Code" {
+        for task in folders_in(&own.join("scheduled-tasks")) {
+            let name = task.file_name().map(|n| shown_name(&n.to_string_lossy())).unwrap_or_default();
+            found.push(Named { name, whose: "its own folder", what: "a scheduled task".to_string() });
+        }
+    }
+    let flows = folder.join(".github").join("workflows");
+    for f in files_in(&flows, "yml").into_iter().chain(files_in(&flows, "yaml")) {
+        let name = f.file_name().map(|n| shown_name(&n.to_string_lossy())).unwrap_or_default();
+        found.push(Named { name, whose: "this project", what: "a GitHub workflow".to_string() });
+    }
+    found.truncate(MOST_FILES);
+    found
+}
+
+/// Its own folder: CLAUDE_CONFIG_DIR or ~/.claude; CODEX_HOME or ~/.codex.
+fn own_folder(kind_name: &str) -> Option<PathBuf> {
+    let (var, dir) = match kind_name {
+        "Claude Code" => ("CLAUDE_CONFIG_DIR", ".claude"),
+        "Codex" => ("CODEX_HOME", ".codex"),
+        _ => return None,
+    };
+    Some(
+        std::env::var_os(var)
+            .filter(|d| !d.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| home().join(dir)),
+    )
+}
+
+fn named_json(list: &[Named]) -> Value {
+    Value::Array(
+        list.iter()
+            .map(|n| serde_json::json!({ "name": n.name, "whose": n.whose, "what": n.what }))
+            .collect(),
+    )
 }
 
 /// A short check of a listed file's path, so a file is read only as the
@@ -990,6 +1119,58 @@ mod tests {
         assert_eq!(claude_banner(org).unwrap().plan, None);
         assert_eq!(claude_banner("no banner here\n"), None);
         assert_eq!(permission_mode(&[], "> \n"), None, "nothing shown: not guessed");
+    }
+
+    #[test]
+    fn skills_hooks_and_tasks_are_listed_by_name_and_none_is_an_empty_list() {
+        let root = std::env::temp_dir().join(format!("lillignode-about-{}", uuid::Uuid::new_v4().simple()));
+        let own = root.join("own");
+        let project = root.join("project");
+        for d in [
+            own.join("skills").join("tidy"),
+            own.join("skills").join("no-file"),
+            own.join("scheduled-tasks").join("morning"),
+            project.join(".claude").join("skills").join("ship"),
+            project.join(".github").join("workflows"),
+        ] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(own.join("skills").join("tidy").join("SKILL.md"), "x").unwrap();
+        std::fs::write(project.join(".claude").join("skills").join("ship").join("SKILL.md"), "x").unwrap();
+        std::fs::write(project.join(".github").join("workflows").join("ci.yml"), "x").unwrap();
+        std::fs::write(
+            own.join("settings.json"),
+            r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"secret-path"},{"type":"command","command":"b"}]}]}}"#,
+        )
+        .unwrap();
+        let names = |l: Vec<Named>| {
+            l.into_iter().map(|n| format!("{}|{}|{}", n.name, n.whose, n.what)).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            names(skills("Claude Code", &project, &own)),
+            ["ship|this project|", "tidy|its own folder|"]
+        );
+        assert_eq!(names(hooks("Claude Code", &project, &own)), ["Stop|its own folder|runs 2 commands"]);
+        assert_eq!(
+            names(tasks("Claude Code", &project, &own)),
+            ["morning|its own folder|a scheduled task", "ci.yml|this project|a GitHub workflow"]
+        );
+        // The command a hook runs is never shown.
+        let shown = format!("{:?}", hooks("Claude Code", &project, &own));
+        assert!(!shown.contains("secret-path"), "{shown}");
+        // Codex: its notify program is a hook; an empty own folder has none of anything.
+        let codex_own = root.join("codex");
+        std::fs::create_dir_all(&codex_own).unwrap();
+        assert!(skills("Codex", &project, &codex_own).is_empty());
+        assert!(hooks("Codex", &project, &codex_own).is_empty());
+        std::fs::write(codex_own.join("config.toml"), "notify = [\"x\"]\n").unwrap();
+        assert_eq!(
+            names(hooks("Codex", &project, &codex_own)),
+            ["notify|its own folder|runs a program when a turn ends"]
+        );
+        // A program Lillignode does not know: nothing guessed.
+        assert!(skills("Grok Build", &project, &own).is_empty());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

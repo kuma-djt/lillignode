@@ -921,6 +921,9 @@ impl<B: AgentBackend> App<B> {
                 Event::TrustNotAnswered { label, why, .. } => format!(
                     "Lillignode did not answer {label}'s trust question: {why}. Answer it on its card or in its pane."
                 ),
+                Event::ChoiceNotPressed { label, words, why, .. } => format!(
+                    "Lillignode did not choose \"{words}\" for {label}: {why}. Answer it on its card or in its pane."
+                ),
                 Event::FirstMessageSent { label, .. } => format!("Sent your words to {label}."),
                 Event::FirstMessageNotSent { label, why, words, .. } => format!(
                     "Your words were not sent to {label}: {why}. They were: {}",
@@ -1725,6 +1728,47 @@ impl<B: AgentBackend> App<B> {
         // The terminal says each press too.
         self.say_events();
         answer
+    }
+
+    /// What starting an agent again did, in the words the terminal and the
+    /// page both say.
+    fn started_again_words(&self, key: crate::workspace::AgentKey, continuing: bool) -> Option<String> {
+        self.engine.ws.by_key(key).map(|e| match &e.status {
+            Status::NotStarted(why) => {
+                format!("{} still could not be started: {why}. Nothing was changed.", e.label())
+            }
+            _ if continuing => format!("Started {} again, continuing its conversation.", e.label()),
+            _ => format!("Started {} again.", e.label()),
+        })
+    }
+
+    /// The page's Start again, for an agent that has stopped: as the
+    /// terminal's own key for it, and said in both places.
+    pub fn again_from_page(&mut self, run: &str, agent: u64) -> (TypedOutcome, String) {
+        let key = match self.page_agent(run, agent) {
+            Ok(k) => k,
+            Err(why) => {
+                return (TypedOutcome::Refused, why.replace("Nothing was sent.", "Nothing was started."))
+            }
+        };
+        let label = self.engine.ws.by_key(key).map(Entry::label).unwrap_or_default();
+        if self.engine.ws.by_key(key).is_some_and(Entry::start_again_cannot_help) {
+            let why = match self.engine.ws.by_key(key).map(|e| &e.status) {
+                Some(Status::NotStarted(why)) => why.clone(),
+                _ => String::new(),
+            };
+            return (TypedOutcome::Refused, format!("{label} cannot be started again as it is saved: {why}"));
+        }
+        match self.engine.start_again(key) {
+            Ok(continuing) => {
+                let words = self.started_again_words(key, continuing).unwrap_or_default();
+                self.notice = Some(words.clone());
+                self.say_events();
+                let started = self.engine.ws.by_key(key).is_some_and(Entry::is_running);
+                (if started { TypedOutcome::Sent } else { TypedOutcome::Refused }, words)
+            }
+            Err(why) => (TypedOutcome::Refused, self.refusal(why, &label)),
+        }
     }
 
     /// Put before the notice already up, which stays after it.
@@ -2725,18 +2769,7 @@ impl<B: AgentBackend> App<B> {
                 };
                 match self.engine.start_again(key) {
                     Ok(continuing) => {
-                        self.notice = self.engine.ws.by_key(key).map(|e| match &e.status {
-                            Status::NotStarted(why) => {
-                                format!(
-                                    "{} still could not be started: {why}. Nothing was changed.",
-                                    e.label()
-                                )
-                            }
-                            _ if continuing => {
-                                format!("Started {} again, continuing its conversation.", e.label())
-                            }
-                            _ => format!("Started {} again.", e.label()),
-                        });
+                        self.notice = self.started_again_words(key, continuing);
                         self.say_events();
                     }
                     // Said, so the key is never pressed into silence.
@@ -7219,18 +7252,21 @@ Cost",
     }
 
     #[test]
-    fn the_first_screen_has_its_keys_at_the_top_side_by_side_then_a_line_then_the_rest() {
+    fn the_first_screen_has_the_gnome_at_the_top_then_its_keys_near_the_middle_then_a_line_then_the_rest() {
         let mut app = app_with_claude_agents(0);
         app.found_agents = Some(vec![("claude", "Claude Code")]);
         let find = |rows: &[String], what: &str| -> Option<(usize, usize)> {
             rows.iter().enumerate().find_map(|(y, r)| r.find(what).map(|x| (y, r[..x].chars().count())))
         };
         let gnome_hat = crate::look::GNOME[0].trim();
-        // Without the page: n alone, at the top.
+        // Without the page: the gnome at the top, then n alone, lower, near the middle.
         let rows = screen(&app, 140, 40);
         let all = rows.join("\n");
+        let hat = find(&rows, gnome_hat).unwrap_or_else(|| panic!("no gnome\n{all}"));
+        assert!(hat.0 <= 2, "the gnome at the top\n{all}");
         let n = find(&rows, "   n     start an agent here").unwrap_or_else(|| panic!("no n key\n{all}"));
-        assert!(n.0 <= 3, "at the top\n{all}");
+        assert!(n.0 > hat.0 + crate::look::GNOME.len(), "the keys under the gnome\n{all}");
+        assert!((12..=20).contains(&n.0), "near the middle of 40 rows: {}\n{all}", n.0);
         assert!(!all.contains("open the page"), "no page, no o\n{all}");
         // With the page: o beside n, on the same row.
         let (served, _page) = page_in("first-screen-keys");
@@ -7263,9 +7299,11 @@ Cost",
             // No large name.
             assert!(!all.contains('\u{2588}'), "{cols}\n{all}");
         }
-        // The gnome where there is room, beside the text.
+        // The gnome where there is room, above the keys; a short window gives it up first.
         let rows = screen(&app, 180, 40);
         assert!(find(&rows, gnome_hat).is_some(), "{}", rows.join("\n"));
+        let rows = screen(&app, 100, 14);
+        assert!(find(&rows, gnome_hat).is_none(), "{}", rows.join("\n"));
         // Every size from the smallest up: both keys whole.
         for cols in (80u16..=100).step_by(4) {
             for height in (12u16..=40).step_by(2) {
@@ -8276,6 +8314,27 @@ Cost",
         let second = app.engine.ws.entries()[1].key().number();
         assert_eq!(app.enter_from_page(&run, second).1, "This page is read only. Nothing was sent.");
         assert_eq!(sent.borrow().len(), 1, "nothing more was sent");
+    }
+
+    #[test]
+    fn start_again_from_the_page_starts_only_a_stopped_agent_and_both_places_say_so() {
+        let (mut app, _sent, run) = typing_app(&["first", "second"]);
+        let first = app.engine.ws.entries()[0].key().number();
+        // Running: nothing to start.
+        let (outcome, words) = app.again_from_page(&run, first);
+        assert_eq!(outcome, TypedOutcome::Refused, "{words}");
+        app.on_agent_event(AgentEvent::Exited(AgentId(1), crate::agent::Exit { code: 1 }));
+        assert!(!app.engine.ws.entries()[0].is_running());
+        let (outcome, words) = app.again_from_page(&run, first);
+        assert_eq!((outcome, words.as_str()), (TypedOutcome::Sent, "Started first (work) again."));
+        assert!(app.engine.ws.entries()[0].is_running());
+        assert_eq!(app.notice.as_deref(), Some("Started first (work) again."));
+        // An old page, and a read-only one: nothing started.
+        app.on_agent_event(AgentEvent::Exited(AgentId(3), crate::agent::Exit { code: 1 }));
+        assert!(app.again_from_page("12345", first).1.starts_with("Lillignode was started again"));
+        app.config.page_can_type = false;
+        assert_eq!(app.again_from_page(&run, first).1, "This page is read only. Nothing was started.");
+        assert!(!app.engine.ws.entries()[0].is_running());
     }
 
     #[test]

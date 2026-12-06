@@ -207,9 +207,6 @@ pub struct Config {
     /// lead when the receiver finishes: one line each, from Lillignode, as
     /// information. Off unless `"tell_sender": true` (needs `"handoffs"`).
     pub tell_sender: bool,
-    /// How the first screen is laid out: "wide" (down the left) unless the
-    /// settings name "beside" or "stacked".
-    pub welcome_look: WelcomeLook,
     /// How the page looks: "cards" unless the settings name "soft", "bold"
     /// or "plain" (the page as it was in 0.2).
     pub page_look: PageLook,
@@ -231,19 +228,6 @@ pub enum PageLook {
     Bold,
     /// The new look, on a page of its own: to try, off by default.
     Next,
-}
-
-/// The three ways the first screen can be laid out.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum WelcomeLook {
-    /// The gnome on the left, the large name beside it, the key under the name.
-    Beside,
-    /// The gnome, the large name and the key, one under another, in the middle.
-    Stacked,
-    /// Down the left: the gnome, the large name twice as wide where there is
-    /// room, then the key. The first screen unless the settings name another.
-    #[default]
-    Wide,
 }
 
 impl Config {
@@ -321,7 +305,6 @@ impl Default for Config {
             tell_sender: false,
             claude_supervisor: false,
             claude_background_all: false,
-            welcome_look: WelcomeLook::Wide,
             page_look: PageLook::Cards,
             projects_folder: None,
         }
@@ -390,7 +373,10 @@ struct File {
     tell_sender: Option<bool>,
     claude_supervisor: Option<bool>,
     claude_background_all: Option<bool>,
-    welcome_look: Option<String>,
+    /// Retired: the first screen has one layout now. Still accepted, and
+    /// ignored, so a settings file that names it is not refused.
+    #[serde(rename = "welcome_look")]
+    _welcome_look: Option<serde::de::IgnoredAny>,
     page_look: Option<String>,
     projects_folder: Option<std::path::PathBuf>,
 }
@@ -535,16 +521,6 @@ fn parse(text: &str) -> Result<Config, String> {
             return Err("add \"handoffs\": true, or take out \"tell_sender\", which needs it".to_string());
         }
         on => on.unwrap_or(false),
-    };
-    // In any case: "Stacked" is meant as "stacked".
-    config.welcome_look = match file.welcome_look.as_deref().map(str::to_lowercase).as_deref() {
-        Some("beside") => WelcomeLook::Beside,
-        Some("stacked") => WelcomeLook::Stacked,
-        None | Some("wide") => WelcomeLook::Wide,
-        Some(_) => {
-            return Err("give \"welcome_look\" one of \"beside\", \"stacked\" or \"wide\", or take it out"
-                .to_string())
-        }
     };
     config.page_look = match file.page_look.as_deref() {
         Some("plain") => PageLook::Plain,
@@ -870,14 +846,10 @@ mod tests {
     }
 
     #[test]
-    fn the_welcome_look_is_one_of_three_and_wide_unless_said() {
-        assert_eq!(Config::default().welcome_look, WelcomeLook::Wide);
-        assert_eq!(parse("{}").unwrap().welcome_look, WelcomeLook::Wide);
-        assert_eq!(parse(r#"{"welcome_look": "stacked"}"#).unwrap().welcome_look, WelcomeLook::Stacked);
-        assert_eq!(parse(r#"{"welcome_look": "wide"}"#).unwrap().welcome_look, WelcomeLook::Wide);
-        assert_eq!(parse(r#"{"welcome_look": "beside"}"#).unwrap().welcome_look, WelcomeLook::Beside);
-        assert!(parse(r#"{"welcome_look": "big"}"#).unwrap_err().contains("\"welcome_look\""));
-        assert_eq!(parse(r#"{"welcome_look": "Stacked"}"#).unwrap().welcome_look, WelcomeLook::Stacked);
+    fn the_retired_welcome_look_is_still_accepted_and_changes_nothing() {
+        for v in [r#"{"welcome_look": "stacked"}"#, r#"{"welcome_look": "big"}"#, "{}"] {
+            assert_eq!(parse(v).unwrap(), parse("{}").unwrap(), "{v}");
+        }
     }
 
     #[test]

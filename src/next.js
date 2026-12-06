@@ -789,7 +789,16 @@
   // Who makes the agent, and its model: always shown. The model only as a real source says it: the
   // agent's own options, environment or settings file, or its own conversation record (the model
   // that wrote its latest reply), else Claude Code's start banner, labelled so. Where none says, "model not reported".
-  const modelLine = (a) => [a.vendor, a.model ? a.model : "model not reported"].filter(Boolean).join(" · ");
+  // The model: as read. Before Claude Code's start banner has shown (or while any agent is
+  // starting), "starting", never "not reported". Stopped with none ever read: nothing. The engine
+  // keeps the last model read after an agent stops.
+  const modelWord = (a) => {
+    if (a.model) return a.model;
+    if (!a.running) return "";
+    if (a.state === "starting" || (a.kind_name === "Claude Code" && !a.agent_version)) return "starting";
+    return "model not reported";
+  };
+  const modelLine = (a) => [a.vendor, modelWord(a)].filter(Boolean).join(" · ");
   // The agent's whole screen fits its pane, as a terminal shows it: the type is made smaller (to
   // a floor) rather than the screen scrolled, so a redraw from its top never jumps out of view.
   let fitFor = "";
@@ -807,6 +816,24 @@
     term.style.fontSize = (13 * k).toFixed(2) + "px"; term.style.lineHeight = (Math.floor(20 * k * 100) / 100) + "px";
   }
   new ResizeObserver(() => { fitFor = ""; if (state && state.screen) fitTerm(state.screen); }).observe(term);
+  // Start again, for an agent that has stopped: as the terminal's own key for it. Said on the line.
+  const againBusy = new Set();
+  function startAgain(a) {
+    if (!state || !state.typing || againBusy.has(a.key)) return;
+    againBusy.add(a.key); headSign = ""; drawConversation();
+    fetch("send", { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token: state.typing, run: state.run, agent: a.key, text: "", agreed: false, again: true }), signal: AbortSignal.timeout(10000) })
+      .then((r) => r.json().catch(() => ({ words: "No answer from Lillignode." })))
+      .then((heard) => said(heard.words || "", null, projKey(a)))
+      .catch(() => said("No answer from Lillignode; it is not known whether " + a.name + " was started again.", null, projKey(a)))
+      .finally(() => { againBusy.delete(a.key); headSign = ""; drawConversation(); });
+  }
+  function againButton(a, cls) {
+    const b = btn(againBusy.has(a.key) ? "Starting…" : "Start again", cls, () => startAgain(a), state && state.typing ? "" : "This page cannot start your agents again.");
+    b.title = "Start " + a.name + " again in " + (a.folder_shown || a.folder || "its folder");
+    b.classList.add("again");
+    return b;
+  }
   // The header's buttons, kept from one redraw to the next while they would be the same: a press
   // and its release must land on one button, or the click is lost while the agent redraws.
   let headBtns = [], headSign = "";
@@ -815,9 +842,10 @@
     const a = state && state.agents.find((x) => x.key === key);
     if (!a) { chead.replaceChildren(); headBtns = []; headSign = ""; term.replaceChildren(h("span", "note", state && state.agents.length ? "Choose an agent." : "No agents yet.")); drawn = null; drawComposer(null); return; }
     const now = () => (state && state.agents.find((x) => x.key === key)) || a;
-    const btnSign = [key, a.name, a.lead ? 1 : 0, a.running ? 1 : 0, teams && teams.starting ? 1 : 0, teams && teams.about ? 1 : 0, a.folder_shown || a.folder || ""].join("\u0001");
+    const btnSign = [key, a.name, a.lead ? 1 : 0, a.running ? 1 : 0, againBusy.has(key) ? 1 : 0, state && state.typing ? 1 : 0, teams && teams.starting ? 1 : 0, teams && teams.about ? 1 : 0, a.folder_shown || a.folder || ""].join("\u0001");
     if (btnSign !== headSign) {
       headSign = btnSign; headBtns = [];
+      if (!a.running) headBtns.push(againButton(a, "pri"));
       if (teams && teams.starting && a.running) { const sv = btn("Save as setup", "qui", () => saveSetup(now())); sv.title = "Keep the crew running in " + (a.folder_shown || a.folder) + " as a setup you can start again"; headBtns.push(sv); }
       if (a.lead) { const w = btn(a.name + "'s work", "qui", () => { workFor = key; boardSign = ""; document.body.classList.add("view-board"); document.body.classList.remove("view-agent"); drawBoard(); }); w.title = "What " + a.name + " was asked, handed off, and what is still out"; headBtns.push(w); }
       // Pass 6, screen 3: another agent for this agent's crew, in its folder.
@@ -877,7 +905,19 @@
         if (atBottom) toLatest(); else showLatest(true);
       }
     }
+    drawStopped(a);
     drawComposer(a);
+  }
+  // In the pane, under its screen: a stopped agent says so, with Start again beside it.
+  function drawStopped(a) {
+    let bar = $("stopped");
+    if (!bar) { bar = h("div", "stopbar"); bar.id = "stopped"; bar.setAttribute("role", "status"); term.after(bar); }
+    if (a.running) { bar.hidden = true; bar.replaceChildren(); bar.dataset.sig = ""; return; }
+    const sig = [a.key, a.state, a.words || "", againBusy.has(a.key) ? 1 : 0, state && state.typing ? 1 : 0].join("");
+    bar.hidden = false;
+    if (bar.dataset.sig === sig) return;
+    bar.dataset.sig = sig;
+    bar.replaceChildren(sign(stateOf(a)), h("span", "", a.name + (a.words ? ": " + a.words : " has stopped.")), againButton(a, "pri"));
   }
 
   // The message box: only where the settings let this page type. From its first letter the
@@ -1091,7 +1131,10 @@
       ["Last heard from", heardAgo == null ? "not yet" : short(heardAgo) === "now" ? "just now" : short(heardAgo) + " ago"],
     ]) facts.append(h("dt", "", label), h("dd", "", value));
     sheet.append(facts);
-    const servers = h("div", "about-part"); servers.append(h("h3", "", "Tool servers, plugins and tools"), h("p", "d", "Reading\u2026"));
+    const servers = h("div", "about-part"); servers.append(h("h3", "", "Tool servers and plugins"), h("p", "d", "Reading\u2026"));
+    const skills = h("div", "about-part"); skills.append(h("h3", "", "Skills"), h("p", "d", "Reading\u2026"));
+    const hooks = h("div", "about-part"); hooks.append(h("h3", "", "Hooks"), h("p", "d", "Reading\u2026"));
+    const tasks = h("div", "about-part"); tasks.append(h("h3", "", "Scheduled and automated tasks"), h("p", "d", "Reading\u2026"));
     const files = h("div", "about-part"); files.append(h("h3", "", "Files it reads"), h("p", "d", "Reading\u2026"));
     const work = h("div", "about-part"); work.append(h("h3", "", "Finished work and hand-offs"));
     const mineCard = (c) => [a.label, a.name].includes(c.from) || [a.label, a.name].includes(c.to) || c.to_label === a.label;
@@ -1108,25 +1151,27 @@
       work.append(row);
       if (f && f.path) work.append(openSaid(c));
     }
-    sheet.append(servers, files, work, h("p", "d", "Read only. Nothing on this page changes a setting."));
+    sheet.append(servers, skills, hooks, tasks, files, work, h("p", "d", "Read only. Nothing on this page changes a setting."));
     review.replaceChildren(sheet); review.hidden = false;
     review.onclick = (e) => { if (e.target === review) closeReview(); };
     fetch("about?agent=" + a.key, { cache: "no-store", signal: AbortSignal.timeout(10000) })
       .then((r) => (r.ok ? r.json() : r.text().then((t) => ({ problem: t }))))
       .then((x) => {
-        servers.replaceChildren(h("h3", "", "Tool servers, plugins and tools"));
+        servers.replaceChildren(h("h3", "", "Tool servers and plugins"));
         if (x.servers_problem || x.problem) servers.append(h("p", "d", x.servers_problem || x.problem));
         for (const sv of x.servers || []) { const row = h("div", "li"); row.append(h("b", "", sv.name), h("span", "d", sv.scope + " \u00b7 " + sv.state), h("span", "d mono", sv.program)); servers.append(row); }
         if (x.servers && !x.servers.length && !x.servers_problem) servers.append(h("p", "d", "None in " + (x.servers_from || "its settings") + "."));
         else if (x.servers_from) servers.append(h("p", "d", "As " + x.servers_from + " list them."));
-        if (teams && teams.connector && (a.kind === "claude-code" || a.kind === "codex")) {
-          servers.append(h("h4", "", "Lillignode's own connector, while Lillignode runs it"));
-          for (const tl of x.connector_tools || []) { const row = h("div", "li"); row.append(h("b", "mono", tl.name), h("span", "d", tl.what)); servers.append(row); }
-        }
         if (x.plugins && x.plugins.length) {
           servers.append(h("h4", "", "Plugins"));
           for (const p of x.plugins) { const row = h("div", "li"); row.append(h("b", "", p.name), h("span", "d", p.state)); servers.append(row); }
         } else if (a.kind === "claude-code") servers.append(h("p", "d", "No plugins in its settings."));
+        for (const [part, list, unread] of [[skills, x.skills, "Lillignode does not know where this program keeps its skills."], [hooks, x.hooks, "Lillignode does not know where this program keeps its hooks."], [tasks, x.tasks, null]]) {
+          part.replaceChildren(part.firstChild);
+          if (list == null) { part.append(h("p", "d", unread)); continue; }
+          if (!list.length) { part.append(h("p", "d", "None found.")); continue; }
+          for (const n of list) { const row = h("div", "li"); row.append(h("b", "", n.name), h("span", "d", [n.what, n.whose].filter(Boolean).join(" \u00b7 "))); part.append(row); }
+        }
         files.replaceChildren(h("h3", "", "Files it reads"));
         const list = x.files || [];
         if (!list.length) files.append(h("p", "d", x.problem || "None found where " + (a.kind_name || "it") + " reads them."));
@@ -1138,7 +1183,7 @@
           files.append(row);
         });
       })
-      .catch(() => { servers.replaceChildren(h("h3", "", "Tool servers it can call"), h("p", "d", "Lillignode did not answer.")); files.replaceChildren(h("h3", "", "Files it reads")); });
+      .catch(() => { servers.replaceChildren(h("h3", "", "Tool servers and plugins"), h("p", "d", "Lillignode did not answer.")); for (const p of [skills, hooks, tasks]) p.replaceChildren(p.firstChild); files.replaceChildren(h("h3", "", "Files it reads")); });
   }
   // One of its files, as text, read only; Back returns to About.
   function readAboutFile(a, i, f) {
@@ -1708,9 +1753,19 @@
       said(was && was[0] ? was[0] : "", null, k);
     }
     // Said plainly when it could not answer: the question stays on its card for the person.
+    // Its words follow what the Board shows: its card while it still asks; Start again once it has stopped.
     for (const ev of events.filter((e) => e.what === "trust-not-answered")) {
       const a = state ? state.agents.find((x) => x.key === ev.agent || x.label === ev.label) : null;
-      if (a) said("Lillignode could not answer " + a.name + "'s trust question. Answer it on its card.", null, projKey(a));
+      if (!a) continue;
+      if (a.running && a.needs_you) said("Lillignode could not answer " + a.name + "'s trust question. It is on the Board: choose Yes or No on its card.", null, projKey(a));
+      else if (!a.running) said(a.name + " stopped at its trust question, so it did not start. Start it again from its pane.", null, projKey(a));
+      else said("Lillignode could not answer " + a.name + "'s trust question. Open " + a.name + " to answer it in its pane.", null, projKey(a));
+    }
+    // An option chosen on a card that Lillignode did not press: its cursor was never seen on it.
+    for (const ev of events.filter((e) => e.what === "choice-not-pressed")) {
+      const a = state ? state.agents.find((x) => x.key === ev.agent || x.label === ev.label) : null;
+      if (!a) continue;
+      said("Lillignode did not press Enter for " + a.name + ": its screen never showed that option chosen. Its question is still on its card.", null, projKey(a));
     }
     // A project's first words: sent once its lead was ready, or put back in its box with why.
     for (const ev of events.filter((e) => e.what === "first-message-sent" || e.what === "first-message-not-sent")) {
@@ -1789,6 +1844,12 @@
     can.append(h("p", "d", words));
     sheet.append(can);
     sheet.append(toolServers());
+    if (teams && teams.connector_tools && teams.connector_tools.length) {
+      const ct = h("div", "grp");
+      ct.append(h("p", "h3", "Lillignode's own tools for Claude Code and Codex"), h("p", "d", "While Lillignode runs them, each agent can call these. None makes anything happen until you press a card's button."));
+      for (const tl of teams.connector_tools) { const row = h("div", "li"); row.append(h("b", "mono", tl.name), h("span", "d", tl.what)); ct.append(row); }
+      sheet.append(ct);
+    }
     help.replaceChildren(sheet); help.hidden = false;
     help.onclick = (e) => { if (e.target === help) closeHelp(); };
     sw.focus();

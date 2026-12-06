@@ -116,12 +116,12 @@ fn tools() -> Value {
                     "wait": { "type": "boolean", "description": "With options: wait here for the person's choice (up to ten minutes) and get it as this tool's result. Otherwise it comes back to you later as one line." },
                     "finished": {
                         "type": "object",
-                        "description": "For a result: finished work, as a record. With waits true it is a card for the person to accept or send back; with waits false it is a quiet line on their Board. Set waits true when the person asked for this work and will want to check it.",
+                        "description": "For a result: finished work, as a record. With waits true it is a card for the person to accept or send back. With waits false nothing waits on them: on their Board it is a result card (its title, one line, and Open first) when they asked you for the work from the page, otherwise one Finished line; either opens this record. Set waits true when the person asked for this work and will want to check it.",
                         "properties": {
                             "asked": { "type": "string" }, "why": { "type": "string" }, "changed": { "type": "string" },
                             "before": { "type": "string" }, "after": { "type": "string" }, "checked": { "type": "string" },
                             "path": { "type": "string", "description": "Where the work is, in full." },
-                            "waits": { "type": "boolean", "description": "True when the person asked for this work and will want to check it: a card for them to accept or send back. False: a quiet line on the Board that opens this record." }
+                            "waits": { "type": "boolean", "description": "True when the person asked for this work and will want to check it: a card for them to accept or send back. False: nothing waits on them; a result card (or, when they did not ask you for it, one Finished line) on the Board that opens this record." }
                         },
                         "additionalProperties": false
                     }
@@ -330,12 +330,13 @@ fn raise_card(
     let file = crate::handoff::propose_with(state, TO_YOU, seat, key, &text, checked.as_ref())?;
     let waits_for_choice = checked.as_ref().is_some_and(|e| e["wait"] == true);
     if !waits_for_choice {
-        // Said as it was done: finished work that does not wait is a quiet line, not a card.
+        // Said as it was done: finished work that does not wait is a result card or a line, never a card that waits.
         let finished = checked.as_ref().map(|e| &e["finished"]).filter(|f| !f.is_null());
         return Ok(match finished {
             Some(f) if f["waits"] == false => format!(
-                "Recorded: a quiet line on the person's Board, \"Finished: {title}\", that opens this record. \
-                 Nothing waits on the person and nothing was sent to anyone."
+                "Recorded: \"{title}\" is on the person's Board as a result card (or, if they did not ask you \
+                 for it, a Finished line) that opens this record. Nothing waits on the person and nothing was \
+                 sent to anyone."
             ),
             Some(_) => "Raised: a card waits on the person's Board, for them to accept or send back. Nothing \
                         was sent to anyone."
@@ -662,7 +663,7 @@ mod tests {
         let waits = &raise["inputSchema"]["properties"]["finished"]["properties"]["waits"];
         let said = waits["description"].as_str().unwrap_or("");
         assert!(said.contains("the person asked for this work and will want to check it"), "{said}");
-        assert!(said.contains("quiet line on the Board"), "{said}");
+        assert!(said.contains("result card") && !said.contains("quiet line"), "{said}");
     }
 
     #[test]
@@ -787,7 +788,7 @@ mod tests {
         assert_eq!(r["isError"], true, "a hand-off to the person is a card, not a hand-off");
     }
 
-    /// What raise_card answers says what was done: a quiet line for finished
+    /// What raise_card answers says what was done: a result card for finished
     /// work that does not wait, a card only where one waits.
     #[test]
     fn raise_card_says_what_really_happened() {
@@ -809,7 +810,8 @@ mod tests {
             json!({ "kind": "result", "title": "note.txt", "finished": { "asked": "a file", "waits": false } }),
         );
         assert!(!quiet.contains("card waits"), "{quiet}");
-        assert!(quiet.contains("quiet line") && quiet.contains("Nothing waits on the person"), "{quiet}");
+        assert!(quiet.contains("result card") && quiet.contains("Nothing waits on the person"), "{quiet}");
+        assert!(!quiet.contains("quiet line"), "{quiet}");
         let card = said(
             json!({ "kind": "result", "title": "plan.txt", "finished": { "asked": "a plan", "waits": true } }),
         );

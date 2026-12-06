@@ -69,6 +69,11 @@ pub struct Question {
     /// A menu without numbers: chosen by moving to an option and pressing
     /// Enter, as Claude Code 2.1.332 asks whether to trust a folder.
     pub by_arrows: bool,
+    /// In a menu without numbers: which option its cursor is on now, as
+    /// read from the screen. Lillignode presses Enter in such a menu only
+    /// once this is the option it means to choose.
+    #[serde(skip)]
+    pub cursor: Option<usize>,
 }
 
 /// A line without the box an agent draws around it.
@@ -172,6 +177,7 @@ pub fn read(screen: &str) -> Question {
         about: None,
         folder: None,
         by_arrows: false,
+        cursor: None,
     };
     let lines: Vec<&str> = screen.lines().collect();
     let last_text = lines.iter().rposition(|l| !plain(l).is_empty()).unwrap_or(0);
@@ -285,6 +291,7 @@ pub fn read(screen: &str) -> Question {
         about: trust.is_some().then_some(TRUST_FOLDER),
         folder,
         by_arrows: false,
+        cursor: None,
     }
 }
 
@@ -420,6 +427,7 @@ fn read_arrow_menu(lines: &[&str], (first, end, at): (usize, usize, usize)) -> O
         about: trust.as_ref().map(|_| TRUST_FOLDER),
         folder: trust.and_then(|(_, f)| f),
         by_arrows: true,
+        cursor: Some(cursor),
     })
 }
 
