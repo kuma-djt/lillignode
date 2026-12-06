@@ -977,14 +977,14 @@ fn main() {
     std::fs::write(sb.state.join("config.json"), r#"{ "menu_keys": ["ctrl+c"] }"#).unwrap();
     let mut s = Session::start(&sb);
     s.expect(
-        "unusable settings: says so, leading with the fix",
-        "To fix your settings file: pick another menu key than \"ctrl+c\"; agents need it.",
+        "unusable settings: says what it means and the fix",
+        "Page off; to fix settings: pick another menu key than \"ctrl+c\"; agents need it.",
     );
     s.expect("unusable settings: falls back to keys that work", "Ctrl+Q or F12: Lillignode menu");
     let tail = s.quit("quit", true);
     check(
         "settings problem is repeated after closing",
-        tail.contains("Earlier, on starting: To fix your settings file"),
+        tail.contains("Earlier, on starting: Page off; to fix settings"),
         "not repeated",
     );
     std::fs::remove_file(sb.state.join("config.json")).unwrap();
