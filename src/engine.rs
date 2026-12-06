@@ -440,8 +440,9 @@ struct Notes {
     /// Waiting to be typed: to which agent (its key number), and the line.
     waiting: Vec<(u64, String, std::time::Instant)>,
     /// Hand-offs sent and watched for their receiver finishing: card id,
-    /// receiver's key number, sender's name, receiver's name, and whether
-    /// the receiver has been seen working since.
+    /// receiver's key number, sender's name, receiver's name, whether the
+    /// receiver has been seen working since, when watching began, the
+    /// sender's key number, and the time watching began.
     watched: Vec<Watched>,
     /// Cards already watched, so none is watched twice.
     seen: std::collections::HashSet<String>,
@@ -460,6 +461,9 @@ struct Crew {
     /// Each project's goal: the person's first words to it, as the projects
     /// record keeps them. None: the record has none.
     goals: std::collections::HashMap<std::path::PathBuf, Option<String>>,
+    /// Agents not briefed at start that have since been told their goal and
+    /// crew, in the first crew message typed to them.
+    briefed: std::collections::HashSet<u64>,
 }
 
 /// The longest goal kept: the first words the person sent a project.
@@ -569,7 +573,7 @@ struct Lead {
 /// A hand-off being watched until its receiver finishes: the card, the
 /// receiver's key and name, the words, whether the receiver was busy, when
 /// it was sent, and the sender's key.
-type Watched = (String, u64, String, String, bool, std::time::Instant, Option<u64>);
+type Watched = (String, u64, String, String, bool, std::time::Instant, Option<u64>, SystemTime);
 
 pub struct Engine<B: AgentBackend> {
     /// The open agents and what became of each.
@@ -817,6 +821,7 @@ impl<B: AgentBackend> Engine<B> {
             talks: std::collections::HashMap::new(),
             members: None,
             goals: std::collections::HashMap::new(),
+            briefed: std::collections::HashSet::new(),
         });
     }
 
@@ -904,8 +909,65 @@ impl<B: AgentBackend> Engine<B> {
         }
         let _ = crate::projects::set_goal(self.state_folder().as_deref(), &folder, &goal);
         if let Some(crew) = self.crew.as_mut() {
-            crew.goals.insert(folder, Some(goal));
+            crew.goals.insert(folder.clone(), Some(goal.clone()));
         }
+        // The project's other agents started before these words: told the goal now.
+        let others: Vec<u64> = self
+            .ws
+            .entries()
+            .iter()
+            .filter(|e| e.saved.folder == folder && e.key() != agent)
+            .map(|e| e.key().number())
+            .collect();
+        for other in others {
+            self.crew_note(other, &format!("The person set this project's goal: \"{goal}\""));
+        }
+    }
+
+    /// A crew message as it is typed: its sender's name first and, for a
+    /// receiver not briefed at start (any but Claude Code, which reads the
+    /// connector's start instructions) the first time, its project's goal
+    /// and crew in the same message.
+    fn crew_words(&mut self, card: &crate::handoff::Card, words: String) -> String {
+        let Some((_, _, folder, agent)) = self.crew.as_ref().and_then(|_| self.crew_pair(card)) else {
+            return words;
+        };
+        let from = card.from.as_deref().and_then(|f| self.agent_name(f)).unwrap_or_default();
+        let said = format!("[From {from}, through Lillignode] {words}");
+        let briefed_at_start =
+            self.ws.entries().iter().any(|e| e.key().number() == agent && e.kind() == AgentKind::ClaudeCode);
+        if briefed_at_start || !self.crew.as_mut().expect("checked").briefed.insert(agent) {
+            return said;
+        }
+        let goal = self.goal_of(&folder);
+        let lead = self.ws.lead_of(&folder).map(|k| k.number());
+        let crew: Vec<String> = self
+            .ws
+            .entries()
+            .iter()
+            .filter(|e| e.saved.folder == folder)
+            .map(|e| {
+                let n = e.key().number();
+                format!(
+                    "{}, {}{}{}",
+                    note_name(&e.label()),
+                    e.kind().shown_name(&e.saved.command),
+                    if Some(n) == lead { ", the lead" } else { "" },
+                    if n == agent { " (you)" } else { "" }
+                )
+            })
+            .collect();
+        format!(
+            "[From Lillignode, told once] Your project: {}. {} The crew in this project: {}.
+
+{said}",
+            crate::agent_settings::shown_path(&folder),
+            goal.map_or_else(
+                || "The person has not said the project's goal yet.".to_string(),
+                |g| format!("The project's goal, the end intent all your work serves: \"{g}\"."),
+            ),
+            crew.join("; ")
+        )
     }
 
     /// A hand-off between two open agents of one project, from a sender tied
@@ -1242,16 +1304,28 @@ impl<B: AgentBackend> Engine<B> {
         let working =
             |e: &Entry| matches!(e.own_status(), Some(AgentStatus::Working | AgentStatus::WorkingQuiet(_)));
         let mut finished: Vec<(u64, String)> = Vec::new();
+        // Hand-offs between open agents: from, to, and when each was made.
+        let between: Vec<(u64, u64, SystemTime)> = match &self.handoffs {
+            Some((cards, _)) => cards
+                .cards
+                .iter()
+                .filter_map(|c| {
+                    let from = c.from.as_deref().and_then(|f| self.handoff_target(f))?;
+                    Some((from.number(), self.handoff_target(&c.to)?.number(), c.made_at))
+                })
+                .collect(),
+            None => Vec::new(),
+        };
         {
             let notes = self.notes.as_mut().expect("checked");
             for (id, agent, from, to, from_key) in sent {
                 if notes.seen.insert(id.clone()) {
-                    notes.watched.push((id, agent, from, to, false, clock, from_key));
+                    notes.watched.push((id, agent, from, to, false, clock, from_key, SystemTime::now()));
                 }
             }
             let entries = self.ws.entries();
             let (tell, crew) = (self.tell, self.crew.is_some());
-            notes.watched.retain_mut(|(_, agent, from, to, seen_working, since, from_key)| {
+            notes.watched.retain_mut(|(_, agent, from, to, seen_working, since, from_key, began)| {
                 let Some(e) = entries.iter().find(|e| e.key().number() == *agent) else { return false };
                 if clock.duration_since(*since) > WATCH_FOR || !e.is_running() {
                     return false;
@@ -1261,9 +1335,12 @@ impl<B: AgentBackend> Engine<B> {
                     return true;
                 }
                 if *seen_working && free(e) {
-                    // Crew talk: to the sender, without a card, whatever tell_sender says.
+                    // Crew talk: to the sender, without a card, whatever tell_sender says,
+                    // unless the receiver has already handed work back to it.
                     let sender = from_key.filter(|s| crew && *s != *agent);
-                    if let Some(s) = sender {
+                    let handed_back =
+                        |s: &u64| between.iter().any(|(f, t, at)| f == agent && t == s && at >= began);
+                    if let Some(s) = sender.filter(|s| !handed_back(s)) {
                         finished.push((s, format!("{to} has finished your hand-off.")));
                     }
                     // To the lead of the receiver's crew, when that is not the receiver itself
@@ -2154,6 +2231,11 @@ impl<B: AgentBackend> Engine<B> {
                 continue;
             }
             self.draft_waits.remove(&id);
+            let card = self.handoffs.as_ref().and_then(|(c, _)| c.cards.iter().find(|c| c.id == id).cloned());
+            let words = match card {
+                Some(card) => self.crew_words(&card, words),
+                None => words,
+            };
             let outcome = self.send_handoff(agent, &to, words);
             let Some((cards, _)) = &mut self.handoffs else { return };
             let Some(card) = cards.get_mut(&id) else { continue };
@@ -6228,6 +6310,79 @@ mod crew_tests {
         assert!(propose(&mut e, &root2, "c", "b", "Do: read the logs", 0).is_some());
         let _ = std::fs::remove_dir_all(root);
         let _ = std::fs::remove_dir_all(root2);
+    }
+
+    /// Every crew message is typed with its sender's name. The first one
+    /// to an agent not briefed at start (any but Claude Code, which reads
+    /// the connector's start instructions) carries the project's goal and
+    /// crew in the same message; later ones do not. A Claude Code receiver
+    /// is never briefed again.
+    #[test]
+    fn crew_messages_name_their_sender_and_brief_an_unbriefed_receiver_once() {
+        let (mut e, sent, root) = crew_of(&["a", "b"], Some(Bounds::default()));
+        e.start_new("cc", Vec::new(), AgentKind::ClaudeCode, root.join("work")).unwrap();
+        e.ws.handle(AgentEvent::Output(AgentId(3), b"\x1b]7501;state=idle\x1b\\".to_vec()));
+        e.ws.give_seat_key("Claude Code", "key-Claude Code");
+        let a = key_of(&e, "a");
+        let _ = e.type_from_page(a, "Build a recipe tracker".into(), vec![], false).unwrap();
+        let first = propose(&mut e, &root, "a", "b", "Do: write the parser", 0).unwrap();
+        e.handoff_act(&first.id, &first.check(), "approve-project", SystemTime::now()).unwrap();
+        let later = SystemTime::now() + Duration::from_secs(60);
+        e.tend_handoffs(later, Instant::now() + Duration::from_secs(60));
+        let second = propose(&mut e, &root, "a", "b", "Do: test the parser", 31).unwrap();
+        let to_cc = propose(&mut e, &root, "a", "Claude Code", "Do: review the parser", 32).unwrap();
+        assert!(passed(&e, &second.id), "{:?}", state_of(&e, &second.id));
+        assert!(passed(&e, &to_cc.id), "{:?}", state_of(&e, &to_cc.id));
+        e.tend_handoffs(later + Duration::from_secs(60), Instant::now() + Duration::from_secs(140));
+        let to_b = typed_to(&sent, 2).join("\n");
+        assert!(to_b.contains("[From a (work), through Lillignode] Do: write the parser"), "{to_b}");
+        assert!(to_b.contains("[From a (work), through Lillignode] Do: test the parser"), "{to_b}");
+        assert_eq!(to_b.matches("Build a recipe tracker").count(), 1, "the goal once: {to_b}");
+        assert_eq!(to_b.matches("The crew in this project:").count(), 1, "the crew once: {to_b}");
+        assert!(to_b.contains("Claude Code (work), Claude Code"), "{to_b}");
+        let to_cc = typed_to(&sent, 3).join("\n");
+        assert!(to_cc.contains("[From a (work), through Lillignode] Do: review the parser"), "{to_cc}");
+        assert!(!to_cc.contains("Build a recipe tracker"), "Claude Code was briefed at start: {to_cc}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// The sender is not told "finished your hand-off" when the receiver
+    /// already answered it with a hand-off back to the sender.
+    #[test]
+    fn the_sender_is_not_told_finished_when_the_receiver_handed_work_back() {
+        use crate::handoff::CardState;
+        let (mut e, sent, root) = crew_of(&["a", "b"], Some(Bounds::default()));
+        let card = propose(&mut e, &root, "b", "a", "Do: look at the login page", 0).unwrap();
+        if let Some((cards, _)) = &mut e.handoffs {
+            cards.get_mut(&card.id).unwrap().state =
+                CardState::Sent { at: SystemTime::now(), to_label: "a (work)".into() };
+        }
+        e.tend_notes(Instant::now());
+        e.ws.handle(AgentEvent::Output(AgentId(1), b"\x1b]7501;state=working\x1b\\".to_vec()));
+        e.tend_notes(Instant::now());
+        propose(&mut e, &root, "a", "b", "Done: the login page is fixed", 1).unwrap();
+        e.ws.handle(AgentEvent::Output(AgentId(1), b"\x1b]7501;state=idle\x1b\\".to_vec()));
+        e.tend_notes(Instant::now());
+        e.tend_notes(Instant::now());
+        let to_b = typed_to(&sent, 2);
+        assert!(!to_b.iter().any(|t| t.contains("has finished your hand-off")), "{to_b:?}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// An agent started before the person's first words to its project
+    /// is told the goal in one line once those words set it.
+    #[test]
+    fn an_agent_started_before_the_goal_is_told_it_when_it_is_set() {
+        let (mut e, sent, root) = crew_of(&["a", "b"], Some(Bounds::default()));
+        let a = key_of(&e, "a");
+        let _ = e.type_from_page(a, "Build a recipe tracker".into(), vec![], false).unwrap();
+        let _ = e.type_from_page(a, "Now add search".into(), vec![], false).unwrap();
+        e.tend_notes(Instant::now());
+        e.tend_notes(Instant::now());
+        let to_b = typed_to(&sent, 2).join("\n");
+        assert_eq!(to_b.matches("Build a recipe tracker").count(), 1, "{to_b}");
+        assert!(!to_b.contains("Now add search"), "{to_b}");
+        let _ = std::fs::remove_dir_all(root);
     }
 
     /// When the receiver has worked on a hand-off and stopped, its
