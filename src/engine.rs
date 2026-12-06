@@ -966,7 +966,10 @@ impl<B: AgentBackend> Engine<B> {
             crate::agent_settings::shown_path(&folder),
             goal.map_or_else(
                 || "The person has not said the project's goal yet.".to_string(),
-                |g| format!("The project's goal, the end intent all your work serves: \"{g}\"."),
+                |g| {
+                    let stop = if g.ends_with(['.', '!', '?']) { "" } else { "." };
+                    format!("The project's goal, the end intent all your work serves: \"{g}\"{stop}")
+                },
             ),
             crew.join("; ")
         )
@@ -6320,7 +6323,7 @@ mod crew_tests {
         e.ws.handle(AgentEvent::Output(AgentId(3), b"\x1b]7501;state=idle\x1b\\".to_vec()));
         e.ws.give_seat_key("Claude Code", "key-Claude Code");
         let a = key_of(&e, "a");
-        let _ = e.type_from_page(a, "Build a recipe tracker".into(), vec![], false).unwrap();
+        let _ = e.type_from_page(a, "Build a recipe tracker.".into(), vec![], false).unwrap();
         let first = propose(&mut e, &root, "a", "b", "Do: write the parser", 0).unwrap();
         e.handoff_act(&first.id, &first.check(), "approve-project", SystemTime::now()).unwrap();
         let later = SystemTime::now() + Duration::from_secs(60);
@@ -6334,6 +6337,10 @@ mod crew_tests {
         assert!(to_b.contains("[From a (work), through Lillignode] Do: write the parser"), "{to_b}");
         assert!(to_b.contains("[From a (work), through Lillignode] Do: test the parser"), "{to_b}");
         assert_eq!(to_b.matches("Build a recipe tracker").count(), 1, "the goal once: {to_b}");
+        assert!(
+            !to_b.contains(".\".") && to_b.contains("\"Build a recipe tracker.\" The crew"),
+            "one full stop: {to_b}"
+        );
         assert_eq!(to_b.matches("The crew in this project:").count(), 1, "the crew once: {to_b}");
         assert!(to_b.contains("Claude Code (work), Claude Code"), "{to_b}");
         let to_cc = typed_to(&sent, 3).join("\n");
