@@ -34,8 +34,6 @@ impl Default for Bounds {
 pub enum Held {
     /// The person pressed Pause.
     Paused,
-    /// The person pressed Stop on the held card.
-    Stopped,
     /// As many crew messages as the bound allows were passed.
     Messages,
     /// The same two agents passed the bound's messages in a row.
@@ -49,7 +47,6 @@ impl Held {
     pub fn words(&self, b: &Bounds, limit: usize) -> String {
         match self {
             Held::Paused => "paused by you".into(),
-            Held::Stopped => "stopped by you".into(),
             Held::Messages => format!("{limit} crew messages were passed, the most allowed"),
             Held::Turns(a, z) => format!("{a} and {z} went back and forth {} times", b.turns),
             Held::NoProgress => {
@@ -58,9 +55,9 @@ impl Held {
         }
     }
 
-    /// A bound reached, as opposed to the person's own Pause or Stop.
+    /// A bound reached, as opposed to the person's own Pause.
     pub fn is_bound(&self) -> bool {
-        !matches!(self, Held::Paused | Held::Stopped)
+        *self != Held::Paused
     }
 }
 
@@ -195,8 +192,8 @@ impl Talk {
         held
     }
 
-    /// A message from `from` to `to` was passed. Its number in the count.
-    pub fn passed(&mut self, from: &str, to: &str, newest: Option<SystemTime>) -> usize {
+    /// A message from `from` to `to` was passed.
+    pub fn passed(&mut self, from: &str, to: &str, newest: Option<SystemTime>) {
         self.count += 1;
         let pair = Self::pair_of(from, to);
         if self.pair.as_ref() == Some(&pair) {
@@ -211,7 +208,6 @@ impl Talk {
         if newest.is_some() {
             self.seen_change = newest;
         }
-        self.count
     }
 
     /// Something came of the talk that is not a file: a finished record.
@@ -234,10 +230,6 @@ impl Talk {
         if self.held.is_none() {
             self.held = Some(Held::Paused);
         }
-    }
-
-    pub fn stop(&mut self) {
-        self.held = Some(Held::Stopped);
     }
 }
 
@@ -325,7 +317,8 @@ mod tests {
         for i in 0..20u64 {
             let (f, to) = (names[i as usize % 3], names[(i as usize + 1) % 3]);
             assert_eq!(t.check(f, to, at(i + 1), &b), None, "message {}", i + 1);
-            assert_eq!(t.passed(f, to, at(i + 1)), i as usize + 1);
+            t.passed(f, to, at(i + 1));
+            assert_eq!(t.count, i as usize + 1);
         }
         assert_eq!(t.check("a", "b", at(99), &b), Some(Held::Messages));
         assert_eq!(t.check("c", "a", at(100), &b), Some(Held::Messages), "held stays held");
@@ -389,9 +382,9 @@ mod tests {
         assert_eq!(record.check("a", "b", at(5), &b), None);
     }
 
-    /// Pause holds at once, and Keep going lifts it; Stop holds until lifted.
+    /// Pause holds at once, and Keep going lifts it.
     #[test]
-    fn pause_and_stop_hold_until_lifted() {
+    fn pause_holds_until_lifted() {
         let b = Bounds::default();
         let mut t = Talk::new(&b);
         t.pause();
@@ -399,8 +392,6 @@ mod tests {
         assert!(!Held::Paused.is_bound());
         t.keep_going(&b);
         assert_eq!(t.check("a", "b", at(1), &b), None);
-        t.stop();
-        assert_eq!(t.check("a", "b", at(2), &b), Some(Held::Stopped));
     }
 
     #[test]

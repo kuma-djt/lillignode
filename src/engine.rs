@@ -826,6 +826,7 @@ impl<B: AgentBackend> Engine<B> {
     }
 
     /// A line from Lillignode to an agent, as information: typed once it is free.
+    /// The line is Lillignode's own words, control characters taken out.
     fn crew_note(&mut self, agent: u64, line: &str) {
         let Some(notes) = self.notes.as_mut() else { return };
         let line: String = line.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
@@ -1255,13 +1256,7 @@ impl<B: AgentBackend> Engine<B> {
             return;
         }
         let Some(key) = self.handoff_target(from) else { return };
-        let Some(notes) = self.notes.as_mut() else { return };
-        let what: String = what.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
-        notes.waiting.push((
-            key.number(),
-            format!("[From Lillignode, for your information; nothing to do] {what}"),
-            std::time::Instant::now(),
-        ));
+        self.crew_note(key.number(), what);
     }
 
     /// Types each waiting note once its agent is free: running, its own
@@ -1339,9 +1334,9 @@ impl<B: AgentBackend> Engine<B> {
                     // Crew talk: to the sender, without a card, whatever tell_sender says,
                     // unless the receiver has already handed work back to it.
                     let sender = from_key.filter(|s| crew && *s != *agent);
-                    let handed_back =
-                        |s: &u64| between.iter().any(|(f, t, at)| f == agent && t == s && at >= began);
-                    if let Some(s) = sender.filter(|s| !handed_back(s)) {
+                    if let Some(s) = sender
+                        .filter(|s| !between.iter().any(|(f, t, at)| f == agent && t == s && at >= began))
+                    {
                         finished.push((s, format!("{to} has finished your hand-off.")));
                     }
                     // To the lead of the receiver's crew, when that is not the receiver itself
