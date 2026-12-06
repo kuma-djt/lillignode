@@ -750,7 +750,7 @@ pub fn load(dir: &Path) -> (Config, Option<String>) {
         },
     };
     let problem = format!(
-        "The page is off; to fix settings: {fix}. Until then none of the settings file is used: every setting \
+        "Page off; to fix settings: {fix}. Until then none of the settings file is used: every setting \
          is at its default ({} opens the menu), and the file was not changed. It is {}.",
         config.menu_keys_label(),
         path.display()
@@ -1165,7 +1165,7 @@ mod tests {
         // What it means comes first, then how to fix it, in one sentence.
         assert!(
             problem.starts_with(
-                "The page is off; to fix settings: pick another menu key than \"ctrl+c\"; agents need it."
+                "Page off; to fix settings: pick another menu key than \"ctrl+c\"; agents need it."
             ),
             "{problem}"
         );
@@ -1178,16 +1178,13 @@ mod tests {
         let problem = load(&dir).1.unwrap();
         assert!(
             problem.starts_with(
-                "The page is off; to fix settings: take out or correct \"colours\" at line 2, column 11; Lillignode has no such setting."
+                "Page off; to fix settings: take out or correct \"colours\" at line 2, column 11; Lillignode has no such setting."
             ),
             "{problem}"
         );
         std::fs::write(dir.join(FILE), "{\"bell\": off}").unwrap();
         let problem = load(&dir).1.unwrap();
-        assert!(
-            problem.starts_with("The page is off; to fix settings: correct line 1, column 10: "),
-            "{problem}"
-        );
+        assert!(problem.starts_with("Page off; to fix settings: correct line 1, column 10: "), "{problem}");
         std::fs::remove_dir_all(&dir).ok();
     }
 
