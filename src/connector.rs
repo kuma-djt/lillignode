@@ -174,12 +174,24 @@ fn list_crew(state: &Path, seat: Option<&str>, now: SystemTime) -> Result<String
     let mut lines = Vec::new();
     // What programs reported is shown with < and > replaced, so it cannot end the data block.
     let safe = |t: &str| t.replace('<', "\u{2039}").replace('>', "\u{203A}");
-    for a in crew["agents"].as_array().cloned().unwrap_or_default() {
+    // With crew talk, its own project only, under the project's goal.
+    let (agents, goal) = match own_project(&crew, seat) {
+        Some((me, mine)) => {
+            let goal = me["project"].as_str().and_then(|p| crew["goals"][p].as_str()).map(safe);
+            (mine.into_iter().cloned().collect(), Some(goal.unwrap_or_else(|| "not said yet".to_string())))
+        }
+        None => (crew["agents"].as_array().cloned().unwrap_or_default(), None),
+    };
+    if let Some(goal) = goal {
+        lines.push(format!("Goal (the end intent): {goal}"));
+    }
+    for a in agents {
         let me = seat.is_some_and(|s| a["label"].as_str() == Some(s));
         lines.push(format!(
-            "- {}{}{}: {} ({}){}",
+            "- {}{}{}{}: {} ({}){}",
             safe(a["label"].as_str().unwrap_or("?")),
             if a["lead"] == true { ", the lead" } else { "" },
+            a["helper_of"].as_str().map(|p| format!(", a helper of {}", safe(p))).unwrap_or_default(),
             if me { ", you" } else { "" },
             safe(a["words"].as_str().unwrap_or("Unknown")),
             safe(a["kind"].as_str().unwrap_or("program")),
@@ -232,6 +244,19 @@ fn propose_hand_off(
     };
     if !crew["agents"].as_array().is_some_and(|all| all.iter().any(named)) {
         return Err(format!("no agent in the crew is named {to}; list_crew gives their names"));
+    }
+    // With crew talk: a helper takes work only from its parent, in its own project.
+    if let Some((me, mine)) = own_project(&crew, seat) {
+        if let Some(helper) = mine.iter().find(|a| named(a)) {
+            if let Some(parent) = helper["helper_of"].as_str() {
+                let name = name_of(helper["label"].as_str().unwrap_or(to));
+                if name_of(me["label"].as_str().unwrap_or("")) != parent {
+                    return Err(format!(
+                        "{name} is a helper of {parent} and takes work only from {parent}; hand the work to {parent} instead"
+                    ));
+                }
+            }
+        }
     }
     crate::handoff::propose(state, to, seat, key, words)?;
     Ok(format!("Proposed: a card for the person, to give {to} your words. Nothing has been sent. It waits for the person's Approve."))
@@ -424,7 +449,10 @@ pub fn answer(
                 "protocolVersion": version,
                 "capabilities": { "tools": {} },
                 "serverInfo": { "name": "lillignode", "version": env!("CARGO_PKG_VERSION") },
-                "instructions": instructions(seat),
+                "instructions": match read_crew(state, now).ok().and_then(|c| crew_brief(&c, seat)) {
+                    Some(brief) => instructions(seat) + &brief,
+                    None => instructions(seat),
+                },
             })
         }
         "ping" => json!({}),
@@ -498,15 +526,99 @@ pub struct Seat {
 }
 
 pub fn crew_text(seats: &[Seat], cards_waiting: usize, handoffs: bool) -> String {
-    json!({
+    crew_text_with(seats, cards_waiting, handoffs, None)
+}
+
+/// What crew talk adds to the crew's file: each seat's project (its folder
+/// as shown) and, for a helper, its parent's name, in the seats' order; and
+/// each project's goal.
+pub struct Talking {
+    pub seats: Vec<(String, Option<String>)>,
+    pub goals: std::collections::BTreeMap<String, String>,
+}
+
+/// The crew's file; with crew talk, each seat's project, each helper's
+/// parent and each project's goal too. Without it, as it always was.
+pub fn crew_text_with(
+    seats: &[Seat],
+    cards_waiting: usize,
+    handoffs: bool,
+    talk: Option<&Talking>,
+) -> String {
+    let mut crew = json!({
         "version": 1,
         "handoffs": handoffs,
         "cards_waiting": cards_waiting,
-        "agents": seats.iter().map(|s| json!({
-            "label": s.label, "kind": s.kind, "words": s.words, "lead": s.lead, "reported_at_s": s.reported_at_s,
-        })).collect::<Vec<_>>(),
-    })
-    .to_string()
+        "agents": seats.iter().enumerate().map(|(i, s)| {
+            let mut a = json!({
+                "label": s.label, "kind": s.kind, "words": s.words, "lead": s.lead, "reported_at_s": s.reported_at_s,
+            });
+            if let Some((project, helper_of)) = talk.and_then(|t| t.seats.get(i)) {
+                a["project"] = json!(project);
+                a["helper_of"] = json!(helper_of);
+            }
+            a
+        }).collect::<Vec<_>>(),
+    });
+    if let Some(t) = talk {
+        crew["crew_talk"] = json!(true);
+        crew["goals"] = json!(t.goals);
+    }
+    crew.to_string()
+}
+
+/// A seat's name: its label before the folder.
+fn name_of(label: &str) -> &str {
+    label.rsplit_once(" (").map_or(label, |(n, _)| n)
+}
+
+/// With crew talk: the seat's own entry in the crew's file, and the agents
+/// of its project.
+fn own_project<'a>(crew: &'a Value, seat: Option<&str>) -> Option<(&'a Value, Vec<&'a Value>)> {
+    if crew["crew_talk"] != true {
+        return None;
+    }
+    let all = crew["agents"].as_array()?;
+    let me = all.iter().find(|a| seat.is_some_and(|s| a["label"].as_str() == Some(s)))?;
+    let project = me["project"].as_str()?;
+    Some((me, all.iter().filter(|a| a["project"].as_str() == Some(project)).collect()))
+}
+
+/// What an agent is told when it connects, with crew talk on: its
+/// project's goal as the end intent, who else is in it and what each is,
+/// the helpers and whose they are, and the rules that go with them.
+fn crew_brief(crew: &Value, seat: Option<&str>) -> Option<String> {
+    let (me, agents) = own_project(crew, seat)?;
+    let project = me["project"].as_str().unwrap_or("");
+    let safe = |t: &str| t.replace('<', "\u{2039}").replace('>', "\u{203A}");
+    let goal = crew["goals"][project].as_str().map(safe);
+    let mut lines = Vec::new();
+    for a in &agents {
+        let label = safe(a["label"].as_str().unwrap_or("?"));
+        let mut line = format!("- {label}, {}", safe(a["kind"].as_str().unwrap_or("program")));
+        if a["lead"] == true {
+            line.push_str(", the lead");
+        }
+        if let Some(parent) = a["helper_of"].as_str() {
+            line.push_str(&format!(", a helper of {}", safe(parent)));
+        }
+        if a["label"] == me["label"] {
+            line.push_str(" (you)");
+        }
+        lines.push(line);
+    }
+    Some(format!(
+        "\nYour project: {project}.\n{}\nThe crew in this project:\n{}\n\
+         A helper takes work only from its parent: hand work to a helper only if you are its parent. \
+         Lillignode tells you in one line when someone joins or leaves the crew, and when an agent \
+         finishes a hand-off you sent. Hand-offs between agents are counted, and Lillignode may hold \
+         them and ask the person.",
+        goal.map_or_else(
+            || "The person has not said the project's goal yet.".to_string(),
+            |g| format!("The project's goal, the end intent all your work serves: \"{g}\"")
+        ),
+        lines.join("\n")
+    ))
 }
 
 /// What an agent is started with so its own MCP client starts the
@@ -664,6 +776,95 @@ mod tests {
         let said = waits["description"].as_str().unwrap_or("");
         assert!(said.contains("the person asked for this work and will want to check it"), "{said}");
         assert!(said.contains("result card") && !said.contains("quiet line"), "{said}");
+    }
+
+    /// Crew talk on: an agent is told at its start its project's goal as the
+    /// end intent, who else is in the project and what each is, and the
+    /// helpers and whose they are; list_crew names the same, for its own
+    /// project only; and a hand-off to a helper from anyone but its parent
+    /// is refused with the reason.
+    #[test]
+    fn with_crew_talk_each_agent_knows_its_crew_and_helpers_take_work_only_from_their_parent() {
+        let s = scratch("crewtalk");
+        let seats = [
+            Seat {
+                label: "planner (shop)".into(),
+                kind: "Claude Code",
+                words: "Idle".into(),
+                lead: true,
+                reported_at_s: None,
+            },
+            Seat {
+                label: "tests (shop)".into(),
+                kind: "Codex",
+                words: "Idle".into(),
+                lead: false,
+                reported_at_s: None,
+            },
+            Seat {
+                label: "reader (shop)".into(),
+                kind: "Claude Code",
+                words: "Idle".into(),
+                lead: false,
+                reported_at_s: None,
+            },
+            Seat {
+                label: "other (blog)".into(),
+                kind: "Codex",
+                words: "Idle".into(),
+                lead: false,
+                reported_at_s: None,
+            },
+        ];
+        let talk = Talking {
+            seats: vec![
+                ("C:\\p\\shop".into(), None),
+                ("C:\\p\\shop".into(), None),
+                ("C:\\p\\shop".into(), Some("planner".into())),
+                ("C:\\p\\blog".into(), None),
+            ],
+            goals: [("C:\\p\\shop".to_string(), "A shop that takes coupons".to_string())]
+                .into_iter()
+                .collect(),
+        };
+        std::fs::write(s.join(CREW_FILE), crew_text_with(&seats, 0, true, Some(&talk))).unwrap();
+        let init = answer(&s, Some("tests (shop)"), None, &json!({ "jsonrpc": "2.0", "id": 0, "method": "initialize", "params": { "protocolVersion": "2025-06-18" } }), SystemTime::now()).unwrap();
+        let text = init["result"]["instructions"].as_str().unwrap();
+        for want in [
+            "A shop that takes coupons",
+            "end intent",
+            "planner (shop), Claude Code, the lead",
+            "reader (shop), Claude Code, a helper of planner",
+            "takes work only from",
+            "joins or leaves",
+        ] {
+            assert!(text.contains(want), "{want}: {text}");
+        }
+        assert!(!text.contains("other (blog)"), "another project's agents are not its crew: {text}");
+        let listed = call(&s, Some("tests (shop)"), "list_crew", json!({}));
+        let listed = listed["content"][0]["text"].as_str().unwrap();
+        assert!(listed.contains("Goal (the end intent): A shop that takes coupons"), "{listed}");
+        assert!(listed.contains("reader (shop), a helper of planner"), "{listed}");
+        assert!(!listed.contains("other (blog)"), "{listed}");
+        let refused = call(
+            &s,
+            Some("tests (shop)"),
+            "propose_hand_off",
+            json!({ "to": "reader", "do": "Read the logs" }),
+        );
+        assert_eq!(refused["isError"], true, "{refused}");
+        let why = refused["content"][0]["text"].as_str().unwrap();
+        assert!(why.contains("reader is a helper of planner and takes work only from planner"), "{why}");
+        let from_parent = call(
+            &s,
+            Some("planner (shop)"),
+            "propose_hand_off",
+            json!({ "to": "reader", "do": "Read the logs" }),
+        );
+        assert!(from_parent["isError"].is_null(), "{from_parent}");
+        // Off: the file is as before, and the instructions name no crew.
+        assert!(!crew_text(&seats, 0, true).contains("goals"));
+        let _ = std::fs::remove_dir_all(s);
     }
 
     #[test]

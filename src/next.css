@@ -138,6 +138,42 @@ body.away .cols{opacity:.55}
 .card .meta{display:flex;align-items:center;gap:6px;margin-top:6px;font-size:12px;color:var(--dim)}
 .card .meta .ico{width:14px;height:14px;border-radius:4px}
 .card .acts{display:flex;gap:var(--s2);margin-top:var(--s3);align-items:center}
+/* Crew talk (design 0.4): the project's talk with its count and Pause, the bounds, the
+   last lines, and the card when a bound stops it. Cream at an opacity; held is hatched, never a colour. */
+.talk{display:flex;flex-direction:column;gap:10px;margin:0 -10px;padding:14px 10px;border-top:1px solid var(--line)}
+.talk .hd{display:flex;align-items:center;gap:8px}
+.talk .hd b{font-weight:600}
+.talk .hd .cnt{font-weight:600}
+.talk .hd .cnt span{color:var(--dim);font-weight:400}
+.talk .d{font-size:12px;color:var(--muted)}
+.meter{display:grid;grid-template-columns:repeat(20,1fr);gap:3px}
+.meter i{height:8px;border-radius:2px;box-shadow:inset 0 0 0 1px rgba(var(--rgb),.18)}
+.meter i.f{background:rgba(var(--rgb),.72);box-shadow:none}
+.meter i.h{background:repeating-linear-gradient(135deg,rgba(var(--rgb),.35) 0 2px,transparent 2px 4px)}
+.bounds{display:flex;flex-wrap:wrap;gap:18px;font-size:12px;color:var(--muted)}
+.bounds .b{display:flex;align-items:center;gap:6px}
+.bounds .b span:last-child{white-space:nowrap}
+.dots{display:flex;gap:3px}
+.dots i{width:7px;height:7px;border-radius:50%;box-shadow:inset 0 0 0 1px rgba(var(--rgb),.3)}
+.dots i.f{background:rgba(var(--rgb),.75);box-shadow:none}
+.dots.full i{background:var(--text);box-shadow:none}
+.stream{display:flex;flex-direction:column;border-radius:var(--r-md);background:var(--deep);padding:6px 4px}
+.ln{display:grid;grid-template-columns:auto 1fr auto;gap:8px;align-items:center;padding:5px 8px;border-radius:6px}
+.pr{display:inline-flex;align-items:center;gap:3px;color:var(--dim)}
+.pr .ico{width:14px;height:14px;border-radius:4px}
+.ln .w{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:rgba(var(--rgb),.82)}
+.nm2{gap:4px} .nm2 b{font-weight:600;font-size:12px;line-height:16px;color:var(--muted);margin-right:2px}
+.ln .a{font-size:12px;color:var(--dim)}
+.ln.held .w{color:var(--muted)}
+.ln.held{box-shadow:inset 0 0 0 1px rgba(var(--rgb),.22);background:repeating-linear-gradient(135deg,rgba(var(--rgb),.03) 0 6px,transparent 6px 12px)}
+.earlier{font-size:12px;color:var(--dim);padding:2px 8px 4px}
+.talkcard .kind{display:flex;align-items:center;gap:8px;color:var(--muted)}
+.talkcard .ti{margin-top:6px}
+.tellf{margin-top:10px;display:flex;flex-direction:column;gap:8px}
+.tellf .to{display:flex;gap:6px;align-items:center;color:var(--muted)}
+.tellf .to .ico{width:14px;height:14px;border-radius:4px}
+.tellf .in{min-height:64px;border-radius:var(--r-md);box-shadow:inset 0 0 0 1px var(--line);padding:8px 10px;resize:vertical}
+.tellf .in:focus-visible{box-shadow:inset 0 0 0 1.5px var(--focus)!important}
 .card textarea{width:100%;margin-top:var(--s2);min-height:52px;border-radius:var(--r-md);box-shadow:inset 0 0 0 1px rgba(var(--rgb),.2);padding:6px 10px;resize:vertical}
 .who{display:flex;align-items:center;gap:6px;margin-top:4px;color:var(--muted)}
 .who .arr{color:var(--dim);font-weight:400}

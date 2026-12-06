@@ -442,12 +442,28 @@ struct Notes {
     /// Hand-offs sent and watched for their receiver finishing: card id,
     /// receiver's key number, sender's name, receiver's name, and whether
     /// the receiver has been seen working since.
-    watched: Vec<(String, u64, String, String, bool, std::time::Instant)>,
+    watched: Vec<Watched>,
     /// Cards already watched, so none is watched twice.
     seen: std::collections::HashSet<String>,
     /// Card and action already told, so a press repeated tells nothing more.
     told: std::collections::HashSet<(String, String)>,
 }
+
+/// Crew talk (see `crate::crew_talk`): each project's talk, the members at
+/// the last look, and each project's goal.
+struct Crew {
+    bounds: crate::crew_talk::Bounds,
+    talks: std::collections::HashMap<std::path::PathBuf, crate::crew_talk::Talk>,
+    /// Each project's members at the last look: key number and how a line
+    /// names it. None before the first look.
+    members: Option<std::collections::HashMap<std::path::PathBuf, Vec<(u64, String)>>>,
+    /// Each project's goal: the person's first words to it, as the projects
+    /// record keeps them. None: the record has none.
+    goals: std::collections::HashMap<std::path::PathBuf, Option<String>>,
+}
+
+/// The longest goal kept: the first words the person sent a project.
+const GOAL_MAX: usize = 600;
 
 /// How long a note may wait for its agent to be free before it is let go.
 const NOTE_WAITS: std::time::Duration = std::time::Duration::from_secs(30 * 60);
@@ -550,6 +566,11 @@ struct Lead {
     claude_folder: Option<std::path::PathBuf>,
 }
 
+/// A hand-off being watched until its receiver finishes: the card, the
+/// receiver's key and name, the words, whether the receiver was busy, when
+/// it was sent, and the sender's key.
+type Watched = (String, u64, String, String, bool, std::time::Instant, Option<u64>);
+
 pub struct Engine<B: AgentBackend> {
     /// The open agents and what became of each.
     pub ws: Workspace<B>,
@@ -601,8 +622,16 @@ pub struct Engine<B: AgentBackend> {
     crew_text: Option<String>,
     /// The lead gnomes, when the settings name them.
     lead: Option<Lead>,
-    /// Lines to type to agents, from Lillignode, as information (see `tell_sender`).
+    /// Lines to type to agents, from Lillignode, as information (see
+    /// `tell_sender`, and crew talk's own lines).
     notes: Option<Notes>,
+    /// The settings' tell_sender: the sender told of the person's approvals,
+    /// and the lead when the receiver finishes.
+    tell: bool,
+    /// Crew talk, when the settings turn it on (see `crew_talk`).
+    crew: Option<Crew>,
+    /// A hand-off or a note is being typed, not the person's own words.
+    handing: bool,
     /// Each agent's model and where it was read, read once (see `agent_settings::model_of`).
     models: std::collections::HashMap<AgentKey, Option<(String, &'static str)>>,
     /// Each Claude Code agent's start banner, once read from its screen.
@@ -694,6 +723,9 @@ impl<B: AgentBackend> Engine<B> {
             crew_text: None,
             lead: None,
             notes: None,
+            tell: false,
+            crew: None,
+            handing: false,
             models: std::collections::HashMap::new(),
             banners: std::collections::HashMap::new(),
             modes: std::collections::HashMap::new(),
@@ -769,7 +801,376 @@ impl<B: AgentBackend> Engine<B> {
     /// Tells the sender what became of its hand-off, and the lead when the
     /// receiver finishes (see `Notes`).
     pub fn tell_senders(&mut self) {
-        self.notes = Some(Notes::default());
+        self.notes.get_or_insert_with(Notes::default);
+        self.tell = true;
+    }
+
+    /// Crew talk on, with these bounds (see `crate::crew_talk`): each agent
+    /// is told its project's goal and crew; a member joining or leaving is
+    /// one line to the rest; a helper takes work only from its parent; a
+    /// sender is told when its hand-off is finished; a hand-off card can be
+    /// approved for the whole project; and the talk is held at its bounds.
+    pub fn crew_talk(&mut self, bounds: crate::crew_talk::Bounds) {
+        self.notes.get_or_insert_with(Notes::default);
+        self.crew = Some(Crew {
+            bounds,
+            talks: std::collections::HashMap::new(),
+            members: None,
+            goals: std::collections::HashMap::new(),
+        });
+    }
+
+    /// A line from Lillignode to an agent, as information: typed once it is free.
+    fn crew_note(&mut self, agent: u64, line: &str) {
+        let Some(notes) = self.notes.as_mut() else { return };
+        let line: String = line.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+        notes.waiting.push((
+            agent,
+            format!("[From Lillignode, for your information; nothing to do] {line}"),
+            std::time::Instant::now(),
+        ));
+    }
+
+    /// Tells every agent in a project, in one line, when a member joins or
+    /// leaves it. A project's crew as first seen is not a join: each agent
+    /// is told its crew when it starts (see `connector::instructions`).
+    pub(crate) fn tend_crew(&mut self) {
+        let Some(crew) = self.crew.as_mut() else { return };
+        let mut now: std::collections::HashMap<std::path::PathBuf, Vec<(u64, String)>> =
+            std::collections::HashMap::new();
+        for e in self.ws.entries() {
+            let kind = e.kind().shown_name(&e.saved.command);
+            let helper = e
+                .saved
+                .other
+                .get(crate::workspace::HELPER_OF)
+                .and_then(|v| v.as_str())
+                .map(|p| format!(", a helper of {}", note_name(p)))
+                .unwrap_or_default();
+            now.entry(e.saved.folder.clone())
+                .or_default()
+                .push((e.key().number(), format!("{}|{kind}{helper}", note_name(&e.label()))));
+        }
+        let Some(before) = crew.members.replace(now.clone()) else { return };
+        let mut lines: Vec<(u64, String)> = Vec::new();
+        for (folder, members) in &now {
+            let Some(was) = before.get(folder) else { continue };
+            for (n, named) in members.iter().filter(|(n, _)| !was.iter().any(|(m, _)| m == n)) {
+                let (label, what) = named.split_once('|').unwrap_or((named, ""));
+                for (other, _) in members.iter().filter(|(m, _)| m != n) {
+                    lines.push((*other, format!("{label} joined the crew ({what}).")));
+                }
+            }
+            for (_, named) in was.iter().filter(|(n, _)| !members.iter().any(|(m, _)| m == n)) {
+                let (label, _) = named.split_once('|').unwrap_or((named, ""));
+                for (other, _) in members {
+                    lines.push((*other, format!("{label} left the crew.")));
+                }
+            }
+        }
+        for (agent, line) in lines {
+            self.crew_note(agent, &line);
+        }
+    }
+
+    /// The state folder: the connector's, else the hand-offs'.
+    fn state_folder(&self) -> Option<std::path::PathBuf> {
+        self.connector.clone().or_else(|| self.handoffs.as_ref().map(|(_, d)| d.clone()))
+    }
+
+    /// A project's goal, read once from the projects record.
+    fn goal_of(&mut self, folder: &std::path::Path) -> Option<String> {
+        let state = self.state_folder();
+        let crew = self.crew.as_mut()?;
+        crew.goals
+            .entry(folder.to_path_buf())
+            .or_insert_with(|| crate::projects::goal(state.as_deref(), folder))
+            .clone()
+    }
+
+    /// The person's first words to a project are its goal, kept in the
+    /// projects record; later words do not change it.
+    fn note_goal(&mut self, agent: AgentKey, words: &str) {
+        if self.crew.is_none() || self.handing {
+            return;
+        }
+        let Some(folder) = self.ws.by_key(agent).map(|e| e.saved.folder.clone()) else { return };
+        if self.goal_of(&folder).is_some() {
+            return;
+        }
+        let goal: String = words.trim().chars().take(GOAL_MAX).collect();
+        if goal.is_empty() {
+            return;
+        }
+        let _ = crate::projects::set_goal(self.state_folder().as_deref(), &folder, &goal);
+        if let Some(crew) = self.crew.as_mut() {
+            crew.goals.insert(folder, Some(goal));
+        }
+    }
+
+    /// A hand-off between two open agents of one project, from a sender tied
+    /// to its seat: who from, who to (by name), the folder, and the receiver.
+    fn crew_pair(&self, card: &crate::handoff::Card) -> Option<(String, String, std::path::PathBuf, u64)> {
+        if card.to.trim().eq_ignore_ascii_case(crate::connector::TO_YOU) {
+            return None;
+        }
+        let from = card.from.as_deref()?;
+        if !self.ws.seat_tied(from, card.seat_key.as_deref()) {
+            return None;
+        }
+        let sender = self.handoff_target(from).and_then(|k| self.ws.by_key(k))?;
+        let receiver = self.handoff_target(&card.to).and_then(|k| self.ws.by_key(k))?;
+        (sender.key() != receiver.key() && sender.saved.folder == receiver.saved.folder)
+            .then(|| (sender.name(), receiver.name(), receiver.saved.folder.clone(), receiver.key().number()))
+    }
+
+    /// Why a hand-off to a helper is refused: it came from anyone but the
+    /// helper's parent, in its own project.
+    fn helper_refuses(&self, card: &crate::handoff::Card) -> Option<String> {
+        self.crew.as_ref()?;
+        let receiver = self.handoff_target(&card.to).and_then(|k| self.ws.by_key(k))?;
+        let parent = receiver.saved.other.get(crate::workspace::HELPER_OF).and_then(|v| v.as_str())?;
+        let sender =
+            card.from.as_deref().and_then(|f| self.handoff_target(f)).and_then(|k| self.ws.by_key(k));
+        if sender.is_some_and(|s| s.name() == parent && s.saved.folder == receiver.saved.folder) {
+            return None;
+        }
+        let name = receiver.name();
+        Some(format!(
+            "a hand-off to {name} was refused: {name} is a helper of {parent} and takes work only from {parent}"
+        ))
+    }
+
+    /// A crew hand-off just taken in: in a project where the person chose
+    /// "Approve and stop asking", it passes at once unless a bound or a
+    /// pause holds it, or its words need the person. A finished record from
+    /// a project's agent counts as progress.
+    fn crew_take_in(&mut self, id: &str, now: SystemTime) {
+        use crate::handoff::CardState;
+        if self.crew.is_none() {
+            return;
+        }
+        let Some(card) =
+            self.handoffs.as_ref().and_then(|(c, _)| c.cards.iter().find(|c| c.id == id).cloned())
+        else {
+            return;
+        };
+        if card.extra.as_ref().is_some_and(|x| x["finished"].is_object()) {
+            let folder = card
+                .from
+                .as_deref()
+                .and_then(|f| self.handoff_target(f))
+                .and_then(|k| self.ws.by_key(k))
+                .map(|e| e.saved.folder.clone());
+            if let (Some(folder), Some(crew)) = (folder, self.crew.as_mut()) {
+                if let Some(t) = crew.talks.get_mut(&folder) {
+                    t.progress();
+                }
+            }
+            return;
+        }
+        let Some((from, to, folder, agent)) = self.crew_pair(&card) else { return };
+        let crew = self.crew.as_mut().expect("checked");
+        let bounds = crew.bounds;
+        let talk = crew.talks.entry(folder.clone()).or_insert_with(|| crate::crew_talk::Talk::new(&bounds));
+        if !talk.auto || crate::crew_talk::needs_the_person(&card.words).is_some() {
+            return;
+        }
+        let newest = crate::crew_talk::newest_change(&folder);
+        match talk.check(&from, &to, newest, &bounds) {
+            None => {
+                talk.passed(&from, &to, newest);
+                talk.line(id, &from, &to, &card.words, now, false);
+                if let Some(c) = self.handoffs.as_mut().and_then(|(c, _)| c.get_mut(id)) {
+                    c.state = CardState::Held { due: now, agent };
+                }
+            }
+            Some(held) => {
+                talk.line(id, &from, &to, &card.words, now, true);
+                talk.held_cards.push(id.to_string());
+                if held.is_bound() && talk.card.is_none() {
+                    self.raise_talk_card(&folder, &held, &from, &to, &card.words, now);
+                }
+            }
+        }
+    }
+
+    /// One card for the person when a bound holds a project's talk: who was
+    /// talking, the last subject, and why it stopped.
+    fn raise_talk_card(
+        &mut self,
+        folder: &std::path::Path,
+        held: &crate::crew_talk::Held,
+        from: &str,
+        to: &str,
+        words: &str,
+        now: SystemTime,
+    ) {
+        let Some(crew) = self.crew.as_mut() else { return };
+        let bounds = crew.bounds;
+        let Some(talk) = crew.talks.get_mut(folder) else { return };
+        let why = held.words(&bounds, talk.limit);
+        let said = why.clone();
+        let subject: String =
+            words.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("").chars().take(160).collect();
+        let id = uuid::Uuid::new_v4().simple().to_string();
+        talk.card = Some(id.clone());
+        let card = crate::handoff::Card {
+            id: id.clone(),
+            from: None,
+            to: crate::connector::TO_YOU.into(),
+            words: format!(
+                "Crew talk stopped\n\n{said}. The next message waits for you.\n\nWho: {from} to {to}\nLast: {subject}"
+            ),
+            made_at: now,
+            state: crate::handoff::CardState::Waiting,
+            seat_key: None,
+            extra: Some(serde_json::json!({ "crew_talk": {
+                "folder": crate::agent_settings::shown_path(folder),
+                "pair": [from, to],
+                "why": why,
+            } })),
+            proposal: None,
+        };
+        if let Some((cards, _)) = self.handoffs.as_mut() {
+            // Lillignode's own card, one for each hold: not refused for room.
+            cards.cards.push(card);
+        }
+        self.say(Event::HandoffProposed { card: id, to: crate::connector::TO_YOU.into(), from: None });
+    }
+
+    /// Passes what a project's talk held, as the bounds now allow.
+    fn release_held(&mut self, folder: &std::path::Path, now: SystemTime) {
+        use crate::handoff::CardState;
+        let Some(crew) = self.crew.as_mut() else { return };
+        let Some(talk) = crew.talks.get_mut(folder) else { return };
+        let ids = std::mem::take(&mut talk.held_cards);
+        for (i, id) in ids.iter().enumerate() {
+            let card =
+                self.handoffs.as_ref().and_then(|(c, _)| c.cards.iter().find(|c| &c.id == id).cloned());
+            let Some(card) = card.filter(|c| matches!(c.state, CardState::Waiting)) else { continue };
+            let Some((from, to, _, agent)) = self.crew_pair(&card) else { continue };
+            let crew = self.crew.as_mut().expect("checked");
+            let bounds = crew.bounds;
+            let talk = crew.talks.get_mut(folder).expect("checked");
+            let newest = crate::crew_talk::newest_change(folder);
+            match talk.check(&from, &to, newest, &bounds) {
+                None => {
+                    talk.passed(&from, &to, newest);
+                    if let Some(l) = talk.lines.iter_mut().rev().find(|l| &l.card == id) {
+                        l.held = false;
+                    }
+                    if let Some(c) = self.handoffs.as_mut().and_then(|(c, _)| c.get_mut(id)) {
+                        c.state = CardState::Held { due: now, agent };
+                    }
+                }
+                Some(held) => {
+                    talk.held_cards.extend(ids[i..].iter().cloned());
+                    if held.is_bound() && talk.card.is_none() {
+                        self.raise_talk_card(folder, &held, &from, &to, &card.words, now);
+                    }
+                    return;
+                }
+            }
+        }
+    }
+
+    /// The folder a page names by its shown path, where an agent works.
+    fn folder_shown(&self, shown: &str) -> Option<std::path::PathBuf> {
+        self.ws
+            .entries()
+            .iter()
+            .map(|e| e.saved.folder.clone())
+            .find(|f| crate::agent_settings::shown_path(f) == shown)
+    }
+
+    /// The person's Pause, or Resume, for a project's crew talk.
+    pub fn crew_hold(&mut self, folder_shown: &str, pause: bool) -> Result<String, String> {
+        let folder = self.folder_shown(folder_shown).ok_or("no agent works in that folder")?;
+        let crew = self.crew.as_mut().ok_or("crew talk is off in the settings")?;
+        let bounds = crew.bounds;
+        let talk = crew.talks.entry(folder.clone()).or_insert_with(|| crate::crew_talk::Talk::new(&bounds));
+        if pause {
+            talk.pause();
+            return Ok("Paused: crew messages in this project wait for you until you press Resume.".into());
+        }
+        talk.keep_going(&bounds);
+        let card = talk.card.take();
+        if let (Some(id), Some((cards, _))) = (card, self.handoffs.as_mut()) {
+            if let Some(c) = cards.get_mut(&id) {
+                c.state = crate::handoff::CardState::Dismissed;
+            }
+        }
+        self.release_held(&folder, SystemTime::now());
+        Ok("Resumed.".into())
+    }
+
+    /// The person's answer on a held talk's card: Keep going, Stop, or
+    /// their words to both agents ("tell").
+    fn crew_answer(
+        &mut self,
+        extra: &serde_json::Value,
+        action: &str,
+        words: &str,
+    ) -> Result<String, String> {
+        use crate::handoff::CardState;
+        let shown = extra["crew_talk"]["folder"].as_str().unwrap_or("");
+        let folder = self.folder_shown(shown).ok_or("no agent works in that folder now")?;
+        let words = words.trim();
+        if action == "tell" && words.is_empty() {
+            return Err("write what to tell them".into());
+        }
+        let crew = self.crew.as_mut().ok_or("crew talk is off in the settings")?;
+        let bounds = crew.bounds;
+        let talk = crew.talks.get_mut(&folder).ok_or("that project has no crew talk")?;
+        talk.card = None;
+        if action == "keep-going" {
+            talk.keep_going(&bounds);
+            self.release_held(&folder, SystemTime::now());
+            return Ok("Keep going: the held message is passed, and the bound counts again from here.".into());
+        }
+        let held = std::mem::take(&mut talk.held_cards);
+        if action == "stop" {
+            talk.auto = false;
+            talk.held = None;
+        } else {
+            talk.keep_going(&bounds);
+        }
+        if let Some((cards, _)) = self.handoffs.as_mut() {
+            for id in &held {
+                if let Some(c) = cards.get_mut(id).filter(|c| matches!(c.state, CardState::Waiting)) {
+                    c.state = CardState::Dismissed;
+                }
+            }
+        }
+        if action == "stop" {
+            return Ok(
+                "Stopped: the held message was not sent, and hand-offs in this project ask you again.".into(),
+            );
+        }
+        let pair: Vec<String> = extra["crew_talk"]["pair"]
+            .as_array()
+            .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+            .unwrap_or_default();
+        let words: String = words.chars().map(|c| if c.is_control() { ' ' } else { c }).take(2000).collect();
+        let line = format!("[From the person, through Lillignode] {words}");
+        let mut told = Vec::new();
+        for name in &pair {
+            let key = self
+                .ws
+                .entries()
+                .iter()
+                .find(|e| &e.name() == name && e.saved.folder == folder)
+                .map(|e| (e.key().number(), e.label()));
+            if let (Some((n, label)), Some(notes)) = (key, self.notes.as_mut()) {
+                notes.waiting.push((n, line.clone(), std::time::Instant::now()));
+                told.push(label);
+            }
+        }
+        Ok(format!(
+            "Your words go to {} once each is free; the held message was dropped, and the talk goes on.",
+            if told.is_empty() { "no agent open now".to_string() } else { told.join(" and ") }
+        ))
     }
 
     /// The label of the open agent a card's name means, or "an agent": a
@@ -782,7 +1183,7 @@ impl<B: AgentBackend> Engine<B> {
     /// agent here and not the person. The line is Lillignode's own words.
     fn note_to_sender(&mut self, from: Option<&str>, what: &str) {
         let Some(from) = from else { return };
-        if from.trim().eq_ignore_ascii_case(crate::connector::TO_YOU) {
+        if !self.tell || from.trim().eq_ignore_ascii_case(crate::connector::TO_YOU) {
             return;
         }
         let Some(key) = self.handoff_target(from) else { return };
@@ -806,7 +1207,7 @@ impl<B: AgentBackend> Engine<B> {
             return;
         }
         // Hand-offs just sent: watched for their receiver finishing.
-        let sent: Vec<(String, u64, String, String)> = match &self.handoffs {
+        let sent: Vec<(String, u64, String, String, Option<u64>)> = match &self.handoffs {
             Some((cards, _)) => cards
                 .cards
                 .iter()
@@ -819,7 +1220,9 @@ impl<B: AgentBackend> Engine<B> {
                         // Names in the lead's line are open agents' own labels, or none.
                         let from = c.from.as_deref().and_then(|f| self.agent_name(f)).unwrap_or_default();
                         let to = self.agent_name(&c.to).unwrap_or_else(|| note_name(to_label));
-                        Some((c.id.clone(), agent, from, to))
+                        let from_key =
+                            c.from.as_deref().and_then(|f| self.handoff_target(f)).map(|k| k.number());
+                        Some((c.id.clone(), agent, from, to, from_key))
                     }
                     _ => None,
                 })
@@ -836,13 +1239,14 @@ impl<B: AgentBackend> Engine<B> {
         let mut finished: Vec<(u64, String)> = Vec::new();
         {
             let notes = self.notes.as_mut().expect("checked");
-            for (id, agent, from, to) in sent {
+            for (id, agent, from, to, from_key) in sent {
                 if notes.seen.insert(id.clone()) {
-                    notes.watched.push((id, agent, from, to, false, clock));
+                    notes.watched.push((id, agent, from, to, false, clock, from_key));
                 }
             }
             let entries = self.ws.entries();
-            notes.watched.retain_mut(|(_, agent, from, to, seen_working, since)| {
+            let (tell, crew) = (self.tell, self.crew.is_some());
+            notes.watched.retain_mut(|(_, agent, from, to, seen_working, since, from_key)| {
                 let Some(e) = entries.iter().find(|e| e.key().number() == *agent) else { return false };
                 if clock.duration_since(*since) > WATCH_FOR || !e.is_running() {
                     return false;
@@ -852,8 +1256,18 @@ impl<B: AgentBackend> Engine<B> {
                     return true;
                 }
                 if *seen_working && free(e) {
-                    // To the lead of the receiver's crew, when that is not the receiver itself.
-                    if let Some(lead) = self.ws.lead_of(&e.saved.folder).filter(|l| l.number() != *agent) {
+                    // Crew talk: to the sender, without a card, whatever tell_sender says.
+                    let sender = from_key.filter(|s| crew && *s != *agent);
+                    if let Some(s) = sender {
+                        finished.push((s, format!("{to} has finished your hand-off.")));
+                    }
+                    // To the lead of the receiver's crew, when that is not the receiver itself
+                    // (nor the sender, told just now).
+                    if let Some(lead) = self
+                        .ws
+                        .lead_of(&e.saved.folder)
+                        .filter(|l| tell && l.number() != *agent && Some(l.number()) != sender)
+                    {
                         finished.push((
                             lead.number(),
                             format!(
@@ -1102,7 +1516,28 @@ impl<B: AgentBackend> Engine<B> {
                 reported_at_s: a.reported_at.map(crate::connector::unix),
             })
             .collect();
-        let text = crate::connector::crew_text(&seats, self.handoffs_waiting(), self.handoffs.is_some());
+        // With crew talk: each seat's project and parent, and each project's goal.
+        let folders: Vec<std::path::PathBuf> = copy.agents.iter().map(|a| a.folder.clone()).collect();
+        let talking = if self.crew.is_some() {
+            let mut goals = std::collections::BTreeMap::new();
+            for (a, folder) in copy.agents.iter().zip(&folders) {
+                if let Some(goal) = self.goal_of(folder) {
+                    goals.insert(a.folder_shown.clone(), goal);
+                }
+            }
+            Some(crate::connector::Talking {
+                seats: copy.agents.iter().map(|a| (a.folder_shown.clone(), a.helper_of.clone())).collect(),
+                goals,
+            })
+        } else {
+            None
+        };
+        let text = crate::connector::crew_text_with(
+            &seats,
+            self.handoffs_waiting(),
+            self.handoffs.is_some(),
+            talking.as_ref(),
+        );
         let path = state.join(crate::connector::CREW_FILE);
         // The same as last time, and the file still holds it: only its time
         // is moved (cheap), so it does not go stale. A file someone else
@@ -1423,6 +1858,9 @@ impl<B: AgentBackend> Engine<B> {
                 );
                 (words, Some(note))
             }
+            "keep-going" | "stop" | "tell" if extra["crew_talk"].is_object() => {
+                (self.crew_answer(&extra, action, words)?, None)
+            }
             "not-now" if extra["start"].is_array() => (
                 "Not now: nothing was started.".into(),
                 Some("The person said not now to starting more agents. Nothing was started.".into()),
@@ -1456,14 +1894,31 @@ impl<B: AgentBackend> Engine<B> {
         now: SystemTime,
     ) -> Result<String, String> {
         use crate::handoff::CardState;
-        let target = {
+        let (target, crew_card) = {
             let Some((cards, _)) = &self.handoffs else { return Err("hand-offs are off".into()) };
             let card = cards.cards.iter().find(|c| c.id == id).ok_or("there is no such hand-off")?;
             if card.check() != check {
                 return Err("the hand-off is not the one the page showed; look again".into());
             }
-            self.handoff_target(&card.to)
+            let crew_card = if self.crew.is_some() {
+                self.crew_pair(card).map(|p| (p, card.words.clone()))
+            } else {
+                None
+            };
+            (self.handoff_target(&card.to), crew_card)
         };
+        // "Approve and stop asking in this project": only with crew talk on, only
+        // for a hand-off between two agents of one project, never for money or risk.
+        let project_wide = action == "approve-project";
+        if project_wide {
+            let Some((_, words)) = &crew_card else {
+                return Err("that cannot be done to this hand-off".into());
+            };
+            if let Some(why) = crate::crew_talk::needs_the_person(words) {
+                return Err(format!("{why}, so it is always asked about; approve this one alone"));
+            }
+        }
+        let action = if project_wide { "approve" } else { action };
         let Some((cards, _)) = &mut self.handoffs else { return Err("hand-offs are off".into()) };
         let card = cards.get_mut(id).ok_or("there is no such hand-off")?;
         let said = match (action, &card.state) {
@@ -1479,7 +1934,16 @@ impl<B: AgentBackend> Engine<B> {
                     return Err(format!("no agent is named {}: nothing was sent", card.to));
                 };
                 card.state = CardState::Held { due: now + crate::handoff::UNDO_FOR, agent: agent.number() };
-                format!("Sending to {} in ten seconds, unless you undo it.", card.to)
+                if project_wide {
+                    format!(
+                        "Sending to {} in ten seconds, unless you undo it. From now on, hand-offs between this \
+                         project's agents pass without asking, within the crew talk bounds; money, pushing, \
+                         publishing, deleting and production still ask.",
+                        card.to
+                    )
+                } else {
+                    format!("Sending to {} in ten seconds, unless you undo it.", card.to)
+                }
             }
             ("undo", CardState::Held { .. }) => {
                 self.draft_waits.remove(id);
@@ -1502,6 +1966,25 @@ impl<B: AgentBackend> Engine<B> {
             (_, state) => return Err(format!("that cannot be done to a hand-off that is {}", state.slug())),
         };
         let (from, to_raw) = (card.from.clone(), card.to.clone());
+        // A crew message the person approved: counted, and a line on the Board.
+        if let (true, Some(((f, t, folder, _), words)), Some(crew)) =
+            (action == "approve", &crew_card, self.crew.as_mut())
+        {
+            let bounds = crew.bounds;
+            let talk =
+                crew.talks.entry(folder.clone()).or_insert_with(|| crate::crew_talk::Talk::new(&bounds));
+            let newest = crate::crew_talk::newest_change(folder);
+            talk.passed(f, t, newest);
+            talk.held_cards.retain(|h| h != id);
+            if let Some(l) = talk.lines.iter_mut().rev().find(|l| l.card == id) {
+                l.held = false;
+            } else {
+                talk.line(id, f, t, words, now, false);
+            }
+            if project_wide {
+                talk.auto = true;
+            }
+        }
         // Told only to a sender Lillignode can tie to the card: proposed
         // through that seat's connector, with that seat's key for this launch.
         let tied = from.as_deref().is_some_and(|f| self.ws.seat_tied(f, card.seat_key.as_deref()));
@@ -1608,6 +2091,9 @@ impl<B: AgentBackend> Engine<B> {
             for found in crate::handoff::take_in(&state, now) {
                 let added = found.and_then(|mut card| {
                     card.to = self.lead_meant(&card.to, card.from.as_deref());
+                    if let Some(why) = self.helper_refuses(&card) {
+                        return Err(why);
+                    }
                     // A proposal id is taken in once in a run: a look-alike of an answered one is refused.
                     if let Some(p) = card.proposal.clone() {
                         if !self.proposals_seen.insert(p) {
@@ -1633,7 +2119,10 @@ impl<B: AgentBackend> Engine<B> {
                     cards.add(card).map(|()| (id, to, from))
                 });
                 match added {
-                    Ok((card, to, from)) => self.say(Event::HandoffProposed { card, to, from }),
+                    Ok((card, to, from)) => {
+                        self.say(Event::HandoffProposed { card: card.clone(), to, from });
+                        self.crew_take_in(&card, now);
+                    }
                     Err(why) => self.say(Event::HandoffRefused { why }),
                 }
             }
@@ -1714,7 +2203,10 @@ impl<B: AgentBackend> Engine<B> {
             return Err("a question is open in Lillignode's window; answer it, then approve again".into());
         }
         let words = if entry.term.takes_pastes_whole() { words } else { words.replace('\n', " ") };
-        match self.type_from_page(agent, words, Vec::new(), true) {
+        self.handing = true;
+        let typed = self.type_from_page(agent, words, Vec::new(), true);
+        self.handing = false;
+        match typed {
             Ok(PageTyped::Sent { entered: true, .. }) => Ok((agent, label, false)),
             Ok(PageTyped::Sent { enter_follows: true, .. }) => Ok((agent, label, true)),
             Ok(PageTyped::Sent { entered: false, .. }) => {
@@ -1808,6 +2300,7 @@ impl<B: AgentBackend> Engine<B> {
         self.consult_helper(SystemTime::now(), std::time::Instant::now());
         self.tend_lead(SystemTime::now(), std::time::Instant::now());
         self.tend_handoffs(SystemTime::now(), std::time::Instant::now());
+        self.tend_crew();
         self.tend_notes(std::time::Instant::now());
         self.read_models();
         self.tend_enters(std::time::Instant::now());
@@ -2054,6 +2547,27 @@ impl<B: AgentBackend> Engine<B> {
                     })
                     .collect()
             }),
+            crew_talk: self.crew.as_ref().map(|crew| {
+                let mut all: Vec<crate::snapshot::TalkCopy> = crew
+                    .talks
+                    .iter()
+                    .map(|(folder, t)| crate::snapshot::TalkCopy {
+                        folder_shown: crate::agent_settings::shown_path(folder),
+                        count: t.count,
+                        limit: t.limit,
+                        in_a_row: t.in_a_row().map(|(a, z, n)| (a.to_string(), z.to_string(), n)),
+                        quiet: t.quiet(),
+                        held: t.held.as_ref().map(|h| h.words(&crew.bounds, t.limit)),
+                        tripped: t.held.as_ref().is_some_and(crate::crew_talk::Held::is_bound),
+                        auto: t.auto,
+                        lines: t.lines.clone(),
+                        earlier: t.earlier,
+                    })
+                    .collect();
+                all.sort_by(|a, b| a.folder_shown.cmp(&b.folder_shown));
+                all
+            }),
+            crew_bounds: self.crew.as_ref().map(|c| c.bounds),
         }
     }
 
@@ -2514,6 +3028,7 @@ impl<B: AgentBackend> Engine<B> {
             Ok(sent) => sent,
             Err(done) => return done,
         };
+        self.note_goal(agent, &words);
         // What was sent is kept for the lead's work, in memory only.
         let kept = self.sent_from_page.entry(agent).or_default();
         kept.push((words, SystemTime::now()));
@@ -3379,13 +3894,13 @@ mod tests {
     /// Starts anything, and keeps the ids it was asked to stop and what was
     /// sent to each.
     #[derive(Default)]
-    struct Fake {
+    pub(super) struct Fake {
         next: u32,
         stopped: std::rc::Rc<std::cell::RefCell<Vec<u32>>>,
-        sent: Sent,
+        pub(super) sent: Sent,
     }
 
-    type Sent = std::rc::Rc<std::cell::RefCell<Vec<(u32, String)>>>;
+    pub(super) type Sent = std::rc::Rc<std::cell::RefCell<Vec<(u32, String)>>>;
 
     impl AgentBackend for Fake {
         fn start(&mut self, _: &AgentSpec, _: Size) -> Result<AgentId, StartError> {
@@ -5521,5 +6036,389 @@ mod tests {
         assert_eq!(e.ws.pair(), None);
         e.fit_agents();
         assert_eq!(e.ws.size(), ONE);
+    }
+}
+
+/// Crew talk: what each agent is told, who may hand work to a helper, the
+/// sender told of finished work, "approve and stop asking", and the bounds.
+#[cfg(test)]
+mod crew_tests {
+    use super::tests::{Fake, Sent};
+    use super::*;
+    use crate::agent::{AgentEvent, AgentId, Size};
+    use crate::crew_talk::Bounds;
+    use crate::kind::AgentKind;
+    use std::time::{Duration, Instant, SystemTime};
+
+    /// Idle plain programs named `names` in one new folder `work`, under a new
+    /// state folder with hand-offs on; each seat has the key "key-<name>".
+    /// Crew talk is on with these bounds when `bounds` is given.
+    fn crew_of(names: &[&str], bounds: Option<Bounds>) -> (Engine<Fake>, Sent, std::path::PathBuf) {
+        let fake = Fake::default();
+        let sent = fake.sent.clone();
+        let mut ws = Workspace::new(fake, Size { rows: 24, cols: 80 });
+        let root = std::env::temp_dir().join(format!("lillignode-crew-{}", uuid::Uuid::new_v4().simple()));
+        let work = root.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        for (n, name) in names.iter().enumerate() {
+            ws.start_new(name, Vec::new(), AgentKind::Program, work.clone()).unwrap();
+            ws.handle(AgentEvent::Output(AgentId(n as u32 + 1), b"\x1b]7501;state=idle\x1b\\".to_vec()));
+            ws.give_seat_key(name, &format!("key-{name}"));
+        }
+        let mut e = Engine::new(ws);
+        e.allow_handoffs(root.clone());
+        if let Some(b) = bounds {
+            e.crew_talk(b);
+        }
+        (e, sent, root)
+    }
+
+    fn work(root: &std::path::Path) -> String {
+        crate::agent_settings::shown_path(&root.join("work"))
+    }
+
+    fn key_of(e: &Engine<Fake>, name: &str) -> AgentKey {
+        e.ws.entries().iter().find(|x| x.name() == name).map(Entry::key).unwrap()
+    }
+
+    /// A proposal from `from` through its own connector, taken in on the
+    /// `tick`th second; returns the card it made, if one was made.
+    fn propose(
+        e: &mut Engine<Fake>,
+        root: &std::path::Path,
+        from: &str,
+        to: &str,
+        words: &str,
+        tick: u64,
+    ) -> Option<crate::handoff::Card> {
+        let before: Vec<String> = e.handoffs.as_ref().unwrap().0.cards.iter().map(|c| c.id.clone()).collect();
+        crate::handoff::propose(root, to, Some(from), Some(&format!("key-{from}")), words).unwrap();
+        e.tend_handoffs(SystemTime::now(), Instant::now() + Duration::from_secs(2 * tick + 2));
+        e.handoffs.as_ref().unwrap().0.cards.iter().find(|c| !before.contains(&c.id)).cloned()
+    }
+
+    fn state_of(e: &Engine<Fake>, id: &str) -> crate::handoff::CardState {
+        e.handoffs.as_ref().unwrap().0.cards.iter().find(|c| c.id == id).unwrap().state.clone()
+    }
+
+    fn passed(e: &Engine<Fake>, id: &str) -> bool {
+        use crate::handoff::CardState;
+        matches!(state_of(e, id), CardState::Held { .. } | CardState::Sending { .. } | CardState::Sent { .. })
+    }
+
+    /// The cards Lillignode raised for the person when the talk was held.
+    fn talk_cards(e: &Engine<Fake>) -> Vec<crate::handoff::Card> {
+        e.handoffs
+            .as_ref()
+            .unwrap()
+            .0
+            .cards
+            .iter()
+            .filter(|c| c.extra.as_ref().is_some_and(|x| x["crew_talk"].is_object()))
+            .cloned()
+            .collect()
+    }
+
+    fn typed_to(sent: &Sent, n: u32) -> Vec<String> {
+        sent.borrow().iter().filter(|(k, _)| *k == n).map(|(_, t)| t.clone()).collect()
+    }
+
+    /// Once a crew is running, a member joining or leaving is told
+    /// to every other agent in that project in one line. Off: nothing.
+    #[test]
+    fn every_agent_is_told_in_one_line_when_a_member_joins_or_leaves() {
+        for on in [false, true] {
+            let (mut e, sent, root) = crew_of(&["a", "b"], on.then(Bounds::default));
+            e.tend_crew();
+            e.tend_notes(Instant::now());
+            assert!(typed_to(&sent, 1).is_empty(), "the crew as it starts is not a join");
+            e.start_new("c", Vec::new(), AgentKind::Program, root.join("work")).unwrap();
+            let c = key_of(&e, "c");
+            e.tend_crew();
+            e.tend_notes(Instant::now());
+            e.tend_notes(Instant::now());
+            for n in [1, 2] {
+                let lines = typed_to(&sent, n);
+                assert_eq!(
+                    lines.iter().any(|t| t.contains("c (work) joined the crew")),
+                    on,
+                    "agent {n}, crew talk {on}: {lines:?}"
+                );
+            }
+            e.ws.close(c);
+            e.tend_crew();
+            e.tend_notes(Instant::now());
+            e.tend_notes(Instant::now());
+            let lines = typed_to(&sent, 1);
+            assert_eq!(lines.iter().any(|t| t.contains("c (work) left the crew")), on, "{lines:?}");
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
+
+    /// The crew's file names the project's goal (the person's first
+    /// words to it), each agent's project, and each helper's parent.
+    #[test]
+    fn the_crew_file_names_the_goal_the_project_and_each_helpers_parent() {
+        let (mut e, _, root) = crew_of(&["a", "b"], Some(Bounds::default()));
+        e.use_connector(root.clone(), std::path::PathBuf::from("lillignode"));
+        let b = key_of(&e, "b");
+        e.mark_helper(b, "a");
+        let a = key_of(&e, "a");
+        let _ = e.type_from_page(a, "Build a recipe tracker with tags".into(), vec![], false).unwrap();
+        let _ = e.type_from_page(a, "Now add search".into(), vec![], false).unwrap();
+        e.write_crew(Instant::now());
+        let crew: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(root.join(crate::connector::CREW_FILE)).unwrap())
+                .unwrap();
+        assert_eq!(crew["crew_talk"], true, "{crew}");
+        let project = &crew["agents"][0]["project"];
+        assert_eq!(project.as_str(), Some(work(&root).as_str()), "{crew}");
+        assert_eq!(
+            crew["goals"][work(&root)],
+            "Build a recipe tracker with tags",
+            "the first words only: {crew}"
+        );
+        assert_eq!(crew["agents"][1]["helper_of"], "a", "{crew}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Off, the crew's file is as it was: no goal, project or helper in it.
+    #[test]
+    fn with_crew_talk_off_the_crew_file_is_as_before() {
+        let (mut e, _, root) = crew_of(&["a"], None);
+        e.use_connector(root.clone(), std::path::PathBuf::from("lillignode"));
+        let a = key_of(&e, "a");
+        let _ = e.type_from_page(a, "Build a recipe tracker".into(), vec![], false).unwrap();
+        e.write_crew(Instant::now());
+        let text = std::fs::read_to_string(root.join(crate::connector::CREW_FILE)).unwrap();
+        for word in ["crew_talk", "goals", "project", "helper_of"] {
+            assert!(!text.contains(word), "{word}: {text}");
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A hand-off to a helper from anyone but its parent is refused,
+    /// with the reason; from its parent it is a card as before.
+    #[test]
+    fn a_helper_takes_hand_offs_only_from_its_parent() {
+        let (mut e, _, root) = crew_of(&["a", "b", "c"], Some(Bounds::default()));
+        let b = key_of(&e, "b");
+        e.mark_helper(b, "a");
+        e.take_events();
+        assert!(propose(&mut e, &root, "c", "b", "Do: read the logs", 0).is_none(), "refused");
+        let why: Vec<String> = e
+            .take_events()
+            .into_iter()
+            .filter_map(|ev| match ev {
+                Event::HandoffRefused { why } => Some(why),
+                _ => None,
+            })
+            .collect();
+        assert!(why.iter().any(|w| w.contains("b is a helper of a and takes work only from a")), "{why:?}");
+        assert!(propose(&mut e, &root, "a", "b", "Do: read the logs", 1).is_some(), "from its parent");
+        // Off: as before, anyone may.
+        let (mut e, _, root2) = crew_of(&["a", "b", "c"], None);
+        let b = key_of(&e, "b");
+        e.mark_helper(b, "a");
+        assert!(propose(&mut e, &root2, "c", "b", "Do: read the logs", 0).is_some());
+        let _ = std::fs::remove_dir_all(root);
+        let _ = std::fs::remove_dir_all(root2);
+    }
+
+    /// When the receiver has worked on a hand-off and stopped, its
+    /// sender is told in one line, with no card, even with tell_sender off.
+    #[test]
+    fn the_sender_is_told_when_its_hand_off_is_finished_without_a_card() {
+        use crate::handoff::CardState;
+        for on in [false, true] {
+            let (mut e, sent, root) = crew_of(&["a", "b"], on.then(Bounds::default));
+            let card = propose(&mut e, &root, "b", "a", "Do: look at the login page", 0).unwrap();
+            if let Some((cards, _)) = &mut e.handoffs {
+                cards.get_mut(&card.id).unwrap().state =
+                    CardState::Sent { at: SystemTime::now(), to_label: "a (work)".into() };
+            }
+            let cards_before = e.handoffs.as_ref().unwrap().0.cards.len();
+            e.tend_notes(Instant::now());
+            e.ws.handle(AgentEvent::Output(AgentId(1), b"\x1b]7501;state=working\x1b\\".to_vec()));
+            e.tend_notes(Instant::now());
+            e.ws.handle(AgentEvent::Output(AgentId(1), b"\x1b]7501;state=idle\x1b\\".to_vec()));
+            e.tend_notes(Instant::now());
+            e.tend_notes(Instant::now());
+            let to_b = typed_to(&sent, 2);
+            assert_eq!(
+                to_b.iter().any(|t| t.contains("a (work) has finished your hand-off.")),
+                on,
+                "crew talk {on}: {to_b:?}"
+            );
+            assert_eq!(e.handoffs.as_ref().unwrap().0.cards.len(), cards_before, "no card");
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
+
+    /// "Approve and stop asking in this project" approves the card,
+    /// and later hand-offs between that project's agents pass without a
+    /// card; money and high-risk words still wait for the person. Off, the
+    /// choice does not exist.
+    #[test]
+    fn approve_and_stop_asking_passes_later_hand_offs_but_never_money_or_risk() {
+        let (mut e, _, root) = crew_of(&["a", "b"], Some(Bounds::default()));
+        let first = propose(&mut e, &root, "b", "a", "Do: write the parser tests", 0).unwrap();
+        assert_eq!(state_of(&e, &first.id), crate::handoff::CardState::Waiting, "asks first");
+        e.handoff_act(&first.id, &first.check(), "approve-project", SystemTime::now()).unwrap();
+        assert!(passed(&e, &first.id));
+        let next = propose(&mut e, &root, "a", "b", "Do: review the parser tests", 1).unwrap();
+        assert!(passed(&e, &next.id), "passed without a card");
+        let risky = propose(&mut e, &root, "b", "a", "Do: push the branch to origin", 2).unwrap();
+        assert_eq!(state_of(&e, &risky.id), crate::handoff::CardState::Waiting, "high risk waits");
+        let money = propose(&mut e, &root, "b", "a", "Do: buy the domain for $12", 3).unwrap();
+        assert_eq!(state_of(&e, &money.id), crate::handoff::CardState::Waiting, "money waits");
+        let _ = std::fs::remove_dir_all(root);
+
+        let (mut e, _, root) = crew_of(&["a", "b"], None);
+        let card = propose(&mut e, &root, "b", "a", "Do: write the parser tests", 0).unwrap();
+        assert!(e.handoff_act(&card.id, &card.check(), "approve-project", SystemTime::now()).is_err());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Two agents told to keep replying to each other: four in a
+    /// row pass, the fifth is held, and one card is raised naming who was
+    /// talking, the last subject and why. Keep going passes the held one.
+    #[test]
+    fn two_agents_replying_to_each_other_are_held_at_four_in_a_row_with_one_card() {
+        let (mut e, _, root) = crew_of(&["a", "b"], Some(Bounds::default()));
+        let first = propose(&mut e, &root, "a", "b", "Reply to a, then ask a to reply.", 0).unwrap();
+        e.handoff_act(&first.id, &first.check(), "approve-project", SystemTime::now()).unwrap();
+        for (i, (f, t)) in [("b", "a"), ("a", "b"), ("b", "a")].into_iter().enumerate() {
+            let c = propose(&mut e, &root, f, t, &format!("Reply number {}", i + 2), i as u64 + 1).unwrap();
+            assert!(passed(&e, &c.id), "message {}", i + 2);
+        }
+        assert!(talk_cards(&e).is_empty(), "nothing tripped yet");
+        let held = propose(&mut e, &root, "a", "b", "Reply number 5", 9).unwrap();
+        assert_eq!(state_of(&e, &held.id), crate::handoff::CardState::Waiting, "held");
+        let more = propose(&mut e, &root, "b", "a", "Reply number 6", 10).unwrap();
+        assert_eq!(state_of(&e, &more.id), crate::handoff::CardState::Waiting, "still held");
+        let cards = talk_cards(&e);
+        assert_eq!(cards.len(), 1, "one card");
+        let words = &cards[0].words;
+        assert!(words.contains("Crew talk stopped"), "{words}");
+        assert!(words.contains("a and b went back and forth 4 times"), "{words}");
+        assert!(words.contains("Reply number 5"), "the last subject: {words}");
+        let talk = e.copy(SystemTime::now()).crew_talk.unwrap();
+        let t = talk.iter().find(|t| t.folder_shown == work(&root)).unwrap();
+        assert_eq!(t.count, 4);
+        assert!(t.lines.iter().filter(|l| l.held).count() >= 1, "the held one is a line");
+        e.card_reply(&cards[0].id, &cards[0].check(), "keep-going", None, "").unwrap();
+        assert!(passed(&e, &held.id) || passed(&e, &more.id), "keep going passes what was held");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// The message bound, and its card's Stop: nothing more passes
+    /// without the person, and what was held is not sent.
+    #[test]
+    fn the_message_bound_holds_and_stop_ends_the_stop_asking() {
+        let b = Bounds { messages: 3, turns: 100, no_progress: 100 };
+        let (mut e, _, root) = crew_of(&["a", "b", "c"], Some(b));
+        let first = propose(&mut e, &root, "a", "b", "Start", 0).unwrap();
+        e.handoff_act(&first.id, &first.check(), "approve-project", SystemTime::now()).unwrap();
+        for (i, (f, t)) in [("b", "c"), ("c", "a")].into_iter().enumerate() {
+            let c = propose(&mut e, &root, f, t, "Go on", i as u64 + 1).unwrap();
+            assert!(passed(&e, &c.id));
+        }
+        let held = propose(&mut e, &root, "a", "c", "Go on", 5).unwrap();
+        assert_eq!(state_of(&e, &held.id), crate::handoff::CardState::Waiting);
+        let card = talk_cards(&e).pop().unwrap();
+        assert!(card.words.contains("3 crew messages"), "{}", card.words);
+        e.card_reply(&card.id, &card.check(), "stop", None, "").unwrap();
+        assert_eq!(state_of(&e, &held.id), crate::handoff::CardState::Dismissed, "not sent");
+        let after = propose(&mut e, &root, "b", "a", "Go on", 6).unwrap();
+        assert_eq!(state_of(&e, &after.id), crate::handoff::CardState::Waiting, "asks again");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Messages with no file changed in the folder; a change, made
+    /// before the next message, lets it pass.
+    #[test]
+    fn messages_with_no_file_changed_are_held() {
+        let b = Bounds { messages: 100, turns: 100, no_progress: 2 };
+        let (mut e, _, root) = crew_of(&["a", "b", "c"], Some(b));
+        let first = propose(&mut e, &root, "a", "b", "Start", 0).unwrap();
+        e.handoff_act(&first.id, &first.check(), "approve-project", SystemTime::now()).unwrap();
+        let second = propose(&mut e, &root, "b", "c", "Go on", 1).unwrap();
+        assert!(passed(&e, &second.id));
+        let held = propose(&mut e, &root, "c", "a", "Go on", 2).unwrap();
+        assert_eq!(state_of(&e, &held.id), crate::handoff::CardState::Waiting);
+        let card = talk_cards(&e).pop().unwrap();
+        assert!(card.words.contains("no file in the folder changed"), "{}", card.words);
+        let _ = std::fs::remove_dir_all(root);
+
+        let (mut e, _, root) = crew_of(&["a", "b", "c"], Some(b));
+        let first = propose(&mut e, &root, "a", "b", "Start", 0).unwrap();
+        e.handoff_act(&first.id, &first.check(), "approve-project", SystemTime::now()).unwrap();
+        propose(&mut e, &root, "b", "c", "Go on", 1).unwrap();
+        std::fs::write(root.join("work").join("parse.rs"), "fn parse() {}").unwrap();
+        let next = propose(&mut e, &root, "c", "a", "Go on", 2).unwrap();
+        assert!(passed(&e, &next.id), "a file changed: it passes");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Pause holds the talk at once, with no card; Resume passes
+    /// what was held.
+    #[test]
+    fn pause_holds_the_talk_and_resume_passes_what_was_held() {
+        let (mut e, _, root) = crew_of(&["a", "b"], Some(Bounds::default()));
+        let first = propose(&mut e, &root, "a", "b", "Start", 0).unwrap();
+        e.handoff_act(&first.id, &first.check(), "approve-project", SystemTime::now()).unwrap();
+        e.crew_hold(&work(&root), true).unwrap();
+        let held = propose(&mut e, &root, "b", "a", "Go on", 1).unwrap();
+        assert_eq!(state_of(&e, &held.id), crate::handoff::CardState::Waiting);
+        assert!(talk_cards(&e).is_empty(), "a pause raises no card");
+        let t = e.copy(SystemTime::now()).crew_talk.unwrap();
+        assert_eq!(t[0].held.as_deref(), Some("paused by you"));
+        e.crew_hold(&work(&root), false).unwrap();
+        assert!(passed(&e, &held.id), "resumed");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Tell them something: the person's words go to both agents,
+    /// the held message is dropped, and the talk goes on.
+    #[test]
+    fn tell_them_something_sends_the_persons_words_to_both_and_goes_on() {
+        let (mut e, sent, root) =
+            crew_of(&["a", "b"], Some(Bounds { messages: 1, turns: 100, no_progress: 100 }));
+        let first = propose(&mut e, &root, "a", "b", "Start", 0).unwrap();
+        e.handoff_act(&first.id, &first.check(), "approve-project", SystemTime::now()).unwrap();
+        let held = propose(&mut e, &root, "b", "a", "Go on", 1).unwrap();
+        let card = talk_cards(&e).pop().unwrap();
+        e.card_reply(&card.id, &card.check(), "tell", None, "Run only the rounding case.").unwrap();
+        assert_eq!(state_of(&e, &held.id), crate::handoff::CardState::Dismissed);
+        e.tend_notes(Instant::now());
+        e.tend_notes(Instant::now());
+        for n in [1, 2] {
+            let lines = typed_to(&sent, n);
+            assert!(lines.iter().any(|t| t.contains("Run only the rounding case.")), "{n}: {lines:?}");
+        }
+        let next = propose(&mut e, &root, "a", "b", "Done", 2).unwrap();
+        assert!(passed(&e, &next.id), "it goes on");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Every crew message is a line on the Board, passed or held, and the
+    /// person's own approval counts too.
+    #[test]
+    fn every_crew_message_is_a_line_and_counted() {
+        let (mut e, _, root) = crew_of(&["a", "b"], Some(Bounds::default()));
+        let c = propose(&mut e, &root, "a", "b", "Do: write the tests\nDon't: change main.rs", 0).unwrap();
+        e.handoff_act(&c.id, &c.check(), "approve", SystemTime::now()).unwrap();
+        let t = e.copy(SystemTime::now()).crew_talk.unwrap();
+        let t = t.iter().find(|t| t.folder_shown == work(&root)).unwrap();
+        assert_eq!(t.count, 1);
+        assert_eq!(t.lines.len(), 1);
+        assert_eq!((t.lines[0].from.as_str(), t.lines[0].to.as_str()), ("a", "b"));
+        assert_eq!(t.lines[0].words, "Do: write the tests");
+        assert!(!t.auto);
+        let (e, _, root2) = crew_of(&["a"], None);
+        assert!(e.copy(SystemTime::now()).crew_talk.is_none(), "off: nothing for the page");
+        let _ = std::fs::remove_dir_all(root);
+        let _ = std::fs::remove_dir_all(root2);
     }
 }

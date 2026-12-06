@@ -85,6 +85,9 @@ More for the page (the first two are off unless you add them):
   \"page_can_start\": true   start a saved team from the page
   \"page_settings\": true    show the tool servers each agent of yours has (read only)
   \"tell_sender\": true      tell an agent what became of its hand-off, and the lead when it is done
+  \"crew_talk\": true        agents know their project's goal and crew, may pass hand-offs without
+                           asking once you say so, and are held at \"crew_messages\" (20),
+                           \"crew_turns_in_a_row\" (4) and \"crew_no_progress\" (6); needs \"connector\"
   \"lead_gnomes\": \"<folder>\" the catch-up line and hand-off checklist (two scripts, no model)
   \"page_notify\": true      a browser notification when an agent needs you
   \"page_look\": \"cards\"     or \"soft\", \"bold\", \"plain\", \"next\" (the new look, to try)
@@ -478,6 +481,9 @@ fn main() -> ExitCode {
         app.engine.allow_handoffs(dir.clone());
         if app.config.tell_sender {
             app.engine.tell_senders();
+        }
+        if app.config.crew_talk {
+            app.engine.crew_talk(app.config.crew_bounds);
         }
     }
     // The lead gnomes, if the settings name their folder: two scripts, run
@@ -902,6 +908,10 @@ mod tests {
             "page_can_start",
             "page_settings",
             "tell_sender",
+            "crew_talk",
+            "crew_messages",
+            "crew_turns_in_a_row",
+            "crew_no_progress",
             "lead_gnomes",
             "page_notify",
             "page_look",

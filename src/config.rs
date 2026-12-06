@@ -207,6 +207,15 @@ pub struct Config {
     /// lead when the receiver finishes: one line each, from Lillignode, as
     /// information. Off unless `"tell_sender": true` (needs `"handoffs"`).
     pub tell_sender: bool,
+    /// Crew talk: each agent is told its project's goal and crew, helpers take
+    /// work only from their parent, a sender is told when its hand-off is
+    /// finished, a hand-off card can be approved for the whole project, and
+    /// Lillignode holds the talk at its bounds. Off unless `"crew_talk": true`
+    /// (needs `"connector"`).
+    pub crew_talk: bool,
+    /// The bounds crew talk is held at: `"crew_messages"` (20),
+    /// `"crew_turns_in_a_row"` (4) and `"crew_no_progress"` (6).
+    pub crew_bounds: crate::crew_talk::Bounds,
     /// How the page looks: "cards" unless the settings name "soft", "bold"
     /// or "plain" (the page as it was in 0.2).
     pub page_look: PageLook,
@@ -303,6 +312,8 @@ impl Default for Config {
             handoffs: false,
             connector: false,
             tell_sender: false,
+            crew_talk: false,
+            crew_bounds: crate::crew_talk::Bounds::default(),
             claude_supervisor: false,
             claude_background_all: false,
             page_look: PageLook::Cards,
@@ -371,6 +382,10 @@ struct File {
     handoffs: Option<bool>,
     connector: Option<bool>,
     tell_sender: Option<bool>,
+    crew_talk: Option<bool>,
+    crew_messages: Option<u64>,
+    crew_turns_in_a_row: Option<u64>,
+    crew_no_progress: Option<u64>,
     claude_supervisor: Option<bool>,
     claude_background_all: Option<bool>,
     /// Retired: the first screen has one layout now. Still accepted, and
@@ -522,6 +537,26 @@ fn parse(text: &str) -> Result<Config, String> {
         }
         on => on.unwrap_or(false),
     };
+    config.crew_talk = match file.crew_talk {
+        Some(true) if !config.connector => {
+            return Err("add \"connector\": true, or take out \"crew_talk\", which needs it".to_string());
+        }
+        on => on.unwrap_or(false),
+    };
+    for (name, given, slot) in [
+        ("crew_messages", file.crew_messages, &mut config.crew_bounds.messages),
+        ("crew_turns_in_a_row", file.crew_turns_in_a_row, &mut config.crew_bounds.turns),
+        ("crew_no_progress", file.crew_no_progress, &mut config.crew_bounds.no_progress),
+    ] {
+        let Some(n) = given else { continue };
+        if !config.crew_talk {
+            return Err(format!("add \"crew_talk\": true, or take out \"{name}\", which needs it"));
+        }
+        if !(1..=1000).contains(&n) {
+            return Err(format!("give \"{name}\" a whole number from 1 to 1000, or take it out"));
+        }
+        *slot = n as usize;
+    }
     config.page_look = match file.page_look.as_deref() {
         Some("plain") => PageLook::Plain,
         Some("soft") => PageLook::Soft,
@@ -850,6 +885,32 @@ mod tests {
         for v in [r#"{"welcome_look": "stacked"}"#, r#"{"welcome_look": "big"}"#, "{}"] {
             assert_eq!(parse(v).unwrap(), parse("{}").unwrap(), "{v}");
         }
+    }
+
+    /// Crew talk is off unless the settings say so, and needs the connector;
+    /// its three bounds default to 20, 4 and 6, each a setting of its own.
+    #[test]
+    fn crew_talk_is_off_by_default_and_its_bounds_are_settings() {
+        let on = r#"{"page": true, "page_can_type": true, "handoffs": true, "connector": true"#;
+        assert!(!Config::default().crew_talk);
+        assert_eq!(
+            Config::default().crew_bounds,
+            crate::crew_talk::Bounds { messages: 20, turns: 4, no_progress: 6 }
+        );
+        assert!(parse(r#"{"page": true, "page_can_type": true, "handoffs": true, "crew_talk": true}"#)
+            .unwrap_err()
+            .contains("connector"));
+        let c = parse(&format!("{on}, \"crew_talk\": true}}")).unwrap();
+        assert!(c.crew_talk);
+        let c = parse(&format!(
+            "{on}, \"crew_talk\": true, \"crew_messages\": 8, \"crew_turns_in_a_row\": 2, \"crew_no_progress\": 3}}"
+        ))
+        .unwrap();
+        assert_eq!(c.crew_bounds, crate::crew_talk::Bounds { messages: 8, turns: 2, no_progress: 3 });
+        assert!(parse(&format!("{on}, \"crew_messages\": 8}}")).unwrap_err().contains("crew_talk"));
+        assert!(parse(&format!("{on}, \"crew_talk\": true, \"crew_turns_in_a_row\": 0}}"))
+            .unwrap_err()
+            .contains("crew_turns_in_a_row"));
     }
 
     #[test]

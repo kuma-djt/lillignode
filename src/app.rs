@@ -1053,9 +1053,18 @@ impl<B: AgentBackend> App<B> {
                 let name = file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
                 (self.open_file)(&file).map(|()| format!("Opened {name} with its own program."))
             }),
-            "choose" | "accept" | "send-back" | "approve-all" | "start-one" | "not-now" => self
-                .engine
-                .card_reply(&handed.id, &handed.check, &handed.action, handed.choice, &handed.words),
+            // Crew talk: Pause and Resume for the project whose folder the page names.
+            "crew-pause" | "crew-resume" => {
+                self.engine.crew_hold(handed.to.trim(), handed.action == "crew-pause")
+            }
+            "choose" | "accept" | "send-back" | "approve-all" | "start-one" | "not-now" | "keep-going"
+            | "stop" | "tell" => self.engine.card_reply(
+                &handed.id,
+                &handed.check,
+                &handed.action,
+                handed.choice,
+                &handed.words,
+            ),
             action => {
                 self.engine.handoff_act(&handed.id, &handed.check, action, std::time::SystemTime::now())
             }

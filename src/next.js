@@ -188,7 +188,11 @@
   }
   function cardAgent(c) { return agentNamed(c.raised_by) || agentNamed(c.from) || agentNamed(c.to_label) || agentNamed(c.to); }
   // A card no agent can be found for belongs to no project: it is shown, and counted, in each one.
-  function cardIn(c, k) { if (k === "*") return true; const a = cardAgent(c); return !a || projKey(a) === k; }
+  function cardIn(c, k) {
+    if (k === "*") return true;
+    if (c.extra && c.extra.crew_talk) return folderKey(c.extra.crew_talk.folder) === k;
+    const a = cardAgent(c); return !a || projKey(a) === k;
+  }
   const lastPart = (f) => String(f || "").split(/[\\/]+/).filter(Boolean).pop() || String(f || "");
   // Every project: from the record, and from the agents. Name, folder as shown, its agents, its lead,
   // when it was last used, and how many need you in it.
@@ -1243,10 +1247,111 @@
     n.addEventListener("click", () => recordView(c));
     return n;
   }
+  // ---------- crew talk ----------
+  // The agent a crew talk line names, in the project of the folder given.
+  function talkAgent(name, folder) { return state.agents.find((a) => a.name === name && folderKey(proj(a)) === folderKey(folder)) || null; }
+  function talkIco(name, folder) { const a = talkAgent(name, folder); return a ? ico(progOf(a), a.lead) : ico("spark", false); }
+  const TALK_IC = {
+    say: '<svg width="14" height="14" viewBox="0 0 14 14" fill="none"><path d="M2.5 3.5h9v5.5h-5L4 11.5V9H2.5z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></svg>',
+    file: '<svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M3 1.5h4l2 2v7H3z" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>',
+    arrow: '<svg width="10" height="10" viewBox="0 0 10 10" fill="none"><path d="M1.5 5h7M6 2.5 8.5 5 6 7.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    pause: '<svg width="12" height="12" viewBox="0 0 12 12"><rect x="3" y="2.5" width="2" height="7" rx=".6" fill="currentColor"/><rect x="7" y="2.5" width="2" height="7" rx=".6" fill="currentColor"/></svg>',
+    play: '<svg width="12" height="12" viewBox="0 0 12 12"><path d="M3.5 2.5v7l6-3.5z" fill="currentColor"/></svg>',
+  };
+  function talkPair(a, z, folder, named) {
+    const e = h("span", "pr" + (named ? " nm2" : ""));
+    e.append(talkIco(a, folder)); if (named) e.append(h("b", "", a));
+    e.append(svg(TALK_IC.arrow), talkIco(z, folder)); if (named) e.append(h("b", "", z));
+    return e;
+  }
+  function dots(n, of, full) {
+    const e = h("span", "dots" + (full ? " full" : ""));
+    for (let i = 0; i < of; i++) e.append(h("i", i < n ? "f" : ""));
+    return e;
+  }
+  // The project's talk: the count and its meter, the two bounds as dots, the last five lines,
+  // and Pause (Resume once held), always on screen while crew talk is on.
+  function talkPanel(folder) {
+    const on = state.crew_talk, b = on.bounds;
+    const t = on.talks.find((x) => folderKey(x.folder) === folderKey(folder)) || { folder, count: 0, limit: b.messages, in_a_row: null, quiet: 0, held: null, tripped: false, auto: false, lines: [], earlier: 0 };
+    const box = h("section", "talk"); box.setAttribute("aria-label", "Crew talk");
+    const hd = h("div", "hd");
+    const cnt = h("span", "cnt", String(t.count)); cnt.append(h("span", "", " of " + t.limit));
+    hd.append(svg(TALK_IC.say), h("b", "", "Crew talk"), cnt, h("span", "grow"));
+    const held = !!t.held;
+    const pb = btn("", "sec sm", () => hand({ action: held ? "crew-resume" : "crew-pause", to: t.folder }, true));
+    pb.append(svg(held ? TALK_IC.play : TALK_IC.pause), document.createTextNode(held ? " Resume" : " Pause"));
+    pb.title = held ? "Pass what is held and go on" : "Hold every crew message in this project until you press Resume";
+    hd.append(pb);
+    box.append(hd);
+    const cells = Math.min(Math.max(t.limit, 1), 60);
+    const meter = h("div", "meter"); meter.title = t.count + " of " + t.limit; meter.style.gridTemplateColumns = "repeat(" + cells + ",1fr)";
+    for (let i = 0; i < cells; i++) meter.append(h("i", i < t.count ? "f" : i === t.count && held ? "h" : ""));
+    box.append(meter);
+    const bounds = h("div", "bounds");
+    const row = h("span", "b"); row.title = "the same two agents, back and forth";
+    const n = t.in_a_row ? Math.min(t.in_a_row.n, b.turns) : 0;
+    if (t.in_a_row) row.append(talkPair(t.in_a_row.a, t.in_a_row.z, t.folder, false));
+    row.append(dots(n, b.turns, n >= b.turns && t.tripped), h("span", "", n + " of " + b.turns + " in a row"));
+    const quiet = h("span", "b"); quiet.title = "messages since a file in the project changed";
+    const q = Math.min(t.quiet, b.no_progress);
+    quiet.append(svg(TALK_IC.file), dots(q, b.no_progress, q >= b.no_progress && t.tripped), h("span", "", q + " of " + b.no_progress + " with no change"));
+    bounds.append(row, quiet);
+    box.append(bounds);
+    if (t.auto) box.append(h("p", "d auto", "Passing without asking in this project. Money, pushing, publishing, deleting and production still ask."));
+    if (t.held && !t.tripped) box.append(h("p", "d auto", "Held: " + t.held + "."));
+    if (t.lines.length) {
+      const stream = h("div", "stream");
+      const earlier = t.earlier + Math.max(0, t.lines.length - 5);
+      if (earlier) stream.append(h("div", "earlier", earlier + " earlier"));
+      for (const l of t.lines.slice(-5)) {
+        const ln = h("div", "ln" + (l.held ? " held" : ""));
+        ln.append(talkPair(l.from, l.to, t.folder, true), h("span", "w", l.words), h("span", "a", l.held ? "held" : short(since(l.at))));
+        ln.title = l.from + " to " + l.to + ": " + l.words;
+        stream.append(ln);
+      }
+      box.append(stream);
+    }
+    return box;
+  }
+  // A bound reached: who was talking, the last subject, why it stopped, and three answers.
+  function talkCard(c) {
+    const x = c.extra.crew_talk, pair = x.pair || [];
+    const card = h("div", "card talkcard"); card.tabIndex = 0; card.dataset.id = c.id;
+    const kind = h("div", "kind"); kind.append(sign("need"), h("span", "", "Crew talk stopped"));
+    if (pair.length === 2) kind.append(talkPair(pair[0], pair[1], x.folder, false));
+    card.append(kind);
+    const lines = shownWords(c.words).split("\n");
+    card.append(h("div", "ti", lines[2] || x.why));
+    const last = lines.find((l) => l.startsWith("Last: "));
+    if (last) card.append(h("div", "meta", last));
+    if (!state.handoffs.token) return card;
+    const reply = (action, words) => hand({ action, id: c.id, check: c.check, words: words || "" });
+    if (revising === "tell:" + c.id) {
+      const form = h("div", "tellf");
+      const to = h("div", "to", "To");
+      for (const name of pair) to.append(talkIco(name, x.folder), h("span", "", name));
+      const box = h("textarea", "in"); box.value = wordsDraft; box.maxLength = 2000; box.placeholder = "What to tell both of them";
+      box.addEventListener("input", () => { wordsDraft = box.value; });
+      const acts = h("div", "acts");
+      acts.append(btn("Send and go on", "pri", () => reply("tell", wordsDraft).then((heard) => { if (heard && heard.outcome === "sent") { revising = null; wordsDraft = ""; } })),
+        btn("Back", "sec", () => { revising = null; boardSign = ""; drawBoard(); }));
+      form.append(to, box, acts);
+      card.append(form);
+      setTimeout(() => box.focus(), 0);
+      return card;
+    }
+    const acts = h("div", "acts");
+    acts.append(btn("Tell them something", "pri", () => { revising = "tell:" + c.id; wordsDraft = ""; boardSign = ""; drawBoard(); }),
+      btn("Keep going", "sec", () => reply("keep-going")), h("span", "grow"), btn("Stop", "sec", () => reply("stop")));
+    card.append(acts);
+    return card;
+  }
   function handoffCard(c) {
     const to = agentByLabel(c.to_label), from = state.agents.find((a) => a.label === c.from || a.name === c.from);
     if (c.state === "held") return receipt(c.waiting_for ? "Waiting: you have an unfinished line in " + c.waiting_for : "Sending to " + (c.to_label || c.to), (c.due || Date.now()) - UNDO_MS, () => hand({ action: "undo", id: c.id, check: c.check }, true));
     // A card an agent raised for the person: a decide card to read; Got it puts it away.
+    if (String(c.to).trim().toLowerCase() === "you" && c.state === "waiting" && c.extra && c.extra.crew_talk) return talkCard(c);
     if (String(c.to).trim().toLowerCase() === "you" && (c.state === "waiting" || c.state === "not-sent")) {
       const card = h("div", "card"); card.tabIndex = 0; card.dataset.id = c.id;
       const [first, ...rest] = shownWords(c.words).split("\n");
@@ -1340,8 +1445,14 @@
     if (c.checklist) card.append(h("p", "d chk", "Checklist for " + (c.from || "its sender") + ", the sender this card names (not checked), read from that agent's record by a script: " + c.checklist));
     const acts = h("div", "acts");
     if (state.handoffs.token) {
-      acts.append(btn(c.state === "not-sent" ? "Approve again" : "Approve", "pri", () => hand({ action: "approve", id: c.id, check: c.check })),
-        btn("Revise", "sec", () => { revising = "hand:" + c.id; wordsDraft = c.words; boardSign = ""; drawBoard(); }),
+      acts.append(btn(c.state === "not-sent" ? "Approve again" : "Approve", "pri", () => hand({ action: "approve", id: c.id, check: c.check })));
+      // Crew talk: approve this one, and pass the rest between this project's agents without a card.
+      if (state.crew_talk && from && to && from.key !== to.key && sameProj(from, to) && c.state === "waiting") {
+        const all = btn("Approve and stop asking in this project", "sec", () => hand({ action: "approve-project", id: c.id, check: c.check }));
+        all.title = "Later hand-offs between " + lastPart(proj(to)) + "'s agents pass without a card, within the crew talk bounds. Money, pushing, publishing, deleting and production still ask.";
+        acts.append(all);
+      }
+      acts.append(btn("Revise", "sec", () => { revising = "hand:" + c.id; wordsDraft = c.words; boardSign = ""; drawBoard(); }),
         h("span", "grow"),
         btn("Hold", "sec", () => { heldHere.add(c.id); hand({ action: "hold", id: c.id, check: c.check }, true); boardSign = ""; drawBoard(); }));
     }
@@ -1615,7 +1726,7 @@
     const scope = here || "*";
     const asking = state ? state.agents.filter((a) => a.running && a.needs_you && agentIn(a, scope)) : [];
     const lead = workFor !== null && state ? state.agents.find((x) => x.key === workFor) : null;
-    const sign = JSON.stringify([here, rightTab, asking.map((a) => [a.key, a.name, a.lead, a.question, a.words]), state && state.handoffs, board, live, [...heldHere], revising, boardSaid, ages, [...answering], workFor, lead && state.agents.map((x) => [x.key, x.state, x.words, x.helper_of, x.asked]), setupFor, !!setupNew, setupJustSaved]);
+    const sign = JSON.stringify([here, rightTab, asking.map((a) => [a.key, a.name, a.lead, a.question, a.words]), state && state.handoffs, state && state.crew_talk, board, live, [...heldHere], revising, boardSaid, ages, [...answering], workFor, lead && state.agents.map((x) => [x.key, x.state, x.words, x.helper_of, x.asked]), setupFor, !!setupNew, setupJustSaved]);
     if (sign === boardSign) return;
     boardSign = sign;
     const focusId = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.id : null;
@@ -1666,7 +1777,15 @@
     // Told apart by form, not by headings: a decide card has its "!", a to-do a circle, a note a dot.
     // First, each agent that needs you: its own question, as a card. One card per agent, as the header counts them.
     for (const a of asking) boardEl.append(questionCard(a));
-    for (const c of [...hands].reverse()) boardEl.append(quietRecord(c) ? (askedFor(c) ? resultCard(c) : finishedLine(c)) : handoffCard(c));
+    // Crew talk: a held talk's card, then the project's talk with its Pause, always on screen.
+    const talkHeld = (c) => c.extra && c.extra.crew_talk && c.state === "waiting";
+    if (state && state.crew_talk && state.handoffs) {
+      for (const c of [...hands].reverse()) if (talkHeld(c)) boardEl.append(handoffCard(c));
+      const one = here ? state.agents.find((a) => projKey(a) === here) : null;
+      const folder = one ? one.folder_shown : null;
+      if (folder) boardEl.append(talkPanel(folder));
+    }
+    for (const c of [...hands].reverse()) if (!(state && state.crew_talk && talkHeld(c))) boardEl.append(quietRecord(c) ? (askedFor(c) ? resultCard(c) : finishedLine(c)) : handoffCard(c));
     decide.forEach((c) => boardEl.append(boardCard(c)));
     yours.forEach((c) => boardEl.append(todoCard(c)));
     know.forEach((c) => boardEl.append(noteCard(c)));
@@ -3186,6 +3305,11 @@
     if (own.children.length === 1) own.append(h("div", "rule d", "—"));
     two.append(free, own); more.append(two);
     // What Lillignode itself types into agents, when the settings ask.
+    if (state && state.crew_talk) {
+      const told = h("div", "grp");
+      told.append(h("p", "h3", "Crew talk: Lillignode types, as information"), h("p", "", "To every agent in a project: one line when someone joins or leaves the crew. To the agent that sent a hand-off: one line when the receiver finishes it, with no card. These come with crew talk even while tell_sender is off; tell_sender adds the lines about what you did to a card, and the one to the lead. Only when that agent is idle or done, never while it needs you."));
+      more.append(told);
+    }
     if (teams && teams.tell_sender) {
       const told = h("div", "grp");
       told.append(h("p", "h3", "Lillignode types, as information"), h("p", "", "To the agent that proposed a hand-off: one line saying whether you approved, undid, held or revised it. To the lead: one line when the receiving agent finishes. Only when that agent is idle or done, never while it needs you."));

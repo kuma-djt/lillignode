@@ -23,6 +23,10 @@ pub struct Known {
     pub folder: PathBuf,
     /// When an agent was last started there, in milliseconds since 1970.
     pub used_at: u64,
+    /// The project's goal: the person's first words to it, kept only while
+    /// crew talk is on (see `set_goal`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub goal: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -71,8 +75,34 @@ pub fn note(state: Option<&Path>, folder: &Path) -> Result<(), String> {
 fn note_at(state: Option<&Path>, folder: &Path, at: u64) -> Result<(), String> {
     let Some(dir) = state else { return Ok(()) };
     let mut list = read(Some(dir));
+    // Its goal stays with it.
+    let goal = list.iter().find(|k| same(&k.folder, folder)).and_then(|k| k.goal.clone());
     list.retain(|k| !same(&k.folder, folder));
-    list.insert(0, Known { folder: folder.to_path_buf(), used_at: at });
+    list.insert(0, Known { folder: folder.to_path_buf(), used_at: at, goal });
+    write(dir, list)
+}
+
+/// A project's goal, as the record keeps it.
+pub fn goal(state: Option<&Path>, folder: &Path) -> Option<String> {
+    read(state).into_iter().find(|k| same(&k.folder, folder)).and_then(|k| k.goal)
+}
+
+/// Keeps a project's goal, once: a goal already kept is not changed.
+pub fn set_goal(state: Option<&Path>, folder: &Path, goal: &str) -> Result<(), String> {
+    let Some(dir) = state else { return Ok(()) };
+    let mut list = read(Some(dir));
+    match list.iter_mut().find(|k| same(&k.folder, folder)) {
+        Some(k) if k.goal.is_some() => return Ok(()),
+        Some(k) => k.goal = Some(goal.to_string()),
+        None => {
+            list.push(Known { folder: folder.to_path_buf(), used_at: now_ms(), goal: Some(goal.to_string()) })
+        }
+    }
+    list.sort_by_key(|a| std::cmp::Reverse(a.used_at));
+    write(dir, list)
+}
+
+fn write(dir: &Path, mut list: Vec<Known>) -> Result<(), String> {
     list.truncate(KEEP);
     let text = serde_json::to_string_pretty(&Record { projects: list }).map_err(|e| e.to_string())?;
     std::fs::create_dir_all(dir).map_err(|e| format!("{} could not be made ({e})", dir.display()))?;

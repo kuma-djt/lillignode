@@ -1760,6 +1760,25 @@ fn state_json(
         // Claude Code's own background sessions, only where the settings
         // ask for them: as its list last said.
         "background": state.background.as_ref().map(background_json),
+        // Crew talk, only where the settings turn it on: the bounds, and each
+        // project's count and lines.
+        "crew_talk": state.crew_bounds.map(|b| json!({
+            "bounds": { "messages": b.messages, "turns": b.turns, "no_progress": b.no_progress },
+            "talks": state.crew_talk.iter().flatten().map(|t| json!({
+                "folder": t.folder_shown,
+                "count": t.count,
+                "limit": t.limit,
+                "in_a_row": t.in_a_row.as_ref().map(|(a, z, n)| json!({ "a": a, "z": z, "n": n })),
+                "quiet": t.quiet,
+                "held": t.held,
+                "tripped": t.tripped,
+                "auto": t.auto,
+                "earlier": t.earlier,
+                "lines": t.lines.iter().map(|l| json!({
+                    "from": l.from, "to": l.to, "words": l.words, "at": millis(l.at), "held": l.held,
+                })).collect::<Vec<_>>(),
+            })).collect::<Vec<_>>(),
+        })),
     })
 }
 
@@ -2067,6 +2086,8 @@ mod tests {
                 helper: None,
                 background: None,
                 handoffs: None,
+                crew_talk: None,
+                crew_bounds: None,
             },
             screens: Vec::new(),
             events: (1..=as_of)

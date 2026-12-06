@@ -1,0 +1,430 @@
+//! Crew talk: the hand-offs agents pass each other in one project, counted
+//! against three bounds the person sets: how many in all, how many in a row
+//! between the same two agents, and how many with nothing changed in the
+//! project's folder. A bound reached holds the talk: nothing more is passed
+//! until the person says Keep going, Stop, or tells them something. The
+//! person can also pause it at any time.
+//!
+//! This file only counts and decides; the engine passes or holds each
+//! hand-off, and the page shows the count. It names nothing of the
+//! drawing or the keys.
+
+use std::path::Path;
+use std::time::SystemTime;
+
+/// The bounds, from the settings file, or these defaults.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Bounds {
+    /// Crew messages in one project before the talk is held.
+    pub messages: usize,
+    /// Messages in a row between the same two agents before it is held.
+    pub turns: usize,
+    /// Messages in a row with nothing changed in the folder before it is held.
+    pub no_progress: usize,
+}
+
+impl Default for Bounds {
+    fn default() -> Self {
+        Bounds { messages: 20, turns: 4, no_progress: 6 }
+    }
+}
+
+/// Why a project's crew talk is held.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Held {
+    /// The person pressed Pause.
+    Paused,
+    /// The person pressed Stop on the held card.
+    Stopped,
+    /// As many crew messages as the bound allows were passed.
+    Messages,
+    /// The same two agents passed the bound's messages in a row.
+    Turns(String, String),
+    /// The bound's messages were passed with nothing changed in the folder.
+    NoProgress,
+}
+
+impl Held {
+    /// Said on the Board and on the held card.
+    pub fn words(&self, b: &Bounds, limit: usize) -> String {
+        match self {
+            Held::Paused => "paused by you".into(),
+            Held::Stopped => "stopped by you".into(),
+            Held::Messages => format!("{limit} crew messages were passed, the most allowed"),
+            Held::Turns(a, z) => format!("{a} and {z} went back and forth {} times", b.turns),
+            Held::NoProgress => {
+                format!("{} crew messages were passed with no file in the folder changed", b.no_progress)
+            }
+        }
+    }
+
+    /// A bound reached, as opposed to the person's own Pause or Stop.
+    pub fn is_bound(&self) -> bool {
+        !matches!(self, Held::Paused | Held::Stopped)
+    }
+}
+
+/// One project's crew talk.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Talk {
+    /// Crew messages passed in this run.
+    pub count: usize,
+    /// How many may be passed before it is held: the bound, raised by each Keep going.
+    pub limit: usize,
+    /// The two agents of the latest messages, in order of name, and how many in a row.
+    pair: Option<(String, String)>,
+    streak: usize,
+    /// Messages passed since the folder last changed.
+    quiet: usize,
+    /// The newest change seen in the folder when the last message was passed.
+    seen_change: Option<SystemTime>,
+    pub held: Option<Held>,
+    /// Hand-offs between this project's agents are approved without asking
+    /// (the person's "Approve and stop asking in this project"). Off at first.
+    pub auto: bool,
+    /// Every crew message, as a line on the Board, the newest last: the
+    /// last `KEEP_LINES` only, and how many came before them.
+    pub lines: Vec<Line>,
+    pub earlier: usize,
+    /// The cards held by the bound or the pause, waiting for the person.
+    pub held_cards: Vec<String>,
+    /// The card raised for the person when a bound was reached, while it waits.
+    pub card: Option<String>,
+}
+
+/// One crew message on the Board: who to whom, its first words, when, and
+/// whether it is held rather than passed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Line {
+    /// The hand-off card it came from.
+    pub card: String,
+    pub from: String,
+    pub to: String,
+    pub words: String,
+    pub at: SystemTime,
+    pub held: bool,
+}
+
+/// The most lines a project's talk keeps.
+pub const KEEP_LINES: usize = 40;
+
+impl Talk {
+    pub fn new(b: &Bounds) -> Self {
+        Talk {
+            count: 0,
+            limit: b.messages,
+            pair: None,
+            streak: 0,
+            quiet: 0,
+            seen_change: None,
+            held: None,
+            auto: false,
+            lines: Vec::new(),
+            earlier: 0,
+            held_cards: Vec::new(),
+            card: None,
+        }
+    }
+
+    /// A line on the Board for a crew message, passed or held. Only its
+    /// first line, at most 120 characters, is kept.
+    pub fn line(&mut self, card: &str, from: &str, to: &str, words: &str, at: SystemTime, held: bool) {
+        let first: String = words
+            .lines()
+            .map(str::trim)
+            .find(|l| !l.is_empty())
+            .unwrap_or("")
+            .chars()
+            .filter(|c| !c.is_control())
+            .take(120)
+            .collect();
+        self.lines.push(Line {
+            card: card.to_string(),
+            from: from.to_string(),
+            to: to.to_string(),
+            words: first,
+            at,
+            held,
+        });
+        if self.lines.len() > KEEP_LINES {
+            self.lines.remove(0);
+            self.earlier += 1;
+        }
+    }
+
+    /// The two agents of the latest messages, and how many in a row.
+    pub fn in_a_row(&self) -> Option<(&str, &str, usize)> {
+        self.pair.as_ref().map(|(a, z)| (a.as_str(), z.as_str(), self.streak))
+    }
+
+    /// Messages passed since the folder last changed.
+    pub fn quiet(&self) -> usize {
+        self.quiet
+    }
+
+    pub fn pair_of(from: &str, to: &str) -> (String, String) {
+        if from <= to {
+            (from.to_string(), to.to_string())
+        } else {
+            (to.to_string(), from.to_string())
+        }
+    }
+
+    /// Before a message from `from` to `to` is passed: None to pass it, or
+    /// why it is held. A bound reached holds the talk from then on.
+    /// `newest` is the newest change in the folder now.
+    pub fn check(&mut self, from: &str, to: &str, newest: Option<SystemTime>, b: &Bounds) -> Option<Held> {
+        if let Some(h) = &self.held {
+            return Some(h.clone());
+        }
+        let progressed = newest.is_some_and(|n| self.seen_change.is_none_or(|s| n > s));
+        let held = if self.count >= self.limit {
+            Some(Held::Messages)
+        } else if self.pair.as_ref() == Some(&Self::pair_of(from, to)) && self.streak >= b.turns {
+            let (a, z) = Self::pair_of(from, to);
+            Some(Held::Turns(a, z))
+        } else if !progressed && self.quiet >= b.no_progress {
+            Some(Held::NoProgress)
+        } else {
+            None
+        };
+        self.held.clone_from(&held);
+        held
+    }
+
+    /// A message from `from` to `to` was passed. Its number in the count.
+    pub fn passed(&mut self, from: &str, to: &str, newest: Option<SystemTime>) -> usize {
+        self.count += 1;
+        let pair = Self::pair_of(from, to);
+        if self.pair.as_ref() == Some(&pair) {
+            self.streak += 1;
+        } else {
+            self.pair = Some(pair);
+            self.streak = 1;
+        }
+        let progressed = newest.is_some_and(|n| self.seen_change.is_none_or(|s| n > s));
+        // The first message has nothing before it to compare with: it starts the count.
+        self.quiet = if progressed && self.seen_change.is_some() { 1 } else { self.quiet + 1 };
+        if newest.is_some() {
+            self.seen_change = newest;
+        }
+        self.count
+    }
+
+    /// Something came of the talk that is not a file: a finished record.
+    pub fn progress(&mut self) {
+        self.quiet = 0;
+    }
+
+    /// The person said Keep going: the bound that held it gives as much
+    /// room again; a pause or a stop is lifted.
+    pub fn keep_going(&mut self, b: &Bounds) {
+        match self.held.take() {
+            Some(Held::Messages) => self.limit = self.count + b.messages,
+            Some(Held::Turns(..)) => self.streak = 0,
+            Some(Held::NoProgress) => self.quiet = 0,
+            _ => {}
+        }
+    }
+
+    pub fn pause(&mut self) {
+        if self.held.is_none() {
+            self.held = Some(Held::Paused);
+        }
+    }
+
+    pub fn stop(&mut self) {
+        self.held = Some(Held::Stopped);
+    }
+}
+
+/// Folders a newest-change look never goes into: what builds and tools
+/// write on their own, which is not the crew's work.
+const SKIP: [&str; 6] = [".git", "target", "node_modules", ".venv", "__pycache__", "dist"];
+/// The most entries one look reads, so a large folder costs little.
+const MOST_ENTRIES: usize = 4000;
+const MOST_DEPTH: usize = 5;
+
+/// When anything in `folder` last changed, read from at most
+/// `MOST_ENTRIES` entries and `MOST_DEPTH` folders down, leaving out
+/// hidden folders and build output. None if nothing could be read.
+pub fn newest_change(folder: &Path) -> Option<SystemTime> {
+    let mut newest: Option<SystemTime> = None;
+    let mut seen = 0usize;
+    let mut stack = vec![(folder.to_path_buf(), 0usize)];
+    while let Some((dir, depth)) = stack.pop() {
+        let Ok(read) = std::fs::read_dir(&dir) else { continue };
+        for entry in read.flatten() {
+            seen += 1;
+            if seen > MOST_ENTRIES {
+                return newest;
+            }
+            let name = entry.file_name().to_string_lossy().to_string();
+            let Ok(meta) = entry.metadata() else { continue };
+            if meta.is_dir() {
+                if depth < MOST_DEPTH && !name.starts_with('.') && !SKIP.contains(&name.as_str()) {
+                    stack.push((entry.path(), depth + 1));
+                }
+                continue;
+            }
+            if let Ok(at) = meta.modified() {
+                newest = Some(newest.map_or(at, |n| n.max(at)));
+            }
+        }
+    }
+    newest
+}
+
+/// Words in a hand-off that put it beyond "stop asking": spending money,
+/// publishing, or removing things. Such a hand-off always waits for the
+/// person, as fire, money and high-risk cards on the Board always do.
+pub fn needs_the_person(words: &str) -> Option<&'static str> {
+    let lower = words.to_lowercase();
+    const MONEY: [&str; 8] = ["$", "€", "£", "pay ", "payment", "purchase", "buy ", "spend"];
+    const RISK: [&str; 10] = [
+        "push",
+        "deploy",
+        "publish",
+        "release",
+        "delete",
+        "rm -",
+        "drop table",
+        "force",
+        "production",
+        "credential",
+    ];
+    if MONEY.iter().any(|w| lower.contains(w)) {
+        Some("it mentions money")
+    } else if RISK.iter().any(|w| lower.contains(w)) {
+        Some("it mentions pushing, publishing, deleting or production")
+    } else {
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn at(s: u64) -> Option<SystemTime> {
+        Some(SystemTime::UNIX_EPOCH + Duration::from_secs(s))
+    }
+
+    /// The count goes up by one for each message passed; at the bound, the
+    /// next is held, and Keep going gives as many again.
+    #[test]
+    fn twenty_messages_then_held_and_keep_going_gives_twenty_more() {
+        let b = Bounds::default();
+        let mut t = Talk::new(&b);
+        // Three agents taking turns, and a file changed each time: no other bound is reached.
+        let names = ["a", "b", "c"];
+        for i in 0..20u64 {
+            let (f, to) = (names[i as usize % 3], names[(i as usize + 1) % 3]);
+            assert_eq!(t.check(f, to, at(i + 1), &b), None, "message {}", i + 1);
+            assert_eq!(t.passed(f, to, at(i + 1)), i as usize + 1);
+        }
+        assert_eq!(t.check("a", "b", at(99), &b), Some(Held::Messages));
+        assert_eq!(t.check("c", "a", at(100), &b), Some(Held::Messages), "held stays held");
+        t.keep_going(&b);
+        assert_eq!(t.limit, 40);
+        assert_eq!(t.check("a", "b", at(101), &b), None);
+    }
+
+    /// Two agents told to keep replying to each other: the fifth message in a
+    /// row between them is held; a message from a third agent breaks the row.
+    #[test]
+    fn four_turns_in_a_row_between_two_agents_then_held() {
+        let b = Bounds::default();
+        let mut t = Talk::new(&b);
+        for (i, (f, to)) in [("a", "b"), ("b", "a"), ("a", "b"), ("b", "a")].into_iter().enumerate() {
+            assert_eq!(t.check(f, to, at(i as u64 + 1), &b), None);
+            t.passed(f, to, at(i as u64 + 1));
+        }
+        assert_eq!(t.check("a", "b", at(9), &b), Some(Held::Turns("a".into(), "b".into())));
+        t.keep_going(&b);
+        assert_eq!(t.check("a", "b", at(10), &b), None, "keep going starts the row again");
+
+        let mut other = Talk::new(&b);
+        for (i, (f, to)) in
+            [("a", "b"), ("b", "a"), ("a", "b"), ("c", "a"), ("a", "b")].into_iter().enumerate()
+        {
+            assert_eq!(other.check(f, to, at(i as u64 + 1), &b), None, "{f} to {to}");
+            other.passed(f, to, at(i as u64 + 1));
+        }
+    }
+
+    /// Six messages with no file changed: the seventh is held. A change in the
+    /// folder, or a finished record, starts the count again.
+    #[test]
+    fn six_messages_with_nothing_changed_then_held() {
+        let b = Bounds::default();
+        let mut t = Talk::new(&b);
+        let names = ["a", "b", "c"];
+        for i in 0..6 {
+            let (f, to) = (names[i % 3], names[(i + 1) % 3]);
+            assert_eq!(t.check(f, to, at(5), &b), None, "message {}", i + 1);
+            t.passed(f, to, at(5));
+        }
+        assert_eq!(t.check("a", "b", at(5), &b), Some(Held::NoProgress));
+        t.keep_going(&b);
+        assert_eq!(t.check("a", "b", at(5), &b), None);
+
+        let mut changed = Talk::new(&b);
+        for i in 0..6u64 {
+            let (f, to) = (names[i as usize % 3], names[(i as usize + 1) % 3]);
+            changed.check(f, to, at(5), &b);
+            changed.passed(f, to, at(5));
+        }
+        // A file changed since the last message: progress, so it passes.
+        assert_eq!(changed.check("a", "b", at(6), &b), None);
+        let mut record = Talk::new(&b);
+        for i in 0..6usize {
+            record.passed(names[i % 3], names[(i + 1) % 3], at(5));
+        }
+        record.progress();
+        assert_eq!(record.check("a", "b", at(5), &b), None);
+    }
+
+    /// Pause holds at once, and Keep going lifts it; Stop holds until lifted.
+    #[test]
+    fn pause_and_stop_hold_until_lifted() {
+        let b = Bounds::default();
+        let mut t = Talk::new(&b);
+        t.pause();
+        assert_eq!(t.check("a", "b", at(1), &b), Some(Held::Paused));
+        assert!(!Held::Paused.is_bound());
+        t.keep_going(&b);
+        assert_eq!(t.check("a", "b", at(1), &b), None);
+        t.stop();
+        assert_eq!(t.check("a", "b", at(2), &b), Some(Held::Stopped));
+    }
+
+    #[test]
+    fn money_and_risky_words_always_wait_for_the_person() {
+        assert!(needs_the_person("Do: write the tests for parse.rs").is_none());
+        assert!(needs_the_person("Do: buy the domain for $12").is_some());
+        assert!(needs_the_person("Do: push the branch and open a PR").is_some());
+        assert!(needs_the_person("Do: delete the old fixtures").is_some());
+    }
+
+    /// The newest change is read from files, leaving out build output and hidden folders.
+    #[test]
+    fn the_newest_change_leaves_out_build_output() {
+        let dir = std::env::temp_dir().join(format!("lillignode-crewtalk-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("src")).unwrap();
+        std::fs::create_dir_all(dir.join("target")).unwrap();
+        std::fs::write(dir.join("src").join("a.rs"), "x").unwrap();
+        let old = SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+        std::fs::File::options()
+            .write(true)
+            .open(dir.join("src").join("a.rs"))
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+        std::fs::write(dir.join("target").join("built"), "y").unwrap();
+        assert_eq!(newest_change(&dir), Some(old));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

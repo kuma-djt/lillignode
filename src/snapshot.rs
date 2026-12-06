@@ -130,6 +130,31 @@ pub struct StateCopy {
     pub background: Option<crate::background::BgList>,
     /// The hand-offs, oldest first, when the settings allow them.
     pub handoffs: Option<Vec<HandoffCopy>>,
+    /// Each project's crew talk, and the bounds, when the settings turn it on.
+    pub crew_talk: Option<Vec<TalkCopy>>,
+    pub crew_bounds: Option<crate::crew_talk::Bounds>,
+}
+
+/// One project's crew talk, as the page shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TalkCopy {
+    /// The project's folder, as sentences show it.
+    pub folder_shown: String,
+    /// Crew messages passed, and how many may be before it is held.
+    pub count: usize,
+    pub limit: usize,
+    /// The two agents of the latest messages, and how many in a row.
+    pub in_a_row: Option<(String, String, usize)>,
+    /// Messages since a file in the folder changed.
+    pub quiet: usize,
+    /// Why it is held, in words, if it is.
+    pub held: Option<String>,
+    /// Held by a bound, not by the person's Pause.
+    pub tripped: bool,
+    /// "Approve and stop asking in this project" was chosen.
+    pub auto: bool,
+    pub lines: Vec<crate::crew_talk::Line>,
+    pub earlier: usize,
 }
 
 /// One hand-off, as the page shows it.
@@ -332,6 +357,8 @@ mod tests {
                 helper: None,
                 background: None,
                 handoffs: None,
+                crew_talk: None,
+                crew_bounds: None,
             },
             screens: Vec::new(),
             events: Vec::new(),
