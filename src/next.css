@@ -618,6 +618,8 @@ body.home .cols,body.home .fbar,body.home .tabs{visibility:hidden}
 .about-part h4{font-size:11px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;margin:var(--s3) 0 var(--s1)}
 .about-part .li{display:flex;align-items:center;gap:var(--s2);padding:3px 0;min-width:0}
 .about-part .li .mono{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.about-part .cmds{display:flex;flex-wrap:wrap;gap:var(--s2);margin-top:var(--s2)}
+.about-part .cmd{font-family:var(--mono)}
 .sheet.about .filetext{max-height:60vh;overflow:auto;background:var(--deep);padding:var(--s3);border-radius:var(--r-md);font:12px/18px var(--mono);white-space:pre-wrap;word-break:break-word}
 /* A stopped agent: said under its screen, with Start again beside it. */
 .stopbar{flex:none;display:flex;align-items:center;gap:var(--s2);margin:var(--s3) 10px 0;padding:6px 6px 6px 12px;border-radius:var(--r-md);box-shadow:inset 0 0 0 1px rgba(var(--rgb),.2);color:var(--muted)}

@@ -1119,6 +1119,23 @@
   // ---------- About an agent ----------
   // Read only: what it is, the tool servers it can call, the instruction, memory and skill files it
   // reads (each opens as text here), and its finished work and hand-offs. Nothing here changes a setting.
+  // Each part's button types the agent's own command for it into its pane, as read from that
+  // program's own slash menu (Claude Code 2.1.332, Codex 0.169): its own screen does the managing.
+  const MANAGE = {
+    "claude-code": { servers: ["/mcp", "/plugin"], skills: ["/skills"], hooks: ["/hooks"] },
+    codex: { servers: ["/mcp", "/plugins"], skills: ["/skills"], hooks: ["/hooks"] },
+  };
+  function manageButtons(a, part) {
+    const cmds = (MANAGE[a.kind] || {})[part] || [];
+    if (!cmds.length || !a.running || !state || !state.typing) return [];
+    const box = h("div", "cmds");
+    for (const c of cmds) {
+      const b = btn(c, "sec cmd", () => { closeReview(); choose(a.key); send(a.key, c, false, false); });
+      b.title = "Types " + c + " into " + a.name + "'s pane, where its own screen for it opens";
+      box.append(b);
+    }
+    return [box];
+  }
   function aboutView(a) {
     const review = $("review");
     const sheet = h("div", "sheet about");
@@ -1157,7 +1174,7 @@
       work.append(row);
       if (f && f.path) work.append(openSaid(c));
     }
-    sheet.append(servers, skills, hooks, tasks, files, work, h("p", "d", "Read only. Nothing on this page changes a setting."));
+    sheet.append(servers, skills, hooks, tasks, files, work, h("p", "d", "Read only. Nothing on this page changes a setting; a command button opens the agent's own screen for it, in its pane."));
     review.replaceChildren(sheet); review.hidden = false;
     review.onclick = (e) => { if (e.target === review) closeReview(); };
     fetch("about?agent=" + a.key, { cache: "no-store", signal: AbortSignal.timeout(10000) })
@@ -1172,11 +1189,13 @@
           servers.append(h("h4", "", "Plugins"));
           for (const p of x.plugins) { const row = h("div", "li"); row.append(h("b", "", p.name), h("span", "d", p.state)); servers.append(row); }
         } else if (a.kind === "claude-code") servers.append(h("p", "d", "No plugins in its settings."));
-        for (const [part, list, unread] of [[skills, x.skills, "Lillignode does not know where this program keeps its skills."], [hooks, x.hooks, "Lillignode does not know where this program keeps its hooks."], [tasks, x.tasks, null]]) {
+        servers.append(...manageButtons(a, "servers"));
+        for (const [part, list, unread, key] of [[skills, x.skills, "Lillignode does not know where this program keeps its skills.", "skills"], [hooks, x.hooks, "Lillignode does not know where this program keeps its hooks.", "hooks"], [tasks, x.tasks, null, ""]]) {
           part.replaceChildren(part.firstChild);
-          if (list == null) { part.append(h("p", "d", unread)); continue; }
-          if (!list.length) { part.append(h("p", "d", "None found.")); continue; }
-          for (const n of list) { const row = h("div", "li"); row.append(h("b", "", n.name), h("span", "d", [n.what, n.whose].filter(Boolean).join(" \u00b7 "))); part.append(row); }
+          if (list == null) part.append(h("p", "d", unread));
+          else if (!list.length) part.append(h("p", "d", "None found in its files."));
+          else for (const n of list) { const row = h("div", "li"); row.append(h("b", "", n.name), h("span", "d", [n.what, n.whose].filter(Boolean).join(" \u00b7 "))); part.append(row); }
+          part.append(...manageButtons(a, key));
         }
         files.replaceChildren(h("h3", "", "Files it reads"));
         const list = x.files || [];

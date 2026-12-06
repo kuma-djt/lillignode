@@ -904,7 +904,8 @@ impl<B: AgentBackend> Engine<B> {
             return;
         }
         let goal: String = words.trim().chars().take(GOAL_MAX).collect();
-        if goal.is_empty() {
+        // A slash command is the agent's own command, not what the project is for.
+        if goal.is_empty() || goal.starts_with('/') {
             return;
         }
         let _ = crate::projects::set_goal(self.state_folder().as_deref(), &folder, &goal);
@@ -6343,6 +6344,19 @@ mod crew_tests {
         let to_cc = typed_to(&sent, 3).join("\n");
         assert!(to_cc.contains("[From a (work), through Lillignode] Do: review the parser"), "{to_cc}");
         assert!(!to_cc.contains("Build a recipe tracker"), "Claude Code was briefed at start: {to_cc}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A slash command typed to an agent (as About's buttons do) is
+    /// the agent's own command, never the project's goal.
+    #[test]
+    fn a_slash_command_is_never_taken_as_the_goal() {
+        let (mut e, _, root) = crew_of(&["a"], Some(Bounds::default()));
+        let a = key_of(&e, "a");
+        let _ = e.type_from_page(a, "/hooks".into(), vec![], false).unwrap();
+        let _ = e.type_from_page(a, "Build a recipe tracker".into(), vec![], false).unwrap();
+        let folder = root.join("work");
+        assert_eq!(e.goal_of(&folder).as_deref(), Some("Build a recipe tracker"));
         let _ = std::fs::remove_dir_all(root);
     }
 
