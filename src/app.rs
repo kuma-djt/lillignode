@@ -1162,7 +1162,10 @@ impl<B: AgentBackend> App<B> {
             KeyCode::Enter | KeyCode::Tab | KeyCode::BackTab if agents > 0 => {
                 self.page_offered = true;
                 self.ask_first();
-                self.home = false;
+                // Where new projects go, still unanswered, is asked here first.
+                if self.first_ask.is_none() {
+                    self.home = false;
+                }
             }
             KeyCode::Char('o') if plain => {
                 self.page_offered = true;
@@ -1216,9 +1219,9 @@ impl<B: AgentBackend> App<B> {
         self.first_ask
     }
 
-    /// The first start's questions, each asked once and only while nothing
-    /// runs: the offer to open the page, then where new projects go when the
-    /// settings file does not say. Asked only with a state folder to remember
+    /// The first screen's questions: the offer to open the page, then, until
+    /// it is answered, where new projects go when the settings file does not
+    /// say, agents open or not. Asked only with a state folder to remember
     /// the answer in.
     fn ask_first(&mut self) {
         self.first_ask = None;
@@ -1228,7 +1231,7 @@ impl<B: AgentBackend> App<B> {
             self.first_ask = Some(FirstAsk::OpenPage);
             return;
         }
-        if !self.engine.ws.entries().is_empty() {
+        if !self.on_home() {
             return;
         }
         if self.config.page_can_start
@@ -1325,8 +1328,8 @@ impl<B: AgentBackend> App<B> {
                 self.ask_first();
                 false
             }
+            // Put away, not answered: asked again at the next start.
             (FirstAsk::ProjectsFolder, _) => {
-                self.asked(PROJECTS_ASKED);
                 self.first_ask = None;
                 false
             }
@@ -1418,6 +1421,11 @@ impl<B: AgentBackend> App<B> {
             None => Err("there is no state folder".to_string()),
         };
         self.config.projects_folder = Some(folder.clone());
+        // It answers where new projects go, if that is being asked.
+        self.asked(PROJECTS_ASKED);
+        if matches!(self.first_ask, Some(FirstAsk::ProjectsFolder | FirstAsk::ProjectsFolderTyped)) {
+            self.first_ask = None;
+        }
         let words = match kept {
             Ok(()) => format!(
                 "New projects go in {} from now on. Projects you already have stay where they are.",
@@ -7810,6 +7818,61 @@ Cost",
         app.on_key(press(KeyCode::Enter));
         assert_eq!(app.first_ask(), Some(FirstAsk::ProjectsFolder));
         (app, dir)
+    }
+
+    /// Where new projects go is asked at every start until it is answered,
+    /// even with an agent open; putting it away is not an answer.
+    #[test]
+    fn where_new_projects_go_is_asked_until_answered_even_with_an_agent_open() {
+        let dir = std::env::temp_dir().join(format!("lillignode-ask-agent-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let start = |dir: &PathBuf| {
+            let config = Config { page: true, page_can_start: true, ..Config::default() };
+            let mut app = App::launch(
+                Fake::default(),
+                Size { rows: 30, cols: 100 },
+                Ok(dir.clone()),
+                dir.clone(),
+                config,
+                None,
+            );
+            app.open_page = |_| Ok(());
+            app.engine.ws.start_as_named("claude", std::env::temp_dir()).unwrap();
+            // As if it came back with the start.
+            app.home_count = 1;
+            let (served, _page) = page_in("ask-agent");
+            app.page_serving(served);
+            app.on_key(press(KeyCode::Enter));
+            app
+        };
+        let mut app = start(&dir);
+        assert_eq!(app.first_ask(), Some(FirstAsk::ProjectsFolder), "asked with an agent open");
+        let shown = screen(&app, 100, 30).join("
+");
+        assert!(shown.contains("Where do new projects go?"), "{shown}");
+        app.on_key(press(KeyCode::Char('x')));
+        assert_eq!(app.first_ask(), None, "put away");
+        let app = start(&dir);
+        assert_eq!(app.first_ask(), Some(FirstAsk::ProjectsFolder), "not answered: asked again");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Setting where new projects go on the page answers the question: it
+    /// is put away, a later Enter changes nothing, and no agent starts.
+    #[test]
+    fn setting_the_folder_on_the_page_answers_the_question_and_starts_nothing() {
+        let (mut app, dir) = at_projects_ask("page-sets", |_, _| Ok(None));
+        let run = app.engine.run().to_string();
+        let home = dir.join("Projects here");
+        let (o, w) = app.projects_folder_from_page(&run, &home.display().to_string());
+        assert_eq!(o, TypedOutcome::Sent, "{w}");
+        assert_eq!(app.first_ask(), None, "answered");
+        app.on_key(press(KeyCode::Enter));
+        assert_eq!(app.config.projects_folder.as_deref(), Some(home.as_path()), "Enter changed nothing");
+        assert!(app.engine.ws.entries().is_empty(), "no agent started");
+        assert!(!home.exists(), "nothing made");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     static SLOW_RELEASE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
