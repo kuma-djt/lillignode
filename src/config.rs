@@ -396,6 +396,12 @@ struct File {
     projects_folder: Option<std::path::PathBuf>,
 }
 
+/// The settings file's text, without the byte-order mark some Windows
+/// tools put at its start.
+fn read_text(path: &Path) -> std::io::Result<String> {
+    std::fs::read_to_string(path).map(|t| t.strip_prefix('\u{FEFF}').map(str::to_string).unwrap_or(t))
+}
+
 fn parse(text: &str) -> Result<Config, String> {
     let file: File = serde_json::from_str(text).map_err(|e| json_fix(&e))?;
     let mut config = Config::default();
@@ -611,7 +617,7 @@ pub fn write_projects_folder(dir: &Path, folder: &Path) -> Result<(), String> {
     let path = dir.join(FILE);
     let value = serde_json::to_string(&folder.display().to_string()).map_err(|e| e.to_string())?;
     let line = format!("\"projects_folder\": {value}");
-    let text = match std::fs::read_to_string(&path) {
+    let text = match read_text(&path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => format!("{{\n  {line}\n}}\n"),
         Err(e) => return Err(format!("the settings file could not be read ({e})")),
         Ok(text) => {
@@ -642,7 +648,7 @@ pub fn set_projects_folder(dir: &Path, folder: &Path) -> Result<(), String> {
     const KEY: &str = "\"projects_folder\"";
     const ODD: &str = "the settings file names \"projects_folder\" in a way not understood";
     let path = dir.join(FILE);
-    let text = match std::fs::read_to_string(&path) {
+    let text = match read_text(&path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return write_projects_folder(dir, folder),
         Err(e) => return Err(format!("the settings file could not be read ({e})")),
         Ok(text) => text,
@@ -683,7 +689,7 @@ pub fn set_trust_new_folders(dir: &Path, on: bool) -> Result<(), String> {
     let path = dir.join(FILE);
     let value = if on { "true" } else { "false" };
     let text =
-        match std::fs::read_to_string(&path) {
+        match read_text(&path) {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => format!("{{\n  {KEY}: {value}\n}}\n"),
             Err(e) => return Err(format!("the settings file could not be read ({e})")),
             Ok(text) => {
@@ -726,7 +732,7 @@ pub fn set_trust_new_folders(dir: &Path, on: bool) -> Result<(), String> {
 pub fn load(dir: &Path) -> (Config, Option<String>) {
     let path = dir.join(FILE);
     let mut config = Config::default();
-    let fix = match std::fs::read_to_string(&path) {
+    let fix = match read_text(&path) {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (config, None),
         Err(e) => format!(
             "make it readable ({e}). Until then no environment variable is kept from agents, as none can be \
@@ -1178,6 +1184,23 @@ mod tests {
         std::fs::write(dir.join(FILE), "{\"bell\": off}").unwrap();
         let problem = load(&dir).1.unwrap();
         assert!(problem.starts_with("To fix your settings file: correct line 1, column 10: "), "{problem}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// A settings file saved with a byte-order mark (as Windows tools
+    /// often save it) is read, and a change to it keeps it readable.
+    #[test]
+    fn a_settings_file_that_starts_with_a_byte_order_mark_is_read() {
+        let dir = fresh_dir("bom");
+        std::fs::write(dir.join(FILE), "\u{FEFF}{\"page\": true, \"bell\": false}").unwrap();
+        let (config, problem) = load(&dir);
+        assert_eq!(problem, None);
+        assert!(config.page && !config.bell, "{config:?}");
+        set_trust_new_folders(&dir, true).unwrap();
+        set_projects_folder(&dir, &std::env::temp_dir().join("projects")).unwrap();
+        let (config, problem) = load(&dir);
+        assert_eq!(problem, None);
+        assert!(config.page && config.trust_new_folders, "{config:?}");
         std::fs::remove_dir_all(&dir).ok();
     }
 }
