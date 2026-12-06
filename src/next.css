@@ -166,8 +166,9 @@ body.away .cols{opacity:.55}
 .ln .a{font-size:12px;color:var(--dim)}
 .ln.held .w{color:var(--muted)}
 .ln.held{box-shadow:inset 0 0 0 1px rgba(var(--rgb),.22);background:repeating-linear-gradient(135deg,rgba(var(--rgb),.03) 0 6px,transparent 6px 12px)}
+.ln.dropped .w{color:var(--dim);text-decoration:line-through}
 .earlier{font-size:12px;color:var(--dim);padding:2px 8px 4px}
-.talkcard .kind{display:flex;align-items:center;gap:8px;color:var(--muted)}
+.talkcard .kind{display:flex;flex-direction:row;align-items:center;gap:8px;width:auto;text-align:left;font-size:inherit;color:var(--muted)}
 .talkcard .ti{margin-top:6px}
 .tellf{margin-top:10px;display:flex;flex-direction:column;gap:8px}
 .tellf .to{display:flex;gap:6px;align-items:center;color:var(--muted)}

@@ -160,7 +160,9 @@
   // A card held, on hold, sent, or the Hub's own is not counted, and carries no "!".
   const counted = (c) => !c.sent && !c.hub_only && (c.status === "queued" || c.status === "more");
   const quietRecord = (c) => !!(c.extra && c.extra.finished && c.extra.finished.waits === false);
-  const handWaiting = (c) => (c.state === "waiting" || c.state === "not-sent") && !quietRecord(c); // held here still waits: still counted; a record that waits on nobody does not
+  // A crew message crew talk holds waits behind its talk's one card (or the person's Pause): no card or count of its own.
+  const talkHolds = (c) => !!(state && state.crew_talk && state.crew_talk.talks.some((t) => t.lines.some((l) => l.held && l.card === c.id)));
+  const handWaiting = (c) => (c.state === "waiting" || c.state === "not-sent") && !quietRecord(c) && !talkHolds(c); // held here still waits: still counted; a record that waits on nobody does not
   // Counted for one project (its key), for every project ("*"), or, by default, for what is in view:
   // the project open, or every project on Home. The one function, applied per project.
   function scopeOf(scope) { return scope === undefined ? (here || "*") : scope; }
@@ -1305,9 +1307,9 @@
       const earlier = t.earlier + Math.max(0, t.lines.length - 5);
       if (earlier) stream.append(h("div", "earlier", earlier + " earlier"));
       for (const l of t.lines.slice(-5)) {
-        const ln = h("div", "ln" + (l.held ? " held" : ""));
-        ln.append(talkPair(l.from, l.to, t.folder, true), h("span", "w", l.words), h("span", "a", l.held ? "held" : short(since(l.at))));
-        ln.title = l.from + " to " + l.to + ": " + l.words;
+        const ln = h("div", "ln" + (l.held ? " held" : l.dropped ? " dropped" : ""));
+        ln.append(talkPair(l.from, l.to, t.folder, true), h("span", "w", l.words), h("span", "a", l.held ? "held" : l.dropped ? "not sent" : short(since(l.at))));
+        ln.title = l.from + " to " + l.to + ": " + l.words + (l.dropped ? " (not sent: you stopped it or told them something)" : "");
         stream.append(ln);
       }
       box.append(stream);
@@ -1334,7 +1336,10 @@
       const box = h("textarea", "in"); box.value = wordsDraft; box.maxLength = 2000; box.placeholder = "What to tell both of them";
       box.addEventListener("input", () => { wordsDraft = box.value; });
       const acts = h("div", "acts");
-      acts.append(btn("Send and go on", "pri", () => reply("tell", wordsDraft).then((heard) => { if (heard && heard.outcome === "sent") { revising = null; wordsDraft = ""; } })),
+      acts.append(btn("Send and go on", "pri", () => reply("tell", wordsDraft).then((heard) => {
+        // hand() redrew with the form still open, and its box took the focus back: put it away and redraw.
+        if (heard && heard.outcome === "sent") { revising = null; wordsDraft = ""; if (document.activeElement) document.activeElement.blur(); boardSign = ""; drawBoard(); }
+      })),
         btn("Back", "sec", () => { revising = null; boardSign = ""; drawBoard(); }));
       form.append(to, box, acts);
       card.append(form);
@@ -1785,7 +1790,7 @@
       const folder = one ? one.folder_shown : null;
       if (folder) boardEl.append(talkPanel(folder));
     }
-    for (const c of [...hands].reverse()) if (!(state && state.crew_talk && talkHeld(c))) boardEl.append(quietRecord(c) ? (askedFor(c) ? resultCard(c) : finishedLine(c)) : handoffCard(c));
+    for (const c of [...hands].reverse()) if (!(state && state.crew_talk && (talkHeld(c) || talkHolds(c)))) boardEl.append(quietRecord(c) ? (askedFor(c) ? resultCard(c) : finishedLine(c)) : handoffCard(c));
     decide.forEach((c) => boardEl.append(boardCard(c)));
     yours.forEach((c) => boardEl.append(todoCard(c)));
     know.forEach((c) => boardEl.append(noteCard(c)));

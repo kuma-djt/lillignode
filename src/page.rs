@@ -1775,7 +1775,7 @@ fn state_json(
                 "auto": t.auto,
                 "earlier": t.earlier,
                 "lines": t.lines.iter().map(|l| json!({
-                    "from": l.from, "to": l.to, "words": l.words, "at": millis(l.at), "held": l.held,
+                    "card": l.card, "from": l.from, "to": l.to, "words": l.words, "at": millis(l.at), "held": l.held, "dropped": l.dropped,
                 })).collect::<Vec<_>>(),
             })).collect::<Vec<_>>(),
         })),

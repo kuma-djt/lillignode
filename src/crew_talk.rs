@@ -103,6 +103,8 @@ pub struct Line {
     pub words: String,
     pub at: SystemTime,
     pub held: bool,
+    /// Held, then dropped by the person's Stop or Tell them something: never sent.
+    pub dropped: bool,
 }
 
 /// The most lines a project's talk keeps.
@@ -145,6 +147,7 @@ impl Talk {
             words: first,
             at,
             held,
+            dropped: false,
         });
         if self.lines.len() > KEEP_LINES {
             self.lines.remove(0);

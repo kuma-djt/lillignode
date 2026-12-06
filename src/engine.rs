@@ -1130,6 +1130,11 @@ impl<B: AgentBackend> Engine<B> {
             return Ok("Keep going: the held message is passed, and the bound counts again from here.".into());
         }
         let held = std::mem::take(&mut talk.held_cards);
+        // Their lines say what became of them: dropped, never sent.
+        for l in talk.lines.iter_mut().filter(|l| l.held && held.contains(&l.card)) {
+            l.held = false;
+            l.dropped = true;
+        }
         if action == "stop" {
             talk.auto = false;
             talk.held = None;
@@ -6391,6 +6396,10 @@ mod crew_tests {
         let card = talk_cards(&e).pop().unwrap();
         e.card_reply(&card.id, &card.check(), "tell", None, "Run only the rounding case.").unwrap();
         assert_eq!(state_of(&e, &held.id), crate::handoff::CardState::Dismissed);
+        // Its line no longer says it is held: it was dropped, never sent.
+        let t = e.copy(SystemTime::now()).crew_talk.unwrap();
+        let line = t[0].lines.iter().find(|l| l.card == held.id).unwrap();
+        assert!(!line.held && line.dropped, "{line:?}");
         e.tend_notes(Instant::now());
         e.tend_notes(Instant::now());
         for n in [1, 2] {
