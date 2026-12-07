@@ -416,6 +416,7 @@ fn serve(sb: &Sandbox, port: u16, can_type: bool, can_act: bool) {
                 let mut parts = spec.trim().splitn(3, '|');
                 let (to, from, words) =
                     (parts.next().unwrap_or(""), parts.next().unwrap_or(""), parts.next().unwrap_or(""));
+                owned::settled_before_0_4(&sb.state);
                 let mut cmd = std::process::Command::new(&sb.exe);
                 cmd.args(["handoff", "--to", to, "--text", words]).env("LILLIGNODE_STATE_DIR", &sb.state);
                 if !from.is_empty() {

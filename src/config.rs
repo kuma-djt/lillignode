@@ -21,20 +21,23 @@
 //! "full", "256", "16" or "none". For a terminal whose colours come out
 //! wrong.
 //!
-//! `page`: true to serve a read-only page on this machine, for a browser:
-//! each agent's status and screen. Off unless set to true. It listens only
-//! on this machine (127.0.0.1), at `page_port` (7501 unless said), under a
-//! random word in its address. Anyone with the whole address can read it.
+//! `page`: serve a page on this machine, for a browser: each agent's status
+//! and screen. On unless set to false. It listens only on this machine
+//! (127.0.0.1), at `page_port` (7501 unless said), under a random word in
+//! its address. Anyone with the whole address can read it.
 //!
-//! `page_can_type`: true to let that page type to agents as well: a text
-//! box under the agent's terminal, sent as if typed, then Enter. Off unless
-//! set to true, whatever `page` is. Needs `page` to be true.
+//! From 0.4 the page's abilities and the crew are on with the page unless
+//! the file sets them false: `page_can_type`, `page_can_start`,
+//! `page_settings`, `handoffs`, `connector` and `crew_talk` (each needs the
+//! one before it in the chain page, typing, hand-offs, connector, crew
+//! talk), and `page_look` is "next". Set one false and what needs it is off
+//! too, unless the file sets that on, which is then a mistake and said.
 //!
 //! `page_can_act`: true to let that page act on the cards of its Board:
 //! approve, revise, hold, done, got it. What is done is added to a file
 //! beside the workspace, `board-outbox.jsonl`; the Board's own file is
 //! never written. Off unless set to true, whatever `page` and
-//! `page_can_type` are. Needs `page` to be true.
+//! `page_can_type` are. Needs `page`.
 //!
 //! A missing file means the defaults. A file that cannot be used also means
 //! the defaults, with a message saying what was wrong: a mistake in this
@@ -146,21 +149,21 @@ pub struct Config {
     pub billing: Billing,
     /// How many colours to draw with, if the user has said.
     pub colors: Colors,
-    /// Serve the read-only page on this machine. Off unless the user asks.
+    /// Serve the page on this machine. On unless `"page": false`.
     pub page: bool,
     /// The port the page is served at.
     pub page_port: u16,
-    /// Let the page type to agents. Off unless the user asks, apart from
-    /// `page`: a page that is on is read only until this is too.
+    /// Let the page type to agents. On with `page` unless set false: then
+    /// the page is read only.
     pub page_can_type: bool,
     /// Let the page act on the Board's cards. Off unless the user asks,
     /// apart from `page` and from `page_can_type`.
     pub page_can_act: bool,
-    /// Let the page start a saved team. Off unless the user asks, apart
-    /// from `page`: starting agents is more than typing to them.
+    /// Let the page start projects and saved teams. On with `page` unless
+    /// set false: starting agents is more than typing to them.
     pub page_can_start: bool,
     /// Show, on the page, the tool servers each agent of yours has, read
-    /// without starting them. Off unless `"page_settings": true`.
+    /// without starting them. On with `page` unless `"page_settings": false`.
     pub page_settings: bool,
     /// The lead gnomes' folder (with reentry/ and handoff/ in it): the
     /// catch-up line and the hand-off checklist on the page. Off unless named.
@@ -197,11 +200,12 @@ pub struct Config {
     /// Every Claude Code background session in the list, not only those
     /// Lillignode started. Off unless `"claude_background_all": true`.
     pub claude_background_all: bool,
-    /// Hand-offs between agents, approved on the page. Off unless
-    /// `"handoffs": true`, which needs `page_can_type`.
+    /// Hand-offs between agents, approved on the page. On with
+    /// `page_can_type`, which it needs, unless `"handoffs": false`.
     pub handoffs: bool,
-    /// `"connector": true`, which needs `handoffs`: each agent Lillignode
-    /// starts is given the local connector for its run (`src/connector.rs`).
+    /// Each agent Lillignode starts is given the local connector for its run
+    /// (`src/connector.rs`). On with `handoffs`, which it needs, unless
+    /// `"connector": false`.
     pub connector: bool,
     /// Tell the agent that proposed a hand-off what became of it, and the
     /// lead when the receiver finishes: one line each, from Lillignode, as
@@ -210,14 +214,14 @@ pub struct Config {
     /// Crew talk: each agent is told its project's goal and crew, helpers take
     /// work only from their parent, a sender is told when its hand-off is
     /// finished, a hand-off card can be approved for the whole project, and
-    /// Lillignode holds the talk at its bounds. Off unless `"crew_talk": true`
-    /// (needs `"connector"`).
+    /// Lillignode holds the talk at its bounds. On with `connector`, which it
+    /// needs, unless `"crew_talk": false`.
     pub crew_talk: bool,
     /// The bounds crew talk is held at: `"crew_messages"` (20),
     /// `"crew_turns_in_a_row"` (4) and `"crew_no_progress"` (6).
     pub crew_bounds: crate::crew_talk::Bounds,
-    /// How the page looks: "cards" unless the settings name "soft", "bold"
-    /// or "plain" (the page as it was in 0.2).
+    /// How the page looks: "next" unless the settings name "cards", "soft",
+    /// "bold" or "plain" (the 0.3 page).
     pub page_look: PageLook,
     /// Where new projects live: each new project named N is this folder
     /// plus N, made only when the person presses Start. None until the
@@ -226,16 +230,15 @@ pub struct Config {
     pub projects_folder: Option<std::path::PathBuf>,
 }
 
-/// The page's looks: the same page, styled four ways. "Cards" unless the
-/// settings name another.
+/// The page's looks. "Next", the 0.4 look on a page of its own, unless the
+/// settings name another; the other four are the 0.3 page, styled four ways.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PageLook {
     Plain,
     Soft,
-    #[default]
     Cards,
     Bold,
-    /// The new look, on a page of its own: to try, off by default.
+    #[default]
     Next,
 }
 
@@ -295,12 +298,12 @@ impl Default for Config {
             cost_warning_tokens: None,
             billing: Billing::Unsaid,
             colors: Colors::Auto,
-            page: false,
+            page: true,
             page_port: DEFAULT_PAGE_PORT,
-            page_can_type: false,
+            page_can_type: true,
             page_can_act: false,
-            page_can_start: false,
-            page_settings: false,
+            page_can_start: true,
+            page_settings: true,
             lead_gnomes: None,
             page_notify: false,
             trust_new_folders: true,
@@ -309,14 +312,14 @@ impl Default for Config {
             helper: None,
             claude_background: None,
             keep_running: false,
-            handoffs: false,
-            connector: false,
+            handoffs: true,
+            connector: true,
             tell_sender: false,
-            crew_talk: false,
+            crew_talk: true,
             crew_bounds: crate::crew_talk::Bounds::default(),
             claude_supervisor: false,
             claude_background_all: false,
-            page_look: PageLook::Cards,
+            page_look: PageLook::Next,
             projects_folder: None,
         }
     }
@@ -433,7 +436,9 @@ fn parse(text: &str) -> Result<Config, String> {
     if let Some(colors) = &file.colors {
         config.colors = Colors::parse(colors)?;
     }
-    config.page = file.page.unwrap_or(false);
+    // On unless the file says otherwise. Each of the page's abilities is on
+    // with the page and off without it, unless the file says.
+    config.page = file.page.unwrap_or(true);
     config.page_port = match file.page_port {
         None => DEFAULT_PAGE_PORT,
         // Said, so the user does not look for a page that is not there.
@@ -450,7 +455,7 @@ fn parse(text: &str) -> Result<Config, String> {
         Some(true) if !config.page => {
             return Err("add \"page\": true, or take out \"page_can_type\", which needs it".to_string());
         }
-        can => can.unwrap_or(false),
+        can => can.unwrap_or(config.page),
     };
     config.page_can_act = match file.page_can_act {
         // Said, so the user does not look for buttons that are not there.
@@ -471,13 +476,13 @@ fn parse(text: &str) -> Result<Config, String> {
         Some(true) if !config.page => {
             return Err("add \"page\": true, or take out \"page_can_start\", which needs it".to_string());
         }
-        can => can.unwrap_or(false),
+        can => can.unwrap_or(config.page),
     };
     config.page_settings = match file.page_settings {
         Some(true) if !config.page => {
             return Err("add \"page\": true, or take out \"page_settings\", which needs it".to_string());
         }
-        on => on.unwrap_or(false),
+        on => on.unwrap_or(config.page),
     };
     config.lead_gnomes = match file.lead_gnomes {
         // What they say is shown only on the page.
@@ -529,13 +534,13 @@ fn parse(text: &str) -> Result<Config, String> {
                     .to_string(),
             );
         }
-        on => on.unwrap_or(false),
+        on => on.unwrap_or(config.page_can_type),
     };
     config.connector = match file.connector {
         Some(true) if !config.handoffs => {
             return Err("add \"handoffs\": true, or take out \"connector\", which needs it".to_string())
         }
-        on => on.unwrap_or(false),
+        on => on.unwrap_or(config.handoffs),
     };
     config.tell_sender = match file.tell_sender {
         Some(true) if !config.handoffs => {
@@ -547,7 +552,7 @@ fn parse(text: &str) -> Result<Config, String> {
         Some(true) if !config.connector => {
             return Err("add \"connector\": true, or take out \"crew_talk\", which needs it".to_string());
         }
-        on => on.unwrap_or(false),
+        on => on.unwrap_or(config.connector),
     };
     for (name, given, slot) in [
         ("crew_messages", file.crew_messages, &mut config.crew_bounds.messages),
@@ -566,9 +571,9 @@ fn parse(text: &str) -> Result<Config, String> {
     config.page_look = match file.page_look.as_deref() {
         Some("plain") => PageLook::Plain,
         Some("soft") => PageLook::Soft,
-        None | Some("cards") => PageLook::Cards,
+        Some("cards") => PageLook::Cards,
         Some("bold") => PageLook::Bold,
-        Some("next") => PageLook::Next,
+        None | Some("next") => PageLook::Next,
         Some(_) => return Err(
             "give \"page_look\" one of \"plain\", \"soft\", \"cards\", \"bold\" or \"next\", or take it out"
                 .to_string(),
@@ -879,9 +884,10 @@ mod tests {
     }
 
     #[test]
-    fn the_page_look_is_cards_unless_said() {
-        assert_eq!(Config::default().page_look, PageLook::Cards);
-        assert_eq!(parse("{}").unwrap().page_look, PageLook::Cards);
+    fn the_page_look_is_next_unless_said() {
+        assert_eq!(Config::default().page_look, PageLook::Next);
+        assert_eq!(parse("{}").unwrap().page_look, PageLook::Next);
+        assert_eq!(parse(r#"{"page_look": "cards"}"#).unwrap().page_look, PageLook::Cards);
         assert_eq!(parse(r#"{"page_look": "plain"}"#).unwrap().page_look, PageLook::Plain);
         assert_eq!(parse(r#"{"page_look": "soft"}"#).unwrap().page_look, PageLook::Soft);
         assert!(parse(r#"{"page_look": "neon"}"#).unwrap_err().contains("\"page_look\""));
@@ -894,17 +900,21 @@ mod tests {
         }
     }
 
-    /// Crew talk is off unless the settings say so, and needs the connector;
-    /// its three bounds default to 20, 4 and 6, each a setting of its own.
+    /// Crew talk is on unless the settings say otherwise, and needs the
+    /// connector; its three bounds default to 20, 4 and 6, each a setting of
+    /// its own. With the connector off it is off.
     #[test]
-    fn crew_talk_is_off_by_default_and_its_bounds_are_settings() {
+    fn crew_talk_is_on_by_default_and_its_bounds_are_settings() {
         let on = r#"{"page": true, "page_can_type": true, "handoffs": true, "connector": true"#;
-        assert!(!Config::default().crew_talk);
+        assert!(Config::default().crew_talk);
+        assert!(parse("{}").unwrap().crew_talk);
+        assert!(!parse(r#"{"crew_talk": false}"#).unwrap().crew_talk);
+        assert!(!parse(r#"{"connector": false}"#).unwrap().crew_talk, "off with the connector");
         assert_eq!(
             Config::default().crew_bounds,
             crate::crew_talk::Bounds { messages: 20, turns: 4, no_progress: 6 }
         );
-        assert!(parse(r#"{"page": true, "page_can_type": true, "handoffs": true, "crew_talk": true}"#)
+        assert!(parse(r#"{"page": true, "page_can_type": true, "handoffs": true, "connector": false, "crew_talk": true}"#)
             .unwrap_err()
             .contains("connector"));
         let c = parse(&format!("{on}, \"crew_talk\": true}}")).unwrap();
@@ -914,7 +924,8 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(c.crew_bounds, crate::crew_talk::Bounds { messages: 8, turns: 2, no_progress: 3 });
-        assert!(parse(&format!("{on}, \"crew_messages\": 8}}")).unwrap_err().contains("crew_talk"));
+        assert_eq!(parse(&format!("{on}, \"crew_messages\": 8}}")).unwrap().crew_bounds.messages, 8);
+        assert!(parse(r#"{"crew_talk": false, "crew_messages": 8}"#).unwrap_err().contains("crew_talk"));
         assert!(parse(&format!("{on}, \"crew_talk\": true, \"crew_turns_in_a_row\": 0}}"))
             .unwrap_err()
             .contains("crew_turns_in_a_row"));
@@ -926,7 +937,8 @@ mod tests {
         assert_eq!(Config::default().claude_background, None);
         assert!(!Config::default().keep_running);
         assert!(parse(r#"{"keep_running": true}"#).unwrap().keep_running);
-        assert!(!Config::default().handoffs);
+        assert!(Config::default().handoffs && Config::default().connector, "on in 0.4");
+        assert!(!Config::default().tell_sender);
         assert!(!Config::default().claude_supervisor && !Config::default().claude_background_all);
         assert!(parse(r#"{"claude_supervisor": true}"#).unwrap().claude_supervisor);
         assert!(parse(r#"{"claude_background_all": true}"#).unwrap_err().contains("claude_background"));
@@ -935,9 +947,12 @@ mod tests {
                 .unwrap()
                 .claude_background_all
         );
-        assert!(parse(r#"{"handoffs": true}"#).unwrap_err().contains("page_can_type"));
+        assert!(parse(r#"{"page_can_type": false, "handoffs": true}"#)
+            .unwrap_err()
+            .contains("page_can_type"));
+        assert!(!parse(r#"{"page_can_type": false}"#).unwrap().handoffs, "off with typing");
         assert!(parse(r#"{"page": true, "page_can_type": true, "handoffs": true}"#).unwrap().handoffs);
-        assert!(parse(r#"{"page": true, "page_can_type": true, "connector": true}"#)
+        assert!(parse(r#"{"page": true, "page_can_type": true, "handoffs": false, "connector": true}"#)
             .unwrap_err()
             .contains("handoffs"));
         assert!(
@@ -956,7 +971,7 @@ mod tests {
         );
         assert!(parse(r#"{"claude_background": " "}"#).unwrap_err().contains("claude_background"));
         assert!(parse(r#"{"page": true, "page_notify": true}"#).unwrap().page_notify);
-        assert!(parse(r#"{"page_notify": true}"#).unwrap_err().contains("\"page_notify\""));
+        assert!(parse(r#"{"page": false, "page_notify": true}"#).unwrap_err().contains("\"page_notify\""));
     }
 
     #[test]
@@ -970,10 +985,10 @@ mod tests {
     fn a_settings_file_with_a_mistake_still_withholds_what_it_names() {
         let dir = std::env::temp_dir().join(format!("lillignode-withheld-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        // page_can_act without page: a mistake, so nothing else is used.
+        // page_can_act with the page off: a mistake, so nothing else is used.
         std::fs::write(
             dir.join(FILE),
-            r#"{"page_can_act": true, "board_adapter": {"command": "a", "env": ["SERVICE_URL", "SERVICE_KEY"]}}"#,
+            r#"{"page": false, "page_can_act": true, "board_adapter": {"command": "a", "env": ["SERVICE_URL", "SERVICE_KEY"]}}"#,
         )
         .unwrap();
         let (config, problem) = load(&dir);
@@ -1012,15 +1027,19 @@ mod tests {
                 env: vec!["KEY".into()]
             })
         );
-        assert!(!named.page, "it needs no page");
+        assert_eq!(
+            parse(r#"{"page": false, "helper": {"command": "g"}}"#).unwrap().helper.unwrap().command,
+            "g",
+            "it needs no page"
+        );
         assert!(parse(r#"{"helper": {"command": " "}}"#).unwrap_err().contains("\"helper\""));
         assert!(parse(r#"{"helper": {"command": "x", "screen": true}}"#).is_err());
     }
 
     #[test]
-    fn the_page_is_off_unless_asked_for_and_its_port_must_be_usable() {
-        assert!(!Config::default().page);
-        assert!(!parse(r#"{"bell": false}"#).unwrap().page);
+    fn the_page_is_on_unless_switched_off_and_its_port_must_be_usable() {
+        assert!(Config::default().page);
+        assert!(parse(r#"{"bell": false}"#).unwrap().page);
         let adapter =
             parse(r#"{"page": true, "board_adapter": {"command": "python", "args": ["hub.py"]}}"#).unwrap();
         assert_eq!(
@@ -1028,7 +1047,9 @@ mod tests {
             Some(BoardAdapter { command: "python".into(), args: vec!["hub.py".into()], env: vec![] })
         );
         assert_eq!(parse(r#"{"page": true}"#).unwrap().board_adapter, None);
-        assert!(parse(r#"{"board_adapter": {"command": "python"}}"#).unwrap_err().contains("\"page\": true"));
+        assert!(parse(r#"{"page": false, "board_adapter": {"command": "python"}}"#)
+            .unwrap_err()
+            .contains("\"page\": true"));
         assert!(parse(r#"{"page": true, "board_adapter": {"command": " "}}"#)
             .unwrap_err()
             .contains("command"));
@@ -1036,9 +1057,12 @@ mod tests {
         let on = parse(r#"{"page": true}"#).unwrap();
         assert_eq!((on.page, on.page_port), (true, DEFAULT_PAGE_PORT));
         assert_eq!(parse(r#"{"page": true, "page_port": 8123}"#).unwrap().page_port, 8123);
-        assert!(!parse(r#"{"page": false}"#).unwrap().page);
+        assert_eq!(parse(r#"{"page_port": 8123}"#).unwrap().page_port, 8123, "the page is on by default");
+        let off = parse(r#"{"page": false}"#).unwrap();
+        assert!(!off.page && !off.page_can_type && !off.page_can_start && !off.page_settings);
+        assert!(!off.handoffs && !off.connector && !off.crew_talk, "off with the page");
         // Each mistake is said, with what to do.
-        let needs = parse(r#"{"page_port": 8123}"#).unwrap_err();
+        let needs = parse(r#"{"page": false, "page_port": 8123}"#).unwrap_err();
         assert!(needs.starts_with("add \"page\": true"), "{needs}");
         for port in ["0", "80", "70000"] {
             let bad = parse(&format!(r#"{{"page": true, "page_port": {port}}}"#)).unwrap_err();
@@ -1054,29 +1078,28 @@ mod tests {
         assert!(!parse(r#"{"page": true}"#).unwrap().page_can_act);
         let typing = parse(r#"{"page": true, "page_can_type": true}"#).unwrap();
         assert!(typing.page_can_type && !typing.page_can_act);
-        // Able to act, it still cannot type.
-        let acting = parse(r#"{"page": true, "page_can_act": true}"#).unwrap();
+        // Able to act, it still need not type.
+        let acting = parse(r#"{"page": true, "page_can_type": false, "page_can_act": true}"#).unwrap();
         assert!(acting.page_can_act && !acting.page_can_type);
-        for text in [r#"{"page_can_act": true}"#, r#"{"page": false, "page_can_act": true}"#] {
-            let needs = parse(text).unwrap_err();
-            assert!(needs.starts_with("add \"page\": true, or take out \"page_can_act\""), "{needs}");
-        }
+        assert!(parse(r#"{"page_can_act": true}"#).unwrap().page_can_act, "the page is on by default");
+        let needs = parse(r#"{"page": false, "page_can_act": true}"#).unwrap_err();
+        assert!(needs.starts_with("add \"page\": true, or take out \"page_can_act\""), "{needs}");
         assert!(!parse(r#"{"page_can_act": false}"#).unwrap().page_can_act, "off needs nothing");
         assert!(parse(r#"{"page": true, "page_can_act": 1}"#).is_err());
     }
 
     #[test]
-    fn the_page_cannot_type_unless_asked_apart_from_being_on() {
-        assert!(!Config::default().page_can_type);
-        // On, it is still read only.
-        assert!(!parse(r#"{"page": true}"#).unwrap().page_can_type);
-        assert!(!parse(r#"{"page": true, "page_can_type": false}"#).unwrap().page_can_type);
+    fn the_page_types_unless_switched_off_and_never_without_the_page() {
+        assert!(Config::default().page_can_type);
+        // On with the page, unless said; off without it.
+        assert!(parse(r#"{"page": true}"#).unwrap().page_can_type);
+        assert!(!parse(r#"{"page": false}"#).unwrap().page_can_type);
+        let read_only = parse(r#"{"page": true, "page_can_type": false}"#).unwrap();
+        assert!(!read_only.page_can_type && !read_only.handoffs, "read only: no hand-offs either");
         assert!(parse(r#"{"page": true, "page_can_type": true}"#).unwrap().page_can_type);
         // Asked for with no page: said, not passed over.
-        for text in [r#"{"page_can_type": true}"#, r#"{"page": false, "page_can_type": true}"#] {
-            let needs = parse(text).unwrap_err();
-            assert!(needs.starts_with("add \"page\": true, or take out \"page_can_type\""), "{needs}");
-        }
+        let needs = parse(r#"{"page": false, "page_can_type": true}"#).unwrap_err();
+        assert!(needs.starts_with("add \"page\": true, or take out \"page_can_type\""), "{needs}");
         assert!(!parse(r#"{"page_can_type": false}"#).unwrap().page_can_type, "off needs nothing");
         assert!(parse(r#"{"page": true, "page_can_type": "yes"}"#).is_err());
     }

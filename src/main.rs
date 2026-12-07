@@ -62,37 +62,46 @@ To see what each Claude Code conversation has used, add \"cost\": true to that
 file. It is experimental and off unless you ask. Lillignode then reads Claude
 Code's own record of each conversation on this machine, and changes nothing.
 
-To see your agents in a browser on this machine, add \"page\": true to that
-file. It is off unless you ask. Its address is http://127.0.0.1:7501/ (set
-\"page_port\" for another port) and a random word, the same from one start
-to the next; Lillignode shows the whole address when it starts and in its
-status report. The menu, then w, makes a new word. Anyone with the address
-can see every agent's name, status and screen.
+The page shows your agents in a browser on this machine only, at
+http://127.0.0.1:7501/ (set \"page_port\" for another port) and a random word.
+Lillignode shows the whole address when it starts and in its status report.
+While the page can type, the word is new each start; the menu, then w, makes
+a new one at any time. Anyone with the whole address can see every agent's
+name, status and screen, and type to them.
+\"page\": false turns the page off, and everything below with it.
 
-The page is read only unless you also add \"page_can_type\": true. Then it
-has a box to type to the agent it shows, and anyone with the address can
-type to your agents.
+On with the page unless you set them to false:
+  \"page_can_type\"   a box to type to the agent the page shows
+  \"page_can_start\"  start projects and saved setups from the page
+  \"page_settings\"   show the tool servers each agent of yours has (read only)
+  \"handoffs\"        an agent can propose passing work to another; nothing is
+                    typed until you approve its card on the page
+  \"connector\"       each agent Lillignode starts gets tools to list its crew
+                    and propose hand-offs, for that start only
+  \"crew_talk\"       agents know their project's goal and crew, may pass
+                    hand-offs without asking once you say so, and are held at
+                    \"crew_messages\" (20), \"crew_turns_in_a_row\" (4) and
+                    \"crew_no_progress\" (6)
+  \"page_look\"       \"next\", the 0.4 look; \"cards\", \"soft\", \"bold\" or
+                    \"plain\" for the 0.3 page
 
-The page's Board shows cards from board.json beside your workspace. Add
-\"page_can_act\": true and its cards get buttons; what you press is added to
-board-outbox.jsonl there. Lillignode never writes to board.json.
-\"board_adapter\": {{ \"command\": \"...\", \"args\": [], \"env\": [] }} names a
-program that keeps the Board instead, from a service of yours. The variables
-in its \"env\" are given to it alone and taken out of every agent's
-environment.
-
-More for the page (the first two are off unless you add them):
-  \"page_can_start\": true   start a saved team from the page
-  \"page_settings\": true    show the tool servers each agent of yours has (read only)
-  \"tell_sender\": true      tell an agent what became of its hand-off, and the lead when it is done
-  \"crew_talk\": true        agents know their project's goal and crew, may pass hand-offs without
-                           asking once you say so, and are held at \"crew_messages\" (20),
-                           \"crew_turns_in_a_row\" (4) and \"crew_no_progress\" (6); needs \"connector\"
-  \"lead_gnomes\": \"<folder>\" the catch-up line and hand-off checklist (two scripts, no model)
+Off unless you add them:
+  \"page_can_act\": true     buttons on the Board's cards; what you press is
+                           added to board-outbox.jsonl beside your workspace
+  \"tell_sender\": true      tell an agent what became of its hand-off, and the
+                           lead when it is done
+  \"lead_gnomes\": \"<folder>\" the catch-up line and hand-off checklist (two
+                           scripts, no model)
   \"page_notify\": true      a browser notification when an agent needs you
-  \"page_look\": \"cards\"     or \"soft\", \"bold\", \"plain\", \"next\" (the new look, to try)
-  \"projects_folder\": \"<folder>\" where a new project's folder is made (asked at the
-                           first start; Documents\\Lillignode unless you say)
+  \"projects_folder\": \"<folder>\" where a new project's folder is made (asked at
+                           the first start; Documents\\Lillignode unless you say)
+
+The page's Board shows cards from board.json beside your workspace; Lillignode
+never writes to board.json. \"board_adapter\": {{ \"command\": \"...\", \"args\":
+[], \"env\": [] }} names a program that keeps the Board instead, from a service
+of yours. The variables in its \"env\" are given to it alone and taken out of
+every agent's environment.
+
 A faces folder beside your workspace holds pictures (PNG, JPEG or WebP, at
 most 512 KB) named after an agent or its kind, shown on the page in place of
 its initials.
@@ -118,10 +127,10 @@ Lillignode leaves it running, and Claude Code can start it again after the
 machine restarts. With \"claude_background\" on, only the sessions Lillignode
 started are listed; \"claude_background_all\": true lists every one.
 
-The menu key, then l, makes the agent in front the lead. With \"page\",
-\"page_can_type\" and \"handoffs\": true, an agent can propose passing work to
-another: lillignode handoff --to <agent> --text <words> (lillignode crew lists
-the names). Nothing is typed until you approve its card on the page.
+The menu key, then l, makes the agent in front the lead. With hand-offs on,
+an agent can propose passing work to another: lillignode handoff --to <agent>
+--text <words> (lillignode crew lists the names). Nothing is typed until you
+approve its card on the page.
 
 The README says what each setting sends, keeps and can do.
 
@@ -929,6 +938,7 @@ mod tests {
             "claude_background",
             "keep_running",
             "handoffs",
+            "connector",
             "claude_supervisor",
             "claude_background_all",
             "projects_folder",

@@ -83,6 +83,7 @@ impl Session {
         for (key, value) in env {
             cmd.env(key, value);
         }
+        settled_before_0_4(state);
         cmd.env("LILLIGNODE_STATE_DIR", state);
         cmd.env("STANDIN_HOME", sb.root.join("standin-conversations"));
         cmd.env("CLAUDE_CONFIG_DIR", sb.root.join("not-a-real-claude-config"));
@@ -366,4 +367,36 @@ pub fn sandbox(tag: &str) -> (Sandbox, PathBuf) {
     std::fs::create_dir_all(&sb.launchers).unwrap();
     std::fs::create_dir_all(&sb.state).unwrap();
     (sb, standin)
+}
+
+/// The settings these checks were written for: in 0.4 the page and the crew
+/// are on with no settings file, so each check's settings file is given, as
+/// lines of its own, every setting it does not name at its 0.3 value. What a
+/// check names is kept; a file that cannot be read is left as it is, for the
+/// checks of a damaged file. A plain download's defaults are checked by
+/// `tests/defaults.rs` and by the page suite.
+pub fn settled_before_0_4(state: &Path) {
+    let file = state.join("config.json");
+    let mut settings = match std::fs::read_to_string(&file) {
+        Ok(text) => match serde_json::from_str::<serde_json::Value>(&text) {
+            Ok(serde_json::Value::Object(map)) => map,
+            _ => return,
+        },
+        Err(_) => serde_json::Map::new(),
+    };
+    let before: [(&str, serde_json::Value); 8] = [
+        ("page", false.into()),
+        ("page_can_type", false.into()),
+        ("page_can_start", false.into()),
+        ("page_settings", false.into()),
+        ("handoffs", false.into()),
+        ("connector", false.into()),
+        ("crew_talk", false.into()),
+        ("page_look", "cards".into()),
+    ];
+    for (key, value) in before {
+        settings.entry(key).or_insert(value);
+    }
+    let _ = std::fs::create_dir_all(state);
+    std::fs::write(&file, serde_json::to_string_pretty(&settings).unwrap()).unwrap();
 }

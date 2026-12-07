@@ -56,6 +56,7 @@ fn cards(page: &Page) -> Vec<serde_json::Value> {
 }
 
 fn propose(sb: &Sandbox, args: &[&str]) -> (bool, String) {
+    owned::settled_before_0_4(&sb.state);
     let out = std::process::Command::new(&sb.exe)
         .arg("handoff")
         .args(args)
@@ -92,6 +93,7 @@ fn main() {
         "the setting needs the page to be able to type",
         {
             std::fs::write(sb.state.join("config.json"), "{\"page\": true, \"handoffs\": true}").unwrap();
+            owned::settled_before_0_4(&sb.state);
             let out = std::process::Command::new(&sb.exe)
                 .arg("--where")
                 .env("LILLIGNODE_STATE_DIR", &sb.state)
@@ -221,6 +223,7 @@ fn main() {
         saved.contains("\"lead\"") && saved.contains("\"name\": \"Claude Code\""),
         &saved,
     );
+    owned::settled_before_0_4(&sb.state);
     let crew = std::process::Command::new(&sb.exe)
         .arg("crew")
         .env("LILLIGNODE_STATE_DIR", &sb.state)

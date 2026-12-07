@@ -5172,6 +5172,7 @@ mod tests {
         let run = app.engine.run().to_string();
         let new_home = base.join("Projects here");
         let typed = new_home.display().to_string();
+        app.config.page_can_start = false; // on by default since 0.4: off here, to see it refused
         let (o, _) = app.projects_folder_from_page(&run, &typed);
         assert_eq!(o, TypedOutcome::Refused, "a page that may not start changes nothing");
         app.config.page_can_start = true;
@@ -5517,6 +5518,7 @@ mod tests {
         let m =
             |v: &[(&str, &str)]| v.iter().map(|(k, n)| (k.to_string(), n.to_string())).collect::<Vec<_>>();
         let two = m(&[("Claude Code", "planner"), ("Claude Code", "writer")]);
+        app.config.page_can_start = false; // on by default since 0.4: off here, to see it refused
         let (outcome, words) = app.start_new_crew_from_page(&run, &f, &two, false);
         assert!(outcome == TypedOutcome::Refused && words.contains("cannot start crews"), "{words}");
         app.config.page_can_start = true;
@@ -5651,6 +5653,7 @@ mod tests {
             name: name.into(),
             ..Default::default()
         };
+        app.config.page_can_start = false; // on by default since 0.4: off here, to see it refused
         let (outcome, words) = app.setup_from_page(&run, &ask("save", "Checkout crew"), beside);
         assert!(outcome == TypedOutcome::Refused && words.contains("cannot save setups"), "{words}");
         app.config.page_can_start = true;
@@ -5702,6 +5705,7 @@ mod tests {
         crate::teams::save(Some(&folder), app.engine.team_of_open("web")).unwrap();
         let run = app.engine.run().to_string();
         let shown = crate::teams::digest(&crate::teams::read(Some(&folder)).unwrap()[0]);
+        app.config.page_can_start = false; // on by default since 0.4: off here, to see it refused
         let (outcome, words) = app.start_team_from_page(&run, "web", &shown, &[], true);
         assert!(
             outcome == TypedOutcome::Refused && words == "This page cannot start teams. Nothing was started."
@@ -7414,7 +7418,8 @@ Cost",
     fn a_start_with_agents_back_lands_on_the_first_screen_and_enter_goes_to_them() {
         let dir = std::env::temp_dir().join(format!("lillignode-test-home-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let config = Config { page: true, ..Config::default() };
+        // Where new projects go is asked first where the page may start them; not here.
+        let config = Config { page: true, page_can_start: false, ..Config::default() };
         let mut app = App::launch(
             Fake::default(),
             Size { rows: 30, cols: 140 },
