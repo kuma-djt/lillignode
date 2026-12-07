@@ -863,6 +863,7 @@
   // The header's buttons, kept from one redraw to the next while they would be the same: a press
   // and its release must land on one button, or the click is lost while the agent redraws.
   let headBtns = [], headSign = "";
+  const headTall = new Map();
   function drawConversation() {
     const key = shownKey();
     const a = state && state.agents.find((x) => x.key === key);
@@ -872,6 +873,8 @@
     if (btnSign !== headSign) {
       headSign = btnSign; headBtns = [];
       if (!a.running) headBtns.push(againButton(a, "pri"));
+      // Model: types the agent's own /model command, where the person picks; Lillignode keeps nothing.
+      if (a.kind_name === "Claude Code" && a.running) { const m = btn("Model", "qui", () => send(key, "/model", false), state && state.typing ? "" : "This page cannot type to your agents."); if (!m.disabled) m.title = "Types /model in " + a.name + ": pick its model there"; headBtns.push(m); }
       if (teams && teams.starting && a.running) { const sv = btn("Save as setup", "qui", () => saveSetup(now())); sv.title = "Keep the crew running in " + (a.folder_shown || a.folder) + " as a setup you can start again"; headBtns.push(sv); }
       if (a.lead) { const w = btn(a.name + "'s work", "qui", () => { workFor = key; boardSign = ""; document.body.classList.add("view-board"); document.body.classList.remove("view-agent"); drawBoard(); }); w.title = "What " + a.name + " was asked, handed off, and what is still out"; headBtns.push(w); }
       // Pass 6, screen 3: another agent for this agent's crew, in its folder.
@@ -890,13 +893,14 @@
     if (a.model_from) mdl.title = "Read from " + a.model_from;
     const pw = planWord(a), pl = h("span", "plan-w" + (perUse(pw) ? " per-use" : pw === "not signed in" ? " out" : ""), perUse(pw) ? "⚠ " + pw : pw);
     pl.title = perUse(pw) ? "Billed per use: every turn is charged, not covered by a plan" : pw === "not signed in" ? "It is not signed in" : "Its plan";
-    // Model: types the agent's own /model command, where the person picks; Lillignode keeps nothing.
-    const mb = a.kind_name === "Claude Code" && a.running ? [btn("Model", "qui", () => send(a.key, "/model", false), state && state.typing ? "" : "This page cannot type to your agents.")] : [];
-    if (mb.length) mb[0].title = "Types /model in " + a.name + ": pick its model there";
-    put(ico(progOf(a), a.lead), h("span", "nm", a.name), h("span", "dim", projName(a)), mdl, ...mb, ...(pw ? [pl] : []), h("span", "grow"), st);
+    put(ico(progOf(a), a.lead), h("span", "nm", a.name), h("span", "dim", projName(a)), mdl, ...(pw ? [pl] : []), h("span", "grow"), st);
     if (a.from_home) put(h("span", "dim home", "runs in a home folder"));
     if (a.helper_of) chead.insertBefore(h("span", "dim", "helper of " + a.helper_of), mdl);
     for (const b of headBtns) if (b.parentNode !== chead) chead.append(b);
+    // A header that took two rows while the agent ran keeps them once it stops: the pane does not move.
+    // (Its tallest while running, as its state words come and go.)
+    chead.style.minHeight = "";
+    if (a.running) headTall.set(key, Math.max(headTall.get(key) || 0, parseFloat(getComputedStyle(chead).height))); else if (headTall.has(key)) chead.style.minHeight = headTall.get(key) + "px";
     seen.set(a.key, a.text_changed_at || 0);
     const screen = state.screen && state.screen.key === key ? state.screen : null;
     if (!screen) { if (drawn !== "none") { term.replaceChildren(h("span", "note", a.program_note || "Waiting for its screen.")); drawn = "none"; } }
