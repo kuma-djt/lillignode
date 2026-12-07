@@ -1863,7 +1863,7 @@
     if (a.kind_name === "Claude Code") {
       card.append(h("p", "d", a.kind_name + " has no account to work with yet. Sign in, and it can work."));
       const acts = h("div", "acts");
-      acts.append(btn("Sign in", "pri", () => { send(a.key, "/login", false, true); choose(a.key); }, state && state.typing ? "" : "This page cannot type to your agents."));
+      acts.append(btn("Sign in", "pri", () => { send(a.key, "/login", false); choose(a.key); }, state && state.typing ? "" : "This page cannot type to your agents."));
       card.append(acts);
     } else card.append(h("p", "d", a.kind_name + " has no account to work with. Sign in to it in a terminal, then reload this page."));
     return card;
