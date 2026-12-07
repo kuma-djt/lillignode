@@ -6,9 +6,9 @@ The name is said "Lilli-node": the g is silent, as in gnome.
 
 ![Four Claude Code agents: one working, one waiting for you, two idle](assets/screenshot.png)
 
-**Status: v0.3, rough.** Built and tested on Windows 11. It builds and passes its automated checks on Linux and macOS; nobody has run an agent in it on either. Expect sharp edges.
+**Status: v0.4, rough.** Built and tested on Windows 11. A download is offered for macOS (Apple silicon and Intel); it builds and passes its automated checks there, but nobody has run it on a Mac by hand. There is no Linux download. Expect sharp edges.
 
-## What v0.3 does
+## What v0.4 does
 
 - **Several Claude Code agents in one window.** Each has its own folder and its own screen. One agent is in front and takes your typing; the sidebar lists the rest.
 - **Hop between them.** Press the menu key (Ctrl+Q or F12), then Tab.
@@ -46,22 +46,52 @@ Lillignode works out how many colours your terminal shows and uses fewer where i
 
 The bottom line always starts with the menu keys. After them it says where your typing goes.
 
-## Get it (Windows)
+## Get it
 
-One line in PowerShell, once this script is on the default branch:
+### One line (Windows or Mac)
+
+Windows, in PowerShell:
 
 ```powershell
 irm https://raw.githubusercontent.com/kuma-djt/lillignode/main/scripts/install.ps1 | iex
 ```
 
-It downloads the latest release's Windows zip and its `.sha256`, refuses to go on unless they match, unpacks it into `%LOCALAPPDATA%\Programs\Lillignode` and adds that folder to your own PATH. No administrator; no key; it sends nothing about you. `scripts/install.ps1 -From <zip>` uses a zip you already have. Or, by hand:
+Mac, in Terminal:
 
-1. Download `lillignode-0.3.0-windows-x64.zip` from the [latest release](https://github.com/kuma-djt/lillignode/releases/latest). The release page lists the zip's SHA-256, so you can check the download (`Get-FileHash lillignode-0.3.0-windows-x64.zip` in PowerShell).
-2. Unzip it anywhere. It unpacks into one folder.
-3. Open Windows Terminal in that folder and run `.\lillignode.exe`.
-4. Press `n` to start an agent: Enter for Claude Code, Enter again for no options, then type the folder it should work in and press Enter. (Enter alone uses the folder Lillignode was started in.)
+```sh
+curl -fsSL https://raw.githubusercontent.com/kuma-djt/lillignode/main/scripts/install.sh | sh
+```
 
-You need [Claude Code](https://claude.com/claude-code) installed and signed in. The program is not signed, so Windows may warn you the first time you run it.
+Each script is short; read it first if you like ([install.ps1](scripts/install.ps1), [install.sh](scripts/install.sh)). It:
+
+1. Downloads the latest release's archive for your system and its `.sha256` file from this repository's GitHub release.
+2. Stops, and installs nothing, unless the archive's SHA-256 matches.
+3. Puts Lillignode in a folder of your own, with no password and no admin prompt:
+   - **Windows:** `%LOCALAPPDATA%\Lillignode`, and adds that folder to your own user PATH. Open a new terminal, then run `lillignode`.
+   - **Mac:** `~/.lillignode`, with the `lillignode` command linked from `~/.local/bin`. Your PATH and shell settings are left alone; if `~/.local/bin` is not on your PATH, the script says how to run it.
+4. Ends by saying what it put where, and the one line that removes it.
+
+It does not touch any agent's settings, asks for no key and sends nothing about you. Removing it leaves your workspace and settings where they are (`lillignode --where` shows them). The Mac script stops on Linux and installs nothing. `LILLIGNODE_VERSION=0.4.0` installs that version instead of the latest.
+
+Fetched this way, from a terminal, the program carries no downloaded-from-the-internet mark, so neither Windows SmartScreen nor macOS Gatekeeper is asked about it.
+
+### The archive, by hand
+
+1. From the [latest release](https://github.com/kuma-djt/lillignode/releases/latest), download the file for your system and its `.sha256`:
+   - `lillignode-0.4.0-windows-x64.zip`
+   - `lillignode-0.4.0-macos-arm64.tar.gz` (Apple silicon) or `lillignode-0.4.0-macos-x64.tar.gz` (Intel)
+2. Check it: `Get-FileHash lillignode-0.4.0-windows-x64.zip` in PowerShell, or `shasum -a 256 -c lillignode-0.4.0-macos-arm64.tar.gz.sha256` on a Mac. The hash must be the one in the `.sha256` file.
+3. Unpack it anywhere. It unpacks into one folder.
+4. Run `.\lillignode.exe` (Windows Terminal) or `./lillignode` (Terminal) in that folder.
+
+The program is not signed. A file your browser downloaded carries the downloaded mark, and the system may stop it the first time:
+
+- **Windows:** started from File Explorer, SmartScreen may say "Windows protected your PC". Choose More info, then Run anyway, only if the hash matched.
+- **Mac:** Gatekeeper says Apple could not verify "lillignode". Open System Settings, Privacy & Security, and choose Open Anyway for it, only if the hash matched. The one-line installer avoids this.
+
+### Then
+
+Press `n` to start an agent: Enter for Claude Code, Enter again for no options, then type the folder it should work in and press Enter. (Enter alone uses the folder Lillignode was started in.) You need [Claude Code](https://claude.com/claude-code), or another agent, installed and signed in.
 
 ## New to coding agents: the guided setup
 
@@ -459,7 +489,7 @@ What to watch for:
 - **Signed out, Codex reports nothing** (seen with 0.169.0). Its row shows Unknown after 15 seconds, and a notice says so. The same notice appears if Codex is silent for any other reason.
 - **History.** Codex draws on a full-screen display, which leaves Lillignode no history to keep. Scroll with Codex's own keys.
 
-## Known limits in 0.3
+## Known limits in 0.4
 
 These are known and not yet fixed. Please do not report them as security problems.
 
@@ -473,17 +503,21 @@ These are known and not yet fixed. Please do not report them as security problem
 - **Cost** has not been compared with Claude Code's own `/usage`. Trust `/usage`.
 - **Pasting on Windows.** Windows Terminal hands a paste to Lillignode as ordinary key presses, so Lillignode cannot always tell a paste from typing. In our checks Windows Terminal itself removed Ctrl+D and Esc from pasted text, so Lillignode never saw them and says nothing about them. Text with a tab or a line break in it that arrives in one go is taken as a paste, and its tabs are sent as spaces. A paste that is only a tab is still taken as the Tab key, and typing that arrives all at once with a Tab or Enter in it (over a slow remote link, say) is taken as a paste.
 - **A launcher file in a folder whose path holds `&`** (for example `C:\Users\R&D`), or another character the command interpreter acts on, is refused. Start the program itself, not its launcher.
-- **Windows is the only system checked by hand.** Linux and macOS (Apple Silicon) build and pass the unit tests, the lint and the end-to-end check against a stand-in agent in CI on every change. Nobody has started an agent in Lillignode on either, and no download is offered for them yet. If you test it on one and it works, thanks. Please let me know.
+- **Windows is the only system checked by hand.** Linux and macOS build and pass the unit tests, the lint and the end-to-end check against a stand-in agent in CI on every change. A macOS download is offered from 0.4, built and installed by script on GitHub's Macs, but nobody has run it on a Mac by hand or started an agent in it there. If you test it on one and it works, thanks. Please let me know.
+- **No Linux download.** Build it from source.
+- **The program is not signed,** on Windows or on macOS. See [Get it](#get-it) for what the system may say.
+- **The key that lets an agent propose hand-offs can be read by any program running as you.** With `"connector": true`, each agent Lillignode starts gets a key of its own, given on the command line of its hand-off connector; Codex's and Grok Build's copies are also written in their settings text. A program running under your account can read it there and propose hand-offs as that agent. Hand-offs still wait for your approval on the page. A fix that keeps the key off the command line is designed, not built.
+- **The Agents view of the new page look is off by default.** Its switch is on the page's "?" view; it is not finished.
+- **An agent that sends no status shows as Unknown.** Lillignode does not guess.
 
 ## Other limits
 
-- **Windows 11 only so far.** Use Windows Terminal (see above).
+- **Windows 11 is the system checked by hand.** Use Windows Terminal (see above).
 - **Claude Code is the one agent with cost and a conversation that continues.** Status is for any program that reports it; see [Status](#status).
 - **Codex has status only.** See [Codex](#codex) for what that leaves out and what to watch for.
 - **If `CLAUDE_CODE_DISABLE_TERMINAL_TITLE` is set where you start Lillignode,** Claude Code does not report status and every Claude Code agent shows Unknown. Lillignode leaves your setting alone.
 - **Agents stop when you quit.** They reopen next time. Lillignode asks before quitting only while an agent may be in the middle of something.
 - **The mouse is not passed to agents,** history cannot be searched, and an agent cannot be renamed.
-- **No installer, and the program is not signed.** On Windows, build it yourself or use the release zip.
 
 ## Keys worth knowing
 
@@ -523,7 +557,7 @@ The last three drive the real program against a stand-in agent: the first takes 
 
 ## How it is built
 
-Most of Lillignode's code is written by an AI coding agent, Claude Code, directed by a person. Every change passes the checks above and independent reviews. A release that adds features is checked by hand by a person against real agents; a patch release says in its notes what was checked and how. What has not been checked yet is listed under [Known limits in 0.3](#known-limits-in-03).
+Most of Lillignode's code is written by an AI coding agent, Claude Code, directed by a person. Every change passes the checks above and independent reviews. A release that adds features is checked by hand by a person against real agents; a patch release says in its notes what was checked and how. What has not been checked yet is listed under [Known limits in 0.4](#known-limits-in-04).
 
 ## Licence
 

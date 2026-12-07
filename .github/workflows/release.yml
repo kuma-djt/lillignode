@@ -1,0 +1,168 @@
+# Builds the release archives, on GitHub's own free runners:
+#   Windows x64            lillignode-<version>-windows-x64.zip
+#   macOS, Apple silicon   lillignode-<version>-macos-arm64.tar.gz
+#   macOS, Intel           lillignode-<version>-macos-x64.tar.gz
+# each with its .sha256 file, kept as downloads of the run.
+#
+# It runs when asked (Actions, "Release archives", Run workflow), on a tag
+# v*, and on a push to the release-prep branch, for trying it before a
+# release. It never creates, changes or publishes a release: attaching the
+# files to one is a person's job. Nothing is signed. There is no Linux
+# archive.
+#
+# Before a file is kept, each job checks it as a stranger would
+# (scripts/check-release-archive.py): its SHA-256, one top folder, the files
+# it must hold, and no trace of the machine that built it. Then it runs the
+# one-line installer against that same file, served from the job itself,
+# and starts the installed program. Nothing here starts an agent or reads a
+# real agent's settings.
+
+name: Release archives
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+    branches: [release-prep]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows x64 archive
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      # Pinned to a commit, not a tag. This is actions/checkout v4.4.0.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Use the current stable Rust
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          rustc --version
+      # Builds, checks the program names no local path, adds Microsoft's two
+      # files only if their hashes and signatures check, zips one folder and
+      # writes the .sha256 (docs/packaging-windows.md).
+      - name: Build and pack
+        run: powershell -ExecutionPolicy Bypass -File scripts\package-windows.ps1
+      - name: Check the archive as a stranger would
+        shell: pwsh
+        run: |
+          $zip = Get-ChildItem dist -Filter 'lillignode-*-windows-x64.zip' | Select-Object -First 1
+          $ws = $env:GITHUB_WORKSPACE
+          python scripts/check-release-archive.py $zip.FullName "$($zip.FullName).sha256" `
+            $env:USERPROFILE $env:USERPROFILE.Replace('\','/') $env:USERNAME $ws $ws.Replace('\','/') `
+            $env:RUNNER_TEMP $env:RUNNER_TOOL_CACHE $env:CARGO_HOME
+      # The installer, run as a person would run it, against the zip just
+      # made, served from this machine. It changes this runner's user PATH.
+      - name: Install with the one-line installer, from this job's own zip
+        shell: powershell
+        run: |
+          $zip = Get-ChildItem dist -Filter 'lillignode-*-windows-x64.zip' | Select-Object -First 1
+          $version = $zip.Name -replace '^lillignode-(.+)-windows-x64\.zip$', '$1'
+          $server = Start-Process python -ArgumentList '-m','http.server','8765','--bind','127.0.0.1','--directory','dist' -PassThru -WindowStyle Hidden
+          Start-Sleep 2
+          try {
+            $env:LILLIGNODE_VERSION = $version
+            $env:LILLIGNODE_DOWNLOAD_BASE = 'http://127.0.0.1:8765'
+            Get-Content scripts\install.ps1 -Raw | Invoke-Expression
+          } finally { Stop-Process -Id $server.Id }
+          $exe = Join-Path $env:LOCALAPPDATA 'Lillignode\lillignode.exe'
+          'Marks on the installed program (a Zone.Identifier stream is the downloaded-from-the-internet mark):'
+          Get-Item $exe -Stream * | Format-Table Stream, Length -AutoSize | Out-String
+          'User PATH now ends with: ' + ([Environment]::GetEnvironmentVariable('Path','User') -split ';')[-1]
+          $env:Path = [Environment]::GetEnvironmentVariable('Path','User') + ';' + [Environment]::GetEnvironmentVariable('Path','Machine')
+          $env:LILLIGNODE_STATE_DIR = Join-Path $env:RUNNER_TEMP 'state'
+          'lillignode --version, found on PATH as ' + (Get-Command lillignode).Source + ':'
+          lillignode --version
+          if ($LASTEXITCODE -ne 0) { throw 'lillignode --version failed' }
+      # Kept as downloads of the run. This is actions/upload-artifact v7.0.2.
+      - name: Keep the archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-x64
+          path: |
+            dist/lillignode-*-windows-x64.zip
+            dist/lillignode-*-windows-x64.zip.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+  macos:
+    name: macOS ${{ matrix.arch }} archive
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest      # Apple silicon
+            arch: arm64
+          - os: macos-15-intel
+            arch: x64
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - name: Use the current stable Rust
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+          rustc --version
+      - name: Build and pack
+        run: sh scripts/package-macos.sh
+      - name: Check the archive as a stranger would
+        run: |
+          set -- dist/lillignode-*-macos-${{ matrix.arch }}.tar.gz
+          python3 scripts/check-release-archive.py "$1" "$1.sha256" \
+            "$HOME" "$GITHUB_WORKSPACE" "$RUNNER_TEMP" "$RUNNER_TOOL_CACHE" "${CARGO_HOME:-$HOME/.cargo}"
+      # The installer, run as a person would run it, against the archive
+      # just made, served from this machine. curl, like any program that is
+      # not a browser, sets no quarantine mark, so Gatekeeper does not judge
+      # the program; the attributes are listed to show it.
+      - name: Install with the one-line installer, from this job's own archive
+        run: |
+          set -- dist/lillignode-*-macos-${{ matrix.arch }}.tar.gz
+          version=$(basename "$1" | sed -e 's/^lillignode-//' -e 's/-macos-.*$//')
+          python3 -m http.server 8765 --bind 127.0.0.1 --directory dist >/dev/null 2>&1 &
+          server=$!
+          sleep 2
+          LILLIGNODE_VERSION="$version" LILLIGNODE_DOWNLOAD_BASE=http://127.0.0.1:8765 sh scripts/install.sh
+          kill "$server"
+          echo "Extended attributes on the installed program (com.apple.quarantine is the downloaded mark):"
+          xattr -l "$HOME/.lillignode/lillignode"
+          ls -l@ "$HOME/.lillignode/lillignode"
+          if xattr -p com.apple.quarantine "$HOME/.lillignode/lillignode" 2>/dev/null; then
+            echo "The installed program carries the quarantine mark." >&2; exit 1
+          fi
+          echo "No quarantine mark."
+          echo "How it is signed:"
+          codesign -dv "$HOME/.lillignode/lillignode" 2>&1 || true
+          echo "What Gatekeeper would say if it were asked (it is asked only of a quarantined program):"
+          spctl --assess --type execute -vv "$HOME/.lillignode/lillignode" 2>&1 || true
+          echo "lillignode --version, through the link in ~/.local/bin:"
+          LILLIGNODE_STATE_DIR="$RUNNER_TEMP/state" "$HOME/.local/bin/lillignode" --version
+      - name: The installer stops on Linux
+        if: matrix.arch == 'arm64'
+        run: |
+          # uname is replaced by one that answers Linux, to see the refusal.
+          mkdir -p "$RUNNER_TEMP/fake" && printf '#!/bin/sh\necho Linux\n' > "$RUNNER_TEMP/fake/uname" && chmod +x "$RUNNER_TEMP/fake/uname"
+          if PATH="$RUNNER_TEMP/fake:$PATH" HOME="$RUNNER_TEMP/linuxhome" sh scripts/install.sh; then
+            echo "The installer went on under Linux." >&2; exit 1
+          fi
+          test ! -e "$RUNNER_TEMP/linuxhome" && echo "Refused, and nothing was written."
+      - name: Keep the archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: macos-${{ matrix.arch }}
+          path: |
+            dist/lillignode-*-macos-${{ matrix.arch }}.tar.gz
+            dist/lillignode-*-macos-${{ matrix.arch }}.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 30
