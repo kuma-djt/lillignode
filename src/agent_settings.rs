@@ -164,6 +164,33 @@ fn read_sign_in(kind_name: &str, text: &str) -> Option<String> {
     }
 }
 
+/// A model's name as people read it ("Fable 5.2", not "fable[1m]"). A
+/// Claude Code alias is named by Claude Code's own start banner, where the
+/// banner is for the same family; a full id ("claude-fable-5-2", with or
+/// without a date) is read as its family and version; an alias alone is its
+/// family. "[1m]" is said as "(1M context)". Anything else is as given.
+pub fn readable_model(raw: &str, banner: Option<&str>) -> String {
+    const FAMILIES: [&str; 4] = ["fable", "opus", "sonnet", "haiku"];
+    let (id, wide) = match raw.trim().strip_suffix("[1m]") {
+        Some(id) => (id, " (1M context)"),
+        None => (raw.trim(), ""),
+    };
+    let title = |f: &str| f[..1].to_uppercase() + &f[1..];
+    let family = FAMILIES.iter().find(|f| id == **f || id.starts_with(&format!("claude-{f}-")));
+    let Some(family) = family else { return raw.to_string() };
+    if let Some(b) = banner.filter(|b| b.to_lowercase().starts_with(*family)) {
+        return b.to_string();
+    }
+    let version: Vec<&str> = id
+        .strip_prefix(&format!("claude-{family}-"))
+        .map(|v| v.split('-').filter(|p| p.len() <= 2 && p.chars().all(|c| c.is_ascii_digit())).collect())
+        .unwrap_or_default();
+    match version.as_slice() {
+        [] => format!("{}{wide}", title(family)),
+        parts => format!("{} {}{wide}", title(family), parts.join(".")),
+    }
+}
+
 /// The company that makes an agent of this kind, where it is known.
 pub fn vendor_of(kind_name: &str) -> Option<&'static str> {
     match kind_name {
@@ -1368,6 +1395,26 @@ mod tests {
         assert_eq!(shown_path(Path::new(r"C:\Users\someone\.codex\config.toml")), r"~\.codex\config.toml");
         assert_eq!(shown_path(home), "~");
         assert_eq!(shown_path(Path::new(r"C:\temp\x")), r"C:\temp\x");
+    }
+
+    #[test]
+    fn a_model_is_named_as_people_read_it() {
+        // Claude Code's own banner names the model its alias stands for.
+        assert_eq!(readable_model("fable[1m]", Some("Fable 5.2")), "Fable 5.2");
+        assert_eq!(readable_model("fable", Some("Fable 5.2 (1M context)")), "Fable 5.2 (1M context)");
+        // A banner for another family does not rename an alias set since.
+        assert_eq!(readable_model("opus", Some("Fable 5.2")), "Opus");
+        // A full id, read as its name; a dated one too.
+        assert_eq!(readable_model("claude-fable-5-2", None), "Fable 5.2");
+        assert_eq!(readable_model("claude-haiku-4-5-20251001", None), "Haiku 4.5");
+        assert_eq!(readable_model("claude-sonnet-5-5[1m]", None), "Sonnet 5.5 (1M context)");
+        // An alias alone.
+        assert_eq!(readable_model("fable[1m]", None), "Fable (1M context)");
+        assert_eq!(readable_model("sonnet", None), "Sonnet");
+        // Anything else, as given.
+        assert_eq!(readable_model("gpt-5.4", None), "gpt-5.4");
+        assert_eq!(readable_model("Opus 5.5", None), "Opus 5.5");
+        assert_eq!(readable_model("sonnet-check", None), "sonnet-check");
     }
 
     #[test]

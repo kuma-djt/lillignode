@@ -799,7 +799,8 @@
   // starting), "starting", never "not reported". Stopped with none ever read: nothing. The engine
   // keeps the last model read after an agent stops.
   const modelWord = (a) => {
-    if (a.model) return a.model;
+    // By its name as people read it ("Fable 5.2"); About keeps what was read, and where.
+    if (a.model) return a.model_name || a.model;
     if (!a.running) return "";
     if (a.state === "starting" || (a.kind_name === "Claude Code" && !a.agent_version)) return "starting";
     return "model not reported";

@@ -1869,6 +1869,7 @@ fn agent_json(agent: &AgentCopy, front: bool) -> Value {
         "vendor": agent.vendor,
         "model": agent.model.as_ref().map(|(m, _)| m.clone()),
         "model_from": agent.model.as_ref().map(|(_, f)| *f),
+        "model_name": agent.model_name,
         "agent_version": agent.agent_version,
         "plan": agent.plan,
         "permission_mode": agent.permission_mode.as_ref().map(|(m, _)| m.clone()),

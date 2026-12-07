@@ -2507,6 +2507,20 @@ impl<B: AgentBackend> Engine<B> {
         }
     }
 
+    /// An agent's model and where it was read: its own options or settings
+    /// first; else the model its record says answered last; else its banner.
+    fn model_shown(&self, e: &Entry) -> Option<(String, &'static str)> {
+        self.models
+            .get(&e.key())
+            .cloned()
+            .flatten()
+            .or_else(|| e.record_model().map(|m| (m.to_string(), "its conversation record")))
+            .or_else(|| {
+                let b = self.banners.get(&e.key())?;
+                b.model.clone().map(|m| (m, "its start banner"))
+            })
+    }
+
     /// A plain copy of what the engine holds, as of `now`: every agent,
     /// which is in front, which two are on screen, whether a question is
     /// open, and cost. It carries the number of the last event, so a
@@ -2527,17 +2541,13 @@ impl<B: AgentBackend> Engine<B> {
                     e.kind().shown_name(&e.saved.command),
                     &e.saved.command,
                 )),
-                // Its own options or settings first; else the model its record says answered last.
-                model: self
-                    .models
-                    .get(&e.key())
-                    .cloned()
-                    .flatten()
-                    .or_else(|| e.record_model().map(|m| (m.to_string(), "its conversation record")))
-                    .or_else(|| {
-                        let b = self.banners.get(&e.key())?;
-                        b.model.clone().map(|m| (m, "its start banner"))
-                    }),
+                model: self.model_shown(e),
+                model_name: self.model_shown(e).map(|(m, _)| {
+                    crate::agent_settings::readable_model(
+                        &m,
+                        self.banners.get(&e.key()).and_then(|b| b.model.as_deref()),
+                    )
+                }),
                 agent_version: self.banners.get(&e.key()).and_then(|b| b.version.clone()),
                 plan: self.banners.get(&e.key()).and_then(|b| b.plan.clone()),
                 permission_mode: crate::agent_settings::permission_mode(
