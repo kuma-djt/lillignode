@@ -438,7 +438,7 @@ fn parse(text: &str) -> Result<Config, String> {
     }
     // On unless the file says otherwise. Each of the page's abilities is on
     // with the page and off without it, unless the file says.
-    config.page = file.page.unwrap_or(true);
+    config.page = file.page.unwrap_or(config.page);
     config.page_port = match file.page_port {
         None => DEFAULT_PAGE_PORT,
         // Said, so the user does not look for a page that is not there.
