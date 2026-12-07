@@ -95,6 +95,9 @@ pub struct Typed {
     /// Start this agent again: it has stopped, and the page's Start again
     /// button was pressed. `text` is empty.
     pub again: bool,
+    /// The person opened this agent on the page: what was held for it goes
+    /// to it once it is free. `text` is empty.
+    pub opened: bool,
     /// Keys typed in the agent's pane, passed on as they are. `text` is empty.
     pub keys: String,
     /// One of the agent's own options, by its key, chosen on its question's
@@ -1259,6 +1262,9 @@ struct SendBody {
     /// Start again, for an agent that has stopped. Left out by an older page: no.
     #[serde(default)]
     again: bool,
+    /// The person opened this agent on the page. Left out by an older page: no.
+    #[serde(default)]
+    opened: bool,
     #[serde(default)]
     keys: String,
     #[serde(default)]
@@ -1567,8 +1573,14 @@ fn take_typed(stream: &TcpStream, body: &[u8], typing: &Typing, token: &str) -> 
     let (answer, heard) = mpsc::channel();
     // Enter alone, keys, or an answer: each alone, with no text. One that
     // mixes them is not the page's own.
-    let ways =
-        [!sent.text.is_empty(), sent.enter, sent.again, !sent.keys.is_empty(), !sent.answer.is_empty()];
+    let ways = [
+        !sent.text.is_empty(),
+        sent.enter,
+        sent.again,
+        sent.opened,
+        !sent.keys.is_empty(),
+        !sent.answer.is_empty(),
+    ];
     if ways.iter().filter(|w| **w).count() > 1 {
         return refuse(stream, "400 Bad Request", "The request could not be read.");
     }
@@ -1579,6 +1591,7 @@ fn take_typed(stream: &TcpStream, body: &[u8], typing: &Typing, token: &str) -> 
         agreed: sent.agreed,
         enter: sent.enter,
         again: sent.again,
+        opened: sent.opened,
         keys: sent.keys,
         choose: sent.answer,
         check: sent.check,

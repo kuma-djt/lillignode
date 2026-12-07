@@ -659,7 +659,15 @@
     b.addEventListener("click", () => $("tab-board").click());
     return b;
   }
+  // Opening an agent tells Lillignode, which then types what it held for it (lines for its
+  // information) once it is free. Nothing is said back on the page.
+  function tellOpened(key) {
+    if (!state || !state.typing) return;
+    fetch("send", { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token: state.typing, run: state.run, agent: key, text: "", agreed: false, opened: true }), signal: AbortSignal.timeout(10000) }).catch(() => {});
+  }
   function choose(key) {
+    tellOpened(key);
     // An agent in another project, or chosen from Home, opens its own project: a project only ever
     // shows its own agents and Board. openProject keeps the unsent words.
     const other = state ? state.agents.find((x) => x.key === key) : null;

@@ -435,10 +435,32 @@ const ENTER_GIVE_UP_PER_CHAR: std::time::Duration = std::time::Duration::from_mi
 /// Lines Lillignode types to agents, as information, when the settings ask:
 /// to the agent that proposed a hand-off, what became of it; to the lead,
 /// when the agent it went to has finished.
+impl Notes {
+    /// At most this many lines are held for one agent; the oldest go first.
+    const HELD_MOST: usize = 12;
+
+    fn hold(&mut self, agent: u64, line: String) {
+        self.held.push((agent, line));
+        while self.held.iter().filter(|(a, _)| *a == agent).count() > Self::HELD_MOST {
+            let first = self.held.iter().position(|(a, _)| *a == agent).expect("counted");
+            self.held.remove(first);
+        }
+    }
+
+    fn take_held(&mut self, agent: u64) -> Vec<String> {
+        let (mine, rest) = std::mem::take(&mut self.held).into_iter().partition(|(a, _)| *a == agent);
+        self.held = rest;
+        mine.into_iter().map(|(_, l): (u64, String)| l).collect()
+    }
+}
+
 #[derive(Default)]
 struct Notes {
     /// Waiting to be typed: to which agent (its key number), and the line.
     waiting: Vec<(u64, String, std::time::Instant)>,
+    /// Lines that ask nothing of the agent: never typed on their own. They go
+    /// with the next message that does, or when the person opens the agent.
+    held: Vec<(u64, String)>,
     /// Hand-offs sent and watched for their receiver finishing: card id,
     /// receiver's key number, sender's name, receiver's name, whether the
     /// receiver has been seen working since, when watching began, the
@@ -830,11 +852,17 @@ impl<B: AgentBackend> Engine<B> {
     fn crew_note(&mut self, agent: u64, line: &str) {
         let Some(notes) = self.notes.as_mut() else { return };
         let line: String = line.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
-        notes.waiting.push((
-            agent,
-            format!("[From Lillignode, for your information; nothing to do] {line}"),
-            std::time::Instant::now(),
-        ));
+        notes.hold(agent, format!("[From Lillignode, for your information; nothing to do] {line}"));
+    }
+
+    /// The person opened an agent on the page: what was held for it is typed
+    /// once it is free, as one line.
+    pub fn deliver_held(&mut self, agent: AgentKey) {
+        let Some(notes) = self.notes.as_mut() else { return };
+        let lines = notes.take_held(agent.number());
+        if !lines.is_empty() {
+            notes.waiting.push((agent.number(), lines.join(" "), std::time::Instant::now()));
+        }
     }
 
     /// Tells every agent in a project, in one line, when a member joins or
@@ -913,12 +941,17 @@ impl<B: AgentBackend> Engine<B> {
         if let Some(crew) = self.crew.as_mut() {
             crew.goals.insert(folder.clone(), Some(goal.clone()));
         }
-        // The project's other agents started before these words: told the goal now.
+        // The project's other agents started before these words: told the goal (held for
+        // them). One not briefed yet hears it in its brief, so not twice.
+        let briefed = |e: &Entry| {
+            e.kind() == AgentKind::ClaudeCode
+                || self.crew.as_ref().is_some_and(|c| c.briefed.contains(&e.key().number()))
+        };
         let others: Vec<u64> = self
             .ws
             .entries()
             .iter()
-            .filter(|e| e.saved.folder == folder && e.key() != agent)
+            .filter(|e| e.saved.folder == folder && e.key() != agent && briefed(e))
             .map(|e| e.key().number())
             .collect();
         for other in others {
@@ -1253,13 +1286,23 @@ impl<B: AgentBackend> Engine<B> {
 
     /// One line for the agent a card names as its sender, if that is an
     /// agent here and not the person. The line is Lillignode's own words.
-    fn note_to_sender(&mut self, from: Option<&str>, what: &str) {
+    fn note_to_sender(&mut self, from: Option<&str>, what: &str, acts: bool) {
         let Some(from) = from else { return };
         if !self.tell || from.trim().eq_ignore_ascii_case(crate::connector::TO_YOU) {
             return;
         }
         let Some(key) = self.handoff_target(from) else { return };
-        self.crew_note(key.number(), what);
+        match self.notes.as_mut() {
+            Some(notes) if acts => {
+                let line: String = what.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+                notes.waiting.push((
+                    key.number(),
+                    format!("[From the person, through Lillignode] {line}"),
+                    std::time::Instant::now(),
+                ));
+            }
+            _ => self.crew_note(key.number(), what),
+        }
     }
 
     /// Types each waiting note once its agent is free: running, its own
@@ -1367,11 +1410,7 @@ impl<B: AgentBackend> Engine<B> {
                 true
             });
             for (lead, line) in finished.drain(..) {
-                notes.waiting.push((
-                    lead,
-                    format!("[From Lillignode, for your information; nothing to do] {line}"),
-                    clock,
-                ));
+                notes.hold(lead, format!("[From Lillignode, for your information; nothing to do] {line}"));
             }
             notes.waiting.retain(|(_, _, at)| clock.duration_since(*at) <= NOTE_WAITS);
         }
@@ -1958,7 +1997,10 @@ impl<B: AgentBackend> Engine<B> {
             let first =
                 self.notes.as_mut().is_some_and(|n| n.told.insert((id.to_string(), action.to_string())));
             if first {
-                self.note_to_sender(card.from.as_deref(), &note);
+                // A choice or a send-back is what the agent waits on: it goes to it as a
+                // message. Anything else is for its information, held.
+                let acts = matches!(action, "choose" | "send-back");
+                self.note_to_sender(card.from.as_deref(), &note, acts);
             }
         }
         Ok(said)
@@ -2089,7 +2131,7 @@ impl<B: AgentBackend> Engine<B> {
             _ => None,
         };
         if let Some(what) = told {
-            self.note_to_sender(from.as_deref(), &what);
+            self.note_to_sender(from.as_deref(), &what, false);
         }
         Ok(said)
     }
@@ -3101,6 +3143,25 @@ impl<B: AgentBackend> Engine<B> {
         // Lillignode's own window may be asking something, or holding a paste
         // of its own: the page is not held up by it, and it is left as it was.
         let window = (self.question.take(), self.held.take());
+        // Lines held for this agent go first, with a message that asks something of it
+        // (a command is left as it is). If nothing is sent, they stay held.
+        let notes_held = match (&mut self.notes, self.ws.by_key(agent)) {
+            (Some(notes), Some(e)) if !text.trim().is_empty() && !text.trim_start().starts_with('/') => {
+                let lines = notes.take_held(agent.number());
+                let joint = if e.term.takes_pastes_whole() {
+                    "
+"
+                } else {
+                    " "
+                };
+                (!lines.is_empty()).then(|| (lines, joint))
+            }
+            _ => None,
+        };
+        let text = match &notes_held {
+            Some((lines, joint)) => format!("{}{joint}{text}", lines.join(joint)),
+            None => text,
+        };
         let pasted = self.paste(agent, text, left_out);
         let sent = match pasted {
             Err(why) => Err(Err(why)),
@@ -3120,6 +3181,10 @@ impl<B: AgentBackend> Engine<B> {
             }
         };
         (self.question, self.held) = window;
+        if let (Err(_), Some((lines, _)), Some(notes)) = (&sent, notes_held, self.notes.as_mut()) {
+            let back = lines.into_iter().map(|l| (agent.number(), l));
+            notes.held.splice(0..0, back);
+        }
         let sent = match sent {
             Ok(sent) => sent,
             Err(done) => return done,
@@ -4418,8 +4483,19 @@ mod tests {
         );
         e.ws.handle(AgentEvent::Output(AgentId(2), b"\x1b]7501;state=idle\x1b\\".to_vec()));
         e.tend_notes(std::time::Instant::now());
-        let to_b: Vec<String> = got(&sent).into_iter().filter(|(n, _)| *n == 2).map(|(_, t)| t).collect();
-        assert!(to_b.iter().any(|t| t.contains("[From Lillignode, for your information; nothing to do] The person approved your hand-off to a")), "{to_b:?}");
+        assert!(got(&sent).iter().all(|(n, _)| *n != 2), "b is free, but the line is held");
+        // It goes first, with the person's next message to b.
+        let b = e.ws.entries().iter().find(|x| x.name() == "b").map(Entry::key).unwrap();
+        let _ = e.type_from_page(b, "Next, the tests".into(), vec![], false).unwrap();
+        let one: String = got(&sent).into_iter().filter(|(n, _)| *n == 2).map(|(_, t)| t).collect();
+        let note = one.find(
+            "[From Lillignode, for your information; nothing to do] The person approved your hand-off to a",
+        );
+        assert!(note.is_some_and(|at| one[at..].contains("Next, the tests")), "{one}");
+        // Sent once: the next message carries nothing more. A command carries nothing.
+        let _ = e.type_from_page(b, "And the docs".into(), vec![], false).unwrap();
+        let all: String = got(&sent).into_iter().filter(|(n, _)| *n == 2).map(|(_, t)| t).collect();
+        assert_eq!(all.matches("approved your hand-off").count(), 1, "{all}");
         let _ = std::fs::remove_dir_all(folder);
         let _ = std::fs::remove_dir_all(folder2);
     }
@@ -4442,6 +4518,9 @@ mod tests {
         assert!(got(&sent).iter().all(|(_, t)| !t.contains("has finished")), "still working: nothing yet");
         e.ws.handle(AgentEvent::Output(AgentId(1), b"]7501;state=idle\\".to_vec()));
         e.tend_notes(std::time::Instant::now());
+        e.tend_notes(std::time::Instant::now());
+        assert!(got(&sent).iter().all(|(n, _)| *n != 2), "held, not typed on its own");
+        e.deliver_held(b);
         e.tend_notes(std::time::Instant::now());
         let to_lead: Vec<String> = got(&sent).into_iter().filter(|(n, _)| *n == 2).map(|(_, t)| t).collect();
         assert!(
@@ -6233,6 +6312,11 @@ mod crew_tests {
             e.tend_crew();
             e.tend_notes(Instant::now());
             e.tend_notes(Instant::now());
+            assert!(typed_to(&sent, 1).is_empty(), "held, not typed on its own");
+            // a hears it with its next message; b when the person opens it.
+            let _ = e.type_from_page(key_of(&e, "a"), "Carry on".into(), vec![], false);
+            e.deliver_held(key_of(&e, "b"));
+            e.tend_notes(Instant::now());
             for n in [1, 2] {
                 let lines = typed_to(&sent, n);
                 assert_eq!(
@@ -6244,6 +6328,7 @@ mod crew_tests {
             e.ws.close(c);
             e.tend_crew();
             e.tend_notes(Instant::now());
+            e.deliver_held(key_of(&e, "a"));
             e.tend_notes(Instant::now());
             let lines = typed_to(&sent, 1);
             assert_eq!(lines.iter().any(|t| t.contains("c (work) left the crew")), on, "{lines:?}");
@@ -6355,7 +6440,9 @@ mod crew_tests {
         assert!(to_b.contains("Claude Code (work), Claude Code"), "{to_b}");
         let to_cc = typed_to(&sent, 3).join("\n");
         assert!(to_cc.contains("[From a (work), through Lillignode] Do: review the parser"), "{to_cc}");
-        assert!(!to_cc.contains("Build a recipe tracker"), "Claude Code was briefed at start: {to_cc}");
+        assert!(!to_cc.contains("told once"), "Claude Code was briefed at start: {to_cc}");
+        // The goal, held for it as information, went first with that message, once.
+        assert_eq!(to_cc.matches("The person set this project's goal").count(), 1, "{to_cc}");
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -6396,18 +6483,27 @@ mod crew_tests {
     }
 
     /// An agent started before the person's first words to its project
-    /// is told the goal in one line once those words set it.
+    /// is told the goal in one line once those words set it: held, and
+    /// typed when the person opens it. One not briefed yet hears it in its
+    /// brief instead, so it is not told twice.
     #[test]
     fn an_agent_started_before_the_goal_is_told_it_when_it_is_set() {
         let (mut e, sent, root) = crew_of(&["a", "b"], Some(Bounds::default()));
+        e.start_new("cc", Vec::new(), AgentKind::ClaudeCode, root.join("work")).unwrap();
+        e.ws.handle(AgentEvent::Output(AgentId(3), b"\x1b]7501;state=idle\x1b\\".to_vec()));
         let a = key_of(&e, "a");
         let _ = e.type_from_page(a, "Build a recipe tracker".into(), vec![], false).unwrap();
         let _ = e.type_from_page(a, "Now add search".into(), vec![], false).unwrap();
         e.tend_notes(Instant::now());
         e.tend_notes(Instant::now());
-        let to_b = typed_to(&sent, 2).join("\n");
-        assert_eq!(to_b.matches("Build a recipe tracker").count(), 1, "{to_b}");
-        assert!(!to_b.contains("Now add search"), "{to_b}");
+        assert!(typed_to(&sent, 3).is_empty(), "held, not typed on its own");
+        let cc = e.ws.entries().iter().find(|x| x.kind() == AgentKind::ClaudeCode).map(Entry::key).unwrap();
+        e.deliver_held(cc);
+        e.tend_notes(Instant::now());
+        let to_cc = typed_to(&sent, 3).join("\n");
+        assert_eq!(to_cc.matches("Build a recipe tracker").count(), 1, "{to_cc}");
+        assert!(!to_cc.contains("Now add search"), "{to_cc}");
+        assert!(typed_to(&sent, 2).is_empty(), "b hears it in its brief");
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -6429,6 +6525,9 @@ mod crew_tests {
             e.tend_notes(Instant::now());
             e.ws.handle(AgentEvent::Output(AgentId(1), b"\x1b]7501;state=idle\x1b\\".to_vec()));
             e.tend_notes(Instant::now());
+            e.tend_notes(Instant::now());
+            assert!(typed_to(&sent, 2).is_empty(), "held, not typed on its own");
+            e.deliver_held(key_of(&e, "b"));
             e.tend_notes(Instant::now());
             let to_b = typed_to(&sent, 2);
             assert_eq!(
