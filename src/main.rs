@@ -771,6 +771,7 @@ fn main() -> ExitCode {
                 Msg::Acted(acted) if acted.asked.elapsed() > page::ANSWER_WITHIN => {}
                 Msg::Started(started) if started.asked.elapsed() > page::ANSWER_WITHIN => {}
                 Msg::Started(started) => {
+                    app.launch_models = started.models.clone();
                     let (outcome, words) = if let Some(ask) = &started.setup {
                         app.setup_from_page(&started.run, ask, started.beside)
                     } else if let Some(on) = started.trust_new_folders {
@@ -812,6 +813,7 @@ fn main() -> ExitCode {
                             &started.first_message,
                         )
                     };
+                    app.launch_models.clear();
                     let _ = started.answer.send(page::TypedAnswer { outcome, words });
                 }
                 Msg::Handed(handed) if handed.asked.elapsed() > page::ANSWER_WITHIN => {}

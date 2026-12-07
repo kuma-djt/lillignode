@@ -176,6 +176,8 @@ pub struct Started {
     /// member's kind (an agent Lillignode knows) and name, the lead first.
     pub folder: String,
     pub members: Vec<(String, String)>,
+    /// The model picked for each member, in order: "" for its default.
+    pub models: Vec<String>,
     /// Adding to the running crew of the agent with this key (its folder),
     /// not starting a new one; with `helper`, the one member joins as a
     /// helper of the crew's lead.
@@ -1461,6 +1463,9 @@ pub struct SetupAsk {
 struct MemberBody {
     kind: String,
     name: String,
+    /// The model picked for this launch. Left out by an older page: its default.
+    #[serde(default)]
+    model: String,
 }
 
 /// A team to start, from this page: check its token, pass it on, and say
@@ -1479,6 +1484,7 @@ fn take_started(stream: &TcpStream, body: &[u8], starting: &Starting, token: &st
         shown: sent.shown,
         crew: sent.crew,
         folder: sent.folder,
+        models: sent.members.iter().take(16).map(|m| m.model.clone()).collect(),
         members: sent.members.into_iter().take(16).map(|m| (m.kind, m.name)).collect(),
         beside: sent.beside,
         setup: sent.setup,

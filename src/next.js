@@ -890,7 +890,10 @@
     if (a.model_from) mdl.title = "Read from " + a.model_from;
     const pw = planWord(a), pl = h("span", "plan-w" + (perUse(pw) ? " per-use" : pw === "not signed in" ? " out" : ""), perUse(pw) ? "⚠ " + pw : pw);
     pl.title = perUse(pw) ? "Billed per use: every turn is charged, not covered by a plan" : pw === "not signed in" ? "It is not signed in" : "Its plan";
-    put(ico(progOf(a), a.lead), h("span", "nm", a.name), h("span", "dim", projName(a)), mdl, ...(pw ? [pl] : []), h("span", "grow"), st);
+    // Model: types the agent's own /model command, where the person picks; Lillignode keeps nothing.
+    const mb = a.kind_name === "Claude Code" && a.running ? [btn("Model", "qui", () => send(a.key, "/model", false), state && state.typing ? "" : "This page cannot type to your agents.")] : [];
+    if (mb.length) mb[0].title = "Types /model in " + a.name + ": pick its model there";
+    put(ico(progOf(a), a.lead), h("span", "nm", a.name), h("span", "dim", projName(a)), mdl, ...mb, ...(pw ? [pl] : []), h("span", "grow"), st);
     if (a.from_home) put(h("span", "dim home", "runs in a home folder"));
     if (a.helper_of) chead.insertBefore(h("span", "dim", "helper of " + a.helper_of), mdl);
     for (const b of headBtns) if (b.parentNode !== chead) chead.append(b);
@@ -2744,7 +2747,10 @@
       const row = h("div", "fm-row");
       const f = h("input", "field"); f.value = m.name; f.maxLength = 32; f.spellcheck = false; f.autocomplete = "off"; f.setAttribute("aria-label", "Name of " + m.kind + " " + (i + 1));
       f.addEventListener("input", () => { m.name = f.value; refreshForm(); });
-      row.append(ico(progOfName(m.kind), i === np.leadAt), f, h("span", "d", m.kind), h("span", "grow"));
+      row.append(ico(progOfName(m.kind), i === np.leadAt), f, h("span", "d", m.kind));
+      const pick = modelPick(m.kind, m.model, (v) => { m.model = v; });
+      if (pick) row.append(pick);
+      row.append(h("span", "grow"));
       if (i === np.leadAt) row.append(h("span", "d", "lead"));
       else { const mk = btn("Make lead", "qui", () => { np.leadAt = i; drawStart(); }); row.append(mk); }
       box.append(row);
@@ -2859,7 +2865,7 @@
   // project opens. Lillignode sends the first message to the lead once it is ready.
   function startProject() {
     if (!np || (!np.fromHome && ui.start.disabled)) return;
-    const members = [np.members[np.leadAt], ...np.members.filter((_, i) => i !== np.leadAt)].map((m) => ({ kind: m.kind, name: m.name.trim() }));
+    const members = [np.members[np.leadAt], ...np.members.filter((_, i) => i !== np.leadAt)].map((m) => ({ kind: m.kind, name: m.name.trim(), model: m.model || "" }));
     const first = np.first.trim();
     // The words go with the start: Lillignode sends them to the lead once it is ready, page open or not.
     const sendFirst = first && state && state.typing ? { first_message: first } : {};
@@ -2923,12 +2929,22 @@
   }
 
   // ---------- + Add (pass 11): an agent, or a helper for the lead, in this project ----------
+  // A model for this launch only, by the names Claude Code's own --model lists, or its default.
+  // Nothing is written into the agent's own settings.
+  const MODELS = ["fable", "opus", "sonnet", "haiku"];
+  function modelPick(kind, value, set) {
+    if (kind !== "Claude Code") return null;
+    const sel = h("select", "field"); sel.setAttribute("aria-label", "Model, for this start only");
+    for (const m of ["", ...MODELS]) { const o = h("option", "", m || "its default"); o.value = m; o.selected = m === (value || ""); sel.append(o); }
+    sel.addEventListener("change", () => set(sel.value));
+    return sel;
+  }
   function openAdder() {
     const old = $("adder"); if (old) { old.remove(); addBtn.classList.remove("open"); return; }
     const p = projectByKey(here); if (!p) return;
     const lead = p.agents.find((a) => a.lead && a.running);
     const kinds = foundKinds();
-    const form = { helper: false, kind: (kinds.find((k) => k.name === "Claude Code") || kinds[0] || {}).name, name: "" };
+    const form = { helper: false, kind: (kinds.find((k) => k.name === "Claude Code") || kinds[0] || {}).name, name: "", model: "" };
     const pop = h("div", "adder"); pop.id = "adder"; pop.setAttribute("role", "dialog"); pop.setAttribute("aria-label", "Add to " + p.name);
     const unique = (base) => { const taken = openNames(); let k = 1, n = base; while (taken.has(n.toLowerCase())) n = base + "-" + ++k; return n; };
     const draw = () => {
@@ -2946,12 +2962,14 @@
       pop.append(group);
       const row = h("div", "ad-f");
       const seg = h("div", "seg");
-      for (const k of kinds) { const b = h("button", form.kind === k.name ? "on" : "", k.name); b.type = "button"; b.setAttribute("aria-pressed", String(form.kind === k.name)); b.addEventListener("click", () => { form.kind = k.name; form.name = ""; draw(); }); seg.append(b); }
+      for (const k of kinds) { const b = h("button", form.kind === k.name ? "on" : "", k.name); b.type = "button"; b.setAttribute("aria-pressed", String(form.kind === k.name)); b.addEventListener("click", () => { form.kind = k.name; form.name = ""; form.model = ""; draw(); }); seg.append(b); }
       if (!form.name) form.name = unique(form.helper && lead ? lead.name + "-helper" : SHORT[form.kind] || "agent");
       const name = h("input", "field"); name.value = form.name; name.maxLength = 32; name.spellcheck = false; name.autocomplete = "off"; name.setAttribute("aria-label", "Its name");
       name.addEventListener("input", () => { form.name = name.value; check(); });
       name.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); add.click(); } if (e.key === "Escape") { e.stopPropagation(); close(); } });
       row.append(ico(progOfName(form.kind || ""), false), name);
+      const pick = modelPick(form.kind, form.model, (v) => { form.model = v; });
+      if (pick) row.append(pick);
       pop.append(seg, row);
       const acts = h("div", "ad-acts"); const why = h("p", "why");
       const add = btn(form.helper ? "Add helper" : "Add agent", "pri", () => {
@@ -2960,7 +2978,7 @@
         const before = new Set(state.agents.map((a) => a.key));
         const running = p.agents.find((a) => a.running);
         const body = form.helper ? { beside: lead.key, helper: true } : running ? { beside: running.key, helper: false } : { folder: p.folder, join: true };
-        post("start", { token: teams.starting, run: String(state.run), ...body, members: [{ kind: form.kind, name: form.name.trim() }] }).then((heard) => {
+        post("start", { token: teams.starting, run: String(state.run), ...body, members: [{ kind: form.kind, name: form.name.trim(), model: form.model }] }).then((heard) => {
           if (heard.outcome !== "sent") { why.textContent = heard.words; add.disabled = false; return; }
           close(); said(heard.words);
           const until = Date.now() + 15000;

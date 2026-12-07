@@ -229,6 +229,10 @@ fn dialog_start(projects: &Path) -> Option<PathBuf> {
 
 /// A folder for new projects as typed: a full path (or `~`), where folders
 /// can be made. Why not, if not.
+/// The model names Claude Code's own `--model` takes as short names (its
+/// help lists them), offered on the page beside "its default".
+pub const CLAUDE_MODELS: [&str; 4] = ["fable", "opus", "sonnet", "haiku"];
+
 fn typed_projects_folder(typed: &str) -> Result<PathBuf, String> {
     let typed = typed.trim();
     let folder = match typed.strip_prefix('~') {
@@ -278,6 +282,10 @@ pub struct App<B: AgentBackend> {
     pub engine: Engine<B>,
     /// The first agent the last crew start started, if one did.
     started_first: Option<AgentKey>,
+    /// The model the page picked for each member of the start in hand, in
+    /// order ("" for its default): for that launch only, set and cleared
+    /// around it. Never written into the agent's own settings.
+    pub launch_models: Vec<String>,
     pub mode: Mode,
     pub config: Config,
     /// The latest thing the user should know. Stays until replaced, except
@@ -680,6 +688,7 @@ impl<B: AgentBackend> App<B> {
             home: true,
             home_count,
             started_first: None,
+            launch_models: Vec::new(),
             engine,
             mode: Mode::Normal,
             config,
@@ -2579,7 +2588,7 @@ impl<B: AgentBackend> App<B> {
             name: name.to_string(),
             command: known.command.to_string(),
             kind: Some(kind.to_string()),
-            args: Vec::new(),
+            args: self.launch_args(0, known.command)?,
             folder: folder.clone(),
         };
         let done = self.engine.start_crew(std::slice::from_ref(&one));
@@ -2615,6 +2624,23 @@ impl<B: AgentBackend> App<B> {
         join: bool,
     ) -> Result<String, String> {
         self.start_new_crew_making(folder, members, join, false)
+    }
+
+    /// The model picked for the `i`th member of this launch, as Claude
+    /// Code's own `--model`: only a name Claude Code itself lists, and
+    /// nothing for its default or for any other program.
+    fn launch_args(&self, i: usize, command: &str) -> Result<Vec<String>, String> {
+        let picked = self.launch_models.get(i).map(|m| m.trim()).unwrap_or_default();
+        if picked.is_empty() || command != "claude" {
+            return Ok(Vec::new());
+        }
+        if !CLAUDE_MODELS.contains(&picked) {
+            return Err(format!(
+                "\"{}\" is not a model name Claude Code knows. Nothing was started.",
+                crate::fit::clip(picked, 40)
+            ));
+        }
+        Ok(vec!["--model".to_string(), picked.to_string()])
     }
 
     /// As `start_new_crew`; with `create`, a folder that is not there is
@@ -2660,11 +2686,12 @@ impl<B: AgentBackend> App<B> {
                 "codex" => "codex",
                 _ => "program",
             };
+            let args = self.launch_args(agents.len(), known.command)?;
             agents.push(crate::teams::TeamAgent {
                 name: name.to_string(),
                 command: known.command.to_string(),
                 kind: Some(kind.to_string()),
-                args: Vec::new(),
+                args,
                 folder: folder.clone(),
             });
         }
@@ -5193,6 +5220,47 @@ mod tests {
         assert_eq!(known.len(), 1, "{known:?}");
         let canon = |p: &std::path::Path| std::fs::canonicalize(p).map(|f| plain_path(&f)).unwrap();
         assert_eq!(canon(&known[0].folder), canon(&work));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A model picked on the page goes to that launch as `--model`, for
+    /// Claude Code only and only by a name it knows; nothing else keeps it.
+    #[test]
+    fn a_model_chosen_for_a_launch_goes_to_that_launch_only() {
+        let base = std::env::temp_dir().join(format!("lillignode-app-model-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let work = base.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let mut app = app_with_claude_agents(0);
+        app.config.page_can_start = true;
+        let run = app.engine.run().to_string();
+        let args_of = |app: &App<Fake>, name: &str| {
+            app.engine.ws.entries().iter().find(|e| e.saved.name == name).map(|e| e.saved.args.clone())
+        };
+        let members = vec![
+            ("Claude Code".to_string(), "picked".to_string()),
+            ("Claude Code".to_string(), "plain".to_string()),
+            ("Codex".to_string(), "other".to_string()),
+        ];
+        app.launch_models = vec!["opus".into(), String::new(), "opus".into()];
+        let (o, w) = app.start_new_crew_from_page(&run, &work.display().to_string(), &members, false);
+        assert_eq!(o, TypedOutcome::Sent, "{w}");
+        assert_eq!(args_of(&app, "picked"), Some(vec!["--model".to_string(), "opus".to_string()]));
+        assert_eq!(args_of(&app, "plain"), Some(vec![]), "its default: nothing passed");
+        assert_eq!(args_of(&app, "other"), Some(vec![]), "only Claude Code takes these names");
+        // A name it does not know is refused, and nothing starts.
+        app.launch_models = vec!["opus; rm".into()];
+        let one = vec![("Claude Code".to_string(), "odd".to_string())];
+        let (o, w) = app.start_new_crew_from_page(&run, &work.display().to_string(), &one, true);
+        assert_eq!(o, TypedOutcome::Refused, "{w}");
+        assert!(args_of(&app, "odd").is_none());
+        // Added beside an agent: the same.
+        app.launch_models = vec!["haiku".into()];
+        let beside =
+            app.engine.ws.entries().iter().find(|e| e.saved.name == "picked").unwrap().key().number();
+        let added = vec![("Claude Code".to_string(), "added".to_string())];
+        app.add_to_crew(beside, &added, false).unwrap();
+        assert_eq!(args_of(&app, "added"), Some(vec!["--model".to_string(), "haiku".to_string()]));
         let _ = std::fs::remove_dir_all(&base);
     }
 
