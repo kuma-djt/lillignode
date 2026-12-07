@@ -1,6 +1,6 @@
 # Installs Lillignode for this Windows user, from its GitHub release:
 #
-#   irm https://raw.githubusercontent.com/kuma-djt/lillignode/main/scripts/install.ps1 | iex
+#   irm https://lillignode.com/install.ps1 | iex
 #
 # 1. Downloads the release's Windows zip and its .sha256 file.
 # 2. Stops, installing nothing, unless the zip's SHA-256 matches.

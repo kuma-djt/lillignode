@@ -1,7 +1,7 @@
 #!/bin/sh
 # Installs Lillignode for this Mac user, from its GitHub release:
 #
-#   curl -fsSL https://raw.githubusercontent.com/kuma-djt/lillignode/main/scripts/install.sh | sh
+#   curl -fsSL https://lillignode.com/install.sh | sh
 #
 # 1. Downloads the release archive for this Mac and its .sha256 file.
 # 2. Stops, installing nothing, unless the archive's SHA-256 matches.
