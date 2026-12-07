@@ -718,12 +718,10 @@
 
   // ---------- typing in the pane ----------
   // A click in the agent's pane (or Enter while the pane has the keyboard) sends what is typed
-  // there to that agent, key by key (Esc too), until a click elsewhere. A bar says who it goes to.
+  // there to that agent, key by key (Esc too), until a click elsewhere. An outline on the pane shows it has the keyboard.
   // Only where the page may type. Tabbing onto the pane alone does not start it.
   const shownAgent = () => (state ? state.agents.find((a) => a.key === shownKey()) : null);
   const paneKeys = { on: false, agent: null, queue: "", timer: null };
-  const paneBar = h("div", "panebar"); paneBar.hidden = true; paneBar.setAttribute("role", "status");
-  term.parentNode.insertBefore(paneBar, term);
   term.parentNode.insertBefore(latest, term.nextSibling);
   // Typing goes to a hidden text box while the pane has the keyboard: it takes key presses and text
   // that comes as input (an input method, autocomplete, dictation, typing tools) alike.
@@ -737,16 +735,14 @@
     if (!a.running) { said(a.name + " has stopped; nothing can be typed to it."); return; }
     paneKeys.on = true; paneKeys.agent = a.key;
     term.classList.add("typing");
-    paneBar.replaceChildren(h("span", "", "Typing to " + a.label), h("span", "d", "Click outside to leave"));
-    paneBar.style.top = term.offsetTop + "px"; paneBar.style.right = (term.parentNode.clientWidth - term.offsetLeft - term.offsetWidth + 12) + "px";
-    paneBar.hidden = false;
+    paneIn.setAttribute("aria-label", "Typing to " + a.label);
     if (document.activeElement !== paneIn) paneIn.focus({ preventScroll: true });
   }
   function paneStop() {
     if (!paneKeys.on) return;
     paneFlush();
     paneKeys.on = false; paneKeys.agent = null;
-    term.classList.remove("typing"); paneBar.hidden = true;
+    term.classList.remove("typing");
   }
   function paneFlush() {
     clearTimeout(paneKeys.timer); paneKeys.timer = null;
