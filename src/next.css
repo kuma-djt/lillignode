@@ -137,7 +137,10 @@ body.away .cols{opacity:.55}
 .card .joins{margin-top:6px}
 .card .meta{display:flex;align-items:center;gap:6px;margin-top:6px;font-size:12px;color:var(--dim)}
 .card .meta .ico{width:14px;height:14px;border-radius:4px}
-.card .acts{display:flex;gap:var(--s2);margin-top:var(--s3);align-items:center}
+.card .acts{display:flex;flex-wrap:wrap;gap:var(--s2);margin-top:var(--s3);align-items:center}
+/* No card scrolls sideways: a button too long for the card wraps its words, and buttons stack downward. */
+.card{min-width:0;overflow-wrap:anywhere}
+.card .acts .btn{max-width:100%;height:auto;min-height:30px;white-space:normal;text-align:left}
 /* Crew talk (design 0.4): the project's talk with its count and Pause, the bounds, the
    last lines, and the card when a bound stops it. Cream at an opacity; held is hatched, never a colour. */
 .talk{display:flex;flex-direction:column;gap:10px;margin:0 -10px;padding:14px 10px;border-top:1px solid var(--line)}
@@ -299,7 +302,7 @@ h1{font-size:30px;line-height:38px;font-weight:600;letter-spacing:-.02em;margin-
   body.view-board .cols .board{display:flex;border-left:0}
   .arow{height:48px;font-size:15px}
   .btn{height:44px}
-  .card .acts .btn{flex:1;justify-content:center}
+  .card .acts .btn{flex:1;justify-content:center;min-height:44px}
   .card .acts .grow{display:none}
   .qbtn{flex:none}
   .tabs:not([hidden]){display:grid}
