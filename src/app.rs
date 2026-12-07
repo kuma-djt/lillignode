@@ -1764,18 +1764,6 @@ impl<B: AgentBackend> App<B> {
         })
     }
 
-    /// The person opened an agent on the page: lines held for it, as
-    /// information, are typed to it once it is free.
-    pub fn opened_from_page(&mut self, run: &str, agent: u64) -> (TypedOutcome, String) {
-        match self.page_agent(run, agent) {
-            Ok(key) => {
-                self.engine.deliver_held(key);
-                (TypedOutcome::Sent, String::new())
-            }
-            Err(why) => (TypedOutcome::Refused, why),
-        }
-    }
-
     /// The page's Start again, for an agent that has stopped: as the
     /// terminal's own key for it, and said in both places.
     pub fn again_from_page(&mut self, run: &str, agent: u64) -> (TypedOutcome, String) {

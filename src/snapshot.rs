@@ -57,6 +57,9 @@ pub struct AgentCopy {
     pub folder_shown: String,
     /// What the person sent it from the page, newest last, with when.
     pub asked: Vec<(String, std::time::SystemTime)>,
+    /// Lines Lillignode holds for it, for its information, oldest first:
+    /// they go with the next message typed to it and are never typed alone.
+    pub held: Vec<String>,
     /// While it needs you: its question and its own options, as read from its screen.
     pub question: Option<crate::question::Question>,
     /// What the re-entry gnome says it needs now, when the lead gnomes are on.

@@ -840,8 +840,6 @@ fn main() -> ExitCode {
                         app.enter_from_page(&typed.run, typed.agent)
                     } else if typed.again {
                         app.again_from_page(&typed.run, typed.agent)
-                    } else if typed.opened {
-                        app.opened_from_page(&typed.run, typed.agent)
                     } else {
                         app.typed_from_page(&typed.run, typed.agent, &typed.text, typed.agreed)
                     };

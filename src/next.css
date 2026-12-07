@@ -112,6 +112,7 @@ body.away .cols{opacity:.55}
 .composer textarea::placeholder{color:var(--dim)}
 .said{flex:none;padding:0 10px 8px;color:var(--muted);min-height:0}
 .said:empty{display:none}
+.heldnote{flex:none;padding:0 10px 6px;color:var(--muted);font-size:12px;line-height:16px}
 
 /* buttons */
 .btn{height:30px;padding:0 12px;border-radius:var(--r-sm);font-weight:600;font-size:13px;display:inline-flex;align-items:center;gap:6px;white-space:nowrap;transition:background .12s var(--ease),filter .12s var(--ease),transform .12s var(--ease)}

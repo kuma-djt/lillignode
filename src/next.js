@@ -659,15 +659,7 @@
     b.addEventListener("click", () => $("tab-board").click());
     return b;
   }
-  // Opening an agent tells Lillignode, which then types what it held for it (lines for its
-  // information) once it is free. Nothing is said back on the page.
-  function tellOpened(key) {
-    if (!state || !state.typing) return;
-    fetch("send", { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ token: state.typing, run: state.run, agent: key, text: "", agreed: false, opened: true }), signal: AbortSignal.timeout(10000) }).catch(() => {});
-  }
   function choose(key) {
-    tellOpened(key);
     // An agent in another project, or chosen from Home, opens its own project: a project only ever
     // shows its own agents and Board. openProject keeps the unsent words.
     const other = state ? state.agents.find((x) => x.key === key) : null;
@@ -970,6 +962,11 @@
     $("enter").disabled = !!(a && !a.running);
     $("send").disabled = sending || !msg.value.trim();
     $("enter").title = a ? "Press Enter in " + a.name : "";
+    // Lines Lillignode holds for this agent's information: shown here, typed only with the next message.
+    const held = (can && a.running && a.held) || [];
+    const hn = $("heldnote"), words = held.length ? "With your next message to " + a.name + ", Lillignode adds: " + held.join(" ") : "";
+    if (hn.textContent !== words) hn.textContent = words;
+    hn.hidden = !held.length;
   }
   // Said in the project open, unless another is named.
   function said(words, ask, at) {

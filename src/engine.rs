@@ -425,6 +425,9 @@ struct EnterDue {
     joined: usize,
 }
 
+/// How a line Lillignode holds for an agent's information begins, as typed to it.
+const FOR_INFORMATION: &str = "[From Lillignode, for your information; nothing to do] ";
+
 /// How long the screen must be still after a paste before its Enter.
 const ENTER_SETTLED: std::time::Duration = std::time::Duration::from_millis(500);
 /// Enter is pressed by then whatever the screen does, plus a little for each
@@ -459,7 +462,7 @@ struct Notes {
     /// Waiting to be typed: to which agent (its key number), and the line.
     waiting: Vec<(u64, String, std::time::Instant)>,
     /// Lines that ask nothing of the agent: never typed on their own. They go
-    /// with the next message that does, or when the person opens the agent.
+    /// with the next message typed to it; the page shows them until then.
     held: Vec<(u64, String)>,
     /// Hand-offs sent and watched for their receiver finishing: card id,
     /// receiver's key number, sender's name, receiver's name, whether the
@@ -847,22 +850,12 @@ impl<B: AgentBackend> Engine<B> {
         });
     }
 
-    /// A line from Lillignode to an agent, as information: typed once it is free.
+    /// A line from Lillignode to an agent, as information: held for its next message.
     /// The line is Lillignode's own words, control characters taken out.
     fn crew_note(&mut self, agent: u64, line: &str) {
         let Some(notes) = self.notes.as_mut() else { return };
         let line: String = line.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
-        notes.hold(agent, format!("[From Lillignode, for your information; nothing to do] {line}"));
-    }
-
-    /// The person opened an agent on the page: what was held for it is typed
-    /// once it is free, as one line.
-    pub fn deliver_held(&mut self, agent: AgentKey) {
-        let Some(notes) = self.notes.as_mut() else { return };
-        let lines = notes.take_held(agent.number());
-        if !lines.is_empty() {
-            notes.waiting.push((agent.number(), lines.join(" "), std::time::Instant::now()));
-        }
+        notes.hold(agent, format!("{FOR_INFORMATION}{line}"));
     }
 
     /// Tells every agent in a project, in one line, when a member joins or
@@ -1410,7 +1403,7 @@ impl<B: AgentBackend> Engine<B> {
                 true
             });
             for (lead, line) in finished.drain(..) {
-                notes.hold(lead, format!("[From Lillignode, for your information; nothing to do] {line}"));
+                notes.hold(lead, format!("{FOR_INFORMATION}{line}"));
             }
             notes.waiting.retain(|(_, _, at)| clock.duration_since(*at) <= NOTE_WAITS);
         }
@@ -2601,6 +2594,13 @@ impl<B: AgentBackend> Engine<B> {
                 from_home: crate::agent_settings::is_home_folder(&e.saved.folder),
                 folder_shown: crate::agent_settings::shown_path(&e.saved.folder),
                 asked: self.sent_from_page.get(&e.key()).cloned().unwrap_or_default(),
+                held: self.notes.as_ref().map_or_else(Vec::new, |n| {
+                    n.held
+                        .iter()
+                        .filter(|(a, _)| *a == e.key().number())
+                        .map(|(_, l)| l.strip_prefix(FOR_INFORMATION).unwrap_or(l).to_string())
+                        .collect()
+                }),
                 question: asking_question(e),
                 // Only while the agent's status is still the one the line was about.
                 catch_up: self
@@ -4485,9 +4485,16 @@ mod tests {
         e.ws.handle(AgentEvent::Output(AgentId(2), b"\x1b]7501;state=idle\x1b\\".to_vec()));
         e.tend_notes(std::time::Instant::now());
         assert!(got(&sent).iter().all(|(n, _)| *n != 2), "b is free, but the line is held");
-        // It goes first, with the person's next message to b.
+        // The page shows it on b, in Lillignode's own words, typed to nobody.
         let b = e.ws.entries().iter().find(|x| x.name() == "b").map(Entry::key).unwrap();
+        let shown = e.copy(SystemTime::now()).agent(b).unwrap().held.clone();
+        assert!(
+            matches!(shown.as_slice(), [l] if l.starts_with("The person approved your hand-off to a")),
+            "{shown:?}"
+        );
+        // It goes first, with the person's next message to b.
         let _ = e.type_from_page(b, "Next, the tests".into(), vec![], false).unwrap();
+        assert!(e.copy(SystemTime::now()).agent(b).unwrap().held.is_empty(), "sent: no longer shown");
         let one: String = got(&sent).into_iter().filter(|(n, _)| *n == 2).map(|(_, t)| t).collect();
         let note = one.find(
             "[From Lillignode, for your information; nothing to do] The person approved your hand-off to a",
@@ -4521,7 +4528,7 @@ mod tests {
         e.tend_notes(std::time::Instant::now());
         e.tend_notes(std::time::Instant::now());
         assert!(got(&sent).iter().all(|(n, _)| *n != 2), "held, not typed on its own");
-        e.deliver_held(b);
+        let _ = e.type_from_page(b, "Next".into(), vec![], false).unwrap();
         e.tend_notes(std::time::Instant::now());
         let to_lead: Vec<String> = got(&sent).into_iter().filter(|(n, _)| *n == 2).map(|(_, t)| t).collect();
         assert!(
@@ -6314,9 +6321,9 @@ mod crew_tests {
             e.tend_notes(Instant::now());
             e.tend_notes(Instant::now());
             assert!(typed_to(&sent, 1).is_empty(), "held, not typed on its own");
-            // a hears it with its next message; b when the person opens it.
+            // Each hears it with its next message, and only then.
             let _ = e.type_from_page(key_of(&e, "a"), "Carry on".into(), vec![], false);
-            e.deliver_held(key_of(&e, "b"));
+            let _ = e.type_from_page(key_of(&e, "b"), "Carry on".into(), vec![], false);
             e.tend_notes(Instant::now());
             for n in [1, 2] {
                 let lines = typed_to(&sent, n);
@@ -6329,7 +6336,7 @@ mod crew_tests {
             e.ws.close(c);
             e.tend_crew();
             e.tend_notes(Instant::now());
-            e.deliver_held(key_of(&e, "a"));
+            let _ = e.type_from_page(key_of(&e, "a"), "And again".into(), vec![], false);
             e.tend_notes(Instant::now());
             let lines = typed_to(&sent, 1);
             assert_eq!(lines.iter().any(|t| t.contains("c (work) left the crew")), on, "{lines:?}");
@@ -6499,7 +6506,7 @@ mod crew_tests {
         e.tend_notes(Instant::now());
         assert!(typed_to(&sent, 3).is_empty(), "held, not typed on its own");
         let cc = e.ws.entries().iter().find(|x| x.kind() == AgentKind::ClaudeCode).map(Entry::key).unwrap();
-        e.deliver_held(cc);
+        let _ = e.type_from_page(cc, "Hello".into(), vec![], false).unwrap();
         e.tend_notes(Instant::now());
         let to_cc = typed_to(&sent, 3).join("\n");
         assert_eq!(to_cc.matches("Build a recipe tracker").count(), 1, "{to_cc}");
@@ -6528,7 +6535,7 @@ mod crew_tests {
             e.tend_notes(Instant::now());
             e.tend_notes(Instant::now());
             assert!(typed_to(&sent, 2).is_empty(), "held, not typed on its own");
-            e.deliver_held(key_of(&e, "b"));
+            let _ = e.type_from_page(key_of(&e, "b"), "Next".into(), vec![], false);
             e.tend_notes(Instant::now());
             let to_b = typed_to(&sent, 2);
             assert_eq!(
