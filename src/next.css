@@ -96,7 +96,10 @@ body.away .cols{opacity:.55}
 /* conversation */
 .conv{display:flex;flex-direction:column;min-width:0;min-height:0;padding:6px}
 .pane{flex:1;min-height:0;display:flex;flex-direction:column;border-radius:var(--r-md);overflow:hidden;position:relative}
-.chead{height:44px;flex:none;display:flex;align-items:center;gap:var(--s2);padding:0 10px;border-bottom:1px solid var(--line)}
+.chead{min-height:44px;flex:none;display:flex;flex-wrap:wrap;align-items:center;gap:4px var(--s2);padding:4px 10px;border-bottom:1px solid var(--line)}
+/* No word in the header breaks: each piece is one line, and what does not fit goes to a second row. */
+.chead > *{white-space:nowrap;flex:none}
+.chead > .grow{flex:1 0 0}
 .chead .nm{font-weight:600;font-size:14px}
 .chead .state{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
 .term{flex:1;min-height:0;background:var(--deep);padding:var(--s3) var(--s4);font:13px/20px var(--mono);color:rgba(var(--rgb),.85);white-space:pre;overflow:auto;border-radius:var(--r-md)}
