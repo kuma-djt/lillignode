@@ -807,10 +807,11 @@
   };
   const modelLine = (a) => [a.vendor, modelWord(a)].filter(Boolean).join(" · ");
   // Its plan, or how it is billed: its start banner's words, else its kind's own sign-in answer here.
+  // What the program of this agent's kind said about itself when Lillignode started (its sign-in).
+  const kindOf = (a) => (teams && teams.agents ? teams.agents.find((x) => x.name === a.kind_name) : null) || {};
   const planWord = (a) => {
     if (a.plan) return a.plan;
-    const k = teams && teams.agents ? teams.agents.find((x) => x.name === a.kind_name) : null;
-    const s = (k && k.sign_in) || "";
+    const s = kindOf(a).sign_in || "";
     const m = s.match(/\((.+) plan\)$/) || s.match(/using (.+)$/) || s.match(/^signed in with (\S+)$/);
     return s === "not signed in" ? s : m ? m[1].replace(/^./, (c) => c.toUpperCase()) + (/ plan\)$/.test(s) ? " plan" : "") : "";
   };
@@ -1770,7 +1771,8 @@
     const scope = here || "*";
     const asking = state ? state.agents.filter((a) => a.running && a.needs_you && agentIn(a, scope)) : [];
     const lead = workFor !== null && state ? state.agents.find((x) => x.key === workFor) : null;
-    const sign = JSON.stringify([here, rightTab, asking.map((a) => [a.key, a.name, a.lead, a.question, a.words]), state && state.handoffs, state && state.crew_talk, board, live, filed.size, [...heldHere], revising, boardSaid, ages, [...answering], workFor, lead && state.agents.map((x) => [x.key, x.state, x.words, x.helper_of, x.asked]), setupFor, !!setupNew, setupJustSaved]);
+    const signedOut = state ? state.agents.filter((a) => a.running && agentIn(a, scope) && kindOf(a).sign_in === "not signed in") : [];
+    const sign = JSON.stringify([here, rightTab, signedOut.map((a) => a.key), asking.map((a) => [a.key, a.name, a.lead, a.question, a.words]), state && state.handoffs, state && state.crew_talk, board, live, filed.size, [...heldHere], revising, boardSaid, ages, [...answering], workFor, lead && state.agents.map((x) => [x.key, x.state, x.words, x.helper_of, x.asked]), setupFor, !!setupNew, setupJustSaved]);
     if (sign === boardSign) return;
     boardSign = sign;
     const focusId = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.id : null;
@@ -1821,6 +1823,7 @@
     // Told apart by form, not by headings: a decide card has its "!", a to-do a circle, a note a dot.
     // First, each agent that needs you: its own question, as a card. One card per agent, as the header counts them.
     for (const a of asking) boardEl.append(questionCard(a));
+    for (const a of signedOut) boardEl.append(signInCard(a));
     // Crew talk: a held talk's card, then the project's talk with its Pause, always on screen.
     const talkHeld = (c) => c.extra && c.extra.crew_talk && c.state === "waiting";
     if (state && state.crew_talk && state.handoffs) {
@@ -1849,6 +1852,21 @@
   // Its own options, word for word, as buttons; a press types that option's key to that agent,
   // only if it still shows the same question. Its plain Yes is the marked choice. Options that
   // could not be read with certainty are not guessed at: the card offers to open the agent.
+  // An agent whose program is not signed in: said plainly, and for Claude Code one button that types
+  // its own login command in its pane and brings it forward, where the sign-in goes on.
+  function signInCard(a) {
+    const card = h("div", "card"); card.dataset.id = "s:" + a.key;
+    const ti = h("div", "ti"); ti.append(h("span", "", a.name + " is not signed in"));
+    const who = h("div", "who"); who.append(ico(progOf(a), a.lead), h("span", "", a.label));
+    card.append(ti, who);
+    if (a.kind_name === "Claude Code") {
+      card.append(h("p", "d", a.kind_name + " has no account to work with yet. Sign in, and it can work."));
+      const acts = h("div", "acts");
+      acts.append(btn("Sign in", "pri", () => { send(a.key, "/login", false, true); choose(a.key); }, state && state.typing ? "" : "This page cannot type to your agents."));
+      card.append(acts);
+    } else card.append(h("p", "d", a.kind_name + " has no account to work with. Sign in to it in a terminal, then reload this page."));
+    return card;
+  }
   function questionCard(a) {
     const q = a.question;
     const card = h("div", "card qcard"); card.tabIndex = 0; card.dataset.id = "q:" + a.key;
