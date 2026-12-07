@@ -3154,7 +3154,7 @@ impl<B: AgentBackend> Engine<B> {
                 } else {
                     " "
                 };
-                (!lines.is_empty()).then(|| (lines, joint))
+                (!lines.is_empty()).then_some((lines, joint))
             }
             _ => None,
         };
