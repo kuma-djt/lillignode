@@ -1828,8 +1828,9 @@
     const talkHeld = (c) => c.extra && c.extra.crew_talk && c.state === "waiting";
     if (state && state.crew_talk && state.handoffs) {
       for (const c of [...hands].reverse()) if (talkHeld(c)) boardEl.append(handoffCard(c));
-      const one = here ? state.agents.find((a) => projKey(a) === here) : null;
-      const folder = one ? one.folder_shown : null;
+      // The talk panel only where there is a crew to talk: two agents or more.
+      const crew = here ? state.agents.filter((a) => projKey(a) === here) : [];
+      const folder = crew.length > 1 ? crew[0].folder_shown : null;
       if (folder) boardEl.append(talkPanel(folder));
     }
     for (const c of [...hands].reverse()) if (!(state && state.crew_talk && (talkHeld(c) || talkHolds(c))) && !(quietRecord(c) && filed.has(c.id))) boardEl.append(quietRecord(c) ? (askedFor(c) ? resultCard(c) : finishedLine(c)) : handoffCard(c));
