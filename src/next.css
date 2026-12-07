@@ -100,6 +100,8 @@ body.away .cols{opacity:.55}
 /* No word in the header breaks: each piece is one line, and what does not fit goes to a second row. */
 .chead > *{white-space:nowrap;flex:none}
 .chead > .grow{flex:1 0 0}
+.chead .plan-w{font-size:12px;color:var(--dim)}
+.chead .plan-w.per-use,.chead .plan-w.out{color:var(--text);font-weight:600}
 .chead .nm{font-weight:600;font-size:14px}
 .chead .state{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
 .term{flex:1;min-height:0;background:var(--deep);padding:var(--s3) var(--s4);font:13px/20px var(--mono);color:rgba(var(--rgb),.85);white-space:pre;overflow:auto;border-radius:var(--r-md)}

@@ -806,6 +806,16 @@
     return "model not reported";
   };
   const modelLine = (a) => [a.vendor, modelWord(a)].filter(Boolean).join(" · ");
+  // Its plan, or how it is billed: its start banner's words, else its kind's own sign-in answer here.
+  const planWord = (a) => {
+    if (a.plan) return a.plan;
+    const k = teams && teams.agents ? teams.agents.find((x) => x.name === a.kind_name) : null;
+    const s = (k && k.sign_in) || "";
+    const m = s.match(/\((.+) plan\)$/) || s.match(/using (.+)$/) || s.match(/^signed in with (\S+)$/);
+    return s === "not signed in" ? s : m ? m[1].replace(/^./, (c) => c.toUpperCase()) + (/ plan\)$/.test(s) ? " plan" : "") : "";
+  };
+  // Billed per use (an API key, not a plan): every turn costs money.
+  const perUse = (plan) => /^API |api.?key/i.test(plan);
   // The agent's whole screen fits its pane, as a terminal shows it: the type is made smaller (to
   // a floor) rather than the screen scrolled, so a redraw from its top never jumps out of view.
   let fitFor = "";
@@ -869,7 +879,9 @@
     if (s !== "work" && s !== "done" && s !== "idle") st.append(h("span", "", s === "need" ? "Needs you" + (a.needs ? ": " + a.needs : "") : s === "unknown" ? WORD.unknown : a.words || WORD[s]));
     const mdl = h("span", "dim model", modelLine(a));
     if (a.model_from) mdl.title = "Read from " + a.model_from;
-    put(ico(progOf(a), a.lead), h("span", "nm", a.name), h("span", "dim", projName(a)), mdl, h("span", "grow"), st);
+    const pw = planWord(a), pl = h("span", "plan-w" + (perUse(pw) ? " per-use" : pw === "not signed in" ? " out" : ""), perUse(pw) ? "⚠ " + pw : pw);
+    pl.title = perUse(pw) ? "Billed per use: every turn is charged, not covered by a plan" : pw === "not signed in" ? "It is not signed in" : "Its plan";
+    put(ico(progOf(a), a.lead), h("span", "nm", a.name), h("span", "dim", projName(a)), mdl, ...(pw ? [pl] : []), h("span", "grow"), st);
     if (a.from_home) put(h("span", "dim home", "runs in a home folder"));
     if (a.helper_of) chead.insertBefore(h("span", "dim", "helper of " + a.helper_of), mdl);
     for (const b of headBtns) if (b.parentNode !== chead) chead.append(b);
