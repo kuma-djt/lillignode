@@ -374,7 +374,7 @@ pub fn sandbox(tag: &str) -> (Sandbox, PathBuf) {
 /// lines of its own, every setting it does not name at its 0.3 value. What a
 /// check names is kept; a file that cannot be read is left as it is, for the
 /// checks of a damaged file. A plain download's defaults are checked by
-/// `tests/defaults.rs` and by the page suite.
+/// `tests/defaults.rs`.
 pub fn settled_before_0_4(state: &Path) {
     let file = state.join("config.json");
     let mut settings = match std::fs::read_to_string(&file) {
