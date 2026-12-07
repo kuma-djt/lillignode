@@ -814,9 +814,9 @@
     return "model not reported";
   };
   const modelLine = (a) => [a.vendor, modelWord(a)].filter(Boolean).join(" · ");
-  // Its plan, or how it is billed: its start banner's words, else its kind's own sign-in answer here.
   // What the program of this agent's kind said about itself when Lillignode started (its sign-in).
   const kindOf = (a) => (teams && teams.agents ? teams.agents.find((x) => x.name === a.kind_name) : null) || {};
+  // Its plan, or how it is billed: its start banner's words, else that sign-in answer.
   const planWord = (a) => {
     if (a.plan) return a.plan;
     const s = kindOf(a).sign_in || "";

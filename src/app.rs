@@ -229,10 +229,6 @@ fn dialog_start(projects: &Path) -> Option<PathBuf> {
 
 /// A folder for new projects as typed: a full path (or `~`), where folders
 /// can be made. Why not, if not.
-/// The model names Claude Code's own `--model` takes as short names (its
-/// help lists them), offered on the page beside "its default".
-pub const CLAUDE_MODELS: [&str; 4] = ["fable", "opus", "sonnet", "haiku"];
-
 fn typed_projects_folder(typed: &str) -> Result<PathBuf, String> {
     let typed = typed.trim();
     let folder = match typed.strip_prefix('~') {
@@ -2634,7 +2630,7 @@ impl<B: AgentBackend> App<B> {
         if picked.is_empty() || command != "claude" {
             return Ok(Vec::new());
         }
-        if !CLAUDE_MODELS.contains(&picked) {
+        if !crate::agent_settings::CLAUDE_MODELS.contains(&picked) {
             return Err(format!(
                 "\"{}\" is not a model name Claude Code knows. Nothing was started.",
                 crate::fit::clip(picked, 40)

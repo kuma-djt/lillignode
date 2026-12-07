@@ -164,19 +164,22 @@ fn read_sign_in(kind_name: &str, text: &str) -> Option<String> {
     }
 }
 
+/// The model names Claude Code's own `--model` takes as short names (its
+/// help lists them): the families its full ids are named by, too.
+pub const CLAUDE_MODELS: [&str; 4] = ["fable", "opus", "sonnet", "haiku"];
+
 /// A model's name as people read it ("Fable 5.2", not "fable[1m]"). A
 /// Claude Code alias is named by Claude Code's own start banner, where the
 /// banner is for the same family; a full id ("claude-fable-5-2", with or
 /// without a date) is read as its family and version; an alias alone is its
 /// family. "[1m]" is said as "(1M context)". Anything else is as given.
 pub fn readable_model(raw: &str, banner: Option<&str>) -> String {
-    const FAMILIES: [&str; 4] = ["fable", "opus", "sonnet", "haiku"];
     let (id, wide) = match raw.trim().strip_suffix("[1m]") {
         Some(id) => (id, " (1M context)"),
         None => (raw.trim(), ""),
     };
     let title = |f: &str| f[..1].to_uppercase() + &f[1..];
-    let family = FAMILIES.iter().find(|f| id == **f || id.starts_with(&format!("claude-{f}-")));
+    let family = CLAUDE_MODELS.iter().find(|f| id == **f || id.starts_with(&format!("claude-{f}-")));
     let Some(family) = family else { return raw.to_string() };
     if let Some(b) = banner.filter(|b| b.to_lowercase().starts_with(*family)) {
         return b.to_string();

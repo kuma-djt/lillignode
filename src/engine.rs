@@ -2571,7 +2571,8 @@ impl<B: AgentBackend> Engine<B> {
         let entries = self.ws.entries();
         let agents = entries
             .iter()
-            .map(|e| AgentCopy {
+            .map(|e| (e, self.model_shown(e)))
+            .map(|(e, model)| AgentCopy {
                 key: e.key(),
                 name: e.name(),
                 folder: e.saved.folder.clone(),
@@ -2583,13 +2584,13 @@ impl<B: AgentBackend> Engine<B> {
                     e.kind().shown_name(&e.saved.command),
                     &e.saved.command,
                 )),
-                model: self.model_shown(e),
-                model_name: self.model_shown(e).map(|(m, _)| {
+                model_name: model.as_ref().map(|(m, _)| {
                     crate::agent_settings::readable_model(
-                        &m,
+                        m,
                         self.banners.get(&e.key()).and_then(|b| b.model.as_deref()),
                     )
                 }),
+                model,
                 agent_version: self.banners.get(&e.key()).and_then(|b| b.version.clone()),
                 plan: self.banners.get(&e.key()).and_then(|b| b.plan.clone()),
                 permission_mode: crate::agent_settings::permission_mode(
