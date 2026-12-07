@@ -2391,6 +2391,9 @@
     start.classList.toggle("scene-full", !!sc);
     if (sc) start.append(sc, mid); else start.append(mid);
   }
+  // Where new projects go has not been said yet: the default is only a suggestion until it is.
+  const homeUnchosen = () => !!(teams && teams.projects && teams.projects.chosen === false);
+  const fullPath = (w) => /^([A-Za-z]:[\\/]|\\\\|\/|~([\\/]|$))/.test(w);
   function homeColumn() {
     const out = [];
     out.push(h("h1", "", "Make it yours."));
@@ -2415,8 +2418,10 @@
     }
     out.push(starters);
     const list = projectList();
+    // Until it is said where new projects go, Home asks: a folder typed in full in the box answers it.
+    if (homeUnchosen()) out.push(h("p", "why", "Where do new projects go? Type a folder in full in the box and press Enter, or Change below. Nothing else is made or started."));
     // Before the first project: where projects will live, said before anything is made.
-    if (!list.length) out.push(projectsHomeEditor());
+    if (!list.length || homeUnchosen()) out.push(projectsHomeEditor());
     // The box and Enter make a project; "+ New project" sits with the projects, when there are any.
     if (list.length) {
       const head = h("div", "phead");
@@ -2473,6 +2478,16 @@
     const list = teams && teams.teams ? teams.teams : [];
     const named = list.find((t) => t.name.toLowerCase() === words.toLowerCase());
     if (named) return openReview({ team: named });
+    // While where projects go is unsaid, a folder in full answers that and does nothing else.
+    if (homeUnchosen() && fullPath(words)) {
+      if (!teams.starting) return;
+      post("start", { token: teams.starting, run: String(state ? state.run : ""), projects_folder: words }).then((heard) => {
+        if (heard.outcome !== "sent") { said(heard.words); return; }
+        startTyped = ""; quick = null;
+        readTeams().then(() => { drawStart(); said(heard.words); });
+      });
+      return;
+    }
     if (!words) {
       startHint = "Say what you're building, then press Enter.";
       const hint = $("start").querySelector(".hint"); if (hint) { hint.textContent = startHint; hint.hidden = false; }
@@ -2501,7 +2516,7 @@
     clearTimeout(quickTimer);
     const words = startTyped.trim();
     const list = teams && teams.teams ? teams.teams : [];
-    if (!words || list.some((t) => t.name.toLowerCase() === words.toLowerCase())) { quick = null; drawGoLine(); return; }
+    if (!words || list.some((t) => t.name.toLowerCase() === words.toLowerCase()) || (homeUnchosen() && fullPath(words))) { quick = null; drawGoLine(); return; }
     quickTimer = setTimeout(() => {
       quick = makeNp({ words: startTyped });
       drawGoLine();
@@ -2518,6 +2533,7 @@
     const words = startTyped.trim();
     const setup = (teams && teams.teams ? teams.teams : []).find((t) => t.name.toLowerCase() === words.toLowerCase());
     if (setup) { gl.append(h("span", "d", "Enter opens the saved setup " + setup.name + ".")); gl.hidden = false; return; }
+    if (homeUnchosen() && fullPath(words)) { gl.append(h("span", "d", "Enter: new projects go in "), Object.assign(h("span", "mono path", words), { title: words }), h("span", "d", ". Nothing is made or started.")); gl.hidden = false; return; }
     if (!quick || !words) { gl.hidden = true; return; }
     gl.hidden = false;
     const c = quick.check, trouble = crewTroubleOf(quick);

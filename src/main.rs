@@ -531,6 +531,9 @@ fn main() -> ExitCode {
     // Where new projects go, shared with the page: the "?" page can change it.
     let projects_home = std::sync::Arc::new(std::sync::Mutex::new(app.config.projects_folder()));
     let trust_new = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(app.config.trust_new_folders));
+    // Whether the person ever said where new projects go (else the default is only a suggestion).
+    let home_chosen =
+        std::sync::Arc::new(std::sync::atomic::AtomicBool::new(app.config.projects_folder.is_some()));
     let publisher = app.config.page.then(snapshot::channel).and_then(|(publisher, reader)| {
         let typing = app.config.page_can_type.then(|| {
             let tx = tx.clone();
@@ -630,6 +633,7 @@ fn main() -> ExitCode {
             projects: Some({
                 let home = projects_home.clone();
                 let trust_new = trust_new.clone();
+                let chosen = home_chosen.clone();
                 let state = page_folder.clone();
                 let read: page::Projects = std::sync::Arc::new(move |name: Option<&str>| {
                     let home = home.lock().map(|h| h.clone()).unwrap_or_default();
@@ -646,6 +650,7 @@ fn main() -> ExitCode {
                         None => serde_json::json!({
                             "folder": shown(&home),
                             "trust_new_folders": trust_new.load(std::sync::atomic::Ordering::SeqCst),
+                            "chosen": chosen.load(std::sync::atomic::Ordering::SeqCst),
                             "problem": lillignode::projects::cannot_make_in(&home, &shown),
                             "known": lillignode::projects::read(state.as_deref())
                                 .iter()
@@ -777,6 +782,8 @@ fn main() -> ExitCode {
                         if let Ok(mut home) = projects_home.lock() {
                             *home = app.config.projects_folder();
                         }
+                        home_chosen
+                            .store(app.config.projects_folder.is_some(), std::sync::atomic::Ordering::SeqCst);
                         done
                     } else if started.members.is_empty() {
                         app.start_team_from_page(
