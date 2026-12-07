@@ -1,6 +1,6 @@
 # Lillignode
 
-Lillignode runs several AI coding agents at once in one terminal window. Each agent works in its own folder and has its own screen; a sidebar lists them all and says what each one is doing, and you hop between them with a key. Two can share the screen when you want to watch both.
+Lillignode runs several AI coding agents at once, in one terminal window and on a page in your browser. Each agent works in its own folder and has its own screen; a sidebar lists them all and says what each one is doing. Agents in the same project form a crew: they can pass work to each other, and nothing is typed from one to another until you approve it.
 
 The name is said "Lilli-node": the g is silent, as in gnome.
 
@@ -10,16 +10,15 @@ The name is said "Lilli-node": the g is silent, as in gnome.
 
 ## What v0.4 does
 
-- **Several Claude Code agents in one window.** Each has its own folder and its own screen. One agent is in front and takes your typing; the sidebar lists the rest.
+- **The page and the crew are on.** With no settings file, Lillignode serves a page on this machine for your browser: your projects, each with its own agents and its Board, every agent's terminal, and a box to type to it. Agents in a project can propose hand-offs to each other and talk within limits. Each of these is a setting you can turn off. See [The page and the crew](#the-page-and-the-crew-on-in-04).
+- **Several agents in one window.** Claude Code, Codex, Grok Build or any other command-line agent. Each has its own folder and its own screen. One agent is in front and takes your typing; the sidebar lists the rest.
 - **Hop between them.** Press the menu key (Ctrl+Q or F12), then Tab.
 - **See what each one is doing.** The sidebar shows Starting, Working, Needs you, Done, Idle or Error, as the agent itself reports it. Claude Code and Codex CLI report; so can any other program (see [Status](#status)). When Lillignode cannot tell, it says Unknown. It never guesses at a status itself; a helper you name may offer a guess, shown as one (see [A helper's guess](#a-helpers-guess-off-unless-you-name-one)).
 - **Two side by side, when you want.** Menu key, then `v`: the agent in front on the left, the next one beside it, each half the width. `v` again goes back to one. See [Two side by side](#two-side-by-side).
 - **Come back to where you were.** Quit and start again: the same agents reopen in the same folders, and Claude Code continues each conversation. Any other agent, Codex included, is started again and begins a new conversation; Lillignode says which.
 - **Read back what scrolled away.** The last 5,000 lines per agent, with Shift+PgUp.
 - **Paste safely.** A multi-line paste reaches the agent as one paste, never as a string of Enter presses. Control characters are left out, and you are told when they were (in Windows Terminal the terminal removes them first, so you are not told: see Known limits). Where a paste has to be sent as typed keys, its tabs are sent as spaces.
-- **Run any other command-line agent too.** If it reports its status in the open format, the sidebar shows it. If it does not, it runs all the same and its status shows Unknown.
-- **Saved teams.** Save the agents open now under a name and start them again by it (menu key, then `t`).
-- **A page, if you switch it on.** Every agent's status and terminal in a browser on this machine; and, each only if you also switch it on, typing to an agent, a Board of things to decide that you can act on, starting a saved team, and a notification when an agent needs you. Everything about the page is off in a plain download. See [The page](#the-page-off-by-default-and-read-only-unless-you-say-otherwise).
+- **Saved teams.** Save the agents open now under a name and start them again by it (menu key, then `t`), or from the page.
 - **Cost, if you switch it on.** Experimental and off by default. See [Cost](#cost-experimental-off-by-default).
 
 ## The look
@@ -53,16 +52,16 @@ The bottom line always starts with the menu keys. After them it says where your 
 Windows, in PowerShell:
 
 ```powershell
-irm https://raw.githubusercontent.com/kuma-djt/lillignode/main/scripts/install.ps1 | iex
+irm https://lillignode.com/install.ps1 | iex
 ```
 
 Mac, in Terminal:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/kuma-djt/lillignode/main/scripts/install.sh | sh
+curl -fsSL https://lillignode.com/install.sh | sh
 ```
 
-Each script is short; read it first if you like ([install.ps1](scripts/install.ps1), [install.sh](scripts/install.sh)). It:
+Each script is short; read it first if you like ([install.ps1](scripts/install.ps1), [install.sh](scripts/install.sh); the addresses above serve these same files). It:
 
 1. Downloads the latest release's archive for your system and its `.sha256` file from this repository's GitHub release.
 2. Stops, and installs nothing, unless the archive's SHA-256 matches.
@@ -91,7 +90,9 @@ The program is not signed. A file your browser downloaded carries the downloaded
 
 ### Then
 
-Press `n` to start an agent: Enter for Claude Code, Enter again for no options, then type the folder it should work in and press Enter. (Enter alone uses the folder Lillignode was started in.) You need [Claude Code](https://claude.com/claude-code), or another agent, installed and signed in.
+Run `lillignode`. The first screen shows the page's address and asks once where new projects go (Enter for `Documents\Lillignode`). Open the page (`o`), type what you are building in its box, and press Enter: Lillignode makes the project's folder and starts Claude Code there with your words. Or, in the terminal, press `n` to start an agent: Enter for Claude Code, Enter again for no options, then type the folder it should work in and press Enter. You need [Claude Code](https://claude.com/claude-code), or another agent, installed and signed in.
+
+To use Lillignode as a terminal program only, as in 0.3, put `{ "page": false }` in the settings file (`lillignode --where` says where): everything on the page, and the crew, is then off.
 
 ## New to coding agents: the guided setup
 
@@ -176,30 +177,53 @@ Put `"cost": true` in the settings file and Lillignode shows, under each Claude 
 - **A warning, if you want one.** Add `"cost_warning_tokens": 500000` (any count above zero) and a conversation that reaches it gets PAST WARNING in bold beside its figure, and one notice. That is all it does: nothing is stopped, held, or asked. The warning is for each conversation by itself, not for all of them added up, and it is given again each time Lillignode is started while the conversation is past it.
 - **Dollars** are an estimate from a price list built into the program, shown in the sidebar only if you put `"billing": "key"` in the settings file. Unlike the token count, the estimate includes cache reads, because they are billed. Plan limits are not shown.
 
-## The page (off by default, and read only unless you say otherwise)
+## The page and the crew (on in 0.4)
 
-Put `"page": true` in the settings file and Lillignode also serves a page for a browser on this machine. Its address is `http://127.0.0.1:7501/` (`"page_port"` sets another port) followed by a random word, such as `http://127.0.0.1:7501/b9iq5c8f72cy7ev3/`. Lillignode shows the whole address when it starts, and again at the foot of the status report (menu key, then `s`).
+With no settings file, Lillignode also serves a page for a browser on this machine. Its address is `http://127.0.0.1:7501/` (`"page_port"` sets another port) followed by a random word, such as `http://127.0.0.1:7501/b9iq5c8f72cy7ev3/`. Lillignode shows the whole address when it starts, and again at the foot of the status report (menu key, then `s`); `o` on the first screen opens it.
 
-- **The address stays the same.** The word is made once and kept in a file only you can read (on Windows: you, and the system and its administrators, who can read any file) (`page-word`, beside your workspace; `lillignode --where` says where), so you can bookmark the page, and a page left open comes back by itself after Lillignode is started again. The menu key, then `w`, asks, then makes a new word: the old address stops working at once, a page open on it says so, and Lillignode shows the new one.
+**What is on, and the setting that turns each off** (each needs the one before it; turn one off and those after it are off too):
+
+| On by default | Turn it off with |
+|---|---|
+| The page itself | `"page": false` |
+| Typing to an agent from the page | `"page_can_type": false` |
+| Starting projects, agents and saved setups from the page | `"page_can_start": false` |
+| Each agent's tool servers, shown read only | `"page_settings": false` |
+| Hand-offs between agents, on your approval | `"handoffs": false` |
+| The connector: tools each agent gets to list its crew and propose hand-offs | `"connector": false` |
+| Crew talk, held at 20 messages, 4 turns in a row and 6 without progress | `"crew_talk": false` |
+| The 0.4 look | `"page_look": "cards"` (the 0.3 page) |
+
+Acting on a Board's cards, notifications, telling an agent what became of its hand-off, cost, and agents that keep running after the window closes stay off until you ask for them.
+
+**Projects.** The page opens on Home: "What are you building?", your projects as tiles, and your saved setups. Enter in the box makes a new project: a folder under where new projects go, Claude Code started in it, your words as its first message. Each project shows only its own agents and its own Board; search finds agents and projects anywhere. `+ Add` adds an agent, or a helper of one, to the project, and can pick its model for that start.
+
+**The crew.** Agents in one project are its crew; one of them may be the lead (menu key, then `l`). With crew talk on, each agent Lillignode starts is told its project's goal (your first words to it) and its crew, and a helper takes work only from its parent. When an agent stops to ask you something, its question and its options come to you as a card. Finished work comes as a record of what was asked, changed and checked, with Accept and Send back.
+
+**Lines for an agent's information** (a member joined or left the crew, a hand-off it sent was finished) are never typed to it on their own: each would cost the agent a turn. They wait, and go first in the next message you type to that agent, marked as from Lillignode, for its information. Until then the page shows them under the message box. Opening the agent types nothing.
+
+**Crew talk is held at its bounds.** Hand-offs one agent proposes to another can pass without a card once you say so for that project ("Approve and stop asking in this project"). Lillignode then counts: after 20 such messages, 4 turns in a row between the same agents, or 6 with no progress, it holds the talk and asks you, on a card, whether to keep going. Hand-offs whose words involve money, pushing, publishing, deleting or production always wait for you. `"crew_messages"`, `"crew_turns_in_a_row"` and `"crew_no_progress"` set the three bounds.
+
+- **The address, while the page cannot type.** With `"page_can_type": false`, the word is made once and kept in a file only you can read (on Windows: you, and the system and its administrators, who can read any file) (`page-word`, beside your workspace; `lillignode --where` says where), so you can bookmark the page, and a page left open comes back by itself after Lillignode is started again. The menu key, then `w`, asks, then makes a new word: the old address stops working at once, a page open on it says so, and Lillignode shows the new one.
 
 - **What it shows.** One row for each agent with its status and how long ago it reported it ("Working, 2 s ago", "Needs you, waiting 4 min", "Unknown: no report"); the terminal of the agent you choose, live; and, above everything, a strip titled "Blocking now" naming each agent that needs you and how long it has waited. A third column, the Board: see below.
-- **It is read only.** The page can ask Lillignode for nothing and type nothing. Choosing an agent on the page changes only what the page shows. (Unless you switch typing on: see below.)
+- **Read only, if you say so.** With `"page_can_type": false` the page can ask Lillignode for nothing and type nothing. Choosing an agent on the page changes only what the page shows.
 - **It says how fresh it is.** The header says when the page last heard from Lillignode, and says so plainly when it has lost contact; what is on the page then is marked as old, and it keeps trying.
 - **The header** is the name, one dot with when Lillignode was last heard, how many cards wait on the Board, and `?`. What the page can do (read, type, act, start teams, a helper) is said in a note on the first visit, kept in your browser so it is said once, and behind `?` after that.
 - **On a phone** the page is one thing at a time: the agents, one agent (its terminal above, the message box at the bottom), or the Board. Tabs at the bottom switch between Agents and the Board, with the count of cards to act on beside "Board".
-- **Who can read it.** It listens on this machine only, never on the network, and on Windows no other program may listen on its port beside it, and answers only at its address with the word: anything else gets nothing of the page. Anyone with the address can read every agent's name, folder, status and screen; a page on another web site cannot. It is the one way an agent's screen leaves Lillignode's own window, which is why it is off unless you ask. The word is in your browser's history and in a file of yours, so a program running as you can find it. A page left open while Lillignode is closed keeps asking for its address: a program on this machine that took the port meanwhile would be told the word. If you think it has got out, the menu key, then `w`.
+- **Who can read it.** It listens on this machine only, never on the network, and on Windows no other program may listen on its port beside it, and answers only at its address with the word: anything else gets nothing of the page. Anyone with the address can read every agent's name, folder, status and screen; a page on another web site cannot. It is the one way an agent's screen leaves Lillignode's own window; `"page": false` turns it off. The word is in your browser's history and in a file of yours, so a program running as you can find it. A page left open while Lillignode is closed keeps asking for its address: a program on this machine that took the port meanwhile would be told the word. If you think it has got out, the menu key, then `w`.
 
-### Typing to an agent from the page (off unless you ask, apart from the page)
+### Typing to an agent from the page (on with the page; `"page_can_type": false` turns it off)
 
-Add `"page_can_type": true` beside `"page": true` and the page gets a box under the agent's terminal, labelled "To" and the agent's name, and a Send button. Send (or Ctrl+Enter in the box) passes the text to that agent as if you had typed it in Lillignode, then Enter. Enter alone in the box makes a new line. A separate button, "Press Enter in" and the agent's name, presses Enter and nothing else, for a prompt the agent is waiting at; the keyboard is never put on it for you.
+The page has a box under the agent's terminal and a Send button. Send (or Ctrl+Enter in the box) passes the text to that agent as if you had typed it in Lillignode, then Enter. Enter alone in the box makes a new line. A separate button, "Press Enter in" and the agent's name, presses Enter and nothing else, for a prompt the agent is waiting at; the keyboard is never put on it for you.
 
 - **Anyone with the address can then type to your agents,** which for a coding agent can mean running commands as you. So with typing on, the address is not kept: the word is new each time Lillignode starts and is saved nowhere, the page cannot be bookmarked, and a page left open cannot follow a new start. The page answers only at `127.0.0.1`, not at `localhost`.
 - **It says so.** The page's header says it can type instead of "Read only"; Lillignode's start notice and status report say so; and each time the page sends, Lillignode's own window says "The page typed to" and the agent's name.
 - **Only to the agent named beside the box.** Once there is text in the box it is for that agent until you choose another; the page does not move it to whichever agent comes to the front.
 - **The same rules as a paste.** Control characters are taken out and said. Text of more than one line for an agent that does not take a paste as one block asks first, on the page, in the words Lillignode's own window uses. A stopped or closed agent refuses, in those words too. An empty box sends nothing: Enter alone goes only by its own button, and each press is said in Lillignode's window as a send is.
 - **Who can send.** Only the page itself: a request must come from the page's own address, carry a token the page is given with its data, and be made the way only the page's script makes it. A link, a form, or a page on another web site cannot. A program running as you that has learned the address can.
-- **Not yet checked by a person, and never with a real agent.** Whether a real agent takes Enter straight after a paste the way the stand-in does is not known.
-- **Not yet checked by a person.** Checked by script, with stand-in agents, in a browser with no window. The agent's terminal on the page is its text and colours as the agent sent them; it is not an exact copy of the terminal window, and history cannot be read there.
+- **Typing in the agent's pane.** A click in the agent's terminal on the page gives it the keyboard: keys go to that agent one by one, Esc included, and an outline round the terminal shows it has them. A click anywhere outside the terminal gives the keyboard back to the page. A paste there is refused; use the box.
+- **The agent's terminal on the page** is its text and colours as the agent sent them; it is not an exact copy of the terminal window.
 
 
 ### The Board
@@ -281,7 +305,7 @@ A team is a named set of agents: each one's program, kind, options and folder. T
 - **No conversation is kept with a team.** Its agents start new conversations; continuing a conversation is the workspace's job.
 - **Nothing is started twice.** An agent of the team that is already running, with the same program, options and folder, is left as it is, and said. One whose folder is not there is not started, and named.
 - **Kept in `teams.json`** beside your workspace (`lillignode --where` says where), written whole and private. A file that cannot be read, or holds what Lillignode would not write (a folder that is not a full path, a hidden character, more than 50 teams or 20 agents a team), is said, never started from and never written over. So is one that others on this machine could change, by the same rule as `board.json`: a team is a list of commands to run.
-- **On the page** the saved teams are listed under the agents. Add `"page_can_start": true` beside `"page": true` and each has a Start button, on the same terms as typing and acting: under the word, from this machine, with the page's token, for this run of Lillignode. The page shows what each agent runs before you press Start; the agent in front stays in front; a start is refused while Lillignode's window is asking you something. While the page can start teams, its address is new each time Lillignode starts. Saving a team is done in Lillignode's own window only.
+- **On the page** the saved teams are listed as setups on Home. Each has a Start button (on with the page; `"page_can_start": false` turns it off), on the same terms as typing and acting: under the word, from this machine, with the page's token, for this run of Lillignode. The page shows what each agent runs before you press Start; the agent in front stays in front; a start is refused while Lillignode's window is asking you something. While the page can start teams, its address is new each time Lillignode starts. Saving a team is done in Lillignode's own window only.
 
 ## Settings
 
@@ -291,39 +315,39 @@ One JSON file; `lillignode --where` says where it is.
 { "menu_keys": ["ctrl+q", "f12"], "bell": true }
 ```
 
-Those two are the defaults. The settings for cost, which is off unless you ask:
+Those two are the defaults. With no file at all, the page and the crew are on: see [The page and the crew](#the-page-and-the-crew-on-in-04) for what is on and the setting that turns each off. To use Lillignode in the terminal only:
+
+```json
+{ "page": false }
+```
+
+The settings for cost, which is off unless you ask:
 
 ```json
 { "cost": true, "cost_warning_tokens": 500000, "billing": "key" }
 ```
 
-The page, which is off unless you ask:
+The page on another port, read only, with the crew off:
 
 ```json
-{ "page": true, "page_port": 7501 }
+{ "page_port": 7600, "page_can_type": false }
 ```
 
-And to let that page type to agents, which is off unless you ask even when the page is on:
+To let the page act on the cards of its Board, which is off unless you ask:
 
 ```json
-{ "page": true, "page_can_type": true }
-```
-
-And to let it act on the cards of its Board, which is off unless you ask whatever the other two are:
-
-```json
-{ "page": true, "page_can_act": true }
+{ "page_can_act": true }
 ```
 
 If the colours come out wrong, add `"colors"` with `"full"`, `"256"`, `"16"` or `"none"`. Setting the `NO_COLOR` environment variable also switches colour off.
 
 The first screen, before any agent is open, has the gnome at the top, then lower down the keys as blocks (`n` starts an agent; `o` opens the page while it is served), a thin line, and the rest of the text under them, full width. A window too short for all of it drops the gnome first, never the keys.
 
-The page's look is `"cards"`: each agent a card with a round picture slot holding its initials, its state as a badge, and touch-sized buttons. `"page_look"` can name another: `"soft"`, `"bold"`, or `"plain"` (the page as it was in 0.2). Each changes only how the page looks; the colours keep their meanings.
+The page's look is `"next"`, the 0.4 page with projects and crews. `"page_look"` can name the 0.3 page instead: `"cards"`, `"soft"`, `"bold"` or `"plain"`. Those are the 0.3 page, without the 0.4 Home and its projects.
 
-All are optional, and a change takes effect the next time Lillignode is started. `billing` does nothing without `cost`, and `cost_warning_tokens` without it is reported as a mistake; so is `page_port`, `page_can_type`, `page_can_act`, `page_can_start`, `page_notify` or `board_adapter` without `page`. `helper`, `claude_background` and `keep_running` do not need the page. A Lillignode older than the page does not know `"page"` and treats it as a mistake in the file.
+All are optional, and a change takes effect the next time Lillignode is started. `billing` does nothing without `cost`, and `cost_warning_tokens` without it is reported as a mistake; so is turning on `page_can_type`, `page_can_act`, `page_can_start`, `page_notify` or `board_adapter`, or setting `page_port`, with `"page": false`; and `handoffs` on with typing off, `connector` on with hand-offs off, or `crew_talk` on with the connector off. `helper`, `claude_background` and `keep_running` do not need the page. A Lillignode older than the page does not know `"page"` and treats it as a mistake in the file.
 
-**The file is strict.** One mistake in it and none of it is used: every setting is at its default until it is fixed. Lillignode never changes the file. It tells you when it starts, beginning with how to fix it ("To fix your settings file: ...") and naming the line and column where it can.
+**The file is strict.** One mistake in it and none of it is used: every setting is at its default until it is fixed. Lillignode changes the file only to keep where new projects go, when you choose it, and leaves the rest of the file as you wrote it. It tells you when it starts, beginning with how to fix it ("To fix your settings file: ...") and naming the line and column where it can.
 
 ## Status
 
@@ -372,15 +396,11 @@ Any program that speaks those lines can be the helper, including a small languag
 - **It is sent the screen of any agent that reports nothing.** A model that runs on this machine keeps it here; one that calls a service sends it there.
 - **Its guesses are guesses,** marked as such, never a reason to ring or to show an agent as needing you. In a trial of one such small model against recorded screens, it was right about a question waiting on screen and about an agent busy working, and too often said "waiting?" about an idle prompt. Not part of the download: you bring the program and the model.
 
-### The lead, and hand-offs between agents (hand-offs off unless you ask)
+### The lead, and hand-offs between agents (on with typing from the page)
 
 **The lead:** the menu key, then `l`, makes the agent in front the lead (or stops it being one). Its row says "lead", the page shows a Lead badge and opens on it, so a message you type there goes to the lead unless you choose another agent. It is saved with the workspace.
 
-**Hand-offs** pass work from one agent to another, on your yes:
-
-```json
-{ "page": true, "page_can_type": true, "handoffs": true }
-```
+**Hand-offs** pass work from one agent to another, on your yes. They are on while the page can type; `"handoffs": false` turns them off.
 
 - **An agent proposes one by running a command**, the same for Claude Code, Codex, Grok Build or anything else that can run one:
   `lillignode handoff --to "Codex (api)" --from "Claude Code (web)" --text "Write the tests for parse.rs"`
@@ -507,7 +527,8 @@ These are known and not yet fixed. Please do not report them as security problem
 - **No Linux download.** Build it from source.
 - **The program is not signed,** on Windows or on macOS. See [Get it](#get-it) for what the system may say.
 - **The key that lets an agent propose hand-offs can be read by any program running as you.** With `"connector": true`, each agent Lillignode starts gets a key of its own, given on the command line of its hand-off connector; Codex's and Grok Build's copies are also written in their settings text. A program running under your account can read it there and propose hand-offs as that agent. Hand-offs still wait for your approval on the page. A fix that keeps the key off the command line is designed, not built.
-- **The Agents view of the new page look is off by default.** Its switch is on the page's "?" view; it is not finished.
+- **The Agents view of the 0.4 page is off.** Its switch is on the page's "?" view; it is not finished.
+- **The page can type to your agents as soon as Lillignode starts.** Anyone who has the page's whole address can type to every agent, which for a coding agent can mean running commands as you. The address is new each start and answered on this machine only. `"page_can_type": false` makes the page read only.
 - **An agent that sends no status shows as Unknown.** Lillignode does not guess.
 
 ## Other limits
