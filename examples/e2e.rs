@@ -54,7 +54,9 @@ fn cost(sb: &Sandbox) {
     let mut s = Session::start_in(sb, &state);
     s.keys(b"n");
     s.keys(b"\r");
+    s.expect("it asks for Claude Code's options", "Options for claude as Claude Code:");
     s.keys(b"\r");
+    s.expect("then which folder", "Folder to work in:");
     s.keys(b"\r");
     s.expect("a new Claude Code agent", "STANDIN CLAUDE new ");
     s.keys(b"early");

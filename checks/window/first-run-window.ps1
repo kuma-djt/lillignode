@@ -134,22 +134,8 @@ function Type-Line([string]$text) {
     Press '{ENTER}'
 }
 
-# The settings this check was written for: in 0.4 the page and the crew are
-# on with no settings file, so every setting the check does not name is
-# written at its 0.3 value. A plain download's defaults are checked elsewhere.
-function Set-SettingsBefore04([string]$state) {
-    $file = Join-Path $state 'config.json'
-    $named = if (Test-Path $file) { Get-Content -Raw $file | ConvertFrom-Json } else { New-Object PSObject }
-    $before = [ordered]@{ page = $false; page_can_type = $false; page_can_start = $false; page_settings = $false;
-        handoffs = $false; connector = $false; crew_talk = $false; page_look = 'cards' }
-    foreach ($key in $before.Keys) {
-        if (-not ($named.PSObject.Properties.Name -contains $key)) { $named | Add-Member -NotePropertyName $key -NotePropertyValue $before[$key] }
-    }
-    $named | ConvertTo-Json -Depth 5 | Set-Content -Encoding ascii $file
-}
 function Open-Lillignode([string]$state) {
     New-Item -ItemType Directory -Force $state | Out-Null
-    Set-SettingsBefore04 $state
     $env:LILLIGNODE_STATE_DIR = $state
     Start-Process $Terminal -ArgumentList "--size $cols,$rows new-tab `"$Program`""
     $script:window = $null
@@ -164,6 +150,7 @@ function Close-Lillignode {
     Start-Sleep -Seconds 1
 }
 try {
+    # A plain download: no settings file, so the page and the crew are on.
     # 1. Nothing on the path Lillignode knows by name.
     $env:PATH = $basePath
     Open-Lillignode "$Out\state-a"
@@ -173,6 +160,7 @@ try {
     Step 'the first screen says what Lillignode is and how to start the first agent' ($s.Contains('runs AI coding agents side by side') -and $s.Contains('starts any program by its name')) 'looked for both'
     Step 'with no known agent on the path, it says so' $s.Contains('No coding agent Lillignode knows was found') ''
     Step 'with no settings file, it says none is needed' $s.Contains('No settings file') ''
+    Step 'with no settings file, the page is on, and its address is shown' $s.Contains('http://127.0.0.1:7501/') ''
     Close-Lillignode
 
     # 2. A stand-in called claude on the path: found, never run.
