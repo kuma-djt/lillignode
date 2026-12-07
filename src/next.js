@@ -710,7 +710,7 @@
 
   // ---------- typing in the pane ----------
   // A click in the agent's pane (or Enter while the pane has the keyboard) sends what is typed
-  // there to that agent, key by key, until Esc or a click elsewhere. A bar says who it goes to.
+  // there to that agent, key by key (Esc too), until a click elsewhere. A bar says who it goes to.
   // Only where the page may type. Tabbing onto the pane alone does not start it.
   const shownAgent = () => (state ? state.agents.find((a) => a.key === shownKey()) : null);
   const paneKeys = { on: false, agent: null, queue: "", timer: null };
@@ -721,7 +721,7 @@
   // that comes as input (an input method, autocomplete, dictation, typing tools) alike.
   const paneIn = h("textarea", "sr panein"); paneIn.setAttribute("aria-label", "Typing to the agent in front"); paneIn.autocomplete = "off"; paneIn.spellcheck = false;
   term.parentNode.insertBefore(paneIn, term);
-  const KEYS = { Enter: "\r", Backspace: "\x7f", Tab: "\t", ArrowUp: "\x1b[A", ArrowDown: "\x1b[B", ArrowRight: "\x1b[C", ArrowLeft: "\x1b[D", Delete: "\x1b[3~", Home: "\x1b[H", End: "\x1b[F", PageUp: "\x1b[5~", PageDown: "\x1b[6~" };
+  const KEYS = { Escape: "\x1b", Enter: "\r", Backspace: "\x7f", Tab: "\t", ArrowUp: "\x1b[A", ArrowDown: "\x1b[B", ArrowRight: "\x1b[C", ArrowLeft: "\x1b[D", Delete: "\x1b[3~", Home: "\x1b[H", End: "\x1b[F", PageUp: "\x1b[5~", PageDown: "\x1b[6~" };
   function paneStart() {
     const a = shownAgent();
     if (!a) return;
@@ -729,7 +729,7 @@
     if (!a.running) { said(a.name + " has stopped; nothing can be typed to it."); return; }
     paneKeys.on = true; paneKeys.agent = a.key;
     term.classList.add("typing");
-    paneBar.replaceChildren(h("span", "", "Typing to " + a.label), h("span", "d", "Esc to leave"));
+    paneBar.replaceChildren(h("span", "", "Typing to " + a.label), h("span", "d", "Click outside to leave"));
     paneBar.style.top = term.offsetTop + "px"; paneBar.style.right = (term.parentNode.clientWidth - term.offsetLeft - term.offsetWidth + 12) + "px";
     paneBar.hidden = false;
     if (document.activeElement !== paneIn) paneIn.focus({ preventScroll: true });
@@ -769,7 +769,8 @@
   paneIn.addEventListener("compositionend", () => { paneIn.dispatchEvent(new Event("input")); });
   paneIn.addEventListener("keydown", (e) => {
     if (!paneKeys.on) return;
-    if (e.key === "Escape") { e.preventDefault(); paneStop(); return; }
+    // Esc is the agent's own key (it closes the agent's menus), so it goes to the agent. A click outside leaves.
+    if (e.key === "Escape") e.stopPropagation();
     if (e.isComposing || e.metaKey) return;
     // Shift with Page Up, Page Down or End moves through what scrolled off; the agent is not sent them.
     if (e.shiftKey && (e.key === "PageUp" || e.key === "PageDown")) { e.preventDefault(); term.scrollBy(0, (e.key === "PageUp" ? -1 : 1) * term.clientHeight * 0.9); return; }
