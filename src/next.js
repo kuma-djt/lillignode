@@ -1250,6 +1250,7 @@
     const from = state.agents.find((a) => c.from && (c.from === a.label || c.from === a.name || c.from.startsWith(a.name + " (")));
     return !!from && personAsked.has(String(from.key));
   }
+  const filed = new Set((() => { try { return JSON.parse(localStorage.getItem("lillignode.filed") || "[]"); } catch (_) { return []; } })());
   function resultCard(c) {
     const f = c.extra.finished;
     const card = h("div", "card result"); card.tabIndex = 0; card.dataset.id = c.id;
@@ -1261,6 +1262,8 @@
     const acts = h("div", "acts");
     if (f.path && state.handoffs && state.handoffs.token) { const o = openBtn(c); o.className = "pri"; acts.append(o); }
     acts.append(btn(f.path ? "The record" : "Open", f.path ? "qui" : "pri", () => recordView(c)));
+    // Done files it under Done: off the Board, kept in the Done list.
+    acts.append(h("span", "grow"), btn("Done", "sec", () => { filed.add(c.id); try { localStorage.setItem("lillignode.filed", JSON.stringify([...filed].slice(-200))); } catch (_) {} boardSign = ""; drawBoard(); said("Filed under Done: " + title + "."); }));
     card.append(acts, openSaid(c));
     return card;
   }
@@ -1754,7 +1757,7 @@
     const scope = here || "*";
     const asking = state ? state.agents.filter((a) => a.running && a.needs_you && agentIn(a, scope)) : [];
     const lead = workFor !== null && state ? state.agents.find((x) => x.key === workFor) : null;
-    const sign = JSON.stringify([here, rightTab, asking.map((a) => [a.key, a.name, a.lead, a.question, a.words]), state && state.handoffs, state && state.crew_talk, board, live, [...heldHere], revising, boardSaid, ages, [...answering], workFor, lead && state.agents.map((x) => [x.key, x.state, x.words, x.helper_of, x.asked]), setupFor, !!setupNew, setupJustSaved]);
+    const sign = JSON.stringify([here, rightTab, asking.map((a) => [a.key, a.name, a.lead, a.question, a.words]), state && state.handoffs, state && state.crew_talk, board, live, filed.size, [...heldHere], revising, boardSaid, ages, [...answering], workFor, lead && state.agents.map((x) => [x.key, x.state, x.words, x.helper_of, x.asked]), setupFor, !!setupNew, setupJustSaved]);
     if (sign === boardSign) return;
     boardSign = sign;
     const focusId = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.id : null;
@@ -1813,7 +1816,7 @@
       const folder = one ? one.folder_shown : null;
       if (folder) boardEl.append(talkPanel(folder));
     }
-    for (const c of [...hands].reverse()) if (!(state && state.crew_talk && (talkHeld(c) || talkHolds(c)))) boardEl.append(quietRecord(c) ? (askedFor(c) ? resultCard(c) : finishedLine(c)) : handoffCard(c));
+    for (const c of [...hands].reverse()) if (!(state && state.crew_talk && (talkHeld(c) || talkHolds(c))) && !(quietRecord(c) && filed.has(c.id))) boardEl.append(quietRecord(c) ? (askedFor(c) ? resultCard(c) : finishedLine(c)) : handoffCard(c));
     decide.forEach((c) => boardEl.append(boardCard(c)));
     yours.forEach((c) => boardEl.append(todoCard(c)));
     know.forEach((c) => boardEl.append(noteCard(c)));
