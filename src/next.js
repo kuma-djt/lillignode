@@ -867,7 +867,9 @@
       if (a.lead) { const w = btn(a.name + "'s work", "qui", () => { workFor = key; boardSign = ""; document.body.classList.add("view-board"); document.body.classList.remove("view-agent"); drawBoard(); }); w.title = "What " + a.name + " was asked, handed off, and what is still out"; headBtns.push(w); }
       // Pass 6, screen 3: another agent for this agent's crew, in its folder.
       if (teams && teams.starting) { const add = btn("Add to crew", "qui", () => addToCrew(now())); add.title = "Start another agent in " + (a.folder_shown || a.folder || "this folder") + ", in this crew"; headBtns.push(add); }
-      if (teams && teams.about) { const ab = btn("About " + a.name, "qui", () => aboutView(now())); ab.title = "What " + a.name + " is, what it can call, the files it reads, and its work: read only"; headBtns.push(ab); }
+      // With the hub on, About is the hub, opened on this agent's seat.
+      if (state.hub) { const ab = btn("About " + a.name, "qui", () => { location.href = "hub?seat=" + key; }); ab.title = a.name + "'s model, plan, skills and tool servers, in the agent hub"; headBtns.push(ab); }
+      else if (teams && teams.about) { const ab = btn("About " + a.name, "qui", () => aboutView(now())); ab.title = "What " + a.name + " is, what it can call, the files it reads, and its work: read only"; headBtns.push(ab); }
     }
     // Everything but the kept buttons is drawn again; the buttons stay where they are, last.
     for (const c of [...chead.childNodes]) if (!headBtns.includes(c)) c.remove();

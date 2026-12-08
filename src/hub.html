@@ -4,19 +4,25 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Lillignode hub</title>
+<link rel="stylesheet" href="hub.css">
 </head>
 <body>
-<h1>Agent hub</h1>
-<p id="read">Reading.</p>
-<p id="said" role="status"></p>
-<h2>Plan left, per vendor</h2>
-<div id="plans"></div>
-<h2>Cost, per project</h2>
-<div id="projects"></div>
-<h2>Agents</h2>
-<p><label>Search everything an agent has <input id="find" type="search"></label>
-<button type="button" id="closeall">Close all</button> <button type="button" id="openall">Open all</button></p>
-<div id="agents"></div>
+<header class="hdr">
+  <a class="brand" href="./" title="Back to the page"><span id="mark"></span><span class="bname">Lillignode</span></a>
+  <span class="sl">/</span><h1>Agents</h1>
+  <span class="grow"></span>
+  <button type="button" id="glance" class="gl" title="Usage"></button>
+  <button type="button" id="need" class="need" hidden></button>
+</header>
+<main class="hub">
+  <div class="hhead">
+    <div class="find"><span id="scope"></span><input id="find" type="search" placeholder="Find a seat, skill, server or hook" aria-label="Find a seat, skill, server or hook" autocomplete="off"><kbd>/</kbd></div>
+    <button type="button" id="all" class="btn qui tiny">Close all</button>
+  </div>
+  <div class="col" id="left"></div>
+  <div class="col" id="right"></div>
+</main>
+<p id="said" class="said" role="status"></p>
 <script src="hub.js"></script>
 </body>
 </html>
