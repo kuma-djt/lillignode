@@ -268,6 +268,13 @@ impl<E: From<AgentEvent> + Send + 'static> AgentBackend for Agents<E> {
             Agents::Host(a) => a.would_refuse(command, args),
         }
     }
+    fn pid(&self, id: AgentId) -> Option<u32> {
+        match self {
+            Agents::Here(a) => a.pid(id),
+            // Kept by the background host: not a process this window started.
+            Agents::Host(_) => None,
+        }
+    }
     fn send(&mut self, id: AgentId, bytes: &[u8]) -> std::io::Result<()> {
         match self {
             Agents::Here(a) => a.send(id, bytes),
@@ -297,5 +304,29 @@ impl<E: From<AgentEvent> + Send + 'static> AgentBackend for Agents<E> {
             Agents::Here(a) => a.keeps_running(),
             Agents::Host(a) => a.keeps_running(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The window's backend names the process of an agent it started
+    /// itself: a seat's key is given to that agent's connector only.
+    #[test]
+    fn an_agent_started_here_has_its_process_named() {
+        let mut agents: Agents<AgentEvent> = Agents::Here(LocalAgents::new(mpsc::channel().0));
+        #[cfg(windows)]
+        let spec = AgentSpec {
+            command: "cmd".into(),
+            args: vec!["/c".into(), "ping -n 5 127.0.0.1 >NUL".into()],
+            folder: std::env::temp_dir(),
+        };
+        #[cfg(unix)]
+        let spec =
+            AgentSpec { command: "sleep".into(), args: vec!["5".into()], folder: std::env::temp_dir() };
+        let id = agents.start(&spec, Size { rows: 24, cols: 80 }).unwrap();
+        assert!(agents.pid(id).is_some_and(|p| p != std::process::id()));
+        agents.close(id);
     }
 }
