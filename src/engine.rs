@@ -120,15 +120,19 @@ pub enum Event {
 /// with the arrows and Enter that is read with certainty (Claude Code asks
 /// some questions, such as whether to use its browser extension, without
 /// saying it waits), or a numbered menu under its own "Enter to confirm"
-/// line (Claude Code's question before it switches model).
+/// line (Claude Code's question before it switches model), or a notice with
+/// its own buttons that Lillignode reads and never presses (Grok Build's
+/// "Help improve Grok" at its start).
 fn asking_question(e: &Entry) -> Option<crate::question::Question> {
     if !e.is_running() {
         return None;
     }
     let screen = e.term.screen().contents();
     let q = crate::question::read(&screen);
-    (e.needs_you().is_some() || (q.certain && (q.by_arrows || crate::question::confirm_menu(&screen))))
-        .then_some(q)
+    if q.certain && (e.needs_you().is_some() || q.by_arrows || crate::question::confirm_menu(&screen)) {
+        return Some(q);
+    }
+    crate::question::button_question(&screen).or_else(|| e.needs_you().is_some().then_some(q))
 }
 
 /// How many of the latest events are kept for a reader that asks late.
@@ -3671,6 +3675,11 @@ impl<B: AgentBackend> Engine<B> {
         let Some(choice) = q.choices.iter().find(|c| c.key == key) else {
             return Err("That is not one of its options. Nothing was typed.".to_string());
         };
+        if choice.typed.is_empty() {
+            return Err(format!(
+                "Lillignode does not choose in {label}'s own buttons. Nothing was typed. Answer it in its pane."
+            ));
+        }
         let typed = choice.typed.clone();
         let words = choice.label.clone();
         if q.by_arrows {

@@ -340,6 +340,7 @@ h1{font-size:30px;line-height:38px;font-weight:600;letter-spacing:-.02em;margin-
 /* Typing on: the teal outline on the pane says so, and nothing else; it sits inside the edge and moves nothing. */
 .term.typing{outline:2px solid var(--focus);outline-offset:-2px;cursor:text}
 .qcard .quote{white-space:pre-wrap}
+.qcard .ownbtn{font-size:12px;color:var(--muted)}
 .sheet .quote.whole{max-height:none}
 /* Vendor and model, always shown. */
 .arow .nm .model{display:block;margin-left:0;font-size:11px;line-height:15px;overflow:hidden;text-overflow:ellipsis}

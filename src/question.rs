@@ -295,6 +295,90 @@ pub fn read(screen: &str) -> Question {
     }
 }
 
+/// What a question is about when its options are buttons on the agent's own
+/// screen that Lillignode does not press (`Question::about`).
+pub const ITS_SCREEN: &str = "its-screen";
+
+/// How far up from the last line with text a question with buttons may be.
+const BUTTONS_WITHIN: usize = 12;
+
+/// A notice with its options as buttons at the end of its title line, as
+/// Grok Build asks at its start: "Help improve Grok  [Opt out] [Opt in]",
+/// then the lines that explain it. Read so the person sees it, in the
+/// agent's own words. No keys are known that choose its buttons, so its
+/// choices carry none: Lillignode chooses nothing in it.
+pub fn button_question(screen: &str) -> Option<Question> {
+    let lines: Vec<&str> = screen.lines().collect();
+    let last = lines.iter().rposition(|l| !plain(l).is_empty())?;
+    let from = last.saturating_sub(BUTTONS_WITHIN);
+    let (at, text, labels) =
+        (from..=last).find_map(|i| buttons(lines[i]).map(|(text, labels)| (i, text, labels)))?;
+    let context: Vec<String> = lines[at + 1..]
+        .iter()
+        .map(|l| plain(l))
+        .take_while(|l| !l.is_empty() && !l.starts_with(['╭', '╰', '─']))
+        .take(4)
+        .map(|l| cut(&l))
+        .collect();
+    let choices: Vec<Choice> = labels
+        .iter()
+        .enumerate()
+        .map(|(i, label)| Choice {
+            key: (i + 1).to_string(),
+            typed: Vec::new(),
+            label: cut(label),
+            marked: false,
+            stops_asking: None,
+        })
+        .collect();
+    let text = cut(&text);
+    let check = crate::handoff::check(&format!(
+        "{text}\n{}\n{}",
+        context.join("\n"),
+        choices.iter().map(|c| format!("{}={}", c.key, c.label)).collect::<Vec<_>>().join("\n")
+    ));
+    Some(Question {
+        certain: true,
+        text,
+        context,
+        choices,
+        check,
+        about: Some(ITS_SCREEN),
+        folder: None,
+        by_arrows: false,
+        cursor: None,
+    })
+}
+
+/// A title line ending in two or more buttons ("[Opt out] [Opt in]"), set
+/// apart from its words by a wide gap and from each other by one space,
+/// each a few words starting with a capital: its words and the buttons.
+fn buttons(line: &str) -> Option<(String, Vec<String>)> {
+    let line = line.trim_end();
+    let mut rest = line;
+    let mut labels = Vec::new();
+    while let Some(r) = rest.strip_suffix(']') {
+        let open = r.rfind('[')?;
+        let label = &r[open + 1..];
+        let fits = !label.is_empty()
+            && label.chars().count() <= 24
+            && label.starts_with(|c: char| c.is_uppercase())
+            && !label.contains(['[', ']']);
+        if !fits {
+            return None;
+        }
+        labels.push(label.to_string());
+        rest = &r[..open];
+        if rest.ends_with("] ") {
+            rest = &rest[..rest.len() - 1];
+        }
+    }
+    labels.reverse();
+    let gap = rest.chars().rev().take_while(|c| *c == ' ').count();
+    let text = plain(rest);
+    (labels.len() >= 2 && gap >= 2 && text.chars().any(char::is_alphabetic)).then_some((text, labels))
+}
+
 /// The marks an agent puts before the option its cursor is on.
 const CURSOR: [char; 5] = ['>', '›', '❯', '→', '▶'];
 
@@ -652,5 +736,54 @@ mod tests {
         assert!(a.certain && b.certain);
         assert_ne!(a.check, b.check);
         assert_eq!(a.check, read("Do it?\n1. Yes\n2. No\n").check);
+    }
+
+    /// Grok Build 1.0.77's screen at its start, as recorded: a notice with
+    /// two buttons on its title line. Read as a question, with no keys for
+    /// its options, so nothing can be chosen in it from Lillignode.
+    #[test]
+    fn grok_builds_help_improve_notice_is_a_question_with_its_own_buttons() {
+        let gap = " ".repeat(93);
+        let screen = [
+            "      │  Resume session                                ctrl+r  │".to_string(),
+            String::new(),
+            String::new(),
+            format!("  Help improve Grok{gap}[Opt out] [Opt in]"),
+            "  Off by default. Opt-in to allow SpaceXAI to retain coding data, e.g., prompts, traces, & metrics, for"
+                .to_string(),
+            "  training and debugging purposes. Change anytime via settings.".to_string(),
+            "  Read Terms and Privacy Policy.".to_string(),
+            String::new(),
+            "  ╭──────────────────────────╮".to_string(),
+            "  │ >                        │".to_string(),
+            "  ╰── Weekly limit left: 9% · Grok 4.7 (high) ─╯".to_string(),
+        ]
+        .join("\n");
+        let q = button_question(&screen).expect("read as a question");
+        assert!(q.certain);
+        assert_eq!(q.text, "Help improve Grok");
+        assert_eq!(q.about, Some(ITS_SCREEN));
+        assert_eq!(q.choices.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(), ["Opt out", "Opt in"]);
+        assert!(
+            q.choices.iter().all(|c| c.typed.is_empty() && !c.marked),
+            "Lillignode has no keys to choose with"
+        );
+        assert_eq!(q.context.len(), 3);
+        assert!(q.context[0].starts_with("Off by default."));
+        // Its notice gone: no question.
+        assert!(button_question("  Help improve Grok\n  ╭──╮\n  │ > │\n").is_none());
+    }
+
+    #[test]
+    fn brackets_in_what_an_agent_wrote_are_not_buttons() {
+        for line in [
+            "See the docs [api] [guide]",       // lower case
+            "Read [Docs] [Guide]",              // no gap before them
+            "  Pick one  [Yes]",                // one only
+            "  [Opt out] [Opt in]",             // no words
+            "  - [x] done  [Fix] [Later] more", // not at the end
+        ] {
+            assert!(button_question(line).is_none(), "{line}");
+        }
     }
 }

@@ -1886,6 +1886,13 @@
     if (q && q.certain) {
       // What it asks about, then the question: both as the agent shows them. A trust question: the folder it names.
       if (trust) { const f = h("div", "quote mono", q.folder || proj(a)); card.append(f, h("p", "d", "It asks before it reads, edits or runs anything in this folder. Its answer is kept by " + (a.kind_name || a.name) + ", not by Lillignode.")); }
+      else if (q.about === "its-screen") {
+        // A notice with its own buttons: its words and its buttons as it shows them. Lillignode chooses nothing in it.
+        card.append(h("div", "quote", [q.text, ...(q.context || [])].join("\n")));
+        const own = h("div", "acts opts"); for (const c of q.choices) own.append(h("span", "ownbtn mono", "[" + c.label + "]")); card.append(own);
+        const acts = h("div", "acts"); const open = btn("Open " + a.name, "pri", () => openToAnswer(a.key)); open.title = "Its buttons are its own: choose in " + a.name + "'s pane"; acts.append(open); card.append(acts);
+        return card;
+      }
       else card.append(h("div", "quote", [...(q.context || []), q.text].join("\n")));
       const acts = h("div", "acts opts");
       for (const c of q.choices) {
