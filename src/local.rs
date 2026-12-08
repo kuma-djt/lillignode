@@ -60,6 +60,113 @@ fn pty_size(size: Size) -> PtySize {
     PtySize { rows: size.rows.max(1), cols: size.cols.max(1), pixel_width: 0, pixel_height: 0 }
 }
 
+/// Reads PATH again the way a new terminal would get it, and adds to this
+/// program's PATH any folder it was missing, after the folders it had, so a
+/// program found before is still the one found.
+///
+/// An agent installed while Lillignode runs is put on the PATH of new
+/// terminals, not on this one's: on Windows its installer adds its folder to
+/// the user's PATH in the registry, which is read here; on macOS and Linux
+/// the installers of the agents Lillignode knows put them in
+/// `~/.local/bin` and add that to the shell's start files, which are not
+/// read: that folder is added if it is there. Nothing is run.
+pub fn read_path_again() {
+    let now = std::env::var_os("PATH").unwrap_or_default();
+    if let Some(more) = with_more_folders(&now, new_terminal_folders()) {
+        // Rust's own reads of the environment take the same lock as this write.
+        std::env::set_var("PATH", more);
+    }
+}
+
+/// `now` with each folder of `more` it does not hold added at the end, or
+/// None if it holds them all. Folders compare as written, apart from a
+/// trailing separator, and on Windows apart from case.
+fn with_more_folders(now: &std::ffi::OsStr, more: Vec<PathBuf>) -> Option<std::ffi::OsString> {
+    let key = |p: &Path| {
+        let s = p.to_string_lossy();
+        let s = s.trim_end_matches(['/', '\\']);
+        if cfg!(windows) {
+            s.to_lowercase()
+        } else {
+            s.to_string()
+        }
+    };
+    let mut folders: Vec<PathBuf> = std::env::split_paths(now).collect();
+    let mut seen: std::collections::HashSet<String> = folders.iter().map(|p| key(p)).collect();
+    let before = folders.len();
+    for f in more {
+        if !f.as_os_str().is_empty() && seen.insert(key(&f)) {
+            folders.push(f);
+        }
+    }
+    (folders.len() > before).then(|| std::env::join_paths(folders).ok()).flatten()
+}
+
+/// The folders a new terminal's PATH would have that this program's may not.
+#[cfg(windows)]
+fn new_terminal_folders() -> Vec<PathBuf> {
+    use windows_sys::Win32::System::Registry::{
+        RegGetValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ,
+    };
+    // A value as text, its %NAMES% filled in (RRF_RT_REG_SZ expands REG_EXPAND_SZ).
+    fn read(root: HKEY, key: &str) -> Option<String> {
+        let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+        let (key, name) = (wide(key), wide("Path"));
+        let mut bytes: u32 = 0;
+        // SAFETY: both names end in a nul; the first call only measures.
+        let first = unsafe {
+            RegGetValueW(
+                root,
+                key.as_ptr(),
+                name.as_ptr(),
+                RRF_RT_REG_SZ,
+                std::ptr::null_mut(),
+                std::ptr::null_mut(),
+                &mut bytes,
+            )
+        };
+        if first != 0 || bytes == 0 {
+            return None;
+        }
+        let mut buf = vec![0u16; (bytes as usize).div_ceil(2) + 1];
+        let mut size = (buf.len() * 2) as u32;
+        // SAFETY: buf holds `size` bytes, as said.
+        let got = unsafe {
+            RegGetValueW(
+                root,
+                key.as_ptr(),
+                name.as_ptr(),
+                RRF_RT_REG_SZ,
+                std::ptr::null_mut(),
+                buf.as_mut_ptr().cast(),
+                &mut size,
+            )
+        };
+        if got != 0 {
+            return None;
+        }
+        let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+        Some(String::from_utf16_lossy(&buf[..end]))
+    }
+    let machine = read(HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment");
+    let user = read(HKEY_CURRENT_USER, "Environment");
+    [machine, user]
+        .into_iter()
+        .flatten()
+        .flat_map(|p| std::env::split_paths(&p).collect::<Vec<_>>())
+        .collect()
+}
+
+/// The folders a new terminal's PATH would have that this program's may not.
+#[cfg(not(windows))]
+fn new_terminal_folders() -> Vec<PathBuf> {
+    std::env::var_os("HOME")
+        .map(|home| Path::new(&home).join(".local").join("bin"))
+        .filter(|dir| dir.is_dir())
+        .into_iter()
+        .collect()
+}
+
 /// Find the file the operating system should run for `command`.
 ///
 /// On Windows this must not be left to the pseudo-terminal library: tools
@@ -431,6 +538,34 @@ mod npm_codex_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_path_read_again_adds_only_missing_folders_after_the_ones_it_had() {
+        let a = std::env::temp_dir().join("lg-path-a");
+        let b = std::env::temp_dir().join("lg-path-b");
+        let now = std::env::join_paths([&a]).unwrap();
+        // Nothing new: nothing changes, a trailing separator included.
+        let mut same = a.clone().into_os_string();
+        same.push(std::path::MAIN_SEPARATOR_STR);
+        assert_eq!(with_more_folders(&now, vec![PathBuf::from(same), PathBuf::new()]), None);
+        // A new folder goes after the old, so what was found first still is.
+        let more = with_more_folders(&now, vec![b.clone(), a.clone(), b.clone()]).unwrap();
+        assert_eq!(std::env::split_paths(&more).collect::<Vec<_>>(), vec![a.clone(), b]);
+        if cfg!(windows) {
+            let upper = PathBuf::from(a.to_string_lossy().to_uppercase());
+            assert_eq!(with_more_folders(&now, vec![upper]), None);
+        }
+    }
+
+    /// Reads only: every Windows machine's PATH has its system folder, kept as
+    /// %SystemRoot%\system32 and read back with the name filled in.
+    #[cfg(windows)]
+    #[test]
+    fn the_path_a_new_terminal_gets_is_read_from_the_registry_with_names_filled_in() {
+        let folders = new_terminal_folders();
+        let system = folders.iter().find(|p| p.to_string_lossy().to_lowercase().ends_with("system32"));
+        assert!(system.is_some_and(|p| !p.to_string_lossy().contains('%') && p.is_dir()), "{folders:?}");
+    }
 
     #[test]
     fn a_launcher_is_refused_an_argument_the_interpreter_would_act_on() {

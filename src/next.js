@@ -3240,6 +3240,51 @@
   }
 
 
+  // ---------- setting up an agent that is not on this machine ----------
+  // What it is, its maker's own install line and instructions, where signing in happens, and Check
+  // again. Lillignode installs nothing and handles no sign-in. Check again asks Lillignode to read
+  // PATH as a new terminal would get it, then look again; once found, `found(name)` is called.
+  function agentSetupPanel(k, found) {
+    const box = h("div", "agent-setup"); box.setAttribute("role", "region"); box.setAttribute("aria-label", "Set up " + k.name);
+    box.append(h("p", "", k.name + " is not on this computer yet."));
+    if (k.what) box.append(h("p", "d", k.what));
+    const lines = (k.install || []).join("\n");
+    if (lines) {
+      box.append(h("p", "d", "To install it, run its maker's line in a terminal:"));
+      const row = h("div", "line");
+      const code = h("code", "mono", lines);
+      const copy = btn("Copy", "qui", () => {
+        const done = () => { copy.textContent = "Copied"; setTimeout(() => { copy.textContent = "Copy"; }, 1500); };
+        try { navigator.clipboard.writeText(lines).then(done, () => { why.textContent = "Copying was refused here: select the line and copy it yourself."; }); }
+        catch { why.textContent = "Copying was refused here: select the line and copy it yourself."; }
+      });
+      copy.setAttribute("aria-label", "Copy the install line");
+      row.append(code, copy); box.append(row);
+    }
+    if (k.docs) {
+      const p = h("p", "d"); const a = h("a", "lnk", k.name + "'s own instructions");
+      a.href = "https://" + k.docs; a.target = "_blank"; a.rel = "noopener noreferrer";
+      p.append(a, document.createTextNode(" (" + k.docs + ")")); box.append(p);
+    }
+    box.append(h("p", "d", "You sign in inside " + k.name + " itself, the first time you start it. Lillignode installs nothing and never sees your sign-in."));
+    const acts = h("div", "acts"); const why = h("p", "why"); why.setAttribute("aria-live", "polite");
+    const again = btn("Check again", "sec", () => {
+      again.disabled = true; again.textContent = "Looking…"; why.textContent = "";
+      fetch("teams?again=1", { cache: "no-store", signal: AbortSignal.timeout(5000) })
+        .then((a) => (a.ok ? a.json() : Promise.reject()))
+        .then((t) => {
+          teams = t;
+          const now = (t.agents || []).find((x) => x.name === k.name);
+          if (now && now.found) { found(k.name); said(k.name + " was found. It can join a crew now."); return; }
+          again.disabled = false; again.textContent = "Check again";
+          why.textContent = k.name + " is still not found. Install it with the line above and let it finish; then press Check again.";
+        })
+        .catch(() => { again.disabled = false; again.textContent = "Check again"; why.textContent = "Lillignode did not answer, so nothing was looked for. Try Check again in a moment."; });
+    });
+    acts.append(again); box.append(acts, why);
+    return box;
+  }
+
   // ---------- add an agent to a running crew (pass 6, screen 3) ----------
   // Kind, name, helper of the lead or crew member, a first message. Its folder is the crew's;
   // it starts with no options of its own. Lillignode checks it all again before starting it.
@@ -3247,7 +3292,7 @@
     const known = (teams && teams.agents ? teams.agents : []).filter((k) => k.found);
     const crew = state.agents.filter((x) => sameProj(x, beside));
     const lead = crew.find((x) => x.lead);
-    const form = { kind: (known[0] || {}).name, name: "", helper: !!lead, first: "" };
+    const form = { kind: (known[0] || {}).name, name: "", helper: !!lead, first: "", setup: null };
     const review = $("review");
     function draw() {
       const sheet = h("div", "sheet newcrew");
@@ -3257,12 +3302,20 @@
       for (const k of teams && teams.agents ? teams.agents : []) {
         const t = h("button", "kind" + (form.kind === k.name ? " on" : "") + (k.found ? "" : " off")); t.type = "button";
         t.setAttribute("aria-pressed", String(form.kind === k.name));
-        t.append(ico(progOfName(k.name), false, true), h("span", "", k.found ? k.name : "Set up"));
-        if (!k.found) { t.disabled = true; t.title = k.name + ": not installed. In Lillignode's window, the menu key then g sets it up."; }
-        else t.addEventListener("click", () => { form.kind = k.name; draw(); });
+        t.append(ico(progOfName(k.name), false, true), h("span", "", k.name));
+        if (!k.found) {
+          // Not on this machine: the tile says so and opens how to set it up.
+          t.append(h("span", "tag", "Set up")); t.removeAttribute("aria-pressed");
+          t.setAttribute("aria-expanded", String(form.setup === k.name));
+          t.title = k.name + " is not on this computer. Shows how to set it up.";
+          t.addEventListener("click", () => { form.setup = form.setup === k.name ? null : k.name; draw(); });
+        } else t.addEventListener("click", () => { form.kind = k.name; form.setup = null; draw(); });
         kinds.append(t);
       }
-      kg.append(kinds); sheet.append(kg);
+      kg.append(kinds);
+      const wanted = (teams && teams.agents || []).find((k) => k.name === form.setup && !k.found);
+      if (wanted) kg.append(agentSetupPanel(wanted, (name) => { form.setup = null; form.kind = name; draw(); }));
+      sheet.append(kg);
       const ng = h("div", "grp"); ng.append(h("p", "h3", "Name"));
       const name = h("input", "field mono"); name.value = form.name; name.maxLength = 32; name.spellcheck = false; name.autocomplete = "off";
       name.setAttribute("aria-label", "Its name");
@@ -3317,7 +3370,8 @@
       refresh();
       review.replaceChildren(sheet); review.hidden = false;
       review.onclick = (e) => { if (e.target === review) closeReview(); };
-      name.focus();
+      const opened = form.setup && sheet.querySelector('.kind[aria-expanded="true"]');
+      if (opened) opened.focus(); else name.focus();
     }
     readTeams().then(() => { if (!form.kind) form.kind = ((teams && teams.agents || []).find((k) => k.found) || {}).name; draw(); });
   }

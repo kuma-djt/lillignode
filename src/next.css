@@ -250,6 +250,13 @@ dl.parts dd{margin:0}
 .kind.on{color:var(--text)}
 .kind.on .ico{background:rgba(var(--rgb),.12);box-shadow:inset 0 0 0 1px rgba(var(--rgb),.35)}
 .kind.off{color:var(--dim)}
+.kind .tag{font-size:11px;line-height:14px;color:var(--dim)}
+.agent-setup{margin-top:var(--s3);padding:var(--s3) var(--s4);border-radius:var(--r-md);box-shadow:inset 0 0 0 1px rgba(var(--rgb),.2)}
+.agent-setup p + p{margin-top:var(--s1)}
+.agent-setup .line{display:flex;align-items:center;gap:var(--s2);margin-top:var(--s1)}
+.agent-setup code{flex:1;min-width:0;font-size:12px;line-height:18px;padding:6px 10px;border-radius:var(--r-sm);background:rgba(var(--rgb),.06);white-space:pre-wrap;overflow-wrap:anywhere;user-select:all}
+.agent-setup .acts{margin-top:var(--s3)}
+.agent-setup .why:empty{display:none}
 .seg{display:inline-flex;border-radius:var(--r-md);box-shadow:inset 0 0 0 1px rgba(var(--rgb),.2);padding:2px}
 .seg button{height:28px;padding:0 12px;border-radius:6px;color:var(--muted)}
 .seg button.on{background:rgba(var(--rgb),.1);color:var(--text);font-weight:600}

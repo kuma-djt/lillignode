@@ -7,7 +7,7 @@
 //! own settings. The check runs only the agent's own version and status
 //! commands, which ask for nothing and send nothing of Lillignode's.
 //!
-//! The commands are those in each vendor's own docs on 2026-11-28.
+//! The commands are those in each vendor's own docs on 2026-12-07.
 
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -18,6 +18,8 @@ pub struct GuideAgent {
     /// What it is called, and the command that starts it.
     pub name: &'static str,
     pub command: &'static str,
+    /// What it is, in one line, for a person who has not met it.
+    pub what: &'static str,
     /// Where its own instructions are.
     pub docs: &'static str,
     /// What to type to install it: on Windows (PowerShell), and elsewhere.
@@ -37,6 +39,7 @@ pub const AGENTS: &[GuideAgent] = &[
     GuideAgent {
         name: "Claude Code",
         command: "claude",
+        what: "Anthropic's coding agent. It runs in your terminal as claude.",
         docs: "code.claude.com/docs/en/setup",
         install_windows: &["irm https://claude.ai/install.ps1 | iex"],
         install_unix: &["curl -fsSL https://claude.ai/install.sh | bash"],
@@ -51,6 +54,7 @@ pub const AGENTS: &[GuideAgent] = &[
     GuideAgent {
         name: "Codex",
         command: "codex",
+        what: "OpenAI's coding agent. It runs in your terminal as codex.",
         docs: "learn.chatgpt.com/docs/codex/cli",
         install_windows: &["powershell -ExecutionPolicy ByPass -c \"irm https://chatgpt.com/codex/install.ps1 | iex\""],
         install_unix: &["curl -fsSL https://chatgpt.com/codex/install.sh | sh"],
@@ -65,9 +69,10 @@ pub const AGENTS: &[GuideAgent] = &[
     GuideAgent {
         name: "Grok Build",
         command: "grok",
-        docs: "docs.x.ai/build/overview",
-        install_windows: &["irm https://x.ai/cli/install.ps1 | iex"],
-        install_unix: &["curl -fsSL https://x.ai/cli/install.sh | bash"],
+        what: "The Grok coding agent. It runs in your terminal as grok.",
+        docs: "docs.grok.com/build/overview",
+        install_windows: &["irm https://x.ai/cli/unified/install.ps1 | iex"],
+        install_unix: &["curl -fsSL https://x.ai/cli/unified/install.sh | bash"],
         sign_in: &[
             "Type grok in a terminal. The first start opens your browser to sign in (grok login does it",
             "again). An xAI API key can be used instead, set in Grok's own way (XAI_API_KEY).",
@@ -177,7 +182,7 @@ mod tests {
                 "{}",
                 a.name
             );
-            assert!(!a.check_installed.is_empty());
+            assert!(!a.check_installed.is_empty() && !a.what.is_empty() && !a.docs.contains("://"));
             let said = a.sign_in.join(" ").to_lowercase();
             assert!(!said.contains("paste your key") && !said.contains("enter your key"), "{}", a.name);
         }

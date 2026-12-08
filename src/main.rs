@@ -592,11 +592,23 @@ fn main() -> ExitCode {
             look,
             notify: app.config.page_notify,
             handing,
-            // Looked for the way Lillignode starts programs; nothing is run.
-            agents: lillignode::guide::AGENTS
-                .iter()
-                .map(|a| (a.name, lillignode::local::resolve_command(a.command).is_some()))
-                .collect(),
+            // Looked for the way Lillignode starts programs; nothing is run. Check again
+            // first reads PATH as a new terminal would get it.
+            agents: Some(std::sync::Arc::new(|again: bool| {
+                if again {
+                    lillignode::local::read_path_again();
+                }
+                lillignode::guide::AGENTS
+                    .iter()
+                    .map(|a| page::KnownAgent {
+                        name: a.name,
+                        found: lillignode::local::resolve_command(a.command).is_some(),
+                        what: a.what,
+                        install: if cfg!(windows) { a.install_windows } else { a.install_unix },
+                        docs: a.docs,
+                    })
+                    .collect()
+            })),
             // Each agent's own sign-in status command, run once, in the background: its
             // answer as Lillignode words it, never an account name.
             sign_in: {

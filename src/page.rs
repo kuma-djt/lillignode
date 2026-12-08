@@ -248,9 +248,9 @@ pub struct Ways {
     pub notify: bool,
     /// Hand-offs, where the settings allow them.
     pub handing: Option<Handing>,
-    /// The agents Lillignode knows by name, and whether each was found on
-    /// this machine (for the next look's "Your agents"). Nothing is run.
-    pub agents: Vec<(&'static str, bool)>,
+    /// Looks for the agents Lillignode knows by name on this machine (for
+    /// the next look's "Your agents" and the set-up panel). Nothing is run.
+    pub agents: Option<FindAgents>,
     /// What each agent's own sign-in status command said, by agent name, as
     /// Lillignode words it (no account names); filled in once, after start.
     pub sign_in: std::sync::Arc<std::sync::Mutex<Vec<(&'static str, String)>>>,
@@ -277,6 +277,23 @@ pub struct Ways {
     /// About page, read only; and one of those files, by its place and check.
     pub about: Option<About>,
 }
+
+/// An agent Lillignode knows by name, as the page offers it: whether it was
+/// found on this machine and, for one that was not, what it is, the line its
+/// maker gives to install it on this system, and where its instructions are.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KnownAgent {
+    pub name: &'static str,
+    pub found: bool,
+    pub what: &'static str,
+    pub install: &'static [&'static str],
+    pub docs: &'static str,
+}
+
+/// Looks for the agents Lillignode knows, running nothing. Given true, it
+/// first reads PATH again as a new terminal would get it, so an agent
+/// installed since Lillignode started can be found.
+pub type FindAgents = Arc<dyn Fn(bool) -> Vec<KnownAgent> + Send + Sync>;
 
 /// Opens the system's folder dialog: the folder chosen, None when closed
 /// without one, or why there is no dialog.
@@ -309,7 +326,7 @@ impl From<Option<Typing>> for Ways {
             look: None,
             notify: false,
             handing: None,
-            agents: Vec::new(),
+            agents: None,
             sign_in: Default::default(),
             settings: None,
             connector: false,
@@ -531,7 +548,7 @@ struct Serving {
     look: Option<&'static str>,
     notify: bool,
     handing: Option<Handing>,
-    agents: Vec<(&'static str, bool)>,
+    agents: Option<FindAgents>,
     sign_in: Arc<Mutex<Vec<(&'static str, String)>>>,
     /// The agents' tool servers, and the last answer with when it was read.
     settings: Option<(Settings, Mutex<LastRead>)>,
@@ -1174,16 +1191,20 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
                 shown["trust_new_folders"] = known.get("trust_new_folders").cloned().unwrap_or(json!(false));
                 shown["projects"] = known;
             }
-            shown["agents"] = json!(serving
-                .agents
+            // Looked for at each request; "again=1" (the set-up panel's Check
+            // again) reads PATH again first, as a new terminal would get it.
+            let again = request.query.split('&').any(|pair| pair == "again=1");
+            let known = serving.agents.as_ref().map(|find| find(again)).unwrap_or_default();
+            shown["agents"] = json!(known
                 .iter()
-                .map(|(name, found)| {
+                .map(|a| {
                     let said = serving
                         .sign_in
                         .lock()
                         .ok()
-                        .and_then(|s| s.iter().find(|(n, _)| n == name).map(|(_, w)| w.clone()));
-                    json!({ "name": name, "found": found, "sign_in": said })
+                        .and_then(|s| s.iter().find(|(n, _)| *n == a.name).map(|(_, w)| w.clone()));
+                    json!({ "name": a.name, "found": a.found, "sign_in": said,
+                        "what": a.what, "install": a.install, "docs": a.docs })
                 })
                 .collect::<Vec<_>>());
             send(stream, "200 OK", "application/json", &shown.to_string())
@@ -2531,6 +2552,46 @@ mod tests {
         assert!(teams.contains("\"agents\""), "{teams}");
     }
 
+    #[test]
+    fn check_again_looks_for_the_agents_afresh_and_gives_what_the_set_up_panel_says() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        let installed = Arc::new(AtomicBool::new(false));
+        let read_again = Arc::new(AtomicUsize::new(0));
+        let (i, r) = (installed.clone(), read_again.clone());
+        let find: FindAgents = Arc::new(move |again| {
+            if again {
+                r.fetch_add(1, Ordering::SeqCst);
+            }
+            vec![KnownAgent {
+                name: "Codex",
+                found: i.load(Ordering::SeqCst),
+                what: "OpenAI's coding agent.",
+                install: &["install codex"],
+                docs: "example.invalid/codex",
+            }]
+        });
+        let (_p, reader) = channel();
+        let served =
+            serve(reader, 0, None, Ways { look: Some("next"), agents: Some(find), ..Ways::default() })
+                .unwrap();
+        let word: &'static str = Box::leak(word_now(&served.word).into_boxed_str());
+        let at = At { address: served.address, word };
+        let agents = |path: &str| {
+            let body = get(at, path);
+            let json: Value = serde_json::from_str(body.split("\r\n\r\n").nth(1).unwrap_or("")).unwrap();
+            json["agents"][0].clone()
+        };
+        let first = agents("/teams");
+        assert_eq!(first["found"], json!(false));
+        assert_eq!(first["install"], json!(["install codex"]));
+        assert_eq!(first["docs"], json!("example.invalid/codex"));
+        assert_eq!(first["what"], json!("OpenAI's coding agent."));
+        assert_eq!(read_again.load(Ordering::SeqCst), 0, "a plain read does not read PATH again");
+        installed.store(true, Ordering::SeqCst);
+        assert_eq!(agents("/teams?again=1")["found"], json!(true));
+        assert_eq!(read_again.load(Ordering::SeqCst), 1);
+    }
+
     /// Browse opens the folder dialog only for a page that may start crews,
     /// only with its token, one at a time, and says back what was chosen.
     #[test]
@@ -2802,7 +2863,7 @@ mod tests {
                 look: None,
                 notify: false,
                 handing: None,
-                agents: Vec::new(),
+                agents: None,
                 sign_in: Default::default(),
                 settings: None,
                 connector: false,
@@ -2983,7 +3044,7 @@ mod tests {
                         look: None,
                         notify: false,
                         handing: None,
-                        agents: Vec::new(),
+                        agents: None,
                         sign_in: Default::default(),
                         settings: None,
                         connector: false,
