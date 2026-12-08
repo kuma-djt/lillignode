@@ -101,6 +101,9 @@ pub struct Typed {
     /// card, with the check of the question as shown. `text` is empty.
     pub choose: String,
     pub check: String,
+    /// The model it starts on next time: Lillignode keeps it in its own
+    /// record of the agent and passes it at its start. `text` is empty.
+    pub next_model: String,
     /// When it arrived: one that has waited longer than its sender was
     /// told to wait is not carried out.
     pub asked: Instant,
@@ -1304,6 +1307,9 @@ struct SendBody {
     answer: String,
     #[serde(default)]
     check: String,
+    /// The model this agent starts on next time, kept by Lillignode.
+    #[serde(default)]
+    next_model: String,
 }
 
 /// Said to a Send whose token is not this start's. The page gets the token
@@ -1610,8 +1616,14 @@ fn take_typed(stream: &TcpStream, body: &[u8], typing: &Typing, token: &str) -> 
     let (answer, heard) = mpsc::channel();
     // Enter alone, keys, or an answer: each alone, with no text. One that
     // mixes them is not the page's own.
-    let ways =
-        [!sent.text.is_empty(), sent.enter, sent.again, !sent.keys.is_empty(), !sent.answer.is_empty()];
+    let ways = [
+        !sent.text.is_empty(),
+        sent.enter,
+        sent.again,
+        !sent.keys.is_empty(),
+        !sent.answer.is_empty(),
+        !sent.next_model.is_empty(),
+    ];
     if ways.iter().filter(|w| **w).count() > 1 {
         return refuse(stream, "400 Bad Request", "The request could not be read.");
     }
@@ -1625,6 +1637,7 @@ fn take_typed(stream: &TcpStream, body: &[u8], typing: &Typing, token: &str) -> 
         keys: sent.keys,
         choose: sent.answer,
         check: sent.check,
+        next_model: sent.next_model,
         asked: Instant::now(),
         answer,
     };
@@ -1920,6 +1933,7 @@ fn agent_json(agent: &AgentCopy, front: bool) -> Value {
         "model": agent.model.as_ref().map(|(m, _)| m.clone()),
         "model_from": agent.model.as_ref().map(|(_, f)| *f),
         "model_name": agent.model_name,
+        "next_model": agent.next_model,
         "agent_version": agent.agent_version,
         "plan": agent.plan,
         "permission_mode": agent.permission_mode.as_ref().map(|(m, _)| m.clone()),

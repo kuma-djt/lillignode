@@ -882,6 +882,8 @@ fn main() -> ExitCode {
                         app.enter_from_page(&typed.run, typed.agent)
                     } else if typed.again {
                         app.again_from_page(&typed.run, typed.agent)
+                    } else if !typed.next_model.is_empty() {
+                        app.next_model_from_page(&typed.run, typed.agent, &typed.next_model)
                     } else {
                         app.typed_from_page(&typed.run, typed.agent, &typed.text, typed.agreed)
                     };

@@ -2736,6 +2736,9 @@ impl<B: AgentBackend> Engine<B> {
                         self.banners.get(&e.key()).and_then(|b| b.model.as_deref()),
                     )
                 }),
+                next_model: crate::agent_settings::model_in_args(&e.saved.args).filter(|next| {
+                    !model.as_ref().is_some_and(|(m, _)| crate::agent_settings::same_model(m, next))
+                }),
                 model,
                 agent_version: self.banners.get(&e.key()).and_then(|b| b.version.clone()),
                 plan: self.banners.get(&e.key()).and_then(|b| b.plan.clone()),
@@ -3952,6 +3955,24 @@ impl<B: AgentBackend> Engine<B> {
     /// Returns whether it was asked to continue its conversation. Whether
     /// it started this time is on the agent. Refusals are checked in this
     /// order: no such agent, already running, a question open.
+    /// The model an agent starts on next time: kept in Lillignode's own
+    /// record of it (its start options), passed at its start. Nothing is
+    /// written to the agent's own settings, and a running agent goes on with
+    /// the model it has. The words to show the person.
+    pub fn set_next_model(&mut self, agent: AgentKey, model: &str) -> Result<String, String> {
+        let entry = self
+            .ws
+            .entries_mut()
+            .find(|e| e.key() == agent)
+            .ok_or("That agent is no longer open. Nothing was changed.")?;
+        let kind = crate::agent_settings::model_kind(
+            entry.kind().shown_name(&entry.saved.command),
+            &entry.saved.command,
+        );
+        entry.saved.args = crate::agent_settings::with_model(kind, &entry.saved.args, model)?;
+        Ok(format!("{} starts on {model} next time.", entry.label()))
+    }
+
     pub fn start_again(&mut self, agent: AgentKey) -> Result<bool, Refused> {
         let entry = self.ws.by_key(agent).ok_or(Refused::NoSuchAgent)?;
         if entry.is_running() {
@@ -3961,6 +3982,8 @@ impl<B: AgentBackend> Engine<B> {
             return Err(Refused::QuestionOpen);
         }
         let continuing = self.ws.restart(agent).ok_or(Refused::NoSuchAgent)?;
+        // Its options may name another model now: read again.
+        self.models.remove(&agent);
         // A folder Lillignode made for it in this run, still empty: its trust
         // question, asked again, is answered again as it was the first time.
         let made = self.made_folders.iter().find(|(a, _)| *a == agent).map(|(_, f)| f.clone());
@@ -4404,6 +4427,27 @@ mod tests {
         assert_eq!(e.start_again(b), Err(Refused::QuestionOpen));
         assert_eq!(e.question(), Some(close));
         assert!(!e.closing());
+    }
+
+    /// At its next start: the model is kept in Lillignode's own record of
+    /// the agent, nothing is typed to it, and the copy says it is the next one.
+    #[test]
+    fn the_next_start_model_is_kept_by_lillignode_and_nothing_is_typed() {
+        let fake = Fake::default();
+        let sent = fake.sent.clone();
+        let mut ws = Workspace::new(fake, Size { rows: 24, cols: 80 });
+        let args = vec!["--model".to_string(), "haiku".to_string()];
+        ws.start_new("cc", args, AgentKind::ClaudeCode, std::env::temp_dir().join("work")).unwrap();
+        let mut e = Engine::new(ws);
+        let a = key(&e, 0);
+        let words = e.set_next_model(a, "opus").unwrap();
+        assert!(words.ends_with("starts on opus next time."), "{words}");
+        assert_eq!(e.ws.entries()[0].saved.args, ["--model", "opus"]);
+        assert!(sent.borrow().is_empty(), "nothing typed to it");
+        assert_eq!(e.copy(SystemTime::now()).agents[0].next_model.as_deref(), Some("opus"));
+        let why = e.set_next_model(a, "gpt-5").unwrap_err();
+        assert!(why.ends_with("Nothing was changed."), "{why}");
+        assert_eq!(e.ws.entries()[0].saved.args, ["--model", "opus"], "unchanged by a refusal");
     }
 
     #[test]

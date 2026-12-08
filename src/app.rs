@@ -1772,6 +1772,25 @@ impl<B: AgentBackend> App<B> {
 
     /// The page's Start again, for an agent that has stopped: as the
     /// terminal's own key for it, and said in both places.
+    /// The model an agent starts on next time, chosen on the hub. Kept in
+    /// Lillignode's own record of the agent; nothing of the agent's changes.
+    pub fn next_model_from_page(&mut self, run: &str, agent: u64, model: &str) -> (TypedOutcome, String) {
+        let key = match self.page_agent(run, agent) {
+            Ok(k) => k,
+            Err(why) => {
+                return (TypedOutcome::Refused, why.replace("Nothing was sent.", "Nothing was changed."))
+            }
+        };
+        let words = match self.engine.set_next_model(key, model) {
+            Ok(words) => words,
+            Err(why) => return (TypedOutcome::Refused, why),
+        };
+        match self.save() {
+            Ok(()) => (TypedOutcome::Sent, words),
+            Err(why) => (TypedOutcome::Refused, why),
+        }
+    }
+
     pub fn again_from_page(&mut self, run: &str, agent: u64) -> (TypedOutcome, String) {
         let key = match self.page_agent(run, agent) {
             Ok(k) => k,

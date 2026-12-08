@@ -194,6 +194,75 @@ pub fn readable_model(raw: &str, banner: Option<&str>) -> String {
     }
 }
 
+/// The model an agent's own options give it (`--model x`, `-m x`,
+/// `--model=x`, Codex's `-c model=x`), the first that does.
+pub fn model_in_args(args: &[String]) -> Option<String> {
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if let Some(v) = a.strip_prefix("--model=") {
+            return clean_model(v);
+        }
+        if a == "--model" || a == "-m" {
+            return it.next().and_then(|v| clean_model(v));
+        }
+        if a == "-c" || a == "--config" {
+            if let Some(v) = it.clone().next().and_then(|v| v.strip_prefix("model=")) {
+                return clean_model(v);
+            }
+        }
+    }
+    None
+}
+
+/// Whether the model an agent runs is the one it was asked to start on: the
+/// same name, or for Claude Code a full id of that family ("claude-opus-5-5"
+/// for "opus"), with or without "[1m]".
+pub fn same_model(runs: &str, asked: &str) -> bool {
+    let runs = runs.trim_end_matches("[1m]");
+    let asked = asked.trim_end_matches("[1m]");
+    runs == asked || runs.starts_with(&format!("claude-{asked}-"))
+}
+
+/// The options an agent is started with, set to start it on `model`: any
+/// model it was given before (`--model x`, `-m x`, `--model=x`, Codex's
+/// `-c model=x`) taken out, then `--model <model>`, which Claude Code,
+/// Codex and Grok Build each take. Refused for another kind, and for a
+/// name its program would not take as one: Claude Code's are its own short
+/// names or a full id; any other is letters, digits, `.`, `-` and `_`.
+pub fn with_model(kind_name: &str, args: &[String], model: &str) -> Result<Vec<String>, String> {
+    if !matches!(kind_name, "Claude Code" | "Codex" | "Grok Build") {
+        return Err(format!(
+            "Lillignode does not know how {kind_name} takes a model at its start. Nothing was changed."
+        ));
+    }
+    let plain = !model.is_empty()
+        && model.len() <= 60
+        && !model.starts_with('-')
+        && model.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'));
+    let claude_ok = CLAUDE_MODELS.contains(&model) || model.starts_with("claude-");
+    if !plain || (kind_name == "Claude Code" && !claude_ok) {
+        return Err(format!("\"{model}\" is not a model name {kind_name} takes. Nothing was changed."));
+    }
+    let mut out = Vec::new();
+    let mut it = args.iter().peekable();
+    while let Some(a) = it.next() {
+        if a.starts_with("--model=") {
+            continue;
+        }
+        if a == "--model" || a == "-m" {
+            it.next();
+            continue;
+        }
+        if (a == "-c" || a == "--config") && it.peek().is_some_and(|v| v.starts_with("model=")) {
+            it.next();
+            continue;
+        }
+        out.push(a.clone());
+    }
+    out.extend(["--model".to_string(), model.to_string()]);
+    Ok(out)
+}
+
 /// The company that makes an agent of this kind, where it is known.
 pub fn vendor_of(kind_name: &str) -> Option<&'static str> {
     match kind_name {
@@ -249,20 +318,8 @@ pub fn claude_model(folder: &Path, user: &Path, env: Option<String>) -> Option<(
 /// Codex's and Grok Build's `config.toml`). Never a credential file, never a
 /// guess: None when none says.
 pub fn model_of(kind_name: &str, args: &[String], folder: &Path) -> Option<(String, &'static str)> {
-    let clean = clean_model;
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        if let Some(v) = a.strip_prefix("--model=") {
-            return clean(v).map(|m| (m, "its options"));
-        }
-        if a == "--model" || a == "-m" {
-            return it.next().and_then(|v| clean(v)).map(|m| (m, "its options"));
-        }
-        if a == "-c" || a == "--config" {
-            if let Some(v) = it.clone().next().and_then(|v| v.strip_prefix("model=")) {
-                return clean(v).map(|m| (m, "its options"));
-            }
-        }
+    if let Some(m) = model_in_args(args) {
+        return Some((m, "its options"));
     }
     let env_dir = |name: &str| std::env::var_os(name).filter(|d| !d.is_empty()).map(PathBuf::from);
     let (file, json) = match kind_name {
@@ -289,7 +346,7 @@ pub fn model_of(kind_name: &str, args: &[String], folder: &Path) -> Option<(Stri
         }
         toml::from_str::<Model>(&text).ok().and_then(|m| m.model)
     };
-    found.and_then(|m| clean(&m)).map(|m| (m, "its settings file"))
+    found.and_then(|m| clean_model(&m)).map(|m| (m, "its settings file"))
 }
 
 /// A file an agent reads besides the person's words: its instructions, its
@@ -1524,5 +1581,45 @@ mod tests {
         assert!(from_list("Codex", "No MCP servers configured")
             .unwrap_err()
             .contains("not the list expected"));
+    }
+
+    /// At its next start: Lillignode's own record of the agent names the
+    /// model, in the one option every program here takes; any model named
+    /// before is taken out, the rest of its options kept as they were.
+    #[test]
+    fn the_next_start_model_replaces_any_model_in_its_options() {
+        let o = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(with_model("Claude Code", &o(&[]), "opus").unwrap(), o(&["--model", "opus"]));
+        assert_eq!(
+            with_model("Claude Code", &o(&["--model", "haiku", "--verbose"]), "opus").unwrap(),
+            o(&["--verbose", "--model", "opus"])
+        );
+        assert_eq!(
+            with_model("Codex", &o(&["-m", "a", "-c", "model=b", "--model=c", "-c", "x=1"]), "gpt-6.2-sol")
+                .unwrap(),
+            o(&["-c", "x=1", "--model", "gpt-6.2-sol"])
+        );
+        assert_eq!(
+            with_model("Grok Build", &o(&["-c"]), "grok-4.7").unwrap(),
+            o(&["-c", "--model", "grok-4.7"])
+        );
+        for (kind, bad) in [
+            ("Claude Code", "gpt-5"),
+            ("Codex", "--yolo"),
+            ("Codex", "a b"),
+            ("Grok Build", ""),
+            ("Codex", "a;b"),
+        ] {
+            let why = with_model(kind, &o(&["-m", "x"]), bad).unwrap_err();
+            assert!(why.ends_with("Nothing was changed."), "{kind} {bad}: {why}");
+        }
+        assert!(with_model("Gemini CLI", &o(&[]), "pro").unwrap_err().contains("does not know how"));
+        assert_eq!(model_in_args(&o(&["--x", "--model", "opus"])), Some("opus".to_string()));
+        assert!(
+            same_model("claude-opus-5-5", "opus")
+                && same_model("opus[1m]", "opus")
+                && same_model("grok-4.7", "grok-4.7")
+        );
+        assert!(!same_model("claude-sonnet-5-5", "opus") && !same_model("gpt-6.2", "gpt-6.2-sol"));
     }
 }
