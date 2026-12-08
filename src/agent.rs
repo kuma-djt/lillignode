@@ -99,6 +99,13 @@ pub trait AgentBackend {
         None
     }
 
+    /// The agent's own process, where it runs as a process this window
+    /// started and the system gave its id. None for an agent kept by
+    /// another process (the background host, Claude Code's own host).
+    fn pid(&self, _id: AgentId) -> Option<u32> {
+        None
+    }
+
     /// Send keystrokes to an agent. Errors mean the agent is gone.
     fn send(&mut self, id: AgentId, bytes: &[u8]) -> std::io::Result<()>;
 

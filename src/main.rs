@@ -221,7 +221,24 @@ It writes the hand-off beside the workspace; nothing is typed into the agent unt
 fn connector_command(state_dir: &Result<std::path::PathBuf, String>) -> ExitCode {
     let args: Vec<String> = std::env::args().skip(2).collect();
     let seat = args.iter().position(|a| a == "--seat").and_then(|i| args.get(i + 1)).map(String::as_str);
-    let key = args.iter().position(|a| a == "--seat-key").and_then(|i| args.get(i + 1)).map(String::as_str);
+    let given =
+        |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).map(String::as_str);
+    // The seat's key, asked for through Lillignode's key pipe and held in
+    // memory only. Without it the connector still reads the crew and
+    // proposes; its proposals are not tied to its seat.
+    let key = match (given("--key-from"), given("--ticket")) {
+        (Some(pipe), Some(ticket)) => {
+            match lillignode::seat_key::fetch(pipe, ticket) {
+                Ok(key) => Some(key),
+                Err(why) => {
+                    eprintln!("{why}. Proposals from here are not tied to this seat; they still wait for the person.");
+                    None
+                }
+            }
+        }
+        _ => None,
+    };
+    let key = key.as_deref();
     let named =
         args.iter().position(|a| a == "--state").and_then(|i| args.get(i + 1)).map(std::path::PathBuf::from);
     let state_dir = named.map_or_else(|| state_dir.clone(), Ok);
@@ -649,6 +666,11 @@ fn main() -> ExitCode {
             // project servers.
             connector: app.config.connector,
             tell_sender: app.config.tell_sender,
+            untied: if app.config.keep_running {
+                Some("all")
+            } else {
+                app.config.claude_supervisor.then_some("claude-code")
+            },
             start_folder: std::env::current_dir().ok().map(|d| lillignode::agent_settings::shown_path(&d)),
             projects_folder: Some(lillignode::agent_settings::shown_path(&app.config.projects_folder())),
             // The system's own folder dialog, opened only by Browse on a page that may start crews.

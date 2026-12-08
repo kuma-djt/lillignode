@@ -265,6 +265,9 @@ pub struct Ways {
     pub connector: bool,
     /// Whether senders and the lead are told what became of hand-offs (for the setup review).
     pub tell_sender: bool,
+    /// Which agents' proposals are not tied to their seats because they run
+    /// under a background host (for the setup review): "all", "claude-code" or None.
+    pub untied: Option<&'static str>,
     /// The folder Lillignode was started in, as the page shows paths: the
     /// New crew form's default folder.
     pub start_folder: Option<String>,
@@ -337,6 +340,7 @@ impl From<Option<Typing>> for Ways {
             settings: None,
             connector: false,
             tell_sender: false,
+            untied: None,
             start_folder: None,
             projects_folder: None,
             choose_folder: None,
@@ -564,6 +568,7 @@ struct Serving {
     settings: Option<(Settings, Mutex<LastRead>)>,
     connector: bool,
     tell_sender: bool,
+    untied: Option<&'static str>,
     start_folder: Option<String>,
     projects_folder: Option<String>,
     choose_folder: Option<ChooseFolder>,
@@ -682,6 +687,7 @@ pub fn serve(
         settings,
         connector,
         tell_sender,
+        untied,
         start_folder,
         projects_folder,
         choose_folder,
@@ -725,6 +731,7 @@ pub fn serve(
         settings: settings.map(|read| (read, Mutex::new(None))),
         connector,
         tell_sender,
+        untied,
         start_folder,
         projects_folder,
         choose_folder,
@@ -1202,6 +1209,7 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
                 json!([])
             };
             shown["tell_sender"] = json!(serving.tell_sender);
+            shown["untied"] = json!(serving.untied);
             // The folder Lillignode was started in, as the page shows paths ("~" for the home folder).
             shown["start_folder"] = json!(serving.start_folder);
             // Where new projects live, and whether Browse can open the system's folder dialog.
@@ -2940,6 +2948,7 @@ mod tests {
                 settings: None,
                 connector: false,
                 tell_sender: false,
+                untied: None,
                 start_folder: None,
                 projects_folder: None,
                 choose_folder: None,
@@ -3122,6 +3131,7 @@ mod tests {
                         settings: None,
                         connector: false,
                         tell_sender: false,
+                        untied: None,
                         start_folder: None,
                         projects_folder: None,
                         choose_folder: None,

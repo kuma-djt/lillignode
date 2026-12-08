@@ -14,6 +14,8 @@ struct Running {
     master: Box<dyn MasterPty + Send>,
     writer: Box<dyn Write + Send>,
     killer: Box<dyn ChildKiller + Send + Sync>,
+    /// The agent's process, where the system gave its id.
+    pid: Option<u32>,
 }
 
 pub struct LocalAgents<E> {
@@ -436,6 +438,7 @@ impl<E: From<AgentEvent> + Send + 'static> AgentBackend for LocalAgents<E> {
         let mut reader = pair.master.try_clone_reader().map_err(|e| failed(&e))?;
         let writer = pair.master.take_writer().map_err(|e| failed(&e))?;
         let killer = child.clone_killer();
+        let pid = child.process_id();
 
         let id = AgentId(self.next_id);
         self.next_id += 1;
@@ -463,8 +466,12 @@ impl<E: From<AgentEvent> + Send + 'static> AgentBackend for LocalAgents<E> {
             let _ = done.send(AgentEvent::Exited(id, Exit { code }).into());
         });
 
-        self.running.insert(id, Running { master: pair.master, writer, killer });
+        self.running.insert(id, Running { master: pair.master, writer, killer, pid });
         Ok(id)
+    }
+
+    fn pid(&self, id: AgentId) -> Option<u32> {
+        self.running.get(&id).and_then(|r| r.pid)
     }
 
     fn send(&mut self, id: AgentId, bytes: &[u8]) -> std::io::Result<()> {

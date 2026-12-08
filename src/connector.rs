@@ -656,17 +656,12 @@ pub const ALLOWED_PER_LAUNCH: [&str; 4] = ["list_crew", "propose_hand_off", "rai
 
 /// Codex's options for this launch: the connector, and each tool on
 /// `ALLOWED_PER_LAUNCH` approved for this launch only.
-fn codex_args(exe: &str, seat: &str, key: &str, state: &str) -> Vec<String> {
+fn codex_args(exe: &str, connector: &[String]) -> Vec<String> {
     let mut args = vec![
         "-c".to_string(),
         format!("mcp_servers.lillignode.command={}", toml_string(exe)),
         "-c".to_string(),
-        format!(
-            "mcp_servers.lillignode.args=[\"connector\", \"--seat\", {}, \"--seat-key\", {}, \"--state\", {}]",
-            toml_string(seat),
-            toml_string(key),
-            toml_string(state)
-        ),
+        format!("mcp_servers.lillignode.args={}", toml_list(connector)),
     ];
     for tool in ALLOWED_PER_LAUNCH {
         args.push("-c".into());
@@ -675,12 +670,34 @@ fn codex_args(exe: &str, seat: &str, key: &str, state: &str) -> Vec<String> {
     args
 }
 
+/// Where a connector asks for its seat's key: Lillignode's key pipe and
+/// this launch's ticket (see `seat_key`). The key itself is never given.
+pub struct KeyFrom<'a> {
+    pub pipe: &'a str,
+    pub ticket: &'a str,
+}
+
+/// The connector's own arguments for a launch.
+fn connector_args(seat: &str, key_from: Option<&KeyFrom>, state: &str) -> Vec<String> {
+    let mut args: Vec<String> = vec!["connector".into(), "--seat".into(), seat.into()];
+    if let Some(k) = key_from {
+        args.extend(["--key-from".into(), k.pipe.into(), "--ticket".into(), k.ticket.into()]);
+    }
+    args.extend(["--state".into(), state.into()]);
+    args
+}
+
+/// A list of strings as TOML writes one.
+fn toml_list(items: &[String]) -> String {
+    format!("[{}]", items.iter().map(|s| toml_string(s)).collect::<Vec<_>>().join(", "))
+}
+
 pub fn attach(
     kind: &str,
     command: &str,
     folder: &Path,
     seat: &str,
-    key: &str,
+    key_from: Option<&KeyFrom>,
     exe: &Path,
     kit: &Path,
 ) -> Result<Attach, String> {
@@ -696,11 +713,12 @@ pub fn attach(
     // The workspace's folder goes with the connector's own arguments: an agent's MCP client
     // may not pass the environment on (Codex passes a fixed few).
     let state = kit.parent().map(|p| p.display().to_string()).unwrap_or_default();
+    let connector = connector_args(seat, key_from, &state);
     match kind {
         "claude-code" => {
             std::fs::create_dir_all(kit).map_err(|e| format!("the kit folder could not be made ({e})"))?;
             let name = format!("claude-mcp-{}.json", crate::handoff::check(seat));
-            let text = json!({ "mcpServers": { "lillignode": { "command": exe_s, "args": ["connector", "--seat", seat, "--seat-key", key, "--state", state] } } })
+            let text = json!({ "mcpServers": { "lillignode": { "command": exe_s, "args": connector } } })
                 .to_string();
             let file = kit.join(&name).display().to_string();
             // cmd.exe would read these in an argument to a .cmd launcher.
@@ -722,16 +740,14 @@ pub fn attach(
         }
         // Through a .cmd launcher no argument may hold a quote, and these must.
         "codex" if launcher => Err("Codex is started here through a .cmd launcher whose codex.exe Lillignode could not find, and the connector cannot be given through it: Codex starts without its crew tools. To have them, set this agent's command to codex.exe itself".into()),
-        "codex" => Ok(Attach::Args(codex_args(&exe_s, seat, key, &state))),
+        "codex" => Ok(Attach::Args(codex_args(&exe_s, &connector))),
         _ if program.contains("grok") => {
             let text = format!(
                 "# Written by Lillignode so the agent in this folder can reach its crew.\n\
                  # Lillignode reads nothing from this file; delete it to stop that.\n\
-                 [mcp_servers.lillignode]\ncommand = {}\nargs = [\"connector\", \"--seat\", {}, \"--seat-key\", {}, \"--state\", {}]\n",
+                 [mcp_servers.lillignode]\ncommand = {}\nargs = {}\n",
                 toml_string(&exe_s),
-                toml_string(seat),
-                toml_string(key),
-                toml_string(&state)
+                toml_list(&connector)
             );
             Ok(Attach::ProjectFile { path: folder.join(".grok").join("config.toml"), text })
         }
@@ -1076,8 +1092,10 @@ Report: y"
     fn each_agent_is_attached_for_its_run_and_a_persons_file_is_never_overwritten() {
         let s = scratch("attach");
         let exe = Path::new("C:/Program Files/Lillignode/lillignode.exe");
+        let k = KeyFrom { pipe: "P", ticket: "t1" };
+        let k = Some(&k);
         let Ok(Attach::Args(a)) =
-            attach("claude-code", "claude", &s, "planner (web)", "k1", exe, &s.join("kit"))
+            attach("claude-code", "claude", &s, "planner (web)", k, exe, &s.join("kit"))
         else {
             panic!()
         };
@@ -1096,24 +1114,32 @@ Report: y"
         let file: Value = serde_json::from_str(&std::fs::read_to_string(&a[6]).unwrap()).unwrap();
         let args = file["mcpServers"]["lillignode"]["args"].as_array().unwrap().clone();
         assert_eq!(
-            args[..4],
-            [json!("connector"), json!("--seat"), json!("planner (web)"), json!("--seat-key")]
+            args[..7],
+            [
+                json!("connector"),
+                json!("--seat"),
+                json!("planner (web)"),
+                json!("--key-from"),
+                json!("P"),
+                json!("--ticket"),
+                json!("t1")
+            ]
         );
-        let Ok(Attach::Args(c)) = attach("codex", "codex", &s, "say \"hi\" (x)", "k2", exe, &s.join("kit"))
+        let Ok(Attach::Args(c)) = attach("codex", "codex", &s, "say \"hi\" (x)", k, exe, &s.join("kit"))
         else {
             panic!()
         };
-        assert!(c[3].starts_with("mcp_servers.lillignode.args=[\"connector\", \"--seat\", \"say \\\"hi\\\" (x)\", \"--seat-key\", \"k2\", \"--state\", "), "{}", c[3]);
+        assert!(c[3].starts_with("mcp_servers.lillignode.args=[\"connector\", \"--seat\", \"say \\\"hi\\\" (x)\", \"--key-from\", \"P\", \"--ticket\", \"t1\", \"--state\", "), "{}", c[3]);
         assert_eq!(c[5], "mcp_servers.lillignode.tools.list_crew.approval_mode=\"approve\"");
         assert_eq!(c[7], "mcp_servers.lillignode.tools.propose_hand_off.approval_mode=\"approve\"");
         assert_eq!(c[9], "mcp_servers.lillignode.tools.raise_card.approval_mode=\"approve\"");
         assert_eq!(c[11], "mcp_servers.lillignode.tools.propose_agents.approval_mode=\"approve\"");
         assert!(
-            attach("codex", "C:/npm/codex.cmd", &s, "x", "k", exe, &s.join("kit")).is_err(),
+            attach("codex", "C:/npm/codex.cmd", &s, "x", k, exe, &s.join("kit")).is_err(),
             "a .cmd launcher is said, not started broken"
         );
         let Ok(Attach::ProjectFile { path, text }) =
-            attach("program", "C:/x/grok.cmd", &s, "g (w)", "k", exe, &s.join("kit"))
+            attach("program", "C:/x/grok.cmd", &s, "g (w)", k, exe, &s.join("kit"))
         else {
             panic!()
         };
@@ -1121,6 +1147,6 @@ Report: y"
         std::fs::write(&path, "[mine]\n").unwrap();
         assert!(write_project_file(&path, &text).is_err(), "the person's own file is left alone");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "[mine]\n");
-        assert!(matches!(attach("program", "bash", &s, "x", "k", exe, &s), Ok(Attach::None)));
+        assert!(matches!(attach("program", "bash", &s, "x", k, exe, &s), Ok(Attach::None)));
     }
 }

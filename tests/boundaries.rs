@@ -35,6 +35,7 @@ const ENGINE: &[&str] = &[
     "lead_gnomes",
     "local",
     "remote",
+    "seat_key",
     "snapshot",
     "state",
     "status",

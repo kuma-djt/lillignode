@@ -678,6 +678,9 @@ impl<B: AgentBackend> App<B> {
                 for (seat, why) in std::mem::take(&mut engine.ws.kit_problems) {
                     said.push(format!("{seat} was started without the connector: {why}."));
                 }
+                for seat in std::mem::take(&mut engine.ws.untied) {
+                    said.push(untied_words(&seat));
+                }
             }
             Err(why) => said.push(format!(
                 "Lillignode has nowhere to save your workspace ({why}). It works, but nothing will \
@@ -3763,6 +3766,9 @@ impl<B: AgentBackend> App<B> {
         for (seat, why) in std::mem::take(&mut self.engine.ws.kit_problems) {
             self.say_first(format!("{seat} was started without the connector: {why}."));
         }
+        for seat in std::mem::take(&mut self.engine.ws.untied) {
+            self.say_first(untied_words(&seat));
+        }
         // A lead gnome stopped: said once; the page goes on without it.
         if let Some(why) = self.engine.lead_gnome_stopped() {
             self.say_first(format!("The lead gnomes: {why}. The page goes on without them; start Lillignode again to start them again."));
@@ -4763,6 +4769,13 @@ fn crew_name_problem(name: &str) -> Option<String> {
         ));
     }
     None
+}
+
+/// An agent whose proposals are not tied to its seat, said when it starts.
+fn untied_words(seat: &str) -> String {
+    format!(
+        "{seat} runs under a background host, where Lillignode cannot check who asks for its seat's key,          so its proposals are not tied to its seat. They still wait for you."
+    )
 }
 
 #[cfg(test)]

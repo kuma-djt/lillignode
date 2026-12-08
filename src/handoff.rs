@@ -115,9 +115,14 @@ pub struct Card {
     pub words: String,
     pub made_at: SystemTime,
     pub state: CardState,
-    /// The key the connector gave with the proposal: Lillignode's own key for
-    /// that seat, for this launch. Never shown. Ties the card to its sender.
+    /// Lillignode's own key for the sender's seat, for this launch, once the
+    /// proposal's proof was found made with it. Kept in memory only, never
+    /// shown. Ties the card to its sender.
     pub seat_key: Option<String>,
+    /// The proof a proposal came with, and the text it is a proof of: made
+    /// by the connector with its seat's key (see `seat_key::proof`). The
+    /// key itself is never in a proposal.
+    pub seat_proof: Option<(String, String)>,
     /// What a card raised for the person carries besides its words, checked
     /// when it is read (see `checked_extra`): a finished-work record,
     /// options with one recommended, or agents to start. Shown on the page.
@@ -225,9 +230,13 @@ pub fn propose_with(
         return Err(format!("{waiting} hand-offs are already waiting to be read; none was added"));
     }
     let id = uuid::Uuid::new_v4().simple().to_string();
-    let text =
-        json!({ "version": 1, "to": to, "from": from, "words": words, "seat_key": seat_key, "extra": extra })
-            .to_string();
+    let mut v = json!({ "version": 1, "to": to, "from": from, "words": words, "extra": extra });
+    // A proof made with the seat's key, never the key: one read from this
+    // file proves this proposal only, which Lillignode takes in once.
+    if let Some(key) = seat_key {
+        v["seat_proof"] = json!(crate::seat_key::proof(key, &format!("{id}\u{0}{}", signed(&v))));
+    }
+    let text = v.to_string();
     if text.len() as u64 > MOST_FILE {
         return Err("the hand-off is too long to keep; make the words shorter".into());
     }
@@ -287,12 +296,24 @@ pub fn take_in_named(state: &Path, now: SystemTime) -> Vec<(String, Result<Card,
             Some(text) => card_from(&text, now).map(|mut c| {
                 c.proposal =
                     (stem.len() == 32 && stem.chars().all(|c| c.is_ascii_hexdigit())).then(|| stem.clone());
+                // The proof covers the proposal's id, its file's name.
+                c.seat_proof = c
+                    .seat_proof
+                    .take()
+                    .filter(|_| c.proposal.is_some())
+                    .map(|(p, t)| (p, format!("{stem}\u{0}{t}")));
                 c
             }),
         };
         out.push((stem, card));
     }
     out
+}
+
+/// What a proposal's proof covers besides its id: whom it is for, whom
+/// from, its words and what else it carries, as the file has them.
+fn signed(v: &Value) -> String {
+    format!("{}\u{0}{}\u{0}{}\u{0}{}", v["to"], v["from"], v["words"], v["extra"])
 }
 
 fn card_from(text: &str, now: SystemTime) -> Result<Card, String> {
@@ -312,7 +333,8 @@ fn card_from(text: &str, now: SystemTime) -> Result<Card, String> {
         words: words.to_string(),
         made_at: now,
         state: CardState::Waiting,
-        seat_key: v["seat_key"].as_str().filter(|k| k.len() <= 64).map(str::to_string),
+        seat_key: None,
+        seat_proof: v["seat_proof"].as_str().filter(|p| p.len() == 64).map(|p| (p.to_string(), signed(&v))),
         extra: match &v["extra"] {
             Value::Null => None,
             // Only a card for the person carries more than its words.
@@ -544,6 +566,7 @@ pub fn read_kept(state: &Path) -> Result<Vec<(Card, bool)>, String> {
                 made_at: SystemTime::UNIX_EPOCH + Duration::from_millis(k.made_at),
                 state,
                 seat_key: None,
+                seat_proof: None,
                 extra,
                 proposal: None,
             },
@@ -630,6 +653,7 @@ mod tests {
             made_at: SystemTime::UNIX_EPOCH + Duration::from_secs(1_700_000_000),
             state,
             seat_key: Some("this-launch".into()),
+            seat_proof: None,
             extra,
             proposal: Some("p1".into()),
         };
@@ -738,6 +762,7 @@ mod tests {
             made_at: SystemTime::now(),
             state: CardState::Waiting,
             seat_key: None,
+            seat_proof: None,
             extra: None,
             proposal: None,
         };
@@ -831,6 +856,7 @@ mod tests {
             made_at: SystemTime::UNIX_EPOCH,
             state: CardState::Waiting,
             seat_key: None,
+            seat_proof: None,
             extra: None,
             proposal: None,
         };

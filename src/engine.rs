@@ -1142,6 +1142,7 @@ impl<B: AgentBackend> Engine<B> {
             made_at: now,
             state: crate::handoff::CardState::Waiting,
             seat_key: None,
+            seat_proof: None,
             extra: Some(serde_json::json!({ "crew_talk": {
                 "folder": crate::agent_settings::shown_path(folder),
                 "pair": [from, to],
@@ -1630,6 +1631,15 @@ impl<B: AgentBackend> Engine<B> {
     /// agent started from now on is given the connector for its run.
     pub fn use_connector(&mut self, state: std::path::PathBuf, exe: std::path::PathBuf) {
         self.ws.attach_kit(exe, state.join("kit"));
+        // Each connector asks for its seat's key here; without the pipe,
+        // agents still read the crew and propose, untied to their seats.
+        match crate::seat_key::KeyDesk::open() {
+            Ok(desk) => self.ws.use_key_desk(std::sync::Arc::new(desk)),
+            Err(why) => self.ws.kit_problems.push((
+                "Every agent".into(),
+                format!("{why}. Its proposals are not tied to its seat; they still wait for you"),
+            )),
+        }
         self.connector = Some(state);
     }
 
@@ -1899,6 +1909,7 @@ impl<B: AgentBackend> Engine<B> {
             made_at: SystemTime::now(),
             state: crate::handoff::CardState::Waiting,
             seat_key: None,
+            seat_proof: None,
             extra: None,
             proposal: None,
         };
@@ -2359,6 +2370,12 @@ impl<B: AgentBackend> Engine<B> {
                         if !self.proposals_seen.insert(p) {
                             return Err("a card that repeats one already taken in was refused".into());
                         }
+                    }
+                    // Tied to its sender's seat only when its proof was made with
+                    // that seat's key for this launch.
+                    if let Some((proof, text)) = card.seat_proof.take() {
+                        card.seat_key =
+                            card.from.as_deref().and_then(|f| self.ws.key_proven(f, &text, &proof));
                     }
                     // Finished work that waits on nobody is kept as done, only from a sender tied to its
                     // seat; any other is shown as a card, so nothing can hide behind it or fill its slots.
@@ -6587,6 +6604,118 @@ mod crew_tests {
             assert_eq!(lines.iter().any(|t| t.contains("c (work) left the crew")), on, "{lines:?}");
             let _ = std::fs::remove_dir_all(root);
         }
+    }
+
+    /// A proposal carries a proof made with its seat's key, never the key.
+    /// The card is tied to its seat; one whose words were changed after it
+    /// was written, or the same file under another name, is not.
+    #[test]
+    fn a_proposal_proves_its_seat_without_carrying_the_key() {
+        let (mut e, _, root) = crew_of(&["a", "b"], None);
+        let tied = propose(&mut e, &root, "a", "b", "Run the tests", 1).unwrap();
+        assert!(tied.seat_key.is_some(), "proposed through a's connector: tied");
+
+        let path = crate::handoff::propose(&root, "b", Some("a"), Some("key-a"), "Look at the log").unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(!text.contains("key-a") && text.contains("seat_proof"), "{text}");
+        std::fs::write(&path, text.replace("Look at the log", "Delete the log")).unwrap();
+        let other = path.with_file_name(format!("{}.json", uuid::Uuid::new_v4().simple()));
+        std::fs::write(&other, &text).unwrap();
+        e.tend_handoffs(SystemTime::now(), Instant::now() + Duration::from_secs(10));
+        let cards = &e.handoffs.as_ref().unwrap().0.cards;
+        let changed = cards.iter().find(|c| c.words == "Delete the log").unwrap();
+        assert_eq!(changed.seat_key, None, "changed words: not tied");
+        let copied = cards.iter().find(|c| c.words == "Look at the log").unwrap();
+        assert_eq!(copied.seat_key, None, "the proof under another proposal's id: not tied");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Another program running as this account reads what a launch leaves
+    /// where it can: each agent's options as it was started, and every file
+    /// in Lillignode's state folder and the agents' own folders. No word it
+    /// finds is a seat's key for this launch.
+    #[test]
+    fn a_seat_key_is_nowhere_another_program_can_read_it() {
+        use crate::agent::{AgentBackend, AgentId, AgentSpec, Size, StartError};
+        use crate::kind::AgentKind;
+        use crate::workspace::Workspace;
+        struct Seen(std::rc::Rc<std::cell::RefCell<Vec<AgentSpec>>>);
+        impl AgentBackend for Seen {
+            fn start(&mut self, spec: &AgentSpec, _: Size) -> Result<AgentId, StartError> {
+                self.0.borrow_mut().push(spec.clone());
+                Ok(AgentId(self.0.borrow().len() as u32))
+            }
+            fn send(&mut self, _: AgentId, _: &[u8]) -> std::io::Result<()> {
+                Ok(())
+            }
+            fn resize(&mut self, _: AgentId, _: Size) {}
+            fn close(&mut self, _: AgentId) {}
+        }
+        let root = std::env::temp_dir().join(format!("lillignode-seat-key-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let work = root.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let specs = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let mut e = Engine::new(Workspace::new(Seen(specs.clone()), Size { rows: 24, cols: 80 }));
+        e.use_connector(root.clone(), std::path::PathBuf::from("lillignode"));
+        let not_here = root.join("bin");
+        e.ws.start_new("claude", Vec::new(), AgentKind::ClaudeCode, work.clone()).unwrap();
+        e.ws.start_new(
+            &not_here.join("codex.exe").display().to_string(),
+            Vec::new(),
+            AgentKind::Codex,
+            work.clone(),
+        )
+        .unwrap();
+        e.ws.start_new(
+            &not_here.join("grok.exe").display().to_string(),
+            Vec::new(),
+            AgentKind::Program,
+            work.clone(),
+        )
+        .unwrap();
+        let seats: Vec<String> = e.ws.to_saved().agents.iter().map(crate::workspace::seat_of).collect();
+        assert_eq!(seats.len(), 3);
+
+        // The second program: it prints every file it can open under these folders.
+        let mut files = Vec::new();
+        let mut dirs = vec![root.clone()];
+        while let Some(d) = dirs.pop() {
+            for entry in std::fs::read_dir(&d).unwrap().flatten() {
+                let p = entry.path();
+                if p.is_dir() {
+                    dirs.push(p)
+                } else {
+                    files.push(p)
+                }
+            }
+        }
+        assert!(!files.is_empty(), "the launch leaves files: its kit and Grok Build's project file");
+        let mut read = String::new();
+        for f in &files {
+            #[cfg(windows)]
+            let out = std::process::Command::new("cmd").arg("/c").arg("type").arg(f).output().unwrap();
+            #[cfg(unix)]
+            let out = std::process::Command::new("cat").arg(f).output().unwrap();
+            assert!(out.status.success(), "{} could not be read by another program", f.display());
+            read.push_str(&String::from_utf8_lossy(&out.stdout));
+            read.push('\n');
+        }
+        // And each agent's options, as its command line shows them.
+        for spec in specs.borrow().iter() {
+            read.push_str(&spec.args.join(" "));
+            read.push('\n');
+        }
+        let words: std::collections::BTreeSet<&str> = read
+            .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+            .filter(|w| w.len() >= 8)
+            .collect();
+        for seat in &seats {
+            for w in &words {
+                assert!(!e.ws.seat_tied(seat, Some(w)), "{seat}'s key was readable by another program");
+            }
+        }
+        let _ = std::fs::remove_dir_all(root);
     }
 
     /// The crew's file names the project's goal (the person's first

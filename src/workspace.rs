@@ -486,9 +486,19 @@ pub struct Workspace<B: AgentBackend> {
     status_line: Option<(PathBuf, PathBuf)>,
     /// Why the kit could not be attached to an agent, by its label.
     pub kit_problems: Vec<(String, String)>,
+    /// Seats just started whose proposals are not tied to them: they run
+    /// under a background host, where who asks for a key cannot be checked.
+    pub untied: Vec<String>,
     /// Each seat's key for its current launch, given only to that seat's
     /// connector: a card carrying it was proposed through that seat.
     seat_keys: std::collections::HashMap<String, String>,
+    /// Where each connector asks for its key, and each seat's ticket there
+    /// for its current launch (see `seat_key`).
+    key_desk: Option<std::sync::Arc<crate::seat_key::KeyDesk>>,
+    seat_tickets: std::collections::HashMap<String, String>,
+    /// The ticket of the launch being started, bound to its process once
+    /// the agent runs.
+    starting_ticket: Option<String>,
 }
 
 impl<B: AgentBackend> Workspace<B> {
@@ -509,7 +519,11 @@ impl<B: AgentBackend> Workspace<B> {
             kit: None,
             status_line: None,
             kit_problems: Vec::new(),
+            untied: Vec::new(),
             seat_keys: std::collections::HashMap::new(),
+            key_desk: None,
+            seat_tickets: std::collections::HashMap::new(),
+            starting_ticket: None,
         }
     }
 
@@ -529,6 +543,29 @@ impl<B: AgentBackend> Workspace<B> {
 
     pub fn attach_kit(&mut self, exe: PathBuf, kit: PathBuf) {
         self.kit = Some((exe, kit));
+    }
+
+    /// Where each connector started from now on asks for its seat's key.
+    pub fn use_key_desk(&mut self, desk: std::sync::Arc<crate::seat_key::KeyDesk>) {
+        self.key_desk = Some(desk);
+    }
+
+    /// The key a seat's card is tied with, when `proof` over `text` was
+    /// made with that seat's key for this launch.
+    pub fn key_proven(&self, seat: &str, text: &str, proof: &str) -> Option<String> {
+        self.seat_keys.get(seat).filter(|k| crate::seat_key::proves(k, text, proof)).cloned()
+    }
+
+    /// The launch just started gets its ticket bound to its process; one
+    /// that did not start, or whose process is not known, answers no one.
+    fn bind_ticket(&mut self, started: Option<AgentId>) {
+        let (Some(ticket), Some(desk)) = (self.starting_ticket.take(), self.key_desk.as_ref()) else {
+            return;
+        };
+        match started.and_then(|id| self.backend.pid(id)) {
+            Some(pid) => desk.bind(&ticket, pid),
+            None => desk.forget(&ticket),
+        }
     }
 
     /// Gives each Claude Code started from now on the hub's status line.
@@ -594,14 +631,40 @@ impl<B: AgentBackend> Workspace<B> {
         }
         if let Some((exe, kit)) = self.kit.clone() {
             // The connector for this run only, never in the agent's own settings.
-            let key = uuid::Uuid::new_v4().simple().to_string();
-            self.seat_keys.insert(seat.clone(), key.clone());
+            // Its key is asked for through the key pipe, and given only where
+            // Lillignode can check that the asker runs inside this agent.
+            let desk = self.key_desk.clone();
+            if let Some(old) = self.seat_tickets.remove(&seat) {
+                desk.iter().for_each(|d| d.forget(&old));
+            }
+            self.seat_keys.remove(&seat);
+            let under_host = self.backend.keeps_running()
+                || (self.supervisor.is_some() && kind_of(saved) == AgentKind::ClaudeCode);
+            let ticket = match &desk {
+                Some(desk) if !under_host => {
+                    let key = uuid::Uuid::new_v4().simple().to_string();
+                    let ticket = desk.issue(&key);
+                    self.seat_keys.insert(seat.clone(), key);
+                    self.seat_tickets.insert(seat.clone(), ticket.clone());
+                    self.starting_ticket = Some(ticket.clone());
+                    Some(ticket)
+                }
+                Some(_) => {
+                    self.untied.push(seat.clone());
+                    None
+                }
+                None => None,
+            };
+            let key_from = desk
+                .as_ref()
+                .zip(ticket.as_deref())
+                .map(|(d, t)| crate::connector::KeyFrom { pipe: d.name(), ticket: t });
             match crate::connector::attach(
                 kind_of(saved).saved_word(),
                 &saved.command,
                 &saved.folder,
                 &seat,
-                &key,
+                key_from.as_ref(),
                 &exe,
                 &kit,
             ) {
@@ -843,7 +906,9 @@ impl<B: AgentBackend> Workspace<B> {
             Ok(spec) => spec,
             Err(why) => return (Status::NotStarted(why), None),
         };
-        match self.backend.start(&spec, self.size) {
+        let started = self.backend.start(&spec, self.size);
+        self.bind_ticket(started.as_ref().ok().copied());
+        match started {
             Ok(id) => (Status::Running, Some(id)),
             Err(e) => (Status::NotStarted(e.to_string()), None),
         }
@@ -1028,7 +1093,9 @@ impl<B: AgentBackend> Workspace<B> {
             other: Default::default(),
         };
         let (spec, _) = self.spec_for(&mut saved, Conversation::New).map_err(StartError::Failed)?;
-        let id = self.backend.start(&spec, self.size)?;
+        let started = self.backend.start(&spec, self.size);
+        self.bind_ticket(started.as_ref().ok().copied());
+        let id = started?;
         let key = self.new_key();
         let (term, track) = terminal_and_track(&saved, self.size);
         self.entries.push(Entry {
