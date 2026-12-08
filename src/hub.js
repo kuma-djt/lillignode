@@ -34,14 +34,18 @@ function drawProjects(hub) {
   }
   box.append(t);
 }
-function changeModel(a, model) {
-  if (!state.typing) { said("This page cannot type to your agents, so it cannot change a model. Nothing was sent."); return; }
-  said("Asking " + a.name + " to switch to " + model + ".");
+// One send to an agent through Lillignode, saying what it does and what came of it.
+function sendTo(a, fields, doing, cannot) {
+  if (!state.typing) { said("This page cannot type to your agents, so it cannot " + cannot + ". Nothing was sent."); return; }
+  said(doing);
   fetch("send", { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ token: state.typing, run: state.run, agent: a.key, text: "/model " + model, agreed: false, enter: false }) })
+    body: JSON.stringify(Object.assign({ token: state.typing, run: state.run, agent: a.key, text: "", agreed: false }, fields)) })
     .then((r) => (r.ok ? r.json() : r.text().then((words) => ({ words }))))
     .then((heard) => said(heard.words || "Sent."))
-    .catch(() => said("No answer from Lillignode, so it is not known whether this was sent."));
+    .catch(() => said("No answer from Lillignode, so it is not known whether this reached " + a.name + "."));
+}
+function changeModel(a, model) {
+  sendTo(a, { text: "/model " + model, enter: false }, "Asking " + a.name + " to switch to " + model + ".", "change a model");
 }
 // Its own question, while it asks one: Claude Code asks before it switches a model.
 // Its options are its own words, chosen here as a person would choose them there.
@@ -57,13 +61,7 @@ function questionPart(a) {
   return d;
 }
 function answer(a, q, c) {
-  if (!state.typing) { said("This page cannot type to your agents, so it cannot answer. Nothing was sent."); return; }
-  said("Choosing \"" + c.label + "\" for " + a.name + ".");
-  fetch("send", { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ token: state.typing, run: state.run, agent: a.key, text: "", agreed: false, answer: c.key, check: q.check }) })
-    .then((r) => (r.ok ? r.json() : r.text().then((words) => ({ words }))))
-    .then((heard) => said(heard.words || "Sent."))
-    .catch(() => said("No answer from Lillignode, so it is not known whether this was chosen."));
+  sendTo(a, { answer: c.key, check: q.check }, "Choosing \"" + c.label + "\" for " + a.name + ".", "answer");
 }
 function said(words) { $("said").textContent = words; }
 function modelPart(a) {
@@ -75,7 +73,7 @@ function modelPart(a) {
     if (picks.has(a.key)) pick.value = picks.get(a.key);
     pick.addEventListener("change", () => picks.set(a.key, pick.value));
     const go = el("button", "Change", { type: "button" }); go.addEventListener("click", () => changeModel(a, pick.value));
-    p.append(pick, go, el("span", " Types /model in its own screen; its conversation carries on. If it asks to confirm, its question shows here."));
+    p.append(pick, go, el("span", " Types /model in its own screen; its conversation carries on. Claude Code also keeps the new model as its default for new conversations, as when you type /model yourself. If it asks to confirm, its question shows here."));
   } else if (a.kind_name === "Codex") {
     p.append(el("span", "Codex picks its model in its own screen (/model opens its list), or at its start (-m)."));
   } else if (a.kind_name === "Grok Build") {

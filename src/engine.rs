@@ -1661,18 +1661,13 @@ impl<B: AgentBackend> Engine<B> {
             }
             claude_files.push(file);
         }
-        let kinds = |k: &str| {
-            entries.iter().any(|e| {
-                crate::agent_settings::model_kind(e.kind().shown_name(&e.saved.command), &e.saved.command)
-                    == k
-            })
-        };
-        // Codex and Grok Build keep one record for every agent of theirs, so a
-        // model read there is given to an agent only when no other could own it.
-        hub.models.clear();
         let kind_of = |e: &crate::workspace::Entry| {
             crate::agent_settings::model_kind(e.kind().shown_name(&e.saved.command), &e.saved.command)
         };
+        let kinds = |k: &str| entries.iter().any(|e| kind_of(e) == k);
+        // Codex and Grok Build keep one record for every agent of theirs, so a
+        // model read there is given to an agent only when no other could own it.
+        hub.models.clear();
         let codex_home = crate::hub::own_home("CODEX_HOME", ".codex");
         let grok_home = crate::hub::own_home("GROK_HOME", ".grok");
         for e in entries.iter().filter(|e| e.is_running()) {
@@ -1706,25 +1701,19 @@ impl<B: AgentBackend> Engine<B> {
             plans.push(crate::hub::VendorPlan {
                 vendor: "OpenAI",
                 kind_name: "Codex",
-                plan: crate::hub::codex_plan(&crate::hub::own_home("CODEX_HOME", ".codex")),
+                plan: crate::hub::codex_plan(&codex_home),
             });
         }
         if kinds("Grok Build") {
             plans.push(crate::hub::VendorPlan {
                 vendor: "xAI",
                 kind_name: "Grok Build",
-                plan: crate::hub::grok_plan(&crate::hub::own_home("GROK_HOME", ".grok")),
+                plan: crate::hub::grok_plan(&grok_home),
             });
         }
         let inventories = entries
             .iter()
-            .map(|e| {
-                let kind = crate::agent_settings::model_kind(
-                    e.kind().shown_name(&e.saved.command),
-                    &e.saved.command,
-                );
-                (e.key().number(), crate::hub::inventory(kind, &e.saved.folder))
-            })
+            .map(|e| (e.key().number(), crate::hub::inventory(kind_of(e), &e.saved.folder)))
             .collect();
         let read_at = SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         hub.copy = crate::hub::HubCopy { plans, projects: Vec::new(), inventories, read_at };
