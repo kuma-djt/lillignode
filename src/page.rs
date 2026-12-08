@@ -371,6 +371,7 @@ const HUB_JS: &str = include_str!("hub.js");
 const HUB_CSS: &str = include_str!("hub.css");
 const NEXT_CSS: &str = include_str!("next.css");
 const NEXT_JS: &str = include_str!("next.js");
+const SIGNS_JS: &str = include_str!("signs.js");
 /// The pixel gnome: a plain text sprite file (format `lillignode-sprite 2`; its size is in it),
 /// drawn by the page in the theme's colours.
 const NEXT_SPRITE: &str = include_str!("gnome-tile.txt");
@@ -1071,6 +1072,10 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
         }
         "next.js" if serving.look == Some("next") => {
             send(stream, "200 OK", "text/javascript; charset=utf-8", NEXT_JS)
+        }
+        // The signs and shapes both the next look and the hub draw with.
+        "signs.js" if serving.look == Some("next") || serving.hub => {
+            send(stream, "200 OK", "text/javascript; charset=utf-8", SIGNS_JS)
         }
         "gnome-tile.txt" if serving.look == Some("next") => {
             send(stream, "200 OK", "text/plain; charset=utf-8", NEXT_SPRITE)
@@ -2587,6 +2592,9 @@ mod tests {
         assert!(get(on, "/hub.css").contains(".seat{"));
         assert!(get(off, "/hub.js").starts_with("HTTP/1.1 404"));
         assert!(get(off, "/hub.css").starts_with("HTTP/1.1 404"));
+        // The signs it shares with the next look come with it.
+        assert!(answer.contains("<script src=\"signs.js\">") && get(on, "/signs.js").contains("LG_SIGNS"));
+        assert!(get(off, "/signs.js").starts_with("HTTP/1.1 404"));
     }
 
     #[test]
@@ -2609,6 +2617,7 @@ mod tests {
         let page = get(new, "/");
         assert!(page.contains("next.js") && !page.contains("page.js"), "{page}");
         assert!(get(new, "/next.js").starts_with("HTTP/1.1 200"));
+        assert!(page.contains("signs.js") && get(new, "/signs.js").starts_with("HTTP/1.1 200"));
         assert!(get(new, "/next.css").starts_with("HTTP/1.1 200"));
         // The teams answer names the agents found, with nothing run.
         let teams = get(new, "/teams");

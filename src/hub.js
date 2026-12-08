@@ -6,30 +6,12 @@
   const $ = (id) => document.getElementById(id);
   const h = (tag, cls, words) => { const e = document.createElement(tag); if (cls) e.className = cls; if (words != null) e.textContent = words; return e; };
   const svg = (html) => { const t = document.createElement("template"); t.innerHTML = html.trim(); return t.content.firstChild; };
-  const C = { orange: "#E39A55", teal: "#4FB3A5", copper: "#C17B3E" };
-  const SIGN = {
-    work: `<svg width="12" height="12" viewBox="0 0 12 12" fill="none"><path d="M6 1.25a4.75 4.75 0 1 1-4.75 4.75" stroke="${C.teal}" stroke-width="1.8" stroke-linecap="round"/></svg>`,
-    need: `<svg width="12" height="12" viewBox="0 0 12 12"><rect x="5" y="1" width="2" height="6.5" rx="1" fill="${C.orange}"/><circle cx="6" cy="9.8" r="1.15" fill="${C.orange}"/></svg>`,
-    done: '<svg width="12" height="12" viewBox="0 0 12 12"><circle cx="6" cy="6" r="3.75" fill="currentColor"/></svg>',
-    idle: '<svg width="12" height="12" viewBox="0 0 12 12" fill="none"><circle cx="6" cy="6" r="3.5" stroke="currentColor" stroke-opacity=".6" stroke-width="1.5"/></svg>',
-    stop: '<svg width="12" height="12" viewBox="0 0 12 12" fill="none"><rect x="1" y="1" width="10" height="10" rx="2" stroke="currentColor" stroke-width="1.4"/><path d="M4 4l4 4M8 4l-4 4" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>',
-    unknown: '<svg width="12" height="12" viewBox="0 0 12 12" fill="none"><circle cx="6" cy="6" r="5" stroke="currentColor" stroke-opacity=".45" stroke-width="1.2" stroke-dasharray="2 1.6"/><path d="M4.7 4.6a1.4 1.4 0 1 1 1.9 1.3c-.4.2-.6.4-.6.8v.2" stroke="currentColor" stroke-opacity=".7" stroke-width="1.1" stroke-linecap="round"/><circle cx="6" cy="8.6" r=".7" fill="currentColor" fill-opacity=".7"/></svg>',
-    start: '<svg width="12" height="12" viewBox="0 0 12 12"><circle cx="2" cy="6" r="1.2" fill="currentColor"/><circle cx="6" cy="6" r="1.2" fill="currentColor"/><circle cx="10" cy="6" r="1.2" fill="currentColor"/></svg>',
-    exit: '<svg width="12" height="12" viewBox="0 0 12 12"><rect x="2.5" y="5.3" width="7" height="1.4" rx=".7" fill="currentColor" fill-opacity=".45"/></svg>',
-  };
-  const WORD = { work: "Working", need: "Needs you", done: "Done", idle: "Idle", stop: "Stopped", unknown: "No report", start: "Starting", exit: "Exited" };
-  const WORDED = ["need", "stop", "unknown", "start", "exit"];
-  const PROG = {
-    ring: '<svg width="11" height="11" viewBox="0 0 12 12" fill="none"><circle cx="6" cy="6" r="4" stroke="currentColor" stroke-width="1.6"/><circle cx="6" cy="6" r="1.3" fill="currentColor"/></svg>',
-    hex: '<svg width="11" height="11" viewBox="0 0 12 12" fill="none"><path d="M6 1.3 10.2 3.7v4.6L6 10.7 1.8 8.3V3.7z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>',
-    prompt: '<svg width="11" height="11" viewBox="0 0 12 12" fill="none"><path d="M2 3.5 5 6 2 8.5M6.5 9h4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
-    spark: '<svg width="11" height="11" viewBox="0 0 12 12" fill="none"><path d="M6 1.5v9M1.5 6h9M2.9 2.9l6.2 6.2M9.1 2.9 2.9 9.1" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>',
-  };
-  const HAT = `<svg class="hat" width="10" height="10" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 10.2C3 7 4.6 3.6 7.4 1.6c.9-.6 2 .1 1.6 1.1L7.2 6.4 9.6 10.2z" fill="${C.copper}"/><rect x="0.6" y="9.4" width="10.8" height="2" rx="1" fill="${C.copper}"/></svg>`;
-  const MARK = `<svg width="16" height="16" viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M3 14.5 9 2.5l6 12" stroke="${C.copper}" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/><path d="M2 14.5h14" stroke="${C.copper}" stroke-width="2.2" stroke-linecap="round"/></svg>`;
+  const { SIGN, WORD, PROG, HAT, MARK, progOf, progOfName, stateOf } = window.LG_SIGNS;
   const CHEV = '<svg class="chev" viewBox="0 0 10 10" fill="none" aria-hidden="true"><path d="M3.5 2 6.5 5 3.5 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const CLOCK = '<svg viewBox="0 0 12 12" fill="none" aria-hidden="true"><circle cx="6" cy="6" r="4.6" stroke="currentColor" stroke-width="1.2"/><path d="M6 3.4V6l1.8 1.2" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>';
 
+  // The states a seat names in words beside its sign.
+  const WORDED = ["need", "stop", "unknown", "start", "exit"];
   // Claude Code's model names, as its own /model takes them.
   const CLAUDE_MODELS = ["fable", "opus", "sonnet", "haiku"];
   // A report older than this is drawn faded, with Ask again.
@@ -47,13 +29,8 @@
   const fileText = new Map(); // "key/i" → the text of one, once read
   const chosen = new Map(); // seat key → model chosen in its open choice
 
-  const progOf = (a) => (a.kind === "claude-code" ? "ring" : a.kind === "codex" ? "hex" : /grok/i.test(a.kind_name || a.name || "") ? "prompt" : "spark");
-  function stateOf(a) {
-    if (!a.running) return a.state === "not-started" ? "stop" : "exit";
-    return { "needs-you": "need", working: "work", done: "done", idle: "idle", starting: "start", error: "stop", "usage-limit": "stop", unknown: "unknown" }[a.state] || "unknown";
-  }
   function sign(s) { const e = h("span", "sg" + (s === "work" ? " work" : s === "start" ? " start" : "")); e.title = WORD[s]; e.append(svg(SIGN[s])); return e; }
-  function ico(prog, lead) { const e = h("span", "ico"); e.append(svg(PROG[prog])); if (lead) e.append(svg(HAT)); return e; }
+  function ico(prog, lead) { const e = h("span", "ico"); e.append(svg(PROG[prog])); if (lead) e.append(svg(HAT(10))); return e; }
   function btn(words, cls, act, title) { const b = h("button", "btn " + cls, words); b.type = "button"; if (title) b.title = title; b.addEventListener("click", act); return b; }
   const now = () => (state ? state.taken_at + (Date.now() - heardAt) : Date.now());
   function short(ms) { const s = Math.max(0, Math.floor(ms / 1000)); return s < 45 ? "now" : s < 3600 ? Math.round(s / 60) + "m" : s < 86400 ? Math.floor(s / 3600) + "h " + Math.round((s % 3600) / 60) + "m" : Math.round(s / 86400) + "d"; }
@@ -117,8 +94,7 @@
     for (const w of p.windows) b.append(winRow(w));
     return b;
   }
-  // A plan's program, by its kind's name: the same shapes as a seat's.
-  const planIco = (p) => ico(/claude/i.test(p.kind_name) ? "ring" : /codex/i.test(p.kind_name) ? "hex" : /grok/i.test(p.kind_name) ? "prompt" : "spark");
+  const planIco = (p) => ico(progOfName(p.kind_name));
   // Read again: the plan's own report may not have changed, and the page says which.
   function askAgain(p) {
     const was = p.as_of;
