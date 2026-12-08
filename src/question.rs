@@ -298,6 +298,15 @@ pub fn read(screen: &str) -> Question {
 /// The marks an agent puts before the option its cursor is on.
 const CURSOR: [char; 5] = ['>', '›', '❯', '→', '▶'];
 
+/// A numbered menu with the agent's own "Enter to confirm" line under it: a
+/// question even when the agent does not say it waits, as Claude Code asks
+/// before it switches a conversation to another model.
+pub fn confirm_menu(screen: &str) -> bool {
+    let lines: Vec<&str> = screen.lines().collect();
+    let Some(last) = lines.iter().rposition(|l| !plain(l).is_empty()) else { return false };
+    menu_footer(lines[last]) && asks(screen)
+}
+
 /// A menu line without a number: whether the cursor is on it, the column
 /// its words start at, and its words.
 fn menu_line(line: &str) -> Option<(bool, usize, String)> {
@@ -482,6 +491,25 @@ mod tests {
             ]
         );
         assert_eq!(q.choices.iter().filter(|c| c.marked).map(|c| c.key.as_str()).collect::<Vec<_>>(), ["1"]);
+    }
+
+    #[test]
+    fn claude_codes_switch_model_question_is_a_question_though_it_does_not_say_it_waits() {
+        for cursor in ['>', '\u{276f}'] {
+            let screen = format!("> /model sonnet\n\u{2500}\u{2500}\u{2500}\n  Switch model?\n  Your next response will be slower and use more tokens\n  This conversation is cached for the current model. Switching to Sonnet 5.5 means the full history gets re-read.\n  {cursor} 1. Yes, switch to Sonnet 5.5\n    2. No, go back\n\n  Enter to confirm \u{b7} Esc to cancel\n");
+            assert!(confirm_menu(&screen), "{screen}");
+            let q = read(&screen);
+            assert!(q.certain, "{q:?}");
+            assert_eq!(
+                q.choices.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(),
+                ["Yes, switch to Sonnet 5.5", "No, go back"]
+            );
+        }
+        assert!(
+            !confirm_menu("Steps:\n 1. one\n 2. two\nEnter to confirm \u{b7} Esc to cancel\n"),
+            "no option marked"
+        );
+        assert!(!confirm_menu("  > 1. Yes\n    2. No\n"), "no footer of its own");
     }
 
     #[test]

@@ -119,13 +119,16 @@ pub enum Event {
 /// needs you, or, with no such report, when its screen shows a menu chosen
 /// with the arrows and Enter that is read with certainty (Claude Code asks
 /// some questions, such as whether to use its browser extension, without
-/// saying it waits).
+/// saying it waits), or a numbered menu under its own "Enter to confirm"
+/// line (Claude Code's question before it switches model).
 fn asking_question(e: &Entry) -> Option<crate::question::Question> {
     if !e.is_running() {
         return None;
     }
-    let q = crate::question::read(&e.term.screen().contents());
-    (e.needs_you().is_some() || (q.certain && q.by_arrows)).then_some(q)
+    let screen = e.term.screen().contents();
+    let q = crate::question::read(&screen);
+    (e.needs_you().is_some() || (q.certain && (q.by_arrows || crate::question::confirm_menu(&screen))))
+        .then_some(q)
 }
 
 /// How many of the latest events are kept for a reader that asks late.

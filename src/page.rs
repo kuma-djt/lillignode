@@ -364,6 +364,7 @@ const JS: &str = include_str!("page.js");
 /// data and the same ways of sending, while it is tried.
 const NEXT_HTML: &str = include_str!("next.html");
 const HUB_HTML: &str = include_str!("hub.html");
+const HUB_JS: &str = include_str!("hub.js");
 const NEXT_CSS: &str = include_str!("next.css");
 const NEXT_JS: &str = include_str!("next.js");
 /// The pixel gnome: a plain text sprite file (format `lillignode-sprite 2`; its size is in it),
@@ -1083,6 +1084,7 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
         "page.css" => send(stream, "200 OK", "text/css; charset=utf-8", CSS),
         // The agent hub: plain, and only when the settings turn it on.
         "hub" if serving.hub => send(stream, "200 OK", "text/html; charset=utf-8", HUB_HTML),
+        "hub.js" if serving.hub => send(stream, "200 OK", "text/javascript; charset=utf-8", HUB_JS),
         "hub" => refuse(
             stream,
             "404 Not Found",
@@ -2563,6 +2565,10 @@ mod tests {
         let (_on, on) = at_with(true);
         let answer = get(on, "/hub");
         assert!(answer.starts_with("HTTP/1.1 200") && answer.contains("<h1>Agent hub</h1>"), "{answer}");
+        // Its script is a file of its own: the page's policy refuses a script written in the page.
+        assert!(!answer.contains("<script>") && answer.contains("<script src=\"hub.js\">"), "{answer}");
+        assert!(get(on, "/hub.js").contains("function drawAgents"));
+        assert!(get(off, "/hub.js").starts_with("HTTP/1.1 404"));
     }
 
     #[test]
