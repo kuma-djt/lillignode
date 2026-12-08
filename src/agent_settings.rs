@@ -512,22 +512,29 @@ pub fn claude_plugins(own: &Path) -> Vec<(String, &'static str)> {
     found.truncate(MOST_FILES);
     found
 }
+/// An agent's tool servers as its own files list them; Err says why not.
+pub fn own_servers(kind_name: &str, folder: &Path) -> Result<Vec<Server>, String> {
+    match kind_name {
+        "Claude Code" => claude(&claude_file(), folder).map(|(s, _)| s),
+        "Codex" => codex(&codex_file(), folder).map(|(s, _)| s),
+        "Grok Build" => {
+            Err("Grok Build says its servers only through its own list command, which is not run from here"
+                .to_string())
+        }
+        _ => Err("Lillignode does not know where this program keeps its servers".to_string()),
+    }
+}
+
 /// What the About page shows of an agent besides what the page already has:
 /// the tool servers it can call, as its own settings list them, and its files.
 /// Read only; nothing is run and nothing is changed.
 pub fn about(kind_name: &str, folder: &Path) -> Value {
-    let (servers, read_from) = match kind_name {
-        "Claude Code" => {
-            (claude(&claude_file(), folder).map(|(s, _)| s), "its settings file and this project's .mcp.json")
-        }
-        "Codex" => (codex(&codex_file(), folder).map(|(s, _)| s), "its settings file"),
-        "Grok Build" => (
-            Err("Grok Build says its servers only through its own list command, which is not run from here"
-                .to_string()),
-            "",
-        ),
-        _ => (Err("Lillignode does not know where this program keeps its servers".to_string()), ""),
+    let read_from = match kind_name {
+        "Claude Code" => "its settings file and this project's .mcp.json",
+        "Codex" => "its settings file",
+        _ => "",
     };
+    let servers = own_servers(kind_name, folder);
     let (servers, problem) = match servers {
         Ok(found) => (found, Value::Null),
         Err(why) => (Vec::new(), Value::String(why)),

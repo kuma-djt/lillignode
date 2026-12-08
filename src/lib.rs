@@ -17,6 +17,7 @@ pub mod guide;
 pub mod handoff;
 pub mod helper;
 pub mod host;
+pub mod hub;
 pub mod input;
 pub mod keys;
 pub mod kind;

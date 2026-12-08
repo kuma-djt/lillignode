@@ -426,6 +426,18 @@ struct EnterDue {
 }
 
 /// How a line Lillignode holds for an agent's information begins, as typed to it.
+/// How often the hub's readings are read again.
+const HUB_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// The agent hub's readings (see `hub`).
+struct Hub {
+    kit: std::path::PathBuf,
+    read: Option<std::time::Instant>,
+    copy: crate::hub::HubCopy,
+    /// Each Claude Code agent's status line, as last kept.
+    lines: std::collections::HashMap<AgentKey, crate::hub::StatusLine>,
+}
+
 const FOR_INFORMATION: &str = "[From Lillignode, for your information; nothing to do] ";
 
 /// How long the screen must be still after a paste before its Enter.
@@ -661,6 +673,8 @@ pub struct Engine<B: AgentBackend> {
     crew: Option<Crew>,
     /// A hand-off or a note is being typed, not the person's own words.
     handing: bool,
+    /// The agent hub, when the settings turn it on (see `hub`).
+    hub: Option<Hub>,
     /// Each agent's model and where it was read, read once (see `agent_settings::model_of`).
     models: std::collections::HashMap<AgentKey, Option<(String, &'static str)>>,
     /// Each Claude Code agent's start banner, once read from its screen.
@@ -756,6 +770,7 @@ impl<B: AgentBackend> Engine<B> {
             crew: None,
             handing: false,
             models: std::collections::HashMap::new(),
+            hub: None,
             banners: std::collections::HashMap::new(),
             modes: std::collections::HashMap::new(),
             sent_from_page: std::collections::HashMap::new(),
@@ -1609,6 +1624,105 @@ impl<B: AgentBackend> Engine<B> {
         self.connector = Some(state);
     }
 
+    /// The agent hub: from now on each Claude Code started is given the
+    /// hub's status line, and the hub's readings are kept fresh.
+    pub fn use_hub(&mut self, state: &std::path::Path, exe: std::path::PathBuf) {
+        let kit = state.join("kit");
+        self.ws.give_status_line(exe, kit.clone());
+        self.hub =
+            Some(Hub { kit, read: None, copy: crate::hub::HubCopy::default(), lines: Default::default() });
+    }
+
+    /// Reads the hub's plans, status lines and inventories again, at most
+    /// once every `HUB_EVERY`.
+    fn tend_hub(&mut self, clock: std::time::Instant) {
+        let Some(hub) = self.hub.as_mut() else { return };
+        if hub.read.is_some_and(|at| clock.duration_since(at) < HUB_EVERY) {
+            return;
+        }
+        hub.read = Some(clock);
+        let entries = self.ws.entries();
+        hub.lines.clear();
+        let mut claude_files = Vec::new();
+        for e in entries.iter().filter(|e| e.kind() == AgentKind::ClaudeCode) {
+            let file = crate::hub::status_line_file(&hub.kit, &crate::workspace::seat_of(&e.saved));
+            if let Some(line) = crate::hub::read_status_file(&file) {
+                hub.lines.insert(e.key(), line);
+            }
+            claude_files.push(file);
+        }
+        let kinds = |k: &str| {
+            entries.iter().any(|e| {
+                crate::agent_settings::model_kind(e.kind().shown_name(&e.saved.command), &e.saved.command)
+                    == k
+            })
+        };
+        let mut plans = Vec::new();
+        if kinds("Claude Code") {
+            plans.push(crate::hub::VendorPlan {
+                vendor: "Anthropic",
+                kind_name: "Claude Code",
+                plan: crate::hub::claude_plan(&claude_files),
+            });
+        }
+        if kinds("Codex") {
+            plans.push(crate::hub::VendorPlan {
+                vendor: "OpenAI",
+                kind_name: "Codex",
+                plan: crate::hub::codex_plan(&crate::hub::own_home("CODEX_HOME", ".codex")),
+            });
+        }
+        if kinds("Grok Build") {
+            plans.push(crate::hub::VendorPlan {
+                vendor: "xAI",
+                kind_name: "Grok Build",
+                plan: crate::hub::grok_plan(&crate::hub::own_home("GROK_HOME", ".grok")),
+            });
+        }
+        let inventories = entries
+            .iter()
+            .map(|e| {
+                let kind = crate::agent_settings::model_kind(
+                    e.kind().shown_name(&e.saved.command),
+                    &e.saved.command,
+                );
+                (e.key().number(), crate::hub::inventory(kind, &e.saved.folder))
+            })
+            .collect();
+        let read_at = SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        hub.copy = crate::hub::HubCopy { plans, projects: Vec::new(), inventories, read_at };
+    }
+
+    /// What each project's agents have cost, from each agent's own cost.
+    fn project_costs(&self) -> Vec<crate::hub::ProjectCost> {
+        let mut by: Vec<crate::hub::ProjectCost> = Vec::new();
+        for e in self.ws.entries() {
+            let shown = crate::agent_settings::shown_path(&e.saved.folder);
+            let at = match by.iter().position(|p| p.folder_shown == shown) {
+                Some(at) => at,
+                None => {
+                    by.push(crate::hub::ProjectCost {
+                        folder_shown: shown,
+                        agents: 0,
+                        dollars: None,
+                        not_counted: 0,
+                    });
+                    by.len() - 1
+                }
+            };
+            let p = &mut by[at];
+            p.agents += 1;
+            match e.cost() {
+                Cost::Known(usage) => match usage.dollars() {
+                    Ok(d) => p.dollars = Some(p.dollars.unwrap_or(0.0) + d),
+                    Err(_) => p.not_counted += 1,
+                },
+                _ => p.not_counted += 1,
+            }
+        }
+        by
+    }
+
     /// Writes the crew's file, at most once a second.
     fn write_crew(&mut self, clock: std::time::Instant) {
         let Some(state) = self.connector.clone() else { return };
@@ -2424,6 +2538,7 @@ impl<B: AgentBackend> Engine<B> {
         self.tend_crew();
         self.tend_notes(std::time::Instant::now());
         self.read_models();
+        self.tend_hub(std::time::Instant::now());
         self.tend_enters(std::time::Instant::now());
         self.tend_trust(std::time::Instant::now());
         self.tend_choices(std::time::Instant::now());
@@ -2545,6 +2660,11 @@ impl<B: AgentBackend> Engine<B> {
     /// An agent's model and where it was read: its own options or settings
     /// first; else the model its record says answered last; else its banner.
     fn model_shown(&self, e: &Entry) -> Option<(String, &'static str)> {
+        // What Claude Code's own status line said last: the model it runs now.
+        let live = self.hub.as_ref().and_then(|h| h.lines.get(&e.key())).and_then(|l| l.model_id.clone());
+        if let Some(model) = live {
+            return Some((model, "its status line"));
+        }
         self.models
             .get(&e.key())
             .cloned()
@@ -2650,6 +2770,10 @@ impl<B: AgentBackend> Engine<B> {
             }),
             cost_on: self.ws.cost_on(),
             cost_summary: self.ws.cost_summary(),
+            hub: self
+                .hub
+                .as_ref()
+                .map(|h| crate::hub::HubCopy { projects: self.project_costs(), ..h.copy.clone() }),
             helper: self.helper.as_ref().map(|h| {
                 let name = std::path::Path::new(h.command())
                     .file_name()
@@ -6254,6 +6378,45 @@ mod crew_tests {
             e.crew_talk(b);
         }
         (e, sent, root)
+    }
+
+    /// With the hub on, a Claude Code's model is what its own status line
+    /// said last, the hub's readings are in the copy, and each project has
+    /// its cost line: Unknown while no cost is known, never zero.
+    #[test]
+    fn the_hub_reads_a_claude_codes_status_line_and_each_projects_cost() {
+        let fake = Fake::default();
+        let mut ws = Workspace::new(fake, Size { rows: 24, cols: 80 });
+        let root = std::env::temp_dir().join(format!("lillignode-hub-{}", uuid::Uuid::new_v4().simple()));
+        let work = root.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        ws.start_new("claude", Vec::new(), AgentKind::ClaudeCode, work.clone()).unwrap();
+        let mut e = Engine::new(ws);
+        e.use_hub(&root, std::path::PathBuf::from("lillignode"));
+        let seat = crate::workspace::seat_of(&e.ws.entries()[0].saved);
+        let line = r#"{"model":{"id":"claude-haiku-5-5","display_name":"Haiku 5.5"},"rate_limits":{"seven_day":{"used_percentage":40,"resets_at":1796600000}}}"#;
+        crate::hub::status_line_command(
+            &crate::hub::status_line_file(&root.join("kit"), &seat),
+            &mut line.as_bytes(),
+            SystemTime::now(),
+        );
+        e.settle();
+        let copy = e.copy(SystemTime::now());
+        assert_eq!(copy.agents[0].model, Some(("claude-haiku-5-5".to_string(), "its status line")));
+        assert_eq!(copy.agents[0].model_name.as_deref(), Some("Haiku 5.5"));
+        let hub = copy.hub.expect("the hub's readings");
+        assert_eq!(hub.plans.len(), 1);
+        match &hub.plans[0].plan {
+            crate::hub::Plan::Read { windows, .. } => assert_eq!(windows[0].used_percent, 40.0),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(hub.projects.len(), 1);
+        assert_eq!(
+            (hub.projects[0].agents, hub.projects[0].dollars, hub.projects[0].not_counted),
+            (1, None, 1)
+        );
+        assert_eq!(hub.inventories.len(), 1);
+        let _ = std::fs::remove_dir_all(root);
     }
 
     fn work(root: &std::path::Path) -> String {

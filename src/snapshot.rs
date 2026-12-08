@@ -127,6 +127,8 @@ pub struct StateCopy {
     /// Whether cost is read at all.
     pub cost_on: bool,
     pub cost_summary: cost::Summary,
+    /// The agent hub's readings, when the hub is on.
+    pub hub: Option<crate::hub::HubCopy>,
     /// The helper the settings name, by its program's file name, and
     /// whether it has stopped. None when no helper is named.
     pub helper: Option<(String, bool)>,
@@ -359,6 +361,7 @@ mod tests {
                 question: None,
                 cost_on: false,
                 cost_summary: cost::Summary::new(),
+                hub: None,
                 helper: None,
                 background: None,
                 handoffs: None,

@@ -265,6 +265,12 @@ fn session_of(saved: &SavedAgent) -> Option<&str> {
         .filter(|s| crate::supervisor::good_id(s) && kind_of(saved) == AgentKind::ClaudeCode)
 }
 
+/// The name an agent's seat goes by in Lillignode's kit: its name and its folder's name.
+pub fn seat_of(saved: &SavedAgent) -> String {
+    let folder_name = saved.folder.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
+    format!("{} ({folder_name})", saved.name)
+}
+
 fn kind_of(saved: &SavedAgent) -> AgentKind {
     AgentKind::of_saved(saved.kind.as_deref(), &saved.command)
 }
@@ -475,6 +481,9 @@ pub struct Workspace<B: AgentBackend> {
     /// The connector's kit: Lillignode's own program, and the folder its kit
     /// files are kept in. Some when the settings ask for the connector.
     kit: Option<(PathBuf, PathBuf)>,
+    /// Lillignode's program and kit folder, when each Claude Code it starts
+    /// is given the hub's status line for that run.
+    status_line: Option<(PathBuf, PathBuf)>,
     /// Why the kit could not be attached to an agent, by its label.
     pub kit_problems: Vec<(String, String)>,
     /// Each seat's key for its current launch, given only to that seat's
@@ -498,6 +507,7 @@ impl<B: AgentBackend> Workspace<B> {
             leads: Vec::new(),
             supervisor: None,
             kit: None,
+            status_line: None,
             kit_problems: Vec::new(),
             seat_keys: std::collections::HashMap::new(),
         }
@@ -519,6 +529,11 @@ impl<B: AgentBackend> Workspace<B> {
 
     pub fn attach_kit(&mut self, exe: PathBuf, kit: PathBuf) {
         self.kit = Some((exe, kit));
+    }
+
+    /// Gives each Claude Code started from now on the hub's status line.
+    pub fn give_status_line(&mut self, exe: PathBuf, kit: PathBuf) {
+        self.status_line = Some((exe, kit));
     }
 
     pub fn supervise_claude(&mut self, supervisor: crate::supervisor::Supervisor) {
@@ -567,11 +582,18 @@ impl<B: AgentBackend> Workspace<B> {
             args: launch_args(saved, conversation),
             folder: saved.folder.clone(),
         };
+        let seat = seat_of(saved);
+        if let (Some((exe, kit)), AgentKind::ClaudeCode) = (&self.status_line, kind_of(saved)) {
+            // The hub's status line, for this run only, never in the agent's own settings.
+            match crate::hub::status_line_settings(exe, kit, &seat) {
+                Ok(file) => plain.args.extend(["--settings".into(), file.display().to_string()]),
+                Err(why) => {
+                    self.kit_problems.push((seat.clone(), format!("its status line for the hub: {why}")))
+                }
+            }
+        }
         if let Some((exe, kit)) = self.kit.clone() {
             // The connector for this run only, never in the agent's own settings.
-            let folder_name =
-                saved.folder.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default();
-            let seat = format!("{} ({folder_name})", saved.name);
             let key = uuid::Uuid::new_v4().simple().to_string();
             self.seat_keys.insert(seat.clone(), key.clone());
             match crate::connector::attach(
@@ -1655,6 +1677,24 @@ mod tests {
         let o = split_options(r#"a"b"#);
         assert!(o.unclosed_quote);
         assert_eq!(o.args, ["a\"b"]);
+    }
+
+    /// With the hub on, a Claude Code is given the hub's status line for its
+    /// run, as a settings file of its own; a plain program is not.
+    #[test]
+    fn with_the_hub_on_claude_code_is_given_its_status_line_for_the_run() {
+        let kit = std::env::temp_dir().join(format!("lillignode-ws-hub-{}", std::process::id()));
+        let mut ws = Workspace::new(Fake::default(), SIZE);
+        ws.give_status_line(PathBuf::from("lillignode"), kit.clone());
+        ws.start_new("claude", vec![], AgentKind::ClaudeCode, root("c")).unwrap();
+        ws.start_new("claude", vec![], AgentKind::Program, root("p")).unwrap();
+        let seat = seat_of(&ws.to_saved().agents[0]);
+        let file = kit.join(format!("claude-status-{}.json", crate::handoff::check(&seat)));
+        assert!(log(&ws)[0].ends_with(&format!(" --settings {}", file.display())), "{:?}", log(&ws));
+        assert!(file.is_file());
+        assert_eq!(log(&ws)[1].trim(), "start 2");
+        assert!(ws.kit_problems.is_empty());
+        let _ = std::fs::remove_dir_all(kit);
     }
 
     #[test]

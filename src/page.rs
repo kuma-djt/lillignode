@@ -276,6 +276,8 @@ pub struct Ways {
     /// What an agent can call and reads (its servers and its files), for its
     /// About page, read only; and one of those files, by its place and check.
     pub about: Option<About>,
+    /// The plain agent hub page, at `hub`.
+    pub hub: bool,
 }
 
 /// An agent Lillignode knows by name, as the page offers it: whether it was
@@ -320,6 +322,7 @@ impl From<Option<Typing>> for Ways {
     fn from(typing: Option<Typing>) -> Self {
         Ways {
             typing,
+            hub: false,
             acting: None,
             adapter: None,
             starting: None,
@@ -360,6 +363,7 @@ const JS: &str = include_str!("page.js");
 /// The next look (`"page_look": "next"`): a page of its own over the same
 /// data and the same ways of sending, while it is tried.
 const NEXT_HTML: &str = include_str!("next.html");
+const HUB_HTML: &str = include_str!("hub.html");
 const NEXT_CSS: &str = include_str!("next.css");
 const NEXT_JS: &str = include_str!("next.js");
 /// The pixel gnome: a plain text sprite file (format `lillignode-sprite 2`; its size is in it),
@@ -559,6 +563,7 @@ struct Serving {
     choose_folder: Option<ChooseFolder>,
     projects: Option<Projects>,
     about: Option<About>,
+    hub: bool,
     /// True while a folder dialog is open: one at a time.
     choosing: AtomicBool,
     /// Agents' pictures, from the `faces` folder beside the workspace.
@@ -676,6 +681,7 @@ pub fn serve(
         choose_folder,
         projects,
         about,
+        hub,
     } = ways.into();
     let sends = typing.is_some() || acting.is_some() || starting.is_some() || handing.is_some();
     let listener = listen_alone(port).map_err(|e| e.to_string())?;
@@ -718,6 +724,7 @@ pub fn serve(
         choose_folder,
         projects,
         about,
+        hub,
         choosing: AtomicBool::new(false),
         faces: Mutex::new(crate::faces::Faces::beside(folder)),
     });
@@ -1074,6 +1081,13 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
         }
         "" => send(stream, "200 OK", "text/html; charset=utf-8", HTML),
         "page.css" => send(stream, "200 OK", "text/css; charset=utf-8", CSS),
+        // The agent hub: plain, and only when the settings turn it on.
+        "hub" if serving.hub => send(stream, "200 OK", "text/html; charset=utf-8", HUB_HTML),
+        "hub" => refuse(
+            stream,
+            "404 Not Found",
+            "The hub is off in Lillignode's settings. Add \"hub\": true to turn it on.",
+        ),
         "page.js" => send(stream, "200 OK", "text/javascript; charset=utf-8", JS),
         "look.css" => send(stream, "200 OK", "text/css; charset=utf-8", look_css(serving.look)),
         // An agent's picture, by the name the data gave the page.
@@ -1770,6 +1784,12 @@ fn state_json(
         "missed": published.events_let_go.saturating_sub(after),
         "typing": tokens.0,
         "acting": tokens.1,
+        // The agent hub's readings, when the hub is on.
+        "hub": state.hub.as_ref().map(|h| {
+            let mut hub = crate::hub::to_json(h);
+            hub["cost_on"] = json!(state.cost_on);
+            hub
+        }),
         // A helper the settings name is said on the page too: it is sent
         // agents' screens.
         "helper": state.helper.as_ref().map(|(name, stopped)| json!({ "name": name, "stopped": stopped })),
@@ -2112,6 +2132,7 @@ mod tests {
                 question: None,
                 cost_on: false,
                 cost_summary: crate::cost::Summary::new(),
+                hub: None,
                 helper: None,
                 background: None,
                 handoffs: None,
@@ -2526,6 +2547,24 @@ mod tests {
         assert!(get(at, "/board").contains("\"empty\":true"));
     }
 
+    /// The hub's page is served only when the settings turn it on.
+    #[test]
+    fn the_hub_page_is_served_only_when_turned_on() {
+        let at_with = |hub: bool| {
+            let (_p, reader) = channel();
+            let served = serve(reader, 0, None, Ways { hub, ..Ways::default() }).unwrap();
+            let word: &'static str = Box::leak(word_now(&served.word).into_boxed_str());
+            let address = served.address;
+            (served, At { address, word })
+        };
+        let (_off, off) = at_with(false);
+        let answer = get(off, "/hub");
+        assert!(answer.starts_with("HTTP/1.1 404") && answer.contains("\"hub\": true"), "{answer}");
+        let (_on, on) = at_with(true);
+        let answer = get(on, "/hub");
+        assert!(answer.starts_with("HTTP/1.1 200") && answer.contains("<h1>Agent hub</h1>"), "{answer}");
+    }
+
     #[test]
     fn the_next_look_is_served_only_when_chosen_and_the_old_page_stays_the_default() {
         let at_with = |look: Option<&'static str>| {
@@ -2873,6 +2912,7 @@ mod tests {
                 choose_folder: None,
                 projects: None,
                 about: None,
+                hub: false,
             },
         )
         .unwrap();
@@ -3054,6 +3094,7 @@ mod tests {
                         choose_folder: None,
                         projects: None,
                         about: None,
+                        hub: false,
                     },
                 )
                 .unwrap(),

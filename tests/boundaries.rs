@@ -29,6 +29,7 @@ const ENGINE: &[&str] = &[
     "crew_talk",
     "helper",
     "host",
+    "hub",
     "kind",
     "question",
     "lead_gnomes",

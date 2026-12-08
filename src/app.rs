@@ -654,6 +654,12 @@ impl<B: AgentBackend> App<B> {
                 engine.use_connector(dir.clone(), exe);
             }
         }
+        // The hub, before any agent is started, so restored Claude Code agents are given its status line.
+        if let (Ok(dir), true) = (&state_dir, config.hub) {
+            if let Ok(exe) = std::env::current_exe() {
+                engine.use_hub(dir, exe);
+            }
+        }
         let board_folder = state_dir.as_ref().ok().cloned();
         let mut start_problems: Vec<String> = config_problem.iter().cloned().collect();
         let mut said = Vec::new();

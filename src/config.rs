@@ -33,6 +33,15 @@
 //! talk), and `page_look` is "next". Set one false and what needs it is off
 //! too, unless the file sets that on, which is then a mistake and said.
 //!
+//! `hub`: true to have the page's agent hub (`/<word>/hub`): what is left on
+//! each vendor's plan, what each project has cost, each agent's model with a
+//! way to change it, and what each agent has (plugins, skills, hooks,
+//! scheduled tasks, tool servers). With it, each Claude Code Lillignode
+//! starts is given, for that run only, a status line of Lillignode's own,
+//! which is where Claude Code reports its plan and model; it takes the place
+//! of the person's own status line in that seat. Off unless set to true.
+//! Needs `page`.
+//!
 //! `page_can_act`: true to let that page act on the cards of its Board:
 //! approve, revise, hold, done, got it. What is done is added to a file
 //! beside the workspace, `board-outbox.jsonl`; the Board's own file is
@@ -159,6 +168,9 @@ pub struct Config {
     /// Let the page act on the Board's cards. Off unless the user asks,
     /// apart from `page` and from `page_can_type`.
     pub page_can_act: bool,
+    /// The agent hub on the page, and Claude Code's status line for it.
+    /// Off unless the user asks. Needs `page`.
+    pub hub: bool,
     /// Let the page start projects and saved teams. On with `page` unless
     /// set false: starting agents is more than typing to them.
     pub page_can_start: bool,
@@ -302,6 +314,7 @@ impl Default for Config {
             page_port: DEFAULT_PAGE_PORT,
             page_can_type: true,
             page_can_act: false,
+            hub: false,
             page_can_start: true,
             page_settings: true,
             lead_gnomes: None,
@@ -373,6 +386,7 @@ struct File {
     page_port: Option<u32>,
     page_can_type: Option<bool>,
     page_can_act: Option<bool>,
+    hub: Option<bool>,
     page_can_start: Option<bool>,
     page_settings: Option<bool>,
     lead_gnomes: Option<std::path::PathBuf>,
@@ -463,6 +477,12 @@ fn parse(text: &str) -> Result<Config, String> {
             return Err("add \"page\": true, or take out \"page_can_act\", which needs it".to_string());
         }
         can => can.unwrap_or(false),
+    };
+    config.hub = match file.hub {
+        Some(true) if !config.page => {
+            return Err("add \"page\": true, or take out \"hub\", which needs it".to_string());
+        }
+        on => on.unwrap_or(false),
     };
     config.page_notify = match file.page_notify {
         Some(true) if !config.page => {
@@ -1056,6 +1076,11 @@ mod tests {
         assert!(parse(r#"{"page": true, "board_adapter": {"command": "x", "key": "y"}}"#).is_err());
         let on = parse(r#"{"page": true}"#).unwrap();
         assert_eq!((on.page, on.page_port), (true, DEFAULT_PAGE_PORT));
+        // The hub: off unless asked, and it needs the page.
+        assert!(!on.hub && !Config::default().hub);
+        assert!(parse(r#"{"hub": true}"#).unwrap().hub);
+        assert!(parse(r#"{"page": false, "hub": true}"#).unwrap_err().contains("\"hub\""));
+        assert!(parse(r#"{"hub": "yes"}"#).is_err());
         assert_eq!(parse(r#"{"page": true, "page_port": 8123}"#).unwrap().page_port, 8123);
         assert_eq!(parse(r#"{"page_port": 8123}"#).unwrap().page_port, 8123, "the page is on by default");
         let off = parse(r#"{"page": false}"#).unwrap();

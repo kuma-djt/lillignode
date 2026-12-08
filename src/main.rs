@@ -233,6 +233,24 @@ fn connector_command(state_dir: &Result<std::path::PathBuf, String>) -> ExitCode
     ExitCode::SUCCESS
 }
 
+/// Claude Code's status line for a seat Lillignode started: what it hands
+/// over is read on stdin, its plan and model kept in `--file`, and one line
+/// printed for Claude Code to show.
+fn status_line_command() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(2).collect();
+    let Some(file) = args.iter().position(|a| a == "--file").and_then(|i| args.get(i + 1)) else {
+        println!("Lillignode's status line was started without its file");
+        return ExitCode::FAILURE;
+    };
+    let words = lillignode::hub::status_line_command(
+        std::path::Path::new(file),
+        &mut std::io::stdin().lock(),
+        std::time::SystemTime::now(),
+    );
+    println!("{words}");
+    ExitCode::SUCCESS
+}
+
 fn crew_command(state_dir: &Result<std::path::PathBuf, String>) -> ExitCode {
     let Ok(dir) = state_dir else {
         eprintln!("Lillignode has no workspace to read.");
@@ -306,6 +324,8 @@ fn main() -> ExitCode {
         Some("handoff") => return handoff_command(&state_dir, &config),
         Some("crew") => return crew_command(&state_dir),
         Some("connector") => return connector_command(&state_dir),
+        // Run by Claude Code as a seat's status line, when the hub is on.
+        Some("status-line") => return status_line_command(),
         Some("--where") => {
             return match &state_dir {
                 Ok(dir) => {
@@ -691,6 +711,7 @@ fn main() -> ExitCode {
                 });
                 about
             }),
+            hub: app.config.hub,
             settings: app.config.page_settings.then(|| {
                 let folder = std::env::current_dir().unwrap_or_default();
                 let read: page::Settings =

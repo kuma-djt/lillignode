@@ -1,0 +1,790 @@
+//! The agent hub's data: what is left on each vendor's plan, what each
+//! project has cost, the model each agent runs, and each agent's
+//! inventory (plugins, skills, hooks, scheduled tasks, tool servers).
+//!
+//! Read only. No sign-in token is held, read or sent, and no credential
+//! file is opened. Each plan figure comes from where the agent itself has
+//! already written it:
+//!
+//! - Claude Code: the status line Claude Code runs for a seat Lillignode
+//!   started. Lillignode gives that seat, for that run only, a status-line
+//!   command of its own (`lillignode status-line`), which keeps the plan's
+//!   windows and the model from what Claude Code hands it and drops the rest.
+//! - Codex: the `rate_limits` of the newest `token_count` line in its own
+//!   session files.
+//! - Grok Build: the newest `billing: fetched credits config` line in its own
+//!   log. A log line, not an interface: read strictly, or not at all.
+//!
+//! Anything not read is Unknown with the reason, never zero.
+
+use serde_json::{json, Value};
+use std::io::{Read, Seek, SeekFrom};
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+/// How much of the end of a file is read to find the newest line.
+const TAIL: u64 = 512 * 1024;
+/// How many of Codex's newest session files are looked in.
+const CODEX_FILES: usize = 12;
+/// The most read from a status line's input.
+const MOST_INPUT: u64 = 256 * 1024;
+
+/// One window of a plan, as the vendor reports it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Window {
+    /// "5 hours", "7 days", "week".
+    pub name: String,
+    /// Used, 0 to 100, as the vendor said it.
+    pub used_percent: f64,
+    /// When the window resets (seconds since 1970), where it said.
+    pub resets_at: Option<u64>,
+}
+
+/// What is left on one vendor's plan, or why it is not known.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Plan {
+    Read {
+        windows: Vec<Window>,
+        /// When the vendor's figure was written (seconds since 1970).
+        as_of: u64,
+        /// Where it was read, said to the person.
+        read_from: String,
+        /// The plan's name, where the same line gave it ("SuperGrok", "plus").
+        tier: Option<String>,
+    },
+    Unknown(String),
+}
+
+/// One vendor's plan, for the agents of one kind.
+#[derive(Clone, Debug, PartialEq)]
+pub struct VendorPlan {
+    pub vendor: &'static str,
+    pub kind_name: &'static str,
+    pub plan: Plan,
+}
+
+/// What one project's agents have cost, as far as it is known.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProjectCost {
+    pub folder_shown: String,
+    pub agents: usize,
+    /// The sum over agents whose cost is known; None when none is.
+    pub dollars: Option<f64>,
+    /// Agents whose cost is not (yet) known: the sum leaves them out.
+    pub not_counted: usize,
+}
+
+/// One thing an agent has, as the hub lists it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Item {
+    pub name: String,
+    /// "this project", "its own folder" …
+    pub whose: String,
+    /// What it is or does, in a few words; may be empty.
+    pub what: String,
+}
+
+/// One section of an agent's inventory.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Section {
+    /// "plugins", "skills", "hooks", "tasks", "servers": stable, for the page.
+    pub id: &'static str,
+    pub title: &'static str,
+    pub items: Vec<Item>,
+    /// Where it was read, said to the person.
+    pub read_from: &'static str,
+    /// Why it could not be read; then `items` is empty and the count is unknown.
+    pub problem: Option<String>,
+}
+
+/// An agent's inventory: every section, always in the same order.
+pub type Inventory = Vec<Section>;
+
+/// What the hub holds for one copy of state.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct HubCopy {
+    pub plans: Vec<VendorPlan>,
+    pub projects: Vec<ProjectCost>,
+    /// Each agent's inventory, by agent number.
+    pub inventories: Vec<(u64, Inventory)>,
+    /// When these were read (seconds since 1970).
+    pub read_at: u64,
+}
+
+// Every figure kept is finite (see `percent`), so equality is whole.
+impl Eq for HubCopy {}
+
+fn secs(t: SystemTime) -> u64 {
+    t.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs())
+}
+
+/// The last `TAIL` bytes of a file, from its first whole line.
+fn tail(path: &Path) -> Option<String> {
+    let mut f = std::fs::File::open(path).ok()?;
+    let len = f.metadata().ok()?.len();
+    let from = len.saturating_sub(TAIL);
+    f.seek(SeekFrom::Start(from)).ok()?;
+    let mut bytes = Vec::new();
+    f.take(TAIL).read_to_end(&mut bytes).ok()?;
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    Some(if from > 0 {
+        text.split_once('\n').map_or(String::new(), |(_, rest)| rest.to_string())
+    } else {
+        text
+    })
+}
+
+/// "2026-12-06T17:56:18.583+00:00" or "…Z" as seconds since 1970. Only
+/// that shape; anything else is None.
+pub fn rfc3339(s: &str) -> Option<u64> {
+    let b = s.as_bytes();
+    if b.len() < 20 || b[4] != b'-' || b[7] != b'-' || !matches!(b[10], b'T' | b't') || b[13] != b':' {
+        return None;
+    }
+    let n = |r: std::ops::Range<usize>| s.get(r)?.parse::<i64>().ok();
+    let (y, mo, d, h, mi, se) = (n(0..4)?, n(5..7)?, n(8..10)?, n(11..13)?, n(14..16)?, n(17..19)?);
+    if !(1..=12).contains(&mo) || !(1..=31).contains(&d) || h > 23 || mi > 59 || se > 60 {
+        return None;
+    }
+    let mut rest = &s[19..];
+    if let Some(frac) = rest.strip_prefix('.') {
+        let digits = frac.bytes().take_while(u8::is_ascii_digit).count();
+        rest = &frac[digits..];
+    }
+    let offset = match rest {
+        "Z" | "z" => 0,
+        o if o.len() == 6 && (o.starts_with('+') || o.starts_with('-')) && &o[3..4] == ":" => {
+            let v = o[1..3].parse::<i64>().ok()? * 3600 + o[4..6].parse::<i64>().ok()? * 60;
+            if o.starts_with('-') {
+                -v
+            } else {
+                v
+            }
+        }
+        _ => return None,
+    };
+    // Days from 1970-01-01 to the date (Howard Hinnant's days_from_civil).
+    let y = if mo <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (mo + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146_097 + doe - 719_468;
+    u64::try_from(days * 86_400 + h * 3600 + mi * 60 + se - offset).ok()
+}
+
+/// A time as a vendor gives it: seconds, milliseconds, or an RFC 3339 text.
+fn when(v: &Value) -> Option<u64> {
+    match v {
+        Value::Number(n) => {
+            let t = n.as_f64()?;
+            (t > 0.0).then(|| if t > 1e12 { (t / 1000.0) as u64 } else { t as u64 })
+        }
+        Value::String(s) => rfc3339(s),
+        _ => None,
+    }
+}
+
+/// A used share, 0 to 100, or None.
+fn percent(v: &Value) -> Option<f64> {
+    v.as_f64().filter(|p| p.is_finite() && (0.0..=100.0).contains(p))
+}
+
+/// A window's length in minutes, in words.
+fn span_name(minutes: u64) -> String {
+    match minutes {
+        m if m % 1440 == 0 => format!("{} days", m / 1440),
+        m if m % 60 == 0 => format!("{} hours", m / 60),
+        m => format!("{m} minutes"),
+    }
+}
+
+// ---------- Claude Code: the seat's status line ----------
+
+/// The file a seat's status line is kept in, in the kit folder.
+pub fn status_line_file(kit: &Path, seat: &str) -> PathBuf {
+    kit.join(format!("status-line-{}.json", crate::handoff::check(seat)))
+}
+
+/// The settings file Claude Code is given for one seat, for that run only
+/// (`--settings`): a status line that runs `exe status-line --file <file>`.
+/// Nothing is written to the person's own settings.
+pub fn status_line_settings(exe: &Path, kit: &Path, seat: &str) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(kit).map_err(|e| format!("the kit folder could not be made ({e})"))?;
+    let record = status_line_file(kit, seat);
+    // Forward slashes: Claude Code runs the command through a shell that may be bash.
+    let slashes = |p: &Path| p.display().to_string().replace('\\', "/");
+    let (exe, record) = (slashes(exe), slashes(&record));
+    if exe.contains('"') || record.contains('"') {
+        return Err("a path has a quote in it".into());
+    }
+    let command = format!("\"{exe}\" status-line --file \"{record}\"");
+    let name = format!("claude-status-{}.json", crate::handoff::check(seat));
+    let text = json!({ "statusLine": { "type": "command", "command": command, "padding": 0 } }).to_string();
+    crate::private::write_whole(kit, &name, &text)
+        .map_err(|e| format!("the kit file could not be written ({e})"))?;
+    Ok(kit.join(name))
+}
+
+/// What a seat's status line kept: the model and the plan's windows.
+#[derive(Clone, Debug, PartialEq)]
+pub struct StatusLine {
+    pub at: u64,
+    pub model_id: Option<String>,
+    pub model_name: Option<String>,
+    pub windows: Vec<Window>,
+}
+
+fn short(v: &Value) -> Option<String> {
+    let s: String = v.as_str()?.chars().filter(|c| !c.is_control()).take(60).collect();
+    (!s.trim().is_empty()).then(|| s.trim().to_string())
+}
+
+/// Reads what Claude Code hands a status line: only `model.id`,
+/// `model.display_name` and `rate_limits.{five_hour,seven_day}`; the rest
+/// (its folder, its conversation, its cost) is not kept.
+pub fn read_status_input(input: &str, now: SystemTime) -> Option<StatusLine> {
+    let v: Value = serde_json::from_str(input.trim()).ok()?;
+    let mut windows = Vec::new();
+    for (key, name) in [("five_hour", "5 hours"), ("seven_day", "7 days")] {
+        let w = &v["rate_limits"][key];
+        if let Some(used) = percent(&w["used_percentage"]) {
+            windows.push(Window { name: name.into(), used_percent: used, resets_at: when(&w["resets_at"]) });
+        }
+    }
+    Some(StatusLine {
+        at: secs(now),
+        model_id: short(&v["model"]["id"]),
+        model_name: short(&v["model"]["display_name"]),
+        windows,
+    })
+}
+
+/// The line Claude Code shows under its prompt for that seat.
+pub fn status_words(s: &StatusLine) -> String {
+    let mut parts: Vec<String> = s.model_name.iter().cloned().collect();
+    for w in &s.windows {
+        parts.push(format!("{}: {:.0}% used", w.name, w.used_percent));
+    }
+    if s.windows.is_empty() {
+        parts.push("plan use not reported yet".into());
+    }
+    parts.join(" \u{b7} ")
+}
+
+fn status_json(s: &StatusLine) -> Value {
+    json!({
+        "at": s.at,
+        "model": { "id": s.model_id, "name": s.model_name },
+        "windows": s.windows.iter().map(|w| json!({ "name": w.name, "used_percent": w.used_percent, "resets_at": w.resets_at })).collect::<Vec<_>>(),
+    })
+}
+
+/// The `status-line` command: reads stdin, keeps the record, prints the line.
+/// A window not given this time keeps its last figure and time.
+pub fn status_line_command(file: &Path, input: &mut dyn Read, now: SystemTime) -> String {
+    let mut text = String::new();
+    let _ = input.take(MOST_INPUT).read_to_string(&mut text);
+    let Some(mut read) = read_status_input(&text, now) else {
+        return "Lillignode could not read this status".into();
+    };
+    if read.windows.is_empty() {
+        if let Some(before) = read_status_file(file).filter(|b| !b.windows.is_empty()) {
+            read.windows = before.windows;
+            read.at = before.at;
+        }
+    }
+    let words = status_words(&read);
+    if let (Some(dir), Some(name)) = (file.parent(), file.file_name()) {
+        let _ = std::fs::create_dir_all(dir);
+        let _ = crate::private::write_whole(dir, &name.to_string_lossy(), &status_json(&read).to_string());
+    }
+    words
+}
+
+/// A seat's kept status line, if it is there and whole.
+pub fn read_status_file(file: &Path) -> Option<StatusLine> {
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(file).ok()?).ok()?;
+    let windows = v["windows"]
+        .as_array()?
+        .iter()
+        .filter_map(|w| {
+            Some(Window {
+                name: short(&w["name"])?,
+                used_percent: percent(&w["used_percent"])?,
+                resets_at: w["resets_at"].as_u64(),
+            })
+        })
+        .collect();
+    Some(StatusLine {
+        at: v["at"].as_u64()?,
+        model_id: short(&v["model"]["id"]),
+        model_name: short(&v["model"]["name"]),
+        windows,
+    })
+}
+
+/// Claude Code's plan: the newest of its seats' status lines that has windows.
+pub fn claude_plan(files: &[PathBuf]) -> Plan {
+    let newest = files
+        .iter()
+        .filter_map(|f| read_status_file(f))
+        .filter(|s| !s.windows.is_empty())
+        .max_by_key(|s| s.at);
+    match newest {
+        Some(s) => Plan::Read {
+            windows: s.windows,
+            as_of: s.at,
+            read_from: "Claude Code's status line, in a seat Lillignode started".into(),
+            tier: None,
+        },
+        None if files.is_empty() => Plan::Unknown(
+            "No Claude Code here was started by Lillignode with the hub on, so none has reported its plan".into(),
+        ),
+        None => Plan::Unknown(
+            "Claude Code has not reported its plan yet: it does after its first answer in a seat Lillignode started"
+                .into(),
+        ),
+    }
+}
+
+// ---------- Codex: its session files ----------
+
+/// Codex's plan: the newest `token_count` line with `rate_limits` in its
+/// newest session files under `<home>/sessions`.
+pub fn codex_plan(home: &Path) -> Plan {
+    let sessions = home.join("sessions");
+    if !sessions.is_dir() {
+        return Plan::Unknown("Codex has no session files here yet, so it has not reported its plan".into());
+    }
+    let mut files: Vec<(SystemTime, PathBuf)> = Vec::new();
+    // sessions/YYYY/MM/DD/rollout-*.jsonl, newest folders first.
+    let sorted_dirs = |d: &Path| {
+        let mut v: Vec<PathBuf> = std::fs::read_dir(d)
+            .map(|r| r.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect())
+            .unwrap_or_default();
+        v.sort();
+        v.reverse();
+        v
+    };
+    'out: for y in sorted_dirs(&sessions) {
+        for m in sorted_dirs(&y) {
+            for d in sorted_dirs(&m) {
+                for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+                    let p = e.path();
+                    let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                    if name.starts_with("rollout-") && name.ends_with(".jsonl") {
+                        let t = e.metadata().and_then(|m| m.modified()).unwrap_or(UNIX_EPOCH);
+                        files.push((t, p));
+                    }
+                }
+                if files.len() >= CODEX_FILES {
+                    break 'out;
+                }
+            }
+        }
+    }
+    files.sort_by_key(|f| std::cmp::Reverse(f.0));
+    let mut best: Option<(u64, Vec<Window>, Option<String>)> = None;
+    for (_, f) in files.iter().take(CODEX_FILES) {
+        let Some(text) = tail(f) else { continue };
+        for line in
+            text.lines().rev().filter(|l| l.contains("\"token_count\"") && l.contains("\"rate_limits\""))
+        {
+            let Ok(v) = serde_json::from_str::<Value>(line) else { continue };
+            let limits = &v["payload"]["rate_limits"];
+            let (Some(at), true) = (when(&v["timestamp"]), v["payload"]["type"] == "token_count") else {
+                continue;
+            };
+            let mut windows = Vec::new();
+            for key in ["primary", "secondary"] {
+                let w = &limits[key];
+                if let (Some(used), Some(mins)) = (percent(&w["used_percent"]), w["window_minutes"].as_u64())
+                {
+                    windows.push(Window {
+                        name: span_name(mins),
+                        used_percent: used,
+                        resets_at: when(&w["resets_at"]),
+                    });
+                }
+            }
+            if !windows.is_empty() && best.as_ref().is_none_or(|b| at > b.0) {
+                best = Some((at, windows, short(&limits["plan_type"])));
+            }
+            break;
+        }
+    }
+    match best {
+        Some((as_of, windows, tier)) => {
+            Plan::Read { windows, as_of, read_from: "Codex's own session files".into(), tier }
+        }
+        None => Plan::Unknown("Codex's session files here hold no plan figure yet".into()),
+    }
+}
+
+// ---------- Grok Build: its log ----------
+
+/// Grok Build's plan: the newest `billing: fetched credits config` line in
+/// `<home>/logs/unified.jsonl`. Only `creditUsagePercent` and
+/// `currentPeriod` are read; any other shape is Unknown.
+pub fn grok_plan(home: &Path) -> Plan {
+    let log = home.join("logs").join("unified.jsonl");
+    let Some(text) = tail(&log) else {
+        return Plan::Unknown("Grok Build has no log here, so it has not reported its plan".into());
+    };
+    let found = text.lines().rev().filter(|l| l.contains("billing: fetched credits config")).find_map(|l| {
+        let v: Value = serde_json::from_str(l).ok()?;
+        (v["msg"] == "billing: fetched credits config").then_some(v)
+    });
+    let Some(v) = found else {
+        return Plan::Unknown(
+            "Grok Build's log holds no plan figure yet: it writes one when it starts and after each turn"
+                .into(),
+        );
+    };
+    let config = &v["ctx"]["config"];
+    let (Some(used), Some(as_of)) = (percent(&config["creditUsagePercent"]), when(&v["ts"])) else {
+        return Plan::Unknown("Grok Build's log line was not in the shape Lillignode reads".into());
+    };
+    let period = &config["currentPeriod"];
+    let name = match period["type"].as_str() {
+        Some("USAGE_PERIOD_TYPE_WEEKLY") => "week",
+        Some("USAGE_PERIOD_TYPE_MONTHLY") => "month",
+        _ => "period",
+    };
+    Plan::Read {
+        windows: vec![Window { name: name.into(), used_percent: used, resets_at: when(&period["end"]) }],
+        as_of,
+        read_from: "Grok Build's own log (a log line, which a new Grok Build may change)".into(),
+        tier: short(&v["ctx"]["subscriptionTier"]),
+    }
+}
+
+/// An agent program's own folder: `var`, else `~/<dir>`.
+pub fn own_home(var: &str, dir: &str) -> PathBuf {
+    std::env::var_os(var)
+        .filter(|d| !d.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| crate::agent_settings::home().join(dir))
+}
+
+// ---------- Inventory ----------
+
+/// Every section of an agent's inventory, read from its own files.
+pub fn inventory(kind_name: &str, folder: &Path) -> Inventory {
+    use crate::agent_settings as s;
+    let own = match kind_name {
+        "Claude Code" => Some(own_home("CLAUDE_CONFIG_DIR", ".claude")),
+        "Codex" => Some(own_home("CODEX_HOME", ".codex")),
+        _ => None,
+    };
+    let named = |list: Vec<s::Named>| {
+        list.into_iter().map(|n| Item { name: n.name, whose: n.whose.to_string(), what: n.what }).collect()
+    };
+    let not_read = |what: &str| Some(format!("Lillignode does not know where {kind_name} keeps its {what}"));
+    let section = |id, title, read_from, got: Result<Vec<Item>, Option<String>>| match got {
+        Ok(items) => Section { id, title, items, read_from, problem: None },
+        Err(problem) => Section { id, title, items: Vec::new(), read_from, problem },
+    };
+    let plugins = match (kind_name, &own) {
+        ("Claude Code", Some(own)) => Ok(s::claude_plugins(own)
+            .into_iter()
+            .map(|(name, state)| Item { name, whose: "its own folder".into(), what: state.into() })
+            .collect()),
+        _ => Err(not_read("plugins")),
+    };
+    let servers = s::own_servers(kind_name, folder)
+        .map(|list| {
+            list.into_iter()
+                .map(|v| Item {
+                    name: v.name,
+                    whose: v.scope,
+                    what: format!("{} \u{b7} {}", v.state, v.program),
+                })
+                .collect()
+        })
+        .map_err(Some);
+    vec![
+        section("plugins", "Plugins", "its settings and installed plugins", plugins),
+        section(
+            "skills",
+            "Skills",
+            "its skills folders",
+            own.as_deref().map(|o| named(s::skills(kind_name, folder, o))).ok_or_else(|| not_read("skills")),
+        ),
+        section(
+            "hooks",
+            "Hooks",
+            "its settings files",
+            own.as_deref().map(|o| named(s::hooks(kind_name, folder, o))).ok_or_else(|| not_read("hooks")),
+        ),
+        section(
+            "tasks",
+            "Scheduled tasks",
+            "its scheduled-tasks folder and this project's workflows",
+            Ok(named(s::tasks(kind_name, folder, own.as_deref().unwrap_or(Path::new(""))))),
+        ),
+        section("servers", "Tool servers", "its settings files", servers),
+    ]
+}
+
+// ---------- As the page reads it ----------
+
+fn plan_json(p: &VendorPlan) -> Value {
+    match &p.plan {
+        Plan::Read { windows, as_of, read_from, tier } => json!({
+            "vendor": p.vendor, "kind_name": p.kind_name, "known": true,
+            "windows": windows.iter().map(|w| json!({
+                "name": w.name,
+                "used_percent": w.used_percent,
+                "left_percent": (100.0 - w.used_percent).max(0.0),
+                "resets_at": w.resets_at.map(|t| t.saturating_mul(1000)),
+            })).collect::<Vec<_>>(),
+            "as_of": as_of.saturating_mul(1000), "read_from": read_from, "tier": tier,
+        }),
+        Plan::Unknown(why) => json!({
+            "vendor": p.vendor, "kind_name": p.kind_name, "known": false, "why": why,
+        }),
+    }
+}
+
+/// The hub as the page reads it. Times are milliseconds since 1970.
+pub fn to_json(hub: &HubCopy) -> Value {
+    json!({
+        "read_at": hub.read_at.saturating_mul(1000),
+        "plans": hub.plans.iter().map(plan_json).collect::<Vec<_>>(),
+        "projects": hub.projects.iter().map(|p| json!({
+            "folder": p.folder_shown, "agents": p.agents, "dollars": p.dollars, "not_counted": p.not_counted,
+        })).collect::<Vec<_>>(),
+        "inventories": hub.inventories.iter().map(|(agent, inv)| json!({
+            "agent": agent,
+            "sections": inv.iter().map(|s| json!({
+                "id": s.id, "title": s.title, "read_from": s.read_from, "problem": s.problem,
+                "count": s.problem.is_none().then_some(s.items.len()),
+                "items": s.items.iter().map(|i| json!({ "name": i.name, "whose": i.whose, "what": i.what })).collect::<Vec<_>>(),
+            })).collect::<Vec<_>>(),
+        })).collect::<Vec<_>>(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    fn temp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("lillignode-hub-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn at(s: u64) -> SystemTime {
+        UNIX_EPOCH + Duration::from_secs(s)
+    }
+
+    #[test]
+    fn times_in_rfc3339_are_read_and_others_are_not() {
+        assert_eq!(rfc3339("1970-01-01T00:00:00Z"), Some(0));
+        assert_eq!(rfc3339("2026-12-06T17:56:18.583+00:00"), Some(1_796_579_778));
+        assert_eq!(rfc3339("2026-12-06T18:56:18+01:00"), Some(1_796_579_778));
+        assert_eq!(rfc3339("2026-12-06T21:46:54.221Z"), Some(1_796_593_614));
+        for bad in [
+            "",
+            "2026-12-06",
+            "2026-13-06T00:00:00Z",
+            "2026-12-06 17:56:18Z",
+            "2026-12-06T17:56:18",
+            "yesterday",
+        ] {
+            assert_eq!(rfc3339(bad), None, "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_status_line_keeps_the_model_and_windows_and_drops_the_rest() {
+        let input = r#"{"session_id":"s","cwd":"C:\\w","transcript_path":"t","cost":{"total_cost_usd":1.5},
+            "model":{"id":"claude-haiku-5-5","display_name":"Haiku 5.5"},
+            "rate_limits":{"five_hour":{"used_percentage":23,"resets_at":1796600000},
+                           "seven_day":{"used_percentage":41.5,"resets_at":"2026-12-10T00:00:00Z"}}}"#;
+        let s = read_status_input(input, at(100)).unwrap();
+        assert_eq!(s.model_id.as_deref(), Some("claude-haiku-5-5"));
+        assert_eq!(s.model_name.as_deref(), Some("Haiku 5.5"));
+        assert_eq!(s.windows.len(), 2);
+        assert_eq!(
+            s.windows[0],
+            Window { name: "5 hours".into(), used_percent: 23.0, resets_at: Some(1_796_600_000) }
+        );
+        assert_eq!(s.windows[1].resets_at, rfc3339("2026-12-10T00:00:00Z"));
+        assert_eq!(status_words(&s), "Haiku 5.5 \u{b7} 5 hours: 23% used \u{b7} 7 days: 42% used");
+        // A share out of range, or not a number, is not a window.
+        let odd =
+            r#"{"rate_limits":{"five_hour":{"used_percentage":140},"seven_day":{"used_percentage":"9"}}}"#;
+        assert!(read_status_input(odd, at(1)).unwrap().windows.is_empty());
+        assert!(read_status_input("not json", at(1)).is_none());
+    }
+
+    #[test]
+    fn the_status_line_command_keeps_a_record_and_the_last_windows() {
+        let dir = temp("line");
+        let file = dir.join("status-line-x.json");
+        let first = r#"{"model":{"id":"opus","display_name":"Opus 5.5"},"rate_limits":{"five_hour":{"used_percentage":10,"resets_at":500}}}"#;
+        let words = status_line_command(&file, &mut first.as_bytes(), at(100));
+        assert_eq!(words, "Opus 5.5 \u{b7} 5 hours: 10% used");
+        // The model changed and no windows came this time: the model is new,
+        // the windows and their time are the last ones given.
+        let second = r#"{"model":{"id":"claude-haiku-5-5","display_name":"Haiku 5.5"}}"#;
+        status_line_command(&file, &mut second.as_bytes(), at(200));
+        let kept = read_status_file(&file).unwrap();
+        assert_eq!(kept.model_id.as_deref(), Some("claude-haiku-5-5"));
+        assert_eq!((kept.at, kept.windows.len()), (100, 1));
+        assert_eq!(
+            claude_plan(std::slice::from_ref(&file)),
+            Plan::Read {
+                windows: kept.windows.clone(),
+                as_of: 100,
+                read_from: "Claude Code's status line, in a seat Lillignode started".into(),
+                tier: None
+            }
+        );
+        assert!(matches!(claude_plan(&[]), Plan::Unknown(_)));
+        assert!(matches!(claude_plan(&[dir.join("none.json")]), Plan::Unknown(_)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_settings_for_a_seat_name_the_command_and_its_file() {
+        let dir = temp("settings");
+        let file =
+            status_line_settings(Path::new(r"C:\Program Files\L\lillignode.exe"), &dir, "cc (work)").unwrap();
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+        let command = v["statusLine"]["command"].as_str().unwrap();
+        assert!(
+            command.starts_with("\"C:/Program Files/L/lillignode.exe\" status-line --file \""),
+            "{command}"
+        );
+        assert!(command.ends_with(&format!(
+            "{}\"",
+            status_line_file(&dir, "cc (work)").display().to_string().replace('\\', "/")
+        )));
+        assert_eq!(v["statusLine"]["type"], "command");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn codex_is_read_from_its_newest_session_line() {
+        let home = temp("codex");
+        assert!(matches!(codex_plan(&home), Plan::Unknown(_)));
+        let day = home.join("sessions").join("2026").join("12").join("06");
+        std::fs::create_dir_all(&day).unwrap();
+        let line = |ts: &str, used: f64| {
+            format!(
+                r#"{{"timestamp":"{ts}","type":"event_msg","payload":{{"type":"token_count","info":{{}},"rate_limits":{{"limit_id":"codex","primary":{{"used_percent":{used},"window_minutes":300,"resets_at":1796598568}},"secondary":{{"used_percent":1.0,"window_minutes":10080,"resets_at":1796963019}},"plan_type":"plus"}}}}}}"#
+            )
+        };
+        let meta = r#"{"timestamp":"2026-12-06T21:46:46.477Z","type":"session_meta","payload":{"id":"x"}}"#;
+        let text = format!(
+            "{meta}\n{}\n{}\nnot json\n",
+            line("2026-12-06T21:46:50.000Z", 1.0),
+            line("2026-12-06T21:46:54.221Z", 2.0)
+        );
+        std::fs::write(day.join("rollout-2026-12-06T15-46-13-a.jsonl"), text).unwrap();
+        match codex_plan(&home) {
+            Plan::Read { windows, as_of, tier, .. } => {
+                assert_eq!(as_of, 1_796_593_614);
+                assert_eq!(tier.as_deref(), Some("plus"));
+                assert_eq!(
+                    windows[0],
+                    Window { name: "5 hours".into(), used_percent: 2.0, resets_at: Some(1_796_598_568) }
+                );
+                assert_eq!(windows[1].name, "7 days");
+            }
+            other => panic!("{other:?}"),
+        }
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn grok_is_read_from_its_log_strictly() {
+        let home = temp("grok");
+        assert!(matches!(grok_plan(&home), Plan::Unknown(_)));
+        std::fs::create_dir_all(home.join("logs")).unwrap();
+        let good = r#"{"ts":"2026-12-05T18:43:56.332Z","msg":"billing: fetched credits config","ctx":{"config":{"creditUsagePercent":93.0,"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","start":"2026-11-29T17:56:18.583+00:00","end":"2026-12-06T17:56:18.583+00:00"}},"subscriptionTier":"SuperGrok"}}"#;
+        let other = r#"{"ts":"2026-12-05T18:44:00.000Z","msg":"turn.complete"}"#;
+        std::fs::write(home.join("logs").join("unified.jsonl"), format!("{good}\n{other}\n")).unwrap();
+        match grok_plan(&home) {
+            Plan::Read { windows, as_of, tier, .. } => {
+                assert_eq!(as_of, rfc3339("2026-12-05T18:43:56.332Z").unwrap());
+                assert_eq!(tier.as_deref(), Some("SuperGrok"));
+                assert_eq!(
+                    windows,
+                    vec![Window { name: "week".into(), used_percent: 93.0, resets_at: Some(1_796_579_778) }]
+                );
+            }
+            other => panic!("{other:?}"),
+        }
+        // A newer line of another shape is Unknown, never the older figure, never zero.
+        let odd = r#"{"ts":"2026-12-05T19:00:00.000Z","msg":"billing: fetched credits config","ctx":{"config":{"usage":93}}}"#;
+        std::fs::write(home.join("logs").join("unified.jsonl"), format!("{good}\n{odd}\n")).unwrap();
+        assert!(matches!(grok_plan(&home), Plan::Unknown(_)));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn an_inventory_has_every_section_and_says_what_it_could_not_read() {
+        let folder = temp("inventory");
+        let grok = inventory("Grok Build", &folder);
+        let ids: Vec<&str> = grok.iter().map(|s| s.id).collect();
+        assert_eq!(ids, ["plugins", "skills", "hooks", "tasks", "servers"]);
+        assert!(grok[0].problem.is_some() && grok[4].problem.is_some());
+        std::fs::create_dir_all(folder.join(".github").join("workflows")).unwrap();
+        std::fs::write(folder.join(".github").join("workflows").join("ci.yml"), "on: push").unwrap();
+        let grok = inventory("Grok Build", &folder);
+        assert_eq!(
+            grok[3].items,
+            vec![Item {
+                name: "ci.yml".into(),
+                whose: "this project".into(),
+                what: "a GitHub workflow".into()
+            }]
+        );
+        let shown = to_json(&HubCopy { inventories: vec![(3, grok)], ..HubCopy::default() });
+        let sections = &shown["inventories"][0]["sections"];
+        assert_eq!(shown["inventories"][0]["agent"], 3);
+        assert_eq!(sections[0]["count"], Value::Null, "a section not read has no count");
+        assert_eq!(sections[3]["count"], 1);
+        let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn a_plan_as_the_page_reads_it_says_what_is_left() {
+        let hub = HubCopy {
+            plans: vec![
+                VendorPlan {
+                    vendor: "OpenAI",
+                    kind_name: "Codex",
+                    plan: Plan::Read {
+                        windows: vec![Window {
+                            name: "5 hours".into(),
+                            used_percent: 30.0,
+                            resets_at: Some(10),
+                        }],
+                        as_of: 5,
+                        read_from: "here".into(),
+                        tier: None,
+                    },
+                },
+                VendorPlan { vendor: "xAI", kind_name: "Grok Build", plan: Plan::Unknown("why".into()) },
+            ],
+            ..HubCopy::default()
+        };
+        let v = to_json(&hub);
+        assert_eq!(v["plans"][0]["windows"][0]["left_percent"], 70.0);
+        assert_eq!(v["plans"][0]["windows"][0]["resets_at"], 10_000);
+        assert_eq!(v["plans"][0]["as_of"], 5000);
+        assert_eq!(v["plans"][1]["known"], false);
+        assert_eq!(v["plans"][1]["why"], "why");
+        assert!(v["plans"][1].get("windows").is_none(), "Unknown carries no figure");
+    }
+}
