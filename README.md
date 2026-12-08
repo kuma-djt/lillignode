@@ -98,6 +98,8 @@ To use Lillignode as a terminal program only, as in 0.3, put `{ "page": false }`
 
 On the first screen (or the menu key, then `g`), **g** opens a guided setup for Claude Code, Codex or Grok Build (`1`, `2`, `3`): what to type to install it, where to sign in, and a check Lillignode runs itself (`c`), which looks for the program and asks its own version and, where it can say, whether it is signed in (`claude auth status`, `codex login status`). `n` then starts it. You sign in inside the agent's own program, on your own plan or key; Lillignode never asks for, keeps or sees a key or password. After installing, open a new terminal: one opened before the install does not see the new program.
 
+On the page, Add to the crew shows an agent that is not on this computer by its name with Set up under it. Pressing it shows what the agent is, its maker's install line and a link to its instructions, and **Check again**, which looks for it again the way a new terminal would, so Lillignode need not be restarted. Signing in happens in the agent itself, the first time you start it.
+
 ## Using it
 
 **On Windows, use Windows Terminal.** In the classic console window, pasting into Claude Code does not work (with or without Lillignode). In VS Code's terminal Ctrl+Q belongs to VS Code, so use F12.
