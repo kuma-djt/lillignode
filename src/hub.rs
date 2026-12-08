@@ -358,36 +358,8 @@ pub fn codex_plan(home: &Path) -> Plan {
     if !sessions.is_dir() {
         return Plan::Unknown("Codex has no session files here yet, so it has not reported its plan".into());
     }
-    let mut files: Vec<(SystemTime, PathBuf)> = Vec::new();
-    // sessions/YYYY/MM/DD/rollout-*.jsonl, newest folders first.
-    let sorted_dirs = |d: &Path| {
-        let mut v: Vec<PathBuf> = std::fs::read_dir(d)
-            .map(|r| r.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect())
-            .unwrap_or_default();
-        v.sort();
-        v.reverse();
-        v
-    };
-    'out: for y in sorted_dirs(&sessions) {
-        for m in sorted_dirs(&y) {
-            for d in sorted_dirs(&m) {
-                for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
-                    let p = e.path();
-                    let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                    if name.starts_with("rollout-") && name.ends_with(".jsonl") {
-                        let t = e.metadata().and_then(|m| m.modified()).unwrap_or(UNIX_EPOCH);
-                        files.push((t, p));
-                    }
-                }
-                if files.len() >= CODEX_FILES {
-                    break 'out;
-                }
-            }
-        }
-    }
-    files.sort_by_key(|f| std::cmp::Reverse(f.0));
     let mut best: Option<(u64, Vec<Window>, Option<String>)> = None;
-    for (_, f) in files.iter().take(CODEX_FILES) {
+    for f in &codex_files(&sessions) {
         let Some(text) = tail(f) else { continue };
         for line in
             text.lines().rev().filter(|l| l.contains("\"token_count\"") && l.contains("\"rate_limits\""))
@@ -421,6 +393,70 @@ pub fn codex_plan(home: &Path) -> Plan {
         }
         None => Plan::Unknown("Codex's session files here hold no plan figure yet".into()),
     }
+}
+
+/// Codex's newest session files (`sessions/YYYY/MM/DD/rollout-*.jsonl`),
+/// newest first, at most [`CODEX_FILES`].
+fn codex_files(sessions: &Path) -> Vec<PathBuf> {
+    let sorted_dirs = |d: &Path| {
+        let mut v: Vec<PathBuf> = std::fs::read_dir(d)
+            .map(|r| r.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect())
+            .unwrap_or_default();
+        v.sort();
+        v.reverse();
+        v
+    };
+    let mut files: Vec<(SystemTime, PathBuf)> = Vec::new();
+    'out: for y in sorted_dirs(sessions) {
+        for m in sorted_dirs(&y) {
+            for d in sorted_dirs(&m) {
+                for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+                    let p = e.path();
+                    let name = p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                    if name.starts_with("rollout-") && name.ends_with(".jsonl") {
+                        let t = e.metadata().and_then(|m| m.modified()).unwrap_or(UNIX_EPOCH);
+                        files.push((t, p));
+                    }
+                }
+                if files.len() >= CODEX_FILES {
+                    break 'out;
+                }
+            }
+        }
+    }
+    files.sort_by_key(|f| std::cmp::Reverse(f.0));
+    files.into_iter().take(CODEX_FILES).map(|(_, p)| p).collect()
+}
+
+/// The model a Codex seat started in `folder` runs: the newest turn Codex
+/// recorded for that folder in its newest session files. Codex names its
+/// model there even when its settings name none.
+pub fn codex_model(home: &Path, folder: &Path) -> Option<String> {
+    let same = |cwd: &str| {
+        let plain = |p: &Path| p.display().to_string().trim_end_matches(['\\', '/']).to_lowercase();
+        plain(Path::new(cwd)) == plain(folder)
+    };
+    codex_files(&home.join("sessions")).iter().find_map(|f| {
+        tail(f)?.lines().rev().filter(|l| l.contains("\"turn_context\"")).find_map(|l| {
+            let v: Value = serde_json::from_str(l).ok()?;
+            let p = &v["payload"];
+            (v["type"] == "turn_context" && p["cwd"].as_str().is_some_and(same))
+                .then(|| short(&p["model"]))?
+        })
+    })
+}
+
+/// The model Grok Build last said it runs: its log's newest
+/// `model changed` line, which it writes when it starts and on a change.
+pub fn grok_model(home: &Path) -> Option<String> {
+    tail(&home.join("logs").join("unified.jsonl"))?
+        .lines()
+        .rev()
+        .filter(|l| l.contains("\"model changed\""))
+        .find_map(|l| {
+            let v: Value = serde_json::from_str(l).ok()?;
+            (v["msg"] == "model changed").then(|| short(&v["ctx"]["model"]))?
+        })
 }
 
 // ---------- Grok Build: its log ----------
@@ -728,6 +764,56 @@ mod tests {
         let odd = r#"{"ts":"2026-12-05T19:00:00.000Z","msg":"billing: fetched credits config","ctx":{"config":{"usage":93}}}"#;
         std::fs::write(home.join("logs").join("unified.jsonl"), format!("{good}\n{odd}\n")).unwrap();
         assert!(matches!(grok_plan(&home), Plan::Unknown(_)));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_codex_seats_model_is_its_folders_newest_turn() {
+        let home = temp("codex-model");
+        let work = home.join("Work");
+        assert_eq!(codex_model(&home, &work), None, "no session files: not reported");
+        let day = home.join("sessions").join("2026").join("12").join("08");
+        std::fs::create_dir_all(&day).unwrap();
+        let turn = |cwd: &Path, model: &str| {
+            let cwd = serde_json::to_string(&cwd.display().to_string()).unwrap();
+            format!(
+                r#"{{"timestamp":"2026-12-08T06:13:00Z","type":"turn_context","payload":{{"cwd":{cwd},"model":"{model}"}}}}"#
+            )
+        };
+        let elsewhere = home.join("other");
+        let text = format!(
+            "{}\n{}\n{}\n",
+            turn(&work, "gpt-old"),
+            turn(&work, "gpt-6.2-sol"),
+            turn(&elsewhere, "gpt-x")
+        );
+        std::fs::write(day.join("rollout-2026-12-08T00-13-00-a.jsonl"), text).unwrap();
+        assert_eq!(codex_model(&home, &work).as_deref(), Some("gpt-6.2-sol"), "its own folder's newest turn");
+        let other_case = PathBuf::from(work.display().to_string().to_uppercase());
+        assert_eq!(
+            codex_model(&home, &other_case).as_deref(),
+            Some("gpt-6.2-sol"),
+            "the same folder written another way"
+        );
+        assert_eq!(codex_model(&home, &home.join("none")), None, "no turn in that folder");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn grok_builds_model_is_its_logs_newest_model_line() {
+        let home = temp("grok-model");
+        assert_eq!(grok_model(&home), None);
+        std::fs::create_dir_all(home.join("logs")).unwrap();
+        let line = |m: &str| {
+            format!(r#"{{"ts":"2026-12-08T06:12:24.582Z","msg":"model changed","ctx":{{"model":"{m}"}}}}"#)
+        };
+        let other = r#"{"ts":"2026-12-08T06:12:25.000Z","msg":"turn.complete","ctx":{"model":"not this"}}"#;
+        std::fs::write(
+            home.join("logs").join("unified.jsonl"),
+            format!("{}\n{}\n{other}\n", line("grok-4.6"), line("grok-4.7")),
+        )
+        .unwrap();
+        assert_eq!(grok_model(&home).as_deref(), Some("grok-4.7"));
         let _ = std::fs::remove_dir_all(&home);
     }
 

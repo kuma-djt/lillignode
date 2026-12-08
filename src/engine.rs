@@ -439,6 +439,8 @@ struct Hub {
     copy: crate::hub::HubCopy,
     /// Each Claude Code agent's status line, as last kept.
     lines: std::collections::HashMap<AgentKey, crate::hub::StatusLine>,
+    /// The model a Codex or Grok Build agent runs, from its own records.
+    models: std::collections::HashMap<AgentKey, (String, &'static str)>,
 }
 
 const FOR_INFORMATION: &str = "[From Lillignode, for your information; nothing to do] ";
@@ -1632,8 +1634,13 @@ impl<B: AgentBackend> Engine<B> {
     pub fn use_hub(&mut self, state: &std::path::Path, exe: std::path::PathBuf) {
         let kit = state.join("kit");
         self.ws.give_status_line(exe, kit.clone());
-        self.hub =
-            Some(Hub { kit, read: None, copy: crate::hub::HubCopy::default(), lines: Default::default() });
+        self.hub = Some(Hub {
+            kit,
+            read: None,
+            copy: crate::hub::HubCopy::default(),
+            lines: Default::default(),
+            models: Default::default(),
+        });
     }
 
     /// Reads the hub's plans, status lines and inventories again, at most
@@ -1660,6 +1667,33 @@ impl<B: AgentBackend> Engine<B> {
                     == k
             })
         };
+        // Codex and Grok Build keep one record for every agent of theirs, so a
+        // model read there is given to an agent only when no other could own it.
+        hub.models.clear();
+        let kind_of = |e: &crate::workspace::Entry| {
+            crate::agent_settings::model_kind(e.kind().shown_name(&e.saved.command), &e.saved.command)
+        };
+        let codex_home = crate::hub::own_home("CODEX_HOME", ".codex");
+        let grok_home = crate::hub::own_home("GROK_HOME", ".grok");
+        for e in entries.iter().filter(|e| e.is_running()) {
+            let alone = |same_folder: bool| {
+                entries
+                    .iter()
+                    .filter(|o| o.is_running() && kind_of(o) == kind_of(e))
+                    .filter(|o| !same_folder || o.saved.folder == e.saved.folder)
+                    .count()
+                    == 1
+            };
+            let model = match kind_of(e) {
+                "Codex" if alone(true) => crate::hub::codex_model(&codex_home, &e.saved.folder)
+                    .map(|m| (m, "its newest session file for this folder")),
+                "Grok Build" if alone(false) => crate::hub::grok_model(&grok_home).map(|m| (m, "its log")),
+                _ => None,
+            };
+            if let Some(m) = model {
+                hub.models.insert(e.key(), m);
+            }
+        }
         let mut plans = Vec::new();
         if kinds("Claude Code") {
             plans.push(crate::hub::VendorPlan {
@@ -2667,6 +2701,9 @@ impl<B: AgentBackend> Engine<B> {
         let live = self.hub.as_ref().and_then(|h| h.lines.get(&e.key())).and_then(|l| l.model_id.clone());
         if let Some(model) = live {
             return Some((model, "its status line"));
+        }
+        if let Some(m) = self.hub.as_ref().and_then(|h| h.models.get(&e.key())) {
+            return Some(m.clone());
         }
         self.models
             .get(&e.key())
