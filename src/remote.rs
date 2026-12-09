@@ -16,6 +16,7 @@ use serde_json::{json, Value};
 use crate::agent::{AgentBackend, AgentEvent, AgentId, AgentSpec, Exit, Size, StartError};
 use crate::host::{b64_decode, b64_encode, Address, VERSION};
 use crate::local::LocalAgents;
+use crate::seat_key::{HostTicket, Proven};
 
 /// How long a start may take the host to answer.
 const START_WITHIN: Duration = Duration::from_secs(15);
@@ -40,6 +41,16 @@ pub struct RemoteAgents {
     pub warning: Option<String>,
     /// The host has ended: every start from now on fails at once.
     host_gone: bool,
+    /// Whether the host holds seats' keys ("ties" in its welcome), and why
+    /// not when it said so. A host from before ties says nothing.
+    ties: Result<(), Option<String>>,
+    /// The seat the next start is for: the one a ticket was last given for.
+    seat_next: Option<String>,
+    /// Agents given back running whose connector holds no key their seat's
+    /// ticket stands for.
+    untied_back: HashSet<AgentId>,
+    /// Seats whose connector the host's desk refused, not yet taken.
+    refused: Arc<Mutex<Vec<String>>>,
 }
 
 /// Why the window could not attach to the background host.
@@ -110,6 +121,15 @@ impl RemoteAgents {
             return Err(Refusal::NoAnswer("the background host did not answer as expected".into()));
         }
         let running_at_attach = welcome["running"].as_u64().unwrap_or(0) as usize;
+        let ties = match welcome["ties"].as_u64() {
+            Some(1) => Ok(()),
+            Some(_) => {
+                Err(Some(welcome["ties_why"].as_str().unwrap_or("its key pipe did not open").to_string()))
+            }
+            None => Err(None),
+        };
+        let refused = Arc::new(Mutex::new(Vec::new()));
+        let refused_seen = refused.clone();
         let (reply_tx, replies) = mpsc::channel();
         let gone = Arc::new(Mutex::new(HashSet::new()));
         let gone_seen = gone.clone();
@@ -135,6 +155,8 @@ impl RemoteAgents {
                     gone_seen.lock().unwrap_or_else(|p| p.into_inner()).insert(id);
                     let code = v["code"].as_u64().and_then(|c| u32::try_from(c).ok()).unwrap_or(u32::MAX);
                     let _ = events.send(AgentEvent::Exited(id, Exit { code }).into());
+                } else if let Some(seat) = v["refused_key"].as_str() {
+                    refused_seen.lock().unwrap_or_else(|p| p.into_inner()).push(seat.to_string());
                 } else if reply_tx.send(v).is_err() {
                     break;
                 }
@@ -159,11 +181,45 @@ impl RemoteAgents {
             running_at_attach,
             warning: None,
             host_gone: false,
+            ties,
+            seat_next: None,
+            untied_back: HashSet::new(),
+            refused,
         })
     }
 
+    /// One line to the host, in one write.
     fn say(&mut self, v: Value) -> std::io::Result<()> {
-        writeln!(self.stream, "{v}")
+        self.stream.write_all(
+            format!(
+                "{v}
+"
+            )
+            .as_bytes(),
+        )
+    }
+
+    /// Sends a request named `field` and waits for the host's reply to it:
+    /// the first line whose `reply` is this request's number. None if the
+    /// host does not answer in time or has ended.
+    fn ask(&mut self, field: &str, reply: &str, mut v: Value) -> Option<Value> {
+        if self.host_gone {
+            return None;
+        }
+        let request = self.next_request;
+        self.next_request += 1;
+        v[field] = json!(request);
+        self.say(v).ok()?;
+        loop {
+            let v = self.replies.recv_timeout(START_WITHIN).ok()?;
+            if v["host_gone"] == true {
+                self.host_gone = true;
+                return None;
+            }
+            if v[reply].as_u64() == Some(request) {
+                return Some(v);
+            }
+        }
     }
 }
 
@@ -185,11 +241,16 @@ impl AgentBackend for RemoteAgents {
         }
         let request = self.next_request;
         self.next_request += 1;
-        self.say(json!({
+        let seat = self.seat_next.take();
+        let mut asked = json!({
             "start": request, "command": spec.command, "args": spec.args,
             "folder": spec.folder, "rows": size.rows, "cols": size.cols,
-        }))
-        .map_err(|e| StartError::Failed(format!("the background host could not be reached ({e})")))?;
+        });
+        if let Some(seat) = &seat {
+            asked["seat"] = json!(seat);
+        }
+        self.say(asked)
+            .map_err(|e| StartError::Failed(format!("the background host could not be reached ({e})")))?;
         loop {
             let v = self
                 .replies
@@ -203,6 +264,9 @@ impl AgentBackend for RemoteAgents {
                 let id = AgentId(v["id"].as_u64().and_then(|n| u32::try_from(n).ok()).unwrap_or(0));
                 if v["back"] == true {
                     self.back.insert(id);
+                    if seat.is_some() && v["mark"].is_null() {
+                        self.untied_back.insert(id);
+                    }
                 }
                 self.live.lock().unwrap_or_else(|p| p.into_inner()).insert(id);
                 return Ok(id);
@@ -246,6 +310,49 @@ impl AgentBackend for RemoteAgents {
 
     fn keeps_running(&self) -> bool {
         true
+    }
+
+    fn ticket(&mut self, seat: &str, command: &str, folder: &Path) -> HostTicket {
+        self.seat_next = None;
+        if let Err(why) = &self.ties {
+            return HostTicket::NoTies(why.clone());
+        }
+        let asked = json!({ "seat": seat, "command": command, "folder": folder });
+        let Some(v) = self.ask("ticket", "ticket", asked) else {
+            return HostTicket::NoTies(Some("the background host did not answer".into()));
+        };
+        if v["running"] == true {
+            return HostTicket::StillRunning;
+        }
+        match (v["pipe"].as_str(), v["is"].as_str(), v["mark"].as_str()) {
+            (Some(pipe), Some(ticket), Some(mark)) => {
+                self.seat_next = Some(seat.to_string());
+                HostTicket::Given { pipe: pipe.into(), ticket: ticket.into(), mark: mark.into() }
+            }
+            _ => HostTicket::NoTies(Some(
+                v["no"].as_str().unwrap_or("the background host gave no ticket").into(),
+            )),
+        }
+    }
+
+    fn prove(&mut self, seat: &str, id: &str, text: &str, proof: &str) -> Proven {
+        if self.ties.is_err() {
+            return Proven::No;
+        }
+        let asked = json!({ "seat": seat, "id": id, "text": text, "proof": proof });
+        match self.ask("prove", "proven", asked) {
+            Some(v) if v["why"] == "seen" => Proven::Seen,
+            Some(v) => v["mark"].as_str().map_or(Proven::No, |m| Proven::Mark(m.into())),
+            None => Proven::No,
+        }
+    }
+
+    fn back_untied(&self, id: AgentId) -> bool {
+        self.untied_back.contains(&id)
+    }
+
+    fn refused_keys(&mut self) -> Vec<String> {
+        std::mem::take(&mut *self.refused.lock().unwrap_or_else(|p| p.into_inner()))
     }
 }
 
@@ -305,6 +412,30 @@ impl<E: From<AgentEvent> + Send + 'static> AgentBackend for Agents<E> {
             Agents::Host(a) => a.keeps_running(),
         }
     }
+    fn ticket(&mut self, seat: &str, command: &str, folder: &Path) -> HostTicket {
+        match self {
+            Agents::Here(a) => a.ticket(seat, command, folder),
+            Agents::Host(a) => a.ticket(seat, command, folder),
+        }
+    }
+    fn prove(&mut self, seat: &str, id: &str, text: &str, proof: &str) -> Proven {
+        match self {
+            Agents::Here(a) => a.prove(seat, id, text, proof),
+            Agents::Host(a) => a.prove(seat, id, text, proof),
+        }
+    }
+    fn back_untied(&self, id: AgentId) -> bool {
+        match self {
+            Agents::Here(a) => a.back_untied(id),
+            Agents::Host(a) => a.back_untied(id),
+        }
+    }
+    fn refused_keys(&mut self) -> Vec<String> {
+        match self {
+            Agents::Here(a) => a.refused_keys(),
+            Agents::Host(a) => a.refused_keys(),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -328,5 +459,214 @@ mod tests {
         let id = agents.start(&spec, Size { rows: 24, cols: 80 }).unwrap();
         assert!(agents.pid(id).is_some_and(|p| p != std::process::id()));
         agents.close(id);
+    }
+
+    /// The agent's part, run by the host as a real agent: it reads its pipe
+    /// and ticket from the file the test wrote, asks for its key, and writes
+    /// a proof of two proposals ("p1", "p2") for the test to read. Then it
+    /// stays running, as an agent does.
+    #[test]
+    fn agent_helper() {
+        let Ok(dir) = std::env::var("LG_TEST_AGENT_DIR") else { return };
+        let dir = PathBuf::from(dir);
+        let given = std::fs::read_to_string(dir.join("ticket")).unwrap();
+        let (pipe, ticket) = given.split_once('\n').unwrap();
+        let said = match crate::seat_key::fetch(pipe, ticket.trim()) {
+            Ok(key) => ["p1", "p2"]
+                .iter()
+                .map(|id| format!("{id} {}\n", crate::seat_key::proof(&key, &format!("{id}\u{0}words"))))
+                .collect(),
+            Err(why) => format!("refused {why}\n"),
+        };
+        std::fs::write(dir.join("proofs.tmp"), said).unwrap();
+        std::fs::rename(dir.join("proofs.tmp"), dir.join("proofs")).unwrap();
+        std::thread::sleep(Duration::from_secs(60));
+    }
+
+    /// A real background host in a thread of this test, and a window
+    /// attached to it.
+    fn host_and_window(dir: &Path) -> (std::thread::JoinHandle<()>, Address) {
+        let state = dir.join("state");
+        std::fs::create_dir_all(&state).unwrap();
+        let given = vec![("LG_TEST_AGENT_DIR".to_string(), dir.display().to_string())];
+        let s = state.clone();
+        let host = std::thread::spawn(move || {
+            let _ = crate::host::serve(&s, Vec::new(), given);
+        });
+        let until = std::time::Instant::now() + Duration::from_secs(10);
+        loop {
+            if let Some(a) = Address::read(&state) {
+                return (host, a);
+            }
+            assert!(std::time::Instant::now() < until, "the host did not write its file");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    /// A window attached to the host. It answers its agents' terminal
+    /// questions as a window's terminal does: on Windows the pseudo-terminal
+    /// lets an agent start only once its cursor question is answered.
+    fn window(a: &Address) -> Result<RemoteAgents, Refusal> {
+        let (tx, rx) = mpsc::channel::<AgentEvent>();
+        let w = RemoteAgents::connect(a, tx)?;
+        let mut answer = w.stream.try_clone().expect("the window's connection");
+        std::thread::spawn(move || {
+            let mut screens = std::collections::HashMap::<AgentId, crate::terminal::Terminal>::new();
+            for event in rx {
+                if let AgentEvent::Output(id, bytes) = event {
+                    let replies = screens
+                        .entry(id)
+                        .or_insert_with(|| crate::terminal::Terminal::new(SIZE.rows, SIZE.cols))
+                        .feed(&bytes);
+                    if !replies.is_empty() {
+                        let line = format!(
+                            "{}
+",
+                            json!({ "send": id.0, "b": b64_encode(&replies) })
+                        );
+                        let _ = answer.write_all(line.as_bytes());
+                    }
+                }
+            }
+        });
+        Ok(w)
+    }
+
+    /// This test binary, as an agent: run through a shell, so the one that
+    /// asks for the key is the agent's child.
+    fn helper_spec(dir: &Path) -> AgentSpec {
+        let me = std::env::current_exe().unwrap().display().to_string();
+        #[cfg(windows)]
+        let (command, args) = (
+            "cmd".to_string(),
+            vec!["/d".into(), "/c".into(), me, "remote::tests::agent_helper".into(), "--exact".into()],
+        );
+        #[cfg(unix)]
+        let (command, args) =
+            ("sh".to_string(), vec!["-c".into(), "\"$0\" remote::tests::agent_helper --exact; :".into(), me]);
+        AgentSpec { command, args, folder: dir.to_path_buf() }
+    }
+
+    /// The ticket's pipe and ticket, where the helper reads them.
+    fn hand_over(dir: &Path, t: &HostTicket) -> String {
+        let HostTicket::Given { pipe, ticket, mark } = t else { panic!("no ticket was given: {t:?}") };
+        std::fs::write(dir.join("ticket"), format!("{pipe}\n{ticket}")).unwrap();
+        mark.clone()
+    }
+
+    fn proofs(dir: &Path) -> Vec<(String, String)> {
+        let until = std::time::Instant::now() + Duration::from_secs(20);
+        while !dir.join("proofs").exists() {
+            assert!(std::time::Instant::now() < until, "the agent wrote no proofs");
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        let text = std::fs::read_to_string(dir.join("proofs")).unwrap();
+        assert!(!text.starts_with("refused"), "the host's desk did not give the agent its key: {text}");
+        text.lines().filter_map(|l| l.split_once(' ')).map(|(a, b)| (a.to_string(), b.to_string())).collect()
+    }
+
+    fn scratch(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("lg-tie-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    const SEAT: &str = "helper (here)";
+    const SIZE: Size = Size { rows: 24, cols: 80 };
+
+    /// The host holds the key: its desk answers the agent it started, a proof
+    /// is checked there, and a second window gets the same ticket and mark
+    /// back, so the agent kept running stays tied. A proposal proven once is
+    /// refused after the window is gone, and a running seat held by a window
+    /// gets no second ticket.
+    #[test]
+    fn a_seat_kept_running_stays_tied_across_windows() {
+        let dir = scratch("across");
+        let (host, a) = host_and_window(&dir);
+        let spec = helper_spec(&dir);
+
+        let mut first = window(&a).ok().expect("the window attaches");
+        let t1 = first.ticket(SEAT, &spec.command, &spec.folder);
+        let mark = hand_over(&dir, &t1);
+        let id = first.start(&spec, SIZE).unwrap();
+        let p = proofs(&dir);
+        assert_eq!(first.prove(SEAT, "p1", "p1\u{0}words", &p[0].1), Proven::Mark(mark.clone()));
+        assert_eq!(first.prove(SEAT, "p9", "p9\u{0}words", &p[0].1), Proven::No, "a proof of other words");
+        assert_eq!(first.prove("other (here)", "p2", "p2\u{0}words", &p[1].1), Proven::No, "another seat");
+        // The window ends outright, as when its process is killed.
+        let _ = first.stream.shutdown(std::net::Shutdown::Both);
+        drop(first);
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        let mut second = loop {
+            match window(&a) {
+                Ok(w) => break w,
+                Err(_) if std::time::Instant::now() < until => std::thread::sleep(Duration::from_millis(100)),
+                Err(Refusal::Final(w) | Refusal::NoAnswer(w)) => {
+                    panic!("a second window could not attach: {w}")
+                }
+            }
+        };
+        assert_eq!(
+            second.ticket(SEAT, &spec.command, &spec.folder),
+            t1,
+            "the running seat's own ticket and mark"
+        );
+        let back = second.start(&spec, SIZE).unwrap();
+        assert_eq!(back, id, "the same agent given back");
+        assert!(second.was_running(back) && !second.back_untied(back));
+        assert_eq!(
+            second.prove(SEAT, "p1", "p1\u{0}words", &p[0].1),
+            Proven::Seen,
+            "a copy of a proposal taken in"
+        );
+        assert_eq!(second.prove(SEAT, "p2", "p2\u{0}words", &p[1].1), Proven::Mark(mark));
+        assert_eq!(second.ticket(SEAT, &spec.command, &spec.folder), HostTicket::StillRunning);
+
+        let _ = second.say(json!({ "stop": "all" }));
+        host.join().unwrap();
+    }
+
+    /// A connector that asks with its seat's ticket from outside its agent is
+    /// refused, and the window is told which seat.
+    #[test]
+    fn a_refused_connector_is_told_to_the_window() {
+        let dir = scratch("refused");
+        let (host, a) = host_and_window(&dir);
+        let spec = helper_spec(&dir);
+        let mut w = window(&a).ok().expect("the window attaches");
+        let t = w.ticket(SEAT, &spec.command, &spec.folder);
+        hand_over(&dir, &t);
+        w.start(&spec, SIZE).unwrap();
+        proofs(&dir);
+        let HostTicket::Given { pipe, ticket, .. } = t else { unreachable!() };
+        assert!(crate::seat_key::fetch(&pipe, &ticket).is_err(), "this test is not inside the agent");
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        let mut said = Vec::new();
+        while said.is_empty() && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(100));
+            said = w.refused_keys();
+        }
+        assert_eq!(said, vec![SEAT.to_string()]);
+        let _ = w.say(json!({ "stop": "all" }));
+        host.join().unwrap();
+    }
+
+    /// A host from before ties answers no ticket: the window starts the seat
+    /// untied and says why.
+    #[test]
+    fn an_older_host_gives_no_ticket() {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let (s, _) = listener.accept().unwrap();
+            let mut hello = String::new();
+            BufReader::new(s.try_clone().unwrap()).read_line(&mut hello).unwrap();
+            writeln!(&s, "{}", json!({ "welcome": 1, "running": 0 })).unwrap();
+            std::thread::sleep(Duration::from_secs(5));
+        });
+        let a = Address { port, key: "k".into(), pid: 0 };
+        let mut w = window(&a).ok().expect("the window attaches");
+        assert_eq!(w.ticket(SEAT, "x", Path::new(".")), HostTicket::NoTies(None));
     }
 }

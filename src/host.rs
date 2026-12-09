@@ -25,12 +25,29 @@
 //!
 //! One line of JSON each way per message:
 //!
+//! Agents started with the connector are tied to their seats here, not in
+//! the window, so a seat kept running stays tied when its window closes and
+//! another attaches. The host opens the key desk (`seat_key`), holds each
+//! seat's key, ticket and launch mark in memory only, binds the ticket to
+//! the agent it starts, and checks each proposal's proof itself: a key never
+//! crosses the connection. A window asks for a seat's ticket before starting
+//! it; a seat running and free gets its own ticket and mark back, and its
+//! start gives that agent back. Each proposal proven is taken once in the
+//! host's life.
+//!
 //!   window: {"hello":1,"key":"..."}
-//!           {"start":7,"command":"codex","args":[],"folder":"C:/w","rows":40,"cols":120}
+//!           {"ticket":6,"seat":"cc (w)","command":"codex","folder":"C:/w"}
+//!           {"start":7,"seat":"cc (w)","command":"codex","args":[],"folder":"C:/w","rows":40,"cols":120}
+//!           {"prove":8,"seat":"cc (w)","id":"...","text":"...","proof":"<hex>"}
 //!           {"send":3,"b":"<base64>"}   {"resize":3,"rows":40,"cols":120}   {"close":3}
 //!           {"stop":"all"}
-//!   host:   {"welcome":1,"running":2}
-//!           {"started":7,"id":3,"back":true}   {"refused":7,"kind":"folder","why":"..."}
+//!   host:   {"welcome":1,"running":2,"ties":1}   (or "ties":0 and "ties_why")
+//!           {"ticket":6,"pipe":"...","is":"<ticket>","mark":"<launch mark>"}
+//!           {"ticket":6,"running":true}   {"ticket":6,"no":"why"}
+//!           {"started":7,"id":3,"back":true,"mark":"<launch mark>"}   (mark null: not tied)
+//!           {"refused":7,"kind":"folder","why":"..."}
+//!           {"proven":8,"mark":"<launch mark>"}   {"proven":8,"mark":null,"why":"seen"}
+//!           {"refused_key":"cc (w)"}
 //!           {"out":3,"b":"<base64>"}   {"exited":3,"code":0}
 //!           {"busy":"another window is attached"}
 
@@ -151,6 +168,44 @@ struct Held {
     claimed: bool,
 }
 
+/// One seat's launch, as the host holds it: never written anywhere.
+struct SeatRow {
+    key: String,
+    ticket: String,
+    /// Stands for this launch on a card, proving nothing on its own.
+    mark: String,
+    /// The agent, once started.
+    id: Option<AgentId>,
+}
+
+/// The host's side of the seat key: its desk, each seat's launch, the
+/// proposals proven, and refusals not yet told to a window.
+struct Ties {
+    desk: Result<crate::seat_key::KeyDesk, String>,
+    seats: HashMap<String, SeatRow>,
+    seen: std::collections::HashSet<String>,
+    refused: Vec<String>,
+}
+
+impl Ties {
+    /// The seat that `id` is the launch of, forgotten: the agent has gone.
+    fn gone(&mut self, id: AgentId) {
+        let ended: Vec<String> =
+            self.seats.iter().filter(|(_, r)| r.id == Some(id)).map(|(s, _)| s.clone()).collect();
+        for seat in ended {
+            self.drop_seat(&seat);
+        }
+    }
+
+    fn drop_seat(&mut self, seat: &str) {
+        if let Some(row) = self.seats.remove(seat) {
+            if let Ok(desk) = &self.desk {
+                desk.forget(&row.ticket);
+            }
+        }
+    }
+}
+
 /// What reaches the host's loop. Each window's connection has a number,
 /// so what a connection that is not the attached one says or does is
 /// never taken for the attached window's.
@@ -201,6 +256,12 @@ pub fn serve(state: &Path, withheld: Vec<String>, given: Vec<(String, String)>) 
         std::thread::spawn(move || accept(listener, key, tx));
     }
     let mut agents = LocalAgents::new(agent_tx).withholding(withheld).giving(given);
+    let mut ties = Ties {
+        desk: crate::seat_key::KeyDesk::open(),
+        seats: HashMap::new(),
+        seen: std::collections::HashSet::new(),
+        refused: Vec::new(),
+    };
     let mut held: HashMap<AgentId, Held> = HashMap::new();
     let mut order: Vec<AgentId> = Vec::new();
     let mut window: Option<TcpStream> = None;
@@ -217,10 +278,18 @@ pub fn serve(state: &Path, withheld: Vec<String>, given: Vec<(String, String)>) 
                     continue;
                 }
                 let running = held.len();
-                if writeln!(stream, "{}", json!({ "welcome": VERSION, "running": running })).is_ok() {
+                let welcome = match &ties.desk {
+                    Ok(_) => json!({ "welcome": VERSION, "running": running, "ties": 1 }),
+                    Err(why) => json!({ "welcome": VERSION, "running": running, "ties": 0, "ties_why": why }),
+                };
+                if writeln!(stream, "{welcome}").is_ok() {
                     window = Some(stream);
                     window_number = number;
                     alone_since = None;
+                    // Connectors refused while no window was attached, said now.
+                    for seat in std::mem::take(&mut ties.refused) {
+                        say(&mut window, json!({ "refused_key": seat }));
+                    }
                 }
             }
             Ok(Inbox::Gone(number)) => {
@@ -255,6 +324,7 @@ pub fn serve(state: &Path, withheld: Vec<String>, given: Vec<(String, String)>) 
                 if let Some(h) = held.remove(&id) {
                     order.retain(|o| *o != id);
                     agents.close(id);
+                    ties.gone(id);
                     if h.claimed {
                         say(&mut window, json!({ "exited": id.0, "code": exit.code }));
                     }
@@ -266,10 +336,22 @@ pub fn serve(state: &Path, withheld: Vec<String>, given: Vec<(String, String)>) 
                 if v["stop"] == "all" {
                     break Ok(());
                 }
-                handle(&v, &mut agents, &mut held, &mut order, &mut window);
+                handle(&v, &mut agents, &mut held, &mut order, &mut window, &mut ties);
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => break Err("the host's own channel ended".into()),
+        }
+        // A connector refused its key: told to the window, or kept for the next one.
+        if let Ok(desk) = &ties.desk {
+            for seat in desk.take_refused() {
+                if window.is_some() {
+                    say(&mut window, json!({ "refused_key": seat }));
+                } else if !ties.refused.contains(&seat) {
+                    ties.refused.push(seat);
+                    let over = ties.refused.len().saturating_sub(REPORTS);
+                    ties.refused.drain(..over);
+                }
+            }
         }
         if time_to_end(window.as_ref(), held.is_empty(), &mut alone_since, IDLE) {
             break Ok(());
@@ -312,13 +394,60 @@ fn handle(
     held: &mut HashMap<AgentId, Held>,
     order: &mut Vec<AgentId>,
     window: &mut Option<TcpStream>,
+    ties: &mut Ties,
 ) {
     let size = |v: &Value| Size {
         rows: v["rows"].as_u64().and_then(|n| u16::try_from(n).ok()).unwrap_or(24),
         cols: v["cols"].as_u64().and_then(|n| u16::try_from(n).ok()).unwrap_or(80),
     };
     let id_of = |v: &Value, name: &str| v[name].as_u64().and_then(|n| u32::try_from(n).ok()).map(AgentId);
+    let text = |name: &str| v[name].as_str().unwrap_or_default().to_string();
+    if let Some(req) = v["ticket"].as_u64() {
+        let (seat, command, folder) = (text("seat"), text("command"), PathBuf::from(text("folder")));
+        let desk = match &ties.desk {
+            Ok(desk) => desk,
+            Err(why) => return say(window, json!({ "ticket": req, "no": why })),
+        };
+        if let Some(row) = ties.seats.get(&seat) {
+            match row.id.and_then(|id| held.get(&id)) {
+                // Running, free, the same program in the same folder: its own ticket, so its start
+                // gives it back with arguments the same as its connector's.
+                Some(h) if !h.claimed && h.spec.command == command && h.spec.folder == folder => {
+                    return say(
+                        window,
+                        json!({ "ticket": req, "pipe": desk.name(), "is": row.ticket, "mark": row.mark }),
+                    );
+                }
+                // A seat still running gets no second key: claiming it means closing it first.
+                Some(_) => return say(window, json!({ "ticket": req, "running": true })),
+                None => {}
+            }
+        }
+        ties.drop_seat(&seat);
+        let Ok(desk) = &ties.desk else { return };
+        let key = new_key();
+        let row = SeatRow { ticket: desk.issue(&seat, &key), key, mark: new_key(), id: None };
+        say(window, json!({ "ticket": req, "pipe": desk.name(), "is": row.ticket, "mark": row.mark }));
+        ties.seats.insert(seat, row);
+        return;
+    }
+    if let Some(req) = v["prove"].as_u64() {
+        let (seat, id) = (text("seat"), text("id"));
+        if ties.seen.contains(&id) {
+            return say(window, json!({ "proven": req, "mark": null, "why": "seen" }));
+        }
+        let mark = ties
+            .seats
+            .get(&seat)
+            .filter(|row| crate::seat_key::proves(&row.key, &text("text"), &text("proof")))
+            .map(|row| row.mark.clone());
+        if mark.is_some() {
+            ties.seen.insert(id);
+        }
+        return say(window, json!({ "proven": req, "mark": mark }));
+    }
     if let Some(req) = v["start"].as_u64() {
+        let seat = v["seat"].as_str().map(String::from);
         let spec = AgentSpec {
             command: v["command"].as_str().unwrap_or_default().to_string(),
             args: v["args"]
@@ -327,30 +456,45 @@ fn handle(
                 .unwrap_or_default(),
             folder: PathBuf::from(v["folder"].as_str().unwrap_or_default()),
         };
-        // A running one no window holds: the same arguments first, then any
-        // with the same program and folder, oldest first.
-        let free = |same_args: bool| {
-            order.iter().copied().find(|id| {
-                let h = &held[id];
-                !h.claimed
-                    && h.spec.command == spec.command
-                    && h.spec.folder == spec.folder
-                    && (!same_args || h.spec.args == spec.args)
-            })
+        let row = seat.as_ref().and_then(|s| ties.seats.get(s));
+        // For a seat, an agent that is another seat's launch is never given back.
+        let others = |id: &AgentId| {
+            seat.is_some() && ties.seats.iter().any(|(s, r)| r.id == Some(*id) && Some(s) != seat.as_ref())
         };
+        let fits = |id: &AgentId| {
+            let h = &held[id];
+            !h.claimed && h.spec.command == spec.command && h.spec.folder == spec.folder && !others(id)
+        };
+        // The seat's own launch, running and free, first.
+        let by_seat = row.and_then(|r| r.id).filter(|id| held.contains_key(id) && fits(id));
+        // Then a running one no window holds: the same arguments first, then any
+        // with the same program and folder, oldest first.
+        let free = || order.iter().copied().find(|id| fits(id) && held[id].spec.args == spec.args);
         // Any arguments only when exactly one such agent is free: with two
         // in the same folder, one could be handed back for the other.
         let loose = || {
-            let mut free_ones = order.iter().filter(|id| {
-                let h = &held[*id];
-                !h.claimed && h.spec.command == spec.command && h.spec.folder == spec.folder
-            });
+            let mut free_ones = order.iter().filter(|id| fits(id));
             match (free_ones.next(), free_ones.next()) {
                 (Some(&one), None) => Some(one),
                 _ => None,
             }
         };
-        if let Some(id) = free(true).or_else(loose) {
+        let back = by_seat.or_else(free).or_else(loose);
+        // Tied only when given back as the seat's own launch; an agent given
+        // back otherwise holds no key the new ticket stands for.
+        let mark = match (back, row) {
+            (Some(_), Some(r)) if by_seat.is_some() => Some(r.mark.clone()),
+            (None, Some(r)) if r.id.is_none() => Some(r.mark.clone()),
+            _ => None,
+        };
+        if back.is_some() && by_seat.is_none() {
+            if let Some(s) = &seat {
+                if ties.seats.get(s).is_some_and(|r| r.id.is_none()) {
+                    ties.drop_seat(s);
+                }
+            }
+        }
+        if let Some(id) = back {
             let h = held.get_mut(&id).expect("held");
             h.claimed = true;
             let at = size(v);
@@ -363,7 +507,7 @@ fn handle(
                 drawn.extend_from_slice(r);
                 drawn.push(0x07);
             }
-            say(window, json!({ "started": req, "id": id.0, "back": true }));
+            say(window, json!({ "started": req, "id": id.0, "back": true, "mark": mark }));
             say(window, json!({ "out": id.0, "b": b64_encode(&drawn) }));
             agents.resize(id, at);
             return;
@@ -374,7 +518,17 @@ fn handle(
                 let term = crate::terminal::Terminal::new(at.rows, at.cols);
                 held.insert(id, Held { spec, term, reports: VecDeque::new(), claimed: true });
                 order.push(id);
-                say(window, json!({ "started": req, "id": id.0, "back": false }));
+                // The seat's ticket answers this agent and what it starts, and no one else.
+                if let (Some(s), Some(_)) = (&seat, &mark) {
+                    if let (Some(row), Ok(desk)) = (ties.seats.get_mut(s), &ties.desk) {
+                        row.id = Some(id);
+                        match agents.pid(id) {
+                            Some(pid) => desk.bind(&row.ticket, pid),
+                            None => desk.forget(&row.ticket),
+                        }
+                    }
+                }
+                say(window, json!({ "started": req, "id": id.0, "back": false, "mark": mark }));
             }
             Err(e) => {
                 let (kind, why) = match &e {
@@ -383,6 +537,10 @@ fn handle(
                     StartError::Failed(w) => ("failed", w.clone()),
                     StartError::Refused(w) => ("refused", w.clone()),
                 };
+                if let Some(s) = seat.as_ref().filter(|s| ties.seats.get(*s).is_some_and(|r| r.id.is_none()))
+                {
+                    ties.drop_seat(s);
+                }
                 say(window, json!({ "refused": req, "kind": kind, "why": why }));
             }
         }
@@ -404,6 +562,7 @@ fn handle(
             // Closed is gone, whether or not its end is heard: a program that
             // ignores the hang-up must not keep the host from ending itself.
             held.remove(&id);
+            ties.gone(id);
             order.retain(|o| *o != id);
             say(window, json!({ "exited": id.0, "code": u32::MAX }));
         }

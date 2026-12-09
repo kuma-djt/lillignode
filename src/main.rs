@@ -665,11 +665,9 @@ fn main() -> ExitCode {
             // project servers.
             connector: app.config.connector,
             tell_sender: app.config.tell_sender,
-            untied: if app.config.keep_running {
-                Some("all")
-            } else {
-                app.config.claude_supervisor.then_some("claude-code")
-            },
+            // Under the background host each seat is tied; under Claude Code's own
+            // background service it is not.
+            untied: app.config.claude_supervisor.then_some("claude-code"),
             start_folder: std::env::current_dir().ok().map(|d| lillignode::agent_settings::shown_path(&d)),
             projects_folder: Some(lillignode::agent_settings::shown_path(&app.config.projects_folder())),
             // The system's own folder dialog, opened only by Browse on a page that may start crews.

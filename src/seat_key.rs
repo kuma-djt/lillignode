@@ -20,17 +20,56 @@ use std::sync::{Arc, Mutex};
 
 /// The longest a ticket or key may be on the wire.
 const MOST: u64 = 128;
+/// How long an asker has to send its ticket before it is let go.
+const WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 /// How far up from the asker the agent's process is looked for.
 const MOST_STEPS: usize = 64;
 
+/// What the background host answers when a seat's ticket is asked for.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HostTicket {
+    /// The pipe, the ticket and the launch mark. For a seat already running
+    /// and free, its own: the start then gives that agent back.
+    Given { pipe: String, ticket: String, mark: String },
+    /// The host gives no keys: one from an older Lillignode (None), or its
+    /// desk could not open (why).
+    NoTies(Option<String>),
+    /// The seat is running and held by this window: a second launch of it
+    /// gets no key.
+    StillRunning,
+}
+
+/// The holder of a seat's key on a proposal's proof.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Proven {
+    /// Made with the seat's key for its launch with this mark.
+    Mark(String),
+    /// Not made with it.
+    No,
+    /// That proposal was proven before: this is a copy.
+    Seen,
+}
+
 /// One launch's key, and the agent process it is for once started.
 struct Ticket {
+    seat: String,
     key: String,
     /// The agent's process id and when that process started.
     agent: Option<(u32, u64)>,
 }
 
-type Tickets = Arc<Mutex<HashMap<String, Ticket>>>;
+/// The desk's book: each ticket, and the seats whose connector asked with a
+/// known ticket and was refused, not yet taken.
+#[derive(Default)]
+struct Book {
+    tickets: HashMap<String, Ticket>,
+    refused: Vec<String>,
+}
+
+type Tickets = Arc<Mutex<Book>>;
+
+/// At most this many refusals wait to be taken; older ones are let go.
+const MOST_REFUSED: usize = 16;
 
 /// The run's private pipe and the tickets it answers.
 pub struct KeyDesk {
@@ -55,26 +94,34 @@ impl KeyDesk {
         &self.name
     }
 
-    /// A new ticket for one launch's key. It answers nothing until the
-    /// agent is started and `bind` names its process.
-    pub fn issue(&self, key: &str) -> String {
+    /// A new ticket for one launch of `seat`, with its key. It answers
+    /// nothing until the agent is started and `bind` names its process.
+    pub fn issue(&self, seat: &str, key: &str) -> String {
         let ticket = uuid::Uuid::new_v4().simple().to_string();
-        self.tickets.lock().unwrap().insert(ticket.clone(), Ticket { key: key.to_string(), agent: None });
+        let t = Ticket { seat: seat.to_string(), key: key.to_string(), agent: None };
+        self.tickets.lock().unwrap().tickets.insert(ticket.clone(), t);
         ticket
+    }
+
+    /// Seats whose connector asked with its ticket and was refused (it did
+    /// not run inside its agent, or the agent's process was not known),
+    /// each once, since this was last asked.
+    pub fn take_refused(&self) -> Vec<String> {
+        std::mem::take(&mut self.tickets.lock().unwrap().refused)
     }
 
     /// The agent's process for a ticket. A process whose start cannot be
     /// read is not bound, and its ticket then answers no one.
     pub fn bind(&self, ticket: &str, pid: u32) {
         let Some(start) = imp::started(pid) else { return };
-        if let Some(t) = self.tickets.lock().unwrap().get_mut(ticket) {
+        if let Some(t) = self.tickets.lock().unwrap().tickets.get_mut(ticket) {
             t.agent = Some((pid, start));
         }
     }
 
     /// The ticket answers no one from now on.
     pub fn forget(&self, ticket: &str) {
-        self.tickets.lock().unwrap().remove(ticket);
+        self.tickets.lock().unwrap().tickets.remove(ticket);
     }
 }
 
@@ -85,30 +132,52 @@ impl Drop for KeyDesk {
     }
 }
 
-/// The key for `ticket`, for the process `asker`: Some only when that
-/// process is the agent's own or was started from inside it.
-fn answer(tickets: &Tickets, ticket: &str, asker: u32) -> Option<String> {
-    let (key, (agent, agent_start)) = {
-        let all = tickets.lock().unwrap();
-        let t = all.get(ticket)?;
-        (t.key.clone(), t.agent?)
+/// The key for `ticket`, for the process `asker` (its id and start, read
+/// when it connected): Some only when that process is the agent's own or
+/// was started from inside it.
+/// A known ticket that is refused has its seat noted, so the refusal is
+/// said where the person looks, not only in the agent's own log.
+fn answer(tickets: &Tickets, ticket: &str, asker: Option<(u32, u64)>) -> Option<String> {
+    let (seat, key, agent) = {
+        let book = tickets.lock().unwrap();
+        let t = book.tickets.get(ticket)?;
+        (t.seat.clone(), t.key.clone(), t.agent)
     };
-    within(asker, agent, agent_start, imp::started, imp::parent).then_some(key)
+    let given = asker.zip(agent).is_some_and(|(asker, (agent, agent_start))| {
+        within(asker, agent, agent_start, imp::started, imp::parent)
+    });
+    if !given {
+        let mut book = tickets.lock().unwrap();
+        if !book.refused.contains(&seat) {
+            book.refused.push(seat);
+        }
+        let over = book.refused.len().saturating_sub(MOST_REFUSED);
+        book.refused.drain(..over);
+    }
+    given.then_some(key)
 }
 
-/// Whether `asker` is `agent` (started at `agent_start`) or a process
-/// started from inside it. Each step up must lead to a process started no
-/// later than the one below it, so a process id used again by a newer
+/// The asking process as it connected: its id and when it started.
+fn asker_at_connect(pid: Option<u32>) -> Option<(u32, u64)> {
+    pid.and_then(|p| Some((p, imp::started(p)?)))
+}
+
+/// Whether `asker` (an id, and the start read when it connected) is `agent`
+/// (started at `agent_start`) or a process started from inside it. The id
+/// must still be that same process, and each step up must lead to a process
+/// started no later than the one below it, so an id used again by a newer
 /// process does not pass.
 fn within(
-    asker: u32,
+    asker: (u32, u64),
     agent: u32,
     agent_start: u64,
     started: impl Fn(u32) -> Option<u64>,
     parent: impl Fn(u32) -> Option<(u32, u64)>,
 ) -> bool {
-    let Some(mut start) = started(asker) else { return false };
-    let mut pid = asker;
+    let (mut pid, mut start) = asker;
+    if started(pid) != Some(start) {
+        return false;
+    }
     for _ in 0..MOST_STEPS {
         if pid == agent {
             return start == agent_start;
@@ -132,12 +201,9 @@ fn read_line(from: impl Read) -> Option<String> {
 }
 
 /// Serves one asker: its ticket in, its key or "no" out.
-fn serve_one(mut talk: impl Read + Write, tickets: &Tickets, asker: Option<u32>) {
+fn serve_one(mut talk: impl Read + Write, tickets: &Tickets, asker: Option<(u32, u64)>) {
     let given = (&mut talk).take(MOST);
-    let reply = match (read_line(given), asker) {
-        (Some(ticket), Some(pid)) => answer(tickets, &ticket, pid),
-        _ => None,
-    };
+    let reply = read_line(given).and_then(|ticket| answer(tickets, &ticket, asker));
     let _ = talk.write_all(format!("{}\n", reply.as_deref().unwrap_or("no")).as_bytes());
     let _ = talk.flush();
 }
@@ -233,8 +299,10 @@ fn sha256(data: &[u8]) -> [u8; 32] {
 
 #[cfg(windows)]
 mod imp {
-    use super::{serve_one, KeyDesk, Tickets};
-    use std::os::windows::io::FromRawHandle;
+    use super::{serve_one, KeyDesk, Tickets, WAIT};
+    use std::io::{Read, Write};
+    use std::os::windows::io::{AsRawHandle, FromRawHandle};
+    use std::time::Instant;
     use windows_sys::Win32::Foundation::{
         CloseHandle, GetLastError, LocalFree, ERROR_PIPE_CONNECTED, FILETIME, HANDLE, INVALID_HANDLE_VALUE,
     };
@@ -249,7 +317,7 @@ mod imp {
         CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
     };
     use windows_sys::Win32::System::Pipes::{
-        ConnectNamedPipe, CreateNamedPipeW, GetNamedPipeClientProcessId, PIPE_READMODE_BYTE,
+        ConnectNamedPipe, CreateNamedPipeW, GetNamedPipeClientProcessId, PeekNamedPipe, PIPE_READMODE_BYTE,
         PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_UNLIMITED_INSTANCES, PIPE_WAIT,
     };
     use windows_sys::Win32::System::Threading::{
@@ -341,26 +409,78 @@ mod imp {
                 let connected = unsafe {
                     ConnectNamedPipe(h, std::ptr::null_mut()) != 0 || GetLastError() == ERROR_PIPE_CONNECTED
                 };
-                // The next instance waits before this one is answered.
-                match instance(&wname, &sddl, false) {
-                    Ok(n) => next = n as isize,
-                    Err(_) => {
-                        unsafe { CloseHandle(h) };
-                        return;
+                // Who asks, as it connects: its id and when that process started.
+                let mut pid = 0u32;
+                let asker = super::asker_at_connect(
+                    (connected && unsafe { GetNamedPipeClientProcessId(h, &mut pid) } != 0).then_some(pid),
+                );
+                // The next instance waits before this one is answered. If one cannot be
+                // made, it is tried again: the desk never stops for the rest of the run.
+                next = loop {
+                    match instance(&wname, &sddl, false) {
+                        Ok(n) => break n as isize,
+                        Err(_) => std::thread::sleep(std::time::Duration::from_secs(1)),
                     }
-                }
+                };
                 if !connected {
                     unsafe { CloseHandle(h) };
                     continue;
                 }
-                let mut pid = 0u32;
-                let asker = (unsafe { GetNamedPipeClientProcessId(h, &mut pid) } != 0).then_some(pid);
-                let pipe = unsafe { std::fs::File::from_raw_handle(h as _) };
+                let pipe = Timed {
+                    pipe: unsafe { std::fs::File::from_raw_handle(h as _) },
+                    until: Instant::now() + WAIT,
+                };
                 let t = t.clone();
                 std::thread::spawn(move || serve_one(pipe, &t, asker));
             })
             .map_err(|e| format!("Lillignode's key pipe: {e}"))?;
         Ok(KeyDesk { name, tickets })
+    }
+
+    /// The desk's end of one connection. A read waits for what has arrived
+    /// and gives up at `until`, so an asker that sends nothing is let go.
+    struct Timed {
+        pipe: std::fs::File,
+        until: Instant,
+    }
+
+    impl Read for Timed {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            loop {
+                let mut ready = 0u32;
+                let h = self.pipe.as_raw_handle() as HANDLE;
+                let ok = unsafe {
+                    PeekNamedPipe(
+                        h,
+                        std::ptr::null_mut(),
+                        0,
+                        std::ptr::null_mut(),
+                        &mut ready,
+                        std::ptr::null_mut(),
+                    )
+                };
+                if ok == 0 {
+                    return Ok(0); // the asker has gone
+                }
+                if ready > 0 {
+                    let n = buf.len().min(ready as usize);
+                    return self.pipe.read(&mut buf[..n]);
+                }
+                if Instant::now() >= self.until {
+                    return Err(std::io::ErrorKind::TimedOut.into());
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        }
+    }
+
+    impl Write for Timed {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.pipe.write(buf)
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            self.pipe.flush()
+        }
     }
 
     pub(super) fn connect(name: &str) -> std::io::Result<std::fs::File> {
@@ -412,7 +532,7 @@ mod imp {
 
 #[cfg(unix)]
 mod imp {
-    use super::{serve_one, KeyDesk, Tickets};
+    use super::{serve_one, KeyDesk, Tickets, WAIT};
     use std::os::unix::fs::{DirBuilderExt, MetadataExt};
     use std::os::unix::io::AsRawFd;
     use std::os::unix::net::{UnixListener, UnixStream};
@@ -435,8 +555,9 @@ mod imp {
             .name("seat keys".into())
             .spawn(move || {
                 for stream in listener.incoming().flatten() {
-                    let asker = peer(&stream);
-                    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(5)));
+                    // Who asks, as it connects: its id and when that process started.
+                    let asker = super::asker_at_connect(peer(&stream));
+                    let _ = stream.set_read_timeout(Some(WAIT));
                     let t = t.clone();
                     std::thread::spawn(move || serve_one(stream, &t, asker));
                 }
@@ -579,11 +700,81 @@ mod tests {
                 _ => 400,
             })
         };
-        let within_with = |asker, agent, agent_start| within(asker, agent, agent_start, starts, tree);
+        let within_with = |asker, agent, agent_start| {
+            within((asker, starts(asker).unwrap()), agent, agent_start, starts, tree)
+        };
         assert!(within_with(10, 30, 100));
         assert!(within_with(30, 30, 100));
         assert!(!within_with(99, 30, 100));
         assert!(!within_with(10, 30, 999), "the agent's id used again by another process");
+    }
+
+    /// The asker is the process that connected: if its id now belongs to a
+    /// process started later, the ticket that arrives is not answered.
+    #[test]
+    fn an_askers_id_used_again_after_it_connected_does_not_pass() {
+        let tree = |pid: u32| match pid {
+            10 => Some((30, 100)),
+            30 => Some((1, 50)),
+            _ => None,
+        };
+        let starts = |p: u32| Some(if p == 10 { 300 } else { 100 });
+        assert!(within((10, 300), 30, 100, starts, tree), "the same process as at connect");
+        assert!(!within((10, 250), 30, 100, starts, tree), "10 connected at 250; 10 now is a newer process");
+    }
+
+    /// A connection that never sends its ticket is closed within the limit,
+    /// on every system, so it holds nothing for the rest of the run.
+    #[test]
+    fn a_silent_asker_is_let_go() {
+        let desk = KeyDesk::open().unwrap();
+        let mut talk = imp::connect(desk.name()).unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let mut b = [0u8; 8];
+            let _ = tx.send(talk.read(&mut b).map(|n| String::from_utf8_lossy(&b[..n]).to_string()));
+        });
+        let got = rx.recv_timeout(std::time::Duration::from_secs(9));
+        assert!(got.is_ok(), "the desk still holds a connection that sent nothing after 9 seconds");
+        assert_ne!(got.unwrap().ok().as_deref(), Some("key"), "nothing is given");
+    }
+
+    /// The real walk: this process binds a ticket to itself, a shell it starts
+    /// runs this test binary again, and that grandchild asks for the key.
+    #[test]
+    fn a_real_grandchild_gets_the_key() {
+        if let (Ok(name), Ok(ticket)) =
+            (std::env::var("LG_TEST_KEY_PIPE"), std::env::var("LG_TEST_KEY_TICKET"))
+        {
+            // The grandchild's part.
+            println!("GOT[{}]", fetch(&name, &ticket).unwrap_or_else(|e| format!("refused: {e}")));
+            return;
+        }
+        let desk = KeyDesk::open().unwrap();
+        let ticket = desk.issue("grand", "key-for-the-grandchild");
+        desk.bind(&ticket, std::process::id());
+        let me = std::env::current_exe().unwrap();
+        let line = format!(
+            "\"{}\" seat_key::tests::a_real_grandchild_gets_the_key --exact --nocapture",
+            me.display()
+        );
+        #[cfg(windows)]
+        let mut shell = {
+            use std::os::windows::process::CommandExt;
+            let mut c = std::process::Command::new("cmd");
+            c.raw_arg("/d /s /c").raw_arg(format!("\"{line}\""));
+            c
+        };
+        #[cfg(unix)]
+        let mut shell = {
+            let mut c = std::process::Command::new("sh");
+            c.args(["-c", &line]);
+            c
+        };
+        let out =
+            shell.env("LG_TEST_KEY_PIPE", desk.name()).env("LG_TEST_KEY_TICKET", &ticket).output().unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(said.contains("GOT[key-for-the-grandchild]"), "the grandchild was not given the key: {said}");
     }
 
     /// This test process asks for a ticket bound to itself, then for one
@@ -591,15 +782,15 @@ mod tests {
     #[test]
     fn the_desk_answers_only_inside_the_agent() {
         let desk = KeyDesk::open().unwrap();
-        let mine = desk.issue("key-mine");
-        let unbound = desk.issue("key-unbound");
+        let mine = desk.issue("mine", "key-mine");
+        let unbound = desk.issue("unbound", "key-unbound");
         desk.bind(&mine, std::process::id());
         assert_eq!(fetch(desk.name(), &mine).unwrap(), "key-mine");
         assert!(fetch(desk.name(), &unbound).is_err(), "not started yet: no one is answered");
         assert!(fetch(desk.name(), "0123").is_err(), "an unknown ticket");
 
         let mut child = sleeper();
-        let theirs = desk.issue("key-theirs");
+        let theirs = desk.issue("theirs", "key-theirs");
         desk.bind(&theirs, child.id());
         assert!(fetch(desk.name(), &theirs).is_err(), "this process is not inside that agent");
         let _ = child.kill();
@@ -607,6 +798,9 @@ mod tests {
 
         desk.forget(&mine);
         assert!(fetch(desk.name(), &mine).is_err(), "a forgotten ticket answers no one");
+        // Each known ticket refused is noted once by its seat; an unknown one names no seat.
+        assert_eq!(desk.take_refused(), vec!["unbound".to_string(), "theirs".to_string()]);
+        assert!(desk.take_refused().is_empty(), "taken once");
     }
 
     pub(crate) fn sleeper() -> std::process::Child {

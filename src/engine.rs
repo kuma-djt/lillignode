@@ -624,6 +624,9 @@ struct Lead {
 /// it was sent, and the sender's key.
 type Watched = (String, u64, String, String, bool, std::time::Instant, Option<u64>, SystemTime);
 
+/// Said of a proposal already taken in, in this window or, under the
+/// background host, in any window since the host started.
+const REPEATED: &str = "a card that repeats one already taken in was refused";
 pub struct Engine<B: AgentBackend> {
     /// The open agents and what became of each.
     pub ws: Workspace<B>,
@@ -1636,12 +1639,15 @@ impl<B: AgentBackend> Engine<B> {
         self.ws.attach_kit(exe, state.join("kit"));
         // Each connector asks for its seat's key here; without the pipe,
         // agents still read the crew and propose, untied to their seats.
-        match crate::seat_key::KeyDesk::open() {
-            Ok(desk) => self.ws.use_key_desk(std::sync::Arc::new(desk)),
-            Err(why) => self.ws.kit_problems.push((
-                "Every agent".into(),
-                format!("{why}. Its proposals are not tied to its seat; they still wait for you"),
-            )),
+        // Under the background host the host opens the desk and holds the keys.
+        if !self.ws.keeps_running() {
+            match crate::seat_key::KeyDesk::open() {
+                Ok(desk) => self.ws.use_key_desk(std::sync::Arc::new(desk)),
+                Err(why) => self.ws.kit_problems.push((
+                    "Every agent".into(),
+                    format!("{why}. Its proposals are not tied to its seat; they still wait for you"),
+                )),
+            }
         }
         self.connector = Some(state);
     }
@@ -2428,14 +2434,19 @@ impl<B: AgentBackend> Engine<B> {
                     // A proposal id is taken in once in a run: a look-alike of an answered one is refused.
                     if let Some(p) = card.proposal.clone() {
                         if !self.proposals_seen.insert(p) {
-                            return Err("a card that repeats one already taken in was refused".into());
+                            return Err(REPEATED.into());
                         }
                     }
                     // Tied to its sender's seat only when its proof was made with
-                    // that seat's key for this launch.
-                    if let Some((proof, text)) = card.seat_proof.take() {
-                        card.seat_key =
-                            card.from.as_deref().and_then(|f| self.ws.key_proven(f, &text, &proof));
+                    // that seat's key for this launch. Under the background host the
+                    // host checks it, and refuses one it has proven before, in any window.
+                    if let (Some((proof, text)), Some(from)) = (card.seat_proof.take(), card.from.clone()) {
+                        let id = card.proposal.clone().unwrap_or_default();
+                        match self.ws.key_proven(&from, &id, &text, &proof) {
+                            crate::seat_key::Proven::Mark(mark) => card.seat_key = Some(mark),
+                            crate::seat_key::Proven::Seen => return Err(REPEATED.into()),
+                            crate::seat_key::Proven::No => {}
+                        }
                     }
                     // Finished work that waits on nobody is kept as done, only from a sender tied to its
                     // seat; any other is shown as a card, so nothing can hide behind it or fill its slots.
