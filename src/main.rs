@@ -220,9 +220,9 @@ It writes the hand-off beside the workspace; nothing is typed into the agent unt
 /// standard input and output, until the agent closes it.
 fn connector_command(state_dir: &Result<std::path::PathBuf, String>) -> ExitCode {
     let args: Vec<String> = std::env::args().skip(2).collect();
-    let seat = args.iter().position(|a| a == "--seat").and_then(|i| args.get(i + 1)).map(String::as_str);
     let given =
         |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).map(String::as_str);
+    let seat = given("--seat");
     // The seat's key, asked for through Lillignode's key pipe and held in
     // memory only. Without it the connector still reads the crew and
     // proposes; its proposals are not tied to its seat.
@@ -239,8 +239,7 @@ fn connector_command(state_dir: &Result<std::path::PathBuf, String>) -> ExitCode
         _ => None,
     };
     let key = key.as_deref();
-    let named =
-        args.iter().position(|a| a == "--state").and_then(|i| args.get(i + 1)).map(std::path::PathBuf::from);
+    let named = given("--state").map(std::path::PathBuf::from);
     let state_dir = named.map_or_else(|| state_dir.clone(), Ok);
     let Ok(dir) = &state_dir else {
         eprintln!("Lillignode has no workspace folder, so the connector has nothing to read.");

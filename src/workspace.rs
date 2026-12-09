@@ -490,7 +490,7 @@ pub struct Workspace<B: AgentBackend> {
     /// under a background host, where who asks for a key cannot be checked.
     pub untied: Vec<String>,
     /// Each seat's key for its current launch, given only to that seat's
-    /// connector: a card carrying it was proposed through that seat.
+    /// connector: a card proven with it was proposed through that seat.
     seat_keys: std::collections::HashMap<String, String>,
     /// Where each connector asks for its key, and each seat's ticket there
     /// for its current launch (see `seat_key`).

@@ -4773,9 +4773,7 @@ fn crew_name_problem(name: &str) -> Option<String> {
 
 /// An agent whose proposals are not tied to its seat, said when it starts.
 fn untied_words(seat: &str) -> String {
-    format!(
-        "{seat} runs under a background host, where Lillignode cannot check who asks for its seat's key,          so its proposals are not tied to its seat. They still wait for you."
-    )
+    format!("{seat}: its proposals are not tied to its seat, since it runs under a background host. They still wait for you.")
 }
 
 #[cfg(test)]
