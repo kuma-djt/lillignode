@@ -4,7 +4,9 @@
 //! true`): the real `lillignode` in a terminal this check owns, with a
 //! stand-in agent. Start it, type to it, quit; start Lillignode again and
 //! the same agent is back with what it showed; stop the window outright
-//! and it is back again; close the agent and the host ends itself. No
+//! and it is back again; close the agent and the host ends itself. A seat
+//! kept running stays tied: its connector's cards are tied in each window
+//! that attaches, and a copy of one already taken in is refused. No
 //! window, no real agent, no real settings (see `owned/mod.rs`).
 //!
 //!   cargo build --release --all-targets && cargo run --release --example keep_check
@@ -174,7 +176,112 @@ fn main() {
     drop(s.quit("quit", false));
     stop_host(&sb);
 
-    println!("G. Claude Code under its own supervisor (a stand-in claude: --bg, attach, stop, its list)");
+    println!("G. A seat kept running stays tied: its connector's cards, across windows");
+    // A stand-in Claude Code that raises cards through the connector it is given, from
+    // inside itself; the real host, the real key pipe and the real connector process.
+    launcher(&sb.launchers, &standin, "claude", "claude");
+    let home = sb.root.join("standin-home");
+    std::fs::create_dir_all(&home).unwrap();
+    // Named: these checks give every setting a file leaves out its 0.3 value (off).
+    std::fs::write(
+        sb.state.join("config.json"),
+        "{\"keep_running\": true, \"page\": true, \"page_port\": 7613, \"page_can_type\": true, \"handoffs\": true, \"connector\": true}",
+    )
+    .unwrap();
+    for file in ["workspace.json", "workspace.previous.json", "cards.json"] {
+        let _ = std::fs::remove_file(sb.state.join(file));
+    }
+    let home_value = home.to_string_lossy().to_string();
+    // What the stand-in says goes to a file too, so what it said while no window
+    // was attached can be read.
+    let said_file = sb.root.join("standin.log");
+    let said_value = said_file.to_string_lossy().to_string();
+    let env = [("STANDIN_HOME", home_value.as_str()), ("STANDIN_LOG", said_value.as_str())];
+    let handoffs = sb.state.join("handoffs");
+    let mut s = Session::start_with(&sb, &sb.state, &env);
+    s.expect("Lillignode starts", "No agents yet.");
+    s.new_agent("claude");
+    s.expect("a stand-in Claude Code starts, in the host", "STANDIN CLAUDE new");
+    let pid = host_pid(&sb);
+    ok(&sb, "in a new host", pid.is_some_and(|p| p != 1) && host_file(&sb).is_file(), &format!("{pid:?}"));
+    s.keys(b"CARD 3 First\r");
+    s.expect("it is asked to raise a card in three seconds", "CARD First asked");
+    kill(&mut s);
+    // Raised while no window is attached: the proposal waits in the folder, and is kept
+    // here as it was written, for a copy later.
+    let end = Instant::now() + Duration::from_secs(15);
+    let mut first = None;
+    while first.is_none() && Instant::now() < end {
+        first = std::fs::read_dir(&handoffs).into_iter().flatten().flatten().find_map(|e| {
+            let name = e.file_name().to_string_lossy().to_string();
+            name.ends_with(".json").then(|| std::fs::read(e.path()).ok().map(|t| (name, t))).flatten()
+        });
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    ok(
+        &sb,
+        "the card is proposed with no window attached",
+        first.is_some(),
+        &std::fs::read_to_string(&said_file).unwrap_or_default(),
+    );
+    let (first_name, first_text) = first.unwrap();
+    let kept = |sb: &Sandbox| -> Vec<serde_json::Value> {
+        let text = std::fs::read_to_string(sb.state.join("cards.json")).unwrap_or_default();
+        let v: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
+        v["cards"].as_array().cloned().unwrap_or_default()
+    };
+    let wait_kept = |sb: &Sandbox, n: usize| {
+        let end = Instant::now() + Duration::from_secs(15);
+        while kept(sb).len() < n && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        kept(sb)
+    };
+
+    let mut s = Session::start_with(&sb, &sb.state, &env);
+    s.expect("a new window: the same agent is still running", "(still running)");
+    s.enter_to_agents();
+    let cards = wait_kept(&sb, 1);
+    ok(
+        &sb,
+        "the new window takes the card in, tied to its seat",
+        cards.len() == 1 && cards[0]["tied"] == true,
+        &format!("{cards:?}"),
+    );
+    s.keys(b"CARD 0 Second\r");
+    s.expect("the same stand-in raises another", "RAISED Second ok");
+    let cards = wait_kept(&sb, 2);
+    ok(
+        &sb,
+        "and the second is tied too",
+        cards.len() == 2 && cards.iter().all(|c| c["tied"] == true),
+        &format!("{cards:?}"),
+    );
+    kill(&mut s);
+
+    let mut s = Session::start_with(&sb, &sb.state, &env);
+    s.expect("a third window", "(still running)");
+    s.enter_to_agents();
+    std::fs::write(handoffs.join(&first_name), &first_text).unwrap();
+    s.expect("a copy of the first proposal is refused", "repeats one already taken in");
+    std::thread::sleep(Duration::from_secs(2));
+    let cards = kept(&sb);
+    ok(&sb, "and it adds no card", cards.len() == 2, &format!("{cards:?}"));
+    s.raw(CTRL_Q);
+    s.keys(b"Q");
+    s.expect("quitting and stopping asks first", "Quit and stop 1 running agent? y / n");
+    s.keys(b"y");
+    let said = s.wait_for_exit("quit and stop");
+    ok(&sb, "the closing line says it stopped the agent", said.contains("stopped 1 agent"), &said);
+    let end = Instant::now() + Duration::from_secs(if cfg!(target_os = "macos") { 90 } else { 30 });
+    while host_file(&sb).exists() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+    ok(&sb, "the host ends itself", !host_file(&sb).exists(), "host.json still there");
+    // Its two cards would wait on the next section's first screen.
+    let _ = std::fs::remove_file(sb.state.join("cards.json"));
+
+    println!("H. Claude Code under its own supervisor (a stand-in claude: --bg, attach, stop, its list)");
     let ext = if cfg!(windows) { ".exe" } else { "" };
     let fake = standin.with_file_name(format!("bg_standin{ext}"));
     launcher(&sb.launchers, &fake, "claude", "");

@@ -24,6 +24,10 @@
 //!                           $CLAUDE_CONFIG_DIR (see `record_reply`). Saying
 //!                           "garble" records a reply with no counts, and
 //!                           "newmodel" one from a model with no price.
+//!                           "CARD <seconds> <title>" starts the connector its
+//!                           --mcp-config names, from inside it, after that
+//!                           many seconds, and raises one card through it:
+//!                           `RAISED <title> ok` or `RAISED <title> <why>`.
 //!   standin spin            report Working and redraw a spinner line ten times
 //!                           a second, as an agent at work does
 //!   standin ask             draw a permission box as Claude Code 2.1 does and
@@ -175,6 +179,75 @@ fn run_from(file: &str) -> String {
         let _ = stdin.write_all(v["input"].as_str().unwrap_or_default().as_bytes());
     }
     child.wait().map(|s| s.to_string()).unwrap_or_else(|e| e.to_string())
+}
+
+/// After `wait`, starts the connector the `--mcp-config` file names, as
+/// Claude Code starts its tool servers (a process inside this one), and asks
+/// it to raise one card titled `title` that waits for the person. A thread:
+/// the stand-in goes on reading meanwhile, so a check can end the window
+/// before the card is raised.
+fn raise_card_later(config: Option<String>, wait: std::time::Duration, title: String) {
+    std::thread::spawn(move || {
+        std::thread::sleep(wait);
+        let Some(config) = config else {
+            say(&format!("RAISED {title} no connector was given"));
+            return;
+        };
+        let server = std::fs::read_to_string(&config)
+            .map_err(|e| e.to_string())
+            .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).map_err(|e| e.to_string()))
+            .map(|v| v["mcpServers"]["lillignode"].clone());
+        let server = match server {
+            Ok(v) if v["command"].is_string() => v,
+            Ok(_) => return say(&format!("RAISED {title} {config} names no connector")),
+            Err(e) => return say(&format!("RAISED {title} {config}: {e}")),
+        };
+        let args: Vec<String> = server["args"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|a| a.as_str().map(String::from))
+            .collect();
+        let lines = [
+            serde_json::json!({ "jsonrpc": "2.0", "id": 0, "method": "initialize", "params": { "protocolVersion": "2025-06-18" } }),
+            serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": "raise_card", "arguments": {
+                "kind": "result", "title": title, "words": "Ready.",
+                "finished": { "asked": "check the seat", "waits": true } } } }),
+        ];
+        let input: String = lines
+            .iter()
+            .map(|l| {
+                format!(
+                    "{l}
+"
+                )
+            })
+            .collect();
+        let child = std::process::Command::new(server["command"].as_str().unwrap_or_default())
+            .args(&args)
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped())
+            .spawn();
+        let Ok(mut child) = child else {
+            say(&format!("RAISED {title} the connector did not start"));
+            return;
+        };
+        if let Some(mut stdin) = child.stdin.take() {
+            let _ = stdin.write_all(input.as_bytes());
+        }
+        let Ok(out) = child.wait_with_output() else {
+            say(&format!("RAISED {title} the connector did not answer"));
+            return;
+        };
+        let answered = String::from_utf8_lossy(&out.stdout).to_string();
+        let raised = answered
+            .lines()
+            .filter_map(|l| serde_json::from_str::<serde_json::Value>(l).ok())
+            .any(|v| v["id"] == 1 && v["result"].is_object() && v["result"]["isError"] != true);
+        let why = String::from_utf8_lossy(&out.stderr).lines().next().unwrap_or("not raised").to_string();
+        say(&format!("RAISED {title} {}", if raised { "ok" } else { why.as_str() }));
+    });
 }
 
 fn echo(mut on_message: impl FnMut(&str)) {
@@ -756,8 +829,16 @@ fn main() {
                 print!("\x1b[?2004h");
                 say(&format!("STANDIN CLAUDE new {id}"));
             }
+            let config = value("--mcp-config");
             // Like the real thing, a conversation exists only once something was said.
             echo(|message| {
+                if let Some(rest) = message.trim().strip_prefix("CARD ") {
+                    let (wait, title) = rest.split_once(' ').unwrap_or(("0", rest));
+                    let wait = std::time::Duration::from_secs(wait.parse().unwrap_or(0));
+                    raise_card_later(config.clone(), wait, title.trim().to_string());
+                    say(&format!("CARD {} asked", title.trim()));
+                    return;
+                }
                 // "RUN <file>": starts the program the file names, from inside this agent, as a
                 // real agent starts its tool servers; the file is {"command", "args", "input"}.
                 if let Some(file) = message.trim().strip_prefix("RUN ") {
