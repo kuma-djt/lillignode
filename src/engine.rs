@@ -1312,7 +1312,8 @@ impl<B: AgentBackend> Engine<B> {
     /// agent here and not the person. The line is Lillignode's own words.
     fn note_to_sender(&mut self, from: Option<&str>, what: &str, acts: bool) {
         let Some(from) = from else { return };
-        if !self.tell || from.trim().eq_ignore_ascii_case(crate::connector::TO_YOU) {
+        // What the person wrote to an agent (`acts`) always goes; the setting is for information.
+        if !(self.tell || acts) || from.trim().eq_ignore_ascii_case(crate::connector::TO_YOU) {
             return;
         }
         let Some(key) = self.handoff_target(from) else { return };
@@ -2208,6 +2209,9 @@ impl<B: AgentBackend> Engine<B> {
             cards.finished();
         }
         if let (true, Some(note)) = (tied, note) {
+            if matches!(action, "choose" | "send-back") {
+                self.notes.get_or_insert_with(Notes::default);
+            }
             let first =
                 self.notes.as_mut().is_some_and(|n| n.told.insert((id.to_string(), action.to_string())));
             if first {
@@ -5039,6 +5043,31 @@ mod tests {
         e.allow_handoffs(state.clone());
         assert!(e.handoffs.as_ref().unwrap().0.cards.iter().all(|c| c.id != asks));
         let _ = std::fs::remove_dir_all(&state);
+    }
+
+    #[test]
+    fn a_send_back_reaches_its_agent_even_when_tell_sender_is_off() {
+        // The setting that tells a sender what became of its hand-offs is off by default. A reply
+        // the person writes (a choice, or words sent back) is what the agent waits on: it goes.
+        let (mut e, sent) = engine_and_sent(&["state=idle", "state=idle"]);
+        let folder = std::env::temp_dir().join(format!("lillignode-reply-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&folder).unwrap();
+        e.allow_handoffs(folder.clone());
+        assert!(!e.tell, "tell_sender is off here");
+        let id = raised(&mut e, serde_json::json!({ "finished": { "asked": "a", "waits": true } }), true);
+        let check = card_of(&e, &id).check();
+        e.card_reply(&id, &check, "send-back", None, "Round to cents").unwrap();
+        for _ in 0..8 {
+            e.ws.handle(AgentEvent::Output(AgentId(2), b"]7501;state=idle\\".to_vec()));
+            e.tend_enters(std::time::Instant::now() + Duration::from_secs(30));
+            e.tend_notes(std::time::Instant::now());
+        }
+        assert!(
+            got(&sent).iter().any(|(n, t)| *n == 2 && t.contains("What to change: Round to cents")),
+            "{:?}",
+            got(&sent)
+        );
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]
