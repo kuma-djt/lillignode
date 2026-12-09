@@ -8,7 +8,7 @@
   const $ = (id) => document.getElementById(id);
   const h = (tag, cls, words) => { const e = document.createElement(tag); if (cls) e.className = cls; if (words !== undefined) e.textContent = words; return e; };
   const svg = (html) => { const t = document.createElement("template"); t.innerHTML = html.trim(); return t.content.firstChild; };
-  const { C, SIGN, WORD, PROG, HAT, MARK, progOf, progOfRuns, progOfName, stateOf, useKinds, kindOf: rowOf, kindNamed, kindList } = window.LG_SIGNS;
+  const { C, SIGN, WORD, PROG, HAT, MARK, progOf, progOfRuns, progOfName, stateOf, useKinds, kindOf: rowOf, kindNamed, kindList, runsOf } = window.LG_SIGNS;
 
   function sign(s) { const e = h("span", "sg" + (s === "work" ? " work" : s === "start" ? " start" : "")); e.title = WORD[s]; e.append(svg(SIGN[s])); return e; }
   // A project is its full folder path, never its last name: two folders called "work" are two projects.
@@ -3008,14 +3008,7 @@
   ];
   const rulesOf = (runs) => [...new Set(WITHOUT_ASKING.filter(([re]) => re.test(runs || "")).map(([, w]) => w))];
   // The program as a person reads it: its kind's name where a row knows its file.
-  const programOf = (runs) => {
-    const first = (runs || "").match(/^\s*("[^"]+"|\S+)/);
-    if (!first) return "?";
-    const file = first[1].replace(/"/g, "").split(/[\\/]/).pop();
-    const stem = file.replace(/\.(exe|cmd|bat)$/i, "").toLowerCase();
-    const k = kindList().find((x) => x.command && x.command === stem);
-    return k ? k.name : file;
-  };
+  const programOf = (runs) => { const { file, row } = runsOf(runs); return row ? row.name : file || "?"; };
 
   // ---------- a new crew (pass 6, screen 2): how many of each kind, a name each, the lead, the folder ----------
   // The folder is typed in full and remembered here once a crew starts in it. Names follow the

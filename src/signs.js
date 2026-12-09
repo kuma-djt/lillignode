@@ -35,11 +35,18 @@ window.LG_SIGNS = (() => {
   // The program's shape, from its row: shapes only, no product's logo.
   const progOf = (a) => kindOf(a).shape;
   const progOfName = (name) => kindNamed(name).shape;
-  // From the program a setup runs, by its file's name, not from a name it was given.
-  const progOfRuns = (runs) => { const r = (runs || "").trim().split(/[\\/ ]/).filter(Boolean)[0] || ""; const stem = r.replace(/\.[a-z0-9]+$/i, "").toLowerCase(); if (!stem) return null; const k = kinds.find((x) => x.command === stem); return k ? k.shape : "spark"; };
+  // The program a command line runs, by its file's name (quoted or not), not by a name it was given:
+  // its file, and the row whose program it is, if any.
+  const runsOf = (runs) => {
+    const first = (runs || "").match(/^\s*("[^"]+"|\S+)/);
+    const file = first ? first[1].replace(/"/g, "").split(/[\\/]/).pop() : "";
+    const stem = file.replace(/\.[a-z0-9]+$/i, "").toLowerCase();
+    return { file, row: stem ? kinds.find((k) => k.command && k.command === stem) || null : null };
+  };
+  const progOfRuns = (runs) => { const { file, row } = runsOf(runs); return file ? (row ? row.shape : "spark") : null; };
   function stateOf(a) {
     if (!a.running) return a.state === "not-started" ? "stop" : "exit";
     return { "needs-you": "need", working: "work", done: "done", idle: "idle", starting: "start", error: "stop", "usage-limit": "stop", unknown: "unknown" }[a.state] || "unknown";
   }
-  return { C, SIGN, WORD, PROG, HAT, MARK, progOf, progOfRuns, progOfName, stateOf, useKinds, kindOf, kindNamed, kindList };
+  return { C, SIGN, WORD, PROG, HAT, MARK, progOf, progOfRuns, progOfName, stateOf, useKinds, kindOf, kindNamed, kindList, runsOf };
 })();
