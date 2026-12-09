@@ -4028,10 +4028,6 @@ impl<B: AgentBackend> Engine<B> {
         Ok(Outcome::Asked(self.ask(About::Close(agent))))
     }
 
-    /// Start an agent again after it stopped or could not be started.
-    /// Returns whether it was asked to continue its conversation. Whether
-    /// it started this time is on the agent. Refusals are checked in this
-    /// order: no such agent, already running, a question open.
     /// The model an agent starts on next time: kept in Lillignode's own
     /// record of it (its start options), passed at its start. Nothing is
     /// written to the agent's own settings, and a running agent goes on with
@@ -4050,6 +4046,57 @@ impl<B: AgentBackend> Engine<B> {
         Ok(format!("{} starts on {model} next time.", entry.label()))
     }
 
+    /// Start an agent again now on `model`, stopping it first if it runs:
+    /// Switch now, for a kind that cannot take a model while it runs. Its
+    /// conversation is continued where its program can be asked to; a
+    /// conversation Codex cannot be given at its start is found in its own
+    /// session file for the folder, while no other Codex works there. The
+    /// words say which happened. Nothing is written to the agent's settings.
+    pub fn start_on_model(&mut self, agent: AgentKey, model: &str) -> Result<String, String> {
+        if self.question.is_some() {
+            return Err(
+                "A question is open in Lillignode's window: answer it first. Nothing was changed.".into()
+            );
+        }
+        self.set_next_model(agent, model)?;
+        let entry = self.ws.by_key(agent).ok_or("That agent is no longer open. Nothing was changed.")?;
+        let row = crate::abilities::read_as(entry.kind(), &entry.saved.command);
+        let folder = entry.saved.folder.clone();
+        if let (crate::abilities::Resume::Found { .. }, None, Some(home)) =
+            (row.resume, &entry.saved.conversation, row.home())
+        {
+            let alone = self
+                .ws
+                .entries()
+                .iter()
+                .filter(|o| crate::abilities::read_as(o.kind(), &o.saved.command).name == row.name)
+                .filter(|o| o.saved.folder == folder)
+                .count()
+                == 1;
+            let found = alone.then(|| crate::hub::codex_session(&home, &folder)).flatten();
+            if let (Some((id, _)), Some(e)) = (found, self.ws.entries_mut().find(|e| e.key() == agent)) {
+                e.saved.conversation = Some(id);
+            }
+        }
+        let label = self.ws.by_key(agent).map(Entry::label).unwrap_or_default();
+        let continuing =
+            self.ws.start_over(agent).ok_or("That agent is no longer open. Nothing was changed.")?;
+        self.models.remove(&agent);
+        Ok(if continuing {
+            format!("Started {label} again on {model}, continuing its conversation.")
+        } else if row.resume == crate::abilities::Resume::Never {
+            format!("Started {label} again on {model}. {} cannot be asked to continue a conversation, so it began a new one.", row.name)
+        } else {
+            format!(
+                "Started {label} again on {model}. Its conversation was not found, so it began a new one."
+            )
+        })
+    }
+
+    /// Start an agent again after it stopped or could not be started.
+    /// Returns whether it was asked to continue its conversation. Whether
+    /// it started this time is on the agent. Refusals are checked in this
+    /// order: no such agent, already running, a question open.
     pub fn start_again(&mut self, agent: AgentKey) -> Result<bool, Refused> {
         let entry = self.ws.by_key(agent).ok_or(Refused::NoSuchAgent)?;
         if entry.is_running() {
@@ -4320,14 +4367,17 @@ mod tests {
     #[derive(Default)]
     pub(super) struct Fake {
         next: u32,
-        stopped: std::rc::Rc<std::cell::RefCell<Vec<u32>>>,
+        pub(super) stopped: std::rc::Rc<std::cell::RefCell<Vec<u32>>>,
         pub(super) sent: Sent,
+        /// The options each start was given, in order.
+        pub(super) started: std::rc::Rc<std::cell::RefCell<Vec<Vec<String>>>>,
     }
 
     pub(super) type Sent = std::rc::Rc<std::cell::RefCell<Vec<(u32, String)>>>;
 
     impl AgentBackend for Fake {
-        fn start(&mut self, _: &AgentSpec, _: Size) -> Result<AgentId, StartError> {
+        fn start(&mut self, spec: &AgentSpec, _: Size) -> Result<AgentId, StartError> {
+            self.started.borrow_mut().push(spec.args.clone());
             self.next += 1;
             Ok(AgentId(self.next))
         }
@@ -6537,6 +6587,38 @@ mod crew_tests {
             e.crew_talk(b);
         }
         (e, sent, root)
+    }
+
+    /// Switch now, for a kind that cannot take a model while it runs: the
+    /// agent is stopped and started again on the new model, continuing its
+    /// conversation where its row says it can, and the words say which.
+    #[test]
+    fn switch_now_starts_an_agent_again_on_the_model_continuing_where_it_can() {
+        let fake = Fake::default();
+        let (started, stopped) = (fake.started.clone(), fake.stopped.clone());
+        let mut ws = Workspace::new(fake, Size { rows: 24, cols: 80 });
+        let work = std::env::temp_dir().join(format!("lillignode-switch-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&work).unwrap();
+        ws.start_new("grok", Vec::new(), AgentKind::Program, work.clone()).unwrap();
+        ws.start_new("aider", Vec::new(), AgentKind::Program, work.clone()).unwrap();
+        let mut e = Engine::new(ws);
+        let (grok, aider) = (e.ws.entries()[0].key(), e.ws.entries()[1].key());
+        let id = e.ws.entries()[0].saved.conversation.clone().expect("Grok Build is given an id");
+        assert_eq!(started.borrow()[0], ["--session-id", id.as_str()]);
+        // It has worked, so it has a conversation to continue.
+        e.ws.handle(AgentEvent::Output(AgentId(1), b"]7501;state=working\\".to_vec()));
+
+        let words = e.start_on_model(grok, "grok-4.7").unwrap();
+        assert!(words.ends_with("again on grok-4.7, continuing its conversation."), "{words}");
+        assert_eq!(stopped.borrow().as_slice(), [1], "the running one was stopped first");
+        assert_eq!(started.borrow().last().unwrap(), &["--model", "grok-4.7", "--resume", id.as_str()]);
+        assert!(e.ws.by_key(grok).unwrap().is_running());
+
+        // A program with no row takes no model: refused, nothing stopped.
+        let why = e.start_on_model(aider, "x").unwrap_err();
+        assert!(why.contains("Nothing was changed"), "{why}");
+        assert_eq!(stopped.borrow().len(), 1);
+        let _ = std::fs::remove_dir_all(work);
     }
 
     /// With the hub on, a Claude Code's model is what its own status line

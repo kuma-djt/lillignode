@@ -1165,6 +1165,19 @@ impl<B: AgentBackend> Workspace<B> {
         Some(continuing)
     }
 
+    /// Stop an agent if it runs and start it again at once, keeping it the
+    /// same agent: what `restart` does, for one still running too. Returns
+    /// whether it was asked to continue its conversation, or None if there
+    /// is no such agent.
+    pub fn start_over(&mut self, key: AgentKey) -> Option<bool> {
+        let at = self.index_of(key)?;
+        if let Some(id) = self.entries[at].id.take() {
+            self.backend.close(id);
+            self.entries[at].status = Status::Exited(Exit { code: 0 });
+        }
+        self.restart(key)
+    }
+
     /// Stop the focused agent if it is running and remove it from the workspace.
     pub fn close_focused(&mut self) -> Option<String> {
         let key = self.focused()?.key;

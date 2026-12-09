@@ -1794,6 +1794,27 @@ impl<B: AgentBackend> App<B> {
         }
     }
 
+    /// Switch now, for an agent that cannot take a model while it runs:
+    /// started again on the new model, continuing its conversation where
+    /// its program can. Said in the terminal too.
+    pub fn switch_model_from_page(&mut self, run: &str, agent: u64, model: &str) -> (TypedOutcome, String) {
+        let key = match self.page_agent(run, agent) {
+            Ok(k) => k,
+            Err(why) => {
+                return (TypedOutcome::Refused, why.replace("Nothing was sent.", "Nothing was changed."))
+            }
+        };
+        let words = match self.engine.start_on_model(key, model) {
+            Ok(words) => words,
+            Err(why) => return (TypedOutcome::Refused, why),
+        };
+        self.notice = Some(words.clone());
+        match self.save() {
+            Ok(()) => (TypedOutcome::Sent, words),
+            Err(why) => (TypedOutcome::Refused, format!("{words} {why}")),
+        }
+    }
+
     pub fn again_from_page(&mut self, run: &str, agent: u64) -> (TypedOutcome, String) {
         let key = match self.page_agent(run, agent) {
             Ok(k) => k,

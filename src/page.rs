@@ -104,6 +104,9 @@ pub struct Typed {
     /// The model it starts on next time: Lillignode keeps it in its own
     /// record of the agent and passes it at its start. `text` is empty.
     pub next_model: String,
+    /// The model to start it again on now, continuing its conversation
+    /// where its program can. `text` is empty.
+    pub switch_model: String,
     /// When it arrived: one that has waited longer than its sender was
     /// told to wait is not carried out.
     pub asked: Instant,
@@ -1325,6 +1328,10 @@ struct SendBody {
     /// The model this agent starts on next time, kept by Lillignode.
     #[serde(default)]
     next_model: String,
+    /// Start this agent again now on this model, continuing its
+    /// conversation where its program can.
+    #[serde(default)]
+    switch_model: String,
 }
 
 /// Said to a Send whose token is not this start's. The page gets the token
@@ -1638,6 +1645,7 @@ fn take_typed(stream: &TcpStream, body: &[u8], typing: &Typing, token: &str) -> 
         !sent.keys.is_empty(),
         !sent.answer.is_empty(),
         !sent.next_model.is_empty(),
+        !sent.switch_model.is_empty(),
     ];
     if ways.iter().filter(|w| **w).count() > 1 {
         return refuse(stream, "400 Bad Request", "The request could not be read.");
@@ -1653,6 +1661,7 @@ fn take_typed(stream: &TcpStream, body: &[u8], typing: &Typing, token: &str) -> 
         choose: sent.answer,
         check: sent.check,
         next_model: sent.next_model,
+        switch_model: sent.switch_model,
         asked: Instant::now(),
         answer,
     };
