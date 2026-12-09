@@ -1191,7 +1191,7 @@
       const f = c.extra && c.extra.finished;
       const row = h("div", "li");
       // A record's own "Result: " is not said twice ("Finished: Result: …").
-      const title = f ? shownWords(c.words).split("\n")[0].replace(/^Result: /, "") : shownWords(c.words).split("\n")[0];
+      const title = f ? recTitle(c) : shownWords(c.words).split("\n")[0];
       const by = c.from === a.label || c.from === a.name ? "from " + a.name : "to " + a.name + (c.from ? ", from " + c.from : "");
       row.append(sign(f ? "done" : stateOf(a) === "need" && c.state === "waiting" ? "need" : "idle"), h("span", "wk", (f ? "Finished: " : "Hand-off: ") + title), h("span", "d", by + " \u00b7 " + (c.state === "dismissed" ? "done" : c.state)), h("span", "age v", short(since(c.made_at))));
       if (f) { const look = btn("Record", "qui", () => recordView(c)); row.append(look); if (f.path && state.handoffs.token) row.append(openBtn(c)); }
@@ -1419,14 +1419,9 @@
       const card = h("div", "card"); card.tabIndex = 0; card.dataset.id = c.id;
       const [first, ...rest] = shownWords(c.words).split("\n");
       const ti = h("div", "ti"); ti.append(sign("need"), h("span", "", first)); card.append(ti);
+      // Finished work never reaches here: it arrives loud, or as a row, and is answered in its record.
       const x = c.extra || {};
-      const f = x.finished;
-      // Finished work: its record as a labelled list, with Where in full. Accept · Send back.
-      if (f) {
-        const list = h("dl", "quote parts");
-        for (const [label, k] of [["Asked", "asked"], ["Why", "why"], ["Changed", "changed"], ["Before", "before"], ["After", "after"], ["Checked", "checked"], ["Where", "path"]]) if (f[k]) list.append(h("dt", "", label), h("dd", "", f[k]));
-        card.append(list);
-      } else if (x.start) {
+      if (x.start) {
         // Agents to start: the count, each kind and model, and the limit it counts against (not reported).
         const list = h("div", "grp");
         for (const a of x.start) { const li = h("div", "li"); li.append(ico(progOfName(a.kind), false), h("span", "", a.kind), h("span", "d", a.model || "its default model"), h("span", "d v", "limit: not reported")); list.append(li); }
@@ -1446,15 +1441,6 @@
         if (x.options) {
           // The agent's options; the one it recommends is marked and says so.
           x.options.forEach((o, i) => { const b = btn(o, x.recommended === i ? "pri" : "sec", () => reply("choose", { choice: i })); if (x.recommended === i) b.append(h("span", "tag", " recommended")); acts.append(b); });
-        } else if (f) {
-          // Send back asks what to change first; that goes to the agent with the line (none is allowed).
-          acts.append(btn("Accept", "pri", () => reply("accept")), btn("Send back", "sec", () => {
-            const box = h("textarea"); box.placeholder = "What to change (optional)"; box.maxLength = 2000;
-            const go = btn("Send back", "pri", () => reply("send-back", { words: box.value }));
-            const back = btn("Cancel", "qui", () => { boardSign = ""; drawBoard(); });
-            const row = h("div", "acts"); row.append(go, back);
-            acts.replaceWith(box, row); box.focus();
-          }));
         } else if (x.start && x.start.length === 1) acts.append(btn("Add to crew", "pri", () => reply("approve-all")), h("span", "grow"), btn("Not now", "qui", () => reply("not-now")));
         else if (x.start) acts.append(btn("Add all " + x.start.length + " to crew", "pri", () => reply("approve-all")), btn("Add 1 now", "sec", () => reply("start-one")), h("span", "grow"), btn("Not now", "qui", () => reply("not-now")));
         else acts.append(h("span", "grow"), btn("Got it", "sec", () => hand({ action: "dismiss", id: c.id, check: c.check })));
