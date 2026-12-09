@@ -1636,6 +1636,11 @@ impl<B: AgentBackend> Engine<B> {
         self.ws.attach_kit(exe, state.join("kit"));
         // Each connector asks for its seat's key here; without the pipe,
         // agents still read the crew and propose, untied to their seats.
+        // Under the background host the host opens the desk and holds the keys.
+        if self.ws.keeps_running() {
+            self.connector = Some(state);
+            return;
+        }
         match crate::seat_key::KeyDesk::open() {
             Ok(desk) => self.ws.use_key_desk(std::sync::Arc::new(desk)),
             Err(why) => self.ws.kit_problems.push((
@@ -2432,10 +2437,17 @@ impl<B: AgentBackend> Engine<B> {
                         }
                     }
                     // Tied to its sender's seat only when its proof was made with
-                    // that seat's key for this launch.
-                    if let Some((proof, text)) = card.seat_proof.take() {
-                        card.seat_key =
-                            card.from.as_deref().and_then(|f| self.ws.key_proven(f, &text, &proof));
+                    // that seat's key for this launch. Under the background host the
+                    // host checks it, and refuses one it has proven before, in any window.
+                    if let (Some((proof, text)), Some(from)) = (card.seat_proof.take(), card.from.clone()) {
+                        let id = card.proposal.clone().unwrap_or_default();
+                        match self.ws.key_proven(&from, &id, &text, &proof) {
+                            crate::seat_key::Proven::Mark(mark) => card.seat_key = Some(mark),
+                            crate::seat_key::Proven::Seen => {
+                                return Err("a card that repeats one already taken in was refused".into())
+                            }
+                            crate::seat_key::Proven::No => {}
+                        }
                     }
                     // Finished work that waits on nobody is kept as done, only from a sender tied to its
                     // seat; any other is shown as a card, so nothing can hide behind it or fill its slots.

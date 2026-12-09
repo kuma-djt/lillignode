@@ -678,8 +678,8 @@ impl<B: AgentBackend> App<B> {
                 for (seat, why) in std::mem::take(&mut engine.ws.kit_problems) {
                     said.push(format!("{seat} was started without the connector: {why}."));
                 }
-                for seat in std::mem::take(&mut engine.ws.untied) {
-                    said.push(untied_words(&seat));
+                for (seat, why) in std::mem::take(&mut engine.ws.untied) {
+                    said.push(untied_words(&seat, &why));
                 }
             }
             Err(why) => said.push(format!(
@@ -3787,8 +3787,9 @@ impl<B: AgentBackend> App<B> {
         for (seat, why) in std::mem::take(&mut self.engine.ws.kit_problems) {
             self.say_first(format!("{seat} was started without the connector: {why}."));
         }
-        for seat in std::mem::take(&mut self.engine.ws.untied) {
-            self.say_first(untied_words(&seat));
+        self.engine.ws.take_refused();
+        for (seat, why) in std::mem::take(&mut self.engine.ws.untied) {
+            self.say_first(untied_words(&seat, &why));
         }
         // A lead gnome stopped: said once; the page goes on without it.
         if let Some(why) = self.engine.lead_gnome_stopped() {
@@ -4792,9 +4793,29 @@ fn crew_name_problem(name: &str) -> Option<String> {
     None
 }
 
-/// An agent whose proposals are not tied to its seat, said when it starts.
-fn untied_words(seat: &str) -> String {
-    format!("{seat}: its proposals are not tied to its seat, since it runs under a background host. They still wait for you.")
+/// An agent whose proposals are not tied to its seat, said with why and
+/// what to do.
+fn untied_words(seat: &str, why: &crate::workspace::Untied) -> String {
+    use crate::workspace::Untied;
+    let not = format!("{seat}: its proposals are not tied to its seat");
+    match why {
+        Untied::Supervised => {
+            format!("{not}, since it runs under Claude Code's own background service. They still wait for you.")
+        }
+        Untied::OldHost => format!(
+            "{not}, since the background agents were started by an older Lillignode. They still wait for you.              Quit and stop the background agents (Shift+Q) to start them tied."
+        ),
+        Untied::HostDesk(w) => format!("{not}: the background host's key pipe did not open ({w}). They still wait for you."),
+        Untied::StartedWithout => format!(
+            "{not}, since it was started before its seat had a key. They still wait for you. Start it again to tie              its proposals."
+        ),
+        Untied::StillRunning => format!(
+            "{not}: it is still running in the background host, and a second start of a running seat gets no key.              They still wait for you. Close it, then start it again."
+        ),
+        Untied::Refused => format!(
+            "{seat}'s connector was not given its key, so its proposals are not tied. Start it again; if it happens              again, the agent may start its tools outside its own process (a launcher that exits, a container or WSL)."
+        ),
+    }
 }
 
 #[cfg(test)]

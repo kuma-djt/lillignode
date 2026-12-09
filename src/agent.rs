@@ -126,4 +126,34 @@ pub trait AgentBackend {
     fn keeps_running(&self) -> bool {
         false
     }
+
+    /// Where agents keep running in another process: the ticket for a seat's
+    /// key at that process's own key desk, asked before the seat is started.
+    /// The next `start` is for that seat. A backend whose agents run in this
+    /// window has no desk of its own here.
+    fn ticket(
+        &mut self,
+        _seat: &str,
+        _command: &str,
+        _folder: &std::path::Path,
+    ) -> crate::seat_key::HostTicket {
+        crate::seat_key::HostTicket::NoTies(None)
+    }
+
+    /// Whether `proof` over `text` was made with `seat`'s key, asked of the
+    /// process that holds it. The proposal `id` is taken once in its life.
+    fn prove(&mut self, _seat: &str, _id: &str, _text: &str, _proof: &str) -> crate::seat_key::Proven {
+        crate::seat_key::Proven::No
+    }
+
+    /// Whether `start` gave back a running agent whose connector holds no key
+    /// the seat's ticket stands for: its proposals are not tied.
+    fn back_untied(&self, _id: AgentId) -> bool {
+        false
+    }
+
+    /// Seats whose connector asked for its key and was refused, since asked last.
+    fn refused_keys(&mut self) -> Vec<String> {
+        Vec::new()
+    }
 }
