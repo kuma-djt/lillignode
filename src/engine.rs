@@ -6630,6 +6630,37 @@ mod crew_tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    /// A proposal's file, read and written again under its own name after
+    /// Lillignode took it in, is refused: its proof cannot be sent twice.
+    #[test]
+    fn a_proposal_sent_again_with_its_proof_is_refused() {
+        let (mut e, _, root) = crew_of(&["a", "b"], None);
+        let path = crate::handoff::propose(&root, "b", Some("a"), Some("key-a"), "Run the tests").unwrap();
+        let text = std::fs::read_to_string(&path).unwrap();
+        e.tend_handoffs(SystemTime::now(), Instant::now() + Duration::from_secs(2));
+        let first: Vec<_> = e
+            .handoffs
+            .as_ref()
+            .unwrap()
+            .0
+            .cards
+            .iter()
+            .filter(|c| c.words == "Run the tests")
+            .cloned()
+            .collect();
+        assert_eq!(first.len(), 1);
+        assert!(first[0].seat_key.is_some(), "the first is tied");
+        assert!(!path.exists(), "taken in, the file is gone");
+
+        std::fs::write(&path, &text).unwrap();
+        e.tend_handoffs(SystemTime::now(), Instant::now() + Duration::from_secs(4));
+        let after =
+            e.handoffs.as_ref().unwrap().0.cards.iter().filter(|c| c.words == "Run the tests").count();
+        assert_eq!(after, 1, "the copy made no second card");
+        assert!(!path.exists(), "the copy was taken in and refused");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     /// Another program running as this account reads what a launch leaves
     /// where it can: each agent's options as it was started, and every file
     /// in Lillignode's state folder and the agents' own folders. No word it
