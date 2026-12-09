@@ -102,6 +102,7 @@
       for (const ev of events) lastEvent = Math.max(lastEvent, ev.n);
       const before = state;
       state = next; useKinds(state.kinds);
+      if (seenRecs === null && state.handoffs) keepSeen(); // the first look: what is there already is not new
       onEvents(events, before);
     }
     if (state) state.taken_at = message.at;
@@ -132,7 +133,26 @@
   const quietRecord = (c) => !!(c.extra && c.extra.finished && c.extra.finished.waits === false);
   // A crew message crew talk holds waits behind its talk's one card (or the person's Pause): no card or count of its own.
   const talkHolds = (c) => !!(state && state.crew_talk && state.crew_talk.talks.some((t) => t.lines.some((l) => l.held && l.card === c.id)));
-  const handWaiting = (c) => (c.state === "waiting" || c.state === "not-sent") && !quietRecord(c) && !talkHolds(c); // held here still waits: still counted; a record that waits on nobody does not
+  // Finished work. A record is new until it is seen: opened, or, loud, ten seconds on
+  // screen with the window focused. What has been seen is kept in this browser across reloads; the first
+  // time the page ever runs, what is already there counts as seen. A record is loud while it is new and
+  // was asked for on this page or waits on the person; any other is a row in Done.
+  const SEEN_KEY = "lillignode.seen";
+  let seenRecs = (() => { try { const s = localStorage.getItem(SEEN_KEY); return s == null ? null : new Set(JSON.parse(s)); } catch (_) { return new Set(); } })();
+  const finishedOf = (c) => (c.extra && c.extra.finished) || null;
+  const isNew = (c) => !!finishedOf(c) && seenRecs !== null && !seenRecs.has(c.id);
+  const waitsOnYou = (c) => !!finishedOf(c) && !quietRecord(c) && (c.state === "waiting" || c.state === "not-sent") && String(c.to).trim().toLowerCase() === "you";
+  const loud = (c) => isNew(c) && (waitsOnYou(c) || askedFor(c));
+  function keepSeen() {
+    const cards = (state && state.handoffs ? state.handoffs.cards : []).filter(finishedOf);
+    if (seenRecs === null) seenRecs = new Set(cards.map((c) => c.id));
+    // Only ids still on the record are kept, so the list never grows past it.
+    try { localStorage.setItem(SEEN_KEY, JSON.stringify(cards.map((c) => c.id).filter((id) => seenRecs.has(id)))); } catch (_) {}
+  }
+  function markSeen(c) { if (!isNew(c)) return; seenRecs.add(c.id); keepSeen(); boardSign = ""; drawBoard(); drawHeader(); }
+  const newCount = (scope) => (state && state.handoffs ? state.handoffs.cards.filter((c) => isNew(c) && cardIn(c, scopeOf(scope))).length : 0);
+  // A record that waits is counted in "! N" once seen; while loud it is counted as new instead.
+  const handWaiting = (c) => (c.state === "waiting" || c.state === "not-sent") && !quietRecord(c) && !talkHolds(c) && !loud(c); // held here still waits: still counted; a record that waits on nobody does not
   // Counted for one project (its key), for every project ("*"), or, by default, for what is in view:
   // the project open, or every project on Home. The one function, applied per project.
   function scopeOf(scope) { return scope === undefined ? (here || "*") : scope; }
@@ -277,6 +297,10 @@
     drawFilterBar(n);
     drawPlan();
     need.title = (n ? n + " need you" : "Nothing needs you") + (p ? " in " + p.name : here ? "" : ", in every project");
+    // Beside it, finished work not yet seen, in text colour: it reaches someone on another tab.
+    const fresh = $("fresh"), k = newCount();
+    fresh.hidden = !k;
+    if (k) { fresh.replaceChildren(h("span", "dot"), h("b", "", String(k)), newPill()); fresh.title = k + " finished, not yet seen"; fresh.setAttribute("aria-label", fresh.title); }
     const lostBar = $("lost");
     if (movedOn) { lostBar.hidden = false; lostBar.textContent = "This page's address has changed. Open the new one from Lillignode."; }
     else if (lostAt !== null) { lostBar.hidden = false; lostBar.textContent = "Lost contact " + short(Date.now() - lostAt).replace("now", "just now") + ". What you see is from then."; }
@@ -1102,11 +1126,14 @@
     } else sheet.append(h("div", "quote", shownWords(c.words)));
     sheet.append(h("p", "d", "From " + (c.from || "an agent not said") + " · " + short(since(c.made_at)) + " · " + (c.state === "dismissed" ? "done" : c.state)));
     // Finished work can be sent back from its record, whether or not it waited: what to change goes with it.
+    // One that waits on the person is accepted here too.
     if (f && state.handoffs && state.handoffs.token) {
       const acts = h("div", "acts");
+      // The record sits above the Board, so nothing moves under its buttons: they are taken at once.
+      if (waitsOnYou(c)) acts.append(btn("Accept", "pri", () => hand({ action: "accept", id: c.id, check: c.check }, true).then(closeReview)));
       acts.append(btn("Send back", "sec", () => {
         const box = h("textarea"); box.placeholder = "What to change (optional)"; box.maxLength = 2000;
-        const go = btn("Send back", "pri", () => hand({ action: "send-back", id: c.id, check: c.check, words: box.value }).then(closeReview));
+        const go = btn("Send back", "pri", () => hand({ action: "send-back", id: c.id, check: c.check, words: box.value }, true).then(closeReview));
         const row = h("div", "acts"); row.append(go, btn("Cancel", "qui", closeReview));
         acts.replaceWith(box, row); box.focus();
       }));
@@ -1114,6 +1141,7 @@
     }
     review.replaceChildren(sheet); review.hidden = false;
     review.onclick = (e) => { if (e.target === review) closeReview(); };
+    markSeen(c);
   }
   // ---------- About an agent ----------
   // Read only: what it is, the tool servers it can call, the instruction, memory and skill files it
@@ -1242,31 +1270,43 @@
     const from = state.agents.find((a) => c.from && (c.from === a.label || c.from === a.name || c.from.startsWith(a.name + " (")));
     return !!from && personAsked.has(String(from.key));
   }
-  const filed = new Set((() => { try { return JSON.parse(localStorage.getItem("lillignode.filed") || "[]"); } catch (_) { return []; } })());
-  function resultCard(c) {
-    const f = c.extra.finished;
-    const card = h("div", "card result"); card.tabIndex = 0; card.dataset.id = c.id;
-    const title = shownWords(c.words).split("\n")[0].replace(/^Result: /, "");
-    const ti = h("div", "ti"); ti.append(sign("done"), h("span", "", title)); card.append(ti);
-    const line = f.changed || f.after || f.why || shownWords(c.words).split("\n").slice(1).join(" ").trim();
-    if (line) card.append(h("div", "rec one", line));
-    card.append(h("div", "meta", "Your result, from " + (c.from || "an agent not said") + " \u00b7 " + short(since(c.made_at))));
-    const acts = h("div", "acts");
-    if (f.path && state.handoffs && state.handoffs.token) { const o = openBtn(c); o.className = "pri"; acts.append(o); }
-    acts.append(btn(f.path ? "The record" : "Open", f.path ? "qui" : "pri", () => recordView(c)));
-    // Done files it under Done: off the Board, kept in the Done list.
-    acts.append(h("span", "grow"), btn("Done", "sec", () => { filed.add(c.id); try { localStorage.setItem("lillignode.filed", JSON.stringify([...filed].slice(-200))); } catch (_) {} boardSign = ""; drawBoard(); said("Filed under Done: " + title + "."); }));
-    card.append(acts, openSaid(c));
+  const recTitle = (c) => shownWords(c.words).split("\n")[0].replace(/^Result: /, "");
+  const newPill = () => h("span", "newp", "new");
+  // A result arriving: the gnome, "<agent> finished" and "new", the title, one line of proof,
+  // and one button, Open it. Accept and Send back are in the record it opens.
+  let loudGnomes = [];
+  function loudCard(c) {
+    const f = c.extra.finished, by = cardAgent(c);
+    const card = h("div", "card loud"); card.tabIndex = 0; card.dataset.id = c.id;
+    const g = h("div", "lg"); loudGnomes.push(sprite.mount(g, "done", !!(by && by.lead), TILE_SPRITE, 1));
+    const body = h("div", "lb");
+    const who = h("div", "who"); if (by) who.append(ico(progOf(by), by.lead)); who.append(h("span", "", (by ? by.name : c.from || "An agent") + " finished"), newPill());
+    body.append(who, h("div", "lt", recTitle(c)));
+    const proof = f.checked || f.changed || f.after || f.why || f.path || shownWords(c.words).split("\n").slice(1).join(" ").trim();
+    if (proof) { const p = h("div", "proof"); p.append(sign("done"), h("span", "", proof)); body.append(p); }
+    const acts = h("div", "acts"); acts.append(btn("Open it", "pri", () => recordView(c))); body.append(acts);
+    card.append(g, body);
     return card;
   }
-  // Finished work, once nothing waits on it: one quiet line on the Board that opens the full record.
-  function finishedLine(c) {
-    const n = h("button", "note rec-line"); n.type = "button"; n.title = "Open the full record";
-    const title = shownWords(c.words).split("\n")[0].replace(/^Result: /, "");
-    n.append(h("span", "dot"), h("span", "grow", "Finished: " + title + ", from " + (c.from || "an agent not said")), h("span", "age", short(since(c.made_at))));
+  // Seen, a record that still waits on the person: a row on the Board, counted, until it is answered.
+  function waitingRow(c) {
+    const n = h("button", "note rec-line"); n.type = "button"; n.title = "Open the record to accept it or send it back"; n.dataset.id = c.id;
+    n.append(sign("need"), h("span", "grow", recTitle(c) + " \u00b7 " + ((cardAgent(c) || {}).name || c.from || "an agent not said")), h("span", "age", short(since(c.made_at))));
     n.addEventListener("click", () => recordView(c));
     return n;
   }
+  // Seen once it has been on screen ten seconds, in a focused window; never while unseen.
+  const onScreenMs = new Map();
+  setInterval(() => {
+    if (document.visibilityState !== "visible" || !document.hasFocus() || !$("review").hidden) return;
+    for (const el of boardEl.querySelectorAll(".card.loud")) {
+      const r = el.getBoundingClientRect();
+      if (!el.offsetParent || r.bottom <= 0 || r.top >= innerHeight || r.height === 0) continue;
+      const ms = (onScreenMs.get(el.dataset.id) || 0) + 1000; onScreenMs.set(el.dataset.id, ms);
+      const c = ms >= 10000 && state && state.handoffs && state.handoffs.cards.find((x) => x.id === el.dataset.id);
+      if (c) markSeen(c);
+    }
+  }, 1000);
   // ---------- crew talk ----------
   // The agent a crew talk line names, in the project of the folder given.
   function talkAgent(name, folder) { return state.agents.find((a) => a.name === name && folderKey(proj(a)) === folderKey(folder)) || null; }
@@ -1424,10 +1464,8 @@
     }
     if (c.state === "sending") { const n = h("div", "note"); n.append(h("span", "dot"), h("span", "grow", "Typed into " + c.sent_to + ". Enter follows once it has taken the words in.")); return n; }
     if (c.state === "dismissed" && String(c.to).trim().toLowerCase() === "you") {
-      const f = c.extra && c.extra.finished;
-      if (f) return finishedLine(c);
       const n = h("button", "note rec-line"); n.type = "button"; n.title = "Open the full record";
-      n.append(h("span", "dot"), h("span", "grow", shownWords(c.words).split("\n")[0] + " · " + (f ? "finished work, from " : "answered, from ") + (c.from || "?")), h("span", "age", short(since(c.made_at))));
+      n.append(h("span", "dot"), h("span", "grow", shownWords(c.words).split("\n")[0] + " · answered, from " + (c.from || "?")), h("span", "age", short(since(c.made_at))));
       n.addEventListener("click", () => recordView(c));
       return n;
     }
@@ -1605,7 +1643,8 @@
       if (it.rec) {
         const c = it.rec, by = cardAgent(c);
         const li = h("button", "li rec-line"); li.type = "button"; li.title = "Open the full record";
-        const t = h("span", "wk"); t.append(h("b", "", shownWords(c.words).split("\n")[0].replace(/^Result: /, "")), h("span", "d", (by ? by.name : c.from || "") + (c.extra.finished.path ? " · " + c.extra.finished.path : "")));
+        const t = h("span", "wk"); t.append(h("b", "", recTitle(c)), h("span", "d", (by ? by.name : c.from || "") + (c.extra.finished.path ? " · " + c.extra.finished.path : "")));
+        if (isNew(c)) t.firstChild.append(" ", newPill());
         li.append(sign("done"), t, h("span", "age v", short(since(c.made_at))));
         li.addEventListener("click", () => recordView(c));
         box.append(li);
@@ -1750,7 +1789,7 @@
     const asking = state ? state.agents.filter((a) => a.running && a.needs_you && agentIn(a, scope)) : [];
     const lead = workFor !== null && state ? state.agents.find((x) => x.key === workFor) : null;
     const signedOut = state ? state.agents.filter((a) => a.running && agentIn(a, scope) && kindOf(a).sign_in === "not signed in") : [];
-    const sign = JSON.stringify([here, rightTab, signedOut.map((a) => a.key), asking.map((a) => [a.key, a.name, a.lead, a.question, a.words]), state && state.handoffs, state && state.crew_talk, board, live, filed.size, [...heldHere], revising, boardSaid, ages, [...answering], workFor, lead && state.agents.map((x) => [x.key, x.state, x.words, x.helper_of, x.asked]), setupFor, !!setupNew, setupJustSaved]);
+    const sign = JSON.stringify([here, rightTab, signedOut.map((a) => a.key), asking.map((a) => [a.key, a.name, a.lead, a.question, a.words]), state && state.handoffs, state && state.crew_talk, board, live, seenRecs && seenRecs.size, [...personAsked], [...heldHere], revising, boardSaid, ages, [...answering], workFor, lead && state.agents.map((x) => [x.key, x.state, x.words, x.helper_of, x.asked]), setupFor, !!setupNew, setupJustSaved]);
     if (sign === boardSign) return;
     boardSign = sign;
     const focusId = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.id : null;
@@ -1793,6 +1832,8 @@
       bt.addEventListener("click", () => { rightTab = "board"; boardSign = ""; drawBoard(); });
       const dt = h("button", rightTab === "done" ? "on" : "", "Done"); dt.type = "button"; dt.setAttribute("role", "tab"); dt.setAttribute("aria-selected", String(rightTab === "done"));
       if (done.length) dt.append(h("span", "dn", String(done.length)));
+      // Rows in Done not yet seen: the same "new" as on the row.
+      if (done.some((it) => it.rec && isNew(it.rec) && !loud(it.rec))) dt.append(newPill());
       dt.addEventListener("click", () => { rightTab = "done"; boardSign = ""; drawBoard(); });
       tabs.append(bt, dt);
       boardEl.append(tabs);
@@ -1804,18 +1845,26 @@
     for (const a of signedOut) boardEl.append(signInCard(a));
     // Crew talk: a held talk's card, then the project's talk with its Pause, always on screen.
     const talkHeld = (c) => c.extra && c.extra.crew_talk && c.state === "waiting";
-    if (state && state.crew_talk && state.handoffs) {
-      for (const c of [...hands].reverse()) if (talkHeld(c)) boardEl.append(handoffCard(c));
-      // The talk panel only where there is a crew to talk: two agents or more.
+    const talking = !!(state && state.crew_talk && state.handoffs);
+    if (talking) for (const c of [...hands].reverse()) if (talkHeld(c)) boardEl.append(handoffCard(c));
+    // Then the hand-offs and the Board's cards that wait on you, and, directly under all that needs
+    // you, finished work: loud while new, a row while it still waits (it is in Done either way).
+    const rest = [...hands].reverse().filter((c) => !(talking && (talkHeld(c) || talkHolds(c))));
+    for (const c of rest) if (!finishedOf(c) && handWaiting(c)) boardEl.append(handoffCard(c));
+    decide.forEach((c) => boardEl.append(boardCard(c)));
+    for (const c of rest) if (!loud(c) && waitsOnYou(c)) boardEl.append(waitingRow(c));
+    for (const g of loudGnomes) sprite.forget(g); loudGnomes = [];
+    for (const c of rest) if (loud(c)) boardEl.append(loudCard(c));
+    // The project's talk with its Pause, always on screen, where there is a crew to talk: two agents or more.
+    if (talking) {
       const crew = here ? state.agents.filter((a) => projKey(a) === here) : [];
       const folder = crew.length > 1 ? crew[0].folder_shown : null;
       if (folder) boardEl.append(talkPanel(folder));
     }
-    for (const c of [...hands].reverse()) if (!(state && state.crew_talk && (talkHeld(c) || talkHolds(c))) && !(quietRecord(c) && filed.has(c.id))) boardEl.append(quietRecord(c) ? (askedFor(c) ? resultCard(c) : finishedLine(c)) : handoffCard(c));
-    decide.forEach((c) => boardEl.append(boardCard(c)));
+    for (const c of rest) if (!finishedOf(c) && !handWaiting(c)) boardEl.append(handoffCard(c));
     yours.forEach((c) => boardEl.append(todoCard(c)));
     know.forEach((c) => boardEl.append(noteCard(c)));
-    if (!asking.length && !hands.length && !decide.length && !yours.length && !know.length) boardEl.append(h("p", "empty", board && board.problem ? board.problem : "Nothing on the Board."));
+    if (!asking.length && !hands.some((c) => !finishedOf(c) || loud(c) || waitsOnYou(c)) && !decide.length && !yours.length && !know.length) boardEl.append(h("p", "empty", board && board.problem ? board.problem : "Nothing on the Board."));
     if (boardSaid) boardEl.append(h("p", "empty", boardSaid));
     const ids = [...boardEl.querySelectorAll("[data-id]")].map((e) => e.dataset.id).join(",");
     if (ids !== cardIds) { cardIds = ids; cardsChangedAt = Date.now(); }
@@ -3780,6 +3829,7 @@
     tabWith($("tab-agents"), "Agents", agentsNeeding());
     tabWith($("tab-board"), "Board", decideCards());
     tabWith($("tab-done"), "Done", 0);
+    if (state && state.handoffs && state.handoffs.cards.some((c) => isNew(c) && !loud(c) && cardIn(c, scopeOf()))) $("tab-done").append(newPill());
   }
   const phoneTab = (which) => {
     for (const t of ["agents", "board", "done"]) $("tab-" + t).classList.toggle("on", t === which);
@@ -3789,6 +3839,12 @@
   $("tab-agents").addEventListener("click", () => phoneTab("agents"));
   $("tab-board").addEventListener("click", () => phoneTab("board"));
   $("tab-done").addEventListener("click", () => phoneTab("done"));
+  // "N new" in the header: to the Board where a result is loud, or else to Done, where the new rows are.
+  $("fresh").addEventListener("click", () => {
+    const first = state && state.handoffs ? state.handoffs.cards.find((c) => loud(c) && cardIn(c, scopeOf())) : null;
+    if (phone.matches) phoneTab(first ? "board" : "done"); else { rightTab = first ? "board" : "done"; boardSign = ""; drawBoard(); }
+    if (first) focusCard(first.id);
+  });
 
   // ---------- drawing ----------
   function say() {
