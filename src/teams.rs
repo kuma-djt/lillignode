@@ -65,7 +65,7 @@ impl TeamAgent {
     /// What is run: the program and its options, as typed at a prompt. An
     /// option with a space, or nothing in it, is quoted. A Claude Code
     /// agent is also given a new conversation's id when it starts; that is
-    /// said too (`kind.rs`, `conversation_args`, is what adds it).
+    /// said too (`abilities.rs`, `conversation_args`, is what adds it).
     pub fn runs(&self) -> String {
         let mut words = vec![self.command.clone()];
         for arg in &self.args {

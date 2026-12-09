@@ -17,6 +17,7 @@ use std::path::Path;
 /// Runs agents, tracks them, saves them. No screen, no keyboard.
 const ENGINE: &[&str] = &[
     "action",
+    "abilities",
     "agent",
     "agent_settings",
     "background",

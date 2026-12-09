@@ -74,25 +74,10 @@ impl AgentKind {
         }
     }
 
-    /// The agent's kind as a person reads it: its product's name, where
-    /// it is known. A program started as `grok` is Grok Build; any other
-    /// program is "program".
+    /// The agent's kind as a person reads it: its row's name in the table
+    /// of abilities ("Claude Code", "Grok Build"), or "program".
     pub fn shown_name(self, command: &str) -> &'static str {
-        match self {
-            AgentKind::ClaudeCode => "Claude Code",
-            AgentKind::Codex => "Codex",
-            AgentKind::Program => {
-                // Either slash, whatever this system's own is: a saved command
-                // may name a Windows path on any system.
-                let file = command.trim().trim_matches('"').rsplit(['/', '\\']).next().unwrap_or("");
-                let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem).to_lowercase();
-                if stem == "grok" {
-                    "Grok Build"
-                } else {
-                    "program"
-                }
-            }
-        }
+        crate::abilities::of(self, command).name
     }
 
     /// The kind a saved word names. None for a word this Lillignode does
@@ -123,41 +108,6 @@ impl AgentKind {
         }
     }
 
-    /// Whether Enter after a paste must wait until the agent has shown the
-    /// text and its screen has settled. Codex takes an Enter that comes
-    /// while it is still taking in a paste as a new line inside it, not as
-    /// send (`PASTE_ENTER_SUPPRESS_WINDOW`, 120 ms after the last of it, in
-    /// `codex-rs/tui/src/bottom_pane/paste_burst.rs`), and on Windows it took
-    /// 1.5 s to take in 1062 characters: pressed at once, or after a fixed
-    /// wait, the words sat in its box and were never sent.
-    pub fn settles_before_enter(self) -> bool {
-        matches!(self, AgentKind::Codex)
-    }
-
-    /// Whether an agent of this kind is given a conversation id when it is
-    /// started, to be continued by that id later.
-    ///
-    /// Codex is not: it cannot be given an id when it starts, and its "most
-    /// recent conversation" need not be this agent's.
-    pub fn keeps_conversations(self) -> bool {
-        match self {
-            AgentKind::ClaudeCode => true,
-            AgentKind::Codex | AgentKind::Program => false,
-        }
-    }
-
-    /// What to add to the agent's arguments so it begins the conversation
-    /// with this id, or continues it.
-    pub fn conversation_args(self, id: &str, continuing: bool) -> Vec<String> {
-        match self {
-            AgentKind::ClaudeCode => {
-                let flag = if continuing { "--resume" } else { "--session-id" };
-                vec![flag.to_string(), id.to_string()]
-            }
-            AgentKind::Codex | AgentKind::Program => Vec::new(),
-        }
-    }
-
     /// The program an agent of this kind is expected to be, for a kind
     /// known to report its status. None for a kind nothing is expected of.
     pub fn reporter(self) -> Option<&'static Reporter> {
@@ -175,14 +125,6 @@ impl AgentKind {
         match self.reporter() {
             Some(who) => Box::new(Report::expected(who)),
             None => Box::new(Report::unexpected(Why::NothingSent)),
-        }
-    }
-
-    /// Whether Lillignode can read what a conversation of this kind has used.
-    pub fn has_cost_record(self) -> bool {
-        match self {
-            AgentKind::ClaudeCode => true,
-            AgentKind::Codex | AgentKind::Program => false,
         }
     }
 }
@@ -217,13 +159,6 @@ mod tests {
         assert_eq!(AgentKind::Program.shown_name("grokky"), "program");
         assert_eq!(AgentKind::Codex.shown_name("codex"), "Codex");
         assert_eq!(AgentKind::ClaudeCode.shown_name("claude"), "Claude Code");
-    }
-
-    #[test]
-    fn only_codex_is_given_enter_after_its_screen_settles() {
-        assert!(AgentKind::Codex.settles_before_enter());
-        assert!(!AgentKind::ClaudeCode.settles_before_enter());
-        assert!(!AgentKind::Program.settles_before_enter());
     }
 
     #[test]
@@ -315,23 +250,10 @@ mod tests {
     }
 
     #[test]
-    fn only_claude_code_is_told_which_conversation_to_use() {
-        assert_eq!(AgentKind::ClaudeCode.conversation_args("abc", false), ["--session-id", "abc"]);
-        assert_eq!(AgentKind::ClaudeCode.conversation_args("abc", true), ["--resume", "abc"]);
-        assert!(AgentKind::Program.conversation_args("abc", true).is_empty());
-    }
-
-    #[test]
     fn codex_is_expected_to_report_and_gets_no_extras() {
         let codex = AgentKind::Codex;
         assert_eq!(codex.name("codex.cmd"), "Codex");
         assert_eq!(codex.reporter(), Some(&status::CODEX));
-        // It is never told which conversation to use, and never asked to
-        // continue one: its idea of the last one may not be this agent's.
-        assert!(!codex.keeps_conversations());
-        assert!(codex.conversation_args("abc", true).is_empty());
-        assert!(codex.conversation_args("abc", false).is_empty());
-        assert!(!codex.has_cost_record());
         assert_eq!(AgentKind::ClaudeCode.reporter(), Some(&status::CLAUDE_CODE));
         assert_eq!(AgentKind::Program.reporter(), None);
     }

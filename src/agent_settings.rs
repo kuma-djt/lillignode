@@ -230,17 +230,22 @@ pub fn same_model(runs: &str, asked: &str) -> bool {
 /// name its program would not take as one: Claude Code's are its own short
 /// names or a full id; any other is letters, digits, `.`, `-` and `_`.
 pub fn with_model(kind_name: &str, args: &[String], model: &str) -> Result<Vec<String>, String> {
-    if !matches!(kind_name, "Claude Code" | "Codex" | "Grok Build") {
+    let row = crate::abilities::named(kind_name);
+    let Some(flag) = row.model_at_start else {
         return Err(format!(
             "Lillignode does not know how {kind_name} takes a model at its start. Nothing was changed."
         ));
-    }
+    };
     let plain = !model.is_empty()
         && model.len() <= 60
         && !model.starts_with('-')
         && model.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'));
-    let claude_ok = CLAUDE_MODELS.contains(&model) || model.starts_with("claude-");
-    if !plain || (kind_name == "Claude Code" && !claude_ok) {
+    // A kind with short names of its own takes those, or a full id that
+    // begins with its program's name ("claude-opus-5-5").
+    let named_ok = row.model_names.is_empty()
+        || row.model_names.contains(&model)
+        || model.starts_with(&format!("{}-", row.command));
+    if !plain || !named_ok {
         return Err(format!("\"{model}\" is not a model name {kind_name} takes. Nothing was changed."));
     }
     let mut out = Vec::new();
@@ -259,31 +264,24 @@ pub fn with_model(kind_name: &str, args: &[String], model: &str) -> Result<Vec<S
         }
         out.push(a.clone());
     }
-    out.extend(["--model".to_string(), model.to_string()]);
+    out.extend([flag.to_string(), model.to_string()]);
     Ok(out)
 }
 
 /// The company that makes an agent of this kind, where it is known.
 pub fn vendor_of(kind_name: &str) -> Option<&'static str> {
-    match kind_name {
-        "Claude Code" => Some("Anthropic"),
-        "Codex" => Some("OpenAI"),
-        "Grok Build" => Some("xAI"),
-        _ => None,
-    }
+    crate::abilities::named(kind_name).vendor
 }
 
-/// The kind whose model is read: a program run as `claude` or `codex` is
-/// that agent, whatever kind it was saved as, so every agent of a kind is
-/// read the same way.
+/// The kind whose model is read: a program run as one with a kind of its
+/// own (`claude`, `codex`) is that agent, whatever kind it was saved as, so
+/// every agent of a kind is read the same way.
 pub fn model_kind<'a>(shown: &'a str, command: &str) -> &'a str {
-    let file = command.trim().trim_matches('"').rsplit(['/', '\\']).next().unwrap_or("");
-    let stem = file.rsplit_once('.').map_or(file, |(stem, _)| stem).to_lowercase();
-    match stem.as_str() {
-        "claude" => "Claude Code",
-        "codex" => "Codex",
-        _ => shown,
-    }
+    let stem = crate::abilities::stem(command);
+    crate::abilities::KINDS
+        .iter()
+        .find(|k| k.saved_as.is_some() && k.command == stem)
+        .map_or(shown, |k| k.name)
 }
 
 fn clean_model(v: &str) -> Option<String> {

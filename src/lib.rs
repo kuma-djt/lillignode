@@ -1,3 +1,4 @@
+pub mod abilities;
 pub mod action;
 pub mod adapter;
 pub mod agent;

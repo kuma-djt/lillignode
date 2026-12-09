@@ -1,0 +1,413 @@
+//! What each kind of agent can do, in one table.
+//!
+//! The hub and the page decide what to offer for a seat from its row here
+//! and from nothing else: how its state is known, whether its questions are
+//! read off its screen, how it takes a model at its start and while it runs,
+//! how it continues a conversation, where its plan's windows, its tokens and
+//! its model are read, and which parts of its inventory are read.
+//!
+//! A program Lillignode has no row for gets [`PROGRAM`]: nothing offered,
+//! everything Unknown. A new kind of agent is a new row; the readers named
+//! in a row are the only code that knows a program's own files.
+
+use serde_json::{json, Value};
+
+use crate::kind::AgentKind;
+
+/// How a kind's state is known.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StateFrom {
+    /// It reports its own status, and is expected to.
+    Reports,
+    /// It reports nothing of its own; only its screen is read.
+    Screen,
+}
+
+/// How a kind continues a conversation when it is started again.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Resume {
+    /// It cannot be asked to continue one.
+    Never,
+    /// It is given an id when it begins (`new <id>`) and continues by it
+    /// (`again <id>`).
+    Given { new: &'static str, again: &'static str },
+    /// It cannot be given an id; the id is found in its own records when it
+    /// is started again, and it continues with `<word> <id>` before its
+    /// other options.
+    Found { word: &'static str },
+}
+
+/// The readers a row may name. Each knows one program's own files.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Reader {
+    /// The status line Lillignode gives a Claude Code seat it started.
+    StatusLine,
+    /// Claude Code's own record of a conversation.
+    ClaudeRecord,
+    /// Codex's own session files.
+    CodexSessions,
+    /// Grok Build's own log.
+    GrokLog,
+    /// Grok Build's own per-conversation usage file.
+    GrokSessions,
+}
+
+impl Reader {
+    /// Where it reads, said to a person.
+    pub fn said(self) -> &'static str {
+        match self {
+            Reader::StatusLine => "its status line, in a seat Lillignode started",
+            Reader::ClaudeRecord => "its own record of the conversation",
+            Reader::CodexSessions => "its own session files",
+            Reader::GrokLog => "its own log",
+            Reader::GrokSessions => "its own usage file for the conversation",
+        }
+    }
+}
+
+/// One section of an inventory a kind has read, with the command that
+/// opens that section in its own screen, where it has one.
+pub type Section = (&'static str, Option<&'static str>);
+
+/// One kind of agent and what Lillignode can do with it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Kind {
+    /// Its name as a person reads it.
+    pub name: &'static str,
+    /// The kind it is saved as, where it has its own; None for a kind known
+    /// by its program's file name among plain programs.
+    pub saved_as: Option<AgentKind>,
+    /// Its program's file name, without extension; empty for no program.
+    pub command: &'static str,
+    /// The shape the page draws it with: never a product's logo.
+    pub shape: &'static str,
+    pub vendor: Option<&'static str>,
+    pub state: StateFrom,
+    /// Whether a question it asks is read off its screen.
+    pub questions: bool,
+    /// The option it takes a model by at its start.
+    pub model_at_start: Option<&'static str>,
+    /// The model names it takes by short name, offered as choices; empty:
+    /// a name is typed.
+    pub model_names: &'static [&'static str],
+    /// The command it takes a model by while it runs (followed by the
+    /// model's name); None: switching starts it again on the new model.
+    pub model_live: Option<&'static str>,
+    pub resume: Resume,
+    /// Where its plan's windows are read.
+    pub windows: Option<Reader>,
+    /// Where the model it runs is read.
+    pub model_runs: Option<Reader>,
+    /// Where the tokens one of its conversations ran are read.
+    pub tokens: Option<Reader>,
+    /// The plan names, as its start banner gives them, of an account billed
+    /// per use: only for such a seat is a cost in dollars shown.
+    pub per_use: &'static [&'static str],
+    /// Its own folder: the variable that names it, else this under home.
+    pub home: Option<(&'static str, &'static str)>,
+    /// The sections of its inventory that are read.
+    pub inventory: &'static [Section],
+    /// Whether Enter after a paste waits until its screen settles.
+    pub settles_before_enter: bool,
+}
+
+pub const CLAUDE_CODE: Kind = Kind {
+    name: "Claude Code",
+    saved_as: Some(AgentKind::ClaudeCode),
+    command: "claude",
+    shape: "ring",
+    vendor: Some("Anthropic"),
+    state: StateFrom::Reports,
+    questions: true,
+    model_at_start: Some("--model"),
+    model_names: &crate::agent_settings::CLAUDE_MODELS,
+    model_live: Some("/model"),
+    resume: Resume::Given { new: "--session-id", again: "--resume" },
+    windows: Some(Reader::StatusLine),
+    model_runs: Some(Reader::StatusLine),
+    tokens: Some(Reader::ClaudeRecord),
+    per_use: &["API Usage Billing"],
+    home: Some(("CLAUDE_CONFIG_DIR", ".claude")),
+    inventory: &[
+        ("plugins", Some("/plugin")),
+        ("skills", Some("/skills")),
+        ("hooks", Some("/hooks")),
+        ("tasks", None),
+        ("servers", Some("/mcp")),
+    ],
+    settles_before_enter: false,
+};
+
+pub const CODEX: Kind = Kind {
+    name: "Codex",
+    saved_as: Some(AgentKind::Codex),
+    command: "codex",
+    shape: "hex",
+    vendor: Some("OpenAI"),
+    state: StateFrom::Reports,
+    questions: true,
+    model_at_start: Some("--model"),
+    model_names: &[],
+    // Its /model is a picker with no line that takes a name.
+    model_live: None,
+    resume: Resume::Found { word: "resume" },
+    windows: Some(Reader::CodexSessions),
+    model_runs: Some(Reader::CodexSessions),
+    tokens: Some(Reader::CodexSessions),
+    per_use: &[],
+    home: Some(("CODEX_HOME", ".codex")),
+    inventory: &[
+        ("skills", Some("/skills")),
+        ("hooks", Some("/hooks")),
+        ("tasks", None),
+        ("servers", Some("/mcp")),
+    ],
+    // It takes an Enter that comes while a paste is still arriving as a new
+    // line inside it (see `AgentKind::settles_before_enter`).
+    settles_before_enter: true,
+};
+
+pub const GROK_BUILD: Kind = Kind {
+    name: "Grok Build",
+    saved_as: None,
+    command: "grok",
+    shape: "prompt",
+    vendor: Some("xAI"),
+    state: StateFrom::Screen,
+    questions: true,
+    model_at_start: Some("--model"),
+    model_names: &[],
+    // It sets its model at its start.
+    model_live: None,
+    resume: Resume::Given { new: "--session-id", again: "--resume" },
+    windows: Some(Reader::GrokLog),
+    model_runs: Some(Reader::GrokLog),
+    tokens: Some(Reader::GrokSessions),
+    per_use: &[],
+    home: Some(("GROK_HOME", ".grok")),
+    inventory: &[("tasks", None)],
+    settles_before_enter: false,
+};
+
+/// Any program Lillignode has no row for: nothing offered.
+pub const PROGRAM: Kind = Kind {
+    name: "program",
+    saved_as: None,
+    command: "",
+    shape: "spark",
+    vendor: None,
+    state: StateFrom::Screen,
+    questions: true,
+    model_at_start: None,
+    model_names: &[],
+    model_live: None,
+    resume: Resume::Never,
+    windows: None,
+    model_runs: None,
+    tokens: None,
+    per_use: &[],
+    home: None,
+    inventory: &[("tasks", None)],
+    settles_before_enter: false,
+};
+
+/// Every kind Lillignode has a row for.
+pub const KINDS: &[Kind] = &[CLAUDE_CODE, CODEX, GROK_BUILD];
+
+/// Every section an inventory shows, in order, read or not.
+pub const SECTIONS: &[(&str, &str, &str)] = &[
+    ("plugins", "Plugins", "its settings and installed plugins"),
+    ("skills", "Skills", "its skills folders"),
+    ("hooks", "Hooks", "its settings files"),
+    ("tasks", "Scheduled tasks", "its scheduled-tasks folder and this project's workflows"),
+    ("servers", "Tool servers", "its settings files"),
+];
+
+/// A program's file name, without folder or extension, in lower case:
+/// either slash, on every system, since a saved command may name a Windows
+/// path anywhere.
+pub fn stem(command: &str) -> String {
+    let file = command.trim().trim_matches('"').rsplit(['/', '\\']).next().unwrap_or("");
+    file.rsplit_once('.').map_or(file, |(stem, _)| stem).to_lowercase()
+}
+
+/// The row for an agent saved as `kind` and run as `command`, in `table`.
+/// A kind of its own decides; a plain program is known by its program's
+/// file name among the rows with no kind of their own.
+pub fn row_in<'a>(table: &'a [Kind], kind: AgentKind, command: &str) -> &'a Kind {
+    let found = match kind {
+        AgentKind::Program => {
+            let stem = stem(command);
+            table.iter().find(|k| k.saved_as.is_none() && !k.command.is_empty() && k.command == stem)
+        }
+        own => table.iter().find(|k| k.saved_as == Some(own)),
+    };
+    found.unwrap_or(&PROGRAM)
+}
+
+/// The row for an agent, in Lillignode's own table.
+pub fn of(kind: AgentKind, command: &str) -> &'static Kind {
+    row_in(KINDS, kind, command)
+}
+
+/// The row whose name is this, in Lillignode's own table.
+pub fn named(name: &str) -> &'static Kind {
+    KINDS.iter().find(|k| k.name == name).unwrap_or(&PROGRAM)
+}
+
+/// The row whose own folder and readers serve an agent's model and
+/// inventory: one run as a known program's file is read as that program,
+/// whatever it was saved as, so every agent of a program is read alike.
+pub fn read_as(kind: AgentKind, command: &str) -> &'static Kind {
+    let by_file = KINDS.iter().find(|k| k.saved_as.is_some() && k.command == stem(command));
+    by_file.unwrap_or_else(|| of(kind, command))
+}
+
+impl Kind {
+    /// Whether it is given a conversation id when it begins.
+    pub fn keeps_conversations(&self) -> bool {
+        matches!(self.resume, Resume::Given { .. })
+    }
+
+    /// What to add to its options to begin the conversation `id` or to
+    /// continue it: (before its options, after them).
+    pub fn conversation_args(&self, id: &str, continuing: bool) -> (Vec<String>, Vec<String>) {
+        match (self.resume, continuing) {
+            (Resume::Given { new, .. }, false) => (vec![], vec![new.into(), id.into()]),
+            (Resume::Given { again, .. }, true) => (vec![], vec![again.into(), id.into()]),
+            (Resume::Found { word }, true) => (vec![word.into(), id.into()], vec![]),
+            _ => (vec![], vec![]),
+        }
+    }
+
+    /// Whether a model can be chosen for it at all.
+    pub fn takes_a_model(&self) -> bool {
+        self.model_at_start.is_some()
+    }
+
+    /// Its own folder, where it has one.
+    pub fn home(&self) -> Option<std::path::PathBuf> {
+        self.home.map(|(var, dir)| crate::hub::own_home(var, dir))
+    }
+
+    /// Whether a seat of this kind on the plan its banner names is billed
+    /// per use.
+    pub fn billed_per_use(&self, plan: Option<&str>) -> bool {
+        plan.is_some_and(|p| self.per_use.iter().any(|u| p.eq_ignore_ascii_case(u)))
+    }
+
+    /// The row as the page reads it: what to offer, never how.
+    pub fn to_json(&self) -> Value {
+        json!({
+            "name": self.name,
+            "shape": self.shape,
+            "state": match self.state { StateFrom::Reports => "reports", StateFrom::Screen => "screen" },
+            "questions": self.questions,
+            "model": {
+                "at_start": self.model_at_start.is_some(),
+                "names": self.model_names,
+                "live": self.model_live,
+                "resumes": !matches!(self.resume, Resume::Never),
+                "read_from": self.model_runs.map(Reader::said),
+            },
+            "windows": self.windows.map(Reader::said),
+            "tokens": self.tokens.map(Reader::said),
+            "inventory": self.inventory.iter().map(|(id, cmd)| json!({ "id": id, "command": cmd })).collect::<Vec<_>>(),
+        })
+    }
+}
+
+/// The whole table as the page reads it, the plain program's row last.
+pub fn table_json(table: &[Kind]) -> Value {
+    Value::Array(table.iter().chain(std::iter::once(&PROGRAM)).map(Kind::to_json).collect())
+}
+
+#[cfg(test)]
+pub mod tests {
+    use super::*;
+
+    /// A made-up fourth kind: added as a row and nothing else.
+    pub const PEBBLE: Kind = Kind {
+        name: "Pebble",
+        saved_as: None,
+        command: "pebble",
+        shape: "spark",
+        vendor: None,
+        state: StateFrom::Screen,
+        questions: true,
+        model_at_start: Some("--model"),
+        model_names: &["small", "large"],
+        model_live: Some("/use"),
+        resume: Resume::Never,
+        windows: None,
+        model_runs: None,
+        tokens: None,
+        per_use: &[],
+        home: None,
+        inventory: &[("skills", Some("/skills"))],
+        settles_before_enter: false,
+    };
+
+    #[test]
+    fn each_agent_finds_its_row_and_a_program_without_one_gets_none() {
+        assert_eq!(of(AgentKind::ClaudeCode, "cc.cmd").name, "Claude Code");
+        assert_eq!(of(AgentKind::Codex, "codex").name, "Codex");
+        assert_eq!(of(AgentKind::Program, r"C:\tools\GROK.EXE").name, "Grok Build");
+        assert_eq!(of(AgentKind::Program, "aider").name, "program");
+        // Saved as a plain program, claude stays one: its row is for its own kind.
+        assert_eq!(of(AgentKind::Program, "claude").name, "program");
+        assert_eq!(read_as(AgentKind::Program, "claude").name, "Claude Code");
+    }
+
+    #[test]
+    fn a_fourth_kind_added_as_a_row_is_offered_what_its_row_says() {
+        let table: Vec<Kind> = KINDS.iter().copied().chain([PEBBLE]).collect();
+        let row = row_in(&table, AgentKind::Program, "/opt/bin/pebble");
+        assert_eq!(row.name, "Pebble");
+        let v = row.to_json();
+        assert_eq!(v["model"]["at_start"], true);
+        assert_eq!(v["model"]["live"], "/use", "Switch now is live for it");
+        assert_eq!(v["model"]["names"], json!(["small", "large"]));
+        assert_eq!(v["model"]["resumes"], false);
+        assert_eq!(v["windows"], Value::Null, "no windows: Unknown");
+        assert_eq!(v["tokens"], Value::Null, "no tokens: Unknown");
+        assert_eq!(v["inventory"], json!([{ "id": "skills", "command": "/skills" }]));
+        let all = table_json(&table);
+        assert_eq!(all.as_array().unwrap().len(), 5, "three, the fourth, and the plain program");
+        assert!(all.as_array().unwrap().iter().any(|k| k["name"] == "Pebble"));
+        // Without its row it is a plain program, offered nothing.
+        assert_eq!(row_in(KINDS, AgentKind::Program, "pebble").name, "program");
+        assert_eq!(PROGRAM.to_json()["model"]["at_start"], false);
+    }
+
+    #[test]
+    fn a_conversation_is_begun_and_continued_as_each_row_says() {
+        let none: Vec<String> = vec![];
+        assert_eq!(
+            CLAUDE_CODE.conversation_args("abc", false),
+            (none.clone(), vec!["--session-id".into(), "abc".into()])
+        );
+        assert_eq!(
+            CLAUDE_CODE.conversation_args("abc", true),
+            (none.clone(), vec!["--resume".into(), "abc".into()])
+        );
+        assert_eq!(GROK_BUILD.conversation_args("abc", true).1, ["--resume", "abc"]);
+        // Codex is given no id when it begins; found later, it comes first.
+        assert_eq!(CODEX.conversation_args("abc", false), (none.clone(), none.clone()));
+        assert_eq!(CODEX.conversation_args("abc", true), (vec!["resume".into(), "abc".into()], none.clone()));
+        assert!(
+            !CODEX.keeps_conversations()
+                && CLAUDE_CODE.keeps_conversations()
+                && GROK_BUILD.keeps_conversations()
+        );
+        assert_eq!(PROGRAM.conversation_args("abc", true), (none.clone(), none));
+    }
+
+    #[test]
+    fn dollars_are_only_for_a_seat_billed_per_use() {
+        assert!(CLAUDE_CODE.billed_per_use(Some("API Usage Billing")));
+        assert!(!CLAUDE_CODE.billed_per_use(Some("Claude Max")));
+        assert!(!CLAUDE_CODE.billed_per_use(None));
+        assert!(!CODEX.billed_per_use(Some("API Usage Billing")));
+    }
+}

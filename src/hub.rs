@@ -63,15 +63,26 @@ pub struct VendorPlan {
     pub plan: Plan,
 }
 
-/// What one project's agents have cost, as far as it is known.
+/// What one agent of a project ran, in its own program's tokens.
 #[derive(Clone, Debug, PartialEq)]
-pub struct ProjectCost {
-    pub folder_shown: String,
-    pub agents: usize,
-    /// The sum over agents whose cost is known; None when none is.
+pub struct AgentTokens {
+    pub agent: u64,
+    pub name: String,
+    pub kind_name: &'static str,
+    /// Its conversation's tokens as its program counts them, or why not known.
+    pub tokens: Result<u64, String>,
+    /// Where they were read, said to the person.
+    pub read_from: Option<&'static str>,
+    /// Its cost in dollars, only for a seat billed per use and only where known.
     pub dollars: Option<f64>,
-    /// Agents whose cost is not (yet) known: the sum leaves them out.
-    pub not_counted: usize,
+}
+
+/// One project's agents and the tokens each ran. Never summed: two
+/// programs count tokens two ways.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ProjectTokens {
+    pub folder_shown: String,
+    pub agents: Vec<AgentTokens>,
 }
 
 /// One thing an agent has, as the hub lists it.
@@ -104,7 +115,7 @@ pub type Inventory = Vec<Section>;
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct HubCopy {
     pub plans: Vec<VendorPlan>,
-    pub projects: Vec<ProjectCost>,
+    pub projects: Vec<ProjectTokens>,
     /// Each agent's inventory, by agent number.
     pub inventories: Vec<(u64, Inventory)>,
     /// When these were read (seconds since 1970).
@@ -446,6 +457,64 @@ pub fn codex_model(home: &Path, folder: &Path) -> Option<String> {
     })
 }
 
+/// The newest of Codex's session files begun in `folder`, with its
+/// session id: the first line of each names its folder and id.
+pub fn codex_session(home: &Path, folder: &Path) -> Option<(String, PathBuf)> {
+    let same = |cwd: &str| {
+        let plain = |p: &Path| p.display().to_string().trim_end_matches(['\\', '/']).to_lowercase();
+        plain(Path::new(cwd)) == plain(folder)
+    };
+    codex_files(&home.join("sessions")).into_iter().find_map(|f| {
+        let mut first = String::new();
+        let file = std::fs::File::open(&f).ok()?;
+        std::io::BufRead::read_line(&mut std::io::BufReader::new(file.take(MOST_INPUT)), &mut first).ok()?;
+        let v: Value = serde_json::from_str(first.trim()).ok()?;
+        let p = &v["payload"];
+        (v["type"] == "session_meta" && p["cwd"].as_str().is_some_and(same)).then(|| {
+            short(&p["id"]).filter(|id| crate::workspace::is_conversation_id(id)).map(|id| (id, f))
+        })?
+    })
+}
+
+/// The tokens a Codex conversation begun in `folder` has run: the
+/// `total_token_usage.total_tokens` of the newest `token_count` line of its
+/// newest session file there.
+pub fn codex_tokens(home: &Path, folder: &Path) -> Result<u64, String> {
+    let (_, file) = codex_session(home, folder)
+        .ok_or_else(|| "Codex has no session file for this folder yet".to_string())?;
+    let text = tail(&file).ok_or_else(|| "Codex's session file could not be read".to_string())?;
+    text.lines()
+        .rev()
+        .filter(|l| l.contains("\"token_count\"") && l.contains("\"total_token_usage\""))
+        .find_map(|l| {
+            let v: Value = serde_json::from_str(l).ok()?;
+            (v["payload"]["type"] == "token_count")
+                .then(|| v["payload"]["info"]["total_token_usage"]["total_tokens"].as_u64())?
+        })
+        .ok_or_else(|| "Codex has not counted this conversation's tokens yet".to_string())
+}
+
+/// The tokens a Grok Build conversation has run: `session.totalTokens` in
+/// its own `usage.json`, in the folder named by the conversation's id.
+pub fn grok_tokens(home: &Path, id: &str) -> Result<u64, String> {
+    if !crate::workspace::is_conversation_id(id) {
+        return Err("Lillignode gave this Grok Build no conversation id".into());
+    }
+    let sessions = home.join("sessions");
+    let found = std::fs::read_dir(&sessions)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|d| d.path().join(id).join("usage.json"))
+        .find(|f| f.is_file())
+        .ok_or_else(|| "Grok Build has written no usage for this conversation yet".to_string())?;
+    let v: Value = serde_json::from_str(&std::fs::read_to_string(found).map_err(|e| e.to_string())?)
+        .map_err(|_| "Grok Build's usage file was not in the shape Lillignode reads".to_string())?;
+    v["session"]["totalTokens"]
+        .as_u64()
+        .ok_or_else(|| "Grok Build's usage file was not in the shape Lillignode reads".to_string())
+}
+
 /// The model Grok Build last said it runs: its log's newest
 /// `model changed` line, which it writes when it starts and on a change.
 pub fn grok_model(home: &Path) -> Option<String> {
@@ -507,62 +576,50 @@ pub fn own_home(var: &str, dir: &str) -> PathBuf {
 
 // ---------- Inventory ----------
 
-/// Every section of an agent's inventory, read from its own files.
-pub fn inventory(kind_name: &str, folder: &Path) -> Inventory {
+/// Every section of an agent's inventory, in the same order for every
+/// kind: those its row lists are read from its own files, the others say
+/// Lillignode does not know where it keeps them.
+pub fn inventory(row: &crate::abilities::Kind, folder: &Path) -> Inventory {
     use crate::agent_settings as s;
-    let own = match kind_name {
-        "Claude Code" => Some(own_home("CLAUDE_CONFIG_DIR", ".claude")),
-        "Codex" => Some(own_home("CODEX_HOME", ".codex")),
-        _ => None,
-    };
+    let kind_name = row.name;
+    let own = row.home();
     let named = |list: Vec<s::Named>| {
         list.into_iter().map(|n| Item { name: n.name, whose: n.whose.to_string(), what: n.what }).collect()
     };
-    let not_read = |what: &str| Some(format!("Lillignode does not know where {kind_name} keeps its {what}"));
-    let section = |id, title, read_from, got: Result<Vec<Item>, Option<String>>| match got {
-        Ok(items) => Section { id, title, items, read_from, problem: None },
-        Err(problem) => Section { id, title, items: Vec::new(), read_from, problem },
-    };
-    let plugins = match (kind_name, &own) {
-        ("Claude Code", Some(own)) => Ok(s::claude_plugins(own)
-            .into_iter()
-            .map(|(name, state)| Item { name, whose: "its own folder".into(), what: state.into() })
-            .collect()),
-        _ => Err(not_read("plugins")),
-    };
-    let servers = s::own_servers(kind_name, folder)
-        .map(|list| {
-            list.into_iter()
-                .map(|v| Item {
-                    name: v.name,
-                    whose: v.scope,
-                    what: format!("{} \u{b7} {}", v.state, v.program),
+    let read = |id: &str| -> Result<Vec<Item>, Option<String>> {
+        let not_known = || Some(format!("Lillignode does not know where {kind_name} keeps its {id}"));
+        if !row.inventory.iter().any(|(i, _)| *i == id) {
+            return Err(not_known());
+        }
+        match (id, own.as_deref()) {
+            ("plugins", Some(own)) => Ok(s::claude_plugins(own)
+                .into_iter()
+                .map(|(name, state)| Item { name, whose: "its own folder".into(), what: state.into() })
+                .collect()),
+            ("skills", Some(own)) => Ok(named(s::skills(kind_name, folder, own))),
+            ("hooks", Some(own)) => Ok(named(s::hooks(kind_name, folder, own))),
+            ("tasks", own) => Ok(named(s::tasks(kind_name, folder, own.unwrap_or(Path::new(""))))),
+            ("servers", _) => s::own_servers(kind_name, folder)
+                .map(|list| {
+                    list.into_iter()
+                        .map(|v| Item {
+                            name: v.name,
+                            whose: v.scope,
+                            what: format!("{} \u{b7} {}", v.state, v.program),
+                        })
+                        .collect()
                 })
-                .collect()
+                .map_err(Some),
+            _ => Err(not_known()),
+        }
+    };
+    crate::abilities::SECTIONS
+        .iter()
+        .map(|&(id, title, read_from)| match read(id) {
+            Ok(items) => Section { id, title, items, read_from, problem: None },
+            Err(problem) => Section { id, title, items: Vec::new(), read_from, problem },
         })
-        .map_err(Some);
-    vec![
-        section("plugins", "Plugins", "its settings and installed plugins", plugins),
-        section(
-            "skills",
-            "Skills",
-            "its skills folders",
-            own.as_deref().map(|o| named(s::skills(kind_name, folder, o))).ok_or_else(|| not_read("skills")),
-        ),
-        section(
-            "hooks",
-            "Hooks",
-            "its settings files",
-            own.as_deref().map(|o| named(s::hooks(kind_name, folder, o))).ok_or_else(|| not_read("hooks")),
-        ),
-        section(
-            "tasks",
-            "Scheduled tasks",
-            "its scheduled-tasks folder and this project's workflows",
-            Ok(named(s::tasks(kind_name, folder, own.as_deref().unwrap_or(Path::new(""))))),
-        ),
-        section("servers", "Tool servers", "its settings files", servers),
-    ]
+        .collect()
 }
 
 // ---------- As the page reads it ----------
@@ -591,7 +648,12 @@ pub fn to_json(hub: &HubCopy) -> Value {
         "read_at": hub.read_at.saturating_mul(1000),
         "plans": hub.plans.iter().map(plan_json).collect::<Vec<_>>(),
         "projects": hub.projects.iter().map(|p| json!({
-            "folder": p.folder_shown, "agents": p.agents, "dollars": p.dollars, "not_counted": p.not_counted,
+            "folder": p.folder_shown,
+            "agents": p.agents.iter().map(|a| json!({
+                "agent": a.agent, "name": a.name, "kind_name": a.kind_name,
+                "tokens": a.tokens.as_ref().ok(), "why": a.tokens.as_ref().err(),
+                "read_from": a.read_from, "dollars": a.dollars,
+            })).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
         "inventories": hub.inventories.iter().map(|(agent, inv)| json!({
             "agent": agent,
@@ -800,6 +862,56 @@ mod tests {
     }
 
     #[test]
+    fn codex_tokens_are_its_folders_newest_session_count() {
+        let home = temp("codex-tokens");
+        let work = home.join("Work");
+        assert!(codex_tokens(&home, &work).is_err(), "no session file: not known");
+        let day = home.join("sessions").join("2026").join("12").join("08");
+        std::fs::create_dir_all(&day).unwrap();
+        let cwd = serde_json::to_string(&work.display().to_string()).unwrap();
+        let id = "01a25448-b4ad-7422-8cef-0611bdb0d1e5";
+        let meta = format!(
+            r#"{{"timestamp":"2026-12-08T06:13:02Z","type":"session_meta","payload":{{"id":"{id}","cwd":{cwd}}}}}"#
+        );
+        let count = |n: u64| {
+            format!(
+                r#"{{"timestamp":"2026-12-08T06:14:00Z","type":"event_msg","payload":{{"type":"token_count","info":{{"total_token_usage":{{"input_tokens":1,"total_tokens":{n}}}}}}}}}"#
+            )
+        };
+        std::fs::write(
+            day.join("rollout-2026-12-08T00-13-00-a.jsonl"),
+            format!("{meta}\n{}\n{}\n", count(100), count(16933)),
+        )
+        .unwrap();
+        assert_eq!(codex_tokens(&home, &work), Ok(16933));
+        assert_eq!(codex_session(&home, &work).map(|(i, _)| i).as_deref(), Some(id));
+        assert!(
+            codex_tokens(&home, &home.join("elsewhere")).is_err(),
+            "another folder's session is not this one's"
+        );
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn grok_tokens_are_its_conversations_own_usage_file() {
+        let home = temp("grok-tokens");
+        let id = "1f0c2b6e-2d7b-4c1a-9a43-5e3f7c9d2a10";
+        assert!(grok_tokens(&home, id).is_err());
+        let dir = home.join("sessions").join("C%3A%5Cwork").join(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("usage.json"),
+            r#"{"session":{"inputTokens":70594,"outputTokens":490,"totalTokens":71084}}"#,
+        )
+        .unwrap();
+        assert_eq!(grok_tokens(&home, id), Ok(71084));
+        assert!(grok_tokens(&home, "../x").is_err(), "only an id Lillignode could have given");
+        std::fs::write(dir.join("usage.json"), r#"{"session":{"tokens":5}}"#).unwrap();
+        assert!(grok_tokens(&home, id).is_err(), "another shape is Unknown, never zero");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
     fn grok_builds_model_is_its_logs_newest_model_line() {
         let home = temp("grok-model");
         assert_eq!(grok_model(&home), None);
@@ -820,13 +932,13 @@ mod tests {
     #[test]
     fn an_inventory_has_every_section_and_says_what_it_could_not_read() {
         let folder = temp("inventory");
-        let grok = inventory("Grok Build", &folder);
+        let grok = inventory(&crate::abilities::GROK_BUILD, &folder);
         let ids: Vec<&str> = grok.iter().map(|s| s.id).collect();
         assert_eq!(ids, ["plugins", "skills", "hooks", "tasks", "servers"]);
         assert!(grok[0].problem.is_some() && grok[4].problem.is_some());
         std::fs::create_dir_all(folder.join(".github").join("workflows")).unwrap();
         std::fs::write(folder.join(".github").join("workflows").join("ci.yml"), "on: push").unwrap();
-        let grok = inventory("Grok Build", &folder);
+        let grok = inventory(&crate::abilities::GROK_BUILD, &folder);
         assert_eq!(
             grok[3].items,
             vec![Item {

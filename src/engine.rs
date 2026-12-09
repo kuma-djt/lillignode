@@ -14,6 +14,7 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
+use crate::abilities::Reader;
 use crate::agent::{AgentBackend, AgentEvent, Exit, Size, StartError};
 use crate::cost::{Cost, WhyNot};
 use crate::helper::{Answer, Guess, Helper};
@@ -445,6 +446,8 @@ struct Hub {
     lines: std::collections::HashMap<AgentKey, crate::hub::StatusLine>,
     /// The model a Codex or Grok Build agent runs, from its own records.
     models: std::collections::HashMap<AgentKey, (String, &'static str)>,
+    /// The tokens an agent ran, from its own program's files.
+    tokens: std::collections::HashMap<AgentKey, Result<u64, String>>,
 }
 
 const FOR_INFORMATION: &str = "[From Lillignode, for your information; nothing to do] ";
@@ -1654,6 +1657,7 @@ impl<B: AgentBackend> Engine<B> {
             copy: crate::hub::HubCopy::default(),
             lines: Default::default(),
             models: Default::default(),
+            tokens: Default::default(),
         });
     }
 
@@ -1668,97 +1672,153 @@ impl<B: AgentBackend> Engine<B> {
         let entries = self.ws.entries();
         hub.lines.clear();
         let mut claude_files = Vec::new();
-        for e in entries.iter().filter(|e| e.kind() == AgentKind::ClaudeCode) {
+        for e in entries.iter().filter(|e| e.row().windows == Some(Reader::StatusLine)) {
             let file = crate::hub::status_line_file(&hub.kit, &crate::workspace::seat_of(&e.saved));
             if let Some(line) = crate::hub::read_status_file(&file) {
                 hub.lines.insert(e.key(), line);
             }
             claude_files.push(file);
         }
-        let kind_of = |e: &crate::workspace::Entry| {
-            crate::agent_settings::model_kind(e.kind().shown_name(&e.saved.command), &e.saved.command)
-        };
-        let kinds = |k: &str| entries.iter().any(|e| kind_of(e) == k);
-        // Codex and Grok Build keep one record for every agent of theirs, so a
-        // model read there is given to an agent only when no other could own it.
+        // Every agent of a program is read as that program's row.
+        let row_of = |e: &crate::workspace::Entry| crate::abilities::read_as(e.kind(), &e.saved.command);
+        // A program keeps one record for every agent of its own, so a model
+        // read there is given to an agent only when no other could own it.
         hub.models.clear();
-        let codex_home = crate::hub::own_home("CODEX_HOME", ".codex");
-        let grok_home = crate::hub::own_home("GROK_HOME", ".grok");
         for e in entries.iter().filter(|e| e.is_running()) {
+            let row = row_of(e);
             let alone = |same_folder: bool| {
                 entries
                     .iter()
-                    .filter(|o| o.is_running() && kind_of(o) == kind_of(e))
+                    .filter(|o| o.is_running() && row_of(o).name == row.name)
                     .filter(|o| !same_folder || o.saved.folder == e.saved.folder)
                     .count()
                     == 1
             };
-            let model = match kind_of(e) {
-                "Codex" if alone(true) => crate::hub::codex_model(&codex_home, &e.saved.folder)
-                    .map(|m| (m, "its newest session file for this folder")),
-                "Grok Build" if alone(false) => crate::hub::grok_model(&grok_home).map(|m| (m, "its log")),
+            let model = match (row.model_runs, row.home()) {
+                (Some(Reader::CodexSessions), Some(home)) if alone(true) => {
+                    crate::hub::codex_model(&home, &e.saved.folder)
+                        .map(|m| (m, "its newest session file for this folder"))
+                }
+                (Some(Reader::GrokLog), Some(home)) if alone(false) => {
+                    crate::hub::grok_model(&home).map(|m| (m, "its log"))
+                }
                 _ => None,
             };
             if let Some(m) = model {
                 hub.models.insert(e.key(), m);
             }
         }
-        let mut plans = Vec::new();
-        if kinds("Claude Code") {
-            plans.push(crate::hub::VendorPlan {
-                vendor: "Anthropic",
-                kind_name: "Claude Code",
-                plan: crate::hub::claude_plan(&claude_files),
-            });
+        // Tokens read from a program's own files: Codex by its folder, alone
+        // there; Grok Build by the conversation id it was given.
+        hub.tokens.clear();
+        for e in entries {
+            let row = row_of(e);
+            let got = match (row.tokens, row.home()) {
+                (Some(Reader::CodexSessions), Some(home)) => {
+                    let shared = entries
+                        .iter()
+                        .filter(|o| row_of(o).name == row.name && o.saved.folder == e.saved.folder)
+                        .count()
+                        > 1;
+                    if shared {
+                        Err("another Codex works in this folder, so whose session file is whose is not known"
+                            .into())
+                    } else {
+                        crate::hub::codex_tokens(&home, &e.saved.folder)
+                    }
+                }
+                (Some(Reader::GrokSessions), Some(home)) => match &e.saved.conversation {
+                    Some(id) => crate::hub::grok_tokens(&home, id),
+                    None => Err("Lillignode gave this Grok Build no conversation id".into()),
+                },
+                _ => continue,
+            };
+            hub.tokens.insert(e.key(), got);
         }
-        if kinds("Codex") {
+        // One plan per program in use, read where its row says.
+        let mut plans: Vec<crate::hub::VendorPlan> = Vec::new();
+        for e in entries {
+            let row = row_of(e);
+            if plans.iter().any(|p| p.kind_name == row.name) {
+                continue;
+            }
+            let plan = match (row.windows, row.home()) {
+                (Some(Reader::StatusLine), _) => crate::hub::claude_plan(&claude_files),
+                (Some(Reader::CodexSessions), Some(home)) => crate::hub::codex_plan(&home),
+                (Some(Reader::GrokLog), Some(home)) => crate::hub::grok_plan(&home),
+                _ => crate::hub::Plan::Unknown(format!("{} does not report its plan's use", row.name)),
+            };
             plans.push(crate::hub::VendorPlan {
-                vendor: "OpenAI",
-                kind_name: "Codex",
-                plan: crate::hub::codex_plan(&codex_home),
-            });
-        }
-        if kinds("Grok Build") {
-            plans.push(crate::hub::VendorPlan {
-                vendor: "xAI",
-                kind_name: "Grok Build",
-                plan: crate::hub::grok_plan(&grok_home),
+                vendor: row.vendor.unwrap_or(""),
+                kind_name: row.name,
+                plan,
             });
         }
         let inventories = entries
             .iter()
-            .map(|e| (e.key().number(), crate::hub::inventory(kind_of(e), &e.saved.folder)))
+            .map(|e| (e.key().number(), crate::hub::inventory(row_of(e), &e.saved.folder)))
             .collect();
         let read_at = SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         hub.copy = crate::hub::HubCopy { plans, projects: Vec::new(), inventories, read_at };
     }
 
-    /// What each project's agents have cost, from each agent's own cost.
-    fn project_costs(&self) -> Vec<crate::hub::ProjectCost> {
-        let mut by: Vec<crate::hub::ProjectCost> = Vec::new();
+    /// Each project's agents and the tokens each ran, read where its row
+    /// says. Dollars only for a seat billed per use.
+    fn project_tokens(
+        &self,
+        read: &std::collections::HashMap<AgentKey, Result<u64, String>>,
+    ) -> Vec<crate::hub::ProjectTokens> {
+        let mut by: Vec<crate::hub::ProjectTokens> = Vec::new();
         for e in self.ws.entries() {
             let shown = crate::agent_settings::shown_path(&e.saved.folder);
             let at = match by.iter().position(|p| p.folder_shown == shown) {
                 Some(at) => at,
                 None => {
-                    by.push(crate::hub::ProjectCost {
-                        folder_shown: shown,
-                        agents: 0,
-                        dollars: None,
-                        not_counted: 0,
-                    });
+                    by.push(crate::hub::ProjectTokens { folder_shown: shown, agents: Vec::new() });
                     by.len() - 1
                 }
             };
-            let p = &mut by[at];
-            p.agents += 1;
-            match e.cost() {
-                Cost::Known(usage) => match usage.dollars() {
-                    Ok(d) => p.dollars = Some(p.dollars.unwrap_or(0.0) + d),
-                    Err(_) => p.not_counted += 1,
+            let row = crate::abilities::read_as(e.kind(), &e.saved.command);
+            let per_use = row.billed_per_use(self.banners.get(&e.key()).and_then(|b| b.plan.as_deref()));
+            let (tokens, dollars) = match row.tokens {
+                Some(Reader::ClaudeRecord) => match e.cost() {
+                    Cost::Known(usage) => {
+                        (Ok(usage.total().total()), per_use.then(|| usage.dollars().ok()).flatten())
+                    }
+                    Cost::Pending(_) => (Err("no reply in its conversation yet".to_string()), None),
+                    Cost::Unknown(_) if !self.ws.cost_on() => (
+                        Err("reading Claude Code's record is off in Lillignode's settings".to_string()),
+                        None,
+                    ),
+                    Cost::Unknown(why) => (
+                        Err(match why {
+                            WhyNot::NotClaudeCode | WhyNot::NoConversation => {
+                                "it has no conversation to read".into()
+                            }
+                            WhyNot::NoFolder => {
+                                "Lillignode does not know where Claude Code keeps its records".into()
+                            }
+                            WhyNot::CannotRead(e) => format!("its record could not be read ({e})"),
+                            WhyNot::NotUnderstood { line, .. } => {
+                                format!("line {line} of its record was not understood")
+                            }
+                        }),
+                        None,
+                    ),
                 },
-                _ => p.not_counted += 1,
-            }
+                Some(_) => {
+                    (read.get(&e.key()).cloned().unwrap_or_else(|| Err("not read yet".to_string())), None)
+                }
+                None => (Err(format!("{} does not report its tokens", row.name)), None),
+            };
+            by[at].agents.push(crate::hub::AgentTokens {
+                agent: e.key().number(),
+                name: e.name(),
+                kind_name: row.name,
+                tokens,
+                read_from: row.tokens.map(Reader::said),
+                dollars,
+            });
         }
         by
     }
@@ -2076,15 +2136,15 @@ impl<B: AgentBackend> Engine<B> {
                 let mut agents = Vec::new();
                 for a in all.iter().take(take) {
                     let kind = a["kind"].as_str().unwrap_or("");
-                    let (command, word, short) = match kind {
-                        "Claude Code" => ("claude", "claude-code", "claude"),
-                        "Codex" => ("codex", "codex", "codex"),
-                        "Grok Build" => ("grok", "program", "grok"),
-                        _ => return Err("that card asks for an agent Lillignode does not know".into()),
-                    };
-                    // The model as the card showed it: Claude Code and Codex take it as --model.
-                    let args = match (a["model"].as_str(), command) {
-                        (Some(m), "claude" | "codex") => vec!["--model".to_string(), m.to_string()],
+                    let row = crate::abilities::named(kind);
+                    if row.command.is_empty() {
+                        return Err("that card asks for an agent Lillignode does not know".into());
+                    }
+                    let (command, short) = (row.command, row.command);
+                    let word = row.saved_as.unwrap_or(AgentKind::Program).saved_word();
+                    // The model as the card showed it, by the option its row names.
+                    let args = match (a["model"].as_str(), row.model_at_start) {
+                        (Some(m), Some(flag)) => vec![flag.to_string(), m.to_string()],
                         _ => Vec::new(),
                     };
                     agents.push(crate::teams::TeamAgent {
@@ -2826,7 +2886,7 @@ impl<B: AgentBackend> Engine<B> {
             hub: self
                 .hub
                 .as_ref()
-                .map(|h| crate::hub::HubCopy { projects: self.project_costs(), ..h.copy.clone() }),
+                .map(|h| crate::hub::HubCopy { projects: self.project_tokens(&h.tokens), ..h.copy.clone() }),
             helper: self.helper.as_ref().map(|h| {
                 let name = std::path::Path::new(h.command())
                     .file_name()
@@ -3376,7 +3436,7 @@ impl<B: AgentBackend> Engine<B> {
         }
         // Some agents take an Enter that comes while they are still taking in
         // a paste as part of it: theirs is pressed once the screen settles.
-        let waits = self.ws.by_key(agent).filter(|e| e.kind().settles_before_enter());
+        let waits = self.ws.by_key(agent).filter(|e| e.row().settles_before_enter);
         if let Some(e) = waits {
             let clock = std::time::Instant::now();
             let changes = e.term.changes();
@@ -4088,7 +4148,7 @@ impl<B: AgentBackend> Engine<B> {
         self.ws
             .entries()
             .iter()
-            .filter(|e| e.is_running() && !e.kind().keeps_conversations())
+            .filter(|e| e.is_running() && !e.row().keeps_conversations())
             .map(Entry::label)
             .collect()
     }
@@ -6481,9 +6541,9 @@ mod crew_tests {
 
     /// With the hub on, a Claude Code's model is what its own status line
     /// said last, the hub's readings are in the copy, and each project has
-    /// its cost line: Unknown while no cost is known, never zero.
+    /// a line per agent: Unknown while its tokens are not known, never zero.
     #[test]
-    fn the_hub_reads_a_claude_codes_status_line_and_each_projects_cost() {
+    fn the_hub_reads_a_claude_codes_status_line_and_each_projects_tokens() {
         let fake = Fake::default();
         let mut ws = Workspace::new(fake, Size { rows: 24, cols: 80 });
         let root = std::env::temp_dir().join(format!("lillignode-hub-{}", uuid::Uuid::new_v4().simple()));
@@ -6510,10 +6570,11 @@ mod crew_tests {
             other => panic!("{other:?}"),
         }
         assert_eq!(hub.projects.len(), 1);
-        assert_eq!(
-            (hub.projects[0].agents, hub.projects[0].dollars, hub.projects[0].not_counted),
-            (1, None, 1)
-        );
+        let line = &hub.projects[0].agents;
+        assert_eq!(line.len(), 1, "one line per agent");
+        assert_eq!(line[0].kind_name, "Claude Code");
+        assert!(line[0].tokens.is_err(), "no reply yet: Unknown, never zero");
+        assert_eq!(line[0].dollars, None, "not a seat billed per use");
         assert_eq!(hub.inventories.len(), 1);
         let _ = std::fs::remove_dir_all(root);
     }

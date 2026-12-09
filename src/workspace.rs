@@ -128,6 +128,11 @@ impl Entry {
         matches!(&self.status, Status::NotStarted(why) if start_again_cannot_help(why))
     }
 
+    /// Its row in the table of abilities.
+    pub fn row(&self) -> &'static crate::abilities::Kind {
+        row_of(&self.saved)
+    }
+
     pub fn kind(&self) -> AgentKind {
         kind_of(&self.saved)
     }
@@ -241,7 +246,7 @@ fn not_as_written(saved: &SavedAgent) -> Option<String> {
 }
 
 /// A conversation id as Lillignode writes one: a UUID in its usual form.
-fn is_conversation_id(id: &str) -> bool {
+pub fn is_conversation_id(id: &str) -> bool {
     uuid::Uuid::try_parse(id).is_ok_and(|u| u.hyphenated().to_string() == id)
 }
 
@@ -351,11 +356,14 @@ enum Conversation {
 /// conversations is told which one to use; anything else gets only what
 /// was saved.
 fn launch_args(saved: &SavedAgent, conversation: Conversation) -> Vec<String> {
-    let mut args = saved.args.clone();
-    if let Some(id) = &saved.conversation {
-        args.extend(kind_of(saved).conversation_args(id, conversation == Conversation::Continue));
-    }
-    args
+    let Some(id) = &saved.conversation else { return saved.args.clone() };
+    let (before, after) = row_of(saved).conversation_args(id, conversation == Conversation::Continue);
+    before.into_iter().chain(saved.args.iter().cloned()).chain(after).collect()
+}
+
+/// A saved agent's row in the table of abilities.
+fn row_of(saved: &SavedAgent) -> &'static crate::abilities::Kind {
+    crate::abilities::of(kind_of(saved), &saved.command)
 }
 
 /// The terminal a saved agent runs in and the tracker of its status, both
@@ -374,10 +382,9 @@ fn terminal_and_track(saved: &SavedAgent, size: Size) -> (Terminal, Track) {
 /// The reader of a saved agent's cost, for an agent that has one to read.
 fn usage_reader(saved: &SavedAgent) -> Option<cost::Reader> {
     // The id names a file to read, so one Lillignode did not write is not used.
-    let id = saved
-        .conversation
-        .as_deref()
-        .filter(|id| kind_of(saved).has_cost_record() && is_conversation_id(id))?;
+    let id = saved.conversation.as_deref().filter(|id| {
+        row_of(saved).tokens == Some(crate::abilities::Reader::ClaudeRecord) && is_conversation_id(id)
+    })?;
     Some(cost::Reader::new(id))
 }
 
@@ -936,8 +943,9 @@ impl<B: AgentBackend> Workspace<B> {
                 saved.name = format!("{}{number}", kind.name(&saved.command));
             }
         }
-        let keeps_conversations = kind_of(&saved).keeps_conversations();
-        let continuing = keeps_conversations && saved.conversation.is_some();
+        let row = row_of(&saved);
+        let keeps_conversations = row.keeps_conversations();
+        let continuing = row.resume != crate::abilities::Resume::Never && saved.conversation.is_some();
         // An entry that will be refused is not given a conversation either.
         if keeps_conversations && saved.conversation.is_none() && not_as_written(&saved).is_none() {
             // Saved before conversations were tracked: begin tracking now.
@@ -1020,7 +1028,7 @@ impl<B: AgentBackend> Workspace<B> {
     /// kind, worded for someone who has just typed them, or None. Nothing is
     /// started. `start_new` refuses for the same reasons.
     pub fn start_problem(&self, command: &str, args: &[String], kind: AgentKind) -> Option<String> {
-        if kind.keeps_conversations() {
+        if crate::abilities::of(kind, command).keeps_conversations() {
             if let Some(arg) = args.iter().find(|a| names_a_conversation(a)) {
                 // The option's name, without a value joined to it: the
                 // sentence is short enough to fit a narrow window whole.
@@ -1089,7 +1097,7 @@ impl<B: AgentBackend> Workspace<B> {
             kind: Some(kind.saved_word().to_string()),
             args,
             folder: folder.clone(),
-            conversation: kind.keeps_conversations().then(new_conversation_id),
+            conversation: crate::abilities::of(kind, command).keeps_conversations().then(new_conversation_id),
             other: Default::default(),
         };
         let (spec, _) = self.spec_for(&mut saved, Conversation::New).map_err(StartError::Failed)?;
@@ -1645,7 +1653,7 @@ mod tests {
             kind: None,
             args: vec![],
             folder: root(folder),
-            conversation: kind.keeps_conversations().then(|| ID.to_string()),
+            conversation: crate::abilities::of(kind, command).keeps_conversations().then(|| ID.to_string()),
             other: Default::default(),
         }
     }

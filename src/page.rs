@@ -1814,6 +1814,8 @@ fn state_json(
         "missed": published.events_let_go.saturating_sub(after),
         "typing": tokens.0,
         "acting": tokens.1,
+        // What each kind of agent can do: the page offers what its row says.
+        "kinds": crate::abilities::table_json(crate::abilities::KINDS),
         // The agent hub's readings, when the hub is on.
         "hub": state.hub.as_ref().map(|h| {
             let mut hub = crate::hub::to_json(h);
