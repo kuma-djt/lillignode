@@ -4803,17 +4803,17 @@ fn untied_words(seat: &str, why: &crate::workspace::Untied) -> String {
             format!("{not}, since it runs under Claude Code's own background service. They still wait for you.")
         }
         Untied::OldHost => format!(
-            "{not}, since the background agents were started by an older Lillignode. They still wait for you.              Quit and stop the background agents (Shift+Q) to start them tied."
+            "{not}, since the background agents were started by an older Lillignode. They still wait for you. Quit and stop the background agents (Shift+Q) to start them tied."
         ),
         Untied::HostDesk(w) => format!("{not}: the background host's key pipe did not open ({w}). They still wait for you."),
         Untied::StartedWithout => format!(
-            "{not}, since it was started before its seat had a key. They still wait for you. Start it again to tie              its proposals."
+            "{not}, since it was started before its seat had a key. They still wait for you. Start it again to tie its proposals."
         ),
         Untied::StillRunning => format!(
-            "{not}: it is still running in the background host, and a second start of a running seat gets no key.              They still wait for you. Close it, then start it again."
+            "{not}: it is still running in the background host, and a second start of a running seat gets no key. They still wait for you. Close it, then start it again."
         ),
         Untied::Refused => format!(
-            "{seat}'s connector was not given its key, so its proposals are not tied. Start it again; if it happens              again, the agent may start its tools outside its own process (a launcher that exits, a container or WSL)."
+            "{seat}'s connector was not given its key, so its proposals are not tied. Start it again; if it happens again, the agent may start its tools outside its own process (a launcher that exits, a container or WSL)."
         ),
     }
 }
@@ -4822,6 +4822,24 @@ fn untied_words(seat: &str, why: &crate::workspace::Untied) -> String {
 mod tests {
     use super::*;
     use crate::agent::{AgentId, AgentSpec, StartError};
+
+    /// Each reason a seat is not tied is said in whole sentences, once spaced.
+    #[test]
+    fn untied_words_read_as_sentences() {
+        use crate::workspace::Untied;
+        for why in [
+            Untied::Supervised,
+            Untied::OldHost,
+            Untied::HostDesk("no pipe".into()),
+            Untied::StartedWithout,
+            Untied::StillRunning,
+            Untied::Refused,
+        ] {
+            let said = untied_words("tr (shop)", &why);
+            assert!(said.starts_with("tr (shop)"), "{said}");
+            assert!(!said.contains("  ") && said.ends_with('.'), "{why:?}: {said}");
+        }
+    }
     use crate::workspace::Restored;
     use std::cell::RefCell;
     use std::rc::Rc;

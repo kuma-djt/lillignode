@@ -269,7 +269,8 @@ pub struct Ways {
     /// Whether senders and the lead are told what became of hand-offs (for the setup review).
     pub tell_sender: bool,
     /// Which agents' proposals are not tied to their seats because they run
-    /// under a background host (for the setup review): "all", "claude-code" or None.
+    /// under Claude Code's own background service (for the setup review):
+    /// "claude-code" or None.
     pub untied: Option<&'static str>,
     /// The folder Lillignode was started in, as the page shows paths: the
     /// New crew form's default folder.
