@@ -8,7 +8,7 @@
   const $ = (id) => document.getElementById(id);
   const h = (tag, cls, words) => { const e = document.createElement(tag); if (cls) e.className = cls; if (words !== undefined) e.textContent = words; return e; };
   const svg = (html) => { const t = document.createElement("template"); t.innerHTML = html.trim(); return t.content.firstChild; };
-  const { C, SIGN, WORD, PROG, HAT, MARK, progOf, progOfRuns, progOfName, stateOf } = window.LG_SIGNS;
+  const { C, SIGN, WORD, PROG, HAT, MARK, progOf, progOfRuns, progOfName, stateOf, useKinds, kindOf: rowOf, kindNamed, kindList } = window.LG_SIGNS;
 
   function sign(s) { const e = h("span", "sg" + (s === "work" ? " work" : s === "start" ? " start" : "")); e.title = WORD[s]; e.append(svg(SIGN[s])); return e; }
   // A project is its full folder path, never its last name: two folders called "work" are two projects.
@@ -101,7 +101,7 @@
       const events = next.events || [];
       for (const ev of events) lastEvent = Math.max(lastEvent, ev.n);
       const before = state;
-      state = next;
+      state = next; useKinds(state.kinds);
       onEvents(events, before);
     }
     if (state) state.taken_at = message.at;
@@ -760,15 +760,15 @@
   });
   // Who makes the agent, and its model: always shown. The model only as a real source says it: the
   // agent's own options, environment or settings file, or its own conversation record (the model
-  // that wrote its latest reply), else Claude Code's start banner, labelled so. Where none says, "model not reported".
-  // The model: as read. Before Claude Code's start banner has shown (or while any agent is
+  // that wrote its latest reply), else its start banner, labelled so. Where none says, "model not reported".
+  // The model: as read. Before the start banner of a kind that shows one has been read (or while any agent is
   // starting), "starting", never "not reported". Stopped with none ever read: nothing. The engine
   // keeps the last model read after an agent stops.
   const modelWord = (a) => {
     // By its name as people read it ("Fable 5.2"); About keeps what was read, and where.
     if (a.model) return a.model_name || a.model;
     if (!a.running) return "";
-    if (a.state === "starting" || (a.kind_name === "Claude Code" && !a.agent_version)) return "starting";
+    if (a.state === "starting" || (rowOf(a).banner && !a.agent_version)) return "starting";
     return "model not reported";
   };
   const modelLine = (a) => [a.vendor, modelWord(a)].filter(Boolean).join(" · ");
@@ -831,8 +831,9 @@
     if (btnSign !== headSign) {
       headSign = btnSign; headBtns = [];
       if (!a.running) headBtns.push(againButton(a, "pri"));
-      // Model: types the agent's own /model command, where the person picks; Lillignode keeps nothing.
-      if (a.kind_name === "Claude Code" && a.running) { const m = btn("Model", "qui", () => send(key, "/model", false), state && state.typing ? "" : "This page cannot type to your agents."); if (!m.disabled) m.title = "Types /model in " + a.name + ": pick its model there"; headBtns.push(m); }
+      // Model: types the agent's own model command, where its kind takes one while it runs; the person picks there.
+      const live = rowOf(a).model.live;
+      if (live && a.running) { const m = btn("Model", "qui", () => send(key, live, false), state && state.typing ? "" : "This page cannot type to your agents."); if (!m.disabled) m.title = "Types " + live + " in " + a.name + ": pick its model there"; headBtns.push(m); }
       if (teams && teams.starting && a.running) { const sv = btn("Save as setup", "qui", () => saveSetup(now())); sv.title = "Keep the crew running in " + (a.folder_shown || a.folder) + " as a setup you can start again"; headBtns.push(sv); }
       if (a.lead) { const w = btn(a.name + "'s work", "qui", () => { workFor = key; boardSign = ""; document.body.classList.add("view-board"); document.body.classList.remove("view-agent"); drawBoard(); }); w.title = "What " + a.name + " was asked, handed off, and what is still out"; headBtns.push(w); }
       // Pass 6, screen 3: another agent for this agent's crew, in its folder.
@@ -1117,14 +1118,11 @@
   // ---------- About an agent ----------
   // Read only: what it is, the tool servers it can call, the instruction, memory and skill files it
   // reads (each opens as text here), and its finished work and hand-offs. Nothing here changes a setting.
-  // Each part's button types the agent's own command for it into its pane, as read from that
-  // program's own slash menu (Claude Code 2.1.332, Codex 0.169): its own screen does the managing.
-  const MANAGE = {
-    "claude-code": { servers: ["/mcp", "/plugin"], skills: ["/skills"], hooks: ["/hooks"] },
-    codex: { servers: ["/mcp", "/plugins"], skills: ["/skills"], hooks: ["/hooks"] },
-  };
+  // Each part's button types the agent's own command for it into its pane, as its kind's row names
+  // it: its own screen does the managing. Tool servers show plugins too.
+  const commandsFor = (a, ids) => (rowOf(a).inventory || []).filter((x) => ids.includes(x.id) && x.command).map((x) => x.command);
   function manageButtons(a, part) {
-    const cmds = (MANAGE[a.kind] || {})[part] || [];
+    const cmds = commandsFor(a, part === "servers" ? ["servers", "plugins"] : [part]);
     if (!cmds.length || !a.running || !state || !state.typing) return [];
     const box = h("div", "cmds");
     for (const c of cmds) {
@@ -1186,7 +1184,7 @@
         if (x.plugins && x.plugins.length) {
           servers.append(h("h4", "", "Plugins"));
           for (const p of x.plugins) { const row = h("div", "li"); row.append(h("b", "", p.name), h("span", "d", p.state)); servers.append(row); }
-        } else if (a.kind === "claude-code") servers.append(h("p", "d", "No plugins in its settings."));
+        } else if ((rowOf(a).inventory || []).some((x) => x.id === "plugins")) servers.append(h("p", "d", "No plugins in its settings."));
         servers.append(...manageButtons(a, "servers"));
         for (const [part, list, unread, key] of [[skills, x.skills, "Lillignode does not know where this program keeps its skills.", "skills"], [hooks, x.hooks, "Lillignode does not know where this program keeps its hooks.", "hooks"], [tasks, x.tasks, null, ""]]) {
           part.replaceChildren(part.firstChild);
@@ -1833,17 +1831,18 @@
   // Its own options, word for word, as buttons; a press types that option's key to that agent,
   // only if it still shows the same question. Its plain Yes is the marked choice. Options that
   // could not be read with certainty are not guessed at: the card offers to open the agent.
-  // An agent whose program is not signed in: said plainly, and for Claude Code one button that types
-  // its own login command in its pane and brings it forward, where the sign-in goes on.
+  // An agent whose program is not signed in: said plainly, and where its kind has a sign-in command, one
+  // button that types it in its pane and brings it forward, where the sign-in goes on.
   function signInCard(a) {
     const card = h("div", "card"); card.dataset.id = "s:" + a.key;
     const ti = h("div", "ti"); ti.append(h("span", "", a.name + " is not signed in"));
     const who = h("div", "who"); who.append(ico(progOf(a), a.lead), h("span", "", a.label));
     card.append(ti, who);
-    if (a.kind_name === "Claude Code") {
+    const login = rowOf(a).login;
+    if (login) {
       card.append(h("p", "d", a.kind_name + " has no account to work with yet. Sign in, and it can work."));
       const acts = h("div", "acts");
-      acts.append(btn("Sign in", "pri", () => { send(a.key, "/login", false); choose(a.key); }, state && state.typing ? "" : "This page cannot type to your agents."));
+      acts.append(btn("Sign in", "pri", () => { send(a.key, login, false); choose(a.key); }, state && state.typing ? "" : "This page cannot type to your agents."));
       card.append(acts);
     } else card.append(h("p", "d", a.kind_name + " has no account to work with. Sign in to it in a terminal, then reload this page."));
     return card;
@@ -2135,7 +2134,6 @@
 
   // What starting an agent uses, said plainly: what its own sign-in status command reported
   // (how, never who), or, where it has none, the account it is signed in to here.
-  const VENDOR = { "Claude Code": "Anthropic", Codex: "OpenAI", "Grok Build": "xAI" };
   // One line for who is used: the kind (and how many), its sign-in as it reported it, and that Lillignode starts it as you.
   function whoLine(kind, n) {
     const k = teams && teams.agents ? teams.agents.find((x) => x.name === kind) : null;
@@ -2148,7 +2146,7 @@
   function usedLine(kind) {
     const k = teams && teams.agents ? teams.agents.find((x) => x.name === kind) : null;
     const said = k && k.sign_in;
-    const vendor = VENDOR[kind];
+    const vendor = kindNamed(kind).vendor;
     if (said === "not signed in") return "Found " + kind + " on this machine; it says it is not signed in. Lillignode starts it as you, and it will ask you to sign in.";
     if (said) return "Found " + kind + ", " + said + " on this machine" + (vendor ? " (" + vendor + ")" : "") + ". Lillignode starts it as you.";
     return "Found " + kind + " on this machine. Lillignode starts it as you, with the account it is signed in to here" + (vendor ? " (" + vendor + ")" : "") + ".";
@@ -2171,7 +2169,7 @@
     return;
     if (usedShown || !state || !state.agents.length) return;
     // After the agents' own sign-in commands have answered (a few seconds at most), so the lines say what they reported.
-    const waiting = !teams || (performance.now() < 7000 && (teams.agents || []).some((k) => k.found && VENDOR[k.name] && k.name !== "Grok Build" && !k.sign_in));
+    const waiting = !teams || (performance.now() < 7000 && (teams.agents || []).some((k) => k.found && kindNamed(k.name).vendor && kindNamed(k.name).state === "reports" && !k.sign_in));
     if (waiting) return;
     usedShown = true;
     let seenBefore = false; try { seenBefore = localStorage.getItem(USED_SEEN) === "1"; } catch {}
@@ -2557,7 +2555,7 @@
     focusName();
     checkName();
   }
-  // A New project as it would start: its name from the words, the crew used last (or one Claude Code).
+  // A New project as it would start: its name from the words, the crew used last (or one of the first kind found).
   function makeNp({ words = "", team = null } = {}) {
     const found = foundKinds();
     let members = [], remembered = false;
@@ -2569,7 +2567,7 @@
       let last = []; try { last = JSON.parse(localStorage.getItem(LAST_CREW) || "[]"); } catch {}
       last = Array.isArray(last) ? last.filter((k) => found.some((f) => f.name === k)) : [];
       if (last.length) { remembered = true; members = last.map((kind) => ({ kind, name: "" })); }
-      else { const first = ["Claude Code", "Codex", "Grok Build"].map((n) => found.find((f) => f.name === n)).find(Boolean) || found[0]; if (first) members = [{ kind: first.name, name: "" }]; }
+      else { const first = kindList().map((k) => found.find((f) => f.name === k.name)).find(Boolean) || found[0]; if (first) members = [{ kind: first.name, name: "" }]; }
     }
     const at = team ? null : pathIn(words);
     const made = { name: at ? suggestName(at.split(/[\\/]/).filter(Boolean).pop() || "") : suggestName(words || (team && team.name) || ""), edited: false, first: words, picked: at, typing: false, more: !!team, check: null, problem: "", members, leadAt: 0, remembered, team, busy: false };
@@ -2591,7 +2589,7 @@
     for (const m of of.members) if (m.name) taken.add(m.name.toLowerCase());
     for (const m of of.members) {
       if (m.name) continue;
-      const base = SHORT[m.kind] || String(m.kind).toLowerCase().replace(/[^a-z0-9]+/g, "-");
+      const base = shortOf(m.kind) || String(m.kind).toLowerCase().replace(/[^a-z0-9]+/g, "-");
       let k = 1, name = base;
       while (taken.has(name.toLowerCase())) name = base + "-" + ++k;
       taken.add(name.toLowerCase()); m.name = name;
@@ -2639,12 +2637,12 @@
   function crewTrouble() { return crewTroubleOf(np); }
   function crewTroubleOf(np) {
     const known = teams && teams.agents ? teams.agents : [];
-    if (!known.some((k) => k.found)) return "No agent was found on this machine. Install Claude Code, Codex or Grok Build, then reload this page.";
+    if (!known.some((k) => k.found)) { const names = kindList().filter((k) => k.command).map((k) => k.name).join(", ").replace(/, ([^,]*)$/, " or $1"); return "No agent was found on this machine. Install " + (names || "an agent") + ", then reload this page."; }
     if (!np.members.length) return "Pick at least one agent under More.";
     for (const m of np.members) {
       const k = known.find((x) => x.name === m.kind);
       if (!k || !k.found) return m.kind + " was not found on this machine. Pick another agent under More.";
-      if (k.sign_in === "not signed in") return m.kind + " is not signed in. Sign in to it in a terminal (" + (SHORT[m.kind] || m.kind) + "), then reload this page.";
+      if (k.sign_in === "not signed in") return m.kind + " is not signed in. Sign in to it in a terminal (" + (shortOf(m.kind) || m.kind) + "), then reload this page.";
     }
     const seen = new Set(), open = openNames();
     for (const m of np.members) {
@@ -2905,13 +2903,13 @@
   }
 
   // ---------- + Add (pass 11): an agent, or a helper for the lead, in this project ----------
-  // A model for this launch only, by the names Claude Code's own --model lists, or its default.
+  // A model for this launch only, by the short names its kind's row lists, or its default.
   // Nothing is written into the agent's own settings.
-  const MODELS = ["fable", "opus", "sonnet", "haiku"];
   function modelPick(kind, value, set) {
-    if (kind !== "Claude Code") return null;
+    const names = kindNamed(kind).model.names || [];
+    if (!names.length) return null;
     const sel = h("select", "field"); sel.setAttribute("aria-label", "Model, for this start only");
-    for (const m of ["", ...MODELS]) { const o = h("option", "", m || "its default"); o.value = m; o.selected = m === (value || ""); sel.append(o); }
+    for (const m of ["", ...names]) { const o = h("option", "", m || "its default"); o.value = m; o.selected = m === (value || ""); sel.append(o); }
     sel.addEventListener("change", () => set(sel.value));
     return sel;
   }
@@ -2920,7 +2918,7 @@
     const p = projectByKey(here); if (!p) return;
     const lead = p.agents.find((a) => a.lead && a.running);
     const kinds = foundKinds();
-    const form = { helper: false, kind: (kinds.find((k) => k.name === "Claude Code") || kinds[0] || {}).name, name: "", model: "" };
+    const form = { helper: false, kind: (kindList().map((r) => kinds.find((k) => k.name === r.name)).find(Boolean) || kinds[0] || {}).name, name: "", model: "" };
     const pop = h("div", "adder"); pop.id = "adder"; pop.setAttribute("role", "dialog"); pop.setAttribute("aria-label", "Add to " + p.name);
     const unique = (base) => { const taken = openNames(); let k = 1, n = base; while (taken.has(n.toLowerCase())) n = base + "-" + ++k; return n; };
     const draw = () => {
@@ -2939,7 +2937,7 @@
       const row = h("div", "ad-f");
       const seg = h("div", "seg");
       for (const k of kinds) { const b = h("button", form.kind === k.name ? "on" : "", k.name); b.type = "button"; b.setAttribute("aria-pressed", String(form.kind === k.name)); b.addEventListener("click", () => { form.kind = k.name; form.name = ""; form.model = ""; draw(); }); seg.append(b); }
-      if (!form.name) form.name = unique(form.helper && lead ? lead.name + "-helper" : SHORT[form.kind] || "agent");
+      if (!form.name) form.name = unique(form.helper && lead ? lead.name + "-helper" : shortOf(form.kind) || "agent");
       const name = h("input", "field"); name.value = form.name; name.maxLength = 32; name.spellcheck = false; name.autocomplete = "off"; name.setAttribute("aria-label", "Its name");
       name.addEventListener("input", () => { form.name = name.value; check(); });
       name.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); add.click(); } if (e.key === "Escape") { e.stopPropagation(); close(); } });
@@ -3009,13 +3007,14 @@
     [/(^|\s)(-f|--force)(\s|$)/, "runs without asking"],
   ];
   const rulesOf = (runs) => [...new Set(WITHOUT_ASKING.filter(([re]) => re.test(runs || "")).map(([, w]) => w))];
-  // The program as a person reads it: the product's name where it is known.
+  // The program as a person reads it: its kind's name where a row knows its file.
   const programOf = (runs) => {
     const first = (runs || "").match(/^\s*("[^"]+"|\S+)/);
     if (!first) return "?";
     const file = first[1].replace(/"/g, "").split(/[\\/]/).pop();
     const stem = file.replace(/\.(exe|cmd|bat)$/i, "").toLowerCase();
-    return { claude: "Claude Code", codex: "Codex", grok: "Grok Build" }[stem] || file;
+    const k = kindList().find((x) => x.command && x.command === stem);
+    return k ? k.name : file;
   };
 
   // ---------- a new crew (pass 6, screen 2): how many of each kind, a name each, the lead, the folder ----------
@@ -3023,7 +3022,8 @@
   // engine's own rule; it checks everything again and starts nothing if one thing is wrong.
   const CREW_FOLDER = "lillignode-crew-folder";
   const NAME_OK = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,31}$/;
-  const SHORT = { "Claude Code": "claude", Codex: "codex", "Grok Build": "grok" };
+  // A kind's short name for its members, as its program's file is named.
+  const shortOf = (kind) => kindNamed(kind).command || "";
   let crewForm = null;
   function newCrew(picked) {
     const known = teams && teams.agents ? teams.agents : [];
@@ -3067,7 +3067,7 @@
     const old = crewForm.members, out = [], taken = openNames();
     for (const [kind, n] of crewForm.counts) for (const m of old.filter((m) => m.kind === kind).slice(0, n)) taken.add(m.name.trim().toLowerCase());
     for (const [kind, n] of crewForm.counts) {
-      const mine = old.filter((m) => m.kind === kind), base = SHORT[kind] || kind.toLowerCase();
+      const mine = old.filter((m) => m.kind === kind), base = shortOf(kind) || kind.toLowerCase();
       for (let i = 0; i < n; i++) {
         if (mine[i]) { out.push(mine[i]); continue; }
         let k = 1, name = base;
