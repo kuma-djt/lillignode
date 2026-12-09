@@ -152,6 +152,31 @@ fn shown(text: &str) -> String {
 
 /// Read input until Ctrl+D, reporting what arrives. `on_message` is called
 /// with the typed text each time Enter is pressed outside a paste.
+/// Starts the program a file names, its input piped in, and waits for it: how
+/// the checks reach a seat's connector from inside the agent. What it answers
+/// is kept beside the file, in `<file>.out`.
+fn run_from(file: &str) -> String {
+    let Ok(text) = std::fs::read_to_string(file) else { return format!("no file {file}") };
+    let Ok(v) = serde_json::from_str::<serde_json::Value>(&text) else { return "not JSON".into() };
+    let args: Vec<String> =
+        v["args"].as_array().into_iter().flatten().filter_map(|a| a.as_str().map(String::from)).collect();
+    let child = std::process::Command::new(v["command"].as_str().unwrap_or_default())
+        .args(&args)
+        .stdin(std::process::Stdio::piped())
+        .stdout(
+            std::fs::File::create(format!("{file}.out"))
+                .map(std::process::Stdio::from)
+                .unwrap_or_else(|_| std::process::Stdio::null()),
+        )
+        .stderr(std::process::Stdio::null())
+        .spawn();
+    let Ok(mut child) = child else { return "not started".into() };
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(v["input"].as_str().unwrap_or_default().as_bytes());
+    }
+    child.wait().map(|s| s.to_string()).unwrap_or_else(|e| e.to_string())
+}
+
 fn echo(mut on_message: impl FnMut(&str)) {
     let (mut enters, mut pastes) = (0u32, 0u32);
     let mut typed = String::new();
@@ -733,6 +758,12 @@ fn main() {
             }
             // Like the real thing, a conversation exists only once something was said.
             echo(|message| {
+                // "RUN <file>": starts the program the file names, from inside this agent, as a
+                // real agent starts its tool servers; the file is {"command", "args", "input"}.
+                if let Some(file) = message.trim().strip_prefix("RUN ") {
+                    say(&format!("RAN {}", run_from(file.trim())));
+                    return;
+                }
                 if !message.trim().is_empty() {
                     let mut all = std::fs::read_to_string(&file).unwrap_or_default();
                     record_reply(&id, all.lines().count() + 1, message.trim());
