@@ -185,6 +185,7 @@
         box.append(h("div", "line", t.install));
         const acts = h("div", "acts");
         acts.append(btn("Copy", "sec tiny", () => navigator.clipboard.writeText(t.install).then(() => said("Copied. Run it in a terminal of your own, then start " + a.name + " again.")).catch(() => said("It could not be copied here. Select the line and copy it."))));
+        const go = h("a", "btn pri tiny", "Set up " + a.kind_name); go.href = "./#setup=" + encodeURIComponent(a.kind_name); go.title = "Opens its Set up on the page: the install line in a window you can watch, and a check."; acts.append(go);
         if (t.docs) { const d = h("a", "btn qui tiny", "Its instructions"); d.href = t.docs; d.target = "_blank"; d.rel = "noopener"; acts.append(d); }
         box.append(acts);
       }

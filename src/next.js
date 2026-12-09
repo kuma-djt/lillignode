@@ -108,7 +108,7 @@
     if (state) state.taken_at = message.at;
     draw();
     if (state) { handoffPass(); sceneTend(); }
-    if (state) { firstStart(); tendNotify(); if (teams === null && !teamsAsked) { teamsAsked = true; readTeams().then(draw); setTimeout(() => readTeams(), 2500); setTimeout(() => readTeams(), 6000); } }
+    if (state) { firstStart(); tendNotify(); if (teams === null && !teamsAsked) { teamsAsked = true; readTeams().then(draw).then(() => { if (wantSetup()) openStart(); }); setTimeout(() => readTeams(), 2500); setTimeout(() => readTeams(), 6000); } }
     if (state && asked !== shownKey()) listen();
   }
   function lost() {
@@ -2372,6 +2372,13 @@
   // Why the start box did nothing, said under it on the start page itself (the line at the foot is behind it).
   let startHint = "";
   const start = $("start");
+  // The hub links here with #setup=<agent>: open New project with that agent's Set up showing.
+  // Asked for once, from the address; it stays until its panel is answered (found or Not now).
+  let hashSetup;
+  function wantSetup() {
+    if (hashSetup === undefined) { const m = /^#setup=(.+)$/.exec(location.hash); hashSetup = m ? decodeURIComponent(m[1]) : null; if (m) history.replaceState(null, "", location.pathname + location.search); }
+    return hashSetup && teams && (teams.agents || []).some((k) => k.name === hashSetup && !k.found) ? hashSetup : null;
+  }
   function readTeams() {
     return fetch("teams", { cache: "no-store", signal: AbortSignal.timeout(5000) }).then((a) => (a.ok ? a.json() : null)).then((t) => { teams = t; }).catch(() => { teams = null; });
   }
@@ -2389,6 +2396,7 @@
       const c = typeof setupName === "string" ? [...start.querySelectorAll(".setup")].find((x) => x.dataset.name === setupName) : null;
       if (c) { c.classList.add("found"); c.scrollIntoView({ block: "nearest" }); c.focus({ preventScroll: true }); setTimeout(() => c.classList.remove("found"), 2400); }
       else if (np) focusName();
+      else if (wantSetup()) { const w = wantSetup(); openNewProject({ more: true }); np.setup = w; drawStart(); }
       else { const f = $("start-input"); if (f) f.focus({ preventScroll: true }); }
     });
   }
@@ -2743,7 +2751,14 @@
     for (const k of teams && teams.agents ? teams.agents : []) {
       const row = h("div", "fm-row" + (k.found ? "" : " off"));
       row.append(ico(progOfName(k.name), false), h("span", "", k.name), h("span", "grow"));
-      if (!k.found) { const s = h("span", "d", "Not found"); s.title = "Not installed. In Lillignode's window, the menu key then g sets it up."; row.append(s); box.append(row); continue; }
+      if (!k.found) {
+        const s = h("span", "d", "Not on this machine");
+        const set = btn("Set up", "sec", () => { np.setup = np.setup === k.name ? null : k.name; drawStart(); });
+        set.setAttribute("aria-label", "Set up " + k.name); set.setAttribute("aria-expanded", String(np.setup === k.name));
+        row.append(s, set); box.append(row);
+        if (np.setup === k.name) box.append(agentSetupPanel(k, () => { hashSetup = null; np.setup = null; np.members.push({ kind: k.name, name: "" }); np.remembered = false; nameMembers(); drawStart(); }, () => { hashSetup = null; np.setup = null; drawStart(); }));
+        continue;
+      }
       const n = np.members.filter((m) => m.kind === k.name).length;
       const step = h("span", "stepper");
       const minus = h("button", "", "−"); minus.type = "button"; minus.setAttribute("aria-label", "One fewer " + k.name); minus.disabled = n === 0;
@@ -3262,44 +3277,95 @@
   // What it is, its maker's own install line and instructions, where signing in happens, and Check
   // again. Lillignode installs nothing and handles no sign-in. Check again asks Lillignode to read
   // PATH as a new terminal would get it, then look again; once found, `found(name)` is called.
-  function agentSetupPanel(k, found) {
+  function agentSetupPanel(k, found, leave) {
     const box = h("div", "agent-setup"); box.setAttribute("role", "region"); box.setAttribute("aria-label", "Set up " + k.name);
+    const token = teams && teams.starting;
+    const can = !!token;
     box.append(h("p", "", k.name + " is not on this computer yet."));
     if (k.what) box.append(h("p", "d", k.what));
     const lines = (k.install || []).join("\n");
-    if (lines) {
-      box.append(h("p", "d", "To install it, run its maker's line in a terminal:"));
-      const row = h("div", "line");
-      const code = h("code", "mono", lines);
+    const why = h("p", "why"); why.setAttribute("aria-live", "polite");
+    const copyLine = (text, label) => {
       const copy = btn("Copy", "qui", () => {
         const done = () => { copy.textContent = "Copied"; setTimeout(() => { copy.textContent = "Copy"; }, 1500); };
-        try { navigator.clipboard.writeText(lines).then(done, () => { why.textContent = "Copying was refused here: select the line and copy it yourself."; }); }
-        catch { why.textContent = "Copying was refused here: select the line and copy it yourself."; }
+        const no = () => { why.textContent = "Copying was refused here: select the line and copy it yourself."; };
+        try { navigator.clipboard.writeText(text).then(done, no); } catch { no(); }
       });
-      copy.setAttribute("aria-label", "Copy the install line");
-      row.append(code, copy); box.append(row);
+      copy.setAttribute("aria-label", label); return copy;
+    };
+    // The window: the exact command first, then what it prints, as it prints it.
+    const win = h("div", "su-win"); const bar = h("div", "su-bar"); const stat = h("span", "su-stat", "Not started");
+    bar.append(h("span", "", "Install " + k.name), h("span", "grow"), stat);
+    const scr = h("pre", "su-scr mono"); scr.setAttribute("aria-label", "What the install prints"); scr.setAttribute("aria-live", "off");
+    win.append(bar, scr);
+    const acts = h("div", "acts"); const fail = h("p", "su-fail"); fail.hidden = true;
+    const here = h("div", "su-here");
+    const result = h("div", "su-result"); result.setAttribute("aria-live", "polite");
+    const post = (action) => fetch("setup", { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token, agent: k.name, action }), signal: AbortSignal.timeout(20000) })
+      .then((r) => (r.ok ? r.json() : r.text().then((t) => Promise.reject(new Error(t || "refused")))));
+    let timer = null, last = null;
+    const STAT = { idle: "Not started", running: "Running", finished: "Finished", failed: "Stopped", stopped: "Stopped" };
+    function paint(v) {
+      last = v;
+      const cmd = v.command || lines;
+      scr.replaceChildren(h("span", "dm", "> "), h("span", "cmdl", cmd));
+      for (const l of v.lines || []) scr.append(document.createTextNode("\n" + l));
+      scr.scrollTop = scr.scrollHeight;
+      stat.textContent = STAT[v.state] || v.state; stat.dataset.state = v.state;
+      acts.replaceChildren();
+      fail.hidden = v.state !== "failed" && v.state !== "stopped";
+      if (!fail.hidden) fail.textContent = (v.state === "stopped" ? "You stopped it. " : "The install stopped with an error; the last lines are in the window. ") + "Lillignode changed nothing itself: what the line did before it stopped is shown there. If it asked a question it could not be answered here: run it yourself, beside.";
+      if (v.state === "running") acts.append(btn("Stop", "sec", () => { post("stop").then(paint).catch(oops); }));
+      else if (v.state === "finished") acts.append(btn("Check it", "pri", check));
+      else { acts.append(btn(v.state === "idle" ? "Run it here" : "Try again", "pri", () => { why.textContent = ""; post("run").then((n) => { paint(n); poll(); }).catch(oops); })); acts.append(btn("Not now", "qui", () => { if (leave) leave(); else box.hidden = true; })); }
+      if (!can) acts.replaceChildren();
     }
+    const oops = (e) => { why.textContent = String((e && e.message) || e).slice(0, 300); };
+    function poll() {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (!box.isConnected) return;
+        fetch("setup?agent=" + encodeURIComponent(k.name), { cache: "no-store", signal: AbortSignal.timeout(5000) }).then((r) => r.json())
+          .then((v) => { paint(v); if (v.state === "running") poll(); })
+          .catch(() => poll());
+      }, 700);
+    }
+    function check() {
+      why.textContent = ""; result.replaceChildren(h("p", "d", "Looking…"));
+      const asked = can ? post("check").then((v) => v.checked) : fetch("teams?again=1", { cache: "no-store" }).then((a) => a.json()).then((t) => { teams = t; const n = (t.agents || []).find((x) => x.name === k.name); return { installed: n && n.found ? { found: true, version: "" } : { found: false, why: k.name + " is still not found." }, signed_in: null }; });
+      asked.then((c) => {
+        const r = h("div", "su-found");
+        if (!c.installed.found) {
+          r.append(h("p", "su-bad", /is there, but/.test(c.installed.why || "") ? c.installed.why : k.name + " is still not found on this machine."), h("p", "d", "Let the install finish, then check again. A program installed after Lillignode started can need Lillignode started again from a new terminal."));
+          r.append(btn("Check again", "sec", check)); result.replaceChildren(r); return;
+        }
+        r.append(h("p", "su-ok", "Found " + (c.installed.version || k.command_name || k.name)));
+        const cmd = last && last.sign_in_command;
+        if (cmd) {
+          const s = c.signed_in;
+          r.append(h("p", "d", "Signed in? Lillignode ran " + cmd + ": " + (s && s.ok ? "signed in." : "not signed in" + (s && s.said ? " (" + s.said + ")" : "") + ".")));
+        } else r.append(h("p", "d", "It has no command that says whether you are signed in. Start it once and it asks."));
+        if (!(c.signed_in && c.signed_in.ok)) r.append(h("p", "d", (last && last.sign_in) || ("You sign in inside " + k.name + " itself, the first time you start it.")));
+        r.append(btn("Back, with " + k.name, "pri", () => { fetch("teams?again=1", { cache: "no-store" }).then((a) => a.json()).then((t) => { teams = t; }).catch(() => {}).finally(() => found(k.name)); }));
+        said(k.name + " was found.");
+        result.replaceChildren(r);
+      }).catch(() => { result.replaceChildren(h("p", "su-bad", "Lillignode did not answer, so nothing was looked for. Try again in a moment.")); });
+    }
+    const you = h("div", "su-you"); you.append(h("div", "d", "Or run it yourself, in a terminal"));
+    const row = h("div", "line"); row.append(h("code", "mono", lines), copyLine(lines, "Copy the install line")); you.append(row);
+    you.append(btn("I’ve run it: check", "sec", check));
+    here.append(win, acts, fail);
+    box.append(h("div", "su-grid"), why);
+    box.querySelector(".su-grid").append(here, you);
+    box.append(result);
     if (k.docs) {
       const p = h("p", "d"); const a = h("a", "lnk", k.name + "'s own instructions");
       a.href = "https://" + k.docs; a.target = "_blank"; a.rel = "noopener noreferrer";
       p.append(a, document.createTextNode(" (" + k.docs + ")")); box.append(p);
     }
-    box.append(h("p", "d", "You sign in inside " + k.name + " itself, the first time you start it. Lillignode installs nothing and never sees your sign-in."));
-    const acts = h("div", "acts"); const why = h("p", "why"); why.setAttribute("aria-live", "polite");
-    const again = btn("Check again", "sec", () => {
-      again.disabled = true; again.textContent = "Looking…"; why.textContent = "";
-      fetch("teams?again=1", { cache: "no-store", signal: AbortSignal.timeout(5000) })
-        .then((a) => (a.ok ? a.json() : Promise.reject()))
-        .then((t) => {
-          teams = t;
-          const now = (t.agents || []).find((x) => x.name === k.name);
-          if (now && now.found) { found(k.name); said(k.name + " was found. It can join a crew now."); return; }
-          again.disabled = false; again.textContent = "Check again";
-          why.textContent = k.name + " is still not found. Install it with the line above and let it finish; then press Check again.";
-        })
-        .catch(() => { again.disabled = false; again.textContent = "Check again"; why.textContent = "Lillignode did not answer, so nothing was looked for. Try Check again in a moment."; });
-    });
-    acts.append(again); box.append(acts, why);
+    box.append(h("p", "d", can ? "The line runs in this window, where you can watch it. Lillignode types nothing into it and never sees your sign-in." : "Lillignode cannot run it from here: the page is not set to start things. Run the line yourself, beside, then check."));
+    paint({ state: "idle", lines: [], command: lines });
+    if (can) fetch("setup?agent=" + encodeURIComponent(k.name), { cache: "no-store" }).then((r) => r.json()).then((v) => { paint(v); if (v.state === "running") poll(); }).catch(() => {});
     return box;
   }
 

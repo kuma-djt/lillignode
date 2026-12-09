@@ -645,6 +645,12 @@ fn main() -> ExitCode {
                     })
                     .collect()
             })),
+            // Setting an agent up from the page: its maker's install line, run in view, then checked.
+            setup: {
+                let setups = std::sync::Arc::new(lillignode::setup::Setups::new(app.config.withheld_from_agents()));
+                let set: page::SettingUp = std::sync::Arc::new(move |agent: &str, action: &str| setups.handle(agent, action));
+                Some(set)
+            },
             // Each agent's own sign-in status command, run once, in the background: its
             // answer as Lillignode words it, never an account name.
             sign_in: {

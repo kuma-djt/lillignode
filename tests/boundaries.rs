@@ -37,6 +37,7 @@ const ENGINE: &[&str] = &[
     "local",
     "remote",
     "seat_key",
+    "setup",
     "snapshot",
     "state",
     "status",
