@@ -7,7 +7,8 @@
 //! On unless set to false.
 //!
 //! `cost`: show what each Claude Code conversation has used. Off unless set
-//! to true. While it is off Lillignode reads none of Claude Code's records.
+//! to true, or `hub` is on (its tokens per project come from the same records;
+//! `"cost": false` keeps them unread). While it is off Lillignode reads none of Claude Code's records.
 //!
 //! `cost_warning_tokens`: a count of tokens. A conversation that reaches it
 //! is marked in the sidebar and named once in a notice. It is a warning
@@ -150,7 +151,7 @@ pub struct Config {
     pub menu_keys: Vec<MenuKey>,
     /// Ring the terminal bell once each time an agent starts needing you.
     pub bell: bool,
-    /// Show what each conversation has used. Off unless the user asks.
+    /// Show what each conversation has used. Off unless the user asks, or the hub is on.
     pub cost: bool,
     /// The count of tokens at which a conversation is marked. A warning only.
     pub cost_warning_tokens: Option<u64>,
@@ -425,7 +426,8 @@ fn parse(text: &str) -> Result<Config, String> {
     if let Some(bell) = file.bell {
         config.bell = bell;
     }
-    config.cost = file.cost.unwrap_or(false);
+    // Reading Claude Code's record is off unless asked, or the hub is on: its tokens come from it.
+    config.cost = file.cost.unwrap_or(file.hub == Some(true));
     config.cost_warning_tokens = match file.cost_warning_tokens {
         None => None,
         Some(0) => {
@@ -1076,6 +1078,11 @@ mod tests {
         assert!(parse(r#"{"page": true, "board_adapter": {"command": "x", "key": "y"}}"#).is_err());
         let on = parse(r#"{"page": true}"#).unwrap();
         assert_eq!((on.page, on.page_port), (true, DEFAULT_PAGE_PORT));
+        // Tokens per project are read from Claude Code's own record: with the hub on, reading it
+        // is on unless the file says otherwise.
+        assert!(parse(r#"{"page": true, "hub": true}"#).unwrap().cost);
+        assert!(!parse(r#"{"page": true, "hub": true, "cost": false}"#).unwrap().cost);
+        assert!(!parse(r#"{"page": true}"#).unwrap().cost, "off without the hub");
         // The hub: off unless asked, and it needs the page.
         assert!(!on.hub && !Config::default().hub);
         assert!(parse(r#"{"hub": true}"#).unwrap().hub);
