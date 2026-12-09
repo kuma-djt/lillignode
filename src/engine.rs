@@ -2022,10 +2022,8 @@ impl<B: AgentBackend> Engine<B> {
                 sender.label()
             ));
         }
-        if !file.is_file() {
-            return Err(format!("{named} is not a file"));
-        }
-        if runs_when_opened(&file) {
+        // A folder opens as a folder; only a file can be one that runs.
+        if file.is_file() && runs_when_opened(&file) {
             return Err(format!(
                 "{named} is a program or script, and opening it would run it; open its folder yourself"
             ));
@@ -2923,6 +2921,11 @@ impl<B: AgentBackend> Engine<B> {
                     .cards
                     .iter()
                     .map(|c| crate::snapshot::HandoffCopy {
+                        openable: c
+                            .extra
+                            .as_ref()
+                            .is_some_and(|x| x["finished"]["path"].is_string())
+                            .then(|| self.finished_file(&c.id, &c.check()).is_ok()),
                         waiting_for: self.draft_waits.get(&c.id).cloned(),
                         checklist: self
                             .lead
@@ -4979,12 +4982,28 @@ mod tests {
             ("../outside.txt".to_string(), "inside"),
             ("run.bat".to_string(), "program"),
             ("src/gone.rs".to_string(), "not there"),
-            ("src".to_string(), "not a file"),
         ] {
             let (id, check) = record(&mut e, &path, true);
             let said = e.finished_file(&id, &check).unwrap_err();
             assert!(said.contains(why), "{path}: {said}");
         }
+        // A folder inside the agent's folder opens as a folder.
+        let (id, check) = record(&mut e, "src", true);
+        assert_eq!(e.finished_file(&id, &check).unwrap(), std::fs::canonicalize(folder.join("src")).unwrap());
+        // The page is told whether Open can open it, so no button stands where nothing can be opened.
+        let openable = |e: &Engine<Fake>, id: &str| {
+            e.copy(SystemTime::now())
+                .handoffs
+                .unwrap()
+                .into_iter()
+                .find(|h| h.card.id == id)
+                .and_then(|h| h.openable)
+        };
+        assert_eq!(openable(&e, &id), Some(true), "a folder");
+        let (gone, _) = record(&mut e, "src/gone.rs", true);
+        assert_eq!(openable(&e, &gone), Some(false), "not there");
+        let (none, _) = (raised(&mut e, serde_json::json!({ "finished": { "asked": "a" } }), true), ());
+        assert_eq!(openable(&e, &none), None, "names no place");
         // A record that did not come through the agent's own connector names no folder to trust.
         let (id, check) = record(&mut e, "src/cart.rs", false);
         assert!(e.finished_file(&id, &check).unwrap_err().contains("connector"));

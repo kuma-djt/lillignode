@@ -1897,6 +1897,7 @@ fn handoff_json(h: &crate::snapshot::HandoffCopy) -> Value {
         "checklist": h.checklist,
         // What a card raised for the person carries besides its words, as Lillignode checked it.
         "extra": c.extra,
+        "openable": h.openable,
     })
 }
 

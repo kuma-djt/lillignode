@@ -1117,7 +1117,7 @@
       for (const [label, k] of RECORD_FIELDS) {
         if (!f[k]) { missing.push(label); continue; }
         const dd = h("dd", "", f[k]);
-        if (k === "path" && state && state.handoffs && state.handoffs.token) dd.append(" ", openBtn(c));
+        if (k === "path" && canOpen(c)) dd.append(" ", openBtn(c));
         list.append(h("dt", "", label), dd);
       }
       if (list.children.length) sheet.append(list);
@@ -1194,7 +1194,7 @@
       const title = f ? recTitle(c) : shownWords(c.words).split("\n")[0];
       const by = c.from === a.label || c.from === a.name ? "from " + a.name : "to " + a.name + (c.from ? ", from " + c.from : "");
       row.append(sign(f ? "done" : stateOf(a) === "need" && c.state === "waiting" ? "need" : "idle"), h("span", "wk", (f ? "Finished: " : "Hand-off: ") + title), h("span", "d", by + " \u00b7 " + (c.state === "dismissed" ? "done" : c.state)), h("span", "age v", short(since(c.made_at))));
-      if (f) { const look = btn("Record", "qui", () => recordView(c)); row.append(look); if (f.path && state.handoffs.token) row.append(openBtn(c)); }
+      if (f) { const look = btn("Record", "qui", () => recordView(c)); row.append(look); if (f.path && canOpen(c)) row.append(openBtn(c)); }
       work.append(row);
       if (f && f.path) work.append(openSaid(c));
     }
@@ -1250,6 +1250,8 @@
   // and only as Lillignode allows (inside the agent's folder, never a program). What happened is said.
   const openWords = new Map();
   function openSaid(c) { const p = h("p", "d opensaid"); p.setAttribute("role", "status"); p.dataset.card = c.id; p.textContent = openWords.get(c.id) || ""; p.hidden = !p.textContent; return p; }
+  // Open stands only where Lillignode says the place can be opened now (a file or a folder in the agent's folder).
+  const canOpen = (c) => !!(state && state.handoffs && state.handoffs.token) && c.openable === true;
   function openBtn(c) {
     const b = btn("Open", "sec sm open", () => {
       if (!state || !state.handoffs || !state.handoffs.token) return;
@@ -1260,7 +1262,7 @@
         for (const p of document.querySelectorAll(".opensaid")) if (p.dataset.card === c.id) { p.textContent = openWords.get(c.id); p.hidden = false; }
       }).catch(() => { b.disabled = false; });
     });
-    b.title = "Open " + c.extra.finished.path + " with its own program, on the machine Lillignode runs on";
+    b.title = "Open " + c.extra.finished.path + " on the machine Lillignode runs on: a file with its own program, a folder as a folder";
     return b;
   }
   const RECORD_FIELDS = [["Asked", "asked"], ["Why", "why"], ["Changed", "changed"], ["Before", "before"], ["After", "after"], ["Checked", "checked"], ["Where", "path"]];
@@ -1599,7 +1601,7 @@
     const done = (state.handoffs ? state.handoffs.cards : []).filter((c) => c.extra && c.extra.finished && state.agents.some((x) => sameProj(x, lead) && c.from && (c.from === x.label || c.from.startsWith(x.name + " ("))));
     if (done.length) {
       const fin = h("div", "grp"); fin.append(h("p", "h3", "Finished"));
-      for (const c of done) { const li = h("button", "li rec-line"); li.type = "button"; li.title = "Open the full record"; const f = c.extra.finished; li.append(sign("done"), h("span", "wk", shownWords(c.words).split("\n")[0].replace(/^Result: /, "")), h("span", "age v", ago(c.made_at))); li.addEventListener("click", () => recordView(c)); fin.append(li); if (f.path) { const where = h("p", "d mono", f.path + " "); if (state && state.handoffs && state.handoffs.token) where.append(openBtn(c)); fin.append(where, openSaid(c)); } }
+      for (const c of done) { const li = h("button", "li rec-line"); li.type = "button"; li.title = "Open the full record"; const f = c.extra.finished; li.append(sign("done"), h("span", "wk", shownWords(c.words).split("\n")[0].replace(/^Result: /, "")), h("span", "age v", ago(c.made_at))); li.addEventListener("click", () => recordView(c)); fin.append(li); if (f.path) { const where = h("p", "d mono", f.path + " "); if (canOpen(c)) where.append(openBtn(c)); fin.append(where, openSaid(c)); } }
       box.append(fin);
     }
     const out = h("div", "grp"); out.append(h("p", "h3", "Still out"));

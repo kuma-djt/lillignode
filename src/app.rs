@@ -1065,7 +1065,12 @@ impl<B: AgentBackend> App<B> {
             // A finished record's file, with its own program: only as the engine allows.
             "open" => self.engine.finished_file(&handed.id, &handed.check).and_then(|file| {
                 let name = file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                (self.open_file)(&file).map(|()| format!("Opened {name} with its own program."))
+                let said = if file.is_dir() {
+                    format!("Opened the folder {name}.")
+                } else {
+                    format!("Opened {name} with its own program.")
+                };
+                (self.open_file)(&file).map(|()| said)
             }),
             // Crew talk: Pause and Resume for the project whose folder the page names.
             "crew-pause" | "crew-resume" => {
