@@ -395,21 +395,28 @@
       const r = by.get(v); r.kinds.add(a.kind_name);
       if (a.running && a.state === "usage-limit") r.limit = a.label + ": " + (a.words || "at its usage limit");
     }
+    // What the hub reads of the plan: the one source, so the two never disagree.
+    for (const r of by.values()) {
+      const p = state && state.hub && state.hub.plans.find((x) => x.vendor === r.vendor);
+      if (p && p.known && p.windows.length) r.plan = (p.tier ? p.tier + " · " : "") + Math.round(Math.min(...p.windows.map((w) => w.left_percent))) + "% left";
+      else if (p) r.why = p.why;
+    }
     return [...by.values()];
   }
+  const planWords = (r) => r.limit || r.plan || "not reported";
   function drawPlan() {
     const rows = planRows();
     planBtn.classList.toggle("limit", rows.some((r) => r.limit));
     planBtn.replaceChildren(h("span", "", "Usage"));
-    planBtn.title = rows.map((r) => r.vendor + ": " + (r.limit || "not reported")).join("\n") || "What each vendor reports about your usage";
+    planBtn.title = rows.map((r) => r.vendor + ": " + planWords(r)).join("\n") || "What each vendor reports about your usage";
     let pop = $("planpop");
     if (!planOpen) { if (pop) pop.remove(); return; }
     if (!pop) { pop = h("div", "planpop"); pop.id = "planpop"; pop.setAttribute("role", "dialog"); pop.setAttribute("aria-label", "Usage"); document.body.append(pop); }
     const list = h("div", "grp");
-    for (const r of rows) { const li = h("div", "li"); li.append(h("b", "", r.vendor), h("span", "d", [...r.kinds].join(", ")), h("span", "v" + (r.limit ? "" : " d"), r.limit || "not reported")); list.append(li); }
+    for (const r of rows) { const li = h("div", "li"); li.append(h("b", "", r.vendor), h("span", "d", [...r.kinds].join(", ")), h("span", "v" + (r.limit || r.plan ? "" : " d"), planWords(r))); if (r.why && !r.plan) li.title = r.why; list.append(li); }
     if (!rows.length) list.append(h("p", "d", "No agents yet."));
     pop.replaceChildren(h("p", "h3", "Usage, as each vendor reports it"), list,
-      h("p", "d", "Lillignode shows a limit only when an agent's own status report says it reached one, with the reset time if it gives one."));
+      h("p", "d", "A plan is shown as its program reports it, the same reading as the hub. A limit shows when an agent's own status report says it reached one."));
     const r = planBtn.getBoundingClientRect(); pop.style.top = px(r.bottom) + 6 + "px"; pop.style.right = Math.max(8, px(innerWidth - r.right)) + "px";
   }
   planBtn.addEventListener("click", () => { planOpen = !planOpen; drawPlan(); });
