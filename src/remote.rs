@@ -188,8 +188,15 @@ impl RemoteAgents {
         })
     }
 
+    /// One line to the host, in one write.
     fn say(&mut self, v: Value) -> std::io::Result<()> {
-        writeln!(self.stream, "{v}")
+        self.stream.write_all(
+            format!(
+                "{v}
+"
+            )
+            .as_bytes(),
+        )
     }
 
     /// Sends a request named `field` and waits for the host's reply to it:
@@ -496,11 +503,33 @@ mod tests {
         }
     }
 
-    fn window(a: &Address) -> RemoteAgents {
-        // The agents' output is read and let go, as a window would draw it.
+    /// A window attached to the host. It answers its agents' terminal
+    /// questions as a window's terminal does: on Windows the pseudo-terminal
+    /// lets an agent start only once its cursor question is answered.
+    fn window(a: &Address) -> Result<RemoteAgents, Refusal> {
         let (tx, rx) = mpsc::channel::<AgentEvent>();
-        std::thread::spawn(move || rx.into_iter().for_each(drop));
-        RemoteAgents::connect(a, tx).ok().expect("the window attaches")
+        let w = RemoteAgents::connect(a, tx)?;
+        let mut answer = w.stream.try_clone().expect("the window's connection");
+        std::thread::spawn(move || {
+            let mut screens = std::collections::HashMap::<AgentId, crate::terminal::Terminal>::new();
+            for event in rx {
+                if let AgentEvent::Output(id, bytes) = event {
+                    let replies = screens
+                        .entry(id)
+                        .or_insert_with(|| crate::terminal::Terminal::new(SIZE.rows, SIZE.cols))
+                        .feed(&bytes);
+                    if !replies.is_empty() {
+                        let line = format!(
+                            "{}
+",
+                            json!({ "send": id.0, "b": b64_encode(&replies) })
+                        );
+                        let _ = answer.write_all(line.as_bytes());
+                    }
+                }
+            }
+        });
+        Ok(w)
     }
 
     /// This test binary, as an agent: run through a shell, so the one that
@@ -557,7 +586,7 @@ mod tests {
         let (host, a) = host_and_window(&dir);
         let spec = helper_spec(&dir);
 
-        let mut first = window(&a);
+        let mut first = window(&a).ok().expect("the window attaches");
         let t1 = first.ticket(SEAT, &spec.command, &spec.folder);
         let mark = hand_over(&dir, &t1);
         let id = first.start(&spec, SIZE).unwrap();
@@ -570,9 +599,7 @@ mod tests {
         drop(first);
         let until = std::time::Instant::now() + Duration::from_secs(5);
         let mut second = loop {
-            let (tx, rx) = mpsc::channel::<AgentEvent>();
-            std::thread::spawn(move || rx.into_iter().for_each(drop));
-            match RemoteAgents::connect(&a, tx) {
+            match window(&a) {
                 Ok(w) => break w,
                 Err(_) if std::time::Instant::now() < until => std::thread::sleep(Duration::from_millis(100)),
                 Err(Refusal::Final(w) | Refusal::NoAnswer(w)) => {
@@ -607,7 +634,7 @@ mod tests {
         let dir = scratch("refused");
         let (host, a) = host_and_window(&dir);
         let spec = helper_spec(&dir);
-        let mut w = window(&a);
+        let mut w = window(&a).ok().expect("the window attaches");
         let t = w.ticket(SEAT, &spec.command, &spec.folder);
         hand_over(&dir, &t);
         w.start(&spec, SIZE).unwrap();
@@ -639,7 +666,7 @@ mod tests {
             std::thread::sleep(Duration::from_secs(5));
         });
         let a = Address { port, key: "k".into(), pid: 0 };
-        let mut w = window(&a);
+        let mut w = window(&a).ok().expect("the window attaches");
         assert_eq!(w.ticket(SEAT, "x", Path::new(".")), HostTicket::NoTies(None));
     }
 }
