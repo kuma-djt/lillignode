@@ -623,7 +623,7 @@
         // The sign right after the name; the age at the end. Its project is the one open, so no folder.
         const nm = h("span", "nm", a.name);
         // Only the row's insides change: the row itself, and the keyboard on it, stay.
-        row.replaceChildren(ico(progOf(a), a.lead), nm, sign(s), h("span", "grow"), h("span", "age", age));
+        row.replaceChildren(ico(progOf(a), a.lead), nm, sign(s), h("span", "sw", WORD[s]), h("span", "grow"), h("span", "age", age));
         row.title = a.label + (a.helper_of ? ", helper of " + a.helper_of : "") + ": " + (a.words || WORD[s]) + " · " + modelLine(a);
       }
       const before = prevState.get(a.key);
@@ -1628,7 +1628,9 @@
     if (!state) return [];
     const scope = here || "*";
     const recs = (state.handoffs ? state.handoffs.cards : []).filter((c) => c.extra && c.extra.finished && cardIn(c, scope)).map((c) => ({ rec: c, at: c.made_at }));
-    const agents = state.agents.filter((a) => agentIn(a, scope) && stateOf(a) === "done").map((a) => ({ agent: a, at: a.reported_at || a.text_changed_at }));
+    // An agent that sent a result record is shown by the record, not twice.
+    const wrote = new Set(recs.map((r) => (cardAgent(r.rec) || {}).key));
+    const agents = state.agents.filter((a) => agentIn(a, scope) && stateOf(a) === "done" && !wrote.has(a.key)).map((a) => ({ agent: a, at: a.reported_at || a.text_changed_at }));
     return [...recs, ...agents].sort((x, y) => (y.at || 0) - (x.at || 0));
   }
   function donePanel(items) {
@@ -1646,7 +1648,7 @@
       } else {
         const a = it.agent;
         const li = h("button", "li"); li.type = "button"; li.title = "Show " + a.name;
-        const t = h("span", "wk"); t.append(h("b", "", a.name + " finished"), h("span", "d", a.words || WORD.done));
+        const t = h("span", "wk"); t.append(h("b", "", a.name + " reports Done"), h("span", "d", (a.words && a.words !== WORD.done ? a.words + " · " : "") + "It sent no result record; its pane shows what it did."));
         li.append(sign("done"), t, h("span", "age v", short(since(it.at))));
         li.addEventListener("click", () => choose(a.key));
         box.append(li);
