@@ -24,7 +24,6 @@ enum Run {
     Running,
     Finished(bool),
     Stopped,
-    WouldNotStart,
 }
 
 struct Job {
@@ -111,7 +110,7 @@ impl Setups {
         let mut job = Job { run: Run::Running, lines: Vec::new(), child: child_slot.clone() };
         match cmd.spawn() {
             Err(e) => {
-                job.run = Run::WouldNotStart;
+                job.run = Run::Finished(false);
                 job.lines.push(format!("It would not run: {e}"));
                 jobs.insert(a.name, job);
                 return Ok(());
@@ -216,7 +215,6 @@ impl Setups {
                         Run::Finished(true) => "finished",
                         Run::Finished(false) => "failed",
                         Run::Stopped => "stopped",
-                        Run::WouldNotStart => "failed",
                     },
                     j.lines.clone(),
                 ),

@@ -3339,7 +3339,7 @@
           r.append(h("p", "su-bad", /is there, but/.test(c.installed.why || "") ? c.installed.why : k.name + " is still not found on this machine."), h("p", "d", "Let the install finish, then check again. A program installed after Lillignode started can need Lillignode started again from a new terminal."));
           r.append(btn("Check again", "sec", check)); result.replaceChildren(r); return;
         }
-        r.append(h("p", "su-ok", "Found " + (c.installed.version || k.command_name || k.name)));
+        r.append(h("p", "su-ok", "Found " + (c.installed.version || k.name)));
         const cmd = last && last.sign_in_command;
         if (cmd) {
           const s = c.signed_in;
