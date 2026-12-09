@@ -25,14 +25,21 @@ window.LG_SIGNS = (() => {
   const HAT = (w = 11) => `<svg class="hat" width="${w}" height="${w}" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 10.2C3 7 4.6 3.6 7.4 1.6c.9-.6 2 .1 1.6 1.1L7.2 6.4 9.6 10.2z" fill="${C.copper}"/><rect x="0.6" y="9.4" width="10.8" height="2" rx="1" fill="${C.copper}"/></svg>`;
   const MARK = `<svg width="16" height="16" viewBox="0 0 18 18" fill="none" aria-hidden="true"><path d="M3 14.5 9 2.5l6 12" stroke="${C.copper}" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/><path d="M2 14.5h14" stroke="${C.copper}" stroke-width="2.2" stroke-linecap="round"/></svg>`;
 
-  // The program, by its kind and name: shapes only, no product's logo.
-  const progOf = (a) => (a.kind === "claude-code" ? "ring" : a.kind === "codex" ? "hex" : /grok/i.test((a.kind_name || "") + " " + (a.name || "")) ? "prompt" : "spark");
-  // From the program a setup runs, not from a name it was given.
-  const progOfRuns = (runs) => { const r = (runs || "").toLowerCase(); return /claude/.test(r) ? "ring" : /codex/.test(r) ? "hex" : /grok/.test(r) ? "prompt" : r ? "spark" : null; };
-  const progOfName = (name) => (/claude/i.test(name) ? "ring" : /codex/i.test(name) ? "hex" : /grok/i.test(name) ? "prompt" : "spark");
+  // What each kind of agent can do, as Lillignode's table of abilities says: set from each state read.
+  let kinds = [];
+  const useKinds = (k) => { if (Array.isArray(k)) kinds = k; };
+  const kindNamed = (name) => kinds.find((k) => k.name === name) || kinds.find((k) => k.name === "program") || { name: "program", shape: "spark", questions: true, model: { at_start: false, names: [], live: null, resumes: false }, inventory: [] };
+  const kindOf = (a) => kindNamed(a.kind_name);
+  // Every row, in the table's order, the plain program's last.
+  const kindList = () => kinds;
+  // The program's shape, from its row: shapes only, no product's logo.
+  const progOf = (a) => kindOf(a).shape;
+  const progOfName = (name) => kindNamed(name).shape;
+  // From the program a setup runs, by its file's name, not from a name it was given.
+  const progOfRuns = (runs) => { const r = (runs || "").trim().split(/[\\/ ]/).filter(Boolean)[0] || ""; const stem = r.replace(/\.[a-z0-9]+$/i, "").toLowerCase(); if (!stem) return null; const k = kinds.find((x) => x.command === stem); return k ? k.shape : "spark"; };
   function stateOf(a) {
     if (!a.running) return a.state === "not-started" ? "stop" : "exit";
     return { "needs-you": "need", working: "work", done: "done", idle: "idle", starting: "start", error: "stop", "usage-limit": "stop", unknown: "unknown" }[a.state] || "unknown";
   }
-  return { C, SIGN, WORD, PROG, HAT, MARK, progOf, progOfRuns, progOfName, stateOf };
+  return { C, SIGN, WORD, PROG, HAT, MARK, progOf, progOfRuns, progOfName, stateOf, useKinds, kindOf, kindNamed, kindList };
 })();

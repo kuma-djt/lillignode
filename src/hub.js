@@ -6,18 +6,14 @@
   const $ = (id) => document.getElementById(id);
   const h = (tag, cls, words) => { const e = document.createElement(tag); if (cls) e.className = cls; if (words != null) e.textContent = words; return e; };
   const svg = (html) => { const t = document.createElement("template"); t.innerHTML = html.trim(); return t.content.firstChild; };
-  const { SIGN, WORD, PROG, HAT, MARK, progOf, progOfName, stateOf } = window.LG_SIGNS;
+  const { SIGN, WORD, PROG, HAT, MARK, progOf, progOfName, stateOf, useKinds, kindOf } = window.LG_SIGNS;
   const CHEV = '<svg class="chev" viewBox="0 0 10 10" fill="none" aria-hidden="true"><path d="M3.5 2 6.5 5 3.5 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const CLOCK = '<svg viewBox="0 0 12 12" fill="none" aria-hidden="true"><circle cx="6" cy="6" r="4.6" stroke="currentColor" stroke-width="1.2"/><path d="M6 3.4V6l1.8 1.2" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>';
 
   // The states a seat names in words beside its sign.
   const WORDED = ["need", "stop", "unknown", "start", "exit"];
-  // Claude Code's model names, as its own /model takes them.
-  const CLAUDE_MODELS = ["fable", "opus", "sonnet", "haiku"];
   // A report older than this is drawn faded, with Ask again.
   const OLD_MS = 15 * 60 * 1000;
-  // Each section's own command in its program, as its slash menu lists it: pressed, it is typed into the agent's pane.
-  const CMD = { "claude-code": { servers: "/mcp", plugins: "/plugin", skills: "/skills", hooks: "/hooks" }, codex: { servers: "/mcp", plugins: "/plugins", skills: "/skills", hooks: "/hooks" } };
 
   let state = null, teams = null, heardAt = Date.now();
   let find = "", scope = Number(new URLSearchParams(location.search).get("seat")) || null;
@@ -142,10 +138,11 @@
 
   // ---------- seats ----------
   const missing = (a) => a.state === "not-started" && teams && teams.agents && teams.agents.some((t) => t.name === a.kind_name && t.found === false);
-  const canChoose = (a) => ["Claude Code", "Codex", "Grok Build"].includes(a.kind_name);
-  const canSwitch = (a) => a.kind_name === "Claude Code" && a.running;
-  // The model a seat runs, as Claude Code's own names: "claude-opus-4-5" is opus.
-  function sameModel(runs, asked) { if (!runs) return false; const r = String(runs).replace(/\[1m\]$/, "").toLowerCase(); return r === asked || r.startsWith("claude-" + asked + "-"); }
+  // What a seat offers comes from its kind's row in Lillignode's table, and from nothing else.
+  const canChoose = (a) => kindOf(a).model.at_start;
+  const live = (a) => (a.running ? kindOf(a).model.live : null);
+  // The model a seat runs, by one of its kind's short names: "claude-opus-5-5" is opus.
+  function sameModel(a, runs, asked) { if (!runs) return false; const r = String(runs).replace(/\[1m\]$/, "").toLowerCase(); return r === asked || r.startsWith((kindOf(a).command || "") + "-" + asked + "-"); }
   function seatMatches(a) { return !find || [a.name, a.kind_name, a.model, a.model_name, a.folder_shown].join(" ").toLowerCase().includes(find); }
   function seatRow(a) {
     const st = stateOf(a), row = h("div", "seat"); row.dataset.agent = a.key;
@@ -165,7 +162,7 @@
     who.append(pickme);
     const wd = a.needs_you ? "need" : st; if (WORDED.includes(wd)) who.append(h("span", "wd", WORD[wd]));
     // A question Lillignode read on its screen, whether or not the agent reported that it waits.
-    if (a.needs_you || a.question) who.append(btn("Answer", "sec tiny", () => toggleUnder(a, "ask")));
+    if (kindOf(a).questions && (a.needs_you || a.question)) who.append(btn("Answer", "sec tiny", () => toggleUnder(a, "ask")));
     const mdl = h("div", "mdlc"), name = a.model_name || a.model;
     const chip = h(canChoose(a) ? "button" : "span", "mchip" + (name ? "" : " unk") + (under && under.key === a.key && under.what === "pick" ? " on" : ""));
     chip.append(h("span", "m", name || "model not reported"));
@@ -199,12 +196,13 @@
     if (p) { const pl = h("div", "plan"); pl.append(planBlock(p)); box.append(pl); }
     const runs = a.model_name || a.model;
     let pick;
-    if (a.kind_name === "Claude Code") {
-      pick = chosen.get(a.key) || CLAUDE_MODELS.find((m) => sameModel(a.next_model || a.model, m)) || "sonnet";
+    const k = kindOf(a), names = k.model.names || [];
+    if (names.length) {
+      pick = chosen.get(a.key) || names.find((m) => sameModel(a, a.next_model || a.model, m)) || names[0];
       const list = h("div"); list.setAttribute("role", "radiogroup"); list.setAttribute("aria-label", "Model for " + a.name);
-      for (const m of CLAUDE_MODELS) {
+      for (const m of names) {
         const o = h("button", "opt"); o.type = "button"; o.setAttribute("role", "radio"); o.setAttribute("aria-checked", String(m === pick));
-        const dd = h("span", "d"); if (sameModel(a.model, m)) dd.append(h("b", "", "now"));
+        const dd = h("span", "d"); if (sameModel(a, a.model, m)) dd.append(h("b", "", "now"));
         o.append(h("span", "r"), h("span", "n", m), dd);
         o.addEventListener("click", () => { chosen.set(a.key, m); draw(); });
         list.append(o);
@@ -218,17 +216,37 @@
       f.append(inp); box.append(f); pick = inp.value.trim();
     }
     const acts = h("div", "acts");
-    const chosenNow = () => (a.kind_name === "Claude Code" ? pick : (chosen.get(a.key) ?? pick));
-    if (canSwitch(a)) acts.append(btn("Switch now", "pri", () => { const m = chosenNow(); under = { key: a.key, what: "ask" }; sendTo(a, { text: "/model " + m }, "Typing /model " + m + " into " + a.name + "'s screen.", "switch its model"); }, "Types /model into its screen; its conversation carries on"));
-    acts.append(btn("At its next start", canSwitch(a) ? "sec" : "pri", () => {
+    const chosenNow = () => (names.length ? pick : (chosen.get(a.key) ?? pick));
+    // The same two buttons on every seat. Switch now types the model's command where the agent takes one while it
+    // runs; elsewhere Lillignode starts it again on the model, continuing its conversation where its program can.
+    acts.append(btn("Switch now", "pri", () => {
+      const m = chosenNow(); if (!m) { said("Type a model's name first. Nothing was changed."); return; }
+      const cmd = live(a);
+      if (cmd) { under = { key: a.key, what: "ask" }; sendTo(a, { text: cmd + " " + m }, "Typing " + cmd + " " + m + " into " + a.name + "'s screen.", "switch its model"); }
+      else sendTo(a, { switch_model: m }, "Starting " + a.name + " again on " + m + ".", "start it again on another model").then(() => { under = null; chosen.delete(a.key); draw(); });
+    }));
+    acts.append(btn("At its next start", "sec", () => {
       const m = chosenNow(); if (!m) { said("Type a model's name first. Nothing was changed."); return; }
       sendTo(a, { next_model: m }, "Keeping " + m + " for " + a.name + "'s next start.", "keep a model for its next start").then(() => { under = null; chosen.delete(a.key); draw(); });
-    }, "Lillignode keeps it and passes it when " + a.name + " starts again. No settings file is written."));
-    acts.append(h("span", "grow"), btn("Cancel", "qui", () => { under = null; chosen.delete(a.key); draw(); }));
+    }));
+    const q = h("button", "qmark", "?"); q.type = "button"; q.setAttribute("aria-label", "How Switch now works for " + a.name);
+    q.setAttribute("aria-expanded", String(helpOpen.has("switch-" + a.key)));
+    q.addEventListener("click", () => { const id = "switch-" + a.key; if (helpOpen.has(id)) helpOpen.delete(id); else helpOpen.add(id); draw(); });
+    acts.append(h("span", "grow"), q, btn("Cancel", "qui", () => { under = null; chosen.delete(a.key); draw(); }));
     box.append(acts);
-    if (runs == null && a.kind_name !== "Claude Code") box.append(h("p", "help", "Its model was not reported."));
+    if (helpOpen.has("switch-" + a.key)) box.append(h("p", "help", switchHelp(a)));
+    if (runs == null && !names.length) box.append(h("p", "help", "Its model was not reported."));
     return box;
   }
+  // How Switch now works for this seat's kind, said behind its "?".
+  function switchHelp(a) {
+    const k = kindOf(a), cmd = k.model.live;
+    const now = cmd
+      ? "Switch now types " + cmd + " and the model into " + a.name + "'s screen while it runs; its conversation carries on." + (k.name === "Claude Code" ? " Claude Code also keeps that model as its own default for new conversations." : "")
+      : k.name + " takes no model while it runs, so Switch now stops it and starts it again on the model" + (k.model.resumes ? ", continuing its conversation." : ". It cannot be asked to continue a conversation, so it begins a new one.");
+    return now + " At its next start is kept by Lillignode and passed when it starts again. No agent's settings are written.";
+  }
+
   // Its question, while it asks one. Its own buttons are its own: Lillignode chooses nothing in them.
   function askPart(a, box) {
     const q = a.question;
@@ -265,17 +283,23 @@
     } else {
       const u = h("div", "use"); for (const p of hub.plans) u.append(planBlock(p)); out.push(u);
     }
-    out.push(h("div", "sub", "Cost, per project"));
-    const cost = h("div", "cost");
+    // Each project's agents and the tokens each ran, as its own program counts them: never added up across programs.
+    out.push(h("div", "sub", "Tokens, per project"));
+    const tok = h("div", "tokens");
     for (const p of hub.projects) {
-      const v = h("span", "v");
-      if (!hub.cost_on) v.append(unknownWord("Cost is off in Lillignode's settings."));
-      else if (p.dollars == null) v.append(unknownWord("No cost was read for this project's agents yet."));
-      else { v.append(h("b", "", "$" + p.dollars.toFixed(2))); if (p.not_counted) { v.append(document.createTextNode(" + ?")); v.title = p.not_counted + " of its agents not counted yet"; } }
-      cost.append(h("span", "f", p.folder), v);
+      const head = h("div", "tf", p.folder); head.title = p.folder; tok.append(head);
+      for (const x of p.agents) {
+        const a = state.agents.find((y) => y.key === x.agent), r = h("div", "trow");
+        const v = h("span", "v");
+        if (x.tokens == null) v.append(unknownWord(x.name + ": " + (x.why || "not reported")));
+        else { v.append(h("b", "", x.tokens.toLocaleString()), document.createTextNode(" tokens")); if (x.read_from) v.title = "Read from " + x.read_from; }
+        if (x.dollars != null) v.append(h("span", "usd", " · $" + x.dollars.toFixed(2)));
+        r.append(a ? ico(progOf(a), a.lead) : ico(progOfName(x.kind_name)), h("span", "nm", x.name), v);
+        tok.append(r);
+      }
     }
-    if (!hub.projects.length) cost.append(h("span", "f", "No project yet."));
-    out.push(cost);
+    if (!hub.projects.length) tok.append(h("span", "tf", "No project yet."));
+    out.push(tok);
     return out;
   }
   function levelSwitch() {
@@ -302,7 +326,7 @@
       const total = known.reduce((n, x) => n + x.s.items.length, 0);
       const n = find ? shown.length + " of " + total : unknown && !total ? "?" : total + (unknown ? "+?" : "");
       const src = [...new Set(parts.map((x) => x.s.read_from))].join(" · ");
-      const cmd = one && (CMD[one.kind] || {})[id], acts = [];
+      const cmd = one && ((kindOf(one).inventory || []).find((x) => x.id === id) || {}).command, acts = [];
       if (cmd && one.running && state.typing) { const b = h("button", "cmd", cmd); b.type = "button"; b.title = "Types " + cmd + " into " + one.name + "'s pane"; b.addEventListener("click", () => sendTo(one, { text: cmd }, "Typing " + cmd + " into " + one.name + "'s pane.", "type " + cmd)); acts.push(b); }
       const help = "Read from " + src + ". Reading changes nothing." + (cmd ? " " + cmd + " opens its own screen for this." : "")
         + (unknown ? " " + parts.filter((x) => x.s.problem).map((x) => (x.agent ? x.agent.name + ": " : "") + x.s.problem).join(" ") : "");
@@ -378,9 +402,9 @@
       for (const a of seats) { box.append(seatRow(a)); if (under && under.key === a.key) box.append(underPart(a)); }
       if (!seats.length) box.append(h("p", "none", state.agents.length ? "No seat matches." : "No agents yet."));
       return box;
-    }, { help: "Each agent here, its model, and what is left on its plan. Switch now types /model into Claude Code's screen; its conversation carries on, and Claude Code also keeps that model as its own default for new conversations. At its next start is kept by Lillignode and passed when the agent starts again: no agent's settings are written. Pick a seat to see its own things." });
+    }, { help: "Each agent here, its model, and what is left on its plan. Every seat has the same two model buttons; the \"?\" beside them says how Switch now works for that agent. Pick a seat to see its own things." });
     const useSec = section("usage", "Usage", "", "", usageBody, { acts: [levelSwitch()],
-      help: "Each plan as its program reports it. The mark on a bar is how far through the window it is; hatching is use ahead of that pace. A report older than 15 minutes is faded: Ask again reads it again. Unknown is not reported, never zero. A plan's share per seat is not reported, so none is shown." });
+      help: "Each plan as its program reports it, with as many windows as it reports. The mark on a bar is how far through the window it is; hatching is use ahead of that pace. A report older than 15 minutes is faded: Ask again reads it again. Tokens are each agent's conversation as its own program counts them; programs count differently, so they are never added up. A cost in dollars shows only for a seat billed per use. Unknown is not reported, never zero." });
     left.replaceChildren(seatsSec, useSec);
     right.replaceChildren(...inventoryParts());
     $("all").textContent = shut.size ? "Open all" : "Close all";
@@ -388,7 +412,7 @@
   }
 
   function read(again) {
-    return fetch("state", { cache: "no-store" }).then((r) => r.json()).then((got) => { state = got.state; heardAt = Date.now(); draw(); })
+    return fetch("state", { cache: "no-store" }).then((r) => r.json()).then((got) => { state = got.state; useKinds(state.kinds); heardAt = Date.now(); draw(); })
       .catch(() => { if (!state) $("left").replaceChildren(h("p", "none", "No answer from Lillignode. It may have stopped; start it again and reload this page.")); else if (again) said("No answer from Lillignode. Nothing was read again."); });
   }
   function readTeams() { return fetch("teams", { cache: "no-store" }).then((r) => r.json()).then((t) => { teams = t; draw(); }).catch(() => {}); }

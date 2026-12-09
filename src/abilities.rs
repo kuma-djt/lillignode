@@ -109,6 +109,11 @@ pub struct Kind {
     pub inventory: &'static [Section],
     /// Whether Enter after a paste waits until its screen settles.
     pub settles_before_enter: bool,
+    /// The command typed into its screen to sign in, where it has one.
+    pub login: Option<&'static str>,
+    /// Whether its start banner names its version: until that is read, it
+    /// is still starting.
+    pub banner: bool,
 }
 
 pub const CLAUDE_CODE: Kind = Kind {
@@ -136,6 +141,8 @@ pub const CLAUDE_CODE: Kind = Kind {
         ("servers", Some("/mcp")),
     ],
     settles_before_enter: false,
+    login: Some("/login"),
+    banner: true,
 };
 
 pub const CODEX: Kind = Kind {
@@ -165,6 +172,8 @@ pub const CODEX: Kind = Kind {
     // It takes an Enter that comes while a paste is still arriving as a new
     // line inside it (see `AgentKind::settles_before_enter`).
     settles_before_enter: true,
+    login: None,
+    banner: false,
 };
 
 pub const GROK_BUILD: Kind = Kind {
@@ -187,6 +196,8 @@ pub const GROK_BUILD: Kind = Kind {
     home: Some(("GROK_HOME", ".grok")),
     inventory: &[("tasks", None)],
     settles_before_enter: false,
+    login: None,
+    banner: false,
 };
 
 /// Any program Lillignode has no row for: nothing offered.
@@ -209,6 +220,8 @@ pub const PROGRAM: Kind = Kind {
     home: None,
     inventory: &[("tasks", None)],
     settles_before_enter: false,
+    login: None,
+    banner: false,
 };
 
 /// Every kind Lillignode has a row for.
@@ -300,7 +313,11 @@ impl Kind {
     pub fn to_json(&self) -> Value {
         json!({
             "name": self.name,
+            "command": self.command,
+            "vendor": self.vendor,
             "shape": self.shape,
+            "login": self.login,
+            "banner": self.banner,
             "state": match self.state { StateFrom::Reports => "reports", StateFrom::Screen => "screen" },
             "questions": self.questions,
             "model": {
@@ -346,6 +363,8 @@ pub mod tests {
         home: None,
         inventory: &[("skills", Some("/skills"))],
         settles_before_enter: false,
+        login: None,
+        banner: false,
     };
 
     #[test]
@@ -372,12 +391,21 @@ pub mod tests {
         assert_eq!(v["windows"], Value::Null, "no windows: Unknown");
         assert_eq!(v["tokens"], Value::Null, "no tokens: Unknown");
         assert_eq!(v["inventory"], json!([{ "id": "skills", "command": "/skills" }]));
+        assert_eq!(v["command"], "pebble", "its program's file, for the page to know it by");
+        assert_eq!(v["shape"], "spark");
+        assert_eq!(v["login"], Value::Null, "no sign-in command: nothing typed");
         let all = table_json(&table);
         assert_eq!(all.as_array().unwrap().len(), 5, "three, the fourth, and the plain program");
         assert!(all.as_array().unwrap().iter().any(|k| k["name"] == "Pebble"));
         // Without its row it is a plain program, offered nothing.
         assert_eq!(row_in(KINDS, AgentKind::Program, "pebble").name, "program");
         assert_eq!(PROGRAM.to_json()["model"]["at_start"], false);
+        // What the page offers Claude Code comes from its row too.
+        let cc = CLAUDE_CODE.to_json();
+        assert_eq!(
+            (cc["login"].as_str(), cc["banner"].as_bool(), cc["vendor"].as_str()),
+            (Some("/login"), Some(true), Some("Anthropic"))
+        );
     }
 
     #[test]

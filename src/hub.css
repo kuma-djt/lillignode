@@ -180,10 +180,14 @@ button.unkw:hover{background:var(--hover)}
 .ub.old .tr i,.ub.old .tr b{opacity:.4}
 .glrow{display:flex;align-items:center;gap:8px;font:var(--xs);color:var(--muted);min-height:28px}
 .glrow b{color:var(--text);font-weight:600}
-.cost{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;font:var(--sm);color:var(--muted)}
-.cost .f{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.cost .v{text-align:right;white-space:nowrap}
-.cost .v b{color:var(--text);font-weight:600}
+.tokens{display:flex;flex-direction:column;gap:2px;font:var(--sm);color:var(--muted)}
+.tokens .tf{margin-top:6px;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tokens .tf:first-child{margin-top:0}
+.trow{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:8px;align-items:center;min-height:26px;padding-left:4px}
+.trow .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.trow .v{text-align:right;white-space:nowrap}
+.trow .v b{color:var(--text);font-weight:600}
+.win>span:first-child{overflow-wrap:anywhere}
 .sub{font:var(--xs);color:var(--dim);padding-top:4px}
 
 /* what a seat has */
