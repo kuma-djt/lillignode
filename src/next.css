@@ -136,10 +136,22 @@ body.away .cols{opacity:.55}
 .card .ti{font-weight:600;display:flex;gap:8px;align-items:baseline}
 .card .ti .sg{transform:translateY(1px)}
 .card .rec{color:var(--muted);margin-top:2px}
-/* A result the person asked for: the one card on the Board with an accent edge. */
-.card.result{box-shadow:inset 3px 0 0 var(--copper);background:rgba(193,123,62,.06);padding-left:16px}
-.card.result .ti{font-size:14px}
-.card .rec.one{display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}
+/* Finished work arriving: size, weight, the gnome, the reversed "new" and the copper
+   button carry it, never orange. */
+.card.loud{display:flex;gap:12px;align-items:flex-start;margin:6px 0;padding:14px;border:1px solid rgba(var(--rgb),.22);border-radius:var(--r-md);background:rgba(var(--rgb),.04)}
+.card.loud .lg{flex:none;width:48px;min-height:64px}
+.card.loud .lg canvas{display:block}
+.card.loud .lb{flex:1;min-width:0}
+.card.loud .who{display:flex;flex-wrap:wrap;align-items:center;gap:6px;font-size:12px;color:var(--muted)}
+.card.loud .who .ico{width:14px;height:14px;border-radius:4px}
+.card.loud .lt{margin-top:4px;font-size:17px;font-weight:700;line-height:1.3;color:var(--text)}
+.card.loud .proof{display:flex;align-items:baseline;gap:6px;margin-top:4px;color:var(--text)}
+.newp{display:inline-block;padding:0 7px;border-radius:999px;background:var(--text);color:var(--ground);font:600 11px/17px var(--ui);vertical-align:1px}
+.fresh{display:inline-flex;align-items:center;gap:5px;font-weight:700;font-size:13px;height:26px;padding:0 6px 0 10px;border-radius:13px;box-shadow:inset 0 0 0 1px var(--line);color:var(--text)}
+.fresh[hidden]{display:none}
+.fresh:hover{background:var(--hover)}
+.fresh .dot{width:6px;height:6px;border-radius:50%;background:var(--text)}
+.rtabs .newp,#tab-done .newp{margin-left:6px}
 .card .joins{margin-top:6px}
 .card .meta{display:flex;align-items:center;gap:6px;margin-top:6px;font-size:12px;color:var(--dim)}
 .card .meta .ico{width:14px;height:14px;border-radius:4px}
