@@ -789,9 +789,10 @@ pub fn load(dir: &Path) -> (Config, Option<String>) {
 /// What the defaults leave on and off, for a settings file that could not
 /// be used: the things a person would look for first.
 fn defaults_in_words(config: &Config) -> String {
-    let page = match config.page {
-        true => format!("the page is on, at port {}", config.page_port),
-        false => "the page is off".into(),
+    let page = if config.page {
+        format!("the page is on, at port {}", config.page_port)
+    } else {
+        "the page is off".into()
     };
     let hub = if config.hub { "the agent hub is on" } else { "the agent hub is off" };
     let cost = if config.cost { "tokens are read" } else { "tokens are not read" };

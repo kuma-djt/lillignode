@@ -388,23 +388,22 @@
   need.before(planBtn);
   let planOpen = false;
   function planRows() {
-    const by = new Map();
+    const by = new Map(), vendorOf = (a) => a.vendor || a.kind_name || "Unknown";
     for (const a of state ? state.agents : []) {
-      const v = a.vendor || a.kind_name || "Unknown";
-      if (!by.has(v)) by.set(v, { vendor: v, kinds: new Set(), limit: null });
+      const v = vendorOf(a);
+      if (!by.has(v)) by.set(v, { vendor: v, kinds: new Set(), limit: null, agents: [] });
       const r = by.get(v); r.kinds.add(a.kind_name);
       if (a.running && a.state === "usage-limit") r.limit = a.label + ": " + (a.words || "at its usage limit");
     }
     // What the hub reads of the plan and of each agent's tokens: the one source, so the two never disagree.
     const hub = state && state.hub;
     for (const r of by.values()) {
-      r.agents = [];
       const p = hub && hub.plans.find((x) => x.vendor === r.vendor);
       if (p && p.known && p.windows.length) r.plan = (p.tier ? p.tier + " · " : "") + Math.round(Math.min(...p.windows.map((w) => w.left_percent))) + "% left";
       else if (p) r.why = p.why;
     }
     for (const pr of hub ? hub.projects : []) for (const x of pr.agents) {
-      const a = state.agents.find((y) => y.key === x.agent), r = a && by.get(a.vendor || a.kind_name || "Unknown");
+      const a = state.agents.find((y) => y.key === x.agent), r = a && by.get(vendorOf(a));
       if (r) r.agents.push(x);
     }
     return [...by.values()];
