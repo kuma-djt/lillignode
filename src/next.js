@@ -645,7 +645,7 @@
         // The sign right after the name; the age at the end. Its project is the one open, so no folder.
         const nm = h("span", "nm", a.name);
         // Only the row's insides change: the row itself, and the keyboard on it, stay.
-        row.replaceChildren(ico(progOf(a), a.lead), nm, sign(s), h("span", "sw", WORD[s]), h("span", "grow"), h("span", "age", age));
+        row.replaceChildren(ico(progOf(a), a.lead), nm, sign(s), h("span", "stw", WORD[s]), h("span", "grow"), h("span", "age", age));
         row.title = a.label + (a.helper_of ? ", helper of " + a.helper_of : "") + ": " + (a.words || WORD[s]) + " · " + modelLine(a);
       }
       const before = prevState.get(a.key);

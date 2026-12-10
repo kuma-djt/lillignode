@@ -499,7 +499,7 @@ body.home .cols,body.home .fbar,body.home .tabs{visibility:hidden}
 .side .waiting b{font-weight:600}
 .side .waiting .d{color:var(--muted);white-space:nowrap}
 .arow .sg{margin-left:-2px}
-.arow .sw{font-size:12px;color:var(--muted);white-space:nowrap;margin-left:-2px}
+.arow .stw{font-size:12px;color:var(--muted);white-space:nowrap;margin-left:-2px}
 .arow .age{color:var(--dim);font-size:12px}
 /* + Add */
 .adder{width:340px;max-width:calc(100vw - 16px);padding:10px;gap:6px}
