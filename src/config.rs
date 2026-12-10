@@ -777,12 +777,25 @@ pub fn load(dir: &Path) -> (Config, Option<String>) {
         },
     };
     let problem = format!(
-        "Page off; to fix settings: {fix}. Until then none of the settings file is used: every setting \
-         is at its default ({} opens the menu), and the file was not changed. It is {}.",
+        "Settings not used; to fix: {fix}. Until then every setting is at its default ({} opens the \
+         menu): {}. The file was not changed. It is {}.",
         config.menu_keys_label(),
+        defaults_in_words(&config),
         path.display()
     );
     (config, Some(problem))
+}
+
+/// What the defaults leave on and off, for a settings file that could not
+/// be used: the things a person would look for first.
+fn defaults_in_words(config: &Config) -> String {
+    let page = match config.page {
+        true => format!("the page is on, at port {}", config.page_port),
+        false => "the page is off".into(),
+    };
+    let hub = if config.hub { "the agent hub is on" } else { "the agent hub is off" };
+    let cost = if config.cost { "tokens are read" } else { "tokens are not read" };
+    format!("{page}, {hub}, and {cost}")
 }
 
 /// The variables a settings file names for the Board's program or the
@@ -1220,7 +1233,7 @@ mod tests {
         // What it means comes first, then how to fix it, in one sentence.
         assert!(
             problem.starts_with(
-                "Page off; to fix settings: pick another menu key than \"ctrl+c\"; agents need it."
+                "Settings not used; to fix: pick another menu key than \"ctrl+c\"; agents need it."
             ),
             "{problem}"
         );
@@ -1233,13 +1246,13 @@ mod tests {
         let problem = load(&dir).1.unwrap();
         assert!(
             problem.starts_with(
-                "Page off; to fix settings: take out or correct \"colours\" at line 2, column 11; Lillignode has no such setting."
+                "Settings not used; to fix: take out or correct \"colours\" at line 2, column 11; Lillignode has no such setting."
             ),
             "{problem}"
         );
         std::fs::write(dir.join(FILE), "{\"bell\": off}").unwrap();
         let problem = load(&dir).1.unwrap();
-        assert!(problem.starts_with("Page off; to fix settings: correct line 1, column 10: "), "{problem}");
+        assert!(problem.starts_with("Settings not used; to fix: correct line 1, column 10: "), "{problem}");
         std::fs::remove_dir_all(&dir).ok();
     }
 

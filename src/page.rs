@@ -1883,6 +1883,8 @@ fn state_json(
             hub["cost_on"] = json!(state.cost_on);
             hub
         }),
+        // Why every setting is at its default, when the settings file could not be used.
+        "settings_problem": state.settings_problem,
         // A helper the settings name is said on the page too: it is sent
         // agents' screens.
         "helper": state.helper.as_ref().map(|(name, stopped)| json!({ "name": name, "stopped": stopped })),
@@ -2228,6 +2230,7 @@ mod tests {
                 cost_on: false,
                 cost_summary: crate::cost::Summary::new(),
                 hub: None,
+                settings_problem: None,
                 helper: None,
                 background: None,
                 handoffs: None,
@@ -3586,6 +3589,25 @@ mod tests {
         assert!(with("GET /state HTTP/1.1", &typed).starts_with("HTTP/1.1 200"));
         // Not a request at all.
         assert!(ask(address, "\r\n\r\n").starts_with("HTTP/1.1 400"));
+    }
+
+    #[test]
+    fn the_state_says_why_the_settings_file_was_not_used() {
+        let (publisher, address) = served();
+        publisher.publish(published(1));
+        let body = |answer: String| -> Value {
+            serde_json::from_str(answer.split("\r\n\r\n").nth(1).unwrap()).unwrap()
+        };
+        assert!(body(get(address, "/state"))["state"]["settings_problem"].is_null(), "none: said as none");
+        let mut broken = published(2);
+        broken.state.settings_problem = Some("Settings not used; to fix: correct line 1, column 143".into());
+        publisher.publish(broken);
+        let state = body(get(address, "/state"));
+        assert_eq!(
+            state["state"]["settings_problem"],
+            "Settings not used; to fix: correct line 1, column 143"
+        );
+        assert!(state["state"]["hub"].is_null(), "and the hub is off, which the page says with it");
     }
 
     #[test]

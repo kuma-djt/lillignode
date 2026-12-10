@@ -980,13 +980,13 @@ fn main() {
     let mut s = Session::start(&sb);
     s.expect(
         "unusable settings: says what it means and the fix",
-        "Page off; to fix settings: pick another menu key than \"ctrl+c\"; agents need it.",
+        "Settings not used; to fix: pick another menu key than \"ctrl+c\"; agents need it.",
     );
     s.expect("unusable settings: falls back to keys that work", "Ctrl+Q or F12: Lillignode menu");
     let tail = s.quit("quit", true);
     check(
         "settings problem is repeated after closing",
-        tail.contains("Earlier, on starting: Page off; to fix settings"),
+        tail.contains("Earlier, on starting: Settings not used; to fix"),
         "not repeated",
     );
     std::fs::remove_file(sb.state.join("config.json")).unwrap();

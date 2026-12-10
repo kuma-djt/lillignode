@@ -132,6 +132,9 @@ pub struct StateCopy {
     pub cost_summary: cost::Summary,
     /// The agent hub's readings, when the hub is on.
     pub hub: Option<crate::hub::HubCopy>,
+    /// What is wrong with the settings file, when it could not be used:
+    /// every setting is then at its default, and the hub is off.
+    pub settings_problem: Option<String>,
     /// The helper the settings name, by its program's file name, and
     /// whether it has stopped. None when no helper is named.
     pub helper: Option<(String, bool)>,
@@ -368,6 +371,7 @@ mod tests {
                 cost_on: false,
                 cost_summary: cost::Summary::new(),
                 hub: None,
+                settings_problem: None,
                 helper: None,
                 background: None,
                 handoffs: None,
