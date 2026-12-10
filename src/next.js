@@ -395,11 +395,17 @@
       const r = by.get(v); r.kinds.add(a.kind_name);
       if (a.running && a.state === "usage-limit") r.limit = a.label + ": " + (a.words || "at its usage limit");
     }
-    // What the hub reads of the plan: the one source, so the two never disagree.
+    // What the hub reads of the plan and of each agent's tokens: the one source, so the two never disagree.
+    const hub = state && state.hub;
     for (const r of by.values()) {
-      const p = state && state.hub && state.hub.plans.find((x) => x.vendor === r.vendor);
+      r.agents = [];
+      const p = hub && hub.plans.find((x) => x.vendor === r.vendor);
       if (p && p.known && p.windows.length) r.plan = (p.tier ? p.tier + " · " : "") + Math.round(Math.min(...p.windows.map((w) => w.left_percent))) + "% left";
       else if (p) r.why = p.why;
+    }
+    for (const pr of hub ? hub.projects : []) for (const x of pr.agents) {
+      const a = state.agents.find((y) => y.key === x.agent), r = a && by.get(a.vendor || a.kind_name || "Unknown");
+      if (r) r.agents.push(x);
     }
     return [...by.values()];
   }
@@ -413,10 +419,26 @@
     if (!planOpen) { if (pop) pop.remove(); return; }
     if (!pop) { pop = h("div", "planpop"); pop.id = "planpop"; pop.setAttribute("role", "dialog"); pop.setAttribute("aria-label", "Usage"); document.body.append(pop); }
     const list = h("div", "grp");
-    for (const r of rows) { const li = h("div", "li"); li.append(h("b", "", r.vendor), h("span", "d", [...r.kinds].join(", ")), h("span", "v" + (r.limit || r.plan ? "" : " d"), planWords(r))); if (r.why && !r.plan) li.title = r.why; list.append(li); }
+    for (const r of rows) {
+      const li = h("div", "li"); li.append(h("b", "", r.vendor), h("span", "d", [...r.kinds].join(", ")), h("span", "v" + (r.limit || r.plan ? "" : " d"), planWords(r)));
+      list.append(li);
+      // Why it is not known, said where it is read, not only on hover.
+      if (r.why && !r.plan && !r.limit) list.append(h("p", "d why", r.why));
+      // Each agent's tokens, as its own program counts them: never added up across programs.
+      for (const x of r.agents) {
+        const t = h("div", "li tok"); t.append(h("span", "", x.name));
+        if (x.tokens == null) t.append(h("span", "v d", "Unknown: " + (x.why || "not reported")));
+        else t.append(h("span", "v", x.tokens.toLocaleString() + " tokens"));
+        list.append(t);
+      }
+    }
     if (!rows.length) list.append(h("p", "d", "No agents yet."));
-    pop.replaceChildren(h("p", "h3", "Usage, as each vendor reports it"), list,
-      h("p", "d", "A plan is shown as its program reports it, the same reading as the hub. A limit shows when an agent's own status report says it reached one."));
+    // With the hub off nothing is read: said once, with the settings file's own problem where that is why.
+    const settings = !state || state.hub ? [] : state.settings_problem
+      ? [h("p", "d why", "The agent hub is off, because the settings file was not used. " + state.settings_problem)]
+      : [h("p", "d why", "The agent hub is off, so plans and tokens are not read. Add \"hub\": true to the settings file, then start Lillignode again.")];
+    pop.replaceChildren(h("p", "h3", "Usage, as each vendor reports it"), list, ...settings,
+      h("p", "d", "A plan and tokens are shown as each program reports them, the same reading as the hub. A limit shows when an agent's own status report says it reached one."));
     const r = planBtn.getBoundingClientRect(); pop.style.top = px(r.bottom) + 6 + "px"; pop.style.right = Math.max(8, px(innerWidth - r.right)) + "px";
   }
   planBtn.addEventListener("click", () => { planOpen = !planOpen; drawPlan(); });

@@ -444,6 +444,8 @@ h1{font-size:30px;line-height:38px;font-weight:600;letter-spacing:-.02em;margin-
 .planpop .li{gap:var(--s2)}
 .planpop .li .v{margin-left:auto;text-align:right}
 .planpop > .d{margin-top:var(--s2);font-size:12px}
+.planpop .why{margin:0 0 var(--s2);font-size:12px}
+.planpop .li.tok{padding-left:var(--s4);font-size:12px}
 .ico .n{position:absolute;right:-5px;bottom:-5px;min-width:14px;height:14px;padding:0 3px;border-radius:7px;background:var(--panel,#1b1b1b);box-shadow:0 0 0 1px var(--line,rgba(255,255,255,.18));color:var(--text);font:600 10px/14px var(--mono);text-align:center}
 .work .lives{display:flex;align-items:center;gap:var(--s2);padding:var(--s2) 0;color:var(--muted)}
 .pc.setup.found{box-shadow:0 0 0 2px var(--focus)}
