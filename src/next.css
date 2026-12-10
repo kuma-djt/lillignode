@@ -530,6 +530,10 @@ body.home .cols,body.home .fbar,body.home .tabs{visibility:hidden}
 .work.done .li:hover{background:var(--hover)}
 .work.done .wk{display:flex;flex-direction:column}
 .work.done .wk .d{font-size:12px;color:var(--muted)}
+.work.done .wk b{font-weight:500}
+.work.done .unread .wk b{font-weight:700}
+.work.done .mk{width:16px;height:16px;flex:none;display:inline-grid;place-items:center;color:inherit}
+.work.done .mk svg{display:block}
 .work.done > .btn{margin-top:var(--s3)}
 /* Home: the box, tiles, saved setups */
 .phead{display:flex;align-items:center;gap:var(--s3);margin:var(--s5) 0 var(--s2);width:640px;max-width:100%}

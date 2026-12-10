@@ -149,6 +149,17 @@
     // Only ids still on the record are kept, so the list never grows past it.
     try { localStorage.setItem(SEEN_KEY, JSON.stringify(cards.map((c) => c.id).filter((id) => seenRecs.has(id)))); } catch (_) {}
   }
+  // What this page answered on a record, kept in this browser like what was seen: the state says only that it
+  // was put away, and opening one puts it away too, so accepted and sent back are known only where they were done.
+  const ANSWERED_KEY = "lillignode.answered";
+  const answered = (() => { try { return JSON.parse(localStorage.getItem(ANSWERED_KEY) || "{}"); } catch (_) { return {}; } })();
+  function keepAnswer(c, action, heard) {
+    if (!heard || heard.outcome !== "sent") return;
+    answered[c.id] = action;
+    const ids = new Set((state && state.handoffs ? state.handoffs.cards : []).map((x) => x.id));
+    for (const id of Object.keys(answered)) if (!ids.has(id)) delete answered[id];
+    try { localStorage.setItem(ANSWERED_KEY, JSON.stringify(answered)); } catch (_) {}
+  }
   function markSeen(c) { if (!isNew(c)) return; seenRecs.add(c.id); keepSeen(); boardSign = ""; drawBoard(); drawHeader(); }
   const newCount = (scope) => (state && state.handoffs ? state.handoffs.cards.filter((c) => isNew(c) && cardIn(c, scopeOf(scope))).length : 0);
   // A record that waits is counted in "! N" once seen; while loud it is counted as new instead.
@@ -1158,10 +1169,10 @@
     if (f && state.handoffs && state.handoffs.token) {
       const acts = h("div", "acts");
       // The record sits above the Board, so nothing moves under its buttons: they are taken at once.
-      if (waitsOnYou(c)) acts.append(btn("Accept", "pri", () => hand({ action: "accept", id: c.id, check: c.check }, true).then(closeReview)));
+      if (waitsOnYou(c)) acts.append(btn("Accept", "pri", () => hand({ action: "accept", id: c.id, check: c.check }, true).then((heard) => { keepAnswer(c, "accept", heard); closeReview(); })));
       acts.append(btn("Send back", "sec", () => {
         const box = h("textarea"); box.placeholder = "What to change (optional)"; box.maxLength = 2000;
-        const go = btn("Send back", "pri", () => hand({ action: "send-back", id: c.id, check: c.check, words: box.value }, true).then(closeReview));
+        const go = btn("Send back", "pri", () => hand({ action: "send-back", id: c.id, check: c.check, words: box.value }, true).then((heard) => { keepAnswer(c, "send-back", heard); closeReview(); }));
         const row = h("div", "acts"); row.append(go, btn("Cancel", "qui", closeReview));
         acts.replaceWith(box, row); box.focus();
       }));
@@ -1654,16 +1665,29 @@
     const agents = state.agents.filter((a) => agentIn(a, scope) && stateOf(a) === "done" && !wrote.has(a.key)).map((a) => ({ agent: a, at: a.reported_at || a.text_changed_at }));
     return [...recs, ...agents].sort((x, y) => (y.at || 0) - (x.at || 0));
   }
+  // A record's mark, in the text's colour: unread, opened, accepted here, sent back here. Nothing stopped is in
+  // Done, so it has no mark here.
+  const g16 = (d) => '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + d + "</svg>";
+  const MARK_OF = {
+    new: ['<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="4.5" fill="currentColor"/></svg>', "Not opened yet"],
+    seen: ['<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3.2" fill="currentColor"/></svg>', "Opened"],
+    accepted: [g16('<path d="m3.6 8.4 3 3 6-6.6"/>'), "Accepted"],
+    back: [g16('<path d="M6.2 4.6H10a3 3 0 0 1 0 6H5.4"/><path d="M8 2.4 5.8 4.6 8 6.8"/>'), "Sent back"],
+  };
+  function recMark(c) {
+    const kind = isNew(c) ? "new" : { accept: "accepted", "send-back": "back" }[answered[c.id]] || "seen";
+    const m = h("span", "mk"); m.dataset.mark = kind; m.title = MARK_OF[kind][1]; m.append(svg(MARK_OF[kind][0])); return m;
+  }
   function donePanel(items) {
     const box = h("div", "work done");
     if (!items.length) box.append(h("p", "empty", "Nothing finished yet" + (here ? " in " + ((projectByKey(here) || {}).name || "this project") : "") + "."));
     for (const it of items) {
       if (it.rec) {
         const c = it.rec, by = cardAgent(c);
-        const li = h("button", "li rec-line"); li.type = "button"; li.title = "Open the full record";
+        const li = h("button", "li rec-line" + (isNew(c) ? " unread" : "")); li.type = "button"; li.title = "Open the full record";
         const t = h("span", "wk"); t.append(h("b", "", recTitle(c)), h("span", "d", (by ? by.name : c.from || "") + (c.extra.finished.path ? " · " + c.extra.finished.path : "")));
         if (isNew(c)) t.firstChild.append(" ", newPill());
-        li.append(sign("done"), t, h("span", "age v", short(since(c.made_at))));
+        li.append(recMark(c), t, h("span", "age v", short(since(c.made_at))));
         li.addEventListener("click", () => recordView(c));
         box.append(li);
       } else {
