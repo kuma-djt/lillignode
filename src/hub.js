@@ -143,13 +143,13 @@
   function sameModel(a, runs, asked) { if (!runs) return false; const r = String(runs).replace(/\[1m\]$/, "").toLowerCase(); return r === asked || r.startsWith((kindOf(a).command || "") + "-" + asked + "-"); }
   function seatMatches(a) { return !find || [a.name, a.kind_name, a.model, a.model_name, a.folder_shown].join(" ").toLowerCase().includes(find); }
   function seatRow(a) {
-    const st = stateOf(a), row = h("div", "seat scard"); row.dataset.agent = a.key;
+    const st = stateOf(a), row = h("div", "seat"); row.dataset.agent = a.key;
     if (scope === a.key) row.classList.add("on");
     if (st === "exit" || st === "stop") row.classList.add("exited");
     if (a.needs_you) row.classList.add("needs");
     const who = h("div", "who");
     if (missing(a)) {
-      row.className = "seat scard missing";
+      row.className = "seat missing";
       const g = h("span", "ghost"); g.append(svg(PROG[progOf(a)])); who.append(g, h("span", "nm", a.name), h("span", "kd", a.kind_name + " · not on this machine"));
       const act = h("div", "act"); act.append(btn("Set up", "sec tiny", () => toggleUnder(a, "setup")));
       row.append(who, act); return row;
@@ -401,7 +401,7 @@
     }
     const seats = state.agents.filter(seatMatches);
     const seatsSec = section("seats", "Seats", state.agents.length, "", () => {
-      const box = h("div", "seats band" + (seats.length === 1 ? " one" : ""));
+      const box = h("div", "seats" + (seats.length === 1 ? " one" : ""));
       for (const a of seats) { box.append(seatRow(a)); if (under && under.key === a.key) box.append(underPart(a)); }
       if (!seats.length) box.append(h("p", "none", state.agents.length ? "No seat matches." : "No agents yet."));
       return box;

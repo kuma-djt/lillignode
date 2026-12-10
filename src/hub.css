@@ -186,7 +186,6 @@ button.unkw:hover{background:var(--hover)}
 .glrow b{color:var(--text);font-weight:600}
 .tokens{display:flex;flex-direction:column;gap:2px;font:var(--sm);color:var(--muted)}
 .tokens .tf{margin-top:6px;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.tokens .tf:first-child{margin-top:0}
 .trow{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:8px;align-items:center;min-height:26px;padding-left:4px}
 .trow .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .trow .v{text-align:right;white-space:nowrap}
