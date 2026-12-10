@@ -179,6 +179,9 @@ pub struct HandoffCopy {
     pub waiting_for: Option<String>,
     /// The hand-off gnome's checklist for this card, when there is one.
     pub checklist: Option<String>,
+    /// For a finished record that names a place: whether Open can open it now (a file or a
+    /// folder inside the agent's folder, there now). None where it names none.
+    pub openable: Option<bool>,
 }
 
 impl StateCopy {

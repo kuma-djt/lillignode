@@ -108,7 +108,7 @@
     if (state) state.taken_at = message.at;
     draw();
     if (state) { handoffPass(); sceneTend(); }
-    if (state) { firstStart(); tendNotify(); if (teams === null && !teamsAsked) { teamsAsked = true; readTeams().then(draw); setTimeout(() => readTeams(), 2500); setTimeout(() => readTeams(), 6000); } }
+    if (state) { firstStart(); tendNotify(); if (teams === null && !teamsAsked) { teamsAsked = true; readTeams().then(draw).then(() => { if (wantSetup()) openStart(); }); setTimeout(() => readTeams(), 2500); setTimeout(() => readTeams(), 6000); } }
     if (state && asked !== shownKey()) listen();
   }
   function lost() {
@@ -395,21 +395,28 @@
       const r = by.get(v); r.kinds.add(a.kind_name);
       if (a.running && a.state === "usage-limit") r.limit = a.label + ": " + (a.words || "at its usage limit");
     }
+    // What the hub reads of the plan: the one source, so the two never disagree.
+    for (const r of by.values()) {
+      const p = state && state.hub && state.hub.plans.find((x) => x.vendor === r.vendor);
+      if (p && p.known && p.windows.length) r.plan = (p.tier ? p.tier + " · " : "") + Math.round(Math.min(...p.windows.map((w) => w.left_percent))) + "% left";
+      else if (p) r.why = p.why;
+    }
     return [...by.values()];
   }
+  const planWords = (r) => r.limit || r.plan || "not reported";
   function drawPlan() {
     const rows = planRows();
     planBtn.classList.toggle("limit", rows.some((r) => r.limit));
     planBtn.replaceChildren(h("span", "", "Usage"));
-    planBtn.title = rows.map((r) => r.vendor + ": " + (r.limit || "not reported")).join("\n") || "What each vendor reports about your usage";
+    planBtn.title = rows.map((r) => r.vendor + ": " + planWords(r)).join("\n") || "What each vendor reports about your usage";
     let pop = $("planpop");
     if (!planOpen) { if (pop) pop.remove(); return; }
     if (!pop) { pop = h("div", "planpop"); pop.id = "planpop"; pop.setAttribute("role", "dialog"); pop.setAttribute("aria-label", "Usage"); document.body.append(pop); }
     const list = h("div", "grp");
-    for (const r of rows) { const li = h("div", "li"); li.append(h("b", "", r.vendor), h("span", "d", [...r.kinds].join(", ")), h("span", "v" + (r.limit ? "" : " d"), r.limit || "not reported")); list.append(li); }
+    for (const r of rows) { const li = h("div", "li"); li.append(h("b", "", r.vendor), h("span", "d", [...r.kinds].join(", ")), h("span", "v" + (r.limit || r.plan ? "" : " d"), planWords(r))); if (r.why && !r.plan) li.title = r.why; list.append(li); }
     if (!rows.length) list.append(h("p", "d", "No agents yet."));
     pop.replaceChildren(h("p", "h3", "Usage, as each vendor reports it"), list,
-      h("p", "d", "Lillignode shows a limit only when an agent's own status report says it reached one, with the reset time if it gives one."));
+      h("p", "d", "A plan is shown as its program reports it, the same reading as the hub. A limit shows when an agent's own status report says it reached one."));
     const r = planBtn.getBoundingClientRect(); pop.style.top = px(r.bottom) + 6 + "px"; pop.style.right = Math.max(8, px(innerWidth - r.right)) + "px";
   }
   planBtn.addEventListener("click", () => { planOpen = !planOpen; drawPlan(); });
@@ -616,7 +623,7 @@
         // The sign right after the name; the age at the end. Its project is the one open, so no folder.
         const nm = h("span", "nm", a.name);
         // Only the row's insides change: the row itself, and the keyboard on it, stay.
-        row.replaceChildren(ico(progOf(a), a.lead), nm, sign(s), h("span", "grow"), h("span", "age", age));
+        row.replaceChildren(ico(progOf(a), a.lead), nm, sign(s), h("span", "sw", WORD[s]), h("span", "grow"), h("span", "age", age));
         row.title = a.label + (a.helper_of ? ", helper of " + a.helper_of : "") + ": " + (a.words || WORD[s]) + " · " + modelLine(a);
       }
       const before = prevState.get(a.key);
@@ -1117,7 +1124,7 @@
       for (const [label, k] of RECORD_FIELDS) {
         if (!f[k]) { missing.push(label); continue; }
         const dd = h("dd", "", f[k]);
-        if (k === "path" && state && state.handoffs && state.handoffs.token) dd.append(" ", openBtn(c));
+        if (k === "path" && canOpen(c)) dd.append(" ", openBtn(c));
         list.append(h("dt", "", label), dd);
       }
       if (list.children.length) sheet.append(list);
@@ -1194,7 +1201,7 @@
       const title = f ? recTitle(c) : shownWords(c.words).split("\n")[0];
       const by = c.from === a.label || c.from === a.name ? "from " + a.name : "to " + a.name + (c.from ? ", from " + c.from : "");
       row.append(sign(f ? "done" : stateOf(a) === "need" && c.state === "waiting" ? "need" : "idle"), h("span", "wk", (f ? "Finished: " : "Hand-off: ") + title), h("span", "d", by + " \u00b7 " + (c.state === "dismissed" ? "done" : c.state)), h("span", "age v", short(since(c.made_at))));
-      if (f) { const look = btn("Record", "qui", () => recordView(c)); row.append(look); if (f.path && state.handoffs.token) row.append(openBtn(c)); }
+      if (f) { const look = btn("Record", "qui", () => recordView(c)); row.append(look); if (f.path && canOpen(c)) row.append(openBtn(c)); }
       work.append(row);
       if (f && f.path) work.append(openSaid(c));
     }
@@ -1250,6 +1257,8 @@
   // and only as Lillignode allows (inside the agent's folder, never a program). What happened is said.
   const openWords = new Map();
   function openSaid(c) { const p = h("p", "d opensaid"); p.setAttribute("role", "status"); p.dataset.card = c.id; p.textContent = openWords.get(c.id) || ""; p.hidden = !p.textContent; return p; }
+  // Open stands only where Lillignode says the place can be opened now (a file or a folder in the agent's folder).
+  const canOpen = (c) => !!(state && state.handoffs && state.handoffs.token) && c.openable === true;
   function openBtn(c) {
     const b = btn("Open", "sec sm open", () => {
       if (!state || !state.handoffs || !state.handoffs.token) return;
@@ -1260,7 +1269,7 @@
         for (const p of document.querySelectorAll(".opensaid")) if (p.dataset.card === c.id) { p.textContent = openWords.get(c.id); p.hidden = false; }
       }).catch(() => { b.disabled = false; });
     });
-    b.title = "Open " + c.extra.finished.path + " with its own program, on the machine Lillignode runs on";
+    b.title = "Open " + c.extra.finished.path + " on the machine Lillignode runs on: a file with its own program, a folder as a folder";
     return b;
   }
   const RECORD_FIELDS = [["Asked", "asked"], ["Why", "why"], ["Changed", "changed"], ["Before", "before"], ["After", "after"], ["Checked", "checked"], ["Where", "path"]];
@@ -1599,7 +1608,7 @@
     const done = (state.handoffs ? state.handoffs.cards : []).filter((c) => c.extra && c.extra.finished && state.agents.some((x) => sameProj(x, lead) && c.from && (c.from === x.label || c.from.startsWith(x.name + " ("))));
     if (done.length) {
       const fin = h("div", "grp"); fin.append(h("p", "h3", "Finished"));
-      for (const c of done) { const li = h("button", "li rec-line"); li.type = "button"; li.title = "Open the full record"; const f = c.extra.finished; li.append(sign("done"), h("span", "wk", shownWords(c.words).split("\n")[0].replace(/^Result: /, "")), h("span", "age v", ago(c.made_at))); li.addEventListener("click", () => recordView(c)); fin.append(li); if (f.path) { const where = h("p", "d mono", f.path + " "); if (state && state.handoffs && state.handoffs.token) where.append(openBtn(c)); fin.append(where, openSaid(c)); } }
+      for (const c of done) { const li = h("button", "li rec-line"); li.type = "button"; li.title = "Open the full record"; const f = c.extra.finished; li.append(sign("done"), h("span", "wk", shownWords(c.words).split("\n")[0].replace(/^Result: /, "")), h("span", "age v", ago(c.made_at))); li.addEventListener("click", () => recordView(c)); fin.append(li); if (f.path) { const where = h("p", "d mono", f.path + " "); if (canOpen(c)) where.append(openBtn(c)); fin.append(where, openSaid(c)); } }
       box.append(fin);
     }
     const out = h("div", "grp"); out.append(h("p", "h3", "Still out"));
@@ -1619,7 +1628,9 @@
     if (!state) return [];
     const scope = here || "*";
     const recs = (state.handoffs ? state.handoffs.cards : []).filter((c) => c.extra && c.extra.finished && cardIn(c, scope)).map((c) => ({ rec: c, at: c.made_at }));
-    const agents = state.agents.filter((a) => agentIn(a, scope) && stateOf(a) === "done").map((a) => ({ agent: a, at: a.reported_at || a.text_changed_at }));
+    // An agent that sent a result record is shown by the record, not twice.
+    const wrote = new Set(recs.map((r) => (cardAgent(r.rec) || {}).key));
+    const agents = state.agents.filter((a) => agentIn(a, scope) && stateOf(a) === "done" && !wrote.has(a.key)).map((a) => ({ agent: a, at: a.reported_at || a.text_changed_at }));
     return [...recs, ...agents].sort((x, y) => (y.at || 0) - (x.at || 0));
   }
   function donePanel(items) {
@@ -1637,7 +1648,7 @@
       } else {
         const a = it.agent;
         const li = h("button", "li"); li.type = "button"; li.title = "Show " + a.name;
-        const t = h("span", "wk"); t.append(h("b", "", a.name + " finished"), h("span", "d", a.words || WORD.done));
+        const t = h("span", "wk"); t.append(h("b", "", a.name + " reports Done"), h("span", "d", (a.words && a.words !== WORD.done ? a.words + " · " : "") + "It sent no result record; its pane shows what it did."));
         li.append(sign("done"), t, h("span", "age v", short(since(it.at))));
         li.addEventListener("click", () => choose(a.key));
         box.append(li);
@@ -2361,6 +2372,13 @@
   // Why the start box did nothing, said under it on the start page itself (the line at the foot is behind it).
   let startHint = "";
   const start = $("start");
+  // The hub links here with #setup=<agent>: open New project with that agent's Set up showing.
+  // Asked for once, from the address; it stays until its panel is answered (found or Not now).
+  let hashSetup;
+  function wantSetup() {
+    if (hashSetup === undefined) { const m = /^#setup=(.+)$/.exec(location.hash); hashSetup = m ? decodeURIComponent(m[1]) : null; if (m) history.replaceState(null, "", location.pathname + location.search); }
+    return hashSetup && teams && (teams.agents || []).some((k) => k.name === hashSetup && !k.found) ? hashSetup : null;
+  }
   function readTeams() {
     return fetch("teams", { cache: "no-store", signal: AbortSignal.timeout(5000) }).then((a) => (a.ok ? a.json() : null)).then((t) => { teams = t; }).catch(() => { teams = null; });
   }
@@ -2378,6 +2396,7 @@
       const c = typeof setupName === "string" ? [...start.querySelectorAll(".setup")].find((x) => x.dataset.name === setupName) : null;
       if (c) { c.classList.add("found"); c.scrollIntoView({ block: "nearest" }); c.focus({ preventScroll: true }); setTimeout(() => c.classList.remove("found"), 2400); }
       else if (np) focusName();
+      else if (wantSetup()) { const w = wantSetup(); openNewProject({ more: true }); np.setup = w; drawStart(); }
       else { const f = $("start-input"); if (f) f.focus({ preventScroll: true }); }
     });
   }
@@ -2732,7 +2751,14 @@
     for (const k of teams && teams.agents ? teams.agents : []) {
       const row = h("div", "fm-row" + (k.found ? "" : " off"));
       row.append(ico(progOfName(k.name), false), h("span", "", k.name), h("span", "grow"));
-      if (!k.found) { const s = h("span", "d", "Not found"); s.title = "Not installed. In Lillignode's window, the menu key then g sets it up."; row.append(s); box.append(row); continue; }
+      if (!k.found) {
+        const s = h("span", "d", "Not on this machine");
+        const set = btn("Set up", "sec", () => { np.setup = np.setup === k.name ? null : k.name; drawStart(); });
+        set.setAttribute("aria-label", "Set up " + k.name); set.setAttribute("aria-expanded", String(np.setup === k.name));
+        row.append(s, set); box.append(row);
+        if (np.setup === k.name) box.append(agentSetupPanel(k, () => { hashSetup = null; np.setup = null; np.members.push({ kind: k.name, name: "" }); np.remembered = false; nameMembers(); drawStart(); }, () => { hashSetup = null; np.setup = null; drawStart(); }));
+        continue;
+      }
       const n = np.members.filter((m) => m.kind === k.name).length;
       const step = h("span", "stepper");
       const minus = h("button", "", "−"); minus.type = "button"; minus.setAttribute("aria-label", "One fewer " + k.name); minus.disabled = n === 0;
@@ -3251,44 +3277,95 @@
   // What it is, its maker's own install line and instructions, where signing in happens, and Check
   // again. Lillignode installs nothing and handles no sign-in. Check again asks Lillignode to read
   // PATH as a new terminal would get it, then look again; once found, `found(name)` is called.
-  function agentSetupPanel(k, found) {
+  function agentSetupPanel(k, found, leave) {
     const box = h("div", "agent-setup"); box.setAttribute("role", "region"); box.setAttribute("aria-label", "Set up " + k.name);
+    const token = teams && teams.starting;
+    const can = !!token;
     box.append(h("p", "", k.name + " is not on this computer yet."));
     if (k.what) box.append(h("p", "d", k.what));
     const lines = (k.install || []).join("\n");
-    if (lines) {
-      box.append(h("p", "d", "To install it, run its maker's line in a terminal:"));
-      const row = h("div", "line");
-      const code = h("code", "mono", lines);
+    const why = h("p", "why"); why.setAttribute("aria-live", "polite");
+    const copyLine = (text, label) => {
       const copy = btn("Copy", "qui", () => {
         const done = () => { copy.textContent = "Copied"; setTimeout(() => { copy.textContent = "Copy"; }, 1500); };
-        try { navigator.clipboard.writeText(lines).then(done, () => { why.textContent = "Copying was refused here: select the line and copy it yourself."; }); }
-        catch { why.textContent = "Copying was refused here: select the line and copy it yourself."; }
+        const no = () => { why.textContent = "Copying was refused here: select the line and copy it yourself."; };
+        try { navigator.clipboard.writeText(text).then(done, no); } catch { no(); }
       });
-      copy.setAttribute("aria-label", "Copy the install line");
-      row.append(code, copy); box.append(row);
+      copy.setAttribute("aria-label", label); return copy;
+    };
+    // The window: the exact command first, then what it prints, as it prints it.
+    const win = h("div", "su-win"); const bar = h("div", "su-bar"); const stat = h("span", "su-stat", "Not started");
+    bar.append(h("span", "", "Install " + k.name), h("span", "grow"), stat);
+    const scr = h("pre", "su-scr mono"); scr.setAttribute("aria-label", "What the install prints"); scr.setAttribute("aria-live", "off");
+    win.append(bar, scr);
+    const acts = h("div", "acts"); const fail = h("p", "su-fail"); fail.hidden = true;
+    const here = h("div", "su-here");
+    const result = h("div", "su-result"); result.setAttribute("aria-live", "polite");
+    const post = (action) => fetch("setup", { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token, agent: k.name, action }), signal: AbortSignal.timeout(20000) })
+      .then((r) => (r.ok ? r.json() : r.text().then((t) => Promise.reject(new Error(t || "refused")))));
+    let timer = null, last = null;
+    const STAT = { idle: "Not started", running: "Running", finished: "Finished", failed: "Stopped", stopped: "Stopped" };
+    function paint(v) {
+      last = v;
+      const cmd = v.command || lines;
+      scr.replaceChildren(h("span", "dm", "> "), h("span", "cmdl", cmd));
+      for (const l of v.lines || []) scr.append(document.createTextNode("\n" + l));
+      scr.scrollTop = scr.scrollHeight;
+      stat.textContent = STAT[v.state] || v.state; stat.dataset.state = v.state;
+      acts.replaceChildren();
+      fail.hidden = v.state !== "failed" && v.state !== "stopped";
+      if (!fail.hidden) fail.textContent = (v.state === "stopped" ? "You stopped it. " : "The install stopped with an error; the last lines are in the window. ") + "Lillignode changed nothing itself: what the line did before it stopped is shown there. If it asked a question it could not be answered here: run it yourself, beside.";
+      if (v.state === "running") acts.append(btn("Stop", "sec", () => { post("stop").then(paint).catch(oops); }));
+      else if (v.state === "finished") acts.append(btn("Check it", "pri", check));
+      else { acts.append(btn(v.state === "idle" ? "Run it here" : "Try again", "pri", () => { why.textContent = ""; post("run").then((n) => { paint(n); poll(); }).catch(oops); })); acts.append(btn("Not now", "qui", () => { if (leave) leave(); else box.hidden = true; })); }
+      if (!can) acts.replaceChildren();
     }
+    const oops = (e) => { why.textContent = String((e && e.message) || e).slice(0, 300); };
+    function poll() {
+      clearTimeout(timer);
+      timer = setTimeout(() => {
+        if (!box.isConnected) return;
+        fetch("setup?agent=" + encodeURIComponent(k.name), { cache: "no-store", signal: AbortSignal.timeout(5000) }).then((r) => r.json())
+          .then((v) => { paint(v); if (v.state === "running") poll(); })
+          .catch(() => poll());
+      }, 700);
+    }
+    function check() {
+      why.textContent = ""; result.replaceChildren(h("p", "d", "Looking…"));
+      const asked = can ? post("check").then((v) => v.checked) : fetch("teams?again=1", { cache: "no-store" }).then((a) => a.json()).then((t) => { teams = t; const n = (t.agents || []).find((x) => x.name === k.name); return { installed: n && n.found ? { found: true, version: "" } : { found: false, why: k.name + " is still not found." }, signed_in: null }; });
+      asked.then((c) => {
+        const r = h("div", "su-found");
+        if (!c.installed.found) {
+          r.append(h("p", "su-bad", /is there, but/.test(c.installed.why || "") ? c.installed.why : k.name + " is still not found on this machine."), h("p", "d", "Let the install finish, then check again. A program installed after Lillignode started can need Lillignode started again from a new terminal."));
+          r.append(btn("Check again", "sec", check)); result.replaceChildren(r); return;
+        }
+        r.append(h("p", "su-ok", "Found " + (c.installed.version || k.name)));
+        const cmd = last && last.sign_in_command;
+        if (cmd) {
+          const s = c.signed_in;
+          r.append(h("p", "d", "Signed in? Lillignode ran " + cmd + ": " + (s && s.ok ? "signed in." : "not signed in" + (s && s.said ? " (" + s.said + ")" : "") + ".")));
+        } else r.append(h("p", "d", "It has no command that says whether you are signed in. Start it once and it asks."));
+        if (!(c.signed_in && c.signed_in.ok)) r.append(h("p", "d", (last && last.sign_in) || ("You sign in inside " + k.name + " itself, the first time you start it.")));
+        r.append(btn("Back, with " + k.name, "pri", () => { fetch("teams?again=1", { cache: "no-store" }).then((a) => a.json()).then((t) => { teams = t; }).catch(() => {}).finally(() => found(k.name)); }));
+        said(k.name + " was found.");
+        result.replaceChildren(r);
+      }).catch(() => { result.replaceChildren(h("p", "su-bad", "Lillignode did not answer, so nothing was looked for. Try again in a moment.")); });
+    }
+    const you = h("div", "su-you"); you.append(h("div", "d", "Or run it yourself, in a terminal"));
+    const row = h("div", "line"); row.append(h("code", "mono", lines), copyLine(lines, "Copy the install line")); you.append(row);
+    you.append(btn("I’ve run it: check", "sec", check));
+    here.append(win, acts, fail);
+    box.append(h("div", "su-grid"), why);
+    box.querySelector(".su-grid").append(here, you);
+    box.append(result);
     if (k.docs) {
       const p = h("p", "d"); const a = h("a", "lnk", k.name + "'s own instructions");
       a.href = "https://" + k.docs; a.target = "_blank"; a.rel = "noopener noreferrer";
       p.append(a, document.createTextNode(" (" + k.docs + ")")); box.append(p);
     }
-    box.append(h("p", "d", "You sign in inside " + k.name + " itself, the first time you start it. Lillignode installs nothing and never sees your sign-in."));
-    const acts = h("div", "acts"); const why = h("p", "why"); why.setAttribute("aria-live", "polite");
-    const again = btn("Check again", "sec", () => {
-      again.disabled = true; again.textContent = "Looking…"; why.textContent = "";
-      fetch("teams?again=1", { cache: "no-store", signal: AbortSignal.timeout(5000) })
-        .then((a) => (a.ok ? a.json() : Promise.reject()))
-        .then((t) => {
-          teams = t;
-          const now = (t.agents || []).find((x) => x.name === k.name);
-          if (now && now.found) { found(k.name); said(k.name + " was found. It can join a crew now."); return; }
-          again.disabled = false; again.textContent = "Check again";
-          why.textContent = k.name + " is still not found. Install it with the line above and let it finish; then press Check again.";
-        })
-        .catch(() => { again.disabled = false; again.textContent = "Check again"; why.textContent = "Lillignode did not answer, so nothing was looked for. Try Check again in a moment."; });
-    });
-    acts.append(again); box.append(acts, why);
+    box.append(h("p", "d", can ? "The line runs in this window, where you can watch it. Lillignode types nothing into it and never sees your sign-in." : "Lillignode cannot run it from here: the page is not set to start things. Run the line yourself, beside, then check."));
+    paint({ state: "idle", lines: [], command: lines });
+    if (can) fetch("setup?agent=" + encodeURIComponent(k.name), { cache: "no-store" }).then((r) => r.json()).then((v) => { paint(v); if (v.state === "running") poll(); }).catch(() => {});
     return box;
   }
 

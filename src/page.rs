@@ -257,6 +257,9 @@ pub struct Ways {
     /// Looks for the agents Lillignode knows by name on this machine (for
     /// the next look's "Your agents" and the set-up panel). Nothing is run.
     pub agents: Option<FindAgents>,
+    /// Setting an agent up: run its maker's install line where it can be
+    /// watched, stop it, and check the result. Needs starting to be allowed.
+    pub setup: Option<SettingUp>,
     /// What each agent's own sign-in status command said, by agent name, as
     /// Lillignode words it (no account names); filled in once, after start.
     pub sign_in: std::sync::Arc<std::sync::Mutex<Vec<(&'static str, String)>>>,
@@ -305,6 +308,10 @@ pub struct KnownAgent {
 /// Looks for the agents Lillignode knows, running nothing. Given true, it
 /// first reads PATH again as a new terminal would get it, so an agent
 /// installed since Lillignode started can be found.
+/// What the page asks of setting an agent up: its name and one of `status`,
+/// `run`, `stop`, `check`; what comes back is the whole picture or a refusal.
+pub type SettingUp = Arc<dyn Fn(&str, &str) -> Result<serde_json::Value, String> + Send + Sync>;
+
 pub type FindAgents = Arc<dyn Fn(bool) -> Vec<KnownAgent> + Send + Sync>;
 
 /// Opens the system's folder dialog: the folder chosen, None when closed
@@ -340,6 +347,7 @@ impl From<Option<Typing>> for Ways {
             notify: false,
             handing: None,
             agents: None,
+            setup: None,
             sign_in: Default::default(),
             settings: None,
             connector: false,
@@ -567,6 +575,7 @@ struct Serving {
     notify: bool,
     handing: Option<Handing>,
     agents: Option<FindAgents>,
+    setup: Option<SettingUp>,
     sign_in: Arc<Mutex<Vec<(&'static str, String)>>>,
     /// The agents' tool servers, and the last answer with when it was read.
     settings: Option<(Settings, Mutex<LastRead>)>,
@@ -687,6 +696,7 @@ pub fn serve(
         notify,
         handing,
         agents,
+        setup,
         sign_in,
         settings,
         connector,
@@ -731,6 +741,7 @@ pub fn serve(
         notify,
         handing,
         agents,
+        setup,
         sign_in,
         settings: settings.map(|read| (read, Mutex::new(None))),
         connector,
@@ -1059,6 +1070,11 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
         {
             return take_project_asked(stream, &request.body, projects, token);
         }
+        if let (Some(token), Some("setup"), Some(_), Some(setup)) =
+            (token, rest, &serving.starting, &serving.setup)
+        {
+            return take_set_up(stream, &request.body, setup, token);
+        }
         if let (Some(token), Some("handoff"), Some(handing)) = (token, rest, &serving.handing) {
             return take_handed(stream, &request.body, handing, token);
         }
@@ -1176,6 +1192,19 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
                 })
                 .map(|at| (at as usize, check));
             send(stream, "200 OK", "application/json", &about(kind, &folder, file).to_string())
+        }
+        // Setting an agent up: where it stands. Read only; acting is a POST.
+        "setup" if serving.starting.is_some() && serving.setup.is_some() => {
+            let agent = request
+                .query
+                .split('&')
+                .find_map(|pair| pair.strip_prefix("agent="))
+                .map(|a| a.replace("%20", " ").replace('+', " "))
+                .unwrap_or_default();
+            match serving.setup.as_ref().expect("checked")(&agent, "status") {
+                Ok(v) => send(stream, "200 OK", "application/json", &v.to_string()),
+                Err(why) => refuse(stream, "404 Not Found", &why),
+            }
         }
         // The saved teams, read again at each request, and, where the
         // settings allow starting one from here, the token a start carries.
@@ -1564,6 +1593,28 @@ fn take_started(stream: &TcpStream, body: &[u8], starting: &Starting, token: &st
     said_back(stream, &heard)
 }
 
+/// What the page sends to set an agent up, and nothing else.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SetupBody {
+    token: String,
+    agent: String,
+    action: String,
+}
+
+fn take_set_up(stream: &TcpStream, body: &[u8], setup: &SettingUp, token: &str) -> std::io::Result<()> {
+    let Ok(sent) = serde_json::from_slice::<SetupBody>(body) else {
+        return refuse(stream, "400 Bad Request", "The request could not be read.");
+    };
+    if !same(&sent.token, token) {
+        return refuse(stream, "403 Forbidden", STALE);
+    }
+    match setup(&sent.agent, &sent.action) {
+        Ok(v) => send(stream, "200 OK", "application/json", &v.to_string()),
+        Err(why) => refuse(stream, "400 Bad Request", &why),
+    }
+}
+
 /// What the page sends for a hand-off, and nothing else.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1897,6 +1948,7 @@ fn handoff_json(h: &crate::snapshot::HandoffCopy) -> Value {
         "checklist": h.checklist,
         // What a card raised for the person carries besides its words, as Lillignode checked it.
         "extra": c.extra,
+        "openable": h.openable,
     })
 }
 
@@ -2758,6 +2810,66 @@ mod tests {
         assert!(teams.contains("\"browse\":false"), "{teams}");
     }
 
+    /// Setting an agent up from the page: nothing is asked without the token,
+    /// a page that may not start has no setup at all, and what the closure
+    /// refuses comes back as a plain refusal.
+    #[test]
+    fn setting_up_needs_the_token_and_a_page_that_may_start() {
+        let (_p, reader) = channel();
+        let starting: Starting = Arc::new(|_: Started| false);
+        let asked = Arc::new(Mutex::new(Vec::<(String, String)>::new()));
+        let kept = asked.clone();
+        let setup: SettingUp = Arc::new(move |agent: &str, action: &str| {
+            kept.lock().unwrap().push((agent.to_string(), action.to_string()));
+            if agent == "Nobody" {
+                return Err("Nobody is not an agent Lillignode knows how to set up.".into());
+            }
+            Ok(json!({ "agent": agent, "state": "idle" }))
+        });
+        let served = serve(
+            reader,
+            0,
+            None,
+            Ways { starting: Some(starting), setup: Some(setup.clone()), ..Ways::default() },
+        )
+        .unwrap();
+        let word: &'static str = Box::leak(word_now(&served.word).into_boxed_str());
+        let at = At { address: served.address, word };
+        let teams: Value = serde_json::from_str(get(at, "/teams").split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        let token = teams["starting"].as_str().unwrap().to_string();
+        let path = format!("/{word}/setup");
+        let wrong = post_to(
+            at,
+            &path,
+            &own(at),
+            &json!({ "token": "nope", "agent": "Codex", "action": "run" }).to_string(),
+        );
+        assert!(wrong.starts_with("HTTP/1.1 403"), "{wrong}");
+        assert!(asked.lock().unwrap().is_empty(), "the wrong token asked nothing");
+        let right = post_to(
+            at,
+            &path,
+            &own(at),
+            &json!({ "token": token, "agent": "Codex", "action": "run" }).to_string(),
+        );
+        assert!(right.starts_with("HTTP/1.1 200"), "{right}");
+        let no = post_to(
+            at,
+            &path,
+            &own(at),
+            &json!({ "token": token, "agent": "Nobody", "action": "run" }).to_string(),
+        );
+        assert!(no.starts_with("HTTP/1.1 400") && no.contains("not an agent Lillignode knows"), "{no}");
+        let read = get(at, "/setup?agent=Grok%20Build");
+        assert!(read.contains("\"agent\":\"Grok Build\""), "{read}");
+        // A page that may not start has no setup, token or not.
+        let (_p, reader) = channel();
+        let plain = serve(reader, 0, None, Ways { setup: Some(setup), ..Ways::default() }).unwrap();
+        let word: &'static str = Box::leak(word_now(&plain.word).into_boxed_str());
+        let at = At { address: plain.address, word };
+        assert!(get(at, "/setup?agent=Codex").starts_with("HTTP/1.1 404"));
+    }
+
     /// The teams answer carries the projects, and a page that may start asks
     /// what a name would make only with its token; the name is cut short.
     #[test]
@@ -2956,6 +3068,7 @@ mod tests {
                 notify: false,
                 handing: None,
                 agents: None,
+                setup: None,
                 sign_in: Default::default(),
                 settings: None,
                 connector: false,
@@ -3139,6 +3252,7 @@ mod tests {
                         notify: false,
                         handing: None,
                         agents: None,
+                        setup: None,
                         sign_in: Default::default(),
                         settings: None,
                         connector: false,

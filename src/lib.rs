@@ -31,6 +31,7 @@ pub mod projects;
 pub mod question;
 pub mod remote;
 pub mod seat_key;
+pub mod setup;
 pub mod snapshot;
 pub mod state;
 pub mod status;

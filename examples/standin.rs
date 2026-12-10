@@ -899,6 +899,12 @@ fn main() {
             say("STANDIN READY status-silent");
             echo(|_| {});
         }
+        // What an installed agent answers to the setup check: its version, and that it is not signed in.
+        "--version" | "version" => println!("standin 0.0.1"),
+        "login" | "auth" => {
+            println!("standin: not signed in");
+            std::process::exit(1);
+        }
         other => {
             println!("standin: unknown mode {other}");
             std::process::exit(2);

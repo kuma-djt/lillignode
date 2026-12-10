@@ -1312,7 +1312,8 @@ impl<B: AgentBackend> Engine<B> {
     /// agent here and not the person. The line is Lillignode's own words.
     fn note_to_sender(&mut self, from: Option<&str>, what: &str, acts: bool) {
         let Some(from) = from else { return };
-        if !self.tell || from.trim().eq_ignore_ascii_case(crate::connector::TO_YOU) {
+        // What the person wrote to an agent (`acts`) always goes; the setting is for information.
+        if !(self.tell || acts) || from.trim().eq_ignore_ascii_case(crate::connector::TO_YOU) {
             return;
         }
         let Some(key) = self.handoff_target(from) else { return };
@@ -1787,31 +1788,7 @@ impl<B: AgentBackend> Engine<B> {
             let row = crate::abilities::read_as(e.kind(), &e.saved.command);
             let per_use = row.billed_per_use(self.banners.get(&e.key()).and_then(|b| b.plan.as_deref()));
             let (tokens, dollars) = match row.tokens {
-                Some(Reader::ClaudeRecord) => match e.cost() {
-                    Cost::Known(usage) => {
-                        (Ok(usage.total().total()), per_use.then(|| usage.dollars().ok()).flatten())
-                    }
-                    Cost::Pending(_) => (Err("no reply in its conversation yet".to_string()), None),
-                    Cost::Unknown(_) if !self.ws.cost_on() => (
-                        Err("reading Claude Code's record is off in Lillignode's settings".to_string()),
-                        None,
-                    ),
-                    Cost::Unknown(why) => (
-                        Err(match why {
-                            WhyNot::NotClaudeCode | WhyNot::NoConversation => {
-                                "it has no conversation to read".into()
-                            }
-                            WhyNot::NoFolder => {
-                                "Lillignode does not know where Claude Code keeps its records".into()
-                            }
-                            WhyNot::CannotRead(e) => format!("its record could not be read ({e})"),
-                            WhyNot::NotUnderstood { line, .. } => {
-                                format!("line {line} of its record was not understood")
-                            }
-                        }),
-                        None,
-                    ),
-                },
+                Some(Reader::ClaudeRecord) => claude_tokens(self.ws.cost_on(), e.cost(), per_use),
                 Some(_) => {
                     (read.get(&e.key()).cloned().unwrap_or_else(|| Err("not read yet".to_string())), None)
                 }
@@ -2021,10 +1998,8 @@ impl<B: AgentBackend> Engine<B> {
                 sender.label()
             ));
         }
-        if !file.is_file() {
-            return Err(format!("{named} is not a file"));
-        }
-        if runs_when_opened(&file) {
+        // A folder opens as a folder; only a file can be one that runs.
+        if file.is_file() && runs_when_opened(&file) {
             return Err(format!(
                 "{named} is a program or script, and opening it would run it; open its folder yourself"
             ));
@@ -2208,6 +2183,9 @@ impl<B: AgentBackend> Engine<B> {
             cards.finished();
         }
         if let (true, Some(note)) = (tied, note) {
+            if matches!(action, "choose" | "send-back") {
+                self.notes.get_or_insert_with(Notes::default);
+            }
             let first =
                 self.notes.as_mut().is_some_and(|n| n.told.insert((id.to_string(), action.to_string())));
             if first {
@@ -2919,6 +2897,11 @@ impl<B: AgentBackend> Engine<B> {
                     .cards
                     .iter()
                     .map(|c| crate::snapshot::HandoffCopy {
+                        openable: c
+                            .extra
+                            .as_ref()
+                            .is_some_and(|x| x["finished"]["path"].is_string())
+                            .then(|| self.finished_file(&c.id, &c.check()).is_ok()),
                         waiting_for: self.draft_waits.get(&c.id).cloned(),
                         checklist: self
                             .lead
@@ -4365,6 +4348,28 @@ fn card_tied<B: AgentBackend>(
         || kept_tied.contains(&card.id)
 }
 
+/// A Claude Code conversation's tokens (and dollars, for a seat billed per use) from its record,
+/// or why not. Reading the record off in the settings comes first: nothing was looked at, so
+/// "no reply yet" would be untrue.
+fn claude_tokens(cost_on: bool, cost: Cost, per_use: bool) -> (Result<u64, String>, Option<f64>) {
+    if !cost_on {
+        return (Err("reading Claude Code's record is off in Lillignode's settings".to_string()), None);
+    }
+    match cost {
+        Cost::Known(usage) => (Ok(usage.total().total()), per_use.then(|| usage.dollars().ok()).flatten()),
+        Cost::Pending(_) => (Err("no reply in its conversation yet".to_string()), None),
+        Cost::Unknown(why) => (
+            Err(match why {
+                WhyNot::NotClaudeCode | WhyNot::NoConversation => "it has no conversation to read".into(),
+                WhyNot::NoFolder => "Lillignode does not know where Claude Code keeps its records".into(),
+                WhyNot::CannotRead(e) => format!("its record could not be read ({e})"),
+                WhyNot::NotUnderstood { line, .. } => format!("line {line} of its record was not understood"),
+            }),
+            None,
+        ),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -4975,12 +4980,28 @@ mod tests {
             ("../outside.txt".to_string(), "inside"),
             ("run.bat".to_string(), "program"),
             ("src/gone.rs".to_string(), "not there"),
-            ("src".to_string(), "not a file"),
         ] {
             let (id, check) = record(&mut e, &path, true);
             let said = e.finished_file(&id, &check).unwrap_err();
             assert!(said.contains(why), "{path}: {said}");
         }
+        // A folder inside the agent's folder opens as a folder.
+        let (id, check) = record(&mut e, "src", true);
+        assert_eq!(e.finished_file(&id, &check).unwrap(), std::fs::canonicalize(folder.join("src")).unwrap());
+        // The page is told whether Open can open it, so no button stands where nothing can be opened.
+        let openable = |e: &Engine<Fake>, id: &str| {
+            e.copy(SystemTime::now())
+                .handoffs
+                .unwrap()
+                .into_iter()
+                .find(|h| h.card.id == id)
+                .and_then(|h| h.openable)
+        };
+        assert_eq!(openable(&e, &id), Some(true), "a folder");
+        let (gone, _) = record(&mut e, "src/gone.rs", true);
+        assert_eq!(openable(&e, &gone), Some(false), "not there");
+        let (none, _) = (raised(&mut e, serde_json::json!({ "finished": { "asked": "a" } }), true), ());
+        assert_eq!(openable(&e, &none), None, "names no place");
         // A record that did not come through the agent's own connector names no folder to trust.
         let (id, check) = record(&mut e, "src/cart.rs", false);
         assert!(e.finished_file(&id, &check).unwrap_err().contains("connector"));
@@ -5039,6 +5060,40 @@ mod tests {
         e.allow_handoffs(state.clone());
         assert!(e.handoffs.as_ref().unwrap().0.cards.iter().all(|c| c.id != asks));
         let _ = std::fs::remove_dir_all(&state);
+    }
+
+    #[test]
+    fn tokens_say_the_record_is_not_read_when_reading_it_is_off() {
+        let off = claude_tokens(false, Cost::Pending(crate::cost::Waiting::NotLooked), false).0.unwrap_err();
+        assert!(off.contains("is off in Lillignode's settings"), "{off}");
+        let waiting =
+            claude_tokens(true, Cost::Pending(crate::cost::Waiting::NoReplies), false).0.unwrap_err();
+        assert!(waiting.contains("no reply"), "{waiting}");
+    }
+
+    #[test]
+    fn a_send_back_reaches_its_agent_even_when_tell_sender_is_off() {
+        // The setting that tells a sender what became of its hand-offs is off by default. A reply
+        // the person writes (a choice, or words sent back) is what the agent waits on: it goes.
+        let (mut e, sent) = engine_and_sent(&["state=idle", "state=idle"]);
+        let folder = std::env::temp_dir().join(format!("lillignode-reply-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&folder).unwrap();
+        e.allow_handoffs(folder.clone());
+        assert!(!e.tell, "tell_sender is off here");
+        let id = raised(&mut e, serde_json::json!({ "finished": { "asked": "a", "waits": true } }), true);
+        let check = card_of(&e, &id).check();
+        e.card_reply(&id, &check, "send-back", None, "Round to cents").unwrap();
+        for _ in 0..8 {
+            e.ws.handle(AgentEvent::Output(AgentId(2), b"]7501;state=idle\\".to_vec()));
+            e.tend_enters(std::time::Instant::now() + Duration::from_secs(30));
+            e.tend_notes(std::time::Instant::now());
+        }
+        assert!(
+            got(&sent).iter().any(|(n, t)| *n == 2 && t.contains("What to change: Round to cents")),
+            "{:?}",
+            got(&sent)
+        );
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]
