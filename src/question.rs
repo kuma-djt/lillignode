@@ -539,10 +539,13 @@ fn letter_option(line: &str) -> Option<(char, String)> {
 }
 
 /// A menu of two or more letter-keyed options in a row near the bottom of
-/// the screen, each letter once, with a question above them.
+/// the screen, each letter once, with a question above them. A menu in the
+/// middle of a tall pane is near the bottom too when no more than one line
+/// of text is below it: the program's own line (Grok Build's version).
 fn read_letter_menu(lines: &[&str], last_text: usize) -> Option<Question> {
     let end = lines.iter().rposition(|l| letter_option(l).is_some())?;
-    if last_text.saturating_sub(end) > NEAR_BOTTOM {
+    let text_below = lines[end + 1..].iter().filter(|l| !plain(l).is_empty()).count();
+    if last_text.saturating_sub(end) > NEAR_BOTTOM && text_below > 1 {
         return None;
     }
     let first = (0..=end).rev().take_while(|i| letter_option(lines[*i]).is_some()).last()?;
@@ -643,6 +646,38 @@ mod tests {
         assert_eq!(q.choices[0].typed, vec![b"y".to_vec()]);
         // A line of prose ending in a lone letter is not a menu.
         assert!(!read("Some text here\nwritten by an agent   a\nand more   b\n").certain);
+    }
+
+    /// The same question as a real seat shows it: a pane 41 rows high, the
+    /// question in its middle and Grok Build's own line on its last row, 21
+    /// rows below its options.
+    #[test]
+    fn grok_builds_trust_question_is_read_in_a_tall_pane() {
+        let pad = |n: usize, t: &str| format!("{}{t}", " ".repeat(n));
+        let mut rows = vec![String::new(), pad(2, r"C:\w\new-project")];
+        rows.extend(std::iter::repeat_n(String::new(), 9));
+        rows.push(pad(74, "Do you trust the contents of this directory?"));
+        rows.push(pad(76, r"C:\work\new-project"));
+        rows.push(String::new());
+        rows.push(pad(68, "Grok Build may run or modify contents in this directory,"));
+        rows.push(pad(85, "posing security risks."));
+        rows.push(String::new());
+        rows.push(pad(81, "Yes, proceed                 y"));
+        rows.push(pad(81, "No, quit                     n"));
+        rows.extend(std::iter::repeat_n(String::new(), 20));
+        rows.push(pad(162, "Grok Build  2.0.15 [unified]"));
+        rows.push(String::new());
+        assert_eq!(rows.len(), 41);
+        let q = read(&rows.join("\n"));
+        assert!(q.certain, "{q:?}");
+        assert_eq!(q.about, Some(TRUST_FOLDER));
+        assert_eq!(q.folder.as_deref(), Some(r"C:\work\new-project"));
+        assert_eq!(q.choices.iter().map(|c| c.key.as_str()).collect::<Vec<_>>(), ["y", "n"]);
+        // Letter-keyed lines high on a screen that has more text below them are not a menu.
+        let mut busy = rows.clone();
+        busy[30] = "an agent wrote this line".into();
+        busy[34] = "and this one".into();
+        assert!(!read(&busy.join("\n")).certain);
     }
 
     #[test]
