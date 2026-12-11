@@ -373,8 +373,10 @@
   }
 
   // ---------- drawing ----------
+  // Its things' columns: at least this wide, with this gap, up to three.
+  const COL = 380, GAP = 28;
   let cols = 0;
-  const colsFor = (e) => Math.max(1, Math.min(3, Math.floor((e.clientWidth + 28) / 408)));
+  const colsFor = (e) => Math.max(1, Math.min(3, Math.floor((e.clientWidth + GAP) / (COL + GAP))));
   function draw() {
     if (!state) return;
     // The field being typed in keeps its place through a redraw.
@@ -400,12 +402,12 @@
     const useSec = section("usage", "Usage", "", "", usageBody, {
       help: "Each plan as its program reports it, with as many windows as it reports. The mark on a bar is how far through the window it is; hatching is use ahead of that pace. A report older than 15 minutes is faded: Ask again reads it again. Tokens are each agent's conversation as its own program counts them; programs count differently, so they are never added up. A cost in dollars shows only for a seat billed per use. Unknown is not reported, never zero." });
     left.replaceChildren(seatsSec, useSec);
-    // Its things in fixed columns, as many 380px ones as fit, up to three. A section's column is its place in
-    // the list, so one opening or closing never moves another.
+    // Its things in fixed columns, as many as fit. A section's column is its place in the list, so one opening
+    // or closing never moves another.
     cols = colsFor(right);
     const boxes = Array.from({ length: cols }, () => h("div", "mcol"));
     inventoryParts().forEach((p, i) => { if (p) boxes[i % cols].append(p); });
-    right.style.gridTemplateColumns = "repeat(" + cols + ", minmax(0, 1fr))";
+    right.style.gridTemplateColumns = "repeat(" + cols + ", minmax(0, 1fr))"; right.style.columnGap = GAP + "px";
     right.replaceChildren(...boxes);
     $("all").textContent = shut.size ? "Open all" : "Close all";
     // An open note near the left edge is moved right until it is all on screen.
