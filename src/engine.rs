@@ -1186,6 +1186,7 @@ impl<B: AgentBackend> Engine<B> {
                 "why": why,
             } })),
             proposal: None,
+            answer: None,
         };
         if let Some((cards, _)) = self.handoffs.as_mut() {
             // Lillignode's own card, one for each hold: not refused for room.
@@ -2000,6 +2001,7 @@ impl<B: AgentBackend> Engine<B> {
             seat_proof: None,
             extra: None,
             proposal: None,
+            answer: None,
         };
         let (id, to, from) = (card.id.clone(), card.to.clone(), card.from.clone());
         cards.add(card)?;
@@ -2224,6 +2226,7 @@ impl<B: AgentBackend> Engine<B> {
         if let Some((cards, _)) = &mut self.handoffs {
             if let Some(c) = cards.get_mut(id) {
                 c.state = CardState::Dismissed;
+                c.answer = Some(action.to_string());
             }
             cards.finished();
         }
@@ -5241,8 +5244,13 @@ mod tests {
         let id = raised(&mut e, serde_json::json!({ "finished": { "asked": "a", "waits": true } }), true);
         let check = card_of(&e, &id).check();
         e.card_reply(&id, &check, "accept", None, "").unwrap();
+        // Which answer it got is kept on the card, and the copy of state carries it.
+        assert_eq!(card_of(&e, &id).answer.as_deref(), Some("accept"));
         let said = e.card_reply(&id, &check, "send-back", None, "Changed my mind").unwrap();
         assert!(said.starts_with("Sent back"), "{said}");
+        let copy = e.copy(SystemTime::now());
+        let shown = copy.handoffs.as_ref().and_then(|c| c.iter().find(|h| h.card.id == id)).unwrap();
+        assert_eq!(shown.card.answer.as_deref(), Some("send-back"), "the last answer is the one kept");
         tend(&mut e);
         assert!(got(&sent).iter().any(|(n, t)| *n == 2 && t.contains("Changed my mind")), "{:?}", got(&sent));
         assert!(e.card_reply(&id, &check, "send-back", None, "again").is_err(), "sent back once only");

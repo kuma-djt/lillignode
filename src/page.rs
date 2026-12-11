@@ -1950,6 +1950,8 @@ fn handoff_json(h: &crate::snapshot::HandoffCopy) -> Value {
         "checklist": h.checklist,
         // What a card raised for the person carries besides its words, as Lillignode checked it.
         "extra": c.extra,
+        // What the person answered on it, kept by Lillignode.
+        "answer": c.answer,
         "openable": h.openable,
     })
 }
@@ -2122,6 +2124,33 @@ fn hold_history(state: &mut Value, sent: &mut Option<(u64, Instant)>, now: Insta
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The page reads which answer a finished card got from the state, so its mark shows in any browser.
+    #[test]
+    fn a_cards_answer_is_in_the_state_the_page_reads() {
+        let card = crate::handoff::Card {
+            id: "r1".into(),
+            from: Some("a".into()),
+            to: "you".into(),
+            words: "Done".into(),
+            made_at: std::time::SystemTime::UNIX_EPOCH,
+            state: crate::handoff::CardState::Dismissed,
+            seat_key: None,
+            seat_proof: None,
+            extra: None,
+            proposal: None,
+            answer: Some("send-back".into()),
+        };
+        let copy = crate::snapshot::HandoffCopy {
+            check: card.check(),
+            card,
+            to_label: None,
+            waiting_for: None,
+            checklist: None,
+            openable: None,
+        };
+        assert_eq!(handoff_json(&copy)["answer"], "send-back");
+    }
     use crate::snapshot::{channel, EventCopy, Publisher, StateCopy};
 
     /// Windows: whether a socket that asks to share an address in use
