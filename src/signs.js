@@ -48,5 +48,13 @@ window.LG_SIGNS = (() => {
     if (!a.running) return a.state === "not-started" ? "stop" : "exit";
     return { "needs-you": "need", working: "work", done: "done", idle: "idle", starting: "start", error: "stop", "usage-limit": "stop", unknown: "unknown" }[a.state] || "unknown";
   }
-  return { C, SIGN, WORD, PROG, HAT, MARK, progOf, progOfRuns, progOfName, stateOf, useKinds, kindOf, kindNamed, kindList, runsOf };
+  // A seat's model in words: the one source for the header, the hub and the Agents view. As read, by
+  // the name people use; while it starts, "starting"; else "model not read" and the engine's why.
+  function modelWord(a, withWhy) {
+    if (a.model) return a.model_name || a.model;
+    if (!a.running) return "";
+    if (a.state === "starting" || (kindOf(a).banner && !a.agent_version)) return "starting";
+    return "model not read" + (withWhy !== false && a.model_why ? ": " + a.model_why : "");
+  }
+  return { C, SIGN, WORD, PROG, HAT, MARK, progOf, progOfRuns, progOfName, stateOf, useKinds, kindOf, kindNamed, kindList, runsOf, modelWord };
 })();

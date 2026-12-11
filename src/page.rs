@@ -2014,6 +2014,7 @@ fn agent_json(agent: &AgentCopy, front: bool) -> Value {
         "model": agent.model.as_ref().map(|(m, _)| m.clone()),
         "model_from": agent.model.as_ref().map(|(_, f)| *f),
         "model_name": agent.model_name,
+        "model_why": agent.model_why,
         "next_model": agent.next_model,
         "agent_version": agent.agent_version,
         "plan": agent.plan,

@@ -141,6 +141,28 @@ fn asking_question(e: &Entry) -> Option<crate::question::Question> {
     crate::question::button_question(&screen).or_else(|| e.needs_you().is_some().then_some(q))
 }
 
+/// Why a running agent's model is not read, and where the person can see it.
+fn model_unread(e: &Entry) -> String {
+    use crate::abilities::Reader;
+    let row = crate::abilities::read_as(e.kind(), &e.saved.command);
+    match row.model_runs {
+        Some(Reader::CodexSessions) => {
+            "Codex names it on its own last line and, after its first answer, in its session file".into()
+        }
+        Some(Reader::GrokLog) => {
+            "Grok Build names it in its log after its first answer; /status in its pane shows it now".into()
+        }
+        Some(Reader::StatusLine) => {
+            "Claude Code names it after its first answer; /status in its pane shows it now".into()
+        }
+        _ if row.banner => format!(
+            "{} names it on its start screen, which was not read",
+            e.kind().shown_name(&e.saved.command)
+        ),
+        _ => format!("{} does not say which model it runs", e.kind().shown_name(&e.saved.command)),
+    }
+}
+
 /// How many of the latest events are kept for a reader that asks late.
 pub const EVENTS_KEPT: usize = 512;
 
@@ -1711,13 +1733,24 @@ impl<B: AgentBackend> Engine<B> {
                     == 1
             };
             let model = match (row.model_runs, row.home()) {
-                (Some(Reader::CodexSessions), Some(home)) if alone(true) => {
-                    crate::hub::codex_model(&home, &e.saved.folder)
-                        .map(|m| (m, "its newest session file for this folder"))
-                }
-                (Some(Reader::GrokLog), Some(home)) if alone(false) => {
-                    crate::hub::grok_model(&home).map(|m| (m, "its log"))
-                }
+                (Some(Reader::CodexSessions), Some(home)) => alone(true)
+                    .then(|| crate::hub::codex_model(&home, &e.saved.folder))
+                    .flatten()
+                    .map(|m| (m, "its newest session file for this folder"))
+                    // Before its first answer: the model it names on its own screen, for its folder.
+                    .or_else(|| {
+                        crate::hub::codex_screen_model(&e.term.screen().contents(), &e.saved.folder)
+                            .map(|m| (m, "its own screen"))
+                    }),
+                (Some(Reader::GrokLog), Some(home)) => e
+                    .saved
+                    .conversation
+                    .as_deref()
+                    .and_then(|id| crate::hub::grok2_turn(&home, id).ok())
+                    .map(|t| (t.model, "its log for this conversation"))
+                    .or_else(|| {
+                        alone(false).then(|| crate::hub::grok_model(&home)).flatten().map(|m| (m, "its log"))
+                    }),
                 _ => None,
             };
             if let Some(m) = model {
@@ -1744,7 +1777,10 @@ impl<B: AgentBackend> Engine<B> {
                     }
                 }
                 (Some(Reader::GrokSessions), Some(home)) => match &e.saved.conversation {
-                    Some(id) => crate::hub::grok_tokens(&home, id),
+                    // Grok Build 2 counts in its daemon log; Grok Build 1 in a usage file.
+                    Some(id) => crate::hub::grok2_turn(&home, id)
+                        .map(|t| t.used)
+                        .or_else(|why| crate::hub::grok_tokens(&home, id).map_err(|_| why)),
                     None => Err("Lillignode gave this Grok Build no conversation id".into()),
                 },
                 _ => continue,
@@ -2811,6 +2847,7 @@ impl<B: AgentBackend> Engine<B> {
                         self.banners.get(&e.key()).and_then(|b| b.model.as_deref()),
                     )
                 }),
+                model_why: (model.is_none() && e.is_running()).then(|| model_unread(e)),
                 next_model: crate::agent_settings::model_in_args(&e.saved.args).filter(|next| {
                     !model.as_ref().is_some_and(|(m, _)| crate::agent_settings::same_model(m, next))
                 }),

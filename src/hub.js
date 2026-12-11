@@ -6,7 +6,7 @@
   const $ = (id) => document.getElementById(id);
   const h = (tag, cls, words) => { const e = document.createElement(tag); if (cls) e.className = cls; if (words != null) e.textContent = words; return e; };
   const svg = (html) => { const t = document.createElement("template"); t.innerHTML = html.trim(); return t.content.firstChild; };
-  const { SIGN, WORD, PROG, HAT, MARK, progOf, progOfName, stateOf, useKinds, kindOf } = window.LG_SIGNS;
+  const { SIGN, WORD, PROG, HAT, MARK, progOf, progOfName, stateOf, useKinds, kindOf, modelWord } = window.LG_SIGNS;
   const CHEV = '<svg class="chev" viewBox="0 0 10 10" fill="none" aria-hidden="true"><path d="M3.5 2 6.5 5 3.5 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const CLOCK = '<svg viewBox="0 0 12 12" fill="none" aria-hidden="true"><circle cx="6" cy="6" r="4.6" stroke="currentColor" stroke-width="1.2"/><path d="M6 3.4V6l1.8 1.2" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>';
 
@@ -44,9 +44,12 @@
     e.title = p.kind_name + ": " + Math.round(tightest(p)) + "% left, as of " + clock(p.as_of);
     return e;
   }
+  // Unknown, with why and what to do written beside it, never only in a tooltip.
   function unknownWord(why) {
-    const e = h(why ? "button" : "span", "unkw"); if (why) { e.type = "button"; e.title = why; e.addEventListener("click", () => said(why)); }
-    e.append(h("span", "qq", "?"), document.createTextNode("Unknown")); return e;
+    const e = h("span", "unkw");
+    e.append(h("span", "qq", "?"), document.createTextNode("Unknown"));
+    if (why) e.append(h("span", "why", why));
+    return e;
   }
   function ago(p) { const e = h("span", "ago" + (isOld(p) ? " old" : "")); e.append(svg(CLOCK), document.createTextNode(short(now() - p.as_of))); e.title = "As of " + clock(p.as_of); return e; }
   // How long a window is, from the name its program gives it; null when the name says no length.
@@ -166,11 +169,13 @@
     if (kindOf(a).questions && (a.needs_you || a.question)) who.append(btn("Answer", "sec tiny", () => toggleUnder(a, "ask")));
     const mdl = h("div", "mdlc"), name = a.model_name || a.model;
     const chip = h(canChoose(a) ? "button" : "span", "mchip" + (name ? "" : " unk") + (under && under.key === a.key && under.what === "pick" ? " on" : ""));
-    chip.append(h("span", "m", name || "model not reported"));
+    chip.append(h("span", "m", modelWord(a, false) || "model not read"));
     if (a.next_model) chip.append(h("span", "nx", a.next_model + " next start"));
     if (canChoose(a)) { chip.type = "button"; chip.append(svg(CHEV)); chip.setAttribute("aria-expanded", String(!!(under && under.key === a.key && under.what === "pick"))); chip.title = "Choose its model"; chip.addEventListener("click", () => toggleUnder(a, "pick")); }
-    else chip.title = name ? "Its model, as it reported it" : "Its model was not reported";
+    else chip.title = name ? "Its model, as it reported it" : "Its model was not read";
     mdl.append(chip);
+    // Why it was not read, and where to see it: in place, not only in a tooltip.
+    if (!name && a.model_why) mdl.append(h("span", "why", a.model_why));
     const lft = h("div", "lft"), p = planOf(a);
     if (p && p.known && p.windows.length) { const v = h("span"); v.append(h("b", "", Math.round(tightest(p)) + "%"), document.createTextNode(" left")); lft.append(mini(p, true), v, ago(p)); }
     else lft.append(mini(p, true), unknownWord(p && p.why));
@@ -238,7 +243,7 @@
     acts.append(h("span", "grow"), q, btn("Cancel", "qui", () => { under = null; chosen.delete(a.key); draw(); }));
     box.append(acts);
     if (helpOpen.has("switch-" + a.key)) box.append(h("p", "help", switchHelp(a)));
-    if (runs == null && !names.length) box.append(h("p", "help", "Its model was not reported."));
+    if (runs == null && !names.length) box.append(h("p", "help", modelWord(a) || "Its model was not read."));
     return box;
   }
   // How Switch now works for this seat's kind, said behind its "?".

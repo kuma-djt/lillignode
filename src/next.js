@@ -8,7 +8,7 @@
   const $ = (id) => document.getElementById(id);
   const h = (tag, cls, words) => { const e = document.createElement(tag); if (cls) e.className = cls; if (words !== undefined) e.textContent = words; return e; };
   const svg = (html) => { const t = document.createElement("template"); t.innerHTML = html.trim(); return t.content.firstChild; };
-  const { C, SIGN, WORD, PROG, HAT, MARK, progOf, progOfRuns, progOfName, stateOf, useKinds, kindOf: rowOf, kindNamed, kindList, runsOf } = window.LG_SIGNS;
+  const { C, SIGN, WORD, PROG, HAT, MARK, progOf, progOfRuns, progOfName, stateOf, useKinds, kindOf: rowOf, kindNamed, kindList, runsOf, modelWord } = window.LG_SIGNS;
 
   function sign(s) { const e = h("span", "sg" + (s === "work" ? " work" : s === "start" ? " start" : "")); e.title = WORD[s]; e.append(svg(SIGN[s])); return e; }
   // A project is its full folder path, never its last name: two folders called "work" are two projects.
@@ -821,19 +821,7 @@
     if (paneKeys.queue.length > 200) paneFlush();
     else if (!paneKeys.timer) paneKeys.timer = setTimeout(paneFlush, 40);
   });
-  // Who makes the agent, and its model: always shown. The model only as a real source says it: the
-  // agent's own options, environment or settings file, or its own conversation record (the model
-  // that wrote its latest reply), else its start banner, labelled so. Where none says, "model not reported".
-  // The model: as read. Before the start banner of a kind that shows one has been read (or while any agent is
-  // starting), "starting", never "not reported". Stopped with none ever read: nothing. The engine
-  // keeps the last model read after an agent stops.
-  const modelWord = (a) => {
-    // By its name as people read it ("Fable 5.2"); About keeps what was read, and where.
-    if (a.model) return a.model_name || a.model;
-    if (!a.running) return "";
-    if (a.state === "starting" || (rowOf(a).banner && !a.agent_version)) return "starting";
-    return "model not reported";
-  };
+  // Who makes the agent, and its model: always shown, in the one words signs.js gives it.
   // What a seat that needs you waits for: what it said, else the question read on its screen.
   const waitsFor = (a) => a.needs || (a.needs_you && a.question && a.question.text) || "";
   const modelLine = (a) => [a.vendor, modelWord(a)].filter(Boolean).join(" · ");
@@ -1210,7 +1198,7 @@
     const heardAgo = since(a.reported_at != null ? a.reported_at : a.text_changed_at);
     for (const [label, value] of [
       ["Made by", a.vendor || "not said"],
-      ["Model", a.model ? a.model + (a.model_from ? " (read from " + a.model_from + ")" : "") : "not reported"],
+      ["Model", a.model ? a.model + (a.model_from ? " (read from " + a.model_from + ")" : "") : modelWord(a) || "not read"],
       ["Kind", (a.kind_name || "a program") + (a.agent_version ? " " + a.agent_version + " (read from its start banner)" : "")],
       ["Plan", a.plan ? a.plan + " (read from its start banner)" : "not shown"],
       ["Permission mode", a.permission_mode ? a.permission_mode + " (read from " + a.permission_mode_from + ")" : "not shown on its screen"],

@@ -480,8 +480,9 @@ pub fn codex_session(home: &Path, folder: &Path) -> Option<(String, PathBuf)> {
 /// `total_token_usage.total_tokens` of the newest `token_count` line of its
 /// newest session file there.
 pub fn codex_tokens(home: &Path, folder: &Path) -> Result<u64, String> {
-    let (_, file) = codex_session(home, folder)
-        .ok_or_else(|| "Codex has no session file for this folder yet".to_string())?;
+    let (_, file) = codex_session(home, folder).ok_or_else(|| {
+        "Codex has no session file for this folder yet: it writes one after its first answer".to_string()
+    })?;
     let text = tail(&file).ok_or_else(|| "Codex's session file could not be read".to_string())?;
     text.lines()
         .rev()
@@ -528,6 +529,103 @@ pub fn grok_model(home: &Path) -> Option<String> {
         })
 }
 
+/// What Grok Build 2 last counted for one conversation.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GrokTurn {
+    /// Its model, as it names it ("grok-4.7").
+    pub model: String,
+    /// The tokens its conversation holds now.
+    pub used: u64,
+    /// Its context window, in tokens.
+    pub window: u64,
+}
+
+/// How many of Grok Build 2's newest daemon logs are looked in.
+const GROK_LOGS: usize = 24;
+
+/// The conversations a Grok Build 2 daemon log names.
+fn named_conversations(text: &str) -> std::collections::BTreeSet<String> {
+    let mut found = std::collections::BTreeSet::new();
+    for mark in ["session ", "\"sessionId\":\"", "\"conversationId\":\""] {
+        for (at, _) in text.match_indices(mark) {
+            let id: String = text[at + mark.len()..].chars().take(36).collect();
+            if crate::workspace::is_conversation_id(&id) {
+                found.insert(id);
+            }
+        }
+    }
+    found
+}
+
+/// Grok Build 2's newest token line for conversation `id`: in the newest
+/// of its daemon logs (`<home>/agent-host/daemon-logs`) that names that
+/// conversation and no other, since its token lines do not name one.
+pub fn grok2_turn(home: &Path, id: &str) -> Result<GrokTurn, String> {
+    if !crate::workspace::is_conversation_id(id) {
+        return Err("Lillignode gave this Grok Build no conversation id".into());
+    }
+    let dir = home.join("agent-host").join("daemon-logs");
+    let mut logs: Vec<(SystemTime, PathBuf)> = std::fs::read_dir(&dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| (e.metadata().and_then(|m| m.modified()).unwrap_or(UNIX_EPOCH), e.path()))
+        .filter(|(_, p)| p.extension().is_some_and(|x| x == "log"))
+        .collect();
+    logs.sort_by_key(|l| std::cmp::Reverse(l.0));
+    let mut shared = false;
+    for (_, log) in logs.into_iter().take(GROK_LOGS) {
+        let Some(text) = tail(&log) else { continue };
+        let named = named_conversations(&text);
+        if !named.contains(id) {
+            continue;
+        }
+        if named.len() > 1 {
+            shared = true;
+            continue;
+        }
+        let turn = text.lines().rev().filter(|l| l.contains("Setting token details")).find_map(|l| {
+            let v: Value = serde_json::from_str(&l[l.find('{')?..]).ok()?;
+            Some(GrokTurn {
+                model: short(&v["modelName"])?,
+                used: v["usedTokens"].as_u64()?,
+                window: v["maxTokens"].as_u64()?,
+            })
+        });
+        return turn.ok_or_else(|| {
+            "Grok Build has not counted this conversation's tokens yet: it does after its first answer".into()
+        });
+    }
+    Err(if shared {
+        "Grok Build's log for this conversation also serves another, so whose count is whose is not known"
+            .into()
+    } else {
+        "Grok Build has written nothing for this conversation yet: it does after its first answer".into()
+    })
+}
+
+/// The model Codex shows on its own last lines for `folder`:
+/// "GPT-6.2-Sol default \u{b7} C:\\work", its reasoning effort dropped.
+pub fn codex_screen_model(screen: &str, folder: &Path) -> Option<String> {
+    let plain = |p: &str| p.trim().trim_end_matches(['\\', '/']).to_lowercase();
+    let want = plain(&folder.display().to_string());
+    screen.lines().rev().find_map(|l| {
+        let (left, right) = l.trim().rsplit_once(" \u{b7} ")?;
+        if plain(right) != want {
+            return None;
+        }
+        let mut words: Vec<&str> = left.split_whitespace().collect();
+        if words.len() > 1
+            && words
+                .last()
+                .is_some_and(|w| ["default", "minimal", "low", "medium", "high", "xhigh"].contains(w))
+        {
+            words.pop();
+        }
+        (words.len() == 1 && words[0].len() <= 60).then(|| words[0].to_string())
+    })
+}
+
 // ---------- Grok Build: its log ----------
 
 /// Grok Build's plan: the newest `billing: fetched credits config` line in
@@ -543,6 +641,13 @@ pub fn grok_plan(home: &Path) -> Plan {
         (v["msg"] == "billing: fetched credits config").then_some(v)
     });
     let Some(v) = found else {
+        // Grok Build 2 keeps its own folder for its daemon, and writes no plan figure to its log.
+        if home.join("agent-host").is_dir() {
+            return Plan::Unknown(
+                "Grok Build 2 does not write its plan's use where Lillignode can read it: /usage in its pane shows it"
+                    .into(),
+            );
+        }
         return Plan::Unknown(
             "Grok Build's log holds no plan figure yet: it writes one when it starts and after each turn"
                 .into(),
@@ -890,6 +995,49 @@ mod tests {
             "another folder's session is not this one's"
         );
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn grok_build_2s_model_and_tokens_are_its_own_daemon_log_for_that_conversation_alone() {
+        let home = temp("grok2");
+        let id = "1f0c2b6e-2d7b-4c1a-9a43-5e3f7c9d2a10";
+        let other = "2a1d3c7f-3e8c-4d2b-8b54-6f4a8d0e3b21";
+        assert!(grok2_turn(&home, id).is_err(), "no daemon logs: not known");
+        let logs = home.join("agent-host").join("daemon-logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        let tokens = |model: &str, used: u64| {
+            format!(
+                "debug @anysphere/agent: Setting token details for client token ring {{\"loop\":\"local_loop\",\"modelName\":\"{model}\",\"usedTokens\":{used},\"maxTokens\":256000,\"inputTokens\":1,\"outputTokens\":2}}\n"
+            )
+        };
+        // As Grok Build 2.0.15 writes it: the session named, then a token line per turn.
+        let mine = format!(
+            "[hostStorage] seeded host-native storage for session {id} (0 piece(s) copied)\n{}agent-host:storage: Turn terminal blob reads {{\"sessionId\":\"{id}\",\"turnId\":\"x\"}}\n{}",
+            tokens("grok-4.7", 30000),
+            tokens("grok-4.7", 37822)
+        );
+        std::fs::write(logs.join("daemon-1-a.log"), &mine).unwrap();
+        let t = grok2_turn(&home, id).unwrap();
+        assert_eq!((t.model.as_str(), t.used, t.window), ("grok-4.7", 37822, 256000), "its newest turn");
+        assert!(grok2_turn(&home, other).is_err(), "another conversation's log is not read for it");
+        // A log naming two conversations: whose token line is whose is not known, so it is not read.
+        std::fs::write(logs.join("daemon-1-a.log"), format!("{mine}[grok-host-server] session {other}: x\n"))
+            .unwrap();
+        assert!(grok2_turn(&home, id).is_err());
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn codexs_model_is_read_from_its_own_last_line_for_its_folder() {
+        let screen = "\u{203a} Ask Codex to do anything\n\n  GPT-6.2-Sol default \u{b7} C:\\work\\one\n  \u{2190} for agents \u{b7} ? for shortcuts\n";
+        assert_eq!(codex_screen_model(screen, Path::new(r"C:\work\one")).as_deref(), Some("GPT-6.2-Sol"));
+        assert_eq!(codex_screen_model(screen, Path::new(r"C:\work\two")), None, "another folder's line");
+        let high = "  gpt-6.2-sol high \u{b7} C:\\work\\one\n";
+        assert_eq!(codex_screen_model(high, Path::new(r"C:\work\one")).as_deref(), Some("gpt-6.2-sol"));
+        assert_eq!(
+            codex_screen_model("Some text \u{b7} C:\\work\\one is here\n", Path::new(r"C:\work\one")),
+            None
+        );
     }
 
     #[test]
