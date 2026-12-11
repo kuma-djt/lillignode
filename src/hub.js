@@ -160,6 +160,8 @@
     who.append(pickme);
     // Every card says its state in a word beside its sign.
     who.append(h("span", "wd", WORD[a.needs_you ? "need" : st]));
+    // What it waits for, in its own words: a question read on its screen.
+    if (a.needs_you && a.question && a.question.text) who.append(h("span", "waits", a.question.text));
     // A question Lillignode read on its screen, whether or not the agent reported that it waits.
     if (kindOf(a).questions && (a.needs_you || a.question)) who.append(btn("Answer", "sec tiny", () => toggleUnder(a, "ask")));
     const mdl = h("div", "mdlc"), name = a.model_name || a.model;

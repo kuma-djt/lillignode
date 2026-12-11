@@ -855,6 +855,12 @@ fn main() {
                 }
             });
         }
+        "grok-trust" => {
+            // Grok Build 2.0.15's start question, as it shows it, with no status report: waits.
+            print!("\x1b[2J\x1b[H\r\n          Do you trust the contents of this directory?\r\n\r\n            {}\r\n\r\n   Grok Build may run or modify contents in this directory,\r\n          posing security risks.\r\n\r\n             Yes, proceed                 y\r\n             No, quit                     n\r\n", std::env::current_dir().map(|d| d.display().to_string()).unwrap_or_default());
+            let _ = std::io::Write::flush(&mut std::io::stdout());
+            echo(|_| {});
+        }
         "status" => {
             say("STANDIN READY status");
             status_mode();

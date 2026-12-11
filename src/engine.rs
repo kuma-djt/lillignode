@@ -130,7 +130,12 @@ fn asking_question(e: &Entry) -> Option<crate::question::Question> {
     }
     let screen = e.term.screen().contents();
     let q = crate::question::read(&screen);
-    if q.certain && (e.needs_you().is_some() || q.by_arrows || crate::question::confirm_menu(&screen)) {
+    // A folder trust question is a program's own start question: it waits on
+    // the person whether or not it reports that it does.
+    let trust = q.about == Some(crate::question::TRUST_FOLDER);
+    if q.certain
+        && (e.needs_you().is_some() || q.by_arrows || trust || crate::question::confirm_menu(&screen))
+    {
         return Some(q);
     }
     crate::question::button_question(&screen).or_else(|| e.needs_you().is_some().then_some(q))
@@ -5449,6 +5454,31 @@ mod tests {
         e.settle();
         assert!(got(&sent).is_empty());
         let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn a_program_at_its_own_trust_question_needs_you_and_is_never_answered_for_the_person() {
+        // Grok Build 2.0.15: it reports no status, and asks with letter keys.
+        let fake = Fake::default();
+        let sent = fake.sent.clone();
+        let mut ws = Workspace::new(fake, Size { rows: 30, cols: 120 });
+        let folder = std::env::temp_dir().join("work");
+        ws.start_new("grok", Vec::new(), AgentKind::Program, folder.clone()).unwrap();
+        let screen = "\x1b[2J\x1b[H\r\n          Do you trust the contents of this directory?\r\n\r\n            C:\\work\\x\r\n\r\n   Grok Build may run or modify contents in this directory,\r\n          posing security risks.\r\n\r\n             Yes, proceed                 y\r\n             No, quit                     n\r\n";
+        ws.handle(AgentEvent::Output(AgentId(1), screen.as_bytes().to_vec()));
+        let mut e = Engine::new(ws);
+        let a = key(&e, 0);
+        e.trust_new_folder(a, folder);
+        e.settle();
+        let copy = e.copy(SystemTime::now());
+        let c = copy.agent(a).unwrap();
+        assert_eq!(c.needs_you, Some(None), "Needs you, though it reported nothing");
+        assert_eq!(
+            c.question.as_ref().map(|q| q.text.as_str()),
+            Some("Do you trust the contents of this directory?"),
+            "what it waits for"
+        );
+        assert!(got(&sent).is_empty(), "nothing typed for the person");
     }
 
     /// As Claude Code 2.1.332 asks in a folder it has never seen: no numbers, the cursor on No.

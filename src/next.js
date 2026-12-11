@@ -834,6 +834,8 @@
     if (a.state === "starting" || (rowOf(a).banner && !a.agent_version)) return "starting";
     return "model not reported";
   };
+  // What a seat that needs you waits for: what it said, else the question read on its screen.
+  const waitsFor = (a) => a.needs || (a.needs_you && a.question && a.question.text) || "";
   const modelLine = (a) => [a.vendor, modelWord(a)].filter(Boolean).join(" · ");
   // What the program of this agent's kind said about itself when Lillignode started (its sign-in).
   const kindOf = (a) => (teams && teams.agents ? teams.agents.find((x) => x.name === a.kind_name) : null) || {};
@@ -3868,7 +3870,7 @@
         t.el.className = "gtile st-" + s; // prefixed: "need" and "work" are other things' classes
         const who = h("span", "who"); who.append(ico(progOf(a), a.lead), h("span", "nm", a.name), h("span", "grow"), h("span", "age", short(since(a.reported_at != null ? a.reported_at : a.text_changed_at))), sign(s));
         const parts = [who, h("span", "vend" + (a.model ? "" : " nr"), modelLine(a))];
-        if (["need", "stop", "exit", "unknown", "start"].includes(s)) parts.push(h("span", "word " + s, s === "need" ? "Needs you" + (a.needs ? ": " + a.needs : "") : WORD[s]));
+        if (["need", "stop", "exit", "unknown", "start"].includes(s)) parts.push(h("span", "word " + s, s === "need" ? "Needs you" + (waitsFor(a) ? ": " + waitsFor(a) : "") : WORD[s]));
         t.body.replaceChildren(...parts);
         t.el.title = a.label + ": " + (a.words || WORD[s]);
       }

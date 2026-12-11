@@ -184,6 +184,9 @@ pub fn read(screen: &str) -> Question {
     if let Some(menu) = arrow_menu(&lines) {
         return read_arrow_menu(&lines, menu).unwrap_or_else(unreadable);
     }
+    if let Some(q) = read_letter_menu(&lines, last_text) {
+        return q;
+    }
     // The last option line on the screen, then its block upward from there.
     let Some(end) = lines.iter().rposition(|l| option(l).is_some()) else { return unreadable() };
     if last_text.saturating_sub(end) > NEAR_BOTTOM {
@@ -524,6 +527,67 @@ fn read_arrow_menu(lines: &[&str], (first, end, at): (usize, usize, usize)) -> O
     })
 }
 
+/// An option keyed by a letter at the end of its line, set apart by
+/// spaces, as Grok Build 2 asks: "Yes, proceed            y".
+fn letter_option(line: &str) -> Option<(char, String)> {
+    let l = plain(line);
+    let (label, key) = l.rsplit_once("  ")?;
+    let mut k = key.chars();
+    let (Some(c), None) = (k.next(), k.next()) else { return None };
+    let label = label.trim();
+    (c.is_ascii_lowercase() && !label.is_empty()).then(|| (c, label.to_string()))
+}
+
+/// A menu of two or more letter-keyed options in a row near the bottom of
+/// the screen, each letter once, with a question above them.
+fn read_letter_menu(lines: &[&str], last_text: usize) -> Option<Question> {
+    let end = lines.iter().rposition(|l| letter_option(l).is_some())?;
+    if last_text.saturating_sub(end) > NEAR_BOTTOM {
+        return None;
+    }
+    let first = (0..=end).rev().take_while(|i| letter_option(lines[*i]).is_some()).last()?;
+    let found: Vec<(char, String)> = lines[first..=end].iter().filter_map(|l| letter_option(l)).collect();
+    let mut keys: Vec<char> = found.iter().map(|(k, _)| *k).collect();
+    keys.dedup();
+    if found.len() < 2 || found.len() > MOST_OPTIONS || keys.len() != found.len() {
+        return None;
+    }
+    let numbered: Vec<(u32, String, usize)> =
+        found.iter().enumerate().map(|(i, (_, l))| (i as u32 + 1, l.clone(), 0)).collect();
+    let from = first.saturating_sub(TRUST_WITHIN);
+    let trust = trust_asked(&lines[from..first], &numbered);
+    let q_at = (from..first).rev().find(|i| plain(lines[*i]).ends_with('?'))?;
+    let text = cut(&plain(lines[q_at]));
+    let yes: Vec<usize> =
+        found.iter().enumerate().filter(|(_, c)| is_one_time_yes(&c.1)).map(|(i, _)| i).collect();
+    let choices: Vec<Choice> = found
+        .iter()
+        .enumerate()
+        .map(|(i, (k, label))| Choice {
+            key: k.to_string(),
+            typed: vec![k.to_string().into_bytes()],
+            label: cut(label),
+            marked: yes.len() == 1 && yes[0] == i,
+            stops_asking: stops_asking(label),
+        })
+        .collect();
+    let check = crate::handoff::check(&format!(
+        "\n{text}\n{}",
+        choices.iter().map(|c| format!("{}={}", c.key, c.label)).collect::<Vec<_>>().join("\n")
+    ));
+    Some(Question {
+        certain: true,
+        text,
+        context: Vec::new(),
+        choices,
+        check,
+        about: trust.as_ref().map(|_| TRUST_FOLDER),
+        folder: trust.and_then(|(_, f)| f),
+        by_arrows: false,
+        cursor: None,
+    })
+}
+
 /// Whether the lines above a menu ask to trust a folder: they say trust,
 /// and a folder (or files, a project, a workspace), and the menu is a Yes
 /// and a No. The line it is asked on, counted in `above`, and the folder
@@ -539,18 +603,21 @@ fn trust_asked(above: &[&str], choices: &[(u32, String, usize)]) -> Option<(usiz
         let t = plain(l).to_lowercase();
         t.contains("trust")
             && t.contains('?')
-            && ["folder", "files", "project", "workspace"].iter().any(|w| t.contains(w))
+            && ["folder", "files", "project", "workspace", "directory"].iter().any(|w| t.contains(w))
     })?;
-    let folder = above
+    // The folder written out nearest below the question, else above it.
+    let path = |l: &String| {
+        let b = l.as_bytes();
+        !l.contains(' ')
+            && (l.starts_with('/')
+                || l.starts_with('~')
+                || (b.len() > 2 && b[0].is_ascii_alphabetic() && b[1] == b':'))
+    };
+    let folder = above[at..]
         .iter()
         .map(|l| plain(l))
-        .find(|l| {
-            let b = l.as_bytes();
-            !l.contains(' ')
-                && (l.starts_with('/')
-                    || l.starts_with('~')
-                    || (b.len() > 2 && b[0].is_ascii_alphabetic() && b[1] == b':'))
-        })
+        .find(path)
+        .or_else(|| above[..at].iter().map(|l| plain(l)).find(path))
         .map(|l| cut(&l));
     Some((at, folder))
 }
@@ -558,6 +625,25 @@ fn trust_asked(above: &[&str], choices: &[(u32, String, usize)]) -> Option<(usiz
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Grok Build 2.0.15 in a folder it has not seen: its options are keyed
+    /// by a letter at the end of the line, not numbered.
+    const GROK_TRUST: &str = "  C:\\w\\new-project\n\n\n                                      Do you trust the contents of this directory?\n\n                                            C:\\work\\new-project\n\n                                Grok Build may run or modify contents in this directory,\n                                                 posing security risks.\n\n                                             Yes, proceed                 y\n                                             No, quit                     n\n\n\n                                                                                          Grok Build  2.0.15 [unified]\n";
+
+    #[test]
+    fn grok_builds_trust_question_is_read_with_its_letter_keys() {
+        let q = read(GROK_TRUST);
+        assert!(q.certain, "{q:?}");
+        assert_eq!(q.text, "Do you trust the contents of this directory?");
+        assert_eq!(q.about, Some(TRUST_FOLDER));
+        assert_eq!(q.folder.as_deref(), Some(r"C:\work\new-project"));
+        let got: Vec<(&str, &str, bool)> =
+            q.choices.iter().map(|c| (c.key.as_str(), c.label.as_str(), c.marked)).collect();
+        assert_eq!(got, [("y", "Yes, proceed", true), ("n", "No, quit", false)]);
+        assert_eq!(q.choices[0].typed, vec![b"y".to_vec()]);
+        // A line of prose ending in a lone letter is not a menu.
+        assert!(!read("Some text here\nwritten by an agent   a\nand more   b\n").certain);
+    }
 
     #[test]
     fn claude_codes_permission_box_is_read_word_for_word() {
