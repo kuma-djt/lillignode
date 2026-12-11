@@ -149,6 +149,17 @@
     // Only ids still on the record are kept, so the list never grows past it.
     try { localStorage.setItem(SEEN_KEY, JSON.stringify(cards.map((c) => c.id).filter((id) => seenRecs.has(id)))); } catch (_) {}
   }
+  // What this page answered on a record, kept in this browser like what was seen: the state says only that it
+  // was put away, and opening one puts it away too, so accepted and sent back are known only where they were done.
+  const ANSWERED_KEY = "lillignode.answered";
+  const answered = (() => { try { return JSON.parse(localStorage.getItem(ANSWERED_KEY) || "{}"); } catch (_) { return {}; } })();
+  function keepAnswer(c, action, heard) {
+    if (!heard || heard.outcome !== "sent") return;
+    answered[c.id] = action;
+    const ids = new Set((state && state.handoffs ? state.handoffs.cards : []).map((x) => x.id));
+    for (const id of Object.keys(answered)) if (!ids.has(id)) delete answered[id];
+    try { localStorage.setItem(ANSWERED_KEY, JSON.stringify(answered)); } catch (_) {}
+  }
   function markSeen(c) { if (!isNew(c)) return; seenRecs.add(c.id); keepSeen(); boardSign = ""; drawBoard(); drawHeader(); }
   const newCount = (scope) => (state && state.handoffs ? state.handoffs.cards.filter((c) => isNew(c) && cardIn(c, scopeOf(scope))).length : 0);
   // A record that waits is counted in "! N" once seen; while loud it is counted as new instead.
@@ -388,18 +399,23 @@
   need.before(planBtn);
   let planOpen = false;
   function planRows() {
-    const by = new Map();
+    const by = new Map(), vendorOf = (a) => a.vendor || a.kind_name || "Unknown";
     for (const a of state ? state.agents : []) {
-      const v = a.vendor || a.kind_name || "Unknown";
-      if (!by.has(v)) by.set(v, { vendor: v, kinds: new Set(), limit: null });
+      const v = vendorOf(a);
+      if (!by.has(v)) by.set(v, { vendor: v, kinds: new Set(), limit: null, agents: [] });
       const r = by.get(v); r.kinds.add(a.kind_name);
       if (a.running && a.state === "usage-limit") r.limit = a.label + ": " + (a.words || "at its usage limit");
     }
-    // What the hub reads of the plan: the one source, so the two never disagree.
+    // What the hub reads of the plan and of each agent's tokens: the one source, so the two never disagree.
+    const hub = state && state.hub;
     for (const r of by.values()) {
-      const p = state && state.hub && state.hub.plans.find((x) => x.vendor === r.vendor);
+      const p = hub && hub.plans.find((x) => x.vendor === r.vendor);
       if (p && p.known && p.windows.length) r.plan = (p.tier ? p.tier + " · " : "") + Math.round(Math.min(...p.windows.map((w) => w.left_percent))) + "% left";
       else if (p) r.why = p.why;
+    }
+    for (const pr of hub ? hub.projects : []) for (const x of pr.agents) {
+      const a = state.agents.find((y) => y.key === x.agent), r = a && by.get(vendorOf(a));
+      if (r) r.agents.push(x);
     }
     return [...by.values()];
   }
@@ -413,10 +429,26 @@
     if (!planOpen) { if (pop) pop.remove(); return; }
     if (!pop) { pop = h("div", "planpop"); pop.id = "planpop"; pop.setAttribute("role", "dialog"); pop.setAttribute("aria-label", "Usage"); document.body.append(pop); }
     const list = h("div", "grp");
-    for (const r of rows) { const li = h("div", "li"); li.append(h("b", "", r.vendor), h("span", "d", [...r.kinds].join(", ")), h("span", "v" + (r.limit || r.plan ? "" : " d"), planWords(r))); if (r.why && !r.plan) li.title = r.why; list.append(li); }
+    for (const r of rows) {
+      const li = h("div", "li"); li.append(h("b", "", r.vendor), h("span", "d", [...r.kinds].join(", ")), h("span", "v" + (r.limit || r.plan ? "" : " d"), planWords(r)));
+      list.append(li);
+      // Why it is not known, said where it is read, not only on hover.
+      if (r.why && !r.plan && !r.limit) list.append(h("p", "d why", r.why));
+      // Each agent's tokens, as its own program counts them: never added up across programs.
+      for (const x of r.agents) {
+        const t = h("div", "li tok"); t.append(h("span", "", x.name));
+        if (x.tokens == null) t.append(h("span", "v d", "Unknown: " + (x.why || "not reported")));
+        else t.append(h("span", "v", x.tokens.toLocaleString() + " tokens"));
+        list.append(t);
+      }
+    }
     if (!rows.length) list.append(h("p", "d", "No agents yet."));
-    pop.replaceChildren(h("p", "h3", "Usage, as each vendor reports it"), list,
-      h("p", "d", "A plan is shown as its program reports it, the same reading as the hub. A limit shows when an agent's own status report says it reached one."));
+    // With the hub off nothing is read: said once, with the settings file's own problem where that is why.
+    const settings = !state || state.hub ? [] : state.settings_problem
+      ? [h("p", "d why", "The agent hub is off, because the settings file was not used. " + state.settings_problem)]
+      : [h("p", "d why", "The agent hub is off, so plans and tokens are not read. Add \"hub\": true to the settings file, then start Lillignode again.")];
+    pop.replaceChildren(h("p", "h3", "Usage, as each vendor reports it"), list, ...settings,
+      h("p", "d", "A plan and tokens are shown as each program reports them, the same reading as the hub. A limit shows when an agent's own status report says it reached one."));
     const r = planBtn.getBoundingClientRect(); pop.style.top = px(r.bottom) + 6 + "px"; pop.style.right = Math.max(8, px(innerWidth - r.right)) + "px";
   }
   planBtn.addEventListener("click", () => { planOpen = !planOpen; drawPlan(); });
@@ -623,7 +655,7 @@
         // The sign right after the name; the age at the end. Its project is the one open, so no folder.
         const nm = h("span", "nm", a.name);
         // Only the row's insides change: the row itself, and the keyboard on it, stay.
-        row.replaceChildren(ico(progOf(a), a.lead), nm, sign(s), h("span", "sw", WORD[s]), h("span", "grow"), h("span", "age", age));
+        row.replaceChildren(ico(progOf(a), a.lead), nm, sign(s), h("span", "stw", WORD[s]), h("span", "grow"), h("span", "age", age));
         row.title = a.label + (a.helper_of ? ", helper of " + a.helper_of : "") + ": " + (a.words || WORD[s]) + " · " + modelLine(a);
       }
       const before = prevState.get(a.key);
@@ -1137,10 +1169,10 @@
     if (f && state.handoffs && state.handoffs.token) {
       const acts = h("div", "acts");
       // The record sits above the Board, so nothing moves under its buttons: they are taken at once.
-      if (waitsOnYou(c)) acts.append(btn("Accept", "pri", () => hand({ action: "accept", id: c.id, check: c.check }, true).then(closeReview)));
+      if (waitsOnYou(c)) acts.append(btn("Accept", "pri", () => hand({ action: "accept", id: c.id, check: c.check }, true).then((heard) => { keepAnswer(c, "accept", heard); closeReview(); })));
       acts.append(btn("Send back", "sec", () => {
         const box = h("textarea"); box.placeholder = "What to change (optional)"; box.maxLength = 2000;
-        const go = btn("Send back", "pri", () => hand({ action: "send-back", id: c.id, check: c.check, words: box.value }, true).then(closeReview));
+        const go = btn("Send back", "pri", () => hand({ action: "send-back", id: c.id, check: c.check, words: box.value }, true).then((heard) => { keepAnswer(c, "send-back", heard); closeReview(); }));
         const row = h("div", "acts"); row.append(go, btn("Cancel", "qui", closeReview));
         acts.replaceWith(box, row); box.focus();
       }));
@@ -1633,16 +1665,29 @@
     const agents = state.agents.filter((a) => agentIn(a, scope) && stateOf(a) === "done" && !wrote.has(a.key)).map((a) => ({ agent: a, at: a.reported_at || a.text_changed_at }));
     return [...recs, ...agents].sort((x, y) => (y.at || 0) - (x.at || 0));
   }
+  // A record's mark, in the text's colour: unread, opened, accepted here, sent back here. Nothing stopped is in
+  // Done, so it has no mark here.
+  const g16 = (d) => '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + d + "</svg>";
+  const MARK_OF = {
+    new: ['<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="4.5" fill="currentColor"/></svg>', "Not opened yet"],
+    seen: ['<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="3.2" fill="currentColor"/></svg>', "Opened"],
+    accepted: [g16('<path d="m3.6 8.4 3 3 6-6.6"/>'), "Accepted"],
+    back: [g16('<path d="M6.2 4.6H10a3 3 0 0 1 0 6H5.4"/><path d="M8 2.4 5.8 4.6 8 6.8"/>'), "Sent back"],
+  };
+  function recMark(c) {
+    const kind = isNew(c) ? "new" : { accept: "accepted", "send-back": "back" }[answered[c.id]] || "seen";
+    const m = h("span", "mk"); m.dataset.mark = kind; m.title = MARK_OF[kind][1]; m.append(svg(MARK_OF[kind][0])); return m;
+  }
   function donePanel(items) {
     const box = h("div", "work done");
     if (!items.length) box.append(h("p", "empty", "Nothing finished yet" + (here ? " in " + ((projectByKey(here) || {}).name || "this project") : "") + "."));
     for (const it of items) {
       if (it.rec) {
         const c = it.rec, by = cardAgent(c);
-        const li = h("button", "li rec-line"); li.type = "button"; li.title = "Open the full record";
+        const li = h("button", "li rec-line" + (isNew(c) ? " unread" : "")); li.type = "button"; li.title = "Open the full record";
         const t = h("span", "wk"); t.append(h("b", "", recTitle(c)), h("span", "d", (by ? by.name : c.from || "") + (c.extra.finished.path ? " · " + c.extra.finished.path : "")));
         if (isNew(c)) t.firstChild.append(" ", newPill());
-        li.append(sign("done"), t, h("span", "age v", short(since(c.made_at))));
+        li.append(recMark(c), t, h("span", "age v", short(since(c.made_at))));
         li.addEventListener("click", () => recordView(c));
         box.append(li);
       } else {

@@ -10,8 +10,6 @@
   const CHEV = '<svg class="chev" viewBox="0 0 10 10" fill="none" aria-hidden="true"><path d="M3.5 2 6.5 5 3.5 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const CLOCK = '<svg viewBox="0 0 12 12" fill="none" aria-hidden="true"><circle cx="6" cy="6" r="4.6" stroke="currentColor" stroke-width="1.2"/><path d="M6 3.4V6l1.8 1.2" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>';
 
-  // The states a seat names in words beside its sign.
-  const WORDED = ["need", "stop", "unknown", "start", "exit"];
   // A report older than this is drawn faded, with Ask again.
   const OLD_MS = 15 * 60 * 1000;
 
@@ -160,7 +158,8 @@
     pickme.append(sign(a.needs_you ? "need" : st), ico(progOf(a), a.lead), h("span", "nm", a.name));
     pickme.addEventListener("click", () => setScope(scope === a.key ? null : a.key));
     who.append(pickme);
-    const wd = a.needs_you ? "need" : st; if (WORDED.includes(wd)) who.append(h("span", "wd", WORD[wd]));
+    // Every card says its state in a word beside its sign.
+    who.append(h("span", "wd", WORD[a.needs_you ? "need" : st]));
     // A question Lillignode read on its screen, whether or not the agent reported that it waits.
     if (kindOf(a).questions && (a.needs_you || a.question)) who.append(btn("Answer", "sec tiny", () => toggleUnder(a, "ask")));
     const mdl = h("div", "mdlc"), name = a.model_name || a.model;
@@ -173,7 +172,8 @@
     const lft = h("div", "lft"), p = planOf(a);
     if (p && p.known && p.windows.length) { const v = h("span"); v.append(h("b", "", Math.round(tightest(p)) + "%"), document.createTextNode(" left")); lft.append(mini(p, true), v, ago(p)); }
     else lft.append(mini(p, true), unknownWord(p && p.why));
-    row.append(who, mdl, lft); return row;
+    const mrow = h("div", "mrow"); mrow.append(mdl, lft);
+    row.append(who, mrow); return row;
   }
   function toggleUnder(a, what) { under = under && under.key === a.key && under.what === what ? null : { key: a.key, what }; draw(); }
   function underPart(a) {
@@ -272,21 +272,23 @@
 
   // ---------- usage ----------
   function usageBody() {
-    const hub = state.hub, out = [];
-    if (!hub.plans.length) { out.push(h("p", "none", "No plan to read yet.")); }
+    // A strip: the plans side by side (Glance: one list of them), then the tokens.
+    const hub = state.hub, strip = h("div", "ustrip" + (hub.plans.length > 1 ? "" : " one"));
+    if (!hub.plans.length) { strip.append(h("p", "none", "No plan to read yet.")); }
     else if (level === "glance") {
+      const g = h("div");
       for (const p of hub.plans) {
         const r = h("div", "glrow"); r.append(planIco(p), h("b", "", p.kind_name), mini(p, true));
         if (p.known && p.windows.length) { const v = h("span"); v.append(h("b", "", Math.round(tightest(p)) + "%"), document.createTextNode(" left")); r.append(v, ago(p)); }
         else r.append(unknownWord(p.why));
-        out.push(r);
+        g.append(r);
       }
+      strip.append(g);
     } else {
-      const u = h("div", "use"); for (const p of hub.plans) u.append(planBlock(p)); out.push(u);
+      for (const p of hub.plans) strip.append(planBlock(p));
     }
     // Each project's agents and the tokens each ran, as its own program counts them: never added up across programs.
-    out.push(h("div", "sub", "Tokens, per project"));
-    const tok = h("div", "tokens");
+    const tok = h("div", "tokens"); tok.append(h("div", "sub", "Tokens, per project"));
     for (const p of hub.projects) {
       const head = h("div", "tf", p.folder); head.title = p.folder; tok.append(head);
       for (const x of p.agents) {
@@ -300,8 +302,8 @@
       }
     }
     if (!hub.projects.length) tok.append(h("span", "tf", "No project yet."));
-    out.push(tok);
-    return out;
+    strip.append(tok);
+    return strip;
   }
   function levelSwitch() {
     const box = h("span", "lvl");
@@ -399,7 +401,7 @@
     }
     const seats = state.agents.filter(seatMatches);
     const seatsSec = section("seats", "Seats", state.agents.length, "", () => {
-      const box = h("div", "seats");
+      const box = h("div", "seats" + (seats.length === 1 ? " one" : ""));
       for (const a of seats) { box.append(seatRow(a)); if (under && under.key === a.key) box.append(underPart(a)); }
       if (!seats.length) box.append(h("p", "none", state.agents.length ? "No seat matches." : "No agents yet."));
       return box;

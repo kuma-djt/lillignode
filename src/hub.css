@@ -69,9 +69,9 @@ a{color:inherit}
 .help{font:var(--sm);color:var(--muted);padding:2px 2px 8px;max-width:64ch}
 
 /* the page */
-.hub{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);gap:16px 28px;align-items:start;max-width:1180px;padding:16px 20px 28px}
+.hub{display:flex;flex-direction:column;gap:16px;min-width:0;padding:16px 20px 28px}
 .col{display:flex;flex-direction:column;gap:8px;min-width:0}
-.hhead{grid-column:1/-1;display:flex;align-items:center;gap:12px}
+.hhead{display:flex;align-items:center;gap:12px}
 .find{flex:1 1 320px;min-width:0;height:36px;border-radius:var(--r-md);box-shadow:inset 0 0 0 1px var(--line2);display:flex;align-items:center;gap:8px;padding:0 6px 0 10px;color:var(--dim)}
 .find:focus-within{box-shadow:inset 0 0 0 1.5px var(--focus)}
 .find input{flex:1;min-width:0;height:34px;color:var(--text)}
@@ -99,11 +99,12 @@ a{color:inherit}
 .cmd{font:600 11px/16px var(--mono);color:var(--muted);height:20px;padding:0 6px;border-radius:10px;box-shadow:inset 0 0 0 1px var(--line2);display:inline-flex;align-items:center;white-space:nowrap}
 .sb{padding:0 0 10px}
 
-/* seats: who | its model | what is left on its plan */
-.seats{display:flex;flex-direction:column;gap:2px}
-.seat{display:grid;grid-template-columns:minmax(0,1fr) auto minmax(104px,auto);grid-template-areas:"who mdl left";gap:6px 12px;align-items:center;min-height:44px;padding:4px 8px;border-radius:var(--r-md)}
-.seat.on{background:var(--sel)}
-.seat .who{grid-area:who;display:flex;align-items:center;gap:8px;min-width:0}
+/* seats: a band of cards, as many across as fit; each card is who and its word, then its model and what is left */
+.seats{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:10px}
+.seats.one{grid-template-columns:minmax(min(300px,100%),480px)}
+.seat{display:flex;flex-direction:column;gap:8px;padding:10px 12px;border-radius:var(--r-md);box-shadow:inset 0 0 0 1px var(--line);min-width:0}
+.seat.on{background:var(--sel);box-shadow:inset 0 0 0 1px var(--line2)}
+.seat .who{display:flex;align-items:center;gap:8px;min-width:0}
 .seat .who .pickme{display:flex;align-items:center;gap:8px;min-width:0;height:32px;border-radius:var(--r-sm);text-align:left}
 .seat .who .nm{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:2.5em}
 .seat .who .wd{overflow:hidden;text-overflow:ellipsis;min-width:0}
@@ -111,11 +112,12 @@ a{color:inherit}
 .seat .who .kd{font:var(--xs);color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .seat.needs .who .wd{color:var(--text);font-weight:600}
 .seat.exited .who .pickme,.seat.exited .mdlc{opacity:.55}
-.seat .mdlc{grid-area:mdl;min-width:0}
-.seat .lft{grid-area:left;display:flex;align-items:center;gap:6px;justify-content:flex-end;font:var(--xs);color:var(--muted);white-space:nowrap}
+.seat .mrow{display:flex;align-items:center;gap:8px;justify-content:space-between;flex-wrap:wrap;min-width:0}
+.seat .mdlc{min-width:0;max-width:100%}
+.seat .lft{display:flex;align-items:center;gap:6px;font:var(--xs);color:var(--muted);white-space:nowrap}
 .seat .lft b{color:var(--text);font-weight:600}
-.seat.missing{grid-template-areas:"who act act";grid-template-columns:minmax(0,1fr) auto auto}
-.seat .act{grid-area:act;display:flex;gap:8px;align-items:center;justify-content:flex-end}
+.seat.missing{box-shadow:none;outline:1px dashed rgba(var(--rgb),.3);outline-offset:-1px}
+.seat .act{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 .mchip{height:26px;max-width:100%;padding:0 6px;border-radius:var(--r-sm);box-shadow:inset 0 0 0 1px var(--line2);display:inline-flex;align-items:center;gap:5px;font:600 12px/16px var(--mono);color:var(--text);white-space:nowrap}
 .mchip .m{overflow:hidden;text-overflow:ellipsis}
 button.mchip:hover,.mchip.on{background:var(--sel)}
@@ -139,7 +141,7 @@ button.unkw{border-radius:var(--r-sm);padding:0 2px}
 button.unkw:hover{background:var(--hover)}
 
 /* under a seat: the model choice, a question, setting it up */
-.under{margin:2px 0 8px 32px;border-radius:var(--r-md);box-shadow:inset 0 0 0 1px var(--line2);padding:10px 12px;display:flex;flex-direction:column;gap:8px;background:rgba(var(--rgb),.02);min-width:0}
+.under{grid-column:1/-1;border-radius:var(--r-md);box-shadow:inset 0 0 0 1px var(--line2);padding:10px 12px;display:flex;flex-direction:column;gap:8px;background:rgba(var(--rgb),.02);min-width:0}
 .under .plan{display:flex;flex-direction:column;gap:4px;padding-bottom:8px;border-bottom:1px solid var(--line)}
 .opt{display:grid;grid-template-columns:16px auto 1fr;gap:0 10px;align-items:center;min-height:30px;padding:4px 6px;border-radius:var(--r-sm);text-align:left;width:100%}
 .opt:hover{background:var(--hover)}
@@ -159,11 +161,13 @@ button.unkw:hover{background:var(--hover)}
 .ownbtn{font:600 12px var(--mono);color:var(--muted)}
 .line{font:600 12px/18px var(--mono);overflow-wrap:anywhere;padding:6px 8px;border-radius:var(--r-sm);background:var(--faint)}
 
-/* usage: per plan, then cost per project */
+/* usage: a strip, the plans side by side, then tokens by agent */
+.ustrip{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(340px,100%),1fr));gap:14px 28px;align-items:start}
+.ustrip.one{grid-template-columns:minmax(min(340px,100%),480px)}
+.ustrip>*{min-width:0}
 .lvl{display:inline-flex;gap:2px;padding:2px;border-radius:var(--r-sm);box-shadow:inset 0 0 0 1px var(--line)}
 .lvl button{height:22px;padding:0 8px;border-radius:4px;font:var(--xs);color:var(--dim)}
 .lvl button[aria-pressed="true"]{background:var(--sel);color:var(--text);font-weight:600}
-.use{display:flex;flex-direction:column;gap:14px}
 .ub{display:flex;flex-direction:column;gap:5px}
 .uh{display:flex;align-items:center;gap:8px;font:var(--sm);color:var(--muted);flex-wrap:wrap}
 .uh b{color:var(--text);font-weight:600}
@@ -182,7 +186,6 @@ button.unkw:hover{background:var(--hover)}
 .glrow b{color:var(--text);font-weight:600}
 .tokens{display:flex;flex-direction:column;gap:2px;font:var(--sm);color:var(--muted)}
 .tokens .tf{margin-top:6px;color:var(--text);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.tokens .tf:first-child{margin-top:0}
 .trow{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:8px;align-items:center;min-height:26px;padding-left:4px}
 .trow .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .trow .v{text-align:right;white-space:nowrap}
@@ -190,7 +193,9 @@ button.unkw:hover{background:var(--hover)}
 .win>span:first-child{overflow-wrap:anywhere}
 .sub{font:var(--xs);color:var(--dim);padding-top:4px}
 
-/* what a seat has */
+/* what a seat has: its sections in as many columns as fit */
+.mas{columns:380px 3;column-gap:28px}
+.mas>.sec{break-inside:avoid}
 .it{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 12px;align-items:baseline;padding:4px 6px;border-radius:var(--r-sm)}
 .it .nm{font-weight:600;overflow-wrap:anywhere}
 .it .d{font:var(--sm);color:var(--muted);grid-column:1}
@@ -203,24 +208,17 @@ button.unkw:hover{background:var(--hover)}
 .filetext{font:12px/18px var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;max-height:320px;overflow:auto;padding:8px 10px;margin:2px 0 6px;border-radius:var(--r-sm);background:var(--faint);color:var(--muted)}
 button.cmd:hover{background:var(--hover);color:var(--text)}
 
-/* narrower: one column at 1099, the seat row wraps at 519 */
-@media (max-width:1099px){.hub{grid-template-columns:minmax(0,1fr)}}
+/* narrower */
 @media (max-width:767px){
   .hub{padding:12px 12px 24px}
   .hdr{padding:0 12px}
   .hdr .bname,.hdr .sl{display:none}
   .gl .lbl{display:none}
-  .under{margin-left:0}
 }
 @media (max-width:519px){
   .hhead{flex-wrap:wrap}
   .find{flex-basis:100%}
   .sh .src{display:none}
-  .seat{display:flex;flex-wrap:wrap;gap:6px 10px;padding:6px 8px}
-  .seat .who{flex:1 1 100%}
-  .seat .mdlc{flex:0 1 auto}
-  .seat .lft{flex:1 0 auto;margin-left:auto}
-  .seat .act{flex:1 1 100%;justify-content:flex-start;padding-left:26px;flex-wrap:wrap}
   .gl{gap:6px;padding:0 6px}
   .gl .mini{width:18px}
   .win{grid-template-columns:44px minmax(30px,1fr) 64px}

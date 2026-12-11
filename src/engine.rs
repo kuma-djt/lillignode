@@ -630,6 +630,9 @@ const REPEATED: &str = "a card that repeats one already taken in was refused";
 pub struct Engine<B: AgentBackend> {
     /// The open agents and what became of each.
     pub ws: Workspace<B>,
+    /// What is wrong with the settings file, for the whole run: the file is
+    /// read once, at the start.
+    pub settings_problem: Option<String>,
     /// At most one question is open.
     question: Option<Question>,
     /// Questions asked so far in this run; the next id.
@@ -755,6 +758,7 @@ impl<B: AgentBackend> Engine<B> {
         let room = Room { one: ws.size(), two: None };
         Self {
             ws,
+            settings_problem: None,
             question: None,
             asked: 0,
             closing: false,
@@ -2876,6 +2880,7 @@ impl<B: AgentBackend> Engine<B> {
                 .hub
                 .as_ref()
                 .map(|h| crate::hub::HubCopy { projects: self.project_tokens(&h.tokens), ..h.copy.clone() }),
+            settings_problem: self.settings_problem.clone(),
             helper: self.helper.as_ref().map(|h| {
                 let name = std::path::Path::new(h.command())
                     .file_name()

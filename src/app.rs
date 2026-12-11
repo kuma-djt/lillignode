@@ -648,6 +648,7 @@ impl<B: AgentBackend> App<B> {
             ws.supervise_claude(supervisor);
         }
         let mut engine = Engine::new(ws);
+        engine.settings_problem = config_problem.clone();
         // The connector, before any agent is started, so restored agents are given it too.
         if let (Ok(dir), true) = (&state_dir, config.connector && config.handoffs) {
             if let Ok(exe) = std::env::current_exe() {
@@ -7579,8 +7580,12 @@ Cost",
         std::fs::write(dir.join(crate::config::FILE), r#"{"cost_warning_tokens": 500000}"#).unwrap();
         let (config, problem) = crate::config::load(&dir);
         std::fs::remove_dir_all(&dir).ok();
-        let fix = "Page off; to fix settings: add \"cost\": true, or take out \"cost_warning_tokens\", which needs it.";
+        let fix = "Settings not used; to fix: add \"cost\": true, or take out \"cost_warning_tokens\", which needs it.";
         assert!(problem.as_deref().unwrap().starts_with(fix), "{problem:?}");
+        // It says what the defaults leave on and off, as they are.
+        let said = problem.as_deref().unwrap();
+        let defaults = "the page is on, at port 7501, the agent hub is off, and tokens are not read";
+        assert!(said.contains(defaults), "{said}");
         let mut app = App::launch(
             Fake::default(),
             Size { rows: 5, cols: 40 },
@@ -7615,6 +7620,9 @@ Cost",
         app.on_key(press(KeyCode::Esc));
         assert!(!app.notice_text().unwrap_or_default().contains("settings file"));
         assert!(app.start_problems[0].starts_with(fix));
+        // The page is told for the whole run: it has no menu key to see it go.
+        let copied = app.engine.copy(std::time::SystemTime::now()).settings_problem;
+        assert!(copied.as_deref().is_some_and(|p| p.starts_with(fix)), "{copied:?}");
     }
 
     #[test]
