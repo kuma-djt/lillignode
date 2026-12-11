@@ -309,6 +309,7 @@
     const one = scope && state.agents.find((a) => a.key === scope);
     const ids = []; for (const inv of invs) for (const s of inv.sections) if (!ids.some((x) => x.id === s.id)) ids.push({ id: s.id, title: s.title });
     if (!invs.length) return [h("p", "none", scope ? "Nothing read for this seat yet." : "Nothing read yet.")];
+    // A section Find hides is null, not left out, so the others keep their places.
     return ids.map(({ id, title }) => {
       const parts = invs.map((inv) => ({ agent: state.agents.find((a) => a.key === inv.agent), s: inv.sections.find((x) => x.id === id) })).filter((x) => x.s);
       const known = parts.filter((x) => !x.s.problem), unknown = parts.length - known.length;
@@ -333,7 +334,7 @@
         if (unknown) { const r = h("div", "it"); r.append(unknownWord(help)); out.push(r); }
         return out;
       }, { acts, help });
-    }).filter(Boolean).concat(one && teams && teams.about ? [filesPart(one)] : []);
+    }).concat(one && teams && teams.about ? [filesPart(one)] : []);
   }
   // The files it reads, each readable here as text: what About showed, read only.
   function filesPart(a) {
@@ -372,6 +373,8 @@
   }
 
   // ---------- drawing ----------
+  let cols = 0;
+  const colsFor = (e) => Math.max(1, Math.min(3, Math.floor((e.clientWidth + 28) / 408)));
   function draw() {
     if (!state) return;
     // The field being typed in keeps its place through a redraw.
@@ -397,7 +400,13 @@
     const useSec = section("usage", "Usage", "", "", usageBody, {
       help: "Each plan as its program reports it, with as many windows as it reports. The mark on a bar is how far through the window it is; hatching is use ahead of that pace. A report older than 15 minutes is faded: Ask again reads it again. Tokens are each agent's conversation as its own program counts them; programs count differently, so they are never added up. A cost in dollars shows only for a seat billed per use. Unknown is not reported, never zero." });
     left.replaceChildren(seatsSec, useSec);
-    right.replaceChildren(...inventoryParts());
+    // Its things in fixed columns, as many 380px ones as fit, up to three. A section's column is its place in
+    // the list, so one opening or closing never moves another.
+    cols = colsFor(right);
+    const boxes = Array.from({ length: cols }, () => h("div", "mcol"));
+    inventoryParts().forEach((p, i) => { if (p) boxes[i % cols].append(p); });
+    right.style.gridTemplateColumns = "repeat(" + cols + ", minmax(0, 1fr))";
+    right.replaceChildren(...boxes);
     $("all").textContent = shut.size ? "Open all" : "Close all";
     // An open note near the left edge is moved right until it is all on screen.
     const note = document.querySelector(".note"), nb = note && note.getBoundingClientRect();
@@ -412,6 +421,8 @@
   function readTeams() { return fetch("teams", { cache: "no-store" }).then((r) => r.json()).then((t) => { teams = t; draw(); }).catch(() => {}); }
 
   $("mark").append(svg(MARK));
+  // Its things are drawn again only when the number of columns that fit changes.
+  new ResizeObserver(() => { if (colsFor($("right")) !== cols) draw(); }).observe($("right"));
   $("find").addEventListener("input", (e) => { find = e.target.value.trim().toLowerCase(); draw(); });
   $("all").addEventListener("click", () => {
     const ids = [...document.querySelectorAll("section.sec")].map((s) => s.dataset.section);

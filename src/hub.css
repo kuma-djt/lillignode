@@ -192,9 +192,9 @@ button.mchip:hover,.mchip.on{background:var(--sel)}
 .win>span:first-child{overflow-wrap:anywhere}
 .sub{font:var(--xs);color:var(--dim);padding-top:4px}
 
-/* what a seat has: its sections in as many columns as fit */
-.mas{columns:380px 3;column-gap:28px}
-.mas>.sec{break-inside:avoid}
+/* what a seat has: its sections in fixed columns, as many as fit (hub.js places them) */
+.mas{display:grid;column-gap:28px;align-items:start}
+.mcol{display:flex;flex-direction:column;min-width:0}
 .it{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 12px;align-items:baseline;padding:4px 6px;border-radius:var(--r-sm)}
 .it .nm{font-weight:600;overflow-wrap:anywhere}
 .it .d{font:var(--sm);color:var(--muted);grid-column:1}
