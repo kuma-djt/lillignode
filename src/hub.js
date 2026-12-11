@@ -15,7 +15,6 @@
 
   let state = null, teams = null, heardAt = Date.now();
   let find = "", scope = Number(new URLSearchParams(location.search).get("seat")) || null;
-  let level = localStorage.getItem("hub-level") === "glance" ? "glance" : "detail";
   const shut = new Set(JSON.parse(localStorage.getItem("hub-shut") || "[]"));
   const more = new Set();
   let noteOpen = null; // the one "?" note open, by its id
@@ -280,21 +279,10 @@
 
   // ---------- usage ----------
   function usageBody() {
-    // A strip: the plans side by side (Glance: one list of them), then the tokens.
+    // A strip: the plans side by side, then the tokens.
     const hub = state.hub, strip = h("div", "ustrip" + (hub.plans.length > 1 ? "" : " one"));
-    if (!hub.plans.length) { strip.append(h("p", "none", "No plan to read yet.")); }
-    else if (level === "glance") {
-      const g = h("div");
-      for (const p of hub.plans) {
-        const r = h("div", "glrow"); r.append(planIco(p), h("b", "", p.kind_name), mini(p, true));
-        if (p.known && p.windows.length) { const v = h("span"); v.append(h("b", "", Math.round(tightest(p)) + "%"), document.createTextNode(" left")); r.append(v, ago(p)); }
-        else r.append(unknownWord(p.why));
-        g.append(r);
-      }
-      strip.append(g);
-    } else {
-      for (const p of hub.plans) strip.append(planBlock(p));
-    }
+    if (!hub.plans.length) strip.append(h("p", "none", "No plan to read yet."));
+    for (const p of hub.plans) strip.append(planBlock(p));
     // Each project's agents and the tokens each ran, as its own program counts them: never added up across programs.
     const tok = h("div", "tokens"); tok.append(h("div", "sub", "Tokens, per project"));
     for (const p of hub.projects) {
@@ -312,14 +300,6 @@
     if (!hub.projects.length) tok.append(h("span", "tf", "No project yet."));
     strip.append(tok);
     return strip;
-  }
-  function levelSwitch() {
-    const box = h("span", "lvl");
-    for (const [k, w] of [["glance", "Glance"], ["detail", "Detail"]]) {
-      const b = h("button", "", w); b.type = "button"; b.setAttribute("aria-pressed", String(level === k));
-      b.addEventListener("click", () => { level = k; localStorage.setItem("hub-level", k); draw(); }); box.append(b);
-    }
-    return box;
   }
 
   // ---------- what a seat has ----------
@@ -414,7 +394,7 @@
       if (!seats.length) box.append(h("p", "none", state.agents.length ? "No seat matches." : "No agents yet."));
       return box;
     }, { help: "Each agent here, its model, and what is left on its plan. Every seat has the same two model buttons; the \"?\" beside them says how Switch now works for that agent. Pick a seat to see its own things." });
-    const useSec = section("usage", "Usage", "", "", usageBody, { acts: [levelSwitch()],
+    const useSec = section("usage", "Usage", "", "", usageBody, {
       help: "Each plan as its program reports it, with as many windows as it reports. The mark on a bar is how far through the window it is; hatching is use ahead of that pace. A report older than 15 minutes is faded: Ask again reads it again. Tokens are each agent's conversation as its own program counts them; programs count differently, so they are never added up. A cost in dollars shows only for a seat billed per use. Unknown is not reported, never zero." });
     left.replaceChildren(seatsSec, useSec);
     right.replaceChildren(...inventoryParts());
@@ -438,7 +418,7 @@
     if (shut.size) shut.clear(); else ids.forEach((id) => shut.add(id));
     localStorage.setItem("hub-shut", JSON.stringify([...shut])); draw();
   });
-  $("glance").addEventListener("click", () => { shut.delete("usage"); level = "detail"; localStorage.setItem("hub-level", level); draw(); document.querySelector('[data-section="usage"]').scrollIntoView({ block: "start", behavior: "smooth" }); });
+  $("glance").addEventListener("click", () => { shut.delete("usage"); draw(); document.querySelector('[data-section="usage"]').scrollIntoView({ block: "start", behavior: "smooth" }); });
   $("need").addEventListener("click", () => { const a = state.agents.find((x) => x.needs_you); if (!a) return; shut.delete("seats"); under = { key: a.key, what: "ask" }; draw(); const r = document.querySelector('.seat[data-agent="' + a.key + '"]'); if (r) r.scrollIntoView({ block: "center" }); });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && noteOpen) { noteOpen = null; draw(); }
