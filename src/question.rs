@@ -608,13 +608,13 @@ fn trust_asked(above: &[&str], choices: &[(u32, String, usize)]) -> Option<(usiz
             && t.contains('?')
             && ["folder", "files", "project", "workspace", "directory"].iter().any(|w| t.contains(w))
     })?;
-    // The folder written out nearest below the question, else above it.
+    // The folder written out nearest below the question, else above it. A
+    // Windows path may hold spaces; a line starting with / or ~ may not, so
+    // a sentence or a command is not taken for one.
     let path = |l: &String| {
         let b = l.as_bytes();
-        !l.contains(' ')
-            && (l.starts_with('/')
-                || l.starts_with('~')
-                || (b.len() > 2 && b[0].is_ascii_alphabetic() && b[1] == b':'))
+        let drive = b.len() > 2 && b[0].is_ascii_alphabetic() && b[1] == b':';
+        (drive && b[2] == b'\\') || (!l.contains(' ') && (drive || l.starts_with('/') || l.starts_with('~')))
     };
     let folder = above[at..]
         .iter()
@@ -673,6 +673,10 @@ mod tests {
         assert_eq!(q.about, Some(TRUST_FOLDER));
         assert_eq!(q.folder.as_deref(), Some(r"C:\work\new-project"));
         assert_eq!(q.choices.iter().map(|c| c.key.as_str()).collect::<Vec<_>>(), ["y", "n"]);
+        // A folder whose name has a space, as the page makes one from a project's name.
+        let mut spaced = rows.clone();
+        spaced[12] = pad(76, r"C:\work\seats two");
+        assert_eq!(read(&spaced.join("\n")).folder.as_deref(), Some(r"C:\work\seats two"));
         // Letter-keyed lines high on a screen that has more text below them are not a menu.
         let mut busy = rows.clone();
         busy[30] = "an agent wrote this line".into();
