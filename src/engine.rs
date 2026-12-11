@@ -2828,8 +2828,8 @@ impl<B: AgentBackend> Engine<B> {
         let entries = self.ws.entries();
         let agents = entries
             .iter()
-            .map(|e| (e, self.model_shown(e)))
-            .map(|(e, model)| AgentCopy {
+            .map(|e| (e, self.model_shown(e), asking_question(e)))
+            .map(|(e, model, question)| AgentCopy {
                 key: e.key(),
                 name: e.name(),
                 folder: e.saved.folder.clone(),
@@ -2869,7 +2869,16 @@ impl<B: AgentBackend> Engine<B> {
                         .map(|(_, l)| l.strip_prefix(FOR_INFORMATION).unwrap_or(l).to_string())
                         .collect()
                 }),
-                question: asking_question(e),
+                // A program that reports nothing (or Unknown) but shows a question Lillignode
+                // reads waits on the person: its state and words say so, as `needs_you` does.
+                status: match (e.reported(), &question) {
+                    (None | Some(AgentStatus::Unknown(_)), Some(_)) => {
+                        Some(AgentStatus::NeedsYou(Some(crate::status::Kind::Question)))
+                    }
+                    (reported, _) => reported,
+                },
+                needs_you: e.needs_you().or_else(|| question.as_ref().map(|_| None)),
+                question,
                 // Only while the agent's status is still the one the line was about.
                 catch_up: self
                     .lead
@@ -2878,8 +2887,6 @@ impl<B: AgentBackend> Engine<B> {
                     .filter(|(asked_as, _)| *asked_as == lead_status_word(e))
                     .map(|(_, c)| c.clone()),
                 program: e.status.clone(),
-                status: e.reported(),
-                needs_you: e.needs_you().or_else(|| asking_question(e).map(|_| None)),
                 needs_you_since: e.track.needs_you_since().filter(|_| e.is_running()),
                 reported_at: e.track.reported_at().filter(|_| e.is_running()),
                 screen_changed_at: e.term.screen_changed_at(),
@@ -5510,6 +5517,11 @@ mod tests {
         let copy = e.copy(SystemTime::now());
         let c = copy.agent(a).unwrap();
         assert_eq!(c.needs_you, Some(None), "Needs you, though it reported nothing");
+        assert_eq!(
+            c.status,
+            Some(AgentStatus::NeedsYou(Some(crate::status::Kind::Question))),
+            "its state and words say so too, not Unknown"
+        );
         assert_eq!(
             c.question.as_ref().map(|q| q.text.as_str()),
             Some("Do you trust the contents of this directory?"),
