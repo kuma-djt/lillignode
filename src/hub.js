@@ -1,7 +1,7 @@
 "use strict";
 // The agent hub: it reads the state Lillignode publishes and draws it. What an agent
 // wrote goes on the page as text, never as markup. A figure not reported says Unknown;
-// a sentence that explains sits behind the "?" of its section.
+// a sentence that explains opens from the "?" of its section, over the page.
 (() => {
   const $ = (id) => document.getElementById(id);
   const h = (tag, cls, words) => { const e = document.createElement(tag); if (cls) e.className = cls; if (words != null) e.textContent = words; return e; };
@@ -17,7 +17,8 @@
   let find = "", scope = Number(new URLSearchParams(location.search).get("seat")) || null;
   let level = localStorage.getItem("hub-level") === "glance" ? "glance" : "detail";
   const shut = new Set(JSON.parse(localStorage.getItem("hub-shut") || "[]"));
-  const helpOpen = new Set(), more = new Set();
+  const more = new Set();
+  let noteOpen = null; // the one "?" note open, by its id
   let under = null; // { key, what: "pick" | "ask" | "setup" }
   const files = new Map(); // seat key → the files it reads, as the about answer lists them
   const fileText = new Map(); // "key/i" → the text of one, once read
@@ -25,6 +26,15 @@
 
   function sign(s) { const e = h("span", "sg" + (s === "work" ? " work" : s === "start" ? " start" : "")); e.title = WORD[s]; e.append(svg(SIGN[s])); return e; }
   function ico(prog, lead) { const e = h("span", "ico"); e.append(svg(PROG[prog])); if (lead) e.append(svg(HAT(10))); return e; }
+  // A "?" and, while it is open, its note: over the page just under the "?", so nothing on the page moves.
+  function qmark(id, label, words) {
+    const w = h("span", "qwrap"), q = h("button", "qmark", "?"); q.type = "button";
+    q.setAttribute("aria-label", label); q.setAttribute("aria-expanded", String(noteOpen === id));
+    q.addEventListener("click", () => { noteOpen = noteOpen === id ? null : id; draw(); });
+    w.append(q);
+    if (noteOpen === id) { const n = h("p", "help note", words); n.setAttribute("role", "note"); w.append(n); }
+    return w;
+  }
   function btn(words, cls, act, title) { const b = h("button", "btn " + cls, words); b.type = "button"; if (title) b.title = title; b.addEventListener("click", act); return b; }
   const now = () => (state ? state.taken_at + (Date.now() - heardAt) : Date.now());
   function short(ms) { const s = Math.max(0, Math.floor(ms / 1000)); return s < 45 ? "now" : s < 3600 ? Math.round(s / 60) + "m" : s < 86400 ? Math.floor(s / 3600) + "h " + Math.round((s % 3600) / 60) + "m" : Math.round(s / 86400) + "d"; }
@@ -126,13 +136,8 @@
     tg.addEventListener("click", () => { if (shut.has(id)) shut.delete(id); else shut.add(id); localStorage.setItem("hub-shut", JSON.stringify([...shut])); draw(); });
     head.append(tg);
     for (const e of (extra && extra.acts) || []) head.append(e);
-    if (extra && extra.help) {
-      const q = h("button", "qmark", "?"); q.type = "button"; q.setAttribute("aria-label", "About " + title); q.setAttribute("aria-expanded", String(helpOpen.has(id)));
-      q.addEventListener("click", () => { if (helpOpen.has(id)) helpOpen.delete(id); else helpOpen.add(id); draw(); });
-      head.append(q);
-    }
+    if (extra && extra.help) head.append(qmark(id, "About " + title, extra.help));
     s.append(head);
-    if (extra && extra.help && helpOpen.has(id)) s.append(h("p", "help", extra.help));
     if (open) { const b = h("div", "sb"); b.append(...[].concat(body())); s.append(b); }
     return s;
   }
@@ -237,12 +242,8 @@
       const m = chosenNow(); if (!m) { said("Type a model's name first. Nothing was changed."); return; }
       sendTo(a, { next_model: m }, "Keeping " + m + " for " + a.name + "'s next start.", "keep a model for its next start").then(() => { under = null; chosen.delete(a.key); draw(); });
     }));
-    const q = h("button", "qmark", "?"); q.type = "button"; q.setAttribute("aria-label", "How Switch now works for " + a.name);
-    q.setAttribute("aria-expanded", String(helpOpen.has("switch-" + a.key)));
-    q.addEventListener("click", () => { const id = "switch-" + a.key; if (helpOpen.has(id)) helpOpen.delete(id); else helpOpen.add(id); draw(); });
-    acts.append(h("span", "grow"), q, btn("Cancel", "qui", () => { under = null; chosen.delete(a.key); draw(); }));
+    acts.append(h("span", "grow"), qmark("switch-" + a.key, "How Switch now works for " + a.name, switchHelp(a)), btn("Cancel", "qui", () => { under = null; chosen.delete(a.key); draw(); }));
     box.append(acts);
-    if (helpOpen.has("switch-" + a.key)) box.append(h("p", "help", switchHelp(a)));
     if (runs == null && !names.length) box.append(h("p", "help", modelWord(a) || "Its model was not read."));
     return box;
   }
@@ -418,6 +419,9 @@
     left.replaceChildren(seatsSec, useSec);
     right.replaceChildren(...inventoryParts());
     $("all").textContent = shut.size ? "Open all" : "Close all";
+    // An open note near the left edge is moved right until it is all on screen.
+    const note = document.querySelector(".note"), nb = note && note.getBoundingClientRect();
+    if (nb && nb.left < 8) note.style.right = (parseFloat(getComputedStyle(note).right) + nb.left - 8) + "px";
     if (focusKey) { const back = document.querySelector('[data-focus="' + focusKey + '"]'); if (back) { back.focus(); if (caret != null) back.setSelectionRange(caret, caret); } }
   }
 
@@ -436,7 +440,12 @@
   });
   $("glance").addEventListener("click", () => { shut.delete("usage"); level = "detail"; localStorage.setItem("hub-level", level); draw(); document.querySelector('[data-section="usage"]').scrollIntoView({ block: "start", behavior: "smooth" }); });
   $("need").addEventListener("click", () => { const a = state.agents.find((x) => x.needs_you); if (!a) return; shut.delete("seats"); under = { key: a.key, what: "ask" }; draw(); const r = document.querySelector('.seat[data-agent="' + a.key + '"]'); if (r) r.scrollIntoView({ block: "center" }); });
-  document.addEventListener("keydown", (e) => { if (e.key === "/" && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); $("find").focus(); } });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && noteOpen) { noteOpen = null; draw(); }
+    if (e.key === "/" && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); $("find").focus(); }
+  });
+  // A press anywhere but on a "?" or its note puts the note away.
+  document.addEventListener("click", (e) => { if (noteOpen && !e.target.closest(".qwrap")) { noteOpen = null; draw(); } });
   (function loop() { read().finally(() => setTimeout(loop, 3000)); })();
   readTeams(); setInterval(readTeams, 30000);
 })();

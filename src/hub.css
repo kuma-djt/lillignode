@@ -67,6 +67,9 @@ a{color:inherit}
 .qmark{width:20px;height:20px;border-radius:50%;box-shadow:inset 0 0 0 1px var(--line2);color:var(--muted);font:600 11px/20px var(--ui);flex:none;text-align:center}
 .qmark:hover,.qmark[aria-expanded="true"]{background:var(--sel);color:var(--text)}
 .help{font:var(--sm);color:var(--muted);padding:2px 2px 8px;max-width:64ch}
+/* a "?" note: over the page, just under its "?", so opening it moves nothing */
+.qwrap{position:relative;display:inline-flex;flex:none}
+.help.note{position:absolute;top:calc(100% + 6px);right:-4px;z-index:20;width:max-content;max-width:min(360px,calc(100vw - 24px));padding:10px 12px;border-radius:var(--r-md);background:#1A1B1E;box-shadow:inset 0 0 0 1px var(--line2),0 8px 24px rgba(0,0,0,.45);color:var(--text);text-align:left;white-space:normal}
 
 /* the page */
 .hub{display:flex;flex-direction:column;gap:16px;min-width:0;padding:16px 20px 28px}
