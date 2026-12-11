@@ -244,10 +244,15 @@ pub fn read(screen: &str) -> Question {
     let trust = trust_asked(&lines[trust_from..first], &choices);
     let above = first.saturating_sub(QUESTION_WITHIN);
     let q_at = (above..first).rev().find(|i| plain(lines[*i]).ends_with('?'));
-    let q_at = match (q_at, &trust) {
-        (Some(at), _) => at,
-        (None, Some((at, _))) => *at + trust_from,
-        (None, None) => return unreadable(),
+    // With no line that asks, the heading over its options is shown as its words (Codex's update
+    // menu), but the menu is not read with certainty: nothing in it is chosen for the person.
+    let (q_at, certain) = match (q_at, &trust) {
+        (Some(at), _) => (at, true),
+        (None, Some((at, _))) => (*at + trust_from, true),
+        (None, None) => match heading_above(&lines, first) {
+            Some(at) => (at, false),
+            None => return unreadable(),
+        },
     };
     let text = match (&trust, plain(lines[q_at])) {
         // Its question inside a longer sentence: the sentence up to its question mark.
@@ -258,8 +263,10 @@ pub fn read(screen: &str) -> Question {
             .unwrap_or(line),
         (_, line) => line,
     };
-    // Up to six lines above the question, without the rules a box is drawn with.
-    let context: Vec<String> = lines[q_at.saturating_sub(6)..q_at]
+    // Up to six lines above the question, or for a heading the lines under it, without the rules a
+    // box is drawn with.
+    let around = if certain { &lines[q_at.saturating_sub(6)..q_at] } else { &lines[q_at + 1..first] };
+    let context: Vec<String> = around
         .iter()
         .map(|l| plain(l))
         .filter(|l| !l.is_empty() && !l.chars().all(|c| "─╌━═-_~ ".contains(c)))
@@ -280,13 +287,17 @@ pub fn read(screen: &str) -> Question {
         .collect();
     let text = cut(&text);
     let folder = trust.as_ref().and_then(|(_, folder)| folder.clone());
-    let check = crate::handoff::check(&format!(
-        "{}\n{text}\n{}",
-        context.join("\n"),
-        choices.iter().map(|c| format!("{}={}", c.key, c.label)).collect::<Vec<_>>().join("\n")
-    ));
+    let check = if certain {
+        crate::handoff::check(&format!(
+            "{}\n{text}\n{}",
+            context.join("\n"),
+            choices.iter().map(|c| format!("{}={}", c.key, c.label)).collect::<Vec<_>>().join("\n")
+        ))
+    } else {
+        String::new()
+    };
     Question {
-        certain: true,
+        certain,
         text,
         context,
         choices,
@@ -296,6 +307,21 @@ pub fn read(screen: &str) -> Question {
         by_arrows: false,
         cursor: None,
     }
+}
+
+/// The first line of the lines just over a menu's options, set apart by a
+/// blank line or a rule: the heading a menu sits under when no line asks.
+fn heading_above(lines: &[&str], first: usize) -> Option<usize> {
+    let text = |i: usize| {
+        let t = plain(lines[i]);
+        !t.is_empty() && !t.chars().all(|c| "─╌━═-_~╭╮╰╯ ".contains(c))
+    };
+    let from = first.saturating_sub(QUESTION_WITHIN);
+    let mut top = (from..first).rev().find(|i| text(*i))?;
+    while top > from && text(top - 1) {
+        top -= 1;
+    }
+    Some(top)
 }
 
 /// What a question is about when its options are buttons on the agent's own
@@ -625,6 +651,10 @@ fn trust_asked(above: &[&str], choices: &[(u32, String, usize)]) -> Option<(usiz
     Some((at, folder))
 }
 
+/// Codex 0.175.0's update menu at its start, as its screen showed it.
+#[cfg(test)]
+pub(crate) const CODEX_UPDATE: &str = "\r\n  Update available \u{b7} 0.175.0 \u{2192} 0.177.0\r\n  Release notes: https://github.com/openai/codex/releases/latest\r\n\r\n\u{203a} 1. Update now (runs `powershell -ExecutionPolicy Bypass -c '$env:CODEX_NON_INTERACTIVE=1; irm https://chatgpt.com/codex/install.ps1 | iex'`)\r\n  2. Skip\r\n  3. Skip until next version\r\n\r\n  enter continue \u{b7} esc skip\r\n";
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -844,6 +874,23 @@ mod tests {
         assert!(!read(&old).certain);
         // No options at all.
         assert!(!read("It says it needs you.\n").certain);
+    }
+
+    /// Codex 0.175.0's update menu at its start, as it was seen: no line ends in "?". Its words are
+    /// shown, from the lines over its options; it is not read with certainty, so nothing in it is
+    /// chosen from the page.
+    #[test]
+    fn a_menu_with_no_question_mark_still_shows_its_words() {
+        let q = read(&CODEX_UPDATE.replace("\r\n", "\n"));
+        assert_eq!(q.text, "Update available \u{b7} 0.175.0 \u{2192} 0.177.0");
+        assert_eq!(q.context, ["Release notes: https://github.com/openai/codex/releases/latest"]);
+        assert!(!q.certain, "not certain: no line asks a question");
+        let labels: Vec<&str> = q.choices.iter().map(|c| c.label.as_str()).collect();
+        assert_eq!(labels.len(), 3);
+        assert!(labels[0].starts_with("Update now"), "{labels:?}");
+        assert_eq!(labels[1..], ["Skip", "Skip until next version"]);
+        // A numbered list with nothing over it still has no words.
+        assert_eq!(read("1. Yes\n2. No\n").text, "");
     }
 
     #[test]

@@ -5538,6 +5538,35 @@ mod tests {
         assert!(got(&sent).is_empty(), "nothing typed for the person");
     }
 
+    /// Codex at its own update menu, which has no line ending in "?": it reports that it waits, and
+    /// the menu's own words are what it waits for. Nothing in it is chosen for the person.
+    #[test]
+    fn a_question_with_no_question_mark_still_says_its_words() {
+        let fake = Fake::default();
+        let sent = fake.sent.clone();
+        let mut ws = Workspace::new(fake, Size { rows: 30, cols: 200 });
+        ws.start_new("codex", Vec::new(), AgentKind::Program, std::env::temp_dir()).unwrap();
+        let screen = format!(
+            "\x1b]7501;state=blocked:app=codex:kind=question\x1b\\\x1b[2J\x1b[H{}",
+            crate::question::CODEX_UPDATE
+        );
+        ws.handle(AgentEvent::Output(AgentId(1), screen.into_bytes()));
+        let mut e = Engine::new(ws);
+        e.settle();
+        let copy = e.copy(SystemTime::now());
+        let c = copy.agent(key(&e, 0)).unwrap();
+        assert!(c.needs_you.is_some());
+        let q = c.question.as_ref().expect("its question");
+        assert_eq!(q.text, "Update available \u{b7} 0.175.0 \u{2192} 0.177.0");
+        assert!(!q.certain);
+        let check = q.check.clone();
+        assert!(
+            e.answer_from_page(key(&e, 0), &check, "2").is_err(),
+            "a question not read with certainty is not answered"
+        );
+        assert!(got(&sent).is_empty(), "nothing typed for the person");
+    }
+
     /// As Claude Code 2.1.332 asks in a folder it has never seen: no numbers, the cursor on No.
     fn trusting_332_in(folder: &std::path::Path) -> (Engine<Fake>, Sent) {
         let fake = Fake::default();
