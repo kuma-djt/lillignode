@@ -147,8 +147,12 @@ fn question_on(e: &Entry, screen: &str) -> Option<crate::question::Question> {
     }
     let q = crate::question::read(screen);
     // A folder trust question is a program's own start question: it waits on
-    // the person whether or not it reports that it does.
-    let trust = q.about == Some(crate::question::TRUST_FOLDER);
+    // the person though it reports nothing, when its menu has a cursor or keys
+    // of its own. A program that reports is taken at its word, and the same
+    // words with neither are an agent's answer.
+    let trust = q.about == Some(crate::question::TRUST_FOLDER)
+        && e.track.reported_at().is_none()
+        && crate::question::asks(screen);
     if q.certain && (e.needs_you().is_some() || q.by_arrows || trust || crate::question::confirm_menu(screen))
     {
         return Some(q);
@@ -5670,6 +5674,24 @@ mod tests {
         e.tend_enters(t0 + Duration::from_millis(10));
         e.tend_enters(t0 + Duration::from_secs(1));
         assert_eq!(enters(&sent), 1);
+    }
+
+    /// The words of a trust question in an agent's own answer are not its question: it
+    /// reports that it is idle, or the menu carries no cursor and no keys of its own.
+    #[test]
+    fn trust_wording_in_an_agents_answer_is_not_a_question() {
+        let words = "It asks this:\r\n\r\nDo you trust the files in this folder?\r\n\r\n1. Yes, proceed\r\n2. No, exit\r\n\r\n> \r\n";
+        let idle = "\x1b]7501;state=idle:app=claude-code\x1b\\";
+        for (program, kind, report) in
+            [("claude", AgentKind::ClaudeCode, idle), ("other", AgentKind::Program, "")]
+        {
+            let mut ws = Workspace::new(Fake::default(), Size { rows: 30, cols: 120 });
+            ws.start_new(program, Vec::new(), kind, std::env::temp_dir()).unwrap();
+            let screen = format!("{report}\x1b[2J\x1b[H{words}");
+            ws.handle(AgentEvent::Output(AgentId(1), screen.into_bytes()));
+            let e = Engine::new(ws);
+            assert_eq!(e.question_of(key(&e, 0)), None, "{program}");
+        }
     }
 
     /// Codex at its own update menu, which has no line ending in "?": it reports that it waits, and
