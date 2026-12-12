@@ -257,9 +257,25 @@ impl Session {
     pub fn new_agent(&mut self, command: &str) {
         self.raw(CTRL_Q);
         self.keys(b"n");
-        self.keys(command.as_bytes());
+        self.answer_form(command, "", "");
+    }
+
+    /// Answer the new-agent form, each question once it is on screen. An
+    /// Enter sent before its question can be read together with the one
+    /// before it, which is taken as a paste, and the form then waits.
+    pub fn answer_form(&mut self, program: &str, options: &str, folder: &str) {
+        self.keys(program.as_bytes());
         self.keys(b"\r");
+        self.expect("the form asks for options", "Options for ");
+        self.answer_options(options, folder);
+    }
+
+    /// The rest of the form, from its options question on.
+    pub fn answer_options(&mut self, options: &str, folder: &str) {
+        self.keys(options.as_bytes());
         self.keys(b"\r");
+        self.expect("then which folder", "Folder to work in:");
+        self.keys(folder.as_bytes());
         self.keys(b"\r");
     }
 
