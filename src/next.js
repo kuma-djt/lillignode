@@ -2389,10 +2389,6 @@
     }
     return s;
   }
-  function worst(agents) {
-    const order = ["need", "work", "stop", "unknown", "start", "done", "idle", "exit"];
-    return agents.map(stateOf).sort((a, b) => order.indexOf(a) - order.indexOf(b))[0];
-  }
   // ---------- Home (pass 11): the box, the person's projects, saved setups ----------
   // "Make it yours." and the box stay at the top. Enter opens New project in the same column, with a
   // name taken from the words. Project tiles under it, sorted when Home opens; saved setups below.
@@ -3596,8 +3592,6 @@
   }
 
   // The scene follows the real agents: its screen, and the switch on a process that has just started.
-  const runningSeen = new Map();
-  let runningSeeded = false;
   function sceneTend() {
     if (!$("start").hidden) scene.drawScreen();
   }
