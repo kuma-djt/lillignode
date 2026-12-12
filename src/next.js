@@ -812,7 +812,8 @@
   });
   // Who makes the agent, and its model: always shown, in the one words signs.js gives it.
   // What a seat that needs you waits for: what it said, else the question read on its screen.
-  const waitsFor = (a) => a.needs || (a.needs_you && a.question && a.question.text) || "";
+  // Its report's kind, but for "question": then the question's own words, when they are read.
+  const waitsFor = (a) => (a.needs !== "question" && a.needs) || (a.needs_you && a.question && a.question.text) || a.needs || "";
   const modelLine = (a) => [a.vendor, modelWord(a)].filter(Boolean).join(" · ");
   // What the program of this agent's kind said about itself when Lillignode started (its sign-in).
   const kindOf = (a) => (teams && teams.agents ? teams.agents.find((x) => x.name === a.kind_name) : null) || {};
@@ -1947,7 +1948,10 @@
       // Its own screen, for a closer look: quiet, beside the answer, never instead of it.
       const look = h("div", "acts"); const open = btn("Open " + a.name, "qui", () => openToAnswer(a.key)); open.title = "Show " + a.name + "'s pane"; look.append(open); card.append(look);
     } else {
-      card.append(h("p", "d", (a.words ? a.words + ". " : "") + "Lillignode could not read its options with certainty."));
+      // Its words are shown where they are read, though its options are not certain enough to offer.
+      const read = q && q.text;
+      if (read) card.append(h("div", "quote", [q.text, ...(q.context || [])].join("\n")));
+      card.append(h("p", "d", (a.words && !read ? a.words + ". " : "") + "Lillignode could not read its options with certainty."));
       const acts = h("div", "acts"); const open = btn("Open " + a.name, "pri", () => openToAnswer(a.key)); open.title = "Show " + a.name + "'s pane, ready for you to answer there"; acts.append(open); card.append(acts);
     }
     return card;
@@ -3841,7 +3845,7 @@
       const sp = sprite.ready(TILE_SPRITE);
       if (sp) t.art.style.height = sp.h + 8 + "px";
       const s = stateOf(a);
-      const sig = JSON.stringify([a.name, a.lead, s, a.vendor, a.model, a.words, a.needs, short(since(a.reported_at != null ? a.reported_at : a.text_changed_at))]);
+      const sig = JSON.stringify([a.name, a.lead, s, a.vendor, a.model, a.words, waitsFor(a), short(since(a.reported_at != null ? a.reported_at : a.text_changed_at))]);
       if (sig !== t.sig) {
         t.sig = sig;
         t.el.className = "gtile st-" + s; // prefixed: "need" and "work" are other things' classes

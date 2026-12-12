@@ -861,6 +861,12 @@ fn main() {
             let _ = std::io::Write::flush(&mut std::io::stdout());
             echo(|_| {});
         }
+        "codex-update" => {
+            // Codex 0.175.0's update menu at its start, which has no line ending in "?": it reports that it waits.
+            print!("\x1b]7501;state=blocked:app=codex:kind=question\x1b\\\x1b[2J\x1b[H\r\n  Update available \u{b7} 0.175.0 \u{2192} 0.177.0\r\n  Release notes: https://example.invalid/latest\r\n\r\n\u{203a} 1. Update now (runs `an installer`)\r\n  2. Skip\r\n  3. Skip until next version\r\n\r\n  enter continue \u{b7} esc skip\r\n");
+            let _ = std::io::Write::flush(&mut std::io::stdout());
+            echo(|_| {});
+        }
         "status" => {
             say("STANDIN READY status");
             status_mode();
