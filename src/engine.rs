@@ -4091,11 +4091,6 @@ impl<B: AgentBackend> Engine<B> {
         outcome
     }
 
-    /// Whether quitting now stops the agents.
-    pub fn stops_agents_on_quit(&self) -> bool {
-        !self.ws.keeps_running() || self.stop_on_quit
-    }
-
     /// Whether the person asked that quitting stop every agent, those that
     /// would go on included.
     pub fn stops_everything_on_quit(&self) -> bool {
