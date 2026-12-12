@@ -597,7 +597,7 @@ fn named_conversations(text: &str) -> std::collections::BTreeSet<String> {
 /// Whether Grok Build 2 runs here: it keeps a folder of its own for its
 /// daemon. Grok Build 1's files stay beside it after an upgrade, and none
 /// of their figures is then current.
-fn is_grok2(home: &Path) -> bool {
+pub fn is_grok2(home: &Path) -> bool {
     home.join("agent-host").is_dir()
 }
 
@@ -630,11 +630,12 @@ pub fn grok2_turn(home: &Path, id: &str) -> Result<GrokTurn, String> {
         }
         if named.len() > 1 {
             return Err(
-                "Grok Build's log for this conversation may also serve another, so whose count is whose is not known"
+                "Grok Build's log for this conversation may also serve another, so which figures are its own is not known"
                     .into(),
             );
         }
-        let turn = text.lines().rev().filter(|l| l.contains("Setting token details")).find_map(|l| {
+        let counted = || text.lines().rev().filter(|l| l.contains("Setting token details"));
+        let turn = counted().find_map(|l| {
             let v: Value = serde_json::from_str(&l[l.find('{')?..]).ok()?;
             Some(GrokTurn {
                 model: short(&v["modelName"])?,
@@ -643,6 +644,9 @@ pub fn grok2_turn(home: &Path, id: &str) -> Result<GrokTurn, String> {
             })
         });
         return turn.ok_or_else(|| {
+            if counted().next().is_some() {
+                return "Grok Build's log was not in the shape Lillignode reads".into();
+            }
             "Grok Build has not counted this conversation's tokens yet: it does after its first answer".into()
         });
     }
@@ -650,20 +654,22 @@ pub fn grok2_turn(home: &Path, id: &str) -> Result<GrokTurn, String> {
 }
 
 /// The model Codex shows on its own last lines for `folder`:
-/// "GPT-6.2-Sol default \u{b7} C:\\work", its reasoning effort dropped.
+/// "GPT-6.2-Sol default \u{b7} C:\\work", its reasoning effort dropped. The
+/// folder may be written from the home folder (`~`), and more may follow it.
 pub fn codex_screen_model(screen: &str, folder: &Path) -> Option<String> {
     let plain = |p: &str| p.trim().trim_end_matches(['\\', '/']).to_lowercase();
-    let want = plain(&folder.display().to_string());
+    let want = [folder.display().to_string(), crate::agent_settings::shown_path(folder)].map(|f| plain(&f));
     screen.lines().rev().find_map(|l| {
-        let (left, right) = l.trim().rsplit_once(" \u{b7} ")?;
-        if plain(right) != want {
+        let mut parts = l.trim().split(" \u{b7} ");
+        let (left, right) = (parts.next()?, parts.next()?);
+        if !want.contains(&plain(right)) {
             return None;
         }
         let mut words: Vec<&str> = left.split_whitespace().collect();
         if words.len() > 1
-            && words
-                .last()
-                .is_some_and(|w| ["default", "minimal", "low", "medium", "high", "xhigh"].contains(w))
+            && words.last().is_some_and(|w| {
+                ["default", "none", "minimal", "low", "medium", "high", "xhigh", "max"].contains(w)
+            })
         {
             words.pop();
         }
@@ -1072,6 +1078,9 @@ mod tests {
         let t = grok2_turn(&home, id).unwrap();
         assert_eq!((t.model.as_str(), t.used, t.window), ("grok-4.7", 37822, 256000), "its newest turn");
         assert!(grok2_turn(&home, other).is_err(), "another conversation's log is not read for it");
+        // Its count under another name: not read, and not said to be yet to come.
+        std::fs::write(logs.join("daemon-1-a.log"), mine.replace("usedTokens", "used")).unwrap();
+        assert!(grok2_turn(&home, id).unwrap_err().contains("not in the shape"));
         // A log naming two conversations: whose token line is whose is not known, so it is not read.
         std::fs::write(logs.join("daemon-1-a.log"), format!("{mine}[grok-host-server] session {other}: x\n"))
             .unwrap();
@@ -1169,6 +1178,14 @@ mod tests {
             codex_screen_model("Some text \u{b7} C:\\work\\one is here\n", Path::new(r"C:\work\one")),
             None
         );
+        // Another effort, more after the folder, and a folder written from the home folder.
+        let more = "  gpt-6.2-sol max \u{b7} C:\\work\\one \u{b7} 93% left\n";
+        assert_eq!(codex_screen_model(more, Path::new(r"C:\work\one")).as_deref(), Some("gpt-6.2-sol"));
+        let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).unwrap();
+        let folder = Path::new(&home).join("one");
+        let sep = std::path::MAIN_SEPARATOR;
+        let short = format!("  gpt-6.2-sol high \u{b7} ~{sep}one\n");
+        assert_eq!(codex_screen_model(&short, &folder).as_deref(), Some("gpt-6.2-sol"));
     }
 
     #[test]

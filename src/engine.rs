@@ -494,6 +494,8 @@ struct Hub {
     lines: std::collections::HashMap<AgentKey, crate::hub::StatusLine>,
     /// The model a Codex or Grok Build agent runs, from its own records.
     models: std::collections::HashMap<AgentKey, (String, &'static str)>,
+    /// Why a Grok Build 2 agent's model was not read from its log.
+    unread: std::collections::HashMap<AgentKey, String>,
     /// The tokens an agent ran, from its own program's files.
     tokens: std::collections::HashMap<AgentKey, Result<u64, String>>,
 }
@@ -1717,6 +1719,7 @@ impl<B: AgentBackend> Engine<B> {
             copy: crate::hub::HubCopy::default(),
             lines: Default::default(),
             models: Default::default(),
+            unread: Default::default(),
             tokens: Default::default(),
         });
     }
@@ -1744,6 +1747,7 @@ impl<B: AgentBackend> Engine<B> {
         // A program keeps one record for every agent of its own, so a model
         // read there is given to an agent only when no other could own it.
         hub.models.clear();
+        hub.unread.clear();
         for e in entries.iter().filter(|e| e.is_running()) {
             let row = row_of(e);
             let alone = |same_folder: bool| {
@@ -1762,7 +1766,14 @@ impl<B: AgentBackend> Engine<B> {
                     .saved
                     .conversation
                     .as_deref()
-                    .and_then(|id| crate::hub::grok2_turn(&home, id).ok())
+                    .filter(|_| crate::hub::is_grok2(&home))
+                    .and_then(|id| match crate::hub::grok2_turn(&home, id) {
+                        Ok(turn) => Some(turn),
+                        Err(why) => {
+                            hub.unread.insert(e.key(), format!("{why}; /status in its pane shows it now"));
+                            None
+                        }
+                    })
                     .map(|t| (t.model, "its log for this conversation"))
                     .or_else(|| {
                         alone(false)
@@ -2873,7 +2884,10 @@ impl<B: AgentBackend> Engine<B> {
                         self.banners.get(&e.key()).and_then(|b| b.model.as_deref()),
                     )
                 }),
-                model_why: (model.is_none() && e.is_running()).then(|| model_unread(e)),
+                model_why: (model.is_none() && e.is_running()).then(|| {
+                    let why = self.hub.as_ref().and_then(|h| h.unread.get(&e.key()));
+                    why.cloned().unwrap_or_else(|| model_unread(e))
+                }),
                 next_model: crate::agent_settings::model_in_args(&e.saved.args).filter(|next| {
                     !model.as_ref().is_some_and(|(m, _)| crate::agent_settings::same_model(m, next))
                 }),

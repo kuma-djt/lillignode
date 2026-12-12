@@ -60,7 +60,7 @@ impl Reader {
             Reader::ClaudeRecord => "its own record of the conversation",
             Reader::CodexSessions => "its own session files",
             Reader::GrokLog => "its own log",
-            Reader::GrokSessions => "its own usage file for the conversation",
+            Reader::GrokSessions => "its own usage file or log for the conversation",
         }
     }
 }
