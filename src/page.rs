@@ -171,10 +171,6 @@ pub struct Started {
     /// The fingerprint of the team as the page showed it: a team changed
     /// since is not started.
     pub shown: String,
-    /// Or, in place of a saved team, a crew picked on the page: the names
-    /// of agents Lillignode knows ("Claude Code", "Codex", "Grok Build"),
-    /// the lead first. Never a command.
-    pub crew: Vec<String>,
     /// Or a new crew from the page's form: the folder as typed, and each
     /// member's kind (an agent Lillignode knows) and name, the lead first.
     pub folder: String,
@@ -1429,8 +1425,6 @@ struct StartBody {
     #[serde(default)]
     shown: String,
     #[serde(default)]
-    crew: Vec<String>,
-    #[serde(default)]
     folder: String,
     #[serde(default)]
     members: Vec<MemberBody>,
@@ -1571,7 +1565,6 @@ fn take_started(stream: &TcpStream, body: &[u8], starting: &Starting, token: &st
         run: sent.run,
         name: sent.name,
         shown: sent.shown,
-        crew: sent.crew,
         folder: sent.folder,
         models: sent.members.iter().take(16).map(|m| m.model.clone()).collect(),
         members: sent.members.into_iter().take(16).map(|m| (m.kind, m.name)).collect(),
