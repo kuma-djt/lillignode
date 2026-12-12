@@ -1483,6 +1483,14 @@ impl<B: AgentBackend> Workspace<B> {
         }
     }
 
+    /// What an agent's program wrote of itself in its own log.
+    pub fn written(&mut self, agent: AgentKey, status: AgentStatus) {
+        if let Some(entry) = self.entries.iter_mut().find(|e| e.key == agent) {
+            entry.begun = true;
+            entry.track.written(status, SystemTime::now());
+        }
+    }
+
     pub fn handle(&mut self, event: AgentEvent) -> Option<Happened> {
         match event {
             AgentEvent::Output(id, bytes) => {

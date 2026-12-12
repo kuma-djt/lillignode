@@ -18,6 +18,7 @@
 //! Anything not read is Unknown with the reason, never zero.
 
 use crate::state::SavedAgent;
+use crate::status::AgentStatus;
 use serde_json::{json, Value};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -659,6 +660,57 @@ pub fn grok2_turn(home: &Path, id: &str) -> Result<GrokTurn, String> {
     Err("Grok Build has written nothing for this conversation yet: it does after its first answer".into())
 }
 
+/// The newest part of Grok Build 2's own log, if it has been written to
+/// since `seen`, with when that was. Every Grok Build 2 of this home writes
+/// this one file.
+pub fn grok2_log(home: &Path, seen: Option<SystemTime>) -> Option<(SystemTime, String)> {
+    let log = home.join("logs").join("unified.jsonl");
+    let at = std::fs::metadata(&log).and_then(|m| m.modified()).ok()?;
+    if seen == Some(at) || !is_grok2(home) {
+        return None;
+    }
+    Some((at, tail(&log)?))
+}
+
+/// What Grok Build 2 wrote of its turns: whether the program that opened
+/// conversation `id` since `since` works now or has ended its turn, and when
+/// it wrote that. Each turn has one line at its start and one at its end. A
+/// conversation begun inside that same program is the same seat's. None when
+/// it wrote of no turn.
+pub fn grok2_status(log: &str, id: &str, since: u64) -> Option<(String, AgentStatus)> {
+    const TURN: &str = "agent-host live turn ";
+    let lines: Vec<Value> = log
+        .lines()
+        .filter(|l| l.contains(id) || l.contains(TURN))
+        .filter_map(|l| serde_json::from_str(l).ok())
+        .filter(|v: &Value| when(&v["ts"]).is_some_and(|at| at >= since))
+        .collect();
+    let program = lines.iter().rev().find(|v| v["sid"] == id)?["pid"].as_u64()?;
+    let mut turns: Vec<(&str, &str, &Value)> = lines
+        .iter()
+        .filter(|v| v["pid"] == program)
+        .filter_map(|v| Some((v["ts"].as_str()?, v["msg"].as_str()?.strip_prefix(TURN)?, v)))
+        .filter(|(_, what, _)| matches!(*what, "started" | "settled"))
+        .collect();
+    // Its lines are not always written in the order of their times.
+    turns.sort_by_key(|(at, ..)| *at);
+    let mut working = std::collections::HashSet::new();
+    for (_, what, v) in &turns {
+        match *what {
+            "started" => working.insert(v["sid"].as_str()),
+            _ => working.remove(&v["sid"].as_str()),
+        };
+    }
+    let (at, _, last) = turns.last()?;
+    let status = match last["ctx"]["outcome"].as_str() {
+        _ if !working.is_empty() => AgentStatus::Working,
+        Some("Completed") => AgentStatus::Done,
+        // Stopped or failed: it waits, and nothing was finished.
+        _ => AgentStatus::Idle,
+    };
+    Some((at.to_string(), status))
+}
+
 /// The model Codex shows on its own last lines for `folder`:
 /// "GPT-6.2-Sol default \u{b7} C:\\work", its reasoning effort dropped. The
 /// folder may be written from the home folder (`~`), and more may follow it.
@@ -1058,6 +1110,47 @@ mod tests {
         assert_eq!(model(&fresh), None);
         assert!(codex_tokens(&home, &fresh).unwrap_err().contains("more than one"));
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn grok_build_2_works_from_a_turns_start_to_its_end_by_its_own_log() {
+        let id = "1f0c2b6e-2d7b-4c1a-9a43-5e3f7c9d2a10";
+        let later = "2a1d3c7f-3e8c-4d2b-8b54-6f4a8d0e3b21";
+        let since = rfc3339("2026-12-12T13:30:40.000Z").unwrap();
+        let line = |at: &str, pid: u32, id: &str, msg: &str, ctx: &str| {
+            format!("{{\"ts\":\"2026-12-12T13:{at}Z\",\"src\":\"grok-pager\",\"pid\":{pid},\"lvl\":\"info\",\"sid\":\"{id}\",\"msg\":\"{msg}\",\"ctx\":{ctx}}}\n")
+        };
+        let began = |at: &str, pid, id| line(at, pid, id, "agent-host live turn started", "{}");
+        let ended = |at: &str, pid, id, how: &str| {
+            line(at, pid, id, "agent-host live turn settled", &format!("{{\"outcome\":\"{how}\"}}"))
+        };
+        let read = |log: &str| grok2_status(log, id, since).map(|(_, s)| s);
+        let opened = line("30:47.621", 5, id, "session.load.done", "{}");
+        assert_eq!(read(""), None);
+        assert_eq!(read(&opened), None, "no turn yet: nothing is said");
+        // A turn from before the seat's program was started is not this one's.
+        let old = began("20:00.000", 4, id);
+        assert_eq!(read(&format!("{old}{opened}")), None);
+        // Other lines are written out of the order of their times; a turn's own two are what counts.
+        let log = format!("{old}{opened}{}", began("31:05.935", 5, id));
+        assert_eq!(read(&log), Some(AgentStatus::Working));
+        let log = format!("{log}{}", ended("31:08.436", 5, id, "Completed"));
+        assert_eq!(read(&log), Some(AgentStatus::Done));
+        assert_eq!(grok2_status(&log, id, since).unwrap().0, "2026-12-12T13:31:08.436Z");
+        let stopped =
+            format!("{opened}{}{}", began("31:05.935", 5, id), ended("31:06.000", 5, id, "Interrupted"));
+        assert_eq!(read(&stopped), Some(AgentStatus::Idle), "stopped, not finished");
+        // Another Grok Build on this machine writes the same file.
+        let log = format!("{log}{}", began("32:00.000", 9, later));
+        assert_eq!(read(&log), Some(AgentStatus::Done));
+        // A new conversation begun inside this one's program is this seat's.
+        let log = format!("{log}{}", began("33:00.000", 5, later));
+        assert_eq!(read(&log), Some(AgentStatus::Working));
+        // Two at once: it works until the last has ended.
+        let log = format!("{log}{}{}", began("33:10.000", 5, id), ended("33:20.000", 5, later, "Completed"));
+        assert_eq!(read(&log), Some(AgentStatus::Working));
+        let log = format!("{log}{}not a line", ended("33:30.000", 5, id, "Completed"));
+        assert_eq!(read(&log), Some(AgentStatus::Done));
     }
 
     #[test]

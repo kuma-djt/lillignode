@@ -471,6 +471,7 @@ Three levels of evidence, strongest first. Everything checked by hand was on Win
 | Claude Code 2.1.329 | At its "do you trust this folder" question: Needs you with one bell, then Idle once answered. Nothing else was checked with this version | **Checked by hand** |
 | Codex CLI 0.169.0 | The same. It asks permission, and so shows Needs you, only when started with `-a on-request` (see [Codex](#codex)) | **Checked by hand** |
 | Grok Build 1.0.77 | The same, but only with `program_status = "on"` in Grok Build's own settings file. Without it Grok Build sent nothing here and showed Unknown | **Checked by hand** |
+| Grok Build 2.0.15, with no report sent | Working, Done, and Idle after a turn stopped with Ctrl+C, read from its own log | **Checked by a scripted run** of the real program, December 2026 |
 | A program that prints a report itself | Needs you with one bell, Done | **Checked by hand,** with reports printed from PowerShell |
 | OpenCode 2.2.0 and later, Pi 1.1.0 and later, omp 18.8.7 and later | Not run in Lillignode | **Checked by source:** the code that sends the reports was read in each project's public repository |
 | Gemini CLI 0.68.0, Cursor's CLI (build of 2026-11-13) | Unknown: each was started once, by script, and sent nothing | **Checked by a scripted run** |
@@ -521,7 +522,7 @@ These are known and not yet fixed. Please do not report them as security problem
 - **A paste can still say anything in plain words.** Where Lillignode sees control characters (Ctrl+C, Ctrl+D, Escape and the like) in a paste, it takes them out and says how many it left out, so a paste cannot interrupt an agent or speak to its terminal. Words that tell an agent to do something are passed on as they are. Paste only what you meant to type.
 - **Done means the agent's turn ended.** It may have ended on a question written as ordinary text. Lillignode shows what the agent reports.
 - **Codex** asks permission only when started with `-a on-request`. On at least one of its own set-up screens it reports Idle while it waits for an answer. It reports Done for a turn that failed.
-- **Grok Build** is silent unless its own status setting is on.
+- **Grok Build** sends no report unless its own status setting is on. For Grok Build 2, Lillignode reads Working, Done and Idle from the log it writes, at most a second late. That log does not say when it waits for you: its questions are read from its screen. Grok Build 1 shows Unknown without the setting.
 - **Claude Code 2.1.325** sends no report at its "do you trust this folder" question, so the row does not say it is waiting. 2.1.329 does report there.
 - **Gemini CLI and Cursor's CLI** sent no status reports in the versions tried (Gemini CLI 0.68.0, Cursor's CLI build of 2026-11-13, each started once by script). They show Unknown.
 - **Cost** has not been compared with Claude Code's own `/usage`. Trust `/usage`.

@@ -21,6 +21,8 @@ pub enum StateFrom {
     Reports,
     /// It reports nothing of its own; only its screen is read.
     Screen,
+    /// It may report nothing, and writes its turns in its own log.
+    Log,
 }
 
 /// How a kind continues a conversation when it is started again.
@@ -182,7 +184,7 @@ pub const GROK_BUILD: Kind = Kind {
     command: "grok",
     shape: "prompt",
     vendor: Some("xAI"),
-    state: StateFrom::Screen,
+    state: StateFrom::Log,
     questions: true,
     model_at_start: Some("--model"),
     model_names: &[],
@@ -195,7 +197,8 @@ pub const GROK_BUILD: Kind = Kind {
     per_use: &[],
     home: Some(("GROK_HOME", ".grok")),
     inventory: &[("tasks", None)],
-    settles_before_enter: false,
+    // An Enter that comes while several pasted lines are still arriving is lost.
+    settles_before_enter: true,
     login: None,
     banner: false,
 };
@@ -337,7 +340,7 @@ impl Kind {
             "shape": self.shape,
             "login": self.login,
             "banner": self.banner,
-            "state": match self.state { StateFrom::Reports => "reports", StateFrom::Screen => "screen" },
+            "state": match self.state { StateFrom::Reports => "reports", StateFrom::Screen => "screen", StateFrom::Log => "log" },
             "questions": self.questions,
             "model": {
                 "at_start": self.model_at_start.is_some(),
