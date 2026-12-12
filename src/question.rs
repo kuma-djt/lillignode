@@ -564,35 +564,46 @@ fn read_arrow_menu(lines: &[&str], (first, end, at): (usize, usize, usize)) -> O
 }
 
 /// An option keyed by a letter at the end of its line, set apart by
-/// spaces, as Grok Build 2 asks: "Yes, proceed            y".
-fn letter_option(line: &str) -> Option<(char, String)> {
+/// spaces, as Grok Build 2 asks: "Yes, proceed            y". With the
+/// columns its label and its letter stand in.
+fn letter_option(line: &str) -> Option<(char, String, (usize, usize))> {
     let l = plain(line);
     let (label, key) = l.rsplit_once("  ")?;
     let mut k = key.chars();
     let (Some(c), None) = (k.next(), k.next()) else { return None };
     let label = label.trim();
-    (c.is_ascii_lowercase() && !label.is_empty()).then(|| (c, label.to_string()))
+    if !c.is_ascii_lowercase() || label.is_empty() {
+        return None;
+    }
+    let column = |at: usize| line[..at].chars().count();
+    let columns = (column(line.find(label)?), column(line.rfind(c)?));
+    Some((c, label.to_string(), columns))
 }
 
 /// A menu of two or more letter-keyed options in a row near the bottom of
-/// the screen, each letter once, with a question above them. A menu in the
-/// middle of a tall pane is near the bottom too when no more than one line
-/// of text is below it: the program's own line (Grok Build's version).
+/// the screen, each letter once, their labels in one column and their
+/// letters in another, with a question above them and no numbered options
+/// below. A menu in the middle of a tall pane is near the bottom too when no
+/// more than one line of text is below it: the program's own line (Grok
+/// Build's version).
 fn read_letter_menu(lines: &[&str], last_text: usize) -> Option<Question> {
     let end = lines.iter().rposition(|l| letter_option(l).is_some())?;
+    if lines[end + 1..].iter().any(|l| option(l).is_some()) {
+        return None;
+    }
     let text_below = lines[end + 1..].iter().filter(|l| !plain(l).is_empty()).count();
     if last_text.saturating_sub(end) > NEAR_BOTTOM && text_below > 1 {
         return None;
     }
     let first = (0..=end).rev().take_while(|i| letter_option(lines[*i]).is_some()).last()?;
-    let found: Vec<(char, String)> = lines[first..=end].iter().filter_map(|l| letter_option(l)).collect();
-    let mut keys: Vec<char> = found.iter().map(|(k, _)| *k).collect();
-    keys.dedup();
-    if found.len() < 2 || found.len() > MOST_OPTIONS || keys.len() != found.len() {
+    let found: Vec<_> = lines[first..=end].iter().filter_map(|l| letter_option(l)).collect();
+    let keys: std::collections::HashSet<char> = found.iter().map(|(k, ..)| *k).collect();
+    let aligned = found.iter().all(|f| f.2 == found[0].2);
+    if found.len() < 2 || found.len() > MOST_OPTIONS || keys.len() != found.len() || !aligned {
         return None;
     }
     let numbered: Vec<(u32, String, usize)> =
-        found.iter().enumerate().map(|(i, (_, l))| (i as u32 + 1, l.clone(), 0)).collect();
+        found.iter().enumerate().map(|(i, (_, l, _))| (i as u32 + 1, l.clone(), 0)).collect();
     let from = first.saturating_sub(TRUST_WITHIN);
     let trust = trust_asked(&lines[from..first], &numbered);
     let q_at = (from..first).rev().find(|i| plain(lines[*i]).ends_with('?'))?;
@@ -602,7 +613,7 @@ fn read_letter_menu(lines: &[&str], last_text: usize) -> Option<Question> {
     let choices: Vec<Choice> = found
         .iter()
         .enumerate()
-        .map(|(i, (k, label))| Choice {
+        .map(|(i, (k, label, _))| Choice {
             key: k.to_string(),
             typed: vec![k.to_string().into_bytes()],
             label: cut(label),
@@ -610,8 +621,10 @@ fn read_letter_menu(lines: &[&str], last_text: usize) -> Option<Question> {
             stops_asking: stops_asking(label),
         })
         .collect();
+    let folder = trust.as_ref().and_then(|(_, f)| f.clone());
     let check = crate::handoff::check(&format!(
-        "\n{text}\n{}",
+        "{}\n{text}\n{}",
+        folder.as_deref().unwrap_or_default(),
         choices.iter().map(|c| format!("{}={}", c.key, c.label)).collect::<Vec<_>>().join("\n")
     ));
     Some(Question {
@@ -621,7 +634,7 @@ fn read_letter_menu(lines: &[&str], last_text: usize) -> Option<Question> {
         choices,
         check,
         about: trust.as_ref().map(|_| TRUST_FOLDER),
-        folder: trust.and_then(|(_, f)| f),
+        folder,
         by_arrows: false,
         cursor: None,
     })
@@ -684,8 +697,28 @@ mod tests {
             q.choices.iter().map(|c| (c.key.as_str(), c.label.as_str(), c.marked)).collect();
         assert_eq!(got, [("y", "Yes, proceed", true), ("n", "No, quit", false)]);
         assert_eq!(q.choices[0].typed, vec![b"y".to_vec()]);
-        // A line of prose ending in a lone letter is not a menu.
-        assert!(!read("Some text here\nwritten by an agent   a\nand more   b\n").certain);
+    }
+
+    #[test]
+    fn only_a_whole_letter_keyed_menu_is_read_as_one() {
+        let menu = |rows: &str| read(&format!("Which do you want?\n\n{rows}"));
+        assert!(menu("  Yes, all      y\n  No, quit      n\n").certain);
+        // Lines of prose that end in a lone letter, under a question.
+        assert!(!menu("written by an agent   a\nand more   b\n").certain);
+        // A letter twice, side by side or apart.
+        assert!(!menu("  Yes      y\n  Yeah     y\n").certain);
+        assert!(!menu("  Yes      y\n  No       n\n  Yeah     y\n").certain);
+        // A numbered box below such lines is the question.
+        let q = read("Pick one?\n  Plan      a\n  Plot      b\n\nRun npm test?\n > 1. Yes\n   2. No\n");
+        assert_eq!((q.certain, q.text.as_str()), (true, "Run npm test?"));
+        assert_eq!(q.choices[0].key, "1");
+    }
+
+    #[test]
+    fn the_same_question_about_another_folder_is_another_question() {
+        let other = GROK_TRUST.replace(r"C:\work\new-project", r"C:\work\old-project");
+        assert_ne!(read(GROK_TRUST).check, read(&other).check);
+        assert_eq!(read(GROK_TRUST).check, read(GROK_TRUST).check);
     }
 
     /// The same question as a real seat shows it: a pane 41 rows high, the
