@@ -297,6 +297,11 @@ fn sha256(data: &[u8]) -> [u8; 32] {
     out
 }
 
+#[cfg(unix)]
+pub(crate) use imp::peer;
+#[cfg(windows)]
+pub(crate) use imp::{instance, own_sid, security, wide};
+
 #[cfg(windows)]
 mod imp {
     use super::{serve_one, KeyDesk, Tickets, WAIT};
@@ -310,7 +315,7 @@ mod imp {
         ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
     };
     use windows_sys::Win32::Security::{
-        GetTokenInformation, TokenUser, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER,
+        GetTokenInformation, TokenUser, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER,
     };
     use windows_sys::Win32::Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX};
     use windows_sys::Win32::System::Diagnostics::ToolHelp::{
@@ -324,12 +329,12 @@ mod imp {
         GetCurrentProcess, GetProcessTimes, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
     };
 
-    fn wide(s: &str) -> Vec<u16> {
+    pub(crate) fn wide(s: &str) -> Vec<u16> {
         s.encode_utf16().chain(std::iter::once(0)).collect()
     }
 
     /// This account's own security id, as text.
-    fn own_sid() -> Option<String> {
+    pub(crate) fn own_sid() -> Option<String> {
         unsafe {
             let mut token: HANDLE = std::ptr::null_mut();
             if OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut token) == 0 {
@@ -355,39 +360,51 @@ mod imp {
         }
     }
 
-    /// One instance of the pipe, for this account only. The first refuses
-    /// a name some other program already holds.
-    fn instance(name: &[u16], sddl: &[u16], first: bool) -> Result<HANDLE, String> {
-        unsafe {
-            let mut sd = std::ptr::null_mut();
-            if ConvertStringSecurityDescriptorToSecurityDescriptorW(
+    /// The security list `sddl` spells, to be let go of with `LocalFree`.
+    pub(crate) fn security(sddl: &[u16]) -> Option<PSECURITY_DESCRIPTOR> {
+        let mut sd = std::ptr::null_mut();
+        let ok = unsafe {
+            ConvertStringSecurityDescriptorToSecurityDescriptorW(
                 sddl.as_ptr(),
                 SDDL_REVISION_1,
                 &mut sd,
                 std::ptr::null_mut(),
-            ) == 0
-            {
-                return Err("its security list could not be made".into());
-            }
+            )
+        };
+        (ok != 0).then_some(sd)
+    }
+
+    /// One instance of a pipe, for the accounts in `sddl` only, of at most
+    /// `most`, with `room` bytes each way. With `FILE_FLAG_FIRST_PIPE_INSTANCE`
+    /// it refuses a name some other program already holds.
+    pub(crate) fn instance(
+        name: &[u16],
+        sddl: &[u16],
+        flags: u32,
+        most: u32,
+        room: u32,
+    ) -> Result<HANDLE, String> {
+        let sd = security(sddl).ok_or("its security list could not be made")?;
+        unsafe {
             let sa = SECURITY_ATTRIBUTES {
                 nLength: std::mem::size_of::<SECURITY_ATTRIBUTES>() as u32,
                 lpSecurityDescriptor: sd,
                 bInheritHandle: 0,
             };
-            let flags = PIPE_ACCESS_DUPLEX | if first { FILE_FLAG_FIRST_PIPE_INSTANCE } else { 0 };
             let h = CreateNamedPipeW(
                 name.as_ptr(),
-                flags,
+                PIPE_ACCESS_DUPLEX | flags,
                 PIPE_TYPE_BYTE | PIPE_READMODE_BYTE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
-                PIPE_UNLIMITED_INSTANCES,
-                512,
-                512,
+                most,
+                room,
+                room,
                 0,
                 &sa,
             );
+            let e = GetLastError();
             LocalFree(sd);
             if h == INVALID_HANDLE_VALUE {
-                return Err(format!("it could not be opened (error {})", GetLastError()));
+                return Err(format!("it could not be opened (error {e})"));
             }
             Ok(h)
         }
@@ -399,8 +416,8 @@ mod imp {
         let sddl = wide(&format!("D:P(A;;GA;;;{sid})"));
         let wname = wide(&name);
         // Kept as a number to cross into the thread; a handle is not Send.
-        let mut next =
-            instance(&wname, &sddl, true).map_err(|e| format!("Lillignode's key pipe: {e}"))? as isize;
+        let mut next = instance(&wname, &sddl, FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_UNLIMITED_INSTANCES, 512)
+            .map_err(|e| format!("Lillignode's key pipe: {e}"))? as isize;
         let t = tickets.clone();
         std::thread::Builder::new()
             .name("seat keys".into())
@@ -417,7 +434,7 @@ mod imp {
                 // The next instance waits before this one is answered. If one cannot be
                 // made, it is tried again: the desk never stops for the rest of the run.
                 next = loop {
-                    match instance(&wname, &sddl, false) {
+                    match instance(&wname, &sddl, 0, PIPE_UNLIMITED_INSTANCES, 512) {
                         Ok(n) => break n as isize,
                         Err(_) => std::thread::sleep(std::time::Duration::from_secs(1)),
                     }
@@ -574,7 +591,7 @@ mod imp {
 
     /// The asking process, when it runs as this account.
     #[cfg(target_os = "linux")]
-    fn peer(s: &UnixStream) -> Option<u32> {
+    pub(crate) fn peer(s: &UnixStream) -> Option<u32> {
         let mut cred: libc::ucred = unsafe { std::mem::zeroed() };
         let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
         let ok = unsafe {
@@ -590,7 +607,7 @@ mod imp {
     }
 
     #[cfg(target_os = "macos")]
-    fn peer(s: &UnixStream) -> Option<u32> {
+    pub(crate) fn peer(s: &UnixStream) -> Option<u32> {
         const SOL_LOCAL: libc::c_int = 0;
         const LOCAL_PEERPID: libc::c_int = 2;
         let (mut uid, mut gid) = (0, 0);
@@ -614,7 +631,7 @@ mod imp {
     }
 
     #[cfg(not(any(target_os = "linux", target_os = "macos")))]
-    fn peer(_: &UnixStream) -> Option<u32> {
+    pub(crate) fn peer(_: &UnixStream) -> Option<u32> {
         None
     }
 

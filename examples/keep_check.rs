@@ -97,30 +97,64 @@ fn main() {
     s.keys(b" and after");
     s.expect("typing reaches the same agent", "before quitting and after");
 
-    // A second connection with the right key is turned away, and does not
-    // cut the attached window off when it goes.
+    // This check is another program than Lillignode: with everything host.json says, the
+    // key too, it is sent nothing, and the attached window goes on.
     {
-        use std::io::{BufRead, BufReader, Write};
+        use std::io::{Read, Write};
         let text = std::fs::read_to_string(host_file(&sb)).unwrap_or_default();
         let v: serde_json::Value = serde_json::from_str(&text).unwrap_or_default();
-        let port = v["port"].as_u64().unwrap_or(0) as u16;
-        let mut other = std::net::TcpStream::connect(("127.0.0.1", port)).expect("the host listens");
-        let _ = writeln!(other, "{}", serde_json::json!({ "hello": 1, "key": v["key"] }));
-        let mut answer = String::new();
-        let _ = other.set_read_timeout(Some(Duration::from_secs(5)));
-        let _ = BufReader::new(&other).read_line(&mut answer);
-        ok(&sb, "a second window is told the host is busy", answer.contains("busy"), &answer);
-        let _ = writeln!(other, "{}", serde_json::json!({ "send": 1, "b": "WFhY" }));
-        drop(other);
+        let door = v["door"].as_str().unwrap_or_default();
+        let mut other = lillignode::door::Conn::connect(door).expect("the host's door is there");
+        other.read_until(Some(Instant::now() + Duration::from_secs(5)));
+        let hello = serde_json::json!({ "hello": 1, "key": v["key"] });
+        let asks = serde_json::json!({ "send": 1, "b": "WFhY" });
+        let _ = other.write_all(format!("{hello}\n{asks}\n").as_bytes());
+        let mut answer = [0u8; 256];
+        let began = Instant::now();
+        let n = other.read(&mut answer).unwrap_or(0);
+        ok(
+            &sb,
+            "another program with the key is sent nothing, and let go at once",
+            n == 0 && began.elapsed() < Duration::from_secs(4),
+            &String::from_utf8_lossy(&answer[..n]),
+        );
         std::thread::sleep(Duration::from_millis(500));
     }
-    s.never("what the turned-away connection sent reaches no agent", "XXX");
+    s.never("what it sent reaches no agent", "XXX");
     s.keys(b" still");
     s.expect("the attached window still drives its agent", "before quitting and after still");
 
-    println!("D. The window stopped outright: still there");
+    println!("D. The window stopped outright: still there, and not for another Lillignode file");
     kill(&mut s);
     std::thread::sleep(Duration::from_millis(500));
+    {
+        let place = sb.root.join("another copy");
+        std::fs::create_dir_all(&place).unwrap();
+        let exe = place.join(sb.exe.file_name().unwrap());
+        std::fs::copy(&sb.exe, &exe).unwrap();
+        let other = Sandbox {
+            exe,
+            root: sb.root.clone(),
+            state: sb.state.clone(),
+            work: sb.work.clone(),
+            launchers: sb.launchers.clone(),
+        };
+        let pid = host_pid(&sb);
+        let mut s = Session::start(&other);
+        let end = Instant::now() + Duration::from_secs(20);
+        while s.exit.is_none() && Instant::now() < end {
+            s.pump(Duration::from_millis(100));
+        }
+        while s.pump(Duration::from_millis(300)) {}
+        let said = s.flat();
+        ok(
+            &sb,
+            "a copy of Lillignode says the host is another file's",
+            said.contains("runs from another file"),
+            &said,
+        );
+        ok(&sb, "it ends, and starts no second host", s.exit == Some(1) && host_pid(&sb) == pid, &said);
+    }
     let mut s = Session::start(&sb);
     s.expect("back again after the window was stopped outright", "(still running)");
     s.enter_to_agents();
@@ -155,9 +189,8 @@ fn main() {
     );
 
     println!("F. A host file left by a host that has ended is not trusted");
-    // A port nothing listens on and a process that is not Lillignode.
-    let free = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap().local_addr().unwrap().port();
-    let stale = serde_json::json!({ "version": 1, "port": free, "key": "0".repeat(32), "pid": 1 });
+    // A door nothing holds and a process that is not Lillignode.
+    let stale = serde_json::json!({ "version": 1, "door": "gone", "key": "0".repeat(32), "pid": 1 });
     std::fs::write(host_file(&sb), stale.to_string()).unwrap();
     for file in ["workspace.json", "workspace.previous.json"] {
         let _ = std::fs::remove_file(sb.state.join(file));

@@ -318,6 +318,11 @@ fn main() -> ExitCode {
         }
         // The background host, started by a window: not for a person to run.
         Some("--host") => {
+            // Before anything it holds is worth taking.
+            if let Err(why) = lillignode::door::lock_this_process() {
+                eprintln!("The background host did not start: it could not be locked ({why}).");
+                return ExitCode::FAILURE;
+            }
             return match &state_dir {
                 Ok(dir) => match lillignode::host::serve(
                     dir,
@@ -461,6 +466,19 @@ fn main() -> ExitCode {
                 eprintln!(
                     "Lillignode is already open in another window, which has your agents ({why}). Nothing \
                      was started here. Switch to that window, or quit it and run lillignode again."
+                );
+                return ExitCode::FAILURE;
+            }
+            // Not the host this file would start: its agents may be at work, so
+            // no second host is put beside it.
+            Err(lillignode::remote::NotAttached::Other(pid)) => {
+                restore_terminal();
+                eprintln!(
+                    "Your agents are kept by a background Lillignode that runs from another file than this one \
+                     (an earlier version, or a copy in another folder), and the two do not work together. \
+                     Nothing was started or stopped here. To go on, start that other Lillignode and quit it \
+                     with the menu key, then Shift+Q: this stops its agents. If you no longer have it, end \
+                     process {pid}, which stops them too. Then run lillignode again."
                 );
                 return ExitCode::FAILURE;
             }

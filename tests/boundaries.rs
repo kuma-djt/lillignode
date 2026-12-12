@@ -23,6 +23,7 @@ const ENGINE: &[&str] = &[
     "background",
     "config",
     "cost",
+    "door",
     "engine",
     "guide",
     "handoff",

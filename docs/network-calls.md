@@ -10,8 +10,8 @@ Lillignode sends nothing about you or your use anywhere: no telemetry, no crash 
 |---|---|---|
 | `src/page.rs` | `listen_alone` | The page listens on 127.0.0.1 only, at `page_port` (7501 unless set). Only with `"page": true`. |
 | `src/page.rs` | `TcpListener::bind` | The same listener, on systems other than Windows (Windows uses its own call to keep the port to itself). |
-| `src/host.rs` | `listen_alone` | The background host listens on 127.0.0.1 only, on a port the system picks. Only with `"keep_running": true`. |
-| `src/remote.rs` | `TcpStream::connect` | The window connects to its own background host, on 127.0.0.1 only. Only with `"keep_running": true`. |
+
+The background host (`"keep_running": true`) and its window talk over a named pipe on Windows and a local socket on macOS and Linux, which are not network connections.
 
 No other file opens, accepts or looks up a network connection, and the program uses no library for web requests.
 
@@ -28,5 +28,3 @@ Lillignode starts these programs; what they do on the network is their own, unde
 <!-- The check reads these lines; keep their form: file, then call. -->
 <!-- allow: src/page.rs listen_alone -->
 <!-- allow: src/page.rs TcpListener::bind -->
-<!-- allow: src/host.rs listen_alone -->
-<!-- allow: src/remote.rs TcpStream::connect -->

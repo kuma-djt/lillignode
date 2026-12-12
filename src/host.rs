@@ -2,10 +2,11 @@
 //! window that started them has closed. Off unless `"keep_running": true`.
 //!
 //! `lillignode --host` runs the same `LocalAgents` the window runs, in a
-//! process of its own, and lets one window at a time drive them over
-//! 127.0.0.1. Its port and a random key are in `host.json` in the state
-//! folder, readable by this user alone. A window must give the key on its
-//! first line, or it is sent nothing.
+//! process of its own, and lets one window at a time drive them through a
+//! door only this account can open (`door.rs`; not a network connection).
+//! The door's name and a random key are in `host.json` in the state folder,
+//! readable by this user alone. A window must run the same Lillignode file
+//! as the host and give the key on its first line, or it is sent nothing.
 //!
 //! Each agent's screen is kept in memory, in a terminal of the host's own,
 //! with its last status reports, and drawn again for a window that takes
@@ -53,14 +54,16 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::io::{BufRead, BufReader, Read, Write};
-use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
 use crate::agent::{AgentBackend, AgentEvent, AgentId, AgentSpec, Size, StartError};
+use crate::door::{Conn, Door, Runs};
 use crate::local::LocalAgents;
 
 /// The file in the state folder that says where the host listens.
@@ -79,10 +82,11 @@ pub const IDLE: Duration = Duration::from_secs(10);
 /// A line from a window longer than this ends the connection.
 const LINE_MAX: usize = 4 * 1024 * 1024;
 
-/// Where the host listens and the key it asks for.
+/// The host's door and the key it asks for.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Address {
-    pub port: u16,
+    /// Empty for a host from before there was a door.
+    pub door: String,
     pub key: String,
     pub pid: u32,
 }
@@ -92,7 +96,7 @@ impl Address {
         let text = std::fs::read_to_string(state.join(FILE)).ok()?;
         let v: Value = serde_json::from_str(&text).ok()?;
         Some(Address {
-            port: u16::try_from(v["port"].as_u64()?).ok()?,
+            door: v["door"].as_str().unwrap_or_default().to_string(),
             key: v["key"].as_str()?.to_string(),
             pid: u32::try_from(v["pid"].as_u64()?).ok()?,
         })
@@ -100,7 +104,7 @@ impl Address {
 
     fn write(&self, state: &Path) -> std::io::Result<()> {
         let text =
-            json!({ "version": VERSION, "port": self.port, "key": self.key, "pid": self.pid }).to_string();
+            json!({ "version": VERSION, "door": self.door, "key": self.key, "pid": self.pid }).to_string();
         crate::private::write_whole(state, FILE, &text)
     }
 }
@@ -212,12 +216,10 @@ impl Ties {
 enum Inbox {
     Agent(AgentEvent),
     Window(u64, Value),
-    Attached(u64, TcpStream),
+    /// A window at the door, and where to say whether it is let in.
+    Attached(u64, Conn, Sender<bool>),
     Gone(u64),
 }
-
-/// At most this many connections may be waiting to give the key at once.
-const MOST_WAITING: usize = 8;
 
 /// Compares two keys in a time that does not depend on where they differ.
 fn same_key(a: &str, b: &str) -> bool {
@@ -227,14 +229,9 @@ fn same_key(a: &str, b: &str) -> bool {
 /// Runs the host until it ends itself. `state` is the folder Lillignode
 /// saves in; `withheld` are the variables no agent is given.
 pub fn serve(state: &Path, withheld: Vec<String>, given: Vec<(String, String)>) -> Result<(), String> {
-    // On Windows no other program may listen on the same port and take a
-    // window's connection; elsewhere the system already refuses one.
-    let listener = crate::page::listen_alone(0).map_err(|e| format!("could not listen ({e})"))?;
-    let address = Address {
-        port: listener.local_addr().map_err(|e| e.to_string())?.port(),
-        key: new_key(),
-        pid: std::process::id(),
-    };
+    crate::door::know_this_file()?;
+    let door = Door::open(state)?;
+    let address = Address { door: door.name().to_string(), key: new_key(), pid: std::process::id() };
     address.write(state).map_err(|e| format!("could not write {} ({e})", state.join(FILE).display()))?;
 
     let (tx, rx) = mpsc::channel::<Inbox>();
@@ -252,8 +249,12 @@ pub fn serve(state: &Path, withheld: Vec<String>, given: Vec<(String, String)>) 
     }
     let key = address.key.clone();
     {
-        let tx = tx.clone();
-        std::thread::spawn(move || accept(listener, key, tx));
+        let tx = Mutex::new(tx.clone());
+        let numbers = AtomicU64::new(0);
+        door.answer(move |conn| {
+            let tx = tx.lock().unwrap_or_else(|p| p.into_inner()).clone();
+            let_in(conn, numbers.fetch_add(1, Ordering::SeqCst) + 1, &key, &tx);
+        })?;
     }
     let mut agents = LocalAgents::new(agent_tx).withholding(withheld).giving(given);
     let mut ties = Ties {
@@ -264,17 +265,15 @@ pub fn serve(state: &Path, withheld: Vec<String>, given: Vec<(String, String)>) 
     };
     let mut held: HashMap<AgentId, Held> = HashMap::new();
     let mut order: Vec<AgentId> = Vec::new();
-    let mut window: Option<TcpStream> = None;
+    let mut window: Option<Conn> = None;
     let mut window_number = 0u64;
     let mut alone_since = Some(Instant::now());
     let result = loop {
         let msg = rx.recv_timeout(Duration::from_millis(500));
         match msg {
-            Ok(Inbox::Attached(number, mut stream)) => {
+            Ok(Inbox::Attached(number, conn, let_in)) => {
+                let _ = let_in.send(window.is_none());
                 if window.is_some() {
-                    let _ = writeln!(stream, "{}", json!({ "busy": "another window is attached" }));
-                    // Its reader ends with the connection: nothing more of it.
-                    let _ = stream.shutdown(std::net::Shutdown::Both);
                     continue;
                 }
                 let running = held.len();
@@ -282,10 +281,11 @@ pub fn serve(state: &Path, withheld: Vec<String>, given: Vec<(String, String)>) 
                     Ok(_) => json!({ "welcome": VERSION, "running": running, "ties": 1 }),
                     Err(why) => json!({ "welcome": VERSION, "running": running, "ties": 0, "ties_why": why }),
                 };
-                if writeln!(stream, "{welcome}").is_ok() {
-                    window = Some(stream);
-                    window_number = number;
-                    alone_since = None;
+                window = Some(conn);
+                window_number = number;
+                alone_since = None;
+                say(&mut window, welcome);
+                if window.is_some() {
                     // Connectors refused while no window was attached, said now.
                     for seat in std::mem::take(&mut ties.refused) {
                         say(&mut window, json!({ "refused_key": seat }));
@@ -368,7 +368,7 @@ pub fn serve(state: &Path, withheld: Vec<String>, given: Vec<(String, String)>) 
 
 /// Whether the host ends now: no window, nothing held, and alone for `idle`.
 fn time_to_end(
-    window: Option<&TcpStream>,
+    window: Option<&Conn>,
     nothing_held: bool,
     alone_since: &mut Option<Instant>,
     idle: Duration,
@@ -381,9 +381,11 @@ fn time_to_end(
     window.is_none() && nothing_held && alone_since.is_some_and(|t| t.elapsed() >= idle)
 }
 
-fn say(window: &mut Option<TcpStream>, v: Value) {
+/// One line to the window, in one write. A window it cannot reach is let go.
+fn say(window: &mut Option<Conn>, v: Value) {
     if let Some(w) = window {
-        if writeln!(w, "{v}").is_err() {
+        if w.write_all(format!("{v}\n").as_bytes()).is_err() {
+            w.close();
             *window = None;
         }
     }
@@ -394,7 +396,7 @@ fn handle(
     agents: &mut LocalAgents<Event>,
     held: &mut HashMap<AgentId, Held>,
     order: &mut Vec<AgentId>,
-    window: &mut Option<TcpStream>,
+    window: &mut Option<Conn>,
     ties: &mut Ties,
 ) {
     let size = |v: &Value| Size {
@@ -570,84 +572,65 @@ fn handle(
     }
 }
 
-fn accept(listener: TcpListener, key: String, tx: Sender<Inbox>) {
-    use std::sync::atomic::{AtomicUsize, Ordering};
-    use std::sync::Arc;
-    let waiting = Arc::new(AtomicUsize::new(0));
-    let mut numbers = 0u64;
-    for stream in listener.incoming() {
-        let Ok(stream) = stream else { continue };
-        let _ = stream.set_nodelay(true);
-        // Only this machine's own address is answered; the listener is on
-        // 127.0.0.1 alone, and this is said again here.
-        if !stream.peer_addr().is_ok_and(|a| a.ip().is_loopback()) {
-            continue;
-        }
-        // A connection that has not given the key holds a place; past
-        // `MOST_WAITING` a new one is closed at once.
-        if waiting.load(Ordering::SeqCst) >= MOST_WAITING {
-            continue;
-        }
-        waiting.fetch_add(1, Ordering::SeqCst);
-        numbers += 1;
-        let number = numbers;
-        let key = key.clone();
-        let tx = tx.clone();
-        let place = waiting.clone();
-        let started = std::thread::Builder::new().spawn(move || {
-            let given = (|| {
-                let reader = stream.try_clone().ok()?;
-                let mut lines = BufReader::new(reader);
-                // The whole first line within 5 seconds, not 5 seconds a byte.
-                let end = Instant::now() + Duration::from_secs(5);
-                let mut first = Vec::new();
-                while !first.ends_with(b"\n") && first.len() < 4096 {
-                    let left = end.checked_duration_since(Instant::now())?;
-                    let _ = stream.set_read_timeout(Some(left.max(Duration::from_millis(1))));
-                    let mut byte = [0u8; 1];
-                    match lines.read(&mut byte) {
-                        Ok(1) => first.push(byte[0]),
-                        _ => return None,
-                    }
-                }
-                let hello: Value = serde_json::from_slice(&first).ok()?;
-                let good =
-                    hello["hello"] == VERSION && hello["key"].as_str().is_some_and(|k| same_key(k, &key));
-                good.then_some(lines)
-            })();
-            place.fetch_sub(1, Ordering::SeqCst);
-            let Some(mut lines) = given else { return };
-            let _ = stream.set_read_timeout(None);
-            let Ok(window) = stream.try_clone() else { return };
-            if tx.send(Inbox::Attached(number, window)).is_err() {
-                return;
-            }
-            let mut line = String::new();
-            loop {
-                line.clear();
-                match (&mut lines).take(LINE_MAX as u64).read_line(&mut line) {
-                    Ok(0) | Err(_) => break,
-                    Ok(_) if !line.ends_with('\n') => break,
-                    Ok(_) => {
-                        if let Ok(v) = serde_json::from_str::<Value>(line.trim()) {
-                            if tx.send(Inbox::Window(number, v)).is_err() {
-                                return;
-                            }
-                        }
+/// One connection, from the door to its end. Only a window of this same
+/// Lillignode file that gives the key is read past its first line.
+fn let_in(mut conn: Conn, number: u64, key: &str, tx: &Sender<Inbox>) {
+    if conn.other_end() != Runs::ThisFile {
+        return;
+    }
+    let mut lines = BufReader::new(conn.clone());
+    // The whole first line within 5 seconds, not 5 seconds a byte.
+    conn.read_until(Some(Instant::now() + Duration::from_secs(5)));
+    let mut first = String::new();
+    if (&mut lines).take(4096).read_line(&mut first).is_err() {
+        return;
+    }
+    let hello: Value = serde_json::from_str(first.trim()).unwrap_or_default();
+    if hello["hello"] != VERSION || !hello["key"].as_str().is_some_and(|k| same_key(k, key)) {
+        return;
+    }
+    conn.read_until(None);
+    let (say, said) = mpsc::channel();
+    if tx.send(Inbox::Attached(number, conn.clone(), say)).is_err() {
+        return;
+    }
+    if said.recv() != Ok(true) {
+        // Turned away. What it sends is not heard; it has a moment to read why.
+        conn.read_until(Some(Instant::now() + Duration::from_secs(2)));
+        let busy = json!({ "busy": "another window is attached" });
+        let _ = conn.write_all(format!("{busy}\n").as_bytes());
+        let _ = std::io::copy(&mut lines.take(4096), &mut std::io::sink());
+        return;
+    }
+    let mut line = String::new();
+    loop {
+        line.clear();
+        match (&mut lines).take(LINE_MAX as u64).read_line(&mut line) {
+            Ok(0) | Err(_) => break,
+            Ok(_) if !line.ends_with('\n') => break,
+            Ok(_) => {
+                if let Ok(v) = serde_json::from_str::<Value>(line.trim()) {
+                    if tx.send(Inbox::Window(number, v)).is_err() {
+                        return;
                     }
                 }
             }
-            let _ = tx.send(Inbox::Gone(number));
-        });
-        if started.is_err() {
-            waiting.fetch_sub(1, Ordering::SeqCst);
         }
     }
+    let _ = tx.send(Inbox::Gone(number));
 }
 
-/// Whether the process `pid` is running and is this same program: a
-/// host file left by a host that has ended names a port anything may now
-/// listen on, and a window must not send that anything its agents' keys.
+/// Whether the process `pid` is running and has this program's name: if not,
+/// the host file was left by a host that has ended. Whether it runs this very
+/// file is asked at the door (`Conn::other_end`).
+#[cfg(target_os = "linux")]
+pub fn is_running_host(pid: u32) -> bool {
+    // A locked host keeps its file's path from being read, not its name.
+    let name = |of: &str| std::fs::read_to_string(format!("/proc/{of}/comm")).ok();
+    name(&pid.to_string()).is_some_and(|n| Some(n) == name("self"))
+}
+
+#[cfg(not(target_os = "linux"))]
 pub fn is_running_host(pid: u32) -> bool {
     let Ok(me) = std::env::current_exe() else { return false };
     let mine = me.file_name().map(|n| n.to_string_lossy().to_lowercase());
@@ -682,13 +665,8 @@ fn image_of(pid: u32) -> Option<String> {
     }
 }
 
-#[cfg(target_os = "linux")]
-fn image_of(pid: u32) -> Option<String> {
-    std::fs::read_link(format!("/proc/{pid}/exe")).ok().map(|p| p.display().to_string())
-}
-
 #[cfg(target_os = "macos")]
-fn image_of(pid: u32) -> Option<String> {
+pub(crate) fn image_of(pid: u32) -> Option<String> {
     let mut buf = vec![0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
     // SAFETY: the buffer is as long as the length given.
     let len = unsafe { libc::proc_pidpath(pid as libc::c_int, buf.as_mut_ptr().cast(), buf.len() as u32) };
@@ -757,11 +735,19 @@ mod tests {
     /// gone; the reader's word is then ignored. The host must still end.
     #[test]
     fn a_window_lost_on_a_failed_write_still_lets_the_host_end() {
-        let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        let peer = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
-        let (stream, _) = listener.accept().unwrap();
-        drop(peer);
-        let mut window = Some(stream);
+        let state = std::env::temp_dir().join(format!("lg-lost-{}", std::process::id()));
+        std::fs::create_dir_all(&state).unwrap();
+        let door = Door::open(&state).unwrap();
+        let (tx, came) = mpsc::channel();
+        let tx = Mutex::new(tx);
+        door.answer(move |conn| {
+            let _ = tx.lock().unwrap().send(conn);
+            std::thread::sleep(Duration::from_secs(60));
+        })
+        .unwrap();
+        let peer = Conn::connect(door.name()).unwrap();
+        let mut window = Some(came.recv().unwrap());
+        peer.close();
         let mut alone_since = None; // attached: not alone
                                     // Writes to the closed window fail within a moment, and the window is let go.
         for _ in 0..200 {

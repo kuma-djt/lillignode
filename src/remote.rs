@@ -5,15 +5,15 @@
 
 use std::collections::HashSet;
 use std::io::{BufRead, BufReader, Write};
-use std::net::TcpStream;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
 use crate::agent::{AgentBackend, AgentEvent, AgentId, AgentSpec, Exit, Size, StartError};
+use crate::door::{Conn, Runs};
 use crate::host::{b64_decode, b64_encode, Address, VERSION};
 use crate::local::LocalAgents;
 use crate::seat_key::{HostTicket, Proven};
@@ -23,7 +23,7 @@ const START_WITHIN: Duration = Duration::from_secs(15);
 
 /// Agents that run in the background host.
 pub struct RemoteAgents {
-    stream: TcpStream,
+    conn: Conn,
     next_request: u64,
     replies: Receiver<Value>,
     /// Agents the host gave back already running, not started anew.
@@ -57,8 +57,19 @@ pub struct RemoteAgents {
 pub enum NotAttached {
     /// Another window is attached: this one must not run the agents itself.
     Busy(String),
+    /// The host that runs is from another Lillignode file, or does not take
+    /// this one for its own: nothing was started beside it. Its process id.
+    Other(u32),
     /// Nothing usable answered and no host could be started.
     Failed(String),
+}
+
+/// The host is told at once that this window has gone, whatever else of it
+/// still holds the connection.
+impl Drop for RemoteAgents {
+    fn drop(&mut self) {
+        self.conn.close();
+    }
 }
 
 impl RemoteAgents {
@@ -68,18 +79,21 @@ impl RemoteAgents {
         state: &Path,
         events: Sender<E>,
     ) -> Result<Self, NotAttached> {
+        crate::door::know_this_file().map_err(NotAttached::Failed)?;
         // A host file is used only while the process it names still runs
-        // and is this program: otherwise its port may be anyone's now.
+        // and has this program's name: otherwise its host has ended.
         if let Some(a) = Address::read(state).filter(|a| crate::host::is_running_host(a.pid)) {
             match Self::connect(&a, events.clone()) {
                 Ok(me) => return Ok(me),
                 Err(Refusal::Final(why)) => return Err(NotAttached::Busy(why)),
+                Err(Refusal::Other) => return Err(NotAttached::Other(a.pid)),
                 Err(Refusal::NoAnswer(_)) => {}
             }
         }
         let (address, left_job) = crate::host::spawn(state).map_err(NotAttached::Failed)?;
         let mut me = Self::connect(&address, events).map_err(|r| match r {
             Refusal::Final(why) => NotAttached::Busy(why),
+            Refusal::Other => NotAttached::Other(address.pid),
             Refusal::NoAnswer(why) => NotAttached::Failed(why),
         })?;
         if !left_job {
@@ -97,27 +111,37 @@ impl RemoteAgents {
         address: &Address,
         events: Sender<E>,
     ) -> Result<Self, Refusal> {
-        let stream = TcpStream::connect_timeout(
-            &(std::net::Ipv4Addr::LOCALHOST, address.port).into(),
-            Duration::from_secs(2),
-        )
-        .map_err(|e| Refusal::NoAnswer(format!("nothing answered ({e})")))?;
-        let _ = stream.set_nodelay(true);
-        let mut writer = stream.try_clone().map_err(|e| Refusal::NoAnswer(e.to_string()))?;
-        writeln!(writer, "{}", json!({ "hello": VERSION, "key": address.key }))
-            .map_err(|e| Refusal::NoAnswer(e.to_string()))?;
-        let mut lines = BufReader::new(stream.try_clone().map_err(|e| Refusal::NoAnswer(e.to_string()))?);
-        let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+        if address.door.is_empty() {
+            return Err(Refusal::Other);
+        }
+        let mut conn =
+            Conn::connect(&address.door).map_err(|e| Refusal::NoAnswer(format!("nothing answered ({e})")))?;
+        // Before the key is sent: a program waiting in the host's place gets nothing.
+        if !matches!(conn.other_end(), Runs::ThisFile | Runs::Locked) {
+            return Err(Refusal::Other);
+        }
+        // A host that refuses this window's file may have closed already.
+        let hello = json!({ "hello": VERSION, "key": address.key });
+        let _ = conn.write_all(format!("{hello}\n").as_bytes());
+        let mut lines = BufReader::new(conn.clone());
+        conn.read_until(Some(Instant::now() + Duration::from_secs(5)));
         let mut first = String::new();
         let _ = lines.read_line(&mut first);
-        let _ = stream.set_read_timeout(None);
+        conn.read_until(None);
         let welcome: Value = serde_json::from_str(first.trim()).unwrap_or_default();
         if let Some(busy) = welcome["busy"].as_str() {
             return Err(Refusal::Final(format!("the background host is in use: {busy}")));
         }
         if welcome["welcome"] != VERSION {
-            // A wrong key is closed without a word: from here, the same as
-            // something else answering on that port.
+            // Closed without a word: the host is ending, or it did not take
+            // this window's file or key.
+            let end = Instant::now() + Duration::from_secs(2);
+            while crate::host::is_running_host(address.pid) {
+                if Instant::now() >= end {
+                    return Err(Refusal::Other);
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
             return Err(Refusal::NoAnswer("the background host did not answer as expected".into()));
         }
         let running_at_attach = welcome["running"].as_u64().unwrap_or(0) as usize;
@@ -172,7 +196,7 @@ impl RemoteAgents {
             let _ = reply_tx.send(json!({ "host_gone": true }));
         });
         Ok(RemoteAgents {
-            stream: writer,
+            conn,
             next_request: 1,
             replies,
             back: HashSet::new(),
@@ -190,13 +214,7 @@ impl RemoteAgents {
 
     /// One line to the host, in one write.
     fn say(&mut self, v: Value) -> std::io::Result<()> {
-        self.stream.write_all(
-            format!(
-                "{v}
-"
-            )
-            .as_bytes(),
-        )
+        self.conn.write_all(format!("{v}\n").as_bytes())
     }
 
     /// Sends a request named `field` and waits for the host's reply to it:
@@ -226,8 +244,10 @@ impl RemoteAgents {
 enum Refusal {
     /// Nothing usable answered: a host may be started.
     NoAnswer(String),
-    /// Something answered and said no: no second host is started.
+    /// The host answered and said no: no second host is started.
     Final(String),
+    /// A host from another file, or one that does not take this window's.
+    Other,
 }
 
 impl AgentBackend for RemoteAgents {
@@ -441,6 +461,7 @@ impl<E: From<AgentEvent> + Send + 'static> AgentBackend for Agents<E> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::door::tests::{beside, copy_into, put, run, stop, wait_for};
 
     /// The window's backend names the process of an agent it started
     /// itself: a seat's key is given to that agent's connector only.
@@ -493,12 +514,12 @@ mod tests {
         let host = std::thread::spawn(move || {
             let _ = crate::host::serve(&s, Vec::new(), given);
         });
-        let until = std::time::Instant::now() + Duration::from_secs(10);
+        let until = Instant::now() + Duration::from_secs(10);
         loop {
             if let Some(a) = Address::read(&state) {
                 return (host, a);
             }
-            assert!(std::time::Instant::now() < until, "the host did not write its file");
+            assert!(Instant::now() < until, "the host did not write its file");
             std::thread::sleep(Duration::from_millis(20));
         }
     }
@@ -509,7 +530,7 @@ mod tests {
     fn window(a: &Address) -> Result<RemoteAgents, Refusal> {
         let (tx, rx) = mpsc::channel::<AgentEvent>();
         let w = RemoteAgents::connect(a, tx)?;
-        let mut answer = w.stream.try_clone().expect("the window's connection");
+        let mut answer = w.conn.clone();
         std::thread::spawn(move || {
             let mut screens = std::collections::HashMap::<AgentId, crate::terminal::Terminal>::new();
             for event in rx {
@@ -555,9 +576,9 @@ mod tests {
     }
 
     fn proofs(dir: &Path) -> Vec<(String, String)> {
-        let until = std::time::Instant::now() + Duration::from_secs(20);
+        let until = Instant::now() + Duration::from_secs(20);
         while !dir.join("proofs").exists() {
-            assert!(std::time::Instant::now() < until, "the agent wrote no proofs");
+            assert!(Instant::now() < until, "the agent wrote no proofs");
             std::thread::sleep(Duration::from_millis(50));
         }
         let text = std::fs::read_to_string(dir.join("proofs")).unwrap();
@@ -570,6 +591,13 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    fn words(why: &Refusal) -> &str {
+        match why {
+            Refusal::Final(w) | Refusal::NoAnswer(w) => w,
+            Refusal::Other => "another Lillignode file",
+        }
     }
 
     const SEAT: &str = "helper (here)";
@@ -594,17 +622,14 @@ mod tests {
         assert_eq!(first.prove(SEAT, "p1", "p1\u{0}words", &p[0].1), Proven::Mark(mark.clone()));
         assert_eq!(first.prove(SEAT, "p9", "p9\u{0}words", &p[0].1), Proven::No, "a proof of other words");
         assert_eq!(first.prove("other (here)", "p2", "p2\u{0}words", &p[1].1), Proven::No, "another seat");
-        // The window ends outright, as when its process is killed.
-        let _ = first.stream.shutdown(std::net::Shutdown::Both);
+        // The window goes while a thread of this test still holds its connection.
         drop(first);
-        let until = std::time::Instant::now() + Duration::from_secs(5);
+        let until = Instant::now() + Duration::from_secs(5);
         let mut second = loop {
             match window(&a) {
                 Ok(w) => break w,
-                Err(_) if std::time::Instant::now() < until => std::thread::sleep(Duration::from_millis(100)),
-                Err(Refusal::Final(w) | Refusal::NoAnswer(w)) => {
-                    panic!("a second window could not attach: {w}")
-                }
+                Err(_) if Instant::now() < until => std::thread::sleep(Duration::from_millis(100)),
+                Err(why) => panic!("a second window could not attach: {}", words(&why)),
             }
         };
         assert_eq!(
@@ -627,16 +652,25 @@ mod tests {
         host.join().unwrap();
     }
 
-    /// An agent that never stops printing.
+    /// The agent of the test below: it prints without end, with a moment
+    /// between bursts so a slow machine keeps up.
+    #[test]
+    fn chatty_helper() {
+        if std::env::var("LG_TEST_AGENT_DIR").is_err() {
+            return;
+        }
+        loop {
+            (0..20).for_each(|_| println!("chatting"));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     fn chatty(dir: &Path) -> AgentSpec {
-        #[cfg(windows)]
-        let (command, args) = (
-            "cmd".to_string(),
-            vec!["/d".into(), "/c".into(), "for /l %i in (1,0,2) do @echo %i chatting".into()],
-        );
-        #[cfg(unix)]
-        let (command, args) = ("sh".to_string(), vec!["-c".into(), "while :; do echo chatting; done".into()]);
-        AgentSpec { command, args, folder: dir.to_path_buf() }
+        AgentSpec {
+            command: std::env::current_exe().unwrap().display().to_string(),
+            args: vec!["remote::tests::chatty_helper".into(), "--exact".into(), "--nocapture".into()],
+            folder: dir.to_path_buf(),
+        }
     }
 
     /// A window in a process of its own, with an agent that keeps printing,
@@ -665,22 +699,20 @@ mod tests {
             .stdout(std::process::Stdio::null())
             .spawn()
             .unwrap();
-        let until = std::time::Instant::now() + Duration::from_secs(20);
+        let until = Instant::now() + Duration::from_secs(20);
         while !dir.join("attached").exists() {
-            assert!(std::time::Instant::now() < until, "the helper's window did not attach");
+            assert!(Instant::now() < until, "the helper's window did not attach");
             std::thread::sleep(Duration::from_millis(20));
         }
         assert!(matches!(window(&a), Err(Refusal::Final(_))), "one window at a time");
         child.kill().unwrap();
         child.wait().unwrap();
-        let until = std::time::Instant::now() + Duration::from_secs(5);
+        let until = Instant::now() + Duration::from_secs(5);
         let mut next = loop {
             match window(&a) {
                 Ok(w) => break w,
-                Err(_) if std::time::Instant::now() < until => std::thread::sleep(Duration::from_millis(100)),
-                Err(Refusal::Final(w) | Refusal::NoAnswer(w)) => {
-                    panic!("the next window could not attach: {w}")
-                }
+                Err(_) if Instant::now() < until => std::thread::sleep(Duration::from_millis(100)),
+                Err(why) => panic!("the next window could not attach: {}", words(&why)),
             }
         };
         let id = next.start(&chatty(&dir), SIZE).unwrap();
@@ -688,6 +720,73 @@ mod tests {
         let _ = next.say(json!({ "stop": "all" }));
         host.join().unwrap();
         assert!(back, "the agent was started a second time, not given back");
+    }
+
+    /// Another program with what `host.json` says: first by hand, then as a
+    /// window would. It writes what it was sent, and why it was refused.
+    #[test]
+    fn other_file_helper() {
+        let Ok(dir) = std::env::var("LG_TEST_HELPER_DIR") else { return };
+        let dir = PathBuf::from(dir);
+        let a = Address::read(&dir.join("state")).unwrap();
+        let mut conn = Conn::connect(&a.door).unwrap();
+        let hello = json!({ "hello": VERSION, "key": a.key });
+        let _ = conn.write_all(format!("{hello}\n").as_bytes());
+        conn.read_until(Some(Instant::now() + Duration::from_secs(3)));
+        let mut sent = String::new();
+        let _ = BufReader::new(conn).read_line(&mut sent);
+        let refused = match window(&a) {
+            Ok(_) => "attached".into(),
+            Err(why) => words(&why).to_string(),
+        };
+        put(&dir.join("told"), &format!("[{sent}] {refused}"));
+    }
+
+    /// A program that has read `host.json`, with the key in it, is sent
+    /// nothing, and a window from this file still attaches after it.
+    #[test]
+    fn another_program_with_the_key_is_sent_nothing() {
+        let dir = beside("other");
+        let (host, a) = host_and_window(&dir);
+        let other = run(&copy_into(&dir), "remote::tests::other_file_helper", &dir);
+        let told = wait_for(&dir.join("told"));
+        stop(other);
+        let mut w = window(&a).ok().expect("this file's own window attaches");
+        let _ = w.say(json!({ "stop": "all" }));
+        host.join().unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(told, "[] another Lillignode file");
+    }
+
+    /// Another program in the host's place, writing down what it is sent.
+    #[test]
+    fn false_host_helper() {
+        let Ok(dir) = std::env::var("LG_TEST_HELPER_DIR") else { return };
+        let dir = PathBuf::from(dir);
+        let door = crate::door::Door::open(&dir).unwrap();
+        let heard = dir.join("heard");
+        door.answer(move |mut conn| {
+            let mut buf = [0u8; 256];
+            conn.read_until(Some(Instant::now() + Duration::from_secs(5)));
+            let n = std::io::Read::read(&mut conn, &mut buf).unwrap_or(0);
+            put(&heard, &String::from_utf8_lossy(&buf[..n]));
+        })
+        .unwrap();
+        put(&dir.join("door"), door.name());
+        std::thread::sleep(Duration::from_secs(60));
+    }
+
+    /// A window does not send the key to a program waiting in the host's place.
+    #[test]
+    fn a_false_host_is_not_sent_the_key() {
+        let dir = beside("false");
+        let other = run(&copy_into(&dir), "remote::tests::false_host_helper", &dir);
+        let a = Address { door: wait_for(&dir.join("door")), key: "the key".into(), pid: other.id() };
+        let refused = window(&a).err().map(|why| words(&why).to_string());
+        let heard = wait_for(&dir.join("heard"));
+        stop(other);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!((refused.as_deref(), heard.as_str()), (Some("another Lillignode file"), ""));
     }
 
     /// A connector that asks with its seat's ticket from outside its agent is
@@ -704,9 +803,9 @@ mod tests {
         proofs(&dir);
         let HostTicket::Given { pipe, ticket, .. } = t else { unreachable!() };
         assert!(crate::seat_key::fetch(&pipe, &ticket).is_err(), "this test is not inside the agent");
-        let until = std::time::Instant::now() + Duration::from_secs(5);
+        let until = Instant::now() + Duration::from_secs(5);
         let mut said = Vec::new();
-        while said.is_empty() && std::time::Instant::now() < until {
+        while said.is_empty() && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(100));
             said = w.refused_keys();
         }
@@ -719,16 +818,15 @@ mod tests {
     /// untied and says why.
     #[test]
     fn an_older_host_gives_no_ticket() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let port = listener.local_addr().unwrap().port();
-        std::thread::spawn(move || {
-            let (s, _) = listener.accept().unwrap();
+        let door = crate::door::Door::open(&scratch("older")).unwrap();
+        door.answer(|mut conn| {
             let mut hello = String::new();
-            BufReader::new(s.try_clone().unwrap()).read_line(&mut hello).unwrap();
-            writeln!(&s, "{}", json!({ "welcome": 1, "running": 0 })).unwrap();
+            BufReader::new(conn.clone()).read_line(&mut hello).unwrap();
+            conn.write_all(b"{\"welcome\":1,\"running\":0}\n").unwrap();
             std::thread::sleep(Duration::from_secs(5));
-        });
-        let a = Address { port, key: "k".into(), pid: 0 };
+        })
+        .unwrap();
+        let a = Address { door: door.name().into(), key: "k".into(), pid: 0 };
         let mut w = window(&a).ok().expect("the window attaches");
         assert_eq!(w.ticket(SEAT, "x", Path::new(".")), HostTicket::NoTies(None));
     }
