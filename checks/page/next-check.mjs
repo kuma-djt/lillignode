@@ -1,0 +1,2243 @@
+// In a real browser with no window: the page people use ("page_look": "next") and the hub.
+// The real Lillignode with stand-in agents, in a throwaway folder; talks only to 127.0.0.1.
+// No real agent, no real settings. Each check is written to fail on the fault it names.
+//
+//   node checks/page/next-check.mjs [folder for pictures] [only-these,comma,separated]
+//
+// NEXT_CHECK_ROOT names the throwaway folder; without it each run makes its own in the temp
+// folder. It is emptied at the start and removed at the end.
+//
+// Needs: Node 22 or later, Edge or Chrome, and `cargo build --release --all-targets`.
+import { spawn, execFileSync } from "node:child_process";
+import { mkdirSync, rmSync, writeFileSync, existsSync, readFileSync, readdirSync, copyFileSync, realpathSync } from "node:fs";
+import { homedir, tmpdir } from "node:os";
+import { join, resolve, dirname } from "node:path";
+import { fileURLToPath } from "node:url";
+import { createServer } from "node:net";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const EXT = process.platform === "win32" ? ".exe" : "";
+const BUILT = resolve(here, "../..", process.env.CARGO_TARGET_DIR || "target", "release");
+const STANDIN = join(BUILT, "examples", "standin" + EXT);
+// In this account's own temp folder: Lillignode trusts its setups file only where other accounts cannot write.
+// The page writes the last folder's name in an agent's header, so it keeps one short name.
+const OWN = join(realpathSync.native(tmpdir()), "lillignode-next-check-" + process.pid);
+const ROOT = process.env.NEXT_CHECK_ROOT || join(OWN, "next-check");
+const STATE = join(ROOT, "state");
+const PROGRAM = join(ROOT, "bin", "lillignode" + EXT);
+const CLAUDE_HOME = join(ROOT, "not-a-real-claude-config");
+// A path as the page writes it: the home folder as ~.
+const shown = (path) => (path.toLowerCase().startsWith(homedir().toLowerCase()) ? "~" + path.slice(homedir().length) : path);
+const pictures = resolve(process.argv[2] || join(here, "next-out"));
+const only = (process.argv[3] || "").split(",").filter(Boolean);
+mkdirSync(pictures, { recursive: true });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const freePort = () => new Promise((done) => { const s = createServer(); s.listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => done(port)); }); });
+
+// ---------- a fresh Lillignode with stand-ins ----------
+rmSync(ROOT, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
+for (const d of ["bin", "work", "state", "out", "w1", "w2", "w3", "w4", join("deep", "w1")]) mkdirSync(join(ROOT, d), { recursive: true });
+copyFileSync(join(BUILT, "lillignode" + EXT), PROGRAM);
+// Microsoft's two files, where they are beside the build (scripts/package-windows.ps1 -BesideBuild).
+for (const f of ["conpty.dll", "OpenConsole.exe"]) if (EXT && existsSync(join(BUILT, f))) copyFileSync(join(BUILT, f), join(ROOT, "bin", f));
+for (const f of ["standin", "claude"]) copyFileSync(STANDIN, join(ROOT, "bin", f + EXT));
+const port = await freePort();
+writeFileSync(join(STATE, "config.json"), JSON.stringify({ page: true, page_can_type: true, page_can_start: true, page_settings: true, handoffs: true, connector: true, page_look: "next", hub: true, page_port: port, projects_folder: join(ROOT, "projects"), crew_talk: true }));
+const sb = join(ROOT, "bin", "standin" + EXT);
+writeFileSync(join(STATE, "workspace.json"), JSON.stringify({ version: 1, focused: 0, leads: [{ name: "a", folder: join(ROOT, "w1") }, { name: "e", folder: join(ROOT, "deep", "w1") }], agents: [
+  { name: "a", command: sb, kind: "program", args: ["status"], folder: join(ROOT, "w1") },
+  { name: "b", command: sb, kind: "program", args: ["echo"], folder: join(ROOT, "w2") },
+  // Two at work, each redrawing a spinner ten times a second, as Claude Code does.
+  { name: "g", command: sb, kind: "program", args: ["spin"], folder: join(ROOT, "w3") },
+  { name: "d", command: sb, kind: "program", args: ["spin"], folder: join(ROOT, "w3") },
+  // Asks a question the way Claude Code draws its permission box, and says which key answered it.
+  { name: "ask", command: sb, kind: "program", args: ["ask"], folder: join(ROOT, "w1") },
+  // A second project whose folder has the same last name as a's: two projects, each with its lead.
+  { name: "e", command: sb, kind: "program", args: ["echo"], folder: join(ROOT, "deep", "w1") },
+  // Open under the name New crew would suggest second: the form must suggest another (check g).
+  { name: "claude-2", command: sb, kind: "program", args: ["echo"], folder: join(ROOT, "w3") },
+  // The stand-in as claude: a folder trust question it says needs you, its question too far above
+  // its options to read with certainty.
+  // A Claude Code kind, so it has its own connector seat (check w raises a record from it).
+  { name: "tr", command: join(ROOT, "bin", "claude" + EXT), kind: "claude-code", args: [], folder: join(ROOT, "w2") },
+  // Grok Build 2's own start question, with letter keys and no status report (check waits).
+  { name: "gt", command: sb, kind: "program", args: ["grok-trust"], folder: join(ROOT, "w4") },
+  // Codex's update menu, whose heading asks nothing and which reports only "question". Only when check menu is
+  // asked for by name: the scene checks count the agents.
+  ...(only.includes("menu") ? [{ name: "up", command: sb, kind: "program", args: ["codex-update"], folder: join(ROOT, "w3") }] : []),
+  // Prints 300 lines, then echoes: far more than its screen holds (check scroll).
+  { name: "st", command: sb, kind: "program", args: ["stream", "300"], folder: join(ROOT, "w4") },
+] }));
+// A saved setup of three of one kind: its card shows one icon with a count of 3.
+// tr's folder names a model in its own Claude Code settings, as a project can (check z).
+mkdirSync(join(ROOT, "w2", ".claude"), { recursive: true });
+writeFileSync(join(ROOT, "w2", ".claude", "settings.json"), JSON.stringify({ model: "sonnet-check" }));
+writeFileSync(join(STATE, "teams.json"), JSON.stringify({ teams: [{ name: "Trio", agents: ["t1", "t2", "t3"].map((name) => ({ name, command: sb, kind: "program", args: ["echo"], folder: join(ROOT, "w2") })) }] }));
+const holder = spawn(join(BUILT, "examples", "page_hold" + EXT), [PROGRAM, ROOT], { stdio: ["pipe", "pipe", "inherit"] });
+let said = "";
+holder.stdout.on("data", (d) => { said += d; });
+const ended = new Promise((done) => holder.on("exit", done));
+let url = null;
+for (let i = 0; i < 240 && !url && holder.exitCode === null; i++) { await sleep(250); url = (said.match(/READY (http:\/\/127\.0\.0\.1:\d+\/[a-z0-9]+\/)/) || [])[1] || null; }
+if (!url) { console.log("no page address:\n" + said); holder.stdin.end(); await Promise.race([ended, sleep(20000)]); process.exit(2); }
+
+// ---------- a headless browser ----------
+// A crash still closes this run's browser and Lillignode.
+process.on("uncaughtException", (e) => { console.log("stopped: " + e); finish(1); });
+const browserPath = [
+  "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
+  "C:/Program Files/Microsoft/Edge/Application/msedge.exe",
+  "C:/Program Files/Google/Chrome/Application/chrome.exe",
+  "/usr/bin/google-chrome",
+  "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+].find(existsSync);
+if (!browserPath) { console.log("No Edge or Chrome found."); holder.stdin.end(); await Promise.race([ended, sleep(20000)]); process.exit(2); }
+const profile = join(ROOT, "browser");
+const debugPort = await freePort();
+const browser = spawn(browserPath, ["--headless=new", `--remote-debugging-port=${debugPort}`, `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-gpu",
+  // GitHub's Linux machines cannot give Chrome its sandbox; only there.
+  ...(process.env.CI && process.platform === "linux" ? ["--no-sandbox"] : []), "about:blank"], { stdio: "ignore" });
+let ws, nextId = 0; const pending = new Map();
+const send = (method, params = {}) => { const id = ++nextId; ws.send(JSON.stringify({ id, method, params })); return new Promise((d, f) => pending.set(id, { d, f })); };
+const ev = async (expression) => { const r = await send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true }); if (r.result.value === undefined && process.env.EV_DEBUG) console.log("  EV undefined:", expression.slice(0, 60), JSON.stringify(r).slice(0, 400)); return r.result.value; };
+let target;
+for (let i = 0; i < 300 && !target; i++) { try { target = (await (await fetch(`http://127.0.0.1:${debugPort}/json/list`)).json()).find((t) => t.type === "page"); } catch {} if (!target) await sleep(100); }
+ws = new WebSocket(target.webSocketDebuggerUrl);
+await new Promise((d, f) => ((ws.onopen = d), (ws.onerror = f)));
+// An error the page throws is printed as it happens: a check that fails for it then says why.
+ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.method === "Runtime.exceptionThrown") { const d = m.params.exceptionDetails; console.log("  PAGE ERROR  " + ((d.exception && d.exception.description) || d.text).split("\n").slice(0, 3).join(" | ") + " at " + d.lineNumber + ":" + d.columnNumber); } if (m.id && pending.has(m.id)) { const p = pending.get(m.id); pending.delete(m.id); m.error ? p.f(new Error(JSON.stringify(m.error))) : p.d(m.result); } };
+await send("Page.enable"); await send("Runtime.enable");
+await send("Emulation.setDeviceMetricsOverride", { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false });
+await send("Page.navigate", { url }); await sleep(4000);
+// The first-start notice ("What Lillignode is using") is seen once and put away, as a person would.
+const firstStart = await ev(`(() => { const hp = document.getElementById('help'); const shown = !hp.hidden && /What Lillignode is using/.test(hp.textContent); const use = [...hp.querySelectorAll('button')].find((b) => b.textContent === 'Use it'); if (use) use.click(); return shown; })()`);
+console.log("  first-start notice shown: " + firstStart);
+const picture = async (name, more = {}) => {
+  const shot = await send("Page.captureScreenshot", { format: "png", ...more });
+  writeFileSync(join(pictures, name), Buffer.from(shot.data, "base64"));
+};
+
+const mouse = async (x, y, ms = 0) => {
+  await send("Input.dispatchMouseEvent", { type: "mouseMoved", x, y });
+  await send("Input.dispatchMouseEvent", { type: "mousePressed", x, y, button: "left", clickCount: 1 });
+  if (ms) await sleep(ms);
+  await send("Input.dispatchMouseEvent", { type: "mouseReleased", x, y, button: "left", clickCount: 1 });
+};
+const key = async (k, code, vk) => {
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: k, code, windowsVirtualKeyCode: vk });
+  await send("Input.dispatchKeyEvent", { type: "keyUp", key: k, code, windowsVirtualKeyCode: vk });
+};
+const rowIn = (name) => ev(`(() => { if (document.body.classList.contains('home')) return null; const r = [...document.querySelectorAll('#side .arow')].find((b) => b.querySelector('.nm') && b.querySelector('.nm').firstChild.textContent === ${JSON.stringify(name)}); if (!r || !r.getClientRects().length) return null; const b = r.getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; })()`);
+// a project lists only its own agents. An agent in another project is reached the way a person
+// reaches it: its name typed in the search box, and its line pressed, which opens its project.
+const findAgent = (name) => ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms));
+  const f = document.getElementById('find'); f.focus(); f.value = ${JSON.stringify(name)}; f.dispatchEvent(new Event('input', { bubbles: true })); await wait(300);
+  const hit = () => [...document.querySelectorAll('#findpop .hit')].find((b) => b.querySelector('.nm') && b.querySelector('.nm').textContent === ${JSON.stringify(name)});
+  if (!hit()) { const more = document.querySelector('#findpop .more'); if (more) { more.click(); await wait(200); } }
+  const h = hit(); if (h) h.click(); await wait(500); return !!h; })()`);
+const rowAt = async (name) => (await rowIn(name)) || ((await findAgent(name)) ? rowIn(name) : null);
+const shownName = () => ev(`(() => { const r = document.querySelector('#side .arow.on .nm'); return r ? r.firstChild.textContent : null; })()`);
+
+// Whether the agent's pane has the keyboard, as a person sees it: an outline on the pane, and no words.
+const paneFocus = () => ev(`(() => { const t = document.getElementById('term'); const cs = getComputedStyle(t); const words = [...document.querySelectorAll('#pane *')].some((e) => e.children.length === 0 && /Typing to|Click outside/i.test(e.textContent) && e.getClientRects().length); return { on: t.classList.contains('typing') && cs.outlineStyle !== 'none' && parseFloat(cs.outlineWidth) > 0, words }; })()`);
+const leavePane = async () => { const p = await ev(`(() => { const r = document.getElementById('chead').getBoundingClientRect(); return { x: r.x + r.width * 0.5, y: r.y + r.height / 2 }; })()`); await mouse(p.x, p.y); await sleep(300); };
+// Leaves an agent's pane by a click outside (Esc in the pane goes to the agent), then Esc puts away a sheet.
+const away = async () => { if (await ev(`document.getElementById('term').classList.contains('typing')`)) await leavePane(); await key("Escape", "Escape", 27); };
+const results = [];
+const test = async (name, fn) => {
+  if (only.length && !only.some((o) => name.startsWith(o))) return;
+  try {
+    // A check returns [true | false, detail], or [null, why] when this machine cannot give it what it checks: not run, said why.
+    const [ok, detail] = await fn(); results.push([ok, name, detail]); console.log((ok === null ? "  NOT RUN " : ok ? "  ok    " : "  FAIL  ") + name + (detail ? "  (" + detail + ")" : ""));
+    await picture(name.split(":")[0] + ".png");
+  }
+  catch (e) { results.push([false, name, String(e)]); console.log("  FAIL  " + name + "  (" + e + ")"); }
+};
+
+// The first start's sheet ("What Lillignode is using") is read once and put away with Got it, as a person
+// does, before anything else is checked.
+// It comes once the agents' sign-in answers are in, up to seven seconds after the page opens.
+for (let i = 0; i < 40 && !(await ev(`!document.getElementById('help').hidden`)); i++) await sleep(250);
+await ev(`(() => { const h = document.getElementById('help'); if (!h || h.hidden) return; const b = [...h.querySelectorAll('button')].find((x) => x.textContent.trim() === 'Got it'); if (b) b.click(); })()`);
+await sleep(300);
+
+// the page opens on Home. A check that puts Home away opens a project, as a person does: by its
+// tile (w1's, unless a check says another).
+const W1KEY = shown(join(ROOT, "w1")).replace(/\\/g, "/").toLowerCase();
+const LEAVE = `window.__leaveHome = () => { const st = document.getElementById('start'); if (st.hidden) return; const back = [...st.querySelectorAll('button')].find((b) => /Projects$/.test(b.textContent.trim()) && !b.classList.contains('ptile')); if (back && document.getElementById('np-name')) back.click(); const k = window.__homeTo || ${JSON.stringify(W1KEY)}; const t = [...st.querySelectorAll('.ptile')].find((x) => x.dataset.key === k) || st.querySelector('.ptile'); if (t) t.click(); }`;
+// tr's connector, started from inside tr (as Claude Code starts it), with these lines as its input: only
+// so does Lillignode give it tr's seat key. The stand-in starts what a RUN file names.
+const fromTr = async (lines) => {
+  const kit = join(STATE, "kit");
+  // tr's own kit: the one whose seat is tr's, not another Claude Code's started since.
+  const servers = existsSync(kit) ? readdirSync(kit).filter((f) => /^claude-mcp-.*\.json$/.test(f)).map((f) => JSON.parse(readFileSync(join(kit, f), "utf8")).mcpServers.lillignode) : [];
+  const server = servers.find((x) => { const i = x.args.indexOf("--seat"); return i >= 0 && String(x.args[i + 1]).startsWith("tr ("); });
+  if (!server) return "no connector kit for tr";
+  const run = join(ROOT, "out", "run-" + Date.now() + ".json");
+  writeFileSync(run, JSON.stringify({ command: server.command, args: server.args, input: lines.map((l) => JSON.stringify(l)).join("\n") + "\n" }));
+  const heard = await ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms));
+    const post = async (more) => { const s = (await (await fetch('state', { cache: 'no-store' })).json()).state; const tr = s.agents.find((a) => a.name === 'tr');
+      const r = await fetch('send', { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: s.typing, run: s.run, agent: tr.key, text: '', agreed: true, ...more }) });
+      const j = r.ok ? await r.json() : { outcome: await r.text() }; return j.outcome === 'sent' ? 'sent' : j.outcome + ': ' + j.words; };
+    try {
+    let got = await post({ text: ${JSON.stringify("RUN " + run)} });
+    // Its folder trust question first, if it still asks: Yes, as a person would answer it in its pane.
+    if (/asking something/.test(got)) { await post({ keys: '\\x1b[B' }); await wait(300); await post({ keys: '\\r' }); await wait(1500); got = await post({ text: ${JSON.stringify("RUN " + run)} }); }
+    return got; } catch (e) { return 'error: ' + e; } })()`);
+  await sleep(3000);
+  return heard === "sent" ? "" : "not sent: " + heard;
+};
+// ---------- the agent hub ----------
+// The hub at a width, as a person opens it from the page: its own address, the page's word kept.
+const hubAt = async (width, query = "") => {
+  await send("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: width < 600 });
+  await send("Page.navigate", { url: url + "hub" + query }); await sleep(3500);
+};
+const backToPage = async () => { await send("Emulation.setDeviceMetricsOverride", { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false }); await send("Page.navigate", { url }); await sleep(3500); await ev(LEAVE); };
+// Visible words: what a person reads on the hub as it opens, at 1400 wide.
+const hubWords = () => ev(`(document.body.innerText.match(/\\S+/g) || []).filter((w) => /[\\p{L}\\p{N}]/u.test(w)).length`);
+await ev(LEAVE);
+console.log("  opened on Home: " + await ev(`document.body.classList.contains('home') && !document.getElementById('start').hidden`));
+await ev(`window.__leaveHome()`); await sleep(800);
+
+// a. A click on another agent changes the view while the page is updating fast.
+await test("a: a click on another agent shows it, while the page updates many times a second", async () => {
+  let good = 0; const seen = [];
+  for (let i = 0; i < 6; i++) {
+    const want = i % 2 ? "a" : "ask";
+    const at = await rowAt(want);
+    if (!at) return [false, "no row for " + want];
+    await mouse(at.x, at.y, 150);   // a person's click: about 150 ms between press and release
+    await sleep(400);
+    const now = await shownName(); seen.push(now === want ? now : now + "[hit " + (await ev(`(() => { const e = document.elementFromPoint(${at.x}, ${at.y}); return e ? (e.id || e.className || e.tagName) : null; })()`)) + "]");
+    if (now === want) good++;
+  }
+  return [good === 6, `${good} of 6 clicks took: ${seen.join(", ")}`];
+});
+
+// b. Tab moves the outline one stop per press.
+await test("b: each Tab moves the outline one stop on, while the page updates", async () => {
+  await ev(`document.querySelector('#side .arow').focus()`);
+  const at = [];
+  for (let i = 0; i < 4; i++) {
+    at.push(await ev(`(() => { const a = document.activeElement; return a && a !== document.body ? (a.id || a.className) + ':' + (a.textContent || '').trim().slice(0, 14) : 'body'; })()`));
+    await key("Tab", "Tab", 9); await sleep(350);
+  }
+  const distinct = new Set(at).size;
+  return [distinct === 4 && !at.includes("body"), at.join(" | ")];
+});
+
+// c. The "! N" filter never leaves an empty list with no way back.
+await test("c: the needs-you filter says it is on, and how to clear it", async () => {
+  // a bar under the header, with the count, Clear and Esc; the crew narrows.
+  await ev(`document.getElementById('need').click()`); await sleep(500);
+  const r = await ev(`(() => { const b = document.getElementById('fbar'); const rows = document.querySelectorAll('#side .arow').length; const clear = [...b.querySelectorAll('button')].find((x) => x.textContent === 'Clear'); return { shown: !b.hidden, rows, text: b.innerText.replace(/\\s+/g, ' ').trim(), clear: !!clear, pressed: document.getElementById('need').getAttribute('aria-pressed') }; })()`);
+  await picture("c-filter.png");
+  // Esc ends it.
+  await ev(`document.body.focus()`); await key("Escape", "Escape", 27); await sleep(400);
+  const after = await ev(`(() => ({ hidden: document.getElementById('fbar').hidden, rows: document.querySelectorAll('#side .arow').length }))()`);
+  r.needing = Number((r.text.match(/needs you (\d+)/) || [0, -1])[1]);
+  const good = r.shown && r.clear && r.pressed === "true" && /Showing only what needs you/.test(r.text) && r.rows === r.needing && after.hidden && after.rows > 1;
+  return [good, `bar: ${JSON.stringify(r.text)}; rows ${r.rows} of ${r.needing}; after Esc: ${JSON.stringify(after)}`];
+});
+
+// Home's box: Enter with words opens New project, with a name from the words (shown and
+// editable), the folder it makes, and the words as the first message. An empty box only says what to
+// do; the four starters fill the box; Back goes to the projects. Nothing is started here.
+await test("d: before Enter, a line under Home's box says the name, the folder it makes and who starts; More opens the form with the words", async () => {
+  mkdirSync(join(ROOT, "projects", "taken-one"), { recursive: true });
+  await ev(`(() => { for (const id of ['review', 'help']) { const e = document.getElementById(id); if (e) e.hidden = true; } document.getElementById('brand').click(); })()`); await sleep(1000);
+  const r = await ev(`(async () => {
+    const wait = (ms) => new Promise((d) => setTimeout(d, ms));
+    const st = document.getElementById('start'); const out = {}; try {
+    const shown = (e) => !!e && e.getClientRects().length > 0 && !e.closest('[hidden]');
+    const box = () => document.getElementById('start-input');
+    const enter = () => box().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    out.home = document.body.classList.contains('home') && !st.hidden;
+    out.noTour = !st.querySelector('.tour');
+    out.tiles = st.querySelectorAll('.ptile').length;
+    // Empty: said, no form.
+    box().value = ''; box().dispatchEvent(new Event('input')); enter(); await wait(300);
+    out.emptySaid = !document.getElementById('np-name') && [...st.querySelectorAll('*')].some((e) => e.children.length === 0 && shown(e) && /Say what you're building/.test(e.textContent));
+    // The four starters fill the box with their words.
+    out.chips = [];
+    for (const b of [...st.querySelectorAll('button.btn.sec')].filter((b) => /…$/.test(b.textContent.trim()))) { b.click(); await wait(120); out.chips.push(box().value.trim() === b.textContent.trim().replace(/…$/, '').trim()); }
+    // Words: the line under the box says what Enter will do, before it is pressed. More on it opens the form.
+    box().value = 'Fix the login page'; box().dispatchEvent(new Event('input')); await wait(900);
+    const line = st.querySelector('.goline');
+    out.line = line && shown(line) ? line.textContent : null;
+    out.lineNoForm = !document.getElementById('np-name');
+    const lmore = line && [...line.querySelectorAll('button')].find((b) => b.textContent.trim() === 'More');
+    if (lmore) lmore.click(); await wait(900);
+    const name = () => document.getElementById('np-name');
+    out.form = shown(name());
+    out.name = name() && name().value;
+    out.where = (st.querySelector('.f-where') || {}).textContent;
+    out.starts = (st.querySelector('.f-starts') || {}).textContent;
+    const startBtn = () => [...st.querySelectorAll('.f-acts button')].find((b) => /^Start/.test(b.textContent.trim()));
+    out.startOn = !!startBtn() && !startBtn().disabled;
+    const more = st.querySelector('.f-starts .more'); if (more && !more.classList.contains('open')) { more.click(); await wait(200); }
+    out.first = (st.querySelector('.fm-msg') || {}).value;
+    out.formTrust = (st.querySelector('.nform') || {}).textContent || '';
+    // A name a folder cannot use: one line under the name, and Start is off.
+    const put = async (v) => { name().value = v; name().dispatchEvent(new Event('input')); await wait(900); };
+    await put('con'); out.reserved = { line: (st.querySelector('.f-where.bad') || {}).textContent || '', off: !!startBtn() && startBtn().disabled };
+    await put('a/b'); out.slash = { line: (st.querySelector('.f-where.bad') || {}).textContent || '', off: !!startBtn() && startBtn().disabled };
+    // A folder that is already there: said, with what can be done, and nothing made over it.
+    await put('taken-one'); out.taken = { line: (st.querySelector('.f-where.bad') || {}).textContent || '', buttons: [...st.querySelectorAll('.f-where.bad button')].map((b) => b.textContent), off: !!startBtn() && startBtn().disabled };
+    await put('login-page');
+    out.back = (() => { const b = [...st.querySelectorAll('button')].find((x) => /Projects$/.test(x.textContent.trim())); if (!b) return false; b.click(); return true; })(); await wait(500);
+    out.backHome = !document.getElementById('np-name') && st.querySelectorAll('.ptile').length === out.tiles;
+    } catch (e) { out.error = String(e); }
+    return out;
+  })()`);
+  await picture("d-home.png");
+  const ln = r.line || "";
+  const lineGood = r.lineNoForm && /login/.test(ln) && ln.includes("Makes") && ln.includes(shown(join(ROOT, "projects"))) && /Starts 1 Claude Code/.test(ln) && /Trusts the new folder/.test(ln) && /More/.test(ln);
+  const good = !r.error && lineGood && /Trusts the new folder/.test(r.formTrust) && r.home && r.noTour && r.tiles >= 3 && r.emptySaid && r.chips.length === 4 && r.chips.every(Boolean) && r.form
+    && /^[a-z0-9-]+$/.test(r.name || "") && /login/.test(r.name || "") && (r.where || "").includes(shown(join(ROOT, "projects", r.name || "?"))) && /Makes/.test(r.where || "")
+    && /Claude Code/.test(r.starts || "") && r.startOn && r.first === "Fix the login page"
+    && r.reserved.off && r.reserved.line.length > 0 && r.slash.off && r.slash.line.length > 0
+    && /already/.test(r.taken.line) && r.taken.buttons.includes("Use that folder") && r.taken.off && r.back && r.backHome;
+  return [good, JSON.stringify(r)];
+});
+
+
+
+// An agent's question is a card: its own options, word for word; its plain Yes marked;
+// a press types that option to that agent; the header count and the Board agree.
+await test("e: an agent's question is a card with its own options, and a press answers it", async () => {
+  await ev(`document.body.classList.remove('view-agent')`);
+  let r = null;
+  for (let i = 0; i < 20; i++) {
+    r = await ev(`(() => { const q = [...document.querySelectorAll('#board .qcard')]; const asker = q.find((c) => /ask/.test(c.textContent)); const num = Number((document.getElementById('num') || {}).textContent); return { cards: q.length, num, buttons: asker ? [...asker.querySelectorAll('button')].map((b) => [b.textContent, b.classList.contains('pri')]) : null }; })()`);
+    if (r.buttons) break;
+    await sleep(500);
+  }
+  if (!r.buttons) { const st = await ev(`(async () => (await (await fetch('state', { cache: 'no-store' })).json()).state.agents.map((a) => [a.name, a.state, a.needs_you, a.words, !!a.question]))()`); return [false, "no question card for the asker: " + JSON.stringify(r) + " agents: " + JSON.stringify(st)]; }
+  const openIn = r.buttons.some((b) => b[0] === "Open ask" && !b[1]);
+  const labels = r.buttons.map((b) => b[0]).filter((l) => l !== "Open ask");
+  const marked = r.buttons.filter((b) => b[1]).map((b) => b[0]);
+  const words = labels.join(" | ");
+  const ok1 = JSON.stringify(labels) === JSON.stringify(["Yes", "Yes, and don't ask again for this session (shift+tab)", "No"]);
+  const ok2 = JSON.stringify(marked) === JSON.stringify(["Yes"]);
+  const ok3 = r.num === r.cards;
+  await ev(`(() => { const c = [...document.querySelectorAll('#board .qcard')].find((x) => /ask/.test(x.textContent)); [...c.querySelectorAll('button')].find((b) => b.textContent === 'Yes').click(); })()`);
+  let typed = false;
+  for (let i = 0; i < 16 && !typed; i++) {
+    await sleep(500);
+    typed = await ev(`(async () => { const s = await (await fetch('state', { cache: 'no-store' })).json(); const a = s.state.agents.find((x) => x.name === 'ask'); const one = await (await fetch('state?agent=' + a.key, { cache: 'no-store' })).json(); return JSON.stringify(one.state.screen || '').includes('ANSWERED 1'); })()`);
+  }
+  return [ok1 && ok2 && ok3 && openIn && typed, `options: ${words}; open in its pane: ${openIn}; marked: ${marked}; header ${r.num} = cards ${r.cards}: ${ok3}; typed 1: ${typed}`];
+});
+
+// A click in the pane types to that agent, with a sign of who, and a click outside to leave.
+await test("f: a click in the pane types to that agent, outlines the pane with no words, and a click outside leaves", async () => {
+  // What test d left open (the review and the start page) is put away first.
+  await away(); await sleep(300);
+  await ev(`(() => { for (const id of ['review', 'help']) { const e = document.getElementById(id); if (e) e.hidden = true; } window.__leaveHome(); })()`); await sleep(300);
+  const at = await rowAt("b"); await mouse(at.x, at.y); await sleep(600);
+  const t = await ev(`(() => { const r = document.getElementById('term').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+  await mouse(t.x, t.y); await sleep(300);
+  const bar = await paneFocus();
+  for (const ch of "hi") { await send("Input.dispatchKeyEvent", { type: "keyDown", key: ch, text: ch }); await send("Input.dispatchKeyEvent", { type: "keyUp", key: ch }); }
+  // Text that comes as input, not as key presses (an input method, autocomplete, some typing tools).
+  await send("Input.insertText", { text: "yo" }); await sleep(200);
+  await key("Enter", "Enter", 13); await sleep(1200);
+  const screen = await ev(`(async () => { const s = await (await fetch('state', { cache: 'no-store' })).json(); const a = s.state.agents.find((x) => x.name === 'b'); const one = await (await fetch('state?agent=' + a.key, { cache: 'no-store' })).json(); return JSON.stringify(one.state.screen || ''); })()`);
+  const got = /typed=hiyo/.test(screen) && /ENTER/.test(screen);
+  await leavePane();
+  const after = await paneFocus();
+  return [bar.on && !bar.words && got && !after.on, `outline while typing: ${JSON.stringify(bar)}; reached b: ${got}; after a click outside: ${JSON.stringify(after)}`];
+});
+
+// Adding an agent to a running crew: kind, name, helper of the lead or member,
+// the crew's folder. Add is not pressed: it would start a real agent.
+await test("i: adding to a running crew offers kind, name, helper of its lead, and its folder", async () => {
+  await ev(`(() => { for (const id of ['review', 'help']) { const e = document.getElementById(id); if (e) e.hidden = true; } window.__leaveHome(); })()`);
+  const at = await rowAt("ask"); await mouse(at.x, at.y); await sleep(800);
+  const r = await ev(`(async () => {
+    const out = {}; try {
+    const add = [...document.querySelectorAll('#chead button')].find((b) => b.textContent === 'Add to crew');
+    out.button = !!add; if (!add) return out;
+    add.click(); await new Promise((d) => setTimeout(d, 800));
+    const rv = document.getElementById('review'); const q = (s) => [...rv.querySelectorAll(s)];
+    out.title = rv.querySelector('h2').textContent;
+    out.kinds = q('.kind').map((k) => k.textContent);
+    out.helper = (q('.seg button').find((b) => b.classList.contains('on')) || {}).textContent;
+    out.folder = (q('.li').find((li) => /^Folder/.test(li.textContent)) || {}).textContent;
+    const go = () => q('button').find((b) => b.textContent === 'Add to crew');
+    const name = rv.querySelector('.field');
+    name.value = 'a'; name.dispatchEvent(new Event('input'));
+    out.taken = go().disabled && /already named/.test(rv.querySelector('.why').textContent);
+    name.value = 'docs'; name.dispatchEvent(new Event('input'));
+    out.ok = !go().disabled;
+    } catch (e) { out.error = String(e); }
+    return out;
+  })()`);
+  await picture("i-add.png");
+  await ev(`(() => { const c = [...document.querySelectorAll('#review button')].find((b) => b.textContent === 'Cancel'); if (c) c.click(); })()`);
+  const good = !r.error && r.button && /w1/.test(r.title) && r.helper === "Helper of a" && /w1/.test(r.folder || "") && r.taken && r.ok;
+  return [good, JSON.stringify(r)];
+});
+
+// A card that lands while the page is not in front raises a notification, once the person
+// said yes; clicking it opens that card. A stand-in records it: no notification reaches Windows.
+await test("h: a hand-off that lands while the page is behind is notified, and a click opens its card", async () => {
+  await ev(`(() => {
+    window.__shown = [];
+    window.Notification = class { constructor(title, o) { this.title = title; this.o = o; window.__shown.push(this); } close() {} static get permission() { return "granted"; } static requestPermission() { return Promise.resolve("granted"); } };
+    localStorage.setItem("lillignode-notify", "on");
+    Object.defineProperty(document, "hasFocus", { value: () => false, configurable: true });
+  })()`);
+  // Off: nothing. Then on: a hand-off proposed through Lillignode's own command.
+  execFileSync(PROGRAM, ["handoff", "--to", "b", "--from", "a", "--text", "notify check"], { env: { ...process.env, LILLIGNODE_STATE_DIR: STATE }, stdio: "ignore" });
+  await sleep(2500);
+  const r = await ev(`(() => { const n = window.__shown.find((x) => /hand-off/.test(x.title)); if (!n) return { titles: window.__shown.map((x) => x.title) }; n.onclick(); const f = document.activeElement; return { title: n.title, body: n.o.body, opened: !!(f && f.classList.contains("card") && /notify check/.test(f.textContent)), count: window.__shown.filter((x) => /hand-off/.test(x.title)).length }; })()`);
+  await sleep(1500);
+  const again = await ev(`window.__shown.filter((x) => /hand-off/.test(x.title)).length`);
+  return [!!r.title && r.opened && again === 1, JSON.stringify({ ...r, after: again })];
+});
+
+// A hand-off in four parts is shown as Do / Don't / Done when / Report; the words
+// on the card are still exactly the words that would be typed.
+await test("j: a hand-off in four parts shows as a short list of the exact words", async () => {
+  const words = "Do: Write failing tests for pay\nDon't: Change web/src\nDone when: Three tests fail\nReport: The test names";
+  execFileSync(PROGRAM, ["handoff", "--to", "b", "--from", "a", "--text", words], { env: { ...process.env, LILLIGNODE_STATE_DIR: STATE }, stdio: "ignore" });
+  await sleep(2500);
+  await ev(`(() => { document.body.classList.add("view-board"); document.body.classList.remove("view-agent"); })()`); await sleep(600);
+  const r = await ev(`(() => {
+    const card = [...document.querySelectorAll('.card')].find((c) => /Write failing tests for pay/.test(c.textContent));
+    if (!card) return { found: false };
+    const dl = card.querySelector('dl.parts');
+    return { found: true, labels: dl ? [...dl.querySelectorAll('dt')].map((x) => x.textContent) : null, text: dl ? [...dl.querySelectorAll('dd')].map((x) => x.textContent) : null };
+  })()`);
+  await picture("j-handoff.png");
+  // The card's words are the words proposed, unchanged.
+  const same = await ev(`(async () => { const s = await (await fetch('state', { cache: 'no-store' })).json(); const c = s.state.handoffs.cards.find((x) => /Write failing tests for pay/.test(x.words)); return c ? c.words : null; })()`);
+  const good = r.found && JSON.stringify(r.labels) === JSON.stringify(["Do", "Don't", "Done when", "Report"]) && same === words;
+  return [good, JSON.stringify({ ...r, exact: same === words })];
+});
+
+// The lead's work: what it was asked from this page, what it handed off, what is out.
+await test("k: the lead's work lists what it was asked, handed off, and what is still out", async () => {
+  await ev(`(() => { for (const id of ['review', 'help']) { const e = document.getElementById(id); if (e) e.hidden = true; } window.__leaveHome(); document.body.classList.remove("view-board"); })()`);
+  const at = await rowAt("a"); await mouse(at.x, at.y); await sleep(600);
+  // Sent from the page's message box to the lead, a.
+  await ev(`(() => { const m = document.getElementById('msg'); m.value = 'plan the checkout page'; m.dispatchEvent(new Event('input')); document.getElementById('send').click(); })()`);
+  await sleep(1500);
+  const r = await ev(`(async () => {
+    const out = {}; try {
+    const w = [...document.querySelectorAll('#chead button')].find((b) => /'s work$/.test(b.textContent));
+    out.button = w ? w.textContent : null; if (!w) return out;
+    w.click(); await new Promise((d) => setTimeout(d, 500));
+    const b = document.getElementById('board');
+    out.tabs = [...b.querySelectorAll('.rtabs > *')].map((x) => x.textContent.replace('×', '').trim());
+    const groups = [...b.querySelectorAll('.work .grp')].map((g) => g.innerText.replace(/\s+/g, ' ').trim());
+    out.asked = groups[0]; out.off = groups[1]; out.out = groups[2];
+    } catch (e) { out.error = String(e); }
+    return out;
+  })()`);
+  await picture("k-work.png");
+  await ev(`(() => { const x = document.querySelector('#board .rtabs button[aria-label^="Close"]'); if (x) x.click(); })()`);
+  const good = !r.error && r.button === "a's work" && /plan the checkout page/.test(r.asked || "") && /Write failing tests for pay|notify check/.test(r.off || "") && /Board/.test((r.tabs || [])[0] || "");
+  return [good, JSON.stringify(r)];
+});
+
+// Save the running crew as a setup, with Undo; then rename and edit it.
+await test("l: Save as setup opens the form unsaved with one Save; after Save, where it lives, Show it, and an Undo that does not count down", async () => {
+  await ev(`(() => { for (const id of ['review', 'help']) { const e = document.getElementById(id); if (e) e.hidden = true; } window.__leaveHome(); })()`);
+  const at = await rowAt("b"); await mouse(at.x, at.y); await sleep(600);
+  const r = await ev(`(async () => {
+    const wait = (ms) => new Promise((d) => setTimeout(d, ms));
+    const out = {}; try {
+    const sv = [...document.querySelectorAll('#chead button')].find((b) => b.textContent === 'Save as setup');
+    out.button = !!sv; if (!sv) return out;
+    const namesBefore = (await (await fetch('teams', { cache: 'no-store' })).json()).teams.map((x) => x.name);
+    sv.click(); await wait(800);
+    const b = document.getElementById('board');
+    out.tab = (b.querySelector('.rtabs .on') || {}).textContent;
+    // Not saved yet: the form, its name, and one Save; no countdown anywhere.
+    out.unsaved = JSON.stringify((await (await fetch('teams', { cache: 'no-store' })).json()).teams.map((x) => x.name)) === JSON.stringify(namesBefore);
+    const nm = b.querySelector('.setup .field'); out.name = nm && nm.value;
+    // The form fits the Board's column: nothing runs off to the side, and the name field is wide enough to read.
+    out.fits = { overflow: b.scrollWidth - b.clientWidth, nameWidth: nm ? Math.round(nm.getBoundingClientRect().width) : 0 };
+    out.buttons = [...b.querySelectorAll('.setup .acts button')].map((x) => x.textContent);
+    out.countdown = /Undo\s*·\s*\d/.test(b.textContent) || !!b.querySelector('.setup .receipt, .setup .bar');
+    nm.value = 'Renamed crew'; nm.dispatchEvent(new Event('input'));
+    b.querySelector('.setup .sw').click();
+    [...b.querySelectorAll('.setup .acts button')].find((x) => x.textContent === 'Save').click(); await wait(1500);
+    const t = await (await fetch('teams', { cache: 'no-store' })).json();
+    const saved = t.teams.find((x) => x.name === 'Renamed crew');
+    out.saved = saved ? { agents: saved.agents.length, first: saved.first_message } : null;
+    out.old = !!t.teams.find((x) => x.name === out.name);
+    // Saved: where it lives, Show it, and Undo, which is still there after eleven seconds.
+    out.lives = (b.querySelector('.lives') || {}).textContent;
+    await wait(11000);
+    out.countdown = out.countdown || /Undo\s*·\s*\d/.test(b.textContent) || !!b.querySelector('.setup .receipt, .setup .bar');
+    out.undoStays = [...b.querySelectorAll('.lives button, .lives a')].some((x) => x.textContent === 'Undo');
+    // Just saved, nothing changed: Save changes and Discard are not offered as if something were unsaved.
+    const sc = () => [...b.querySelectorAll('.setup .acts button')].filter((x) => /^(Save changes|Discard)$/.test(x.textContent));
+    out.quietAfterSave = sc().length === 2 && sc().every((x) => x.disabled);
+    { const f = b.querySelector('.setup .field'); f.value = 'Renamed crew 2'; f.dispatchEvent(new Event('input'));
+      out.liveOnChange = sc().every((x) => !x.disabled);
+      f.value = 'Renamed crew'; f.dispatchEvent(new Event('input')); }
+    const show = [...b.querySelectorAll('.lives button')].find((x) => x.textContent === 'Show it');
+    if (show) { show.click(); await wait(1200); }
+    const card = document.querySelector('#start .setup.found');
+    out.card = card ? card.dataset.name : null;
+    // One icon per kind, with a count when more than one: the counts add up to the crew.
+    if (card) { const icons = [...card.querySelectorAll('.crew .ico')]; out.icons = icons.length; out.counted = icons.reduce((n, i) => n + Number((i.querySelector('.n') || { textContent: '1' }).textContent), 0); out.kinds = new Set(saved ? saved.agents.map((x) => JSON.stringify(x.runs)) : []).size; }
+    const trio = document.querySelector('#start .setup[data-name="Trio"]');
+    out.trio = trio ? [...trio.querySelectorAll('.crew .ico')].map((i) => (i.querySelector('.n') || { textContent: '1' }).textContent + ':' + i.title) : null;
+    if (trio) { trio.scrollIntoView({ block: 'center' }); await wait(200); const q = trio.getBoundingClientRect(); out.trioBox = { x: q.x - 8, y: q.y - 8, width: q.width + 16, height: q.height + 16, scale: 3 }; }
+    } catch (e) { out.error = String(e); }
+    return out;
+  })()`);
+  if (r.trioBox) await picture("l-setup-count.png", { clip: r.trioBox });
+  await ev(`window.__leaveHome()`);
+  await picture("l-setup.png");
+  await ev(`(() => { const x = document.querySelector('#board .rtabs button[aria-label^="Close"]'); if (x) x.click(); })()`);
+  const good = !r.error && r.fits && r.fits.overflow <= 1 && r.fits.nameWidth >= 160 && r.button && r.tab && /Setup/.test(r.tab) && r.unsaved && r.name === "w2 crew" && JSON.stringify(r.buttons) === JSON.stringify(["Save", "Cancel"]) && !r.countdown && r.undoStays && r.quietAfterSave && r.liveOnChange && r.saved && r.saved.first === true && !r.old && /is on Home/.test(r.lives || "") && r.card === "Renamed crew" && r.counted === r.saved.agents && r.icons <= r.saved.agents && JSON.stringify(r.trio) === JSON.stringify(["3:3 × standin.exe"]);
+  return [good, JSON.stringify(r)];
+});
+
+// Each agent has a pixel gnome on its row, drawn from the sprite file; the Gnomes
+// switch empties every canvas without moving anything.
+await test("m: each agent has a tile with its pixel gnome, and the switch empties them without moving anything", async () => {
+  await ev(`(() => { for (const id of ['review', 'help']) { const e = document.getElementById(id); if (e) e.hidden = true; } window.__leaveHome(); })()`);
+  await rowAt("b");
+  await sleep(800);
+  const shotP = (async () => { for (let i = 0; i < 40; i++) { await sleep(100); if (await ev("!!window.__shotNow")) break; } await sleep(700); await picture("m-gnomes.png", { clip: { x: 230, y: 40, width: 830, height: 560, scale: 1 } }); })();
+  const r = await ev(`(async () => {
+    const wait = (ms) => new Promise((d) => setTimeout(d, ms));
+    const painted = (cv) => { const d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i]) n++; return n; };
+    const out = {}; try {
+    // The Agents view: one tile per agent, its gnome at full size.
+    // Off by default in 0.4: the "?" page's switch turns the view on.
+    out.offByDefault = document.querySelector('#side .sidehead').hidden;
+    document.getElementById('qbtn').click(); await wait(300);
+    document.querySelector('#help .sw[aria-label="Agents view"]').click(); await wait(200);
+    document.getElementById('help').hidden = true;
+    [...document.querySelectorAll('#side .sidehead button')].find((b) => b.textContent === 'Agents').click(); await wait(800); window.__shotNow = true; await wait(1500);
+    const cvs = [...document.querySelectorAll('#tiles .gtile .g canvas')];
+    out.canvases = cvs.length; out.rows = document.querySelectorAll('#side .arow').length;
+    out.sizes = [...new Set(cvs.map((c) => c.style.width + 'x' + c.style.height))];
+    // The size the page draws comes from the sprite file itself.
+    const f = (await (await fetch('gnome-tile.txt', { cache: 'no-store' })).text()).match(/^size\\s+(\\d+)\\s+(\\d+)/m);
+    out.fileSize = f ? f[1] + 'px' + 'x' + f[2] + 'px' : null;
+    out.painted = cvs.map(painted);
+    // An agent with no report shows a still outline, strong enough to read as a gnome (not a faint trace).
+    const strongest = (cv) => { const d = cv.getContext('2d').getImageData(0, 0, cv.width, cv.height).data; let m = 0; for (let i = 3; i < d.length; i += 4) m = Math.max(m, d[i]); return m; };
+    out.unknownAlpha = cvs.filter((c) => c.closest('.gtile').classList.contains('st-unknown')).map(strongest);
+    // Every tile is whole: the same height, none cut short.
+    out.heights = [...document.querySelectorAll('#tiles .gtile')].map((t) => Math.round(t.getBoundingClientRect().height));
+    const before = [...document.querySelectorAll('#tiles .gtile')].map((r) => Math.round(r.getBoundingClientRect().top));
+    localStorage.setItem('lillignode.gnomes', 'off');
+    document.getElementById('qbtn').click(); await wait(300);
+    const sw = document.querySelector('#help .sw[aria-label="Gnomes"]'); if (sw) sw.click(); await wait(300);
+    out.off = cvs.map(painted);
+    out.moved = [...document.querySelectorAll('#tiles .gtile')].map((r) => Math.round(r.getBoundingClientRect().top)).some((t, i) => t !== before[i]);
+    if (sw) sw.click(); await wait(300);
+    document.getElementById('help').hidden = true;
+    out.back = cvs.map(painted).filter((n) => n > 0).length;
+    [...document.querySelectorAll('#tiles button')].find((b) => /^Back to/.test(b.textContent)).click();
+    } catch (e) { out.error = String(e); }
+    return out;
+  })()`);
+  await shotP;
+  const good = !r.error && r.offByDefault && r.canvases === r.rows && r.sizes.length === 1 && r.sizes[0] === r.fileSize && r.painted.every((n) => n > 0) && r.unknownAlpha.length > 0 && r.unknownAlpha.every((a) => a >= 180) && r.off.every((n) => n === 0) && !r.moved && r.back === r.canvases && r.heights.length === r.canvases && r.heights.every((x) => x > 120);
+  return [good, JSON.stringify(r)];
+});
+
+
+// A project is its full folder path. Two folders with the same last name are two projects: Home shows a
+// tile for each, each with one lead at most, and the names tell them apart; the header does too.
+await test("r: two folders with the same last name are two projects, each with one lead, named apart", async () => {
+  const r = await ev(`(async () => {
+    const wait = (ms) => new Promise((d) => setTimeout(d, ms));
+    const out = {}; try {
+    const st = (await (await fetch('state', { cache: 'no-store' })).json()).state;
+    const run = st.agents.filter((x) => x.running);
+    out.paths = [...new Set(run.map((x) => x.folder_shown))].length;
+    out.leadsPerPath = Object.values(run.reduce((m, x) => { if (x.lead) m[x.folder_shown] = (m[x.folder_shown] || 0) + 1; return m; }, {}));
+    document.getElementById('brand').click(); await wait(1200);
+    const tiles = [...document.querySelectorAll('#start .ptile')];
+    out.tiles = tiles.length;
+    out.tileNames = tiles.map((t) => t.querySelector('.pt-name').textContent);
+    out.tileLeads = tiles.map((t) => t.querySelectorAll('.pt-lead').length);
+    const open = async (re) => { const t = [...document.querySelectorAll('#start .ptile')].find((x) => re.test(x.querySelector('.pt-fold').textContent)); if (t) t.click(); await wait(600); return (document.getElementById('proj') || {}).textContent; };
+    out.headA = await open(/[\\\\/]w1$/);
+    document.getElementById('brand').click(); await wait(800);
+    out.headE = await open(/deep[\\\\/]w1$/);
+    out.sideE = [...document.querySelectorAll('#side .arow .nm')].map((x) => x.firstChild.textContent);
+    } catch (e) { out.error = String(e); }
+    return out;
+  })()`);
+  const good = !r.error && r.tiles === r.paths && new Set(r.tileNames).size === r.tiles && r.leadsPerPath.every((n) => n === 1) && r.tileLeads.every((n) => n <= 1) && r.headA && r.headE && r.headA !== r.headE && JSON.stringify(r.sideE) === JSON.stringify(["e"]);
+  await ev(`window.__homeTo = null; document.getElementById('brand').click()`); await sleep(800); await ev(`window.__leaveHome()`); await sleep(500);
+  return [good, JSON.stringify(r)];
+});
+
+// Each project shows only its own agents and Board: the list, the Board's cards, the count at top right,
+// and the other projects' total as "N elsewhere". A card in another project is reached through it.
+await test("scope: each project shows only its own agents, Board and count; the rest is \"elsewhere\"", async () => {
+  const r = await ev(`(async () => {
+    const wait = (ms) => new Promise((d) => setTimeout(d, ms));
+    const out = {}; try {
+    const st = (await (await fetch('state', { cache: 'no-store' })).json()).state;
+    const key = (a) => String(a.folder_shown || a.folder_path || '').replace(/\\\\/g, '/').replace(/\\/+$/, '').toLowerCase();
+    const here = localStorage.getItem('lillignode.here');
+    out.here = here;
+    const mine = st.agents.filter((a) => key(a) === here).map((a) => a.name).sort();
+    out.side = [...document.querySelectorAll('#side .arow .nm')].map((x) => x.firstChild.textContent).sort();
+    out.mine = mine;
+    const needHere = st.agents.filter((a) => a.running && a.needs_you && key(a) === here).length;
+    const needAll = st.agents.filter((a) => a.running && a.needs_you).length;
+    out.count = Number((document.getElementById('num') || {}).textContent);
+    out.needHere = needHere;
+    const el = document.querySelector('#brand .else');
+    out.elsewhere = el ? Number(el.querySelector('b').textContent) : 0;
+    out.needOther = needAll - needHere;
+    // Every card on the Board belongs here: a question card names an agent of this project.
+    out.qcards = [...document.querySelectorAll('#board .qcard')].map((c) => c.textContent).filter((t) => !mine.some((n) => t.includes(n)));
+    const bt = [...document.querySelectorAll('#board .rtabs button')].find((b) => /^Board/.test(b.textContent));
+    out.boardCount = bt && bt.querySelector('.cnt') ? Number(bt.querySelector('.cnt').textContent) : 0;
+    } catch (e) { out.error = String(e); }
+    return out;
+  })()`);
+  const good = !r.error && r.here && JSON.stringify(r.side) === JSON.stringify(r.mine) && r.count === r.boardCount && r.count >= r.needHere && r.elsewhere >= r.needOther && r.elsewhere > 0 && r.qcards.length === 0;
+  return [good, JSON.stringify(r)];
+});
+
+// Inside a project the header's name and folder never run under the search box, at any desktop width:
+// the folder is cut with an ellipsis first. Checked at three widths, then put back.
+await test("header: the project's name and folder end before the search box", async () => {
+  const out = {};
+  for (const w of [1400, 1100, 900]) {
+    await send("Emulation.setDeviceMetricsOverride", { width: w, height: 900, deviceScaleFactor: 1, mobile: false }); await sleep(400);
+    out[w] = await ev(`(() => {
+      const r = (e) => e && e.getClientRects().length ? e.getBoundingClientRect() : null;
+      const s = r(document.getElementById('search')), b = r(document.getElementById('brand'));
+      const parts = [document.getElementById('proj'), document.querySelector('.crumbs .pfold')].map(r).filter(Boolean);
+      if (!s || !parts.length) return 'not in a project';
+      const right = Math.max(...parts.map((p) => p.right));
+      return { right: Math.round(right), search: Math.round(s.left), brand: Math.round(b.right), clear: right <= s.left && parts.every((p) => p.left >= b.right) };
+    })()`);
+  }
+  await send("Emulation.setDeviceMetricsOverride", { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false }); await sleep(300);
+  return [Object.values(out).every((x) => x && x.clear), JSON.stringify(out)];
+});
+
+// The page is drawn at 90% size. At 1440 and 1920 wide: it still fills the window to the bottom, a
+// menu opened under a button sits under that button (not 10% short of it), and the agent's header
+// stays one line, nothing in it wrapped or cut.
+await test("zoom: at 90% size the page fills the window, menus open under their button, the agent header is one line", async () => {
+  const out = {};
+  for (const w of [1440, 1920]) {
+    await send("Emulation.setDeviceMetricsOverride", { width: w, height: 900, deviceScaleFactor: 1, mobile: false }); await sleep(400);
+    out[w] = await ev(`(async () => {
+      const wait = (ms) => new Promise((d) => setTimeout(d, ms));
+      const app = document.querySelector('.app').getBoundingClientRect();
+      const o = { zoom: getComputedStyle(document.body).zoom, appBottom: Math.round(app.bottom), appRight: Math.round(app.right), inner: [innerWidth, innerHeight] };
+      const pb = document.getElementById('proj');
+      if (pb && pb.getClientRects().length) {
+        pb.click(); await wait(250);
+        const m = document.getElementById('pmenu');
+        if (m) { const a = pb.getBoundingClientRect(), b = m.getBoundingClientRect(); o.menuGap = Math.round(b.top - a.bottom); o.menuLeft = Math.round(b.left - a.left); }
+        document.body.click(); if (document.getElementById('pmenu')) pb.click(); await wait(150);
+      }
+      const ch = document.getElementById('chead');
+      if (ch && ch.getClientRects().length) {
+        const kids = [...ch.children].filter((k) => k.getClientRects().length && getComputedStyle(k).position !== 'absolute');
+        const tops = kids.map((k) => Math.round(k.getBoundingClientRect().top + k.getBoundingClientRect().height / 2));
+        o.headOneLine = Math.max(...tops) - Math.min(...tops) <= 3 && ch.scrollHeight <= ch.clientHeight + 1;
+        o.headCut = kids.filter((k) => k.scrollWidth > k.clientWidth + 1 && getComputedStyle(k).textOverflow !== 'ellipsis').map((k) => k.className);
+        o.headInside = kids.every((k) => k.getBoundingClientRect().right <= ch.getBoundingClientRect().right + 1);
+      }
+      return o;
+    })()`);
+  }
+  await send("Emulation.setDeviceMetricsOverride", { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false }); await sleep(300);
+  const ok = Object.values(out).every((x) => x && x.zoom === "0.9" && Math.abs(x.appBottom - x.inner[1]) <= 2 && Math.abs(x.appRight - x.inner[0]) <= 2
+    && x.menuGap !== undefined && x.menuGap >= 3 && x.menuGap <= 8 && Math.abs(x.menuLeft) <= 2 && x.headOneLine && x.headInside && !x.headCut.length);
+  return [ok, JSON.stringify(out)];
+});
+
+// Search inside a project looks there first, then lists every other project's matches at once under
+// that project's own name (no row to press first), and an agent found in another project opens that
+// project. From Home it finds projects and agents by name.
+await test("find: search looks in this project first, lists other projects under their names, and opens the other project", async () => {
+  const r = await ev(`(async () => {
+    const wait = (ms) => new Promise((d) => setTimeout(d, ms));
+    const out = {}; try {
+    const f = document.getElementById('find');
+    const type = async (v) => { f.focus(); f.value = v; f.dispatchEvent(new Event('input', { bubbles: true })); await wait(300); };
+    const pop = () => document.getElementById('findpop');
+    await type('tr');
+    out.first = pop() ? pop().innerText.replace(/\\s+/g, ' ').trim() : null;
+    out.more = !!(pop() && pop().querySelector('.more'));
+    const hit = [...(pop() ? pop().querySelectorAll('.hit') : [])].find((b) => b.querySelector('.nm') && b.querySelector('.nm').textContent === 'tr');
+    // The heading straight above tr's line names its project.
+    let above = hit && hit.previousElementSibling; while (above && !above.classList.contains('h')) above = above.previousElementSibling;
+    out.under = above ? above.textContent : null;
+    out.hit = !!hit; if (hit) { hit.click(); await wait(600); }
+    out.nowIn = localStorage.getItem('lillignode.here');
+    out.shows = document.getElementById('chead').textContent.includes('tr');
+    out.side = [...document.querySelectorAll('#side .arow .nm')].map((x) => x.firstChild.textContent).sort();
+    // From Home: projects and agents.
+    document.getElementById('brand').click(); await wait(800);
+    await type('w1');
+    out.homeHits = pop() ? [...pop().querySelectorAll('.h')].map((x) => x.textContent) : null;
+    f.value = ''; f.dispatchEvent(new Event('input', { bubbles: true })); await wait(100);
+    } catch (e) { out.error = String(e); }
+    return out;
+  })()`);
+  await ev(`window.__homeTo = null; window.__leaveHome()`); await sleep(500);
+  const w2 = shown(join(ROOT, "w2")).replace(/\\/g, "/").toLowerCase();
+  const good = !r.error && /^Nothing in /.test(r.first || "") && !r.more && /^In \S/.test(r.under || "") && r.hit && r.nowIn === w2 && r.shows && r.side.includes("tr") && !r.side.includes("a") && (r.homeHits || []).includes("Projects");
+  return [good, JSON.stringify(r)];
+});
+
+// + Add for a project: Agent or Helper of its lead, the kind, a name, in the project's folder. A name
+// an open agent has is refused in words. Add is not pressed here: start checks the start itself.
+await test("add: + Add offers an agent or a helper of the lead, a kind and a name, in the project's folder", async () => {
+  await ev(`window.__homeTo = null; window.__leaveHome()`); await sleep(300);
+  const r = await ev(`(async () => {
+    const wait = (ms) => new Promise((d) => setTimeout(d, ms));
+    const out = {}; try {
+    const b = document.querySelector('#side .add'); out.button = !!b; if (!b) return out;
+    b.click(); await wait(400);
+    const ad = document.getElementById('adder'); out.open = !!ad; if (!ad) return out;
+    out.title = (ad.querySelector('.ad-h') || {}).textContent;
+    out.opts = [...ad.querySelectorAll('.ad-opt b')].map((x) => x.textContent);
+    out.kinds = [...ad.querySelectorAll('.seg button')].map((x) => x.textContent);
+    const name = ad.querySelector('.ad-f input');
+    const go = () => [...ad.querySelectorAll('.ad-acts button')].find((x) => /^Add/.test(x.textContent));
+    name.value = 'a'; name.dispatchEvent(new Event('input')); await wait(100);
+    out.taken = go().disabled && /already/.test(ad.textContent);
+    name.value = 'docs'; name.dispatchEvent(new Event('input')); await wait(100);
+    out.ok = !go().disabled; out.go = go().textContent;
+    const helper = [...ad.querySelectorAll('.ad-opt')].find((x) => /Helper/.test(x.textContent));
+    if (helper) { helper.click(); await wait(150); }
+    out.helperGo = (([...document.querySelectorAll('#adder .ad-acts button')].find((x) => /^Add/.test(x.textContent))) || {}).textContent;
+    out.helperWhy = ((document.querySelector('#adder .why')) || {}).textContent;
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await wait(200);
+    const left = document.getElementById('adder'); if (left) [...left.querySelectorAll('button')].find((x) => x.textContent === 'Cancel').click();
+    } catch (e) { out.error = String(e); }
+    return out;
+  })()`);
+  const good = !r.error && r.button && r.open && /w1/.test(r.title || "") && r.opts.length === 2 && /^Agent$/.test(r.opts[0]) && /^Helper for a$/.test(r.opts[1]) && r.kinds.includes("Claude Code") && r.taken && r.ok && r.go === "Add agent" && r.helperGo === "Add helper";
+  return [good, JSON.stringify(r)];
+});
+
+// Where projects live is changed on the "?" page, for new projects only: a folder that cannot take
+// projects is refused in one line; another is kept, and the New project form then makes its folder there.
+await test("home: where projects live is changed on the ? page, for new projects only", async () => {
+  const there = join(ROOT, "elsewhere-projects");
+  const file = join(ROOT, "a-file"); writeFileSync(file, "x");
+  const r = await ev(`(async () => {
+    const wait = (ms) => new Promise((d) => setTimeout(d, ms));
+    const out = {}; try {
+    document.getElementById('qbtn').click(); await wait(400);
+    const h = document.getElementById('help');
+    const ed = () => h.querySelector('.f-home');
+    out.shown = ed() ? ed().textContent : null;
+    const change = [...ed().querySelectorAll('button')].find((b) => b.textContent === 'Change'); change.click(); await wait(100);
+    const f = () => ed().querySelector('input');
+    const save = () => [...ed().querySelectorAll('button')].find((b) => /^(Use it|Save|Keep)/.test(b.textContent));
+    f().value = ${JSON.stringify(join(file, "under"))}; f().dispatchEvent(new Event('input')); save().click(); await wait(1200);
+    out.refused = ed().textContent;
+    f().value = ${JSON.stringify(there)}; f().dispatchEvent(new Event('input')); save().click(); await wait(1500);
+    out.kept = (await (await fetch('teams', { cache: 'no-store' })).json()).projects_folder;
+    out.said = (document.getElementById('said') || {}).textContent || ed().textContent;
+    h.hidden = true;
+    } catch (e) { out.error = String(e); }
+    return out;
+  })()`);
+  const cfg = JSON.parse(readFileSync(join(STATE, "config.json"), "utf8"));
+  // Put back for the checks after this one.
+  const back = await ev(`(async () => { const t = await (await fetch('teams', { cache: 'no-store' })).json(); const r = await fetch('start', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: t.starting, run: String((await (await fetch('state', { cache: 'no-store' })).json()).state.run), projects_folder: ${JSON.stringify(join(ROOT, "projects"))} }) }); return r.status; })()`);
+  await sleep(800);
+  const good = !r.error && /Projects live in/.test(r.shown || "") && /is a file/.test(r.refused || "") && r.kept === shown(there) && cfg.projects_folder === there && !existsSync(there) && /stay where they are/.test(r.said || "");
+  return [good, JSON.stringify({ ...r, file: cfg.projects_folder, back })];
+});
+
+
+// The agent's pane holds still: its whole screen fits (nothing scrolls, so a redraw from the top
+// cannot jump), and typing on shows inside the pane's edge, moving nothing. In a wide, short window.
+await test("s: the agent's whole screen fits its pane, and typing on moves nothing", async () => {
+  await send("Emulation.setDeviceMetricsOverride", { width: 1706, height: 772, deviceScaleFactor: 1, mobile: false }); await sleep(400);
+  await away(); await sleep(200);
+  await ev(`(() => { for (const id of ['review', 'help']) { const e = document.getElementById(id); if (e) e.hidden = true; } window.__leaveHome(); })()`); await sleep(200);
+  const at = await rowAt("b"); await mouse(at.x, at.y); await sleep(900);
+  const look = () => ev(`(() => { const t = document.getElementById('term'); const r = t.getBoundingClientRect();
+    const cs = getComputedStyle(t); const words = [...document.querySelectorAll('#pane *')].some((e) => e.children.length === 0 && /Typing to|Click outside/i.test(e.textContent) && e.getClientRects().length);
+    return { top: Math.round(r.top), height: Math.round(r.height), fitsTall: t.scrollHeight <= t.clientHeight + 2, fitsWide: t.scrollWidth <= t.clientWidth + 2,
+      rows: t.children.length, typing: t.classList.contains('typing'),
+      outline: cs.outlineStyle !== 'none' && parseFloat(cs.outlineWidth) > 0, words }; })()`);
+  const before = await look();
+  const t = await ev(`(() => { const r = document.getElementById('term').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+  await mouse(t.x, t.y); await sleep(400);
+  const during = await look();
+  await leavePane();
+  const after = await look();
+  await send("Emulation.setDeviceMetricsOverride", { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false }); await sleep(300);
+  const good = before.fitsTall && before.fitsWide && during.typing && during.outline && !during.words && !after.outline && during.top === before.top && during.height === before.height && after.top === before.top && after.height === before.height;
+  return [good, JSON.stringify({ before, during, after })];
+});
+
+
+// A card that needs you, whose question cannot be read, offers "Open <agent>": it closes whatever sheet is
+// over the page, shows that agent, and gives its pane the keyboard, ready to answer, even when that agent
+// is already the one shown.
+await test("v: Open on a card that needs you takes you to that agent's pane, ready to answer", async () => {
+  await away(); await sleep(200);
+  await ev(`(() => { for (const id of ['review', 'help']) { const e = document.getElementById(id); if (e) e.hidden = true; } window.__leaveHome(); })()`); await sleep(200);
+  const out = {};
+  for (const first of ["tr", "b"]) {
+    const at = await rowAt(first); await mouse(at.x, at.y); await sleep(700);
+    // A sheet over the page, as the first start's sheet is.
+    await ev(`(() => { const h = document.getElementById('help'); h.replaceChildren(Object.assign(document.createElement('div'), { className: 'sheet', textContent: 'A sheet' })); h.hidden = false; })()`); await sleep(200);
+    const b = await ev(`(() => { const b = [...document.querySelectorAll('#board button')].find((x) => x.textContent.trim() === 'Open tr' && x.getClientRects().length); if (!b) return null; const r = b.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+    if (!b) { out[first] = "no Open tr button"; continue; }
+    // One press on the sheet's shade closes the sheet and is also Open's: the person pressed Open.
+    await mouse(b.x, b.y); await sleep(600);
+    out[first] = await ev(`({ sheetGone: document.getElementById('help').hidden, shows: document.getElementById('chead').textContent.startsWith('tr'), typing: document.getElementById('term').classList.contains('typing') })`);
+    await away(); await sleep(300);
+  }
+  const ok = (x) => x && x.sheetGone && x.shows && x.typing;
+  return [ok(out.tr) && ok(out.b), JSON.stringify(out)];
+});
+
+// The folder trust question of an agent in a folder that was there before: on a card, its own options
+// as buttons, answered with one press. With the "?" page's switch off, a new folder is asked about too.
+await test("trust: an agent's folder trust question is a card with its own options; the switch off leaves new folders on a card", async () => {
+  const out = {};
+  await ev(`(() => { for (const id of ['review', 'help']) { const e = document.getElementById(id); if (e) e.hidden = true; } })()`);
+  await rowAt("tr"); await sleep(800);
+  out.card = await ev(`(() => { const c = [...document.querySelectorAll('#board .qcard')].find((x) => /tr/.test(x.textContent) && /trust/i.test(x.textContent)); if (!c) return null; return { text: c.textContent, buttons: [...c.querySelectorAll('.opts button')].map((b) => b.textContent.trim()), primary: [...c.querySelectorAll('.opts button.pri')].map((b) => b.textContent.trim()) }; })()`);
+  // The switch on the "?" page, off.
+  out.off = await ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); document.getElementById('qbtn').click(); await wait(400);
+    const sw = document.querySelector('#help [aria-label="Trust new empty folders for Claude Code"]'); if (!sw) return null; const was = sw.getAttribute('aria-checked'); sw.click(); await wait(800);
+    const now = document.querySelector('#help [aria-label="Trust new empty folders for Claude Code"]').getAttribute('aria-checked'); document.getElementById('help').hidden = true; return { was, now }; })()`);
+  const cfg = JSON.parse(readFileSync(join(STATE, "config.json"), "utf8"));
+  out.kept = cfg.trust_new_folders;
+  // A new project with the switch off: its Claude Code asks, on a card.
+  out.started = await ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); document.getElementById('brand').click(); await wait(1200);
+    const box = document.getElementById('start-input'); box.value = 'Untrusted corner'; box.dispatchEvent(new Event('input')); await wait(1200);
+    const line = document.querySelector('#start .goline'); const said = line ? line.textContent : '';
+    box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    for (let i = 0; i < 40 && !document.getElementById('start').hidden; i++) await wait(250);
+    let card = null; for (let i = 0; i < 30 && !card; i++) { await wait(300); card = [...document.querySelectorAll('#board .qcard')].find((x) => /trust/i.test(x.textContent)); }
+    const yes = card ? [...card.querySelectorAll('.opts button')].find((b) => /^Yes/.test(b.textContent.trim())) : null; if (yes) yes.click(); await wait(1500);
+    return { lineTrusts: /Trusts/.test(said), card: !!card, pressed: !!yes, after: !![...document.querySelectorAll('#board .qcard')].find((x) => /trust/i.test(x.textContent)) }; })()`);
+  // Back on, as it ships.
+  await ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); document.getElementById('qbtn').click(); await wait(400); const sw = document.querySelector('#help [aria-label="Trust new empty folders for Claude Code"]'); if (sw && sw.getAttribute('aria-checked') === 'false') sw.click(); await wait(600); document.getElementById('help').hidden = true; })()`);
+  const c = out.card || { text: "", buttons: [] };
+  const good = /Claude Code asks: trust this folder\?/.test(c.text) && c.buttons.join("|") === "No, exit|Yes, I trust this folder" && (c.primary || []).join("|") === "Yes, I trust this folder" && !/could not read/.test(c.text)
+    && out.off && out.off.was === "true" && out.off.now === "false" && out.kept === false
+    && out.started && !out.started.lineTrusts && out.started.card && out.started.pressed && !out.started.after;
+  return [good, JSON.stringify(out)];
+});
+
+// Finished work: a record that waits on the person arrives loud on the Board (the gnome, "new",
+// one button, Open it); one that waits on nobody and was not asked for here is a row in Done with "new".
+// The header counts both as "2 new". Accept and Send back live in the opened record; once accepted, the
+// loud one is a plain row in Done too, and a row opened is no longer new.
+await test("w: finished work: one that waits arrives loud with Open it, any other is a new row in Done", async () => {
+  const lines = [{ jsonrpc: "2.0", id: 0, method: "initialize", params: { protocolVersion: "2025-06-18" } },
+    { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "raise_card", arguments: { kind: "result", title: "Quiet tidy", words: "Done.", finished: { asked: "tidy the imports", path: "C:\\work\\shop\\lib.rs", waits: false } } } },
+    { jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "raise_card", arguments: { kind: "result", title: "Loud tidy", words: "Ready.", finished: { asked: "tidy the tests", path: "C:\\work\\shop\\tests.rs", waits: true } } } }];
+  const heard = await fromTr(lines);
+  const cards = await ev(`(async () => JSON.stringify(((await (await fetch('state', { cache: 'no-store' })).json()).state.handoffs || { cards: [] }).cards.map((c) => [c.words.slice(0, 30), c.state, c.from])))()`);
+  if (!/tidy/.test(cards)) return [false, "connector: " + heard.slice(0, 400) + " cards: " + cards];
+  await away();
+  await rowAt("tr");
+  await ev(`(() => { for (const id of ['review', 'help']) { const e = document.getElementById(id); if (e) e.hidden = true; } window.__leaveHome(); document.body.classList.add("view-board"); document.body.classList.remove("view-agent"); })()`); await sleep(600);
+  const r = await ev(`(async () => {
+    const wait = (ms) => new Promise((d) => setTimeout(d, ms));
+    const out = {}; try {
+    const tab = (re) => { const t = [...document.querySelectorAll('#board .rtabs button')].find((b) => re.test(b.textContent)); if (t) t.click(); return wait(400); };
+    const line = (re) => [...document.querySelectorAll('#board .rec-line')].find((c) => re.test(c.textContent));
+    const card = (re) => [...document.querySelectorAll('#board .card')].find((c) => re.test(c.textContent));
+    await tab(/^Board/);
+    out.quietNoCard = !card(/Quiet tidy/) && !line(/Quiet tidy/); out.boardText = document.getElementById("board").innerText.slice(0, 300);
+    out.fresh = (document.getElementById('fresh') || {}).hidden === false ? document.getElementById('fresh').textContent.replace(/\\s+/g, '') : null;
+    // The one that waits: loud, with its gnome, "new" and the one button; Accept is in its record.
+    const loud = card(/Loud tidy/);
+    out.loud = loud ? { cls: loud.className, acts: [...loud.querySelectorAll('.acts button')].map((b) => b.textContent).join(), gnome: !!loud.querySelector('canvas'), pill: (loud.querySelector('.newp') || {}).textContent || null, who: (loud.querySelector('.who') || {}).textContent || null } : null;
+    if (loud) {
+      [...loud.querySelectorAll('.acts button')].find((b) => b.textContent === 'Open it').click(); await wait(400);
+      const rv = document.getElementById('review');
+      out.loudRecord = [...rv.querySelectorAll('.acts button')].map((b) => b.textContent).join();
+      const acc = [...rv.querySelectorAll('button')].find((b) => b.textContent === 'Accept'); if (acc) { acc.click(); await wait(1500); }
+      out.loudClosed = rv.hidden;
+    }
+    out.loudGone = !card(/Loud tidy/) && !line(/Loud tidy/);
+    await tab(/^Done/);
+    const row = (re) => { const r = line(re); return r ? { pill: !!r.querySelector('.newp'), text: r.textContent } : null; };
+    out.doneTab = ([...document.querySelectorAll('#board .rtabs button')].find((b) => /^Done/.test(b.textContent)) || {}).textContent || null;
+    out.quietRow = row(/Quiet tidy/); out.loudRow = row(/Loud tidy/);
+    // The quiet row opens its record, with Send back and a box for what to change.
+    const q = line(/Quiet tidy/);
+    if (q) {
+      q.click(); await wait(400);
+      const rv = document.getElementById('review');
+      out.recordOpen = !rv.hidden && /tidy the imports/.test(rv.textContent);
+      const sb = [...rv.querySelectorAll('button')].find((b) => b.textContent === 'Send back');
+      out.sendBack = !!sb;
+      if (sb) {
+        sb.click(); await wait(200);
+        const box = rv.querySelector('textarea'); out.box = !!box;
+        if (box) { box.value = 'Keep the old order'; box.dispatchEvent(new Event('input')); [...rv.querySelectorAll('button')].find((b) => b.textContent === 'Send back').click(); await wait(1500); }
+        out.closed = rv.hidden;
+        out.said = (document.querySelector('#board .empty') || {}).textContent || '';
+      }
+    }
+    out.quietSeen = row(/Quiet tidy/);
+    out.freshAfter = (document.getElementById('fresh') || { hidden: true }).hidden;
+    await tab(/^Board/);
+    } catch (e) { out.error = String(e); }
+    return out;
+  })()`);
+  const good = !r.error && r.quietNoCard && r.fresh === "2new" && r.loud && /\bloud\b/.test(r.loud.cls) && r.loud.acts === "Open it" && r.loud.gnome && r.loud.pill === "new" && /^tr finished/.test(r.loud.who || "")
+    && r.loudRecord === "Accept,Send back" && r.loudClosed && r.loudGone && /new/.test(r.doneTab || "")
+    && r.quietRow && r.quietRow.pill && r.loudRow && !r.loudRow.pill
+    && r.recordOpen && r.sendBack && r.box && r.closed && !/Nothing was sent/.test(r.said) && r.quietSeen && !r.quietSeen.pill && r.freshAfter;
+  return [good, JSON.stringify(r)];
+});
+
+// Unsent words stay with the agent they were written for: choosing another agent shows its own box, and
+// a first message for a new crew is never put after (or sent to) another project's agent.
+await test("y: each agent keeps its own unsent words", async () => {
+  await away(); await sleep(200);
+  await ev(`(() => { for (const id of ['review', 'help']) { const e = document.getElementById(id); if (e) e.hidden = true; } window.__leaveHome(); })()`); await sleep(200);
+  const pick = async (n) => { const at = await rowAt(n); await mouse(at.x, at.y); await sleep(500); await away(); await sleep(200); };
+  const box = () => ev(`({ v: document.getElementById('msg').value, ph: document.getElementById('msg').placeholder })`);
+  await pick("b");
+  await ev(`(() => { const m = document.getElementById('msg'); m.value = 'only for b'; m.dispatchEvent(new Event('input')); })()`); await sleep(200);
+  await pick("e"); const atE = await box();
+  await pick("b"); const backB = await box();
+  await ev(`(() => { const m = document.getElementById('msg'); m.value = ''; m.dispatchEvent(new Event('input')); })()`);
+  const good = atE.v === "" && /Message e$/.test(atE.ph) && backB.v === "only for b" && /Message b$/.test(backB.ph);
+  return [good, JSON.stringify({ atE, backB })];
+});
+
+// The workshop scene: the full scene whether or not agents run; the glass shows
+// the running count and one gnome per agent, matching the real agents; the rim is lit while one runs;
+// the head follows the pointer; the scene's switch turns it off; Enter plays the switch first.
+await test("o: the full scene with agents running, a live glass, the head, and the off switch", async () => {
+  const out = {};
+  await send("Emulation.setDeviceMetricsOverride", { width: 1400, height: 860, deviceScaleFactor: 1, mobile: false });
+  await ev(`(() => { for (const id of ['review', 'help']) { const e = document.getElementById(id); if (e) e.hidden = true; } document.getElementById('brand').click(); })()`); await sleep(1800);
+  out.glass = await ev(`(async () => { const st = (await (await fetch('state', { cache: 'no-store' })).json()).state; const g = document.querySelector('#start .scene .glass'); if (!g) return null; return { full: document.getElementById('start').classList.contains('scene-full'), count: g.querySelector('.count').textContent, running: String(st.agents.filter((a) => a.running).length), gnomes: g.querySelectorAll('.g').length, agents: st.agents.length, lit: !!document.querySelector('#start .scene .rim') }; })()`);
+  await picture("o-scene.png");
+  const headIs = async () => (await ev(`(document.querySelector('#start .scene .still.on') || {}).src || ''`)).split("/").pop();
+  await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 20, y: 400 }); await sleep(800); out.left = await headIs();
+  await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 1380, y: 400 }); await sleep(800); out.right = await headIs();
+  await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: 700, y: 400 }); await sleep(800); out.middle = await headIs();
+  out.off = await ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); document.getElementById('qbtn').click(); await wait(300); const sw = document.querySelector('#help .sw[aria-label="Workshop scene"]'); sw.click(); await wait(300); const off = !document.querySelector('#start .scene'); sw.click(); await wait(300); const back = !!document.querySelector('#start .scene'); document.getElementById('help').hidden = true; return { off, back }; })()`);
+  await ev(`window.__leaveHome()`);
+  const g = out.glass || {};
+  const good = g.full && g.count === g.running && g.gnomes === g.agents && !g.lit && out.left === "head-1.webp" && out.right === "head-5.webp" && out.middle === "head-3.webp" && out.off.off && out.off.back;
+  return [good, JSON.stringify(out)];
+});
+
+// The cabinet's glass at any window size: every gnome inside it with room around, as many as fit and
+// "+N" for the rest, and no glow round it.
+await test("x: the glass's gnomes fit inside it at any width, with +N past what fits, and no glow", async () => {
+  const out = [];
+  for (const [w, hgt] of [[1000, 700], [1706, 772], [2560, 900], [3840, 1000], [800, 260]]) {
+    await send("Emulation.setDeviceMetricsOverride", { width: w, height: hgt, deviceScaleFactor: 1, mobile: false });
+    await ev(`(() => { for (const id of ['review', 'help']) { const e = document.getElementById(id); if (e) e.hidden = true; } document.getElementById('brand').click(); })()`); await sleep(1500);
+    out.push(await ev(`(() => {
+      const g = document.querySelector('#start .scene .glass'); if (!g) return { size: '${w}x${hgt}', glass: false };
+      const r = g.getBoundingClientRect();
+      const cv = [...g.querySelectorAll('.g canvas')].map((c) => c.getBoundingClientRect());
+      const inside = cv.every((c) => c.left >= r.left + 4 && c.right <= r.right - 4 && c.top >= r.top + 4 && c.bottom <= r.bottom - 4 && c.width > 0);
+      const more = g.querySelector('.more'); const n = more ? Number(more.textContent.replace(/[^0-9]/g, '')) : 0;
+      const rim = document.querySelector('#start .scene .rim');
+      const glow = !!rim || getComputedStyle(g).boxShadow !== 'none';
+      return { size: '${w}x${hgt}', shown: cv.length, more: n, inside, glow, at: inside ? undefined : [Math.round(r.left), Math.round(r.top), Math.round(r.width), Math.round(r.height), cv.map((c) => [Math.round(c.left), Math.round(c.top), Math.round(c.width), Math.round(c.height)])[0], g.clientWidth] };
+    })()`));
+  }
+  const agents = await ev(`(async () => (await (await fetch('state', { cache: 'no-store' })).json()).state.agents.length)()`);
+  await send("Emulation.setDeviceMetricsOverride", { width: 1400, height: 860, deviceScaleFactor: 1, mobile: false });
+  await ev(`window.__leaveHome()`);
+  const good = out.every((o) => o.inside && !o.glow && o.shown + o.more === agents) && out.some((o) => o.more > 0);
+  return [good, agents + " agents " + JSON.stringify(out)];
+});
+
+// Every agent of a kind has its model read the same way: Claude Code's from its folder's own settings
+// too, as Claude Code reads it. A program that names no model says so.
+await test("z: the model is read where the agent itself reads it, and said plainly", async () => {
+  await rowAt("tr");
+  const r = await ev(`(() => {
+    const row = (n) => [...document.querySelectorAll('#side .arow')].find((b) => b.querySelector('.nm') && b.querySelector('.nm').firstChild.textContent === n);
+    const m = (n) => { const x = row(n); if (!x) return null; const t = x.title.slice(x.title.indexOf(': ') + 2); return t.slice(t.indexOf(' \u00b7 ') + 3); };
+    return { tr: m('tr'), b: m('b') };
+  })()`);
+  return [r.tr === "Anthropic · sonnet-check" && r.b === "model not read: program does not say which model it runs", JSON.stringify(r)];
+});
+
+// The Plan pill: what each vendor reports, "not reported" where nothing is; no estimate.
+await test("p: the Plan pill says what each vendor reports, and not reported where nothing is", async () => {
+  const r = await ev(`(async () => {
+    const out = {}; try {
+    window.__leaveHome();
+    const b = document.getElementById('plan'); out.pill = !!b && b.textContent === 'Usage' && !b.querySelector('i'); if (!b) return out;
+    // It reads as a button: the text colour, not the muted one, an outline like a secondary button, and a pointer.
+    { const t = document.createElement('span'); t.style.color = 'var(--text)'; document.body.append(t); const cs = getComputedStyle(b); const ref = document.querySelector('.btn.sec'); out.button = { color: cs.color === getComputedStyle(t).color, cursor: cs.cursor, outline: ref ? cs.boxShadow === getComputedStyle(ref).boxShadow : null }; t.remove(); }
+    b.click(); await new Promise((d) => setTimeout(d, 300));
+    const pop = document.getElementById('planpop'); out.text = pop ? pop.innerText.replace(/\s+/g, ' ') : null;
+    out.share = /%/.test(out.text || '');
+    b.click();
+    } catch (e) { out.error = String(e); }
+    return out;
+  })()`);
+  return [!r.error && r.pill && r.button && r.button.color && r.button.cursor === 'pointer' && r.button.outline !== false && /not reported/.test(r.text || "") && !r.share && !/vendor report.{0,3}how much/.test(r.text || ""), JSON.stringify(r)];
+});
+
+// what the connector carries. Driven through the connector itself, as an agent would.
+await test("q: options with one recommended, finished work as a card or a row, and agents only by a card", async () => {
+  const rpc = (calls) => {
+    const lines = [{ jsonrpc: "2.0", id: 0, method: "initialize", params: { protocolVersion: "2025-06-18" } }, ...calls.map((c, i) => ({ jsonrpc: "2.0", id: i + 1, method: "tools/call", params: { name: c[0], arguments: c[1] } }))];
+    return execFileSync(PROGRAM, ["connector", "--seat", "a (w1)", "--state", STATE], { input: lines.map((l) => JSON.stringify(l)).join("\n") + "\n", env: { ...process.env, LILLIGNODE_STATE_DIR: STATE } }).toString();
+  };
+  const said = rpc([
+    ["raise_card", { kind: "decision", title: "Keep the old endpoint?", words: "One more release.", options: ["Keep it", "Drop it"], recommended: 0 }],
+    ["raise_card", { kind: "result", title: "Checkout tests", words: "Done.", finished: { asked: "write the tests", changed: "3 files", checked: "cargo test", path: "C:\\work\\shop\\tests", waits: false } }],
+    ["raise_card", { kind: "result", title: "Cart total", words: "Ready.", finished: { asked: "fix rounding", path: "C:\\work\\shop\\cart.rs", waits: true } }],
+    ["propose_agents", { agents: [{ kind: "Codex", model: "o9" }, { kind: "Claude Code" }], why: "Two more for the tests." }],
+    ["propose_agents", { agents: [{ kind: "Codex" }], why: "One more for the docs." }],
+  ]);
+  await sleep(2500);
+  await rowAt("a");
+  await ev(`(() => { for (const id of ['review', 'help']) { const e = document.getElementById(id); if (e) e.hidden = true; } window.__leaveHome(); document.body.classList.add("view-board"); document.body.classList.remove("view-agent"); })()`); await sleep(600);
+  const r = await ev(`(async () => {
+    const wait = (ms) => new Promise((d) => setTimeout(d, ms));
+    const out = {}; try {
+    const card = (re) => [...document.querySelectorAll('#board .card')].find((c) => re.test(c.textContent));
+    const opt = card(/Keep the old endpoint/);
+    out.options = opt ? [...opt.querySelectorAll('.acts button')].map((b) => b.textContent + (b.classList.contains('pri') ? '*' : '')) : null;
+    // Untied to its seat (this check is no agent), a record that waits on nobody waits all the same: it arrives loud.
+    out.quietOnBoard = !!card(/Checkout tests/) && /\\bloud\\b/.test(card(/Checkout tests/).className);
+    const fin = card(/Cart total/);
+    out.finished = fin ? { where: /C:.work.shop.cart\\.rs/.test(fin.textContent), acts: [...fin.querySelectorAll('.acts button')].map((b) => b.textContent) } : null;
+    const st = card(/Start 2 more agents/);
+    out.start = st ? { rows: st.querySelectorAll('.grp .li').length, acts: [...st.querySelectorAll('.acts button')].map((b) => b.textContent), joins: (st.querySelector('.joins') || {}).textContent } : null;
+    // Approve all on a card that is not tied to its sender's seat: refused, nothing starts.
+    const before = (await (await fetch('state', { cache: 'no-store' })).json()).state.agents.length;
+    [...st.querySelectorAll('.acts button')].find((b) => /^Add all 2 to crew$/.test(b.textContent)).click(); await wait(1200);
+    out.after = (await (await fetch('state', { cache: 'no-store' })).json()).state.agents.length - before;
+    out.said = (document.getElementById('said') || {}).textContent;
+    // One agent: one Add to crew and Not now, not "Add all 1".
+    const one = card(/Start 1 more agent/);
+    out.one = one ? [...one.querySelectorAll('.acts button')].map((b) => b.textContent) : null;
+    // Open it: the record, where Send back opens a box for what to change.
+    const rv = document.getElementById('review');
+    [...fin.querySelectorAll('.acts button')].find((b) => b.textContent === 'Open it').click(); await wait(300);
+    [...rv.querySelectorAll('.acts button')].find((b) => b.textContent === 'Send back').click(); await wait(200);
+    out.sendBackBox = !!rv.querySelector('textarea');
+    [...rv.querySelectorAll('button')].find((b) => b.textContent === 'Send back').click(); await wait(1500);
+    // Not from an agent's own connector: no agent can be told, so it is not said to be sent back.
+    out.sendBackRefused = /no agent can be told/.test(document.getElementById('board').textContent);
+    // Seen, it still waits: a row on the Board with its Needs-you sign, which opens the record with Accept.
+    const waitRow = [...document.querySelectorAll('#board .rec-line')].find((x) => /Cart total/.test(x.textContent));
+    out.waitRow = waitRow ? { need: !!waitRow.querySelector('.sg[title="Needs you"]'), loud: !!card(/Cart total/) } : null;
+    if (waitRow) { waitRow.click(); await wait(300); const acc = [...rv.querySelectorAll('button')].find((b) => b.textContent === 'Accept'); if (acc) { acc.click(); await wait(1500); } }
+    // Once answered, it is a row in Done that opens the full record.
+    [...document.querySelectorAll('#board .rtabs button')].find((b) => /^Done/.test(b.textContent)).click(); await wait(400);
+    const line = [...document.querySelectorAll('#board .rec-line')].find((x) => /Cart total/.test(x.textContent));
+    out.doneLine = line ? line.textContent : null;
+    if (line) { line.click(); await wait(300); out.record = !rv.hidden && /Asked/.test(rv.textContent) && /fix rounding/.test(rv.textContent); rv.hidden = true; }
+    [...document.querySelectorAll('#board .rtabs button')].find((b) => /^Board/.test(b.textContent)).click(); await wait(400);
+    // The choice: the card goes.
+    [...opt.querySelectorAll('.acts button')].find((b) => b.textContent.startsWith('Drop it')).click(); await wait(1200);
+    out.optionGone = !card(/Keep the old endpoint/);
+    } catch (e) { out.error = String(e); }
+    return out;
+  })()`);
+  await picture("q-cards.png");
+  const good = !r.error && JSON.stringify(r.options) === JSON.stringify(["Keep it recommended*", "Drop it"]) && r.quietOnBoard && r.finished && r.finished.where && r.finished.acts.join() === "Open it" && r.start && r.start.rows === 2 && /^Joins \S*w1\. a stays the lead\.$/.test(r.start.joins || "") && r.after === 0 && r.optionGone && JSON.stringify(r.one) === JSON.stringify(["Add to crew", "Not now"]) && r.sendBackBox && r.sendBackRefused && r.waitRow && r.waitRow.need && !r.waitRow.loud && /Cart total/.test(r.doneLine || "") && r.record;
+  return [good, JSON.stringify({ ...r, tools: (said.match(/"text":"[^"]{0,60}/g) || []).length })];
+});
+
+// Keys go to an agent's pane only while the pane holds the keyboard. A click into a card's text box or
+// the message box leaves pane typing at once; what is typed and entered there never answers the agent's
+// question. The "ask" stand-in says ANSWERED and the key whenever a digit reaches it.
+await test("t: with typing in the pane on, a card's box and the message box never answer the agent", async () => {
+  execFileSync(PROGRAM, ["connector", "--seat", "a (w1)", "--state", STATE], { input: [{ jsonrpc: "2.0", id: 0, method: "initialize", params: { protocolVersion: "2025-06-18" } }, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "raise_card", arguments: { kind: "result", title: "Pane keys", words: "Ready.", finished: { asked: "check the keys", path: "C:\\work\\keys.rs", waits: true } } } }].map((l) => JSON.stringify(l)).join("\n") + "\n", env: { ...process.env, LILLIGNODE_STATE_DIR: STATE } });
+  await sleep(1500);
+  await away(); await sleep(200);
+  await ev(`(() => { for (const id of ['review', 'help']) { const e = document.getElementById(id); if (e) e.hidden = true; } window.__leaveHome(); })()`); await sleep(200);
+  const at = await rowAt("ask"); await mouse(at.x, at.y); await sleep(900);
+  const screenOf = () => ev(`(async () => { const s = await (await fetch('state', { cache: 'no-store' })).json(); const a = s.state.agents.find((x) => x.name === 'ask'); const one = await (await fetch('state?agent=' + a.key, { cache: 'no-store' })).json(); return JSON.stringify(one.state.screen || ''); })()`);
+  const answers = async () => ((await screenOf()).match(/ANSWERED/g) || []).length;
+  const before = await answers();
+  const typingOn = () => ev(`document.getElementById('term').classList.contains('typing')`);
+  const centre = (sel) => ev(`(() => { const e = ${sel}; if (!e) return null; e.scrollIntoView({ block: 'nearest' }); const r = e.getBoundingClientRect(); return { x: r.x + Math.min(30, r.width / 2), y: r.y + r.height / 2 }; })()`);
+  const typeKeys = async (text) => { for (const ch of text) { await send("Input.dispatchKeyEvent", { type: "keyDown", key: ch, text: ch }); await send("Input.dispatchKeyEvent", { type: "keyUp", key: ch }); } };
+  const out = {};
+  // The card's box.
+  let t = await centre(`document.getElementById('term')`); await mouse(t.x, t.y); await sleep(300);
+  out.onAtFirst = await typingOn();
+  // The record's box: Open it on its card, then Send back in the record.
+  const card = `[...document.querySelectorAll('#board .card')].find((c) => /Pane keys/.test(c.textContent))`;
+  let o = await centre(`(() => { const c = ${card}; return c && [...c.querySelectorAll('.acts button')].find((x) => x.textContent === 'Open it'); })()`);
+  if (o) { await mouse(o.x, o.y); await sleep(300); }
+  let b = await centre(`[...document.querySelectorAll('#review .acts button')].find((x) => x.textContent === 'Send back')`);
+  if (b) { await mouse(b.x, b.y); await sleep(300); }
+  const box = await centre(`document.querySelector('#review textarea')`);
+  out.cardBox = !!box;
+  if (box) { await mouse(box.x, box.y); await sleep(200); out.offInCard = !(await typingOn()); await typeKeys("1"); await key("Enter", "Enter", 13); await sleep(1200); }
+  out.afterCard = (await answers()) - before;
+  await ev(`document.getElementById('review').hidden = true`);
+  // The message box.
+  t = await centre(`document.getElementById('term')`); await mouse(t.x, t.y); await sleep(300);
+  out.onAgain = await typingOn();
+  const m = await centre(`document.getElementById('msg')`); await mouse(m.x, m.y); await sleep(200);
+  out.offInMsg = !(await typingOn());
+  await typeKeys("1"); await key("Enter", "Enter", 13); await sleep(1500);
+  out.afterMsg = (await answers()) - before;
+  out.msgKept = await ev(`document.getElementById('msg').value`);
+  out.said = await ev(`(document.getElementById('said') || {}).textContent || ''`);
+  await ev(`(() => { document.getElementById('msg').value = ''; document.getElementById('msg').dispatchEvent(new Event('input')); })()`);
+  const good = out.onAtFirst && out.cardBox && out.offInCard && out.afterCard === 0 && out.onAgain && out.offInMsg && out.afterMsg === 0 && out.msgKept === "1";
+  return [good, JSON.stringify(out)];
+});
+
+
+
+// The agent's pane scrolls back through what scrolled off its screen: with the mouse wheel, and with
+// Shift+Page Up while typing to it. Scrolled up, "Jump to latest" shows and takes the pane back. Typing
+// still goes to the agent, and brings the newest lines back into view.
+await test("scroll: the pane scrolls back with the wheel and keys, jumps to latest, and typing still reaches the agent", async () => {
+  const out = {};
+  await away(); await sleep(200);
+  await ev(`(() => { for (const id of ['review', 'help']) { const e = document.getElementById(id); if (e) e.hidden = true; } window.__leaveHome(); document.body.classList.remove('view-board'); document.body.classList.add('view-agent'); })()`); await sleep(200);
+  const at = await rowAt("st"); out.row = !!at; if (!at) return [false, JSON.stringify(out)];
+  await mouse(at.x, at.y); await sleep(2500);
+  const view = () => ev(`(() => { const t = document.getElementById('term'); const h = t.querySelector('.hist'); const j = document.querySelector('.latest');
+    return { hist: h ? h.childNodes.length : 0, first: h ? h.firstChild.textContent.slice(0, 22) : '', live: (t.querySelector('.live') || {}).textContent || '',
+      top: Math.round(t.scrollTop), bottom: t.scrollTop + t.clientHeight >= t.scrollHeight - 4, jump: !!(j && !j.hidden), typing: t.classList.contains('typing') }; })()`);
+  const v0 = await view();
+  out.hist = v0.hist; out.first = v0.first; out.atBottom = v0.bottom; out.jumpHidden = !v0.jump; out.done = /STREAM DONE 300/.test(v0.live);
+  const t = await ev(`(() => { const r = document.getElementById('term').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+  // The wheel, three turns up.
+  for (let i = 0; i < 3; i++) { await send("Input.dispatchMouseEvent", { type: "mouseWheel", x: t.x, y: t.y, deltaX: 0, deltaY: -400 }); await sleep(120); }
+  await sleep(400);
+  const v1 = await view();
+  out.wheelUp = v1.top < v0.top && !v1.bottom; out.jumpShown = v1.jump;
+  // Jump to latest.
+  const j = await ev(`(() => { const b = document.querySelector('.latest'); if (!b || b.hidden) return null; const r = b.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+  if (j) { await mouse(j.x, j.y); await sleep(400); }
+  const v2 = await view(); out.jumped = v2.bottom && !v2.jump;
+  // The pane a few pixels smaller (the window resized, a line under it) while at the latest: still at the latest.
+  const size = await ev(`({ w: innerWidth, h: innerHeight })`);
+  await send("Emulation.setDeviceMetricsOverride", { width: size.w, height: size.h - 7, deviceScaleFactor: 1, mobile: false }); await sleep(500);
+  const vS = await view(); out.shrunkStays = vS.bottom && !vS.jump;
+  await send("Emulation.setDeviceMetricsOverride", { width: size.w, height: size.h, deviceScaleFactor: 1, mobile: false }); await sleep(500);
+  // Typing to it: a click gives it the keyboard; Shift+Page Up scrolls and is not sent; a letter brings it back.
+  await mouse(t.x, t.y); await sleep(300);
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "PageUp", code: "PageUp", windowsVirtualKeyCode: 33, modifiers: 8 });
+  await send("Input.dispatchKeyEvent", { type: "keyUp", key: "PageUp", code: "PageUp", windowsVirtualKeyCode: 33, modifiers: 8 });
+  await sleep(400);
+  const v3 = await view(); out.typingOn = v3.typing; out.keyUp = !v3.bottom && v3.jump;
+  for (const ch of "zq7") { await send("Input.dispatchKeyEvent", { type: "keyDown", key: ch, text: ch }); await send("Input.dispatchKeyEvent", { type: "keyUp", key: ch }); }
+  await sleep(300);
+  const v4 = await view(); out.typedBack = v4.bottom;
+  await key("Enter", "Enter", 13); await sleep(1500);
+  const screen = await ev(`(async () => { const s = await (await fetch('state', { cache: 'no-store' })).json(); const a = s.state.agents.find((x) => x.name === 'st'); const one = await (await fetch('state?agent=' + a.key, { cache: 'no-store' })).json(); return JSON.stringify(one.state.screen || ''); })()`);
+  out.reached = /zq7/.test(screen); out.pageUpSent = /\[5~/.test(screen);
+  await away(); await sleep(200);
+  const good = out.hist >= 250 && /stream line 00001/.test(out.first) && out.atBottom && out.jumpHidden && out.done && out.wheelUp && out.jumpShown && out.jumped && out.shrunkStays && out.typingOn && out.keyUp && out.typedBack && out.reached && !out.pageUpSent;
+  return [good, JSON.stringify(out)];
+});
+
+// A file a finished record names has Open beside it. Lillignode opens it only inside the folder of the
+// agent whose connector sent the record, and never a program or script; each refusal is said. (Opening
+// a file for real would start a program on this machine, so the check stops at the refusals; the engine's
+// own test covers which file is opened.)
+await test("open: Open stands only where a file or folder can be opened: not for a program, a file outside the folder, or a missing one", async () => {
+  const kit = join(STATE, "kit");
+  const file = existsSync(kit) ? readdirSync(kit).find((f) => /^claude-mcp-.*\.json$/.test(f)) : null;
+  if (!file) return [false, "no connector kit for tr"];
+  writeFileSync(join(ROOT, "w2", "run.bat"), "echo not run\r\n");
+  writeFileSync(join(ROOT, "w1", "elsewhere.txt"), "not tr's\r\n");
+  const args = JSON.parse(readFileSync(join(kit, file), "utf8")).mcpServers.lillignode.args;
+  const rec = (id, title, path) => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "raise_card", arguments: { kind: "result", title, words: "Done.", finished: { asked: "check open", path, waits: false } } } });
+  const lines = [{ jsonrpc: "2.0", id: 0, method: "initialize", params: { protocolVersion: "2025-06-18" } },
+    rec(1, "Open a script", "run.bat"), rec(2, "Open elsewhere", join(ROOT, "w1", "elsewhere.txt")), rec(3, "Open missing", "gone.md"), rec(4, "Open a folder", ".")];
+  const not = await fromTr(lines); if (not) return [false, not];
+  const out = {};
+  await ev(`(() => { for (const id of ['review', 'help']) { const e = document.getElementById(id); if (e) e.hidden = true; } window.__leaveHome(); document.body.classList.remove('view-board'); document.body.classList.add('view-agent'); })()`);
+  const tr = await rowAt("tr"); if (!tr) return [false, "no row for tr"];
+  await mouse(tr.x, tr.y); await sleep(800);
+  for (const [title, hasButton] of [["Open a script", false], ["Open elsewhere", false], ["Open missing", false], ["Open a folder", true]]) {
+    const r = await ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms));
+      for (const id of ['review', 'help']) { const e = document.getElementById(id); if (e) e.hidden = true; }
+      const all = ((await (await fetch('state', { cache: 'no-store' })).json()).state.handoffs || { cards: [] }).cards;
+      const card = all.find((x) => x.words.startsWith(${JSON.stringify(title)}) || x.words.includes(${JSON.stringify(title)}));
+      if (!card) return { error: 'no card' };
+      document.body.classList.remove('view-agent'); document.body.classList.add('view-board'); await wait(300);
+      // Not asked for here and waiting on nobody: a row in Done.
+      const tab = (re) => { const t = [...document.querySelectorAll('#board .rtabs button')].find((x) => re.test(x.textContent)); if (t) t.click(); return wait(300); };
+      await tab(/^Done/);
+      const line = [...document.querySelectorAll('.rec-line')].find((b) => b.textContent.includes(${JSON.stringify(title)}));
+      await tab(/^Board/);
+      if (!line) return { error: 'no line' };
+      line.click(); await wait(300);
+      const rv = document.getElementById('review'); const b = rv.querySelector('button.open');
+      const back = [...rv.querySelectorAll('button')].find((x) => x.textContent === '×'); const has = !!b; if (back) back.click();
+      return { has }; })()`);
+    out[title] = r.error ? r : { ok: r.has === hasButton, has: r.has };
+  }
+  // Nothing was pressed, so nothing was opened: a window that opens takes the keyboard.
+  const good = Object.values(out).every((v) => v.ok);
+  return [good, JSON.stringify(out)];
+});
+
+// "About <name>" in an agent's header opens a read-only page: what it is, the tool servers it can call,
+// the instruction, memory and skill files it reads (each opens as text), and its finished work. A
+// credential file beside them is never listed. Nothing on it changes a setting.
+await test("about: with the hub on, About opens the hub on its seat: its model, the files it reads (opening as text), nothing secret", async () => {
+  const cc = CLAUDE_HOME;
+  mkdirSync(join(cc, "projects"), { recursive: true });
+  writeFileSync(join(ROOT, "w2", "CLAUDE.md"), "Project rule: keep it short.\n");
+  writeFileSync(join(ROOT, "w2", ".mcp.json"), JSON.stringify({ mcpServers: { docs: { command: "docs-server" } } }));
+  writeFileSync(join(cc, "CLAUDE.md"), "Own rule.\n");
+  writeFileSync(join(cc, ".credentials.json"), "{\"never\":\"shown\"}");
+  const slug = join(ROOT, "w2").replace(/[^A-Za-z0-9]/g, "-");
+  mkdirSync(join(cc, "projects", slug, "memory"), { recursive: true });
+  writeFileSync(join(cc, "projects", slug, "memory", "MEMORY.md"), "Remembered line.\n");
+  mkdirSync(join(ROOT, "w2", ".claude", "skills", "tidy"), { recursive: true });
+  writeFileSync(join(ROOT, "w2", ".claude", "skills", "tidy", "SKILL.md"), "Tidy skill.\n");
+  await ev(`(() => { for (const id of ['review', 'help']) { const e = document.getElementById(id); if (e) e.hidden = true; } window.__leaveHome(); document.body.classList.remove('view-board'); document.body.classList.add('view-agent'); })()`);
+  const tr = await rowAt("tr"); if (!tr) return [false, "no row for tr"];
+  await mouse(tr.x, tr.y); await sleep(900);
+  const button = await ev(`(() => { const b = [...document.querySelectorAll('#chead button')].find((x) => x.textContent === 'About tr'); if (b) b.click(); return !!b; })()`);
+  await sleep(3500);
+  const r = await ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); const out = { href: location.pathname + location.search };
+    out.scope = (document.querySelector('.scope .nm') || {}).textContent;
+    const seat = [...document.querySelectorAll('.seat')].find((x) => (x.querySelector('.nm') || {}).textContent === 'tr');
+    out.model = seat ? seat.querySelector('.mchip').textContent : '';
+    const fs = document.querySelector('[data-section=files]');
+    out.files = fs ? [...fs.querySelectorAll('.it .nm')].map((x) => x.textContent) : [];
+    out.credential = /credential/i.test(document.body.innerText);
+    out.inputs = document.querySelectorAll('#right input, #right textarea, #right select').length;
+    const read = fs && [...fs.querySelectorAll('.it')].find((li) => /MEMORY\.md/.test(li.textContent));
+    if (read) { read.querySelector('button').click(); await wait(1200); out.text = (document.querySelector('[data-section=files] .filetext') || {}).textContent || ''; }
+    const key = (await (await fetch('state', { cache: 'no-store' })).json()).state.agents.find((x) => x.name === 'tr').key;
+    out.forged = await (await fetch('about?agent=' + key + '&file=0&check=0123456789abcdef', { cache: 'no-store' })).text();
+    return out; })().catch((e) => ({ err: String(e), href: location.href }))`);
+  await backToPage();
+  const good = button && /^\/[a-z0-9]+\/hub\?seat=\d+$/.test(r.href) && r.scope === "tr" && /sonnet-check/.test(r.model)
+    && r.files.some((f) => /w2.CLAUDE\.md$/.test(f)) && r.files.some((f) => /MEMORY\.md$/.test(f)) && r.files.some((f) => /SKILL\.md$/.test(f)) && r.files.some((f) => /not-a-real-claude-config.CLAUDE\.md$/.test(f))
+    && !r.credential && r.inputs === 0 && /Remembered line/.test(r.text || "") && /changed since/.test(r.forged || "") && !/Remembered|rule/.test(r.forged || "");
+  return [good, JSON.stringify({ button, r })];
+});
+
+// One press opens it, as a person clicks: pressed and let go a moment later, while the agent in front
+// redraws its spinner many times a second. The header's buttons must be the same ones under the pointer.
+await test("save1: one click on Save as setup, Add to crew or the lead's work opens it while the agent redraws", async () => {
+  const out = {};
+  for (const [agent, label] of [["g", "Save as setup"], ["d", "Add to crew"], ["a", "a's work"]]) {
+    await ev(`(() => { for (const id of ['review', 'help']) { const e = document.getElementById(id); if (e) e.hidden = true; } window.__leaveHome(); document.body.classList.remove('view-board'); document.body.classList.add('view-agent'); })()`);
+    const at = await rowAt(agent); if (!at) { out[label] = "no row " + agent; continue; }
+    await mouse(at.x, at.y); await sleep(700);
+    const box = await ev(`(() => { const b = [...document.querySelectorAll('#chead button')].find((x) => x.textContent === ${JSON.stringify(label)}); if (!b) return null; const r = b.getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+    if (!box) { out[label] = "no button"; continue; }
+    // Held a quarter of a second, as a hand does: the header redraws several times meanwhile.
+    await mouse(box.x, box.y, 250); await sleep(700);
+    out[label] = await ev(`(() => {
+      const rv = document.getElementById('review'); const b = document.getElementById('board');
+      const tab = (b && b.querySelector('.rtabs .on') || {}).textContent || '';
+      const opened = ${JSON.stringify(label)} === 'Add to crew' ? (rv && !rv.hidden && /Add to the crew/.test(rv.textContent))
+        : ${JSON.stringify(label)} === 'Save as setup' ? /^Setup/.test(tab) && document.body.classList.contains('view-board')
+        : /^a's work/.test(tab) && document.body.classList.contains('view-board');
+      // Put away whatever opened, without saving or starting anything.
+      if (rv && !rv.hidden) { const back = [...rv.querySelectorAll('button')].find((x) => x.textContent === 'Back'); if (back) back.click(); }
+      const cancel = b && [...b.querySelectorAll('button')].find((x) => x.textContent === 'Cancel'); if (cancel) cancel.click();
+      return opened ? 'opened' : 'not opened (' + tab + ')';
+    })()`);
+  }
+  await ev(`(() => { document.body.classList.remove('view-board'); document.body.classList.add('view-agent'); })()`);
+  return [Object.values(out).every((v) => v === 'opened'), JSON.stringify(out)];
+});
+
+// A folder the person already has is typed in full on the page, from any device: "Use a folder I
+// already have" opens the typing, and the system's dialog (on the machine Lillignode runs on) opens only
+// on its own Browse press. The folder answer is stood in for and counted, so no real dialog opens.
+await test("typed: a folder you already have is typed in full; the dialog opens only on Browse", async () => {
+  await ev(`(() => { for (const id of ['review', 'help']) { const e = document.getElementById(id); if (e) e.hidden = true; } document.getElementById('brand').click(); })()`); await sleep(1000);
+  const r = await ev(`(async () => {
+    const wait = (ms) => new Promise((d) => setTimeout(d, ms));
+    const st = document.getElementById('start'); const out = { asked: 0 }; const real = window.fetch;
+    window.fetch = (url, opts) => { if (String(url).split('?')[0].endsWith('folder')) { out.asked++; return Promise.resolve(new Response(JSON.stringify({ outcome: "refused", words: "stood in" }), { status: 200, headers: { "Content-Type": "application/json" } })); } return real(url, opts); };
+    try {
+    const box = document.getElementById('start-input');
+    box.value = 'Tidy the site'; box.dispatchEvent(new Event('input')); await wait(900); const more = [...(st.querySelector('.goline') || st).querySelectorAll('button')].find((b) => b.textContent.trim() === 'More'); if (more) more.click(); await wait(1200);
+    const link = [...st.querySelectorAll('.f-where button')].find((b) => /folder I already have/.test(b.textContent));
+    out.link = !!link; if (link) link.click(); await wait(400);
+    const typed = st.querySelector('.f-where input.field');
+    out.typing = !!typed && typed.getClientRects().length > 0;
+    out.focused = document.activeElement === typed;
+    out.browse = [...st.querySelectorAll('.f-where button')].some((b) => /^Browse/.test(b.textContent));
+    out.askedBefore = out.asked;
+    if (typed) { typed.value = 'C:\\\\work\\\\old-site'; typed.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); await wait(400); }
+    out.picked = (st.querySelector('.f-where .path') || {}).textContent || null;
+    out.startShown = [...st.querySelectorAll('button')].some((b) => /^Start/.test(b.textContent) && !b.hidden);
+    const back = [...st.querySelectorAll('button')].find((x) => /Projects$/.test(x.textContent.trim())); if (back) back.click(); await wait(500);
+    } catch (e) { out.error = String(e); } finally { window.fetch = real; }
+    return out;
+  })()`);
+  return [!r.error && r.link && r.typing && r.focused && r.browse && r.askedBefore === 0 && r.picked === "C:\\work\\old-site" && r.startShown, JSON.stringify(r)];
+});
+
+// A folder's full path in Home's words ("Fix the failing tests in C:\work\shop") is where the project
+// works: the line says "Works in" that folder, nothing is made and nothing trusted, and Enter starts
+// there. The start is stood in for here, so nothing starts.
+await test("homepath: a full path in Home's words is the folder worked in, not a new one", async () => {
+  await ev(`(() => { for (const id of ['review', 'help']) { const e = document.getElementById(id); if (e) e.hidden = true; } document.getElementById('brand').click(); })()`); await sleep(1000);
+  const folder = join(ROOT, "w1");
+  const r = await ev(`(async () => {
+    const wait = (ms) => new Promise((d) => setTimeout(d, ms));
+    const st = document.getElementById('start'); const out = {}; const real = window.fetch;
+    window.fetch = (url, opts) => { if (String(url).split('?')[0].endsWith('start')) { out.sent = JSON.parse(opts.body); return Promise.resolve(new Response(JSON.stringify({ outcome: "refused", words: "stood in" }), { status: 200, headers: { "Content-Type": "application/json" } })); } return real(url, opts); };
+    try {
+    const box = document.getElementById('start-input');
+    box.value = 'Fix the failing tests in ' + ${JSON.stringify(folder)}; box.dispatchEvent(new Event('input')); await wait(1200);
+    out.line = (st.querySelector('.goline') || {}).innerText || '';
+    box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); await wait(2500);
+    const back = [...st.querySelectorAll('button')].find((x) => /Projects$/.test(x.textContent.trim())); if (back) back.click(); await wait(500);
+    } catch (e) { out.error = String(e); } finally { window.fetch = real; }
+    return out;
+  })()`);
+  const flat = (r.line || "").replace(/\s+/g, " ");
+  const good = !r.error && flat.includes("Works in " + folder) && !/Makes|Trusts/.test(flat) && r.sent && r.sent.folder === folder && r.sent.create === false;
+  return [good, JSON.stringify(r)];
+});
+
+// A folder dialog that cannot be shown: Browse says so and turns into typing the folder in full.
+// The folder answer is stood in for inside the page, so no real dialog is ever asked for.
+await test("browse: a dialog that cannot be shown says so and offers typing the folder", async () => {
+  await ev(`(() => { for (const id of ['review', 'help']) { const e = document.getElementById(id); if (e) e.hidden = true; } document.getElementById('brand').click(); })()`); await sleep(1000);
+  const r = await ev(`(async () => {
+    const wait = (ms) => new Promise((d) => setTimeout(d, ms));
+    const st = document.getElementById('start'); const out = {}; const real = window.fetch;
+    window.fetch = (url, opts) => String(url).split('?')[0].endsWith('folder')
+      ? Promise.resolve(new Response(JSON.stringify({ outcome: "refused", type_instead: true, words: "The folder dialog could not be shown on this screen. Type the folder's full path instead." }), { status: 200, headers: { "Content-Type": "application/json" } }))
+      : real(url, opts);
+    try {
+    const box = document.getElementById('start-input');
+    box.value = 'Tidy the docs'; box.dispatchEvent(new Event('input')); await wait(900); const more = [...(st.querySelector('.goline') || st).querySelectorAll('button')].find((b) => b.textContent.trim() === 'More'); if (more) more.click(); await wait(1200);
+    const browse = [...st.querySelectorAll('.f-where button')].find((b) => /folder I already have/.test(b.textContent));
+    out.browse = !!browse; if (browse) browse.click(); await wait(300);
+    const dialog = [...st.querySelectorAll('.f-where button')].find((b) => /^Browse/.test(b.textContent));
+    out.dialog = !!dialog; if (dialog) dialog.click(); await wait(600);
+    const typed = st.querySelector('.f-where input.field');
+    out.typing = !!typed && typed.getClientRects().length > 0;
+    out.said = [...st.querySelectorAll('*')].some((e) => e.children.length === 0 && /could not be shown/.test(e.textContent));
+    const cancel = [...st.querySelectorAll('.f-where button')].find((b) => b.textContent.trim() === 'Cancel'); if (cancel) cancel.click(); await wait(200);
+    const back = [...st.querySelectorAll('button')].find((x) => /Projects$/.test(x.textContent.trim())); if (back) back.click(); await wait(500);
+    } catch (e) { out.error = String(e); } finally { window.fetch = real; }
+    return out;
+  })()`);
+  return [!r.error && r.browse && r.dialog && r.typing && r.said, JSON.stringify(r)];
+});
+
+// Start, last as it starts an agent (a stand-in): the keeper reaches and switches on before the project
+// opens; the new project shows only its new agent, with the first message in its box, not sent; its
+// folder is made in the projects folder; and the other project's cards stay there.
+await test("start: Enter in Home's box plays the reach and the switch and starts the project, its new folder trusted, with no sheet over it", async () => {
+  const before = await ev(`fetch('state', { cache: 'no-store' }).then((r) => r.json()).then((j) => j.state.agents.length)`);
+  await ev(`(() => { for (const id of ['review', 'help']) { const e = document.getElementById(id); if (e) e.hidden = true; } document.getElementById('brand').click(); })()`); await sleep(1000);
+  const r = await ev(`(async () => {
+    const wait = (ms) => new Promise((d) => setTimeout(d, ms));
+    const st = document.getElementById('start'); const out = {}; try {
+    const box = document.getElementById('start-input');
+    try { localStorage.removeItem('lillignode-used-seen'); } catch {}
+    box.value = 'Write the release notes'; box.dispatchEvent(new Event('input')); await wait(1200);
+    const line = st.querySelector('.goline'); out.name = line ? (line.querySelector('b') || {}).textContent : null;
+    if (line) { const w0 = line.style.width; for (const w of [260, 320, 380, 440, 520]) { line.style.width = w + 'px'; await wait(30);
+      for (const d of line.querySelectorAll('.dot')) { const nx = d.nextElementSibling, dr = d.getBoundingClientRect(); if (!nx || nx.getBoundingClientRect().top > dr.top + 4) out.dotAtEnd = w; } }
+      line.style.width = w0; }
+    box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    out.on = true; out.formShown = !!document.getElementById('np-name');
+    const seen = [];
+    for (let i = 0; i < 40; i++) { await wait(60); const on = document.querySelector('#start .scene .still.on'); seen.push((on ? on.src.split('/').pop().split('.')[0] : '-') + (st.hidden ? '+open' : '')); }
+    out.seen = seen.join(' ');
+    for (let i = 0; i < 40 && !st.hidden; i++) await wait(250);
+    await wait(800);
+    out.here = localStorage.getItem('lillignode.here');
+    out.side = [...document.querySelectorAll('#side .arow .nm')].map((x) => x.firstChild.textContent);
+    out.msg = document.getElementById('msg').value;
+    out.head = (document.getElementById('proj') || {}).textContent;
+    // The line saying what Start did belongs to the new project: it is not shown in another one,
+    // and it is there again on coming back.
+    const saidNow = () => document.getElementById('said').textContent;
+    out.saidNew = saidNow();
+    out.sheet = !document.getElementById('help').hidden;
+    // The stand-in Claude Code asks whether to trust its new, empty folder; Lillignode answers it.
+    for (let i = 0; i < 30 && !/trust/i.test(saidNow()); i++) await wait(300);
+    out.saidTrust = saidNow();
+    out.card = !![...document.querySelectorAll('#board .qcard')].find((c) => /trust/i.test(c.textContent));
+    const switchTo = async (pick) => { document.getElementById('proj').click(); await wait(300); const items = [...document.querySelectorAll('.pmenu button, .pmenu [role=menuitem]')].filter((b) => b.getClientRects().length); const it = items.find(pick); if (it) it.click(); await wait(700); return !!it; };
+    out.switched = await switchTo((b) => !b.textContent.includes(out.name) && !/All projects|New project/.test(b.textContent));
+    out.saidOther = saidNow();
+    out.back = await switchTo((b) => b.textContent.includes(out.name));
+    out.saidBack = saidNow();
+    } catch (e) { out.error = String(e); }
+    return out;
+  })()`);
+  const saidRight = r.switched && r.back && /Started/.test(r.saidNew || "") && (r.saidNew || "").includes(r.name) && !(r.saidOther || "").includes(r.name) && (r.saidBack || "").startsWith("Started");
+  // One line, built up: what Start did, then the trust answer, then the words sent, each said once.
+  const line = r.saidBack || "";
+  const builtUp = /^Started [^.]+ in [^.]+ \(a new folder\)\. Trusted the new folder for [^.]+\. Sent your words\.$/.test(line);
+  const trustRight = /^Started [^.]+ in [^.]+ \(a new folder\)\./.test(r.saidNew || "") && /trusted/i.test(r.saidTrust || "") && builtUp && !r.card && !r.sheet && !r.formShown;
+  const after = await ev(`fetch('state', { cache: 'no-store' }).then((r) => r.json()).then((j) => j.state.agents.length)`);
+  const made = r.name ? existsSync(join(ROOT, "projects", r.name)) : false;
+  const want = r.name ? shown(join(ROOT, "projects", r.name)).replace(/\\/g, "/").toLowerCase() : "?";
+  const seen = r.seen || "";
+  const trusted = r.name ? existsSync(join(ROOT, "standin-conversations", "trusted.txt")) && readFileSync(join(ROOT, "standin-conversations", "trusted.txt"), "utf8").includes(join(ROOT, "projects", r.name)) : false;
+  const good = !r.error && !r.dotAtEnd && trustRight && trusted && r.on && after === before + 1 && made && r.here === want && r.side.length === 1 && r.msg === "" /* the words are sent by Lillignode once the agent is ready, not left in the box */ && (r.head || "").includes(r.name) && saidRight
+    && /reach/.test(seen) && /\bon\b/.test(seen) && seen.indexOf("reach") < seen.indexOf(" on") && (seen.indexOf("+open") === -1 || seen.indexOf("+open") > seen.indexOf("reach"));
+  return [good, JSON.stringify({ ...r, started: after - before, made, trusted })];
+});
+
+
+// A Claude Code that draws its trust menu but never reads the arrows (the stand-in in a "deaf" folder,
+// as Claude Code 2.1.332 did before it read keys): Lillignode never presses Enter on "No, exit". The
+// question goes on the Board with its two buttons, and the project's line says so. A Yes pressed on the
+// card is not pressed either while the screen does not show it chosen. "No, exit" stops it; Start again,
+// in its header and under its terminal, starts it fresh, with no conversation to continue.
+await test("deaf: an unanswerable trust question is a card with two buttons; Start again starts a stopped agent", async () => {
+  const out = {};
+  await ev(`(() => { for (const id of ['review', 'help']) { const e = document.getElementById(id); if (e) e.hidden = true; } })()`);
+  const before = (await (await fetch(url + "state")).json()).state.agents.length;
+  out.started = await ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); document.getElementById('brand').click(); await wait(1200);
+    const box = document.getElementById('start-input'); box.value = 'Deaf corner'; box.dispatchEvent(new Event('input')); await wait(1200);
+    box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    for (let i = 0; i < 40 && !document.getElementById('start').hidden; i++) await wait(250);
+    return document.getElementById('start').hidden; })()`);
+  let a = null;
+  for (let i = 0; i < 40 && !a; i++) { await sleep(250); const s = (await (await fetch(url + "state")).json()).state; if (s.agents.length > before) a = s.agents[s.agents.length - 1]; }
+  if (!a) return [false, "no new agent " + JSON.stringify(out)];
+  out.name = a.name;
+  // Lillignode moves the cursor, sees it stay on No, tries again, then gives up: about five seconds.
+  let line = "";
+  for (let i = 0; i < 60 && !/on the Board/.test(line); i++) { await sleep(250); line = await ev(`(document.getElementById('said') || {}).textContent || ''`); }
+  out.line = line;
+  const card = () => ev(`(() => { const c = [...document.querySelectorAll('#board .qcard')].find((x) => x.textContent.includes(${JSON.stringify(a.name)}) && /trust/i.test(x.textContent)); if (!c) return null; return { buttons: [...c.querySelectorAll('.opts button')].map((b) => b.textContent.trim()) }; })()`);
+  out.card = await card();
+  const st = async () => (await (await fetch(url + "state")).json()).state.agents.find((x) => x.key === a.key);
+  out.runningAfterGiveUp = (await st()).running;
+  // Yes on the card: not pressed, the screen never shows it chosen.
+  await ev(`(() => { const c = [...document.querySelectorAll('#board .qcard')].find((x) => x.textContent.includes(${JSON.stringify(a.name)}) && /trust/i.test(x.textContent)); const b = c && [...c.querySelectorAll('.opts button')].find((x) => /^Yes/.test(x.textContent.trim())); if (b) b.click(); })()`);
+  line = "";
+  for (let i = 0; i < 60 && !/did not press Enter/.test(line); i++) { await sleep(250); line = await ev(`(document.getElementById('said') || {}).textContent || ''`); }
+  out.yesLine = line;
+  out.runningAfterYes = (await st()).running;
+  // The pane's layout while it runs, to compare once it has stopped: the Exited bar must not move it.
+  const layout = `(() => { const t = document.getElementById('term'), r = t.getBoundingClientRect(); return { top: Math.round(r.top), height: Math.round(r.height), font: t.style.fontSize, scroll: Math.round(scrollY) }; })()`;
+  { const row = await rowAt(a.name); if (row) { await mouse(row.x, row.y); await sleep(900); } }
+  out.layoutRunning = await ev(layout);
+  // No, exit: the cursor is on it, so Enter; the stand-in leaves.
+  await ev(`(() => { const c = [...document.querySelectorAll('#board .qcard')].find((x) => x.textContent.includes(${JSON.stringify(a.name)}) && /trust/i.test(x.textContent)); const b = c && [...c.querySelectorAll('.opts button')].find((x) => /^No/.test(x.textContent.trim())); if (b) b.click(); })()`);
+  for (let i = 0; i < 40 && (await st()).running; i++) await sleep(250);
+  out.stopped = !(await st()).running;
+  const row = await rowAt(a.name); if (row) { await mouse(row.x, row.y); await sleep(900); }
+  out.layoutStopped = await ev(layout);
+  out.again = await ev(`(() => ({ head: [...document.querySelectorAll('#chead button')].some((b) => b.textContent === 'Start again'), bar: !!document.querySelector('#stopped:not([hidden]) button.again') }))()`);
+  await ev(`(() => { const b = document.querySelector('#stopped button.again'); if (b) b.click(); })()`);
+  let back = null; for (let i = 0; i < 40 && !(back && back.running); i++) { await sleep(250); back = await st(); }
+  out.runningAgain = !!(back && back.running);
+  out.againLine = await ev(`(document.getElementById('said') || {}).textContent || ''`);
+  out.barGone = await ev(`!document.querySelector('#stopped:not([hidden])')`);
+  out.noConversation = /No conversation found/.test(await ev(`document.getElementById('term').textContent`));
+  const c = out.card || { buttons: [] };
+  const good = out.started && /It is on the Board: choose Yes or No on its card/.test(out.line) && c.buttons.join("|") === "No, exit|Yes, I trust this folder"
+    && out.runningAfterGiveUp && /did not press Enter/.test(out.yesLine) && out.runningAfterYes && out.stopped && out.again.head && out.again.bar
+    && out.runningAgain && /again/.test(out.againLine) && out.barGone && !out.noConversation
+    && JSON.stringify(out.layoutRunning) === JSON.stringify(out.layoutStopped);
+  return [good, JSON.stringify(out)];
+});
+
+// The About page shows skills, hooks and tasks, read only, and "None found." once where there are none;
+// Lillignode's own tools are not on it, but once on the ? page.
+await test("about2: the hub lists its skills and hooks; Lillignode's own tools are on the ? page only", async () => {
+  const key = await ev(`fetch('state', { cache: 'no-store' }).then((r) => r.json()).then((g) => g.state.agents.find((x) => x.name === 'tr').key)`);
+  await hubAt(1400, "?seat=" + key);
+  const r = await ev(`(() => { const part = (id) => (document.querySelector('[data-section=inv-' + id + ']') || {}).innerText || '';
+    return { skills: part('skills'), hooks: part('hooks'), tools: /list_crew|raise_card/.test(document.body.innerText) }; })()`);
+  await backToPage();
+  const help = await ev(`(async () => { document.getElementById('qbtn').click(); await new Promise((d) => setTimeout(d, 600)); const t = document.getElementById('help').innerText; document.getElementById('help').hidden = true;
+    return { n: (t.match(/raise_card/g) || []).length, head: /Lillignode's own tools for Claude Code and Codex/.test(t) }; })()`);
+  const good = /tidy/.test(r.skills) && /None found\./.test(r.hooks) && !r.tools && help.n === 1 && help.head;
+  return [good, JSON.stringify({ r, help })];
+});
+
+await test("about3: on the hub, a section's own command is typed into the agent's pane", async () => {
+  const key = await ev(`fetch('state', { cache: 'no-store' }).then((r) => r.json()).then((g) => g.state.agents.find((x) => x.name === 'tr').key)`);
+  await hubAt(1400, "?seat=" + key);
+  const r = await ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); const out = { sent: [] };
+    const real = window.fetch;
+    window.fetch = (u, o) => { if (u === 'send') { out.sent.push(JSON.parse(o.body)); return Promise.resolve(new Response(JSON.stringify({ outcome: 'sent', words: 'Sent.' }))); } return real(u, o); };
+    out.cmds = [...document.querySelectorAll('button.cmd')].map((x) => x.textContent).sort();
+    const hk = [...document.querySelectorAll('button.cmd')].find((x) => x.textContent === '/hooks');
+    if (hk) { hk.click(); await wait(400); }
+    window.fetch = real; return out; })()`);
+  await backToPage();
+  const sent = (r.sent || [])[0] || {};
+  const good = JSON.stringify(r.cmds) === JSON.stringify(["/hooks", "/mcp", "/plugin", "/skills"]) && sent.text === "/hooks" && r.sent.length === 1;
+  return [good, JSON.stringify(r)];
+});
+
+const view = async (w) => { await send("Emulation.setDeviceMetricsOverride", { width: w, height: 900, deviceScaleFactor: 1, mobile: w < 768 }); await sleep(700); };
+const openProj = async (key) => { await ev(`(() => { for (const id of ['review', 'help']) { const e = document.getElementById(id); if (e) e.hidden = true; } document.getElementById('brand').click(); })()`); await sleep(800); await ev(`window.__homeTo = ${JSON.stringify(key)}; window.__leaveHome(); window.__homeTo = null`); await sleep(900); };
+const keyOf = (dir) => shown(join(ROOT, dir)).replace(/\\/g, "/").toLowerCase();
+
+// A crew hand-off card with its longest button: no card scrolls sideways, at any width; buttons stack down.
+await test("cards: no Board card scrolls sideways at any width, and its buttons stack downward", async () => {
+  execFileSync(PROGRAM, ["handoff", "--to", "ask", "--from", "a", "--text", "cards check: one project's two agents"], { env: { ...process.env, LILLIGNODE_STATE_DIR: STATE }, stdio: "ignore" });
+  await sleep(2500); await openProj(W1KEY);
+  const out = [];
+  for (const w of [1400, 1024, 768, 640, 375]) {
+    await view(w);
+    out.push(await ev(`(() => { document.body.classList.add('view-board'); document.body.classList.remove('view-agent');
+      const cards = [...document.querySelectorAll('#board .card')].filter((c) => c.getClientRects().length);
+      const bad = [];
+      let long = false;
+      for (const c of cards) {
+        const r = c.getBoundingClientRect();
+        if (c.scrollWidth > c.clientWidth + 1) bad.push('scrolls:' + c.scrollWidth + '>' + c.clientWidth);
+        for (const b of c.querySelectorAll('button')) { const q = b.getBoundingClientRect(); if (!q.width) continue; if (q.right > r.right + 1 || q.left < r.left - 1 || b.scrollWidth > b.clientWidth + 1) bad.push(b.textContent.slice(0, 24)); if (/Approve and stop asking/.test(b.textContent)) long = true; }
+      }
+      document.body.classList.remove('view-board');
+      return { w: ${w}, cards: cards.length, long, bad }; })()`));
+  }
+  await view(1400);
+  return [out.every((o) => o.cards && o.long && !o.bad.length), JSON.stringify(out)];
+});
+
+// The agent header from 640 wide up: nothing in it breaks inside a word or runs past its end.
+await test("head: from 640 wide up, the agent header never breaks a word and fits", async () => {
+  await openProj(keyOf("w3")); const at = await rowAt("claude-2"); if (at) await mouse(at.x, at.y); await sleep(600);
+  const out = [];
+  for (const w of [640, 768, 960, 1280]) {
+    await view(w);
+    out.push(await ev(`(() => { document.body.classList.add('view-agent'); const hd = document.getElementById('chead'); const r = hd.getBoundingClientRect(); const bad = [];
+      for (const el of hd.querySelectorAll('span, button')) { if (!el.getClientRects().length || el.children.length && el.tagName === 'SPAN' && !el.textContent) continue; const q = el.getBoundingClientRect(); if (q.width && (q.right > r.right + 1)) bad.push('past:' + el.textContent.slice(0, 20)); const tw = document.createTreeWalker(el, NodeFilter.SHOW_TEXT); let lines = false; for (let n = tw.nextNode(); n; n = tw.nextNode()) { const rg = document.createRange(); rg.selectNodeContents(n); if (new Set([...rg.getClientRects()].filter((x) => x.width).map((x) => Math.round(x.top))).size > 1) lines = true; } if (lines && el.textContent.trim()) bad.push('broken:' + el.textContent.slice(0, 20)); }
+      if (hd.scrollWidth > hd.clientWidth + 1) bad.push('scrolls');
+      document.body.classList.remove('view-agent'); return { w: ${w}, bad }; })()`));
+  }
+  await view(1400);
+  return [out.every((o) => !o.bad.length), JSON.stringify(out)];
+});
+
+// Esc typed in an agent's pane goes to the agent; a click outside the pane leaves it.
+await test("esc: in an agent's pane Esc goes to the agent, and a click outside leaves the pane", async () => {
+  await openProj(keyOf("w2")); const at = await rowAt("b"); await mouse(at.x, at.y); await sleep(600);
+  await ev(`(() => { window.__keys = []; window.__realFetch = window.__realFetch || window.fetch; window.fetch = (u, o) => { if (u === 'send' && o && o.body) { const b = JSON.parse(o.body); if (b.keys) window.__keys.push(b.keys); } return window.__realFetch(u, o); }; })()`);
+  const t = await ev(`(() => { const r = document.getElementById('term').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; })()`);
+  await mouse(t.x, t.y); await sleep(300);
+  await key("Escape", "Escape", 27); await sleep(400);
+  const typing = (await paneFocus()).on;
+  await leavePane();
+  const left = !(await paneFocus()).on;
+  const r = await ev(`(() => { const out = { keys: window.__keys }; window.fetch = window.__realFetch; return out; })()`);
+  return [typing && (r.keys || []).some((k) => k.includes("")) && left, JSON.stringify({ typing, left, ...r })];
+});
+
+// A result asked for on this page arrives loud even when it waits on nobody; Open it shows the record
+// and folds it: off the Board, a plain row in Done (no "new").
+await test("done: a result asked for here arrives loud, and Open it folds it into a plain row in Done", async () => {
+  // tr was asked something on this page (as if typed to it): its finished records are results.
+  await ev(`(async () => { const s = await (await fetch('state', { cache: 'no-store' })).json(); const tr = s.state.agents.find((a) => a.name === 'tr'); sessionStorage.setItem('lillignode.asked', JSON.stringify([String(tr.key)])); })()`);
+  await send("Page.reload"); await sleep(4000); await ev(LEAVE);
+  await ev(`(() => { const h = document.getElementById('help'); if (h && !h.hidden) for (const b of h.querySelectorAll('button')) if (/Got it|Use it/.test(b.textContent)) b.click(); })()`); await sleep(300);
+  const not = await fromTr([{ jsonrpc: "2.0", id: 0, method: "initialize", params: { protocolVersion: "2025-06-18" } },
+    { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "raise_card", arguments: { kind: "result", title: "Asked result", words: "Done.", finished: { asked: "sum the coupons", checked: "4 of 4 checks pass", waits: false } } } }]);
+  if (not) return [false, not];
+  await openProj(keyOf("w2"));
+  await ev(`document.body.classList.add('view-board'); document.body.classList.remove('view-agent')`);
+  const r = await ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); const out = {};
+    let card = null; for (let i = 0; i < 20 && !card; i++) { card = [...document.querySelectorAll('#board .card.loud')].find((c) => /Asked result/.test(c.textContent)); if (!card) await wait(300); }
+    if (!card) return { none: true, board: document.getElementById('board').innerText.slice(0, 300) };
+    out.id = card.dataset.id; out.proof = (card.querySelector('.proof') || {}).textContent || null;
+    const o = [...card.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Open it'); out.button = !!o; if (!o) return out;
+    o.click(); await wait(600);
+    const rv = document.getElementById('review'); out.record = !rv.hidden && /sum the coupons/.test(rv.textContent); rv.hidden = true;
+    out.onBoard = [...document.querySelectorAll('#board [data-id]')].some((x) => x.dataset.id === out.id);
+    const tab = [...document.querySelectorAll('#board .rtabs button')].find((b) => /^Done/.test(b.textContent)); if (tab) tab.click(); await wait(400);
+    const row = [...document.querySelectorAll('#board .work.done .rec-line')].find((x) => /Asked result/.test(x.textContent));
+    out.inDone = !!row; out.pill = row ? !!row.querySelector('.newp') : null;
+    const bt = [...document.querySelectorAll('#board .rtabs button')].find((b) => /^Board/.test(b.textContent)); if (bt) bt.click();
+    return out; })()`);
+  return [r.button && r.record && /4 of 4 checks pass/.test(r.proof || "") && r.onBoard === false && r.inDone && r.pill === false, JSON.stringify(r)];
+});
+
+
+// The stand-in cannot be signed out, billed per use, or say a model's name: the page is told so
+// here, by a patch in the page itself (a state's agents' fields, and the teams answer's), kept in
+// sessionStorage so it holds across a reload.
+const PATCH = `(() => { const P = () => JSON.parse(sessionStorage.getItem('patch') || '{}');
+  // A hub turned off, a settings problem, and tokens per agent (named, given their key here), on both paths.
+  // Finished-work records, made_at relative to the state's own time, in place of the run's own (check mk).
+  window.__more = (d, p) => { if ('settings_problem' in p) d.settings_problem = p.settings_problem; if (p.hub === null) d.hub = null;
+    if (p.handoffs && d.handoffs) d.handoffs.cards = p.handoffs.cards.map((c) => Object.assign({}, c, { made_at: d.taken_at + c.made_at }));
+    else if (p.hub && p.hub.projects && d.hub) d.hub.projects = p.hub.projects.map((x) => Object.assign({}, x, { agents: x.agents.map((a) => Object.assign({}, a, { agent: typeof a.agent === 'string' ? (d.agents.find((y) => y.name === a.agent) || {}).key : a.agent })) })); };
+  const RealES = window.EventSource;
+  window.EventSource = function (u) { const es = new RealES(u); const add = es.addEventListener.bind(es);
+    es.addEventListener = (type, fn) => add(type, type !== 'state' ? fn : (e) => { const d = JSON.parse(e.data); const p = P().agents || {}; if (d.state) for (const a of d.state.agents || []) Object.assign(a, p[a.name] || {}); { const hp = P().hub, hs = d.state && d.state.hub; if (hp && hs) { const at = (v) => (typeof v === 'number' && Math.abs(v) < 1e11 ? d.state.taken_at + v : v); hs.plans = (hp.plans || []).map((x) => Object.assign({}, x, { as_of: at(x.as_of), windows: (x.windows || []).map((w) => Object.assign({}, w, { resets_at: at(w.resets_at) })) })); } } if (d.state) window.__more(d.state, P()); fn({ data: JSON.stringify(d) }); });
+    return es; };
+  const rf = window.fetch.bind(window);
+  window.fetch = (u, o) => rf(u, o).then((r) => { const path = String(u).split('?')[0];
+    if (path === 'state' && r.ok) return r.clone().json().then((g) => { const p = P(), d = g.state; if (d) { for (const a of d.agents || []) Object.assign(a, (p.agents || {})[a.name] || {});
+      if (p.table) d.kinds = [...p.table, ...(d.kinds || [])];
+      if (p.hub && d.hub) { const at = (v) => (typeof v === 'number' && Math.abs(v) < 1e11 ? d.taken_at + v : v);
+        const plans = (p.hub.plans || []).map((x) => Object.assign({}, x, { as_of: at(x.as_of), windows: (x.windows || []).map((w) => Object.assign({}, w, { resets_at: at(w.resets_at) })) }));
+        const key = (n) => (d.agents.find((a) => a.name === n) || {}).key;
+        Object.assign(d.hub, { plans, cost_on: p.hub.cost_on ?? d.hub.cost_on, projects: p.hub.projects || d.hub.projects,
+          inventories: p.hub.inventories ? p.hub.inventories.map((i) => ({ agent: key(i.agent), sections: i.sections })) : d.hub.inventories }); } } if (d) window.__more(d, p);
+      return new Response(JSON.stringify(g), { status: 200, headers: { 'Content-Type': 'application/json' } }); });
+    if (path !== 'teams' || !r.ok) return r; return r.clone().json().then((t) => { const p = P(); for (const k of t.agents || []) Object.assign(k, (p.kinds || {})[k.name] || {}); if (p.projects && t.projects) Object.assign(t.projects, p.projects); return new Response(JSON.stringify(t), { status: 200, headers: { 'Content-Type': 'application/json' } }); }); });
+})()`;
+const patched = async (patch) => {
+  await ev(`sessionStorage.setItem('patch', ${JSON.stringify(JSON.stringify(patch))})`);
+  await send("Page.reload"); await sleep(4500); await ev(LEAVE);
+  await ev(`(() => { const h = document.getElementById('help'); if (h && !h.hidden) for (const b of h.querySelectorAll('button')) if (/Got it|Use it/.test(b.textContent)) b.click(); })()`); await sleep(300);
+};
+await send("Page.addScriptToEvaluateOnNewDocument", { source: PATCH });
+// Finished work, drawn: the loud card directly under the questions, never above; "1 new" in
+// the header; no sideways scroll at 320, 520 and 1400; no orange or teal on the card or the count. The
+// record arrives before a reload and is still new after it (the mark is kept until seen).
+const LOUD_HUES = `(() => { const bad = [];
+  const hue = (v) => /227, 154, 85/.test(v) ? "orange" : /79, 179, 165/.test(v) ? "teal" : null;
+  for (const e of document.querySelectorAll("#board .card.loud, #board .card.loud *, #fresh, #fresh *")) {
+    const cs = getComputedStyle(e), svgish = e instanceof SVGElement;
+    for (const v of svgish ? [cs.fill, cs.stroke] : [cs.color, cs.backgroundColor, cs.boxShadow, cs.borderTopColor, cs.outlineColor]) { const k = hue(v); if (k && !(k === "teal" && e === document.activeElement)) bad.push(k + " on " + e.tagName.toLowerCase() + "." + String(e.className && e.className.baseVal != null ? e.className.baseVal : e.className)); } }
+  return [...new Set(bad)].join(", "); })()`;
+const QUESTION = { needs_you: true, state: "needs-you", question: { certain: true, about: "its-screen", text: "Allow command?", context: ["npx vitest run coupon.test.ts"], choices: [{ key: "1", typed: "", label: "Yes", marked: true }, { key: "2", typed: "", label: "No", marked: false }], check: "x" } };
+const rec = (title, more) => [{ jsonrpc: "2.0", id: 0, method: "initialize", params: { protocolVersion: "2025-06-18" } },
+  { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "raise_card", arguments: { kind: "result", title, words: "Ready.", finished: Object.assign({ asked: "fix the cart", checked: "21 of 21 checks pass", waits: true }, more || {}) } } }];
+const boardOf = async (w) => {
+  await send("Emulation.setDeviceMetricsOverride", { width: w, height: 860, deviceScaleFactor: 1, mobile: w < 768 });
+  await ev(`(() => { document.getElementById('review').hidden = true; document.body.classList.add('view-board'); document.body.classList.remove('view-agent'); const t = [...document.querySelectorAll('#board .rtabs button')].find((b) => /^Board/.test(b.textContent)); if (t) t.click(); })()`); await sleep(500);
+};
+const LOUD_AT = (title) => `(() => { const board = document.getElementById('board'); const kids = [...board.querySelectorAll('.card')];
+  const loud = kids.find((c) => c.classList.contains('loud') && c.textContent.includes(${JSON.stringify(title)}));
+  const fresh = document.getElementById('fresh');
+  if (!loud) return { loud: false, board: board.innerText.slice(0, 200) };
+  const q = kids.filter((c) => c.querySelector('.sg[title="Needs you"]') && !c.classList.contains('loud'));
+  const r = loud.getBoundingClientRect(), t = loud.querySelector('.lt');
+  return { loud: true, under: q.length > 0 && q.every((c) => kids.indexOf(c) < kids.indexOf(loud)), questions: q.length,
+    fresh: fresh && !fresh.hidden ? fresh.textContent.replace(/\\s+/g, '') : null, sw: document.documentElement.scrollWidth, iw: innerWidth,
+    inside: r.left >= 0 && r.right <= innerWidth, title: t ? getComputedStyle(t).fontSize + " " + getComputedStyle(t).fontWeight : null,
+    acts: [...loud.querySelectorAll('.acts button')].map((b) => b.textContent + (b.classList.contains('pri') ? '*' : '')).join() }; })()`;
+for (const w of [1400, 520, 320]) {
+  await test("loud" + w + ": a result arrives loud under the questions at " + w + " wide, with 1 new, no sideways scroll, no orange", async () => {
+    if (w === 1400) { const not = await fromTr(rec("Cart rule")); if (not) return [false, not]; await sleep(800); }
+    await patched({ agents: { b: QUESTION } });
+    await openProj(keyOf("w2")); await boardOf(w);
+    const r = await ev(LOUD_AT("Cart rule"));
+    const hues = await ev(LOUD_HUES);
+    await picture("loud-" + w + ".png", { captureBeyondViewport: true });
+    await ev(`sessionStorage.removeItem('patch')`);
+    return [r.loud && r.under && r.fresh === "1new" && r.sw <= r.iw && r.inside && r.title === "17px 700" && r.acts === "Open it*" && !hues, JSON.stringify(r) + (hues ? " hues: " + hues : "")];
+  });
+}
+// It folds once seen: ten seconds on screen with the window focused, not before; it still waits, so it
+// is then a row on the Board with its Needs-you sign, and the header's "new" goes.
+await test("fold: the loud card folds after ten seconds on screen with the window focused, not before", async () => {
+  await send("Page.reload"); await sleep(4000); await ev(LEAVE);
+  await openProj(keyOf("w2")); await boardOf(1400);
+  await send("Emulation.setFocusEmulationEnabled", { enabled: true });
+  const at = () => ev(`(() => { const loud = [...document.querySelectorAll('#board .card.loud')].some((c) => /Cart rule/.test(c.textContent)); const row = [...document.querySelectorAll('#board .rec-line')].find((x) => /Cart rule/.test(x.textContent)); return { loud, row: row ? !!row.querySelector('.sg[title="Needs you"]') : null, fresh: !document.getElementById('fresh').hidden }; })()`);
+  const start = await at(); await sleep(5000); const five = await at(); await sleep(7500); const after = await at();
+  await send("Emulation.setFocusEmulationEnabled", { enabled: false });
+  return [start.loud && start.fresh && five.loud && !after.loud && after.row === true && !after.fresh, JSON.stringify({ start, five, after })];
+});
+// The arrival slides in (240 ms), and not at all under reduced motion.
+await test("still: a loud card slides in, and does not under reduced motion", async () => {
+  // At most five cards wait for the person at once; earlier checks' finished records are accepted first to make room.
+  await ev(`(async () => { const s = (await (await fetch('state', { cache: 'no-store' })).json()).state;
+    for (const c of s.handoffs.cards.filter((x) => x.extra && x.extra.finished && x.state === 'waiting'))
+      await fetch('handoff', { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: s.handoffs.token, action: 'accept', id: c.id, check: c.check }) }); })()`);
+  await openProj(keyOf("w2")); await boardOf(1400);
+  const arrive = async (title) => { const not = await fromTr(rec(title)); if (not) return { not };
+    return ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); let c = null;
+      for (let i = 0; i < 100 && !c; i++) { c = [...document.querySelectorAll('#board .card.loud')].find((x) => x.textContent.includes(${JSON.stringify(title)})); if (!c) await wait(100); }
+      if (!c) return { none: true, board: document.getElementById('board').innerText.slice(0, 200), on: (await (await fetch('state', { cache: 'no-store' })).json()).state.handoffs.cards.filter((x) => x.words.includes(${JSON.stringify(title)})).map((x) => [x.state, x.to, x.extra && x.extra.finished && x.extra.finished.waits]) }; const cs = getComputedStyle(c); return { name: cs.animationName, ms: cs.animationDuration }; })()`); };
+  const moving = await arrive("Slide rule");
+  await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+  const still = await arrive("Still rule");
+  await send("Emulation.setEmulatedMedia", { features: [] });
+  return [moving.name === "arrive" && moving.ms === "0.24s" && still.name === "none", JSON.stringify({ moving, still })];
+});
+const headOf = async (name, dir) => { await openProj(keyOf(dir)); const at = await rowAt(name); if (at) await mouse(at.x, at.y); await sleep(900); return ev(`document.getElementById('chead').innerText`); };
+
+// The header says the plan, or per-use billing with the warning sign, and the model by its name.
+await test("plan: the agent's header says its plan, marks per-use billing with the warning sign, and names the model plainly", async () => {
+  await patched({ agents: { tr: { plan: "API Usage Billing", model: "fable[1m]", model_name: "Fable 5.2" } } });
+  const one = await headOf("tr", "w2");
+  await patched({ agents: { tr: { plan: "Claude Max" } } });
+  const two = await headOf("tr", "w2");
+  const good = /⚠\s*API Usage Billing/.test(one) && /Fable 5\.2/.test(one) && !/fable\[1m\]/.test(one) && /Claude Max/.test(two) && !/⚠/.test(two);
+  return [good, JSON.stringify({ one, two })];
+});
+
+// A signed-out agent's card says so, and its one button types the agent's own sign-in command.
+await test("signin: a signed-out agent's card says so, and its one button sends its login command and brings it forward", async () => {
+  await patched({ kinds: { "Claude Code": { sign_in: "not signed in" } } });
+  await openProj(keyOf("w2"));
+  const r = await ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); const out = { sent: [] };
+    document.body.classList.add('view-board');
+    const card = [...document.querySelectorAll('#board .card')].find((c) => /tr/.test(c.textContent) && /not signed in/i.test(c.textContent));
+    if (!card) { out.none = document.getElementById('board').innerText.slice(0, 300); return out; }
+    out.text = card.innerText; out.buttons = [...card.querySelectorAll('button')].map((b) => b.textContent);
+    const real = window.fetch; window.fetch = (u, o) => { if (u === 'send') { const b = JSON.parse(o.body); if (!b.opened) out.sent.push(b); else out.opened = b.agent; return Promise.resolve(new Response(JSON.stringify({ outcome: 'sent', words: 'Sent.' }))); } return real(u, o); };
+    card.querySelector('button').click(); await wait(600); window.fetch = real;
+    const s = await (await fetch('state', { cache: 'no-store' })).json(); const tr = s.state.agents.find((a) => a.name === 'tr');
+    out.trKey = tr.key; out.shown = (document.querySelector('#chead .nm') || {}).textContent;
+    document.body.classList.remove('view-board'); return out; })()`);
+  const sent = (r.sent || [])[0] || {};
+  // Text and Enter-alone together is refused by Lillignode: the button sends text only.
+  return [(r.buttons || []).length === 1 && sent.text === "/login" && !sent.enter && sent.agent === r.trKey && r.shown === "tr", JSON.stringify(r)];
+});
+
+// Lines held for an agent go only with its next message: opening it types nothing; the page shows them under the message box.
+await test("held: opening an agent types nothing, and its held lines show under the message box", async () => {
+  await patched({ agents: { tr: { held: ["c (work) joined the crew (Claude Code)."] } } });
+  await openProj(keyOf("w2"));
+  await ev(`(() => { window.__posts = []; const real = window.fetch; window.__realFetch = real; window.fetch = (u, o) => { if (u === 'send') window.__posts.push(JSON.parse(o.body)); return real(u, o); }; })()`);
+  const at = await rowAt("tr"); if (at) await mouse(at.x, at.y); await sleep(900);
+  const r = await ev(`(() => { window.fetch = window.__realFetch; const n = document.getElementById('heldnote'); return { posts: window.__posts, shown: n && !n.hidden ? n.textContent : null }; })()`);
+  await patched({});
+  return [(r.posts || []).length === 0 && /next message to tr/.test(r.shown || "") && /c \(work\) joined the crew/.test(r.shown || ""), JSON.stringify(r)];
+});
+
+// The crew talk panel only where the project has two or more agents.
+await test("crew: the crew talk panel shows only in a project of two or more agents", async () => {
+  await patched({});
+  const panel = async (dir) => { await openProj(keyOf(dir)); return ev(`!!document.querySelector('#board section.talk')`); };
+  const alone = await panel(join("deep", "w1")), two = await panel("w1");
+  return [!alone && two, JSON.stringify({ alone, two })];
+});
+
+// Model: a header button types the agent's own model command; New project and + Add offer a model for that launch.
+await test("model: Model in the header sends the agent's own model command; + Add and New project offer its default and the names its program knows", async () => {
+  await openProj(keyOf("w2")); let at = await rowAt("tr"); if (at) await mouse(at.x, at.y); await sleep(700);
+  const r = await ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); const out = { sent: [], started: [] };
+    const real = window.fetch;
+    window.fetch = (u, o) => { if (u === 'send') { out.sent.push(JSON.parse(o.body)); return Promise.resolve(new Response(JSON.stringify({ outcome: 'sent', words: 'Sent.' }))); } if (String(u).split('?')[0].endsWith('start') && o && o.body) { out.started.push(JSON.parse(o.body)); return Promise.resolve(new Response(JSON.stringify({ outcome: 'refused', words: 'stood in' }))); } return real(u, o); };
+    try {
+    const m = [...document.querySelectorAll('#chead button')].find((b) => b.textContent === 'Model'); out.button = !!m; if (m) { m.click(); await wait(300); }
+    const add = document.getElementById('add') || [...document.querySelectorAll('button')].find((b) => /^\\+ Add/.test(b.textContent.trim())); if (add) add.click(); await wait(800);
+    const pop = document.getElementById('adder');
+    if (pop) { const agentOpt = [...pop.querySelectorAll('.seg button')].find((b) => b.textContent === 'Claude Code'); if (agentOpt) { agentOpt.click(); await wait(200); }
+      const sel = document.getElementById('adder').querySelector('select'); out.addModels = sel ? [...sel.options].map((o) => o.textContent) : null;
+      if (sel) { sel.value = 'opus'; sel.dispatchEvent(new Event('change')); await wait(100); const go = [...document.getElementById('adder').querySelectorAll('button')].find((b) => /^Add /.test(b.textContent)); if (go) { go.disabled = false; go.click(); await wait(500); } }
+      const c = [...(document.getElementById('adder') || document).querySelectorAll('button')].find((b) => b.textContent === 'Cancel'); if (c && document.getElementById('adder')) c.click(); }
+    } catch (e) { out.error = String(e); } finally { window.fetch = real; }
+    return out; })()`);
+  const s = await ev(`(async () => { const s = await (await fetch('state', { cache: 'no-store' })).json(); return s.state.agents.find((a) => a.name === 'tr').key; })()`);
+  const typed = (r.sent || [])[0] || {};
+  const member = (((r.started || [])[0] || {}).members || [])[0] || {};
+  const models = JSON.stringify(r.addModels);
+  const good = r.button && typed.text === "/model" && typed.agent === s && models === JSON.stringify(["its default", "fable", "opus", "sonnet", "haiku"]) && member.model === "opus";
+  return [good, JSON.stringify(r)];
+});
+
+// Where new projects go, set on the page, sets that and nothing else; Home asks it while it is not set.
+await test("projhome: while where projects go is not set, Home asks it; setting it on the page sets it and starts nothing", async () => {
+  await patched({ projects: { chosen: false } });
+  await ev(`document.getElementById('brand').click()`); await sleep(1000);
+  const folder = join(ROOT, "projects-two");
+  const r = await ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); const out = { posts: [] };
+    const st = document.getElementById('start'); out.asks = /Where do new projects go\\?/.test(st.innerText);
+    const real = window.fetch; window.fetch = (u, o) => { if (String(u).split('?')[0].endsWith('start') && o && o.body) { out.posts.push(JSON.parse(o.body)); return Promise.resolve(new Response(JSON.stringify({ outcome: 'sent', words: 'New projects go in it.' }))); } return real(u, o); };
+    try {
+      const box = document.getElementById('start-input'); box.focus(); box.value = ${JSON.stringify(folder)}; box.dispatchEvent(new Event('input')); await wait(1200);
+      box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); await wait(1500);
+      out.form = !!document.getElementById('np-name');
+    } catch (e) { out.error = String(e); } finally { window.fetch = real; }
+    return out; })()`);
+  await patched({});
+  const p = (r.posts || [])[0] || {};
+  const good = r.asks && (r.posts || []).length === 1 && p.projects_folder === folder && !p.folder && !p.name && !p.members && !r.form;
+  return [good, JSON.stringify(r)];
+});
+
+// In Add to the crew, an agent not on this machine is a tile that names its agent, opens what it is, its maker's install line and
+// instructions, where signing in happens, and Check again; once Lillignode finds it, the tile can be
+// picked. Found is made real by putting the stand-in on Lillignode's PATH as that agent's program,
+// removed again after. Last in the run, so no other check sees it found. Add is never pressed.
+await test("setup: a Set up tile names its agent, says how to set it up, and Check again makes it usable once found", async () => {
+  await patched({});
+  await ev(`(() => { for (const id of ['review', 'help']) { const e = document.getElementById(id); if (e) e.hidden = true; } window.__leaveHome(); })()`); await sleep(500);
+  const at = await rowAt("ask"); await mouse(at.x, at.y); await sleep(800);
+  const open = async () => ev(`(async () => {
+    const out = {}; try {
+    const add = [...document.querySelectorAll('#chead button')].find((b) => b.textContent === 'Add to crew');
+    out.button = !!add; if (!add) return out;
+    add.click(); await new Promise((d) => setTimeout(d, 800));
+    const rv = document.getElementById('review');
+    out.tiles = [...rv.querySelectorAll('.kind')].map((k) => ({ text: k.textContent, setup: !!k.querySelector('.tag'), disabled: k.disabled }));
+    } catch (e) { out.error = String(e); }
+    return out; })()`);
+  const first = await open();
+  const off = (first.tiles || []).find((k) => k.setup);
+  if (!off) return [first.button && !first.error ? null : false, "no Set up tile: every agent Lillignode knows was found on this machine, so this cannot be checked here. " + JSON.stringify(first)];
+  const name = off.text.replace(/Set up$/, "");
+  const command = { "Codex": "codex", "Grok Build": "grok", "Claude Code": "claude" }[name];
+  const r = await ev(`(async () => {
+    const wait = (ms) => new Promise((d) => setTimeout(d, ms)); const out = {}; try {
+    const rv = document.getElementById('review');
+    const tile = () => [...rv.querySelectorAll('.kind')].find((k) => k.textContent.startsWith(${JSON.stringify(name)}));
+    out.expandedBefore = tile().getAttribute('aria-expanded');
+    tile().click(); await wait(300);
+    const box = rv.querySelector('.agent-setup');
+    out.panel = !!box; if (!box) return out;
+    out.expanded = tile().getAttribute('aria-expanded');
+    out.focused = document.activeElement === tile();
+    out.text = box.innerText;
+    out.install = (box.querySelector('code') || {}).textContent;
+    out.link = (box.querySelector('a') || {}).href;
+    out.runHere = [...box.querySelectorAll('button')].some((b) => b.textContent === 'Run it here');
+    out.window = (box.querySelector('.su-scr') || {}).textContent;
+    const again = [...box.querySelectorAll('button')].find((b) => b.textContent === 'I’ve run it: check');
+    out.again = !!again; if (!again) return out;
+    again.click(); await wait(2500);
+    out.still = (rv.querySelector('.agent-setup .su-result') || {}).textContent;
+    } catch (e) { out.error = String(e); }
+    return out; })()`);
+  await picture("setup-panel.png");
+  // Now it is on this machine, as far as Lillignode can tell.
+  const placed = command && join(ROOT, "bin", command + EXT);
+  if (placed) copyFileSync(STANDIN, placed);
+  const r2 = await ev(`(async () => {
+    const wait = (ms) => new Promise((d) => setTimeout(d, ms)); const out = {}; try {
+    const rv = document.getElementById('review');
+    const again = [...rv.querySelectorAll('.agent-setup button')].find((b) => b.textContent === 'I’ve run it: check');
+    again.click(); await wait(3500);
+    out.found = (rv.querySelector('.agent-setup .su-result') || {}).textContent;
+    const back = [...rv.querySelectorAll('.agent-setup button')].find((b) => /^Back, with/.test(b.textContent));
+    if (back) { back.click(); await wait(1500); }
+    const tile = [...rv.querySelectorAll('.kind')].find((k) => k.textContent.startsWith(${JSON.stringify(name)}));
+    out.text = tile.textContent; out.on = tile.classList.contains('on'); out.disabled = tile.disabled;
+    out.panelGone = !rv.querySelector('.agent-setup');
+    out.said = document.body.innerText.includes(${JSON.stringify(name)} + ' was found');
+    const c = [...rv.querySelectorAll('button')].find((b) => b.textContent === 'Cancel'); if (c) c.click();
+    } catch (e) { out.error = String(e); }
+    return out; })()`);
+  if (placed) { for (let i = 0; i < 20; i++) { try { rmSync(placed, { force: true }); break; } catch { await sleep(250); } } }
+  const good = !r.error && !r2.error && off.disabled === false && name.length > 0 && r.expandedBefore === "false" && r.panel && r.expanded === "true" && r.focused
+    && r.text.includes(name + " is not on this computer yet") && /Or run it yourself/.test(r.text) && r.runHere && (r.install || "").length > 10
+    && (r.window || "").includes(r.install.split(String.fromCharCode(10))[0]) && /^https:\/\//.test(r.link || "") && /never sees your sign-in/.test(r.text)
+    && /still not found/.test(r.still || "") && r2.text === name && r2.on && r2.panelGone && r2.said;
+  return [good, JSON.stringify({ name, first, r, r2 })];
+});
+
+await test("hubwords: the hub's visible words, counted", async () => {
+  await hubAt(1400); const n = await hubWords(); const where = await ev("location.href + ' ' + document.title + ' ' + document.body.innerHTML.length"); await backToPage();
+  return [n > 0, "words: " + n + " at " + where];
+});
+
+// Orange only in the Needs you sign, teal only in the Working arc (the keyboard ring is not drawn while nothing has focus).
+const HUE_CHECK = `(() => { const bad = [];
+  const hue = (v) => /227, 154, 85/.test(v) ? "orange" : /79, 179, 165/.test(v) ? "teal" : null;
+  for (const e of document.querySelectorAll("body *")) {
+    const cs = getComputedStyle(e), svgish = e instanceof SVGElement;
+    const vals = svgish ? [cs.fill, cs.stroke] : [cs.color, cs.backgroundColor, cs.boxShadow, cs.borderTopColor, cs.outlineColor];
+    for (const v of vals) { const k = hue(v); if (!k) continue;
+      const ok = k === "orange" ? e.closest('.sg[title="Needs you"]') : e.closest(".sg.work");
+      if (!ok) bad.push(k + " on " + e.tagName.toLowerCase() + "." + String(e.className && e.className.baseVal != null ? e.className.baseVal : e.className)); } }
+  return [...new Set(bad)].join(", "); })()`;
+// The hub on stand-in readings: plans read (one report old, Grok Build's one window),
+// models and a next start, a Needs you with its own buttons, a seat whose program is not on this machine.
+const HUB_STAGE = {
+  agents: {
+    tr: { model: "claude-sonnet-4-5", model_name: "sonnet", next_model: "opus", lead: true },
+    "claude-2": { kind: "claude-code", kind_name: "Claude Code", model: "opus", running: true, state: "working", needs_you: false },
+    ask: { kind_name: "Grok Build", model: "grok-build-1", needs_you: true, state: "needs-you",
+      question: { certain: true, about: "its-screen", text: "Help improve Grok", context: ["Share your sessions to improve the model."], choices: [{ key: "1", typed: "", label: "Yes", marked: false }, { key: "2", typed: "", label: "No", marked: false }], check: "x" } },
+    st: { kind_name: "Codex", running: false, state: "not-started", needs_you: false, model: null },
+  },
+  kinds: { Codex: { found: false, install: "npm install -g @openai/codex" } },
+  hub: {
+    cost_on: true,
+    plans: [
+      { vendor: "Anthropic", kind_name: "Claude Code", known: true, tier: "Max", as_of: -70 * 60000, read_from: "its status line",
+        windows: [{ name: "5 hours", used_percent: 62, left_percent: 38, resets_at: 90 * 60000 }, { name: "7 days", used_percent: 38, left_percent: 62, resets_at: 3 * 86400000 }] },
+      { vendor: "OpenAI", kind_name: "Codex", known: true, tier: "plus", as_of: -60000, read_from: "its session record",
+        windows: [{ name: "5 hours", used_percent: 20, left_percent: 80, resets_at: 200 * 60000 }, { name: "week", used_percent: 55, left_percent: 45, resets_at: 4 * 86400000 }] },
+      { vendor: "xAI", kind_name: "Grok Build", known: true, tier: "SuperGrok", as_of: -3 * 60000, read_from: "its status line",
+        windows: [{ name: "period", used_percent: 12, left_percent: 88, resets_at: null }] },
+    ],
+    // Each project's agents and the tokens each ran, as its own program counts them; dollars only where billed per use.
+    projects: [{ folder: "/work/shop", agents: [
+        { agent: null, name: "ask", kind_name: "Grok Build", tokens: 182400, why: null, read_from: "its own usage file for the conversation", dollars: null },
+        { agent: null, name: "a", kind_name: "program", tokens: null, why: "Lillignode cannot read what this program used", read_from: null, dollars: null }] },
+      { folder: "/work/docs", agents: [
+        { agent: null, name: "tr", kind_name: "Claude Code", tokens: 1250000, why: null, read_from: "its own record of the conversation", dollars: 4.18 }] }],
+    inventories: [{ agent: "tr", sections: [
+      { id: "skills", title: "Skills", read_from: "its skills folders", problem: null, count: 8, items: [["cart-rules", "this project", "How totals and coupons must add up"], ["test-first", "this project", "Writes the failing test before the fix"], ["review-pr", "your own", "Reads a diff and lists what to fix"], ["e2e-testing", "your own", "Playwright tests, page objects, flaky runs"], ["deploy", "your own", ""], ["docs", "your own", ""], ["sql", "your own", ""], ["ui", "your own", ""]].map(([name, whose, what]) => ({ name, whose, what })) },
+      { id: "servers", title: "Tool servers", read_from: "its settings files", problem: null, count: 2, items: [{ name: "github", whose: "your own", what: "26 tools" }, { name: "playwright", whose: "this project", what: "a browser it drives" }] },
+      { id: "hooks", title: "Hooks", read_from: "its settings files", problem: "Its settings file could not be read: it is not valid JSON.", count: null, items: [] },
+    ] }],
+  },
+};
+for (const w of [1400, 520, 320]) {
+  await test("hubstage" + w + ": the hub drawn on readings at " + w + " wide, no sideways scroll, orange and teal only where they mean", async () => {
+    await ev(`sessionStorage.setItem('patch', ${JSON.stringify(JSON.stringify(HUB_STAGE))})`);
+    await hubAt(w);
+    await ev(`(() => { const r = [...document.querySelectorAll('.seat')].find((x) => x.querySelector('.nm').textContent === 'tr'); r.querySelector('.pickme').click(); })()`); await sleep(200);
+    await ev(`(() => { const r = [...document.querySelectorAll('.seat')].find((x) => x.querySelector('.nm').textContent === 'tr'); r.querySelector('button.mchip').click(); })()`); await sleep(300);
+    const sw = await ev(`[...document.querySelectorAll('.under .btn')].some((b) => b.textContent === 'Switch now')`);
+    await picture("hubpick-" + w + ".png", { captureBeyondViewport: true });
+    await ev(`[...document.querySelectorAll('.seat .btn')].find((b) => b.textContent === 'Answer').click()`); await sleep(300);
+    const r = await ev(`(() => { try { return ({ sw: document.documentElement.scrollWidth, iw: window.innerWidth, old: !!document.querySelector('.ub.old .refresh'), pace: document.querySelectorAll('.tr u').length,
+      next: !!document.querySelector('.mchip .nx'), switch: ${sw},
+      own: document.querySelectorAll('.ownbtn').length, setup: !!document.querySelector('.seat.missing'), unknownHooks: document.querySelector('[data-section=inv-hooks] .n').textContent.includes('?') }); } catch (e) { return { err: String(e), left: document.getElementById('left').innerText.slice(0, 300) }; } })()`);
+    const hues = await ev(HUE_CHECK);
+    await picture("hubstage-" + w + ".png", { captureBeyondViewport: true });
+    await ev(`sessionStorage.removeItem('patch')`); await backToPage();
+    return [r.sw <= r.iw && r.old && r.pace >= 3 && r.next && r.switch && r.own === 2 && r.setup && r.unknownHooks && !hues, JSON.stringify(r) + (hues ? " hues: " + hues : "")];
+  });
+}
+// A fourth kind, added to the table and nothing else: Pebble, whose row says spark, small and large, /use live, skills only.
+const PEBBLE = { name: "Pebble", command: "pebble", vendor: null, shape: "spark", state: "screen", questions: true, login: null, banner: false,
+  model: { at_start: true, names: ["small", "large"], live: "/use", resumes: false, read_from: null }, windows: null, tokens: null, inventory: [{ id: "skills", command: "/skills" }] };
+await test("pebble: a fourth kind added as a row is drawn and offered what its row says, and nothing else", async () => {
+  const stage = { table: [PEBBLE], agents: { b: { kind_name: "Pebble", model: "large", model_name: "large" } },
+    hub: { cost_on: true, plans: [], projects: [], inventories: [{ agent: "b", sections: [{ id: "skills", title: "Skills", read_from: "its skills folders", problem: null, count: 1, items: [{ name: "tidy", whose: "this project", what: "" }] }] }] } };
+  await ev(`sessionStorage.setItem('patch', ${JSON.stringify(JSON.stringify(stage))})`);
+  await hubAt(1400);
+  const r = await ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); const out = {}; try {
+    const seat = () => [...document.querySelectorAll('.seat')].find((x) => x.querySelector('.nm').textContent === 'b');
+    const t = document.createElement('template'); t.innerHTML = window.LG_SIGNS.PROG.spark.trim(); out.shape = seat().querySelector('.ico svg').outerHTML === t.content.firstChild.outerHTML;
+    seat().querySelector('button.mchip').click(); await wait(300);
+    out.names = [...document.querySelectorAll('.under .opt .n')].map((x) => x.textContent);
+    out.now = [...document.querySelectorAll('.under .opt')].filter((o) => o.querySelector('.d b')).map((o) => o.querySelector('.n').textContent);
+    out.buttons = [...document.querySelectorAll('.under .btn')].map((x) => x.textContent);
+    document.querySelector('.under .qmark').click(); await wait(200);
+    out.help = (document.querySelector('.under p.help') || {}).textContent || '';
+    seat().querySelector('.pickme').click(); await wait(400);
+    out.sections = [...document.querySelectorAll('#right section.sec')].map((x) => x.dataset.section);
+    out.cmds = [...document.querySelectorAll('#right .cmd')].map((x) => x.textContent);
+    } catch (e) { out.error = String(e); } return out; })()`);
+  await ev(`sessionStorage.removeItem('patch')`); await backToPage();
+  const good = !r.error && r.shape && JSON.stringify(r.names) === '["small","large"]' && JSON.stringify(r.now) === '["large"]'
+    && r.buttons.includes("Switch now") && r.buttons.includes("At its next start") && /types \/use and the model/.test(r.help)
+    && r.sections.includes("inv-skills") && !r.sections.some((x) => /inv-(servers|hooks|plugins)/.test(x)) && (r.cmds.length === 0 || JSON.stringify(r.cmds) === '["/skills"]');
+  return [good, JSON.stringify(r)];
+});
+// A "?" note is closed on each visit: opened, then the page loaded again, none is open (hub and page).
+await test("notes: a \"?\" opened on the hub or the page is closed again on the next visit", async () => {
+  await hubAt(1400);
+  const opened = await ev(`(async () => { for (const q of document.querySelectorAll('.qmark')) q.click(); await new Promise((d) => setTimeout(d, 300)); return document.querySelectorAll('.qmark[aria-expanded="true"]').length; })()`);
+  await send("Page.reload"); await sleep(3500);
+  const hubAfter = await ev(`document.querySelectorAll('.qmark[aria-expanded="true"]').length`);
+  await backToPage();
+  await ev(`document.getElementById('qbtn').click()`); await sleep(400);
+  const pageOpen = await ev(`!document.getElementById('help').hidden`);
+  await send("Page.reload"); await sleep(4000); await ev(LEAVE);
+  const pageAfter = await ev(`!document.getElementById('help').hidden`);
+  return [opened > 0 && hubAfter === 0 && pageOpen && !pageAfter, JSON.stringify({ opened, hubAfter, pageOpen, pageAfter })];
+});
+// Plans report as many windows as they have: one, three. Each is drawn, the strip at the top takes the tightest.
+for (const w of [1400, 320]) {
+  await test("hubwindows" + w + ": a plan with one window and one with three, each drawn, at " + w + " wide", async () => {
+    const stage = { hub: { cost_on: true, projects: [], inventories: [], plans: [
+      { vendor: "xAI", kind_name: "Grok Build", known: true, tier: "SuperGrok", as_of: -60000, read_from: "its own log", windows: [{ name: "period", used_percent: 12, left_percent: 88, resets_at: null }] },
+      { vendor: "OpenAI", kind_name: "Codex", known: true, tier: "pro", as_of: -60000, read_from: "its own session files",
+        windows: [{ name: "5 hours", used_percent: 20, left_percent: 80, resets_at: 200 * 60000 }, { name: "week", used_percent: 55, left_percent: 45, resets_at: 4 * 86400000 }, { name: "month", used_percent: 91, left_percent: 9, resets_at: 20 * 86400000 }] }] } };
+    await ev(`sessionStorage.setItem('patch', ${JSON.stringify(JSON.stringify(stage))})`);
+    await hubAt(w);
+    const r = await ev(`(() => { const out = { sw: document.documentElement.scrollWidth, iw: window.innerWidth };
+      const blocks = [...document.querySelectorAll('[data-section=usage] .ub')];
+      out.wins = blocks.map((b) => b.querySelectorAll('.win').length);
+      out.strip = document.querySelectorAll('#glance .one').length;
+      out.tightest = [...document.querySelectorAll('#glance .mini i')].map((i) => i.style.width);
+      return out; })()`);
+    await ev(`sessionStorage.removeItem('patch')`); await backToPage();
+    return [r.sw <= r.iw && JSON.stringify(r.wins) === "[1,3]" && r.strip === 2 && JSON.stringify(r.tightest) === '["12%","91%"]', JSON.stringify(r)];
+  });
+}
+for (const w of [1400, 520, 320]) {
+  await test("hub" + w + ": the hub at " + w + " wide, no sideways scroll, orange and teal only where they mean", async () => {
+    await hubAt(w);
+    const r = await ev(`({ sw: document.documentElement.scrollWidth, iw: window.innerWidth, seats: document.querySelectorAll(".seat").length, cards: document.querySelectorAll(".seats > .seat").length, secs: document.querySelectorAll("section.sec").length })`);
+    const hues = await ev(HUE_CHECK);
+    await picture("hub-" + w + ".png", { captureBeyondViewport: true });
+    await backToPage();
+    return [r.sw <= r.iw && r.seats > 0 && r.cards === r.seats && r.secs >= 2 && !hues, JSON.stringify(r) + (hues ? " hues: " + hues : "")];
+  });
+}
+// The layout: no width cap; the seats a band of cards, each with its status word; usage a strip, the plans side
+// by side and then tokens by agent, never a cost heading; its things in columns. No sideways scroll.
+for (const w of [1100, 1440, 2560]) {
+  await test("hubB" + w + ": the layout at " + w + " wide: cards with a word each, plans side by side, tokens and no Cost, things in columns", async () => {
+    await ev(`sessionStorage.setItem('patch', ${JSON.stringify(JSON.stringify(HUB_STAGE))})`);
+    await hubAt(w);
+    const r = await ev(`(() => { const out = { sw: document.documentElement.scrollWidth, iw: window.innerWidth }; try {
+      out.main = Math.round(document.querySelector('main.hub').getBoundingClientRect().width);
+      const cards = [...document.querySelectorAll('.seats > .seat')];
+      out.cards = cards.length; out.seats = document.querySelectorAll('.seat').length;
+      out.wordless = cards.filter((c) => !((c.querySelector('.wd') || c.querySelector('.kd') || {}).textContent || '').trim()).map((c) => (c.querySelector('.nm') || {}).textContent);
+      const rows = new Set(cards.map((c) => Math.round(c.getBoundingClientRect().top))); out.cardRows = rows.size;
+      const strip = document.querySelector('[data-section=usage] .ustrip'); out.strip = !!strip;
+      const ubs = strip ? [...strip.querySelectorAll(':scope > .ub')] : []; out.plans = ubs.length;
+      out.sideBySide = ubs.length > 1 && Math.round(ubs[0].getBoundingClientRect().top) === Math.round(ubs[1].getBoundingClientRect().top);
+      const use = document.querySelector('[data-section=usage]').innerText; out.tokens = /tokens/.test(use); out.cost = /Cost/.test(use);
+      // Its things in fixed columns: as many 380px ones as fit, up to three.
+      out.cols = document.querySelectorAll('#right > .mcol').length;
+      out.want = Math.max(1, Math.min(3, Math.floor((document.getElementById('right').clientWidth + 28) / 408)));
+    } catch (e) { out.error = String(e); } return out; })()`);
+    await picture("hubB-" + w + ".png", { captureBeyondViewport: true });
+    await ev(`sessionStorage.removeItem('patch')`); await backToPage();
+    const good = !r.error && r.sw <= r.iw && r.main >= r.iw - 60 && r.cards === r.seats && r.cards > 0 && !r.wordless.length
+      && r.cardRows < r.cards && r.strip && r.plans === 3 && r.sideBySide && r.tokens && !r.cost && r.cols === r.want;
+    return [good, JSON.stringify(r)];
+  });
+}
+// One source for a seat's model: a seat whose model is not read says so on its card with the engine's why,
+// in place, and the header on the main page says the same words.
+await test("mwhy: a model not read says why on the hub card and in the header, the same words", async () => {
+  await hubAt(1440);
+  await sleep(1200);
+  const r = await ev(`(() => { const c = [...document.querySelectorAll('.seat')].find((x) => (x.querySelector('.nm') || {}).textContent === 'b');
+    return c ? { chip: (c.querySelector('.mchip .m') || {}).textContent, why: (c.querySelector('.mdlc .why') || {}).textContent || '',
+      unk: [...document.querySelectorAll('.unkw')].filter((u) => !u.querySelector('.why')).length } : null; })()`);
+  await backToPage();
+  const head = await ev(`(() => { const a = (window.__state || {}).agents; return [...document.querySelectorAll('.dim.model')].map((e) => e.textContent).join(' | '); })()`);
+  const good = r && r.chip === 'model not read' && r.why.length > 10 && (head || '').includes(r.why) && r.unk === 0;
+  return [good, JSON.stringify(r) + " head: " + head];
+});
+// A seat at its program's own start question reads Needs you and says what it waits for, on its card and
+// its Agents tile; nothing is answered for the person.
+await test("waits: a seat at its program's start question reads Needs you and names the question", async () => {
+  await hubAt(1440);
+  await sleep(1500);
+  const r = await ev(`(() => { const c = [...document.querySelectorAll('.seat')].find((x) => (x.querySelector('.nm') || {}).textContent === 'gt');
+    return c ? { word: (c.querySelector('.wd') || {}).textContent, waits: (c.querySelector('.waits') || {}).textContent || '' } : null; })()`);
+  await backToPage();
+  const good = r && r.word === 'Needs you' && /Do you trust the contents of this directory\?/.test(r.waits);
+  return [good, JSON.stringify(r)];
+});
+// A menu whose heading asks nothing: its own words on the Agents tile, the hub and the Board card, which
+// still offers only the agent's pane. "question" alone, or "could not read", says nothing about it.
+await test("menu: a menu with no question mark shows its own words on the tile and on its Board card", async () => {
+  if (!only.includes("menu")) return [null, "it needs one more agent: run it alone: node checks/page/next-check.mjs <pictures> menu"];
+  const wants = /Update available · 0\.175\.0 → 0\.177\.0/;
+  await away(); await ev("window.__leaveHome()"); await sleep(300);
+  const at = await rowAt("up"); await mouse(at.x, at.y); await sleep(900);
+  const card = await ev(`(() => { const c = [...document.querySelectorAll('#board .qcard')].find((x) => /Open up/.test(x.textContent)); return c ? { text: c.textContent, buttons: [...c.querySelectorAll('button')].map((b) => b.textContent.trim()) } : null; })()`);
+  // The Agents view is off by default: turned on for this look when it is off, and put back.
+  const tile = await ev(`(async () => {
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms)), was = !document.querySelector('#side .sidehead').hidden;
+    const flip = async () => { document.getElementById('qbtn').click(); await wait(300); document.querySelector('#help .sw[aria-label="Agents view"]').click(); await wait(200); document.getElementById('help').hidden = true; };
+    if (!was) await flip();
+    const open = [...document.querySelectorAll('#side .sidehead button')].find((b) => b.textContent === 'Agents');
+    open.click(); await wait(900);
+    const said = [...document.querySelectorAll('#tiles .gtile .word.need')].map((x) => x.textContent);
+    open.click(); await wait(200); if (!was) await flip();
+    return said;
+  })()`);
+  const good = (tile || []).some((t) => wants.test(t)) && card && wants.test(card.text) && card.buttons.join("|") === "Open up";
+  return [good, JSON.stringify({ tile, card })];
+});
+// Where every box on the hub is, as one string: a "?" note or a closed section must not change it.
+const HUB_BOXES = `[...document.querySelectorAll('section.sec, .seat, .ub, .trow, .tf, .it')].map((e) => { const b = e.getBoundingClientRect(); return [b.left, b.top, b.width, b.height].map(Math.round).join(','); }).join(' ')`;
+// A "?" opens its note over the page, beside its own "?",
+// and nothing on the page moves. One note at a time; Esc puts it away.
+for (const w of [1440, 320]) await test("qnote" + w + ": a \"?\" opens its note over the page beside its section, and nothing moves, at " + w + " wide", async () => {
+  await ev(`localStorage.removeItem('hub-shut'); sessionStorage.setItem('patch', ${JSON.stringify(JSON.stringify(HUB_STAGE))})`);
+  await hubAt(w);
+  const r = await ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); const out = {}; try {
+    const boxes = () => ${HUB_BOXES};
+    const before = boxes();
+    const q = document.querySelector('[data-section=usage] .sh .qmark'), qb = q.getBoundingClientRect();
+    q.click(); await wait(300);
+    out.moved = boxes() !== before;
+    const n = document.querySelector('.note');
+    out.note = !!n && n.getClientRects().length > 0 && /Each plan/.test(n.textContent);
+    if (n) { const nb = n.getBoundingClientRect(); out.near = nb.top >= qb.bottom - 1 && nb.top - qb.bottom < 24 && nb.left >= 0 && nb.right <= innerWidth; }
+    out.expanded = document.querySelector('[data-section=usage] .sh .qmark').getAttribute('aria-expanded');
+    document.querySelector('[data-section=seats] .sh .qmark').click(); await wait(300);
+    out.open = document.querySelectorAll('.note').length;
+    out.seatsNote = /Each agent here/.test((document.querySelector('.note') || {}).textContent || '');
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await wait(300);
+    out.afterEsc = document.querySelectorAll('.note').length;
+    out.movedAfter = boxes() !== before;
+  } catch (e) { out.error = String(e); } return out; })()`);
+  await ev(`sessionStorage.removeItem('patch')`); await backToPage();
+  const good = !r.error && !r.moved && r.note && r.near && r.expanded === "true" && r.open === 1 && r.seatsNote && r.afterEsc === 0 && !r.movedAfter;
+  return [good, JSON.stringify(r)];
+});
+// One usage view: no Glance and Detail switch, and every plan
+// drawn in full even where this browser had kept Glance.
+await test("oneuse: Usage has one view, with no Glance and Detail switch", async () => {
+  await ev(`localStorage.setItem('hub-level', 'glance'); sessionStorage.setItem('patch', ${JSON.stringify(JSON.stringify(HUB_STAGE))})`);
+  await hubAt(1440);
+  const r = await ev(`({ lvl: !!document.querySelector('.lvl'), words: [...document.querySelectorAll('button')].filter((b) => /^(Glance|Detail)$/.test(b.textContent.trim())).length,
+    plans: document.querySelectorAll('[data-section=usage] .ub').length, rows: document.querySelectorAll('.glrow').length })`);
+  await ev(`sessionStorage.removeItem('patch'); localStorage.removeItem('hub-level')`); await backToPage();
+  return [!r.lvl && r.words === 0 && r.plans === 3 && r.rows === 0, JSON.stringify(r)];
+});
+// A section keeps its column, and its place,
+// when another section closes or opens.
+await test("colkeep: a section keeps its column when another closes or opens", async () => {
+  await ev(`localStorage.removeItem('hub-shut'); sessionStorage.setItem('patch', ${JSON.stringify(JSON.stringify(HUB_STAGE))})`);
+  await hubAt(1440);
+  const r = await ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); const out = {}; try {
+    const where = () => Object.fromEntries([...document.querySelectorAll('#right section.sec')].map((s) => [s.dataset.section, Math.round(s.getBoundingClientRect().left)]));
+    const flip = async (id) => { document.querySelector('[data-section="' + id + '"] .tg').click(); await wait(300); };
+    out.before = where();
+    const moved = [];
+    for (const id of Object.keys(out.before)) {
+      await flip(id); const shut = where(); await flip(id); const back = where();
+      for (const [k, x] of Object.entries(out.before)) if (shut[k] !== x || back[k] !== x) moved.push(id + ' moved ' + k);
+    }
+    out.moved = moved;
+  } catch (e) { out.error = String(e); } return out; })()`);
+  await ev(`sessionStorage.removeItem('patch'); localStorage.removeItem('hub-shut')`); await backToPage();
+  const cols = new Set(Object.values(r.before || {}));
+  return [!r.error && Object.keys(r.before || {}).length >= 3 && cols.size >= 2 && !r.moved.length, JSON.stringify(r)];
+});
+
+// One source for a plan: what the hub reads for a vendor is what the Usage popover says for it.
+await test("p2: the Usage popover and the hub say the same of a plan, from one source", async () => {
+  await patched({ agents: { tr: { vendor: "Anthropic" } }, hub: { cost_on: true, projects: [], inventories: [], plans: [
+    { vendor: "Anthropic", kind_name: "Claude Code", known: true, tier: "max", as_of: -60000, read_from: "its status line", windows: [{ name: "5 hours", used_percent: 37, left_percent: 63, resets_at: null }] }] } });
+  const r = await ev(`(async () => { const out = {}; try {
+    window.__leaveHome(); const b = document.getElementById('plan'); b.click(); await new Promise((d) => setTimeout(d, 300));
+    const pop = document.getElementById('planpop'); out.text = pop ? pop.innerText.replace(/\s+/g, ' ') : null; b.click();
+  } catch (e) { out.error = String(e); } return out; })()`);
+  await ev(`sessionStorage.removeItem('patch')`); await send("Page.reload"); await sleep(3500); await ev(LEAVE);
+  return [!r.error && /Anthropic[^]*63% left/.test(r.text || "") && !/Anthropic[^]{0,30}not reported/.test(r.text || ""), JSON.stringify(r)];
+});
+
+// The popover's tokens are the hub's, agent by agent; an agent not read says why, never 0.
+const popText = `(async () => { const out = {}; try {
+    window.__leaveHome(); const b = document.getElementById('plan'); b.click(); await new Promise((d) => setTimeout(d, 300));
+    const pop = document.getElementById('planpop'); out.text = pop ? pop.innerText.replace(/\\s+/g, ' ') : null; b.click();
+  } catch (e) { out.error = String(e); } return out; })()`;
+await test("p3: the Usage popover shows each agent's tokens from the hub, and why where none", async () => {
+  await patched({ agents: { tr: { vendor: "Anthropic" } }, hub: { cost_on: true, inventories: [], plans: [
+    { vendor: "Anthropic", kind_name: "Claude Code", known: true, tier: null, as_of: -60000, read_from: "its status line", windows: [{ name: "5 hours", used_percent: 24, left_percent: 76, resets_at: null }] }],
+    projects: [{ folder: "work", agents: [{ agent: "tr", name: "tr", kind_name: "Claude Code", tokens: 111150, why: null, read_from: "its record", dollars: null }] }] } });
+  const r = await ev(popText);
+  await ev(`sessionStorage.removeItem('patch')`); await send("Page.reload"); await sleep(3500); await ev(LEAVE);
+  return [!r.error && /76% left/.test(r.text || "") && /tr 111,150 tokens/.test(r.text || ""), JSON.stringify(r)];
+});
+
+// The hub off because the settings file was not used: the popover says so and gives the file's problem, not just "not reported".
+await test("p4: with the hub off, the Usage popover says why and what to do", async () => {
+  await patched({ hub: null, settings_problem: "Settings not used; to fix: correct line 1, column 143: invalid escape." });
+  const r = await ev(popText);
+  await ev(`sessionStorage.removeItem('patch')`); await send("Page.reload"); await sleep(3500); await ev(LEAVE);
+  return [!r.error && /agent hub is off/.test(r.text || "") && /column 143/.test(r.text || ""), JSON.stringify(r)];
+});
+
+// A Done row says what it is (an agent that reported Done, with no result record), never "finished" over
+// the word Done again; and the dot on an agent's row has its word beside it, in view.
+await test("dn: a Done row says what it was, and a row's dot has its word in view", async () => {
+  await patched({ agents: { ask: { state: "done", words: "Done", reported_at: Date.now() - 120000, running: true } } });
+  const r = await ev(`(async () => { const out = {}; try {
+    const wait = (ms) => new Promise((d) => setTimeout(d, ms));
+    window.__leaveHome(); document.body.classList.remove('view-agent'); document.body.classList.add('view-board'); await wait(300);
+    const tab = [...document.querySelectorAll('#board .rtabs button, .rtabs button')].find((x) => /^Done/.test(x.textContent)); if (tab) tab.click(); await wait(400);
+    const row = [...document.querySelectorAll('.work.done .li')].find((x) => /^ask (finished|reports)/.test(x.textContent));
+    out.row = row ? row.textContent : null;
+    out.rows = [...document.querySelectorAll('#side .arow')].map((r) => { const sg = r.querySelector('.sg'); const w = r.querySelector('.stw'); return { name: (r.querySelector('.nm') || {}).textContent, title: sg && sg.title, word: w ? w.textContent : null, shown: !!w && w.getBoundingClientRect().width > 0 }; });
+  } catch (e) { out.error = String(e); } return out; })()`);
+  await ev(`sessionStorage.removeItem('patch')`); await send("Page.reload"); await sleep(3500); await ev(LEAVE);
+  const fine = !r.error && r.row && !/finished/.test(r.row) && /reports Done/.test(r.row) && /sent no result record/.test(r.row)
+    && r.rows.length > 0 && r.rows.every((x) => x.word === x.title && x.shown);
+  return [fine, JSON.stringify(r)];
+});
+
+// The Done list's marks, text colour only: a solid disc and a bold title while unread, a small disc once
+// opened, a tick once accepted, a turned-back arrow once sent back. Which answer a record got comes from
+// Lillignode's state, not this browser, so the marks show in any browser. No stopped mark: nothing stopped is
+// ever in Done. The header still says "1 new".
+await test("mk: Done rows carry their mark, in the text's colour, and the header still says 1 new", async () => {
+  const fin = (id, title, st, answer = null) => ({ id, to: "you", from: "a", words: title, state: st, made_at: -60000, check: "x", answer, extra: { finished: { asked: "fix it", waits: true } } });
+  await ev(`localStorage.setItem('lillignode.seen', JSON.stringify(['r-seen', 'r-acc', 'r-back'])); localStorage.removeItem('lillignode.answered')`);
+  await patched({ handoffs: { cards: [fin("r-new", "Unread work", "waiting"), fin("r-seen", "Opened work", "waiting"), fin("r-acc", "Accepted work", "dismissed", "accept"), fin("r-back", "Returned work", "dismissed", "send-back")] } });
+  const r = await ev(`(async () => { const out = {}; try {
+    const wait = (ms) => new Promise((d) => setTimeout(d, ms));
+    window.__leaveHome(); document.body.classList.remove('view-agent'); document.body.classList.add('view-board'); await wait(300);
+    const tab = [...document.querySelectorAll('#board .rtabs button')].find((x) => /^Done/.test(x.textContent)); if (tab) tab.click(); await wait(400);
+    out.rows = [...document.querySelectorAll('.work.done .li.rec-line')].map((li) => { const mk = li.querySelector('.mk'), b = li.querySelector('.wk b');
+      return { t: b ? b.firstChild.textContent : null, mark: mk ? mk.dataset.mark : null, weight: b ? getComputedStyle(b).fontWeight : null, same: mk ? getComputedStyle(mk).color === getComputedStyle(li).color : false }; });
+    out.stopped = !!document.querySelector('.work.done .mk[data-mark=stopped]');
+    const f = document.getElementById('fresh'); out.fresh = f && !f.hidden ? f.textContent.replace(/\\s+/g, ' ').trim() : null;
+  } catch (e) { out.error = String(e); } return out; })()`);
+  await ev(`sessionStorage.removeItem('patch')`); await send("Page.reload"); await sleep(3500); await ev(LEAVE);
+  const by = (t) => (r.rows || []).find((x) => x.t === t) || {};
+  const good = !r.error && by("Unread work").mark === "new" && Number(by("Unread work").weight) >= 600 && by("Opened work").mark === "seen" && Number(by("Opened work").weight) < 600
+    && by("Accepted work").mark === "accepted" && by("Returned work").mark === "back" && (r.rows || []).every((x) => x.same) && !r.stopped && /^1\s*new$/.test(r.fresh || "");
+  return [good, JSON.stringify(r)];
+});
+
+// The status word in a seat row is plain text: no pill or knob behind it, with the Agents view
+// switched on and off again. (The word once shared the settings switch's class.)
+await test("pill: a seat row's status word has no pill behind it, before and after the Agents view switch", async () => {
+  const r = await ev(`(async () => { const out = {}; try {
+    const wait = (ms) => new Promise((d) => setTimeout(d, ms));
+    window.__leaveHome(); await wait(300);
+    const look = () => [...document.querySelectorAll('#side .arow')].map((row) => { const w = row.querySelector('.stw');
+      if (!w) return { word: null }; const cs = getComputedStyle(w), after = getComputedStyle(w, '::after');
+      return { word: w.textContent, bg: cs.backgroundColor, radius: cs.borderRadius, after: after.content, width: Math.round(w.getBoundingClientRect().width) }; });
+    out.before = look();
+    document.getElementById('qbtn').click(); await wait(300);
+    const sw = document.querySelector('#help .sw[aria-label="Agents view"]'); sw.click(); await wait(200); sw.click(); await wait(200);
+    document.getElementById('help').hidden = true; await wait(300);
+    out.after = look();
+  } catch (e) { out.error = String(e); } return out; })()`);
+  const plain = (rows) => rows && rows.length > 0 && rows.every((x) => x.word && /rgba\(0, 0, 0, 0\)|transparent/.test(x.bg) && (x.after === "none" || x.after === "normal") && x.radius === "0px");
+  return [!r.error && plain(r.before) && plain(r.after), JSON.stringify(r)];
+});
+
+// New project lists an agent that is not on this machine with a Set up button, not dead words; the hub
+// reaches the same Set up with #setup=<agent>. The install line is shown in a window, never run here.
+await test("su: New project's not-found agents have a Set up that opens the window with the exact command", async () => {
+  // It needs Codex not found here, as Set up looks for it: on a machine where Codex is installed it cannot be checked.
+  const codex = await ev(`fetch('teams', { cache: 'no-store' }).then((r) => r.json()).then((t) => JSON.stringify((t.agents || []).find((a) => a.name === 'Codex') || null))`);
+  if (codex && JSON.parse(codex).found !== false) return [null, "Codex is found on this machine, so a not-found agent's Set up cannot be checked here: " + codex];
+  await patched({});
+  await ev("location.hash = '#setup=Codex'; location.reload()"); await sleep(3500);
+  const r = await ev(`(async () => { const out = {}; try {
+    const wait = (ms) => new Promise((d) => setTimeout(d, ms));
+    const st = document.getElementById('start'); out.start = !st.hidden;
+    const box = st.querySelector('.agent-setup'); out.panel = !!box;
+    out.window = box ? (box.querySelector('.su-scr') || {}).textContent : null;
+    out.runHere = box ? [...box.querySelectorAll('button')].some((b) => b.textContent === 'Run it here') : false;
+    out.dead = /Not found/.test((st.querySelector('.f-more') || { textContent: '' }).textContent);
+    out.setupButtons = [...st.querySelectorAll('.f-more button')].filter((b) => /^Set up/.test(b.getAttribute('aria-label') || '')).length;
+    out.hash = location.hash;
+  } catch (e) { out.error = String(e); } return out; })()`);
+  await ev("history.replaceState(null, '', location.pathname)"); await send("Page.reload"); await sleep(3500); await ev(LEAVE);
+  const fine = !r.error && r.start && r.panel && /codex|irm|npm/.test(r.window || "") && r.runHere && !r.dead && r.setupButtons >= 1 && r.hash === "";
+  return [fine, JSON.stringify(r)];
+});
+
+const failed = results.filter((r) => r[0] === false).length, notRun = results.filter((r) => r[0] === null), ran = results.length - notRun.length;
+console.log((failed ? `${failed} of ${ran} failed.` : `All ${ran} passed.`) + (notRun.length ? ` ${notRun.length} not run: ${notRun.map((r) => r[1].split(":")[0]).join(", ")}.` : ""));
+await finish(failed || !ran ? 1 : 0);
+
+// Closes what this run opened. The browser is asked to close, so its helper processes go with it.
+async function finish(code) {
+  holder.stdin.end();
+  await Promise.race([send("Browser.close").catch(() => {}), sleep(5000)]);
+  await Promise.race([ended, sleep(25000)]);
+  holder.kill();
+  browser.kill();
+  try { for (const dir of [ROOT, OWN]) rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }); } catch (e) { console.log("left behind: " + e.message); }
+  process.exit(code);
+}
