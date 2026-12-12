@@ -4785,10 +4785,16 @@ mod tests {
 
     /// One Codex agent (id 1) that has drawn its screen once.
     fn codex_and_sent() -> (Engine<Fake>, Sent) {
+        one_and_sent("codex")
+    }
+
+    /// One agent (id 1), started by `command`, that has drawn its screen once.
+    fn one_and_sent(command: &str) -> (Engine<Fake>, Sent) {
         let fake = Fake::default();
         let sent = fake.sent.clone();
         let mut ws = Workspace::new(fake, Size { rows: 24, cols: 80 });
-        ws.start_new("codex", Vec::new(), AgentKind::Codex, std::env::temp_dir().join("work")).unwrap();
+        let kind = AgentKind::of_command(command);
+        ws.start_new(command, Vec::new(), kind, std::env::temp_dir().join("work")).unwrap();
         ws.handle(AgentEvent::Output(AgentId(1), b"ready\x1b[?2004h".to_vec()));
         (Engine::new(ws), sent)
     }
@@ -5460,13 +5466,20 @@ mod tests {
     }
 
     #[test]
-    fn a_hand_off_to_codex_is_sending_until_its_enter_then_sent() {
+    fn a_hand_off_is_sending_until_its_enter_then_sent() {
+        // Both lose an Enter that comes while the lines are still arriving.
+        for command in ["codex", "grok"] {
+            hand_off_is_sending_until_its_enter(command);
+        }
+    }
+
+    fn hand_off_is_sending_until_its_enter(command: &str) {
         use crate::handoff::CardState;
-        let (mut e, sent) = codex_and_sent();
+        let (mut e, sent) = one_and_sent(command);
         let folder = std::env::temp_dir().join(format!("lillignode-enter-{}", uuid::Uuid::new_v4().simple()));
         std::fs::create_dir_all(&folder).unwrap();
         e.allow_handoffs(folder.clone());
-        let id = e.propose_handoff(Some("lead".into()), "codex".into(), "build the tower".into()).unwrap();
+        let id = e.propose_handoff(Some("lead".into()), command.into(), "build\nthe tower".into()).unwrap();
         let card = |e: &Engine<Fake>| {
             e.handoffs.as_ref().unwrap().0.cards.iter().find(|c| c.id == id).unwrap().clone()
         };
@@ -5475,7 +5488,7 @@ mod tests {
         e.handoff_act(&id, &check, "approve", now).unwrap();
         e.tend_handoffs(now + Duration::from_secs(11), std::time::Instant::now());
         let t0 = std::time::Instant::now();
-        assert!(matches!(card(&e).state, CardState::Sending { .. }), "{:?}", card(&e).state);
+        assert!(matches!(card(&e).state, CardState::Sending { .. }), "{command}: {:?}", card(&e).state);
         assert_eq!(enters(&sent), 0);
         e.ws.handle(AgentEvent::Output(AgentId(1), b"build the tower".to_vec()));
         e.tend_enters(t0 + Duration::from_millis(10));
@@ -5617,7 +5630,7 @@ mod tests {
         e.ws.handle(AgentEvent::Output(AgentId(1), b"\x1b[2J\x1b[H> ".to_vec()));
         assert!(matches!(
             e.type_from_page(a, "please say why".into(), vec![], false),
-            Ok(PageTyped::Sent { entered: true, .. })
+            Ok(PageTyped::Sent { enter_follows: true, .. })
         ));
     }
 

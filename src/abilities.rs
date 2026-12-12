@@ -195,7 +195,8 @@ pub const GROK_BUILD: Kind = Kind {
     per_use: &[],
     home: Some(("GROK_HOME", ".grok")),
     inventory: &[("tasks", None)],
-    settles_before_enter: false,
+    // An Enter that comes while several pasted lines are still arriving is lost.
+    settles_before_enter: true,
     login: None,
     banner: false,
 };
