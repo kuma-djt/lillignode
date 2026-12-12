@@ -312,11 +312,6 @@ impl Kind {
         args
     }
 
-    /// Whether a model can be chosen for it at all.
-    pub fn takes_a_model(&self) -> bool {
-        self.model_at_start.is_some()
-    }
-
     /// Its own folder, where it has one.
     pub fn home(&self) -> Option<std::path::PathBuf> {
         self.home.map(|(var, dir)| crate::hub::own_home(var, dir))
