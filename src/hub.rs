@@ -666,7 +666,10 @@ pub fn grok2_turn(home: &Path, id: &str) -> Result<GrokTurn, String> {
 pub fn grok2_log(home: &Path, seen: Option<SystemTime>) -> Option<(SystemTime, String)> {
     let log = home.join("logs").join("unified.jsonl");
     let at = std::fs::metadata(&log).and_then(|m| m.modified()).ok()?;
-    (is_grok2(home) && seen != Some(at)).then(|| tail(&log).map(|text| (at, text)))?
+    if seen == Some(at) || !is_grok2(home) {
+        return None;
+    }
+    Some((at, tail(&log)?))
 }
 
 /// What Grok Build 2 wrote of its turns: whether the program that opened
@@ -675,38 +678,37 @@ pub fn grok2_log(home: &Path, seen: Option<SystemTime>) -> Option<(SystemTime, S
 /// conversation begun inside that same program is the same seat's. None when
 /// it wrote of no turn.
 pub fn grok2_status(log: &str, id: &str, since: u64) -> Option<(String, AgentStatus)> {
+    const TURN: &str = "agent-host live turn ";
     let lines: Vec<Value> = log
         .lines()
-        .filter(|l| l.contains(id) || l.contains("agent-host live turn "))
+        .filter(|l| l.contains(id) || l.contains(TURN))
         .filter_map(|l| serde_json::from_str(l).ok())
         .filter(|v: &Value| when(&v["ts"]).is_some_and(|at| at >= since))
         .collect();
     let program = lines.iter().rev().find(|v| v["sid"] == id)?["pid"].as_u64()?;
-    let mut turns: Vec<&Value> = lines
+    let mut turns: Vec<(&str, &str, &Value)> = lines
         .iter()
         .filter(|v| v["pid"] == program)
-        .filter(|v| {
-            matches!(v["msg"].as_str(), Some("agent-host live turn started" | "agent-host live turn settled"))
-        })
+        .filter_map(|v| Some((v["ts"].as_str()?, v["msg"].as_str()?.strip_prefix(TURN)?, v)))
+        .filter(|(_, what, _)| matches!(*what, "started" | "settled"))
         .collect();
     // Its lines are not always written in the order of their times.
-    turns.sort_by_key(|v| v["ts"].as_str());
+    turns.sort_by_key(|(at, ..)| *at);
     let mut working = std::collections::HashSet::new();
-    for v in &turns {
-        if v["msg"] == "agent-host live turn started" {
-            working.insert(v["sid"].as_str());
-        } else {
-            working.remove(&v["sid"].as_str());
-        }
+    for (_, what, v) in &turns {
+        match *what {
+            "started" => working.insert(v["sid"].as_str()),
+            _ => working.remove(&v["sid"].as_str()),
+        };
     }
-    let last = turns.last()?;
+    let (at, _, last) = turns.last()?;
     let status = match last["ctx"]["outcome"].as_str() {
         _ if !working.is_empty() => AgentStatus::Working,
         Some("Completed") => AgentStatus::Done,
         // Stopped or failed: it waits, and nothing was finished.
         _ => AgentStatus::Idle,
     };
-    Some((last["ts"].as_str()?.to_string(), status))
+    Some((at.to_string(), status))
 }
 
 /// The model Codex shows on its own last lines for `folder`:
