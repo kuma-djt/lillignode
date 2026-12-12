@@ -55,9 +55,7 @@ fn cost(sb: &Sandbox) {
     s.keys(b"n");
     s.keys(b"\r");
     s.expect("it asks for Claude Code's options", "Options for claude as Claude Code:");
-    s.keys(b"\r");
-    s.expect("then which folder", "Folder to work in:");
-    s.keys(b"\r");
+    s.answer_options("", "");
     s.expect("a new Claude Code agent", "STANDIN CLAUDE new ");
     s.keys(b"early");
     s.keys(b"\r");
@@ -78,9 +76,7 @@ fn cost(sb: &Sandbox) {
     std::fs::write(state.join("config.json"), r#"{ "cost": true, "cost_warning_tokens": 30000 }"#).unwrap();
     let mut s = Session::start_in(sb, &state);
     s.keys(b"n");
-    s.keys(b"\r");
-    s.keys(b"\r");
-    s.keys(b"\r");
+    s.answer_form("", "", "");
     s.expect("a new Claude Code agent, with cost switched on", "STANDIN CLAUDE new ");
     s.expect("before anything is said its cost is pending, not zero", "cost pending");
     s.expect("and so is the total", " ALL AGENTS  cost pending");
@@ -618,7 +614,7 @@ fn start_options(sb: &Sandbox, standin: &Path) {
     s.keys(b"n");
     s.keys(format!("{teller}\r").as_bytes());
     s.expect("options are asked for after the program", "as a plain program:");
-    s.keys(b"one \"two three\"\r\r");
+    s.answer_options("one \"two three\"", "");
     s.expect("what will start is shown first", "Start it as a plain program? y / n / k");
     s.expect("with the options as they were split", "Options [one][two three]. n: change it");
     s.never("nothing has started yet", "STANDIN ARGS");
@@ -632,7 +628,7 @@ fn start_options(sb: &Sandbox, standin: &Path) {
     s.keys(format!("{teller}\r").as_bytes());
     s.keys(b"\t");
     s.expect("Tab changes the kind on the same line", "as Claude Code:");
-    s.keys(b"\r\r");
+    s.answer_options("", "");
     s.expect("a kind the name does not suggest is asked about", "Start it as Claude Code? y / n / k");
     s.expect("and what that means is said", "As Claude Code: it continues its conversation next time.");
     s.keys(b"y");
@@ -641,7 +637,7 @@ fn start_options(sb: &Sandbox, standin: &Path) {
     // Options Claude Code would take as a second conversation.
     s.raw(CTRL_Q);
     s.keys(b"n");
-    s.keys(b"\r--resume x\r\r");
+    s.answer_form("", "--resume x", "");
     s.expect("are refused before anything starts", "Cannot start it as typed. n: change it, k: another kind");
     s.expect(
         "with what to do first",
@@ -656,7 +652,7 @@ fn start_options(sb: &Sandbox, standin: &Path) {
         // on an & in its options.
         s.raw(CTRL_Q);
         s.keys(b"n");
-        s.keys(format!("{teller}\ra&b\r\r").as_bytes());
+        s.answer_form(&teller, "a&b", "");
         s.expect(
             "options a launcher would act on are refused at the form, the keys cut to a word each to keep the reason",
             "n change, k kind, Esc cancel   Take out the \"&\": this program is a launcher, and the command interpreter would act on it.",
@@ -670,7 +666,9 @@ fn start_options(sb: &Sandbox, standin: &Path) {
         launcher(&spaced, standin, "teller", "args");
         s.raw(CTRL_Q);
         s.keys(b"n");
-        s.keys(format!("{}\r\"a b\" c\r\ry", spaced.join("teller").display()).as_bytes());
+        s.answer_form(&spaced.join("teller").display().to_string(), "\"a b\" c", "");
+        s.expect("what will start is shown first", "Start it as a plain program? y / n / k");
+        s.keys(b"y");
         s.expect("a launcher in a folder with a space starts, its options whole", "STANDIN ARGS [a b][c]");
 
         // In a folder whose path holds an &, npm's launchers would cut
@@ -680,7 +678,7 @@ fn start_options(sb: &Sandbox, standin: &Path) {
         launcher(&rd, standin, "teller", "args");
         s.raw(CTRL_Q);
         s.keys(b"n");
-        s.keys(format!("{}\rone\r\r", rd.join("teller").display()).as_bytes());
+        s.answer_form(&rd.join("teller").display().to_string(), "one", "");
         s.expect("a launcher in a folder named R&D is refused, and why", "the launcher's path holds \"&\"");
         s.keys(ESC);
     }
@@ -751,8 +749,7 @@ fn main() {
     s.expect("failed start added nothing", "No agents yet. Press n.");
 
     s.keys(b"n");
-    s.keys(format!("{shell}\r\r").as_bytes());
-    s.keys(b"no-such-folder\r");
+    s.answer_form(shell, "", "no-such-folder");
     s.expect("missing folder: says so", "does not exist");
     s.keys(&[0x7f; 14]);
     s.keys(b"\r");
@@ -764,8 +761,7 @@ fn main() {
     s.raw(CTRL_Q);
     s.expect("Ctrl+Q opens the menu", "MENU");
     s.keys(b"n");
-    s.keys(format!("{shell}\r\r").as_bytes());
-    s.keys(b"\r");
+    s.answer_form(shell, "", "");
     s.expect("second agent in the same folder starts with a numbered name", &format!("Started {shell} 2 in"));
 
     println!("B. An agent that dies");
@@ -1135,9 +1131,7 @@ fn main() {
     let file = state.join("workspace.json");
     let mut s = Session::start_in(&sb, &state);
     s.keys(b"n");
-    s.keys(b"\r");
-    s.keys(b"\r");
-    s.keys(b"\r");
+    s.answer_form("", "", "");
     s.expect("a new Claude Code agent starts a new conversation", "STANDIN CLAUDE new ");
     s.expect("sidebar uses its name, under a hat, and marks it as in front", ">/\\. Claude Code");
     s.keys(b"remember-this");
@@ -1159,9 +1153,7 @@ fn main() {
     let file = state.join("workspace.json");
     let mut s = Session::start_in(&sb, &state);
     s.keys(b"n");
-    s.keys(b"\r");
-    s.keys(b"\r");
-    s.keys(b"\r");
+    s.answer_form("", "", "");
     s.expect("a second agent, in which nothing is said", "STANDIN CLAUDE new ");
     drop(s.quit("quit", true));
     let before = conversation_id(&file);

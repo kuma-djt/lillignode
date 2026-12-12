@@ -114,7 +114,7 @@ fn since_fixes(sb: &Sandbox, standin: &std::path::Path) {
     s.resize(95, ROWS);
     s.raw(CTRL_Q);
     s.keys(b"n");
-    s.keys(b"claude\r--resume abc\r\r");
+    s.answer_form("claude", "--resume abc", "");
     let reason = "Take out --resume: Lillignode sets the conversation itself.";
     s.expect(
         "B1     at 95 columns the keys keep a word each, and the reason is whole",

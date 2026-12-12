@@ -96,9 +96,7 @@ fn main() {
     let t = Instant::now();
     s.keys(b"n");
     s.expect("n starts it: the new-agent form, with codex given", "codex");
-    s.keys(b"\r");
-    s.keys(b"\r");
-    s.keys(b"\r");
+    s.answer_form("", "", "");
     s.expect("one working agent", "STAND-IN AGENT READY");
     s.keys(b"hello");
     s.expect("that answers", "hello");
