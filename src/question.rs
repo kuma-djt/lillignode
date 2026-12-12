@@ -107,16 +107,26 @@ fn option(line: &str) -> Option<(u32, String)> {
     (!label.is_empty()).then(|| (n, label.to_string()))
 }
 
-/// Whether the agent waits on a menu: numbered options near the bottom of
-/// its screen, one of them marked as the one chosen ("❯ 1. Yes, proceed"),
-/// whether or not the question above them can be read. A numbered list in
+/// `screen` with the lines that only show `typed` back left empty.
+pub fn without(screen: &str, typed: &str) -> String {
+    let shown_back = |l: &&str| {
+        let l = plain(l);
+        !l.is_empty() && typed.contains(&l)
+    };
+    screen.lines().map(|l| if shown_back(&l) { "" } else { l }).collect::<Vec<_>>().join("\n")
+}
+
+/// Whether the agent waits on a menu: options keyed by letters under a
+/// question, or numbered options near the bottom of its screen, one of them
+/// marked as the one chosen ("❯ 1. Yes, proceed"), whether or not the
+/// question above them can be read. A numbered list in
 /// what an agent wrote carries no such mark.
 pub fn asks(screen: &str) -> bool {
     let lines: Vec<&str> = screen.lines().collect();
-    if arrow_menu(&lines).is_some() {
+    let last_text = lines.iter().rposition(|l| !plain(l).is_empty()).unwrap_or(0);
+    if arrow_menu(&lines).is_some() || read_letter_menu(&lines, last_text).is_some() {
         return true;
     }
-    let last_text = lines.iter().rposition(|l| !plain(l).is_empty()).unwrap_or(0);
     let Some(end) = lines.iter().rposition(|l| option(l).is_some()) else { return false };
     if last_text.saturating_sub(end) > NEAR_BOTTOM {
         return false;

@@ -125,20 +125,35 @@ pub enum Event {
 /// its own buttons that Lillignode reads and never presses (Grok Build's
 /// "Help improve Grok" at its start).
 fn asking_question(e: &Entry) -> Option<crate::question::Question> {
+    question_on(e, &e.term.screen().contents())
+}
+
+/// Whether what is typed into this agent now could answer a question: one
+/// Lillignode shows as its question, or a menu whose question it cannot
+/// read. `typed` is what was just typed into it: the agent shows it back in
+/// its box, where a numbered list looks like a menu, so it is not counted.
+fn would_answer(e: &Entry, typed: &str) -> bool {
+    let mut screen = e.term.screen().contents();
+    if !typed.is_empty() {
+        screen = crate::question::without(&screen, typed);
+    }
+    e.is_running() && (question_on(e, &screen).is_some() || crate::question::asks(&screen))
+}
+
+/// `asking_question`, for this text of its screen.
+fn question_on(e: &Entry, screen: &str) -> Option<crate::question::Question> {
     if !e.is_running() {
         return None;
     }
-    let screen = e.term.screen().contents();
-    let q = crate::question::read(&screen);
+    let q = crate::question::read(screen);
     // A folder trust question is a program's own start question: it waits on
     // the person whether or not it reports that it does.
     let trust = q.about == Some(crate::question::TRUST_FOLDER);
-    if q.certain
-        && (e.needs_you().is_some() || q.by_arrows || trust || crate::question::confirm_menu(&screen))
+    if q.certain && (e.needs_you().is_some() || q.by_arrows || trust || crate::question::confirm_menu(screen))
     {
         return Some(q);
     }
-    crate::question::button_question(&screen).or_else(|| e.needs_you().is_some().then_some(q))
+    crate::question::button_question(screen).or_else(|| e.needs_you().is_some().then_some(q))
 }
 
 /// Why a running agent's model is not read, and where the person can see it.
@@ -458,6 +473,8 @@ struct EnterDue {
     /// How many sends from the page this one Enter finishes (a later send
     /// to the same agent joins the earlier one in its box).
     joined: usize,
+    /// What was typed, which the agent shows back in its box.
+    words: String,
 }
 
 /// How a line Lillignode holds for an agent's information begins, as typed to it.
@@ -2409,6 +2426,11 @@ impl<B: AgentBackend> Engine<B> {
                 self.enter_due.push(d);
                 continue;
             }
+            // A question that came up since the words were typed is the person's: this Enter could choose in it.
+            if self.ws.by_key(d.agent).is_some_and(|e| would_answer(e, &d.words)) {
+                self.finish_enter(&d, false, Some("it began asking something on its screen"));
+                continue;
+            }
             let entered = self.ws.send_to(d.agent, b"\r");
             self.finish_enter(&d, entered, None);
         }
@@ -2592,6 +2614,9 @@ impl<B: AgentBackend> Engine<B> {
                 Err(format!("{label} stopped before Enter was pressed"))
             }
             Ok(_) => Err(format!("{label} was not sent the words")),
+            Err(Refused::AgentAsking) => Err(format!(
+                "{label} is asking something on its screen, so nothing was typed. Answer it in its pane, then approve again"
+            )),
             Err(why) => Err(format!("{label} was not sent the words ({why:?})")),
         }
     }
@@ -3424,9 +3449,7 @@ impl<B: AgentBackend> Engine<B> {
         // now, one that has settled is pressed now. Only what is left joins.
         self.tend_enters(std::time::Instant::now());
         // An agent waiting on a question of its own is answered in its pane, never by a line's Enter.
-        if self.ws.by_key(agent).is_some_and(|e| {
-            e.is_running() && (e.needs_you().is_some() || crate::question::asks(&e.term.screen().contents()))
-        }) {
+        if self.ws.by_key(agent).is_some_and(|e| would_answer(e, "")) {
             return Err(Refused::AgentAsking);
         }
         // Lillignode's own window may be asking something, or holding a paste
@@ -3451,6 +3474,7 @@ impl<B: AgentBackend> Engine<B> {
             Some((lines, joint)) => format!("{}{joint}{text}", lines.join(joint)),
             None => text,
         };
+        let typed = text.clone();
         let pasted = self.paste(agent, text, left_out);
         let sent = match pasted {
             Err(why) => Err(Err(why)),
@@ -3494,7 +3518,7 @@ impl<B: AgentBackend> Engine<B> {
             let chars = u32::try_from(text_len).unwrap_or(u32::MAX);
             // One Enter waits for each agent: a second send joins the first in
             // its box, and the one Enter finishes both, cards and all.
-            let (mut cards, mut joined) = (Vec::new(), 0);
+            let (mut cards, mut joined, mut words) = (Vec::new(), 0, typed);
             let mut give_up = clock + ENTER_GIVE_UP + ENTER_GIVE_UP_PER_CHAR.saturating_mul(chars);
             self.enter_due.retain_mut(|d| {
                 if d.agent != agent {
@@ -3502,6 +3526,7 @@ impl<B: AgentBackend> Engine<B> {
                 }
                 cards.append(&mut d.cards);
                 joined += d.joined;
+                words = format!("{}\n{words}", d.words);
                 // The earlier text may be the longer: its limit stands too.
                 give_up = give_up.max(d.give_up);
                 false
@@ -3517,6 +3542,7 @@ impl<B: AgentBackend> Engine<B> {
                 give_up,
                 cards,
                 joined: joined + 1,
+                words,
             });
             return Ok(PageTyped::Sent { sent, entered: false, enter_follows: true });
         }
@@ -3879,11 +3905,7 @@ impl<B: AgentBackend> Engine<B> {
             || self.trust_moving.iter().any(|t| t.agent == agent)
             || self.choice_moving.iter().any(|t| t.agent == agent)
             || self.keys_later.iter().any(|k| k.0 == agent);
-        if busy
-            || !e.is_running()
-            || asking_question(e).is_some()
-            || crate::question::asks(&e.term.screen().contents())
-        {
+        if busy || !e.is_running() || would_answer(e, "") {
             return false;
         }
         match e.own_status() {
@@ -5508,6 +5530,20 @@ mod tests {
         let _ = std::fs::remove_dir_all(base);
     }
 
+    /// Grok Build (id 1), started in `folder` and asking whether to trust it, with letter keys.
+    fn grok_trusting_in(folder: &std::path::Path) -> (Engine<Fake>, Sent) {
+        let fake = Fake::default();
+        let sent = fake.sent.clone();
+        let mut ws = Workspace::new(fake, Size { rows: 30, cols: 200 });
+        ws.start_new("grok", Vec::new(), AgentKind::Program, folder.to_path_buf()).unwrap();
+        let screen = format!(
+            "\x1b[2J\x1b[H\r\n          Do you trust the contents of this directory?\r\n\r\n            {}\r\n\r\n   Grok Build may run or modify contents in this directory,\r\n          posing security risks.\r\n\r\n             Yes, proceed                 y\r\n             No, quit                     n\r\n",
+            folder.display()
+        );
+        ws.handle(AgentEvent::Output(AgentId(1), screen.into_bytes()));
+        (Engine::new(ws), sent)
+    }
+
     #[test]
     fn a_program_at_its_own_trust_question_needs_you_and_is_never_answered_for_the_person() {
         // Grok Build 2.0.15: it reports no status, and asks with letter keys.
@@ -5536,6 +5572,98 @@ mod tests {
             "what it waits for"
         );
         assert!(got(&sent).is_empty(), "nothing typed for the person");
+    }
+
+    /// A message from the page goes into no question Lillignode reads: its
+    /// words could hold an answer, and Enter could choose one.
+    #[test]
+    fn a_message_is_not_typed_into_a_question_on_the_screen() {
+        let (mut e, sent) = grok_trusting_in(&std::env::temp_dir().join("w1"));
+        let a = key(&e, 0);
+        assert!(e.question_of(a).is_some());
+        let refused = e.type_from_page(a, "please say why".into(), vec![], false);
+        assert!(matches!(refused, Err(Refused::AgentAsking)), "{refused:?}");
+        assert!(got(&sent).is_empty(), "{:?}", got(&sent));
+        // Every question the seat is said to wait on, whatever its shape and whether or not it reported.
+        for screen in [
+            "Help improve Grok  [Opt out] [Opt in]\r\nShare your sessions to help.\r\n",
+            "Switch model?\r\n\r\n \u{276f} 1. Yes\r\n   2. No\r\n\r\n Enter to confirm \u{b7} Esc to cancel\r\n",
+        ] {
+            e.ws.handle(AgentEvent::Output(AgentId(1), format!("\x1b[2J\x1b[H{screen}").into_bytes()));
+            assert!(e.question_of(a).is_some(), "{screen}");
+            let refused = e.type_from_page(a, "no, try again".into(), vec![], true);
+            assert!(matches!(refused, Err(Refused::AgentAsking)), "{screen}: {refused:?}");
+        }
+        assert!(got(&sent).is_empty(), "{:?}", got(&sent));
+        // Its question gone, the same message goes.
+        e.ws.handle(AgentEvent::Output(AgentId(1), b"\x1b[2J\x1b[H> ".to_vec()));
+        assert!(matches!(
+            e.type_from_page(a, "please say why".into(), vec![], false),
+            Ok(PageTyped::Sent { entered: true, .. })
+        ));
+    }
+
+    /// An approved hand-off is not typed into one either; its card says why, and can be approved again.
+    #[test]
+    fn an_approved_hand_off_is_not_typed_into_a_question_and_its_card_says_why() {
+        use crate::handoff::CardState;
+        let (mut e, sent) = grok_trusting_in(&std::env::temp_dir().join("w1"));
+        let folder = std::env::temp_dir().join(format!("lillignode-asks-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&folder).unwrap();
+        e.allow_handoffs(folder.clone());
+        let to = e.ws.entries()[0].name();
+        let id = e.propose_handoff(Some("lead".into()), to, "try the tests".into()).unwrap();
+        let check = card_of(&e, &id).check();
+        let now = SystemTime::now();
+        e.handoff_act(&id, &check, "approve", now).unwrap();
+        e.tend_handoffs(now + Duration::from_secs(11), std::time::Instant::now());
+        assert!(got(&sent).is_empty(), "{:?}", got(&sent));
+        let CardState::NotSent(why) = card_of(&e, &id).state else { panic!("{:?}", card_of(&e, &id).state) };
+        assert!(why.contains("is asking something on its screen"), "{why}");
+        assert!(!why.contains("AgentAsking"), "in plain words: {why}");
+        assert!(card_of(&e, &id).state.open(), "it can be approved again");
+        assert!(
+            e.events_after(0).events.iter().any(|(_, ev)| matches!(ev, Event::HandoffNotSent { .. })),
+            "said"
+        );
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    /// A question that comes up between the words and their Enter is not given the Enter.
+    #[test]
+    fn a_waiting_enter_is_not_pressed_in_a_question_that_came_up_meanwhile() {
+        let (mut e, sent) = codex_and_sent();
+        let t0 = to_codex(&mut e, "build the tower");
+        let menu = "\x1b[2J\x1b[HRun this command?\r\n\r\n\u{203a} 1. Yes, proceed\r\n  2. No\r\n";
+        e.ws.handle(AgentEvent::Output(AgentId(1), menu.as_bytes().to_vec()));
+        e.tend_enters(t0 + Duration::from_millis(10));
+        e.tend_enters(t0 + Duration::from_secs(1));
+        assert_eq!(enters(&sent), 0, "Enter would have chosen Yes");
+        let said: Vec<Option<String>> = e
+            .events_after(0)
+            .events
+            .iter()
+            .filter_map(|(_, ev)| match ev {
+                Event::TypedFromPage { entered: false, why, .. } => Some(why.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(said, [Some("it began asking something on its screen".to_string())]);
+    }
+
+    /// The sender's own numbered list, shown back in the agent's box, is no question: its Enter is pressed.
+    #[test]
+    fn a_numbered_list_sent_to_codex_still_gets_its_enter() {
+        let (mut e, sent) = codex_and_sent();
+        let t0 = to_codex(&mut e, "1. fix the parser 2. run the tests");
+        to_codex(&mut e, "1. fix the parser\n2. run the tests");
+        let shown =
+            "\x1b[2J\x1b[HDone. What next?\r\n\r\n\u{203a} 1. fix the parser\r\n  2. run the tests\r\n";
+        e.ws.handle(AgentEvent::Output(AgentId(1), shown.as_bytes().to_vec()));
+        assert!(crate::question::asks(&e.ws.entries()[0].term.screen().contents()), "it looks like a menu");
+        e.tend_enters(t0 + Duration::from_millis(10));
+        e.tend_enters(t0 + Duration::from_secs(1));
+        assert_eq!(enters(&sent), 1);
     }
 
     /// Codex at its own update menu, which has no line ending in "?": it reports that it waits, and
