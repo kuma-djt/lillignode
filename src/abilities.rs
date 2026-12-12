@@ -293,17 +293,21 @@ impl Kind {
         }
     }
 
-    /// `args` without the part that says which conversation to use, so two
-    /// launches of one agent can be compared.
-    pub fn without_conversation(&self, args: &[String]) -> Vec<String> {
+    /// `args` without what differs between an agent's first start and a later
+    /// one, so the two can be compared: whether its conversation is begun or
+    /// continued, and, where the id is only found after the start, the id.
+    pub fn without_resuming(&self, args: &[String]) -> Vec<String> {
         let mut args = args.to_vec();
-        let at = match self.resume {
-            Resume::Never => None,
-            Resume::Given { new, again } => args.iter().position(|a| a == new || a == again),
-            Resume::Found { word } => args.first().filter(|a| *a == word).map(|_| 0),
-        };
-        if let Some(at) = at {
-            args.drain(at..args.len().min(at + 2));
+        match self.resume {
+            Resume::Given { new, again } => {
+                if let Some(at) = args.iter().position(|a| a == new || a == again) {
+                    args.remove(at);
+                }
+            }
+            Resume::Found { word } if args.first().is_some_and(|a| a == word) => {
+                args.drain(..args.len().min(2));
+            }
+            _ => {}
         }
         args
     }

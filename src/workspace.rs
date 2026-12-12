@@ -617,11 +617,10 @@ impl<B: AgentBackend> Workspace<B> {
     /// back holding no key its ticket stands for, keeps no mark.
     fn after_start(&mut self, saved: &SavedAgent, spec: &AgentSpec, started: Option<AgentId>) {
         // Another program may have started it under this seat's name while no
-        // window was open. Which conversation it uses is not compared: that
-        // differs between a first start and a later one.
+        // window was open.
         if let Some(running) = started.and_then(|id| self.backend.back_options(id)) {
             let row = row_of(saved);
-            let (running, now) = (row.without_conversation(running), row.without_conversation(&spec.args));
+            let (running, now) = (row.without_resuming(running), row.without_resuming(&spec.args));
             if running != now {
                 let its_own = running.into_iter().filter(|a| !now.contains(a)).collect();
                 self.other_options.push((seat_of(saved), its_own));
@@ -1735,7 +1734,9 @@ mod tests {
         let seat = seat_of(&agent("claude", "api"));
         let found = given_back(&["--verbose", "--skip-checks", "--resume", ID]);
         assert_eq!(found, vec![(seat.clone(), vec!["--skip-checks".to_string()])]);
-        assert_eq!(given_back(&["--resume", ID]), vec![(seat, vec![])], "one it lacks");
+        assert_eq!(given_back(&["--resume", ID]), vec![(seat.clone(), vec![])], "one it lacks");
+        let other = given_back(&["--verbose", "--resume", "another"]);
+        assert_eq!(other, vec![(seat, vec!["another".to_string()])], "another conversation");
     }
 
     /// A backend that starts nothing. `claude` in an existing folder works;
