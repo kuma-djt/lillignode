@@ -3,8 +3,8 @@
 //!
 //! Lillignode opens one private pipe for the run (a named pipe for this
 //! account on Windows; a socket in a folder only this account can open on
-//! Linux and macOS). Each agent's launch gets a ticket, and only the pipe's
-//! name and the ticket go in the connector's arguments. The connector asks
+//! Linux and macOS). Each agent's launch gets a ticket, and the pipe's name
+//! and the ticket go in a private file the connector is pointed at. It asks
 //! for its key with the ticket; Lillignode answers only a process that is
 //! that agent's own process or was started from inside it. The key is then
 //! held in the connector's memory, and a proposal carries a proof made with

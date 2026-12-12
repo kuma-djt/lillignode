@@ -226,18 +226,15 @@ fn connector_command(state_dir: &Result<std::path::PathBuf, String>) -> ExitCode
     // The seat's key, asked for through Lillignode's key pipe and held in
     // memory only. Without it the connector still reads the crew and
     // proposes; its proposals are not tied to its seat.
-    let key = match (given("--key-from"), given("--ticket")) {
-        (Some(pipe), Some(ticket)) => {
-            match lillignode::seat_key::fetch(pipe, ticket) {
-                Ok(key) => Some(key),
-                Err(why) => {
-                    eprintln!("{why}. Proposals from here are not tied to this seat; they still wait for the person.");
-                    None
-                }
-            }
-        }
-        _ => None,
-    };
+    let key = given("--key-file").and_then(|file| {
+        lillignode::connector::key_by(std::path::Path::new(file))
+            .map_err(|why| {
+                eprintln!(
+                    "{why}. Proposals from here are not tied to this seat; they still wait for the person."
+                )
+            })
+            .ok()
+    });
     let key = key.as_deref();
     let named = given("--state").map(std::path::PathBuf::from);
     let state_dir = named.map_or_else(|| state_dir.clone(), Ok);
