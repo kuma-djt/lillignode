@@ -3099,206 +3099,12 @@
   // The program as a person reads it: its kind's name where a row knows its file.
   const programOf = (runs) => { const { file, row } = runsOf(runs); return row ? row.name : file || "?"; };
 
-  // ---------- a new crew (pass 6, screen 2): how many of each kind, a name each, the lead, the folder ----------
-  // The folder is typed in full and remembered here once a crew starts in it. Names follow the
-  // engine's own rule; it checks everything again and starts nothing if one thing is wrong.
-  const CREW_FOLDER = "lillignode-crew-folder";
+  // Names follow the engine's own rule; it checks everything again and starts nothing if one thing is wrong.
   const NAME_OK = /^[A-Za-z0-9][A-Za-z0-9 ._-]{0,31}$/;
   // A kind's short name for its members, as its program's file is named.
   const shortOf = (kind) => kindNamed(kind).command || "";
-  let crewForm = null;
-  function newCrew(picked) {
-    const known = teams && teams.agents ? teams.agents : [];
-    let remembered = ""; try { remembered = localStorage.getItem(CREW_FOLDER) || ""; } catch {}
-    // The default: the folder last used, else the folder Lillignode was started in, but never a folder
-    // that already holds a project; then a new folder for it in the projects folder.
-    const free = [remembered, teams && teams.start_folder].filter(Boolean).find((f) => !projectAt(f))
-      || newProjectFolder(startTyped.trim());
-    const counts = new Map(known.map((a) => [a.name, picked.filter((t) => t.name === a.name).length]));
-    const leadKind = (picked.find((t) => t.lead) || picked[0] || {}).name;
-    crewForm = { folder: crewForm ? crewForm.folder : free, first: crewForm ? crewForm.first : startTyped.trim(), counts, members: [], leadAt: 0, joinAt: null };
-    syncMembers(leadKind);
-    drawCrewForm();
-  }
-  // A project is a folder with an agent of the workspace in it, running or not.
-  function projectAt(typed) {
-    const k = folderKey(typed); if (!k) return false;
-    return (state ? state.agents : []).some((a) => folderKey(a.folder_path) === k || folderKey(a.folder_shown) === k);
-  }
-  // A new folder in the projects folder, named from what the person is building, never one that holds a
-  // project. Made by Lillignode only when Start is pressed. "" with no projects folder.
-  function newProjectFolder(words) {
-    const home = teams && teams.projects_folder; if (!home) return "";
-    const sep = home.includes("\\") ? "\\" : "/";
-    let name = String(words || "").replace(/[\\/:*?"<>|\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim().slice(0, 40).replace(/^[. ]+|[. ]+$/g, "");
-    if (!name || /^(con|prn|aux|nul|com\d|lpt\d)$/i.test(name)) name = "New project";
-    let at = home.replace(/[\\/]+$/, "") + sep + name;
-    for (let n = 2; projectAt(at); n++) at = home.replace(/[\\/]+$/, "") + sep + name + " " + n;
-    return at;
-  }
-  // Directly in the projects folder: made on Start without asking, as a new project is.
-  function inProjects(typed) {
-    const home = teams && teams.projects_folder; if (!home) return false;
-    const k = folderKey(typed), parent = k.replace(/\/[^/]*$/, "");
-    return !!k && parent !== k && parent === folderKey(home);
-  }
-  // One member per count, keeping names already typed; the lead stays the lead while it is there.
   // A suggested name is never one an open agent or another member already has.
   function openNames() { return new Set((state ? state.agents : []).map((a) => a.name.toLowerCase())); }
-  function syncMembers(leadKind) {
-    const old = crewForm.members, out = [], taken = openNames();
-    for (const [kind, n] of crewForm.counts) for (const m of old.filter((m) => m.kind === kind).slice(0, n)) taken.add(m.name.trim().toLowerCase());
-    for (const [kind, n] of crewForm.counts) {
-      const mine = old.filter((m) => m.kind === kind), base = shortOf(kind) || kind.toLowerCase();
-      for (let i = 0; i < n; i++) {
-        if (mine[i]) { out.push(mine[i]); continue; }
-        let k = 1, name = base;
-        while (taken.has(name.toLowerCase())) name = base + "-" + ++k;
-        taken.add(name.toLowerCase());
-        out.push({ kind, name });
-      }
-    }
-    const was = old[crewForm.leadAt];
-    let at = was ? out.indexOf(was) : -1;
-    if (at < 0 && leadKind) at = out.findIndex((m) => m.kind === leadKind);
-    crewForm.members = out; crewForm.leadAt = Math.max(0, at);
-  }
-  // Whether the person chose to add to the crew running in the folder typed, for that folder.
-  const joining = () => { const c = crewAt(crewForm.folder); return !!c && crewForm.joinAt === c.key; };
-  function crewProblem() {
-    const f = crewForm.folder.trim();
-    if (!f) return "Type the folder the crew works in, in full.";
-    if (!/^([a-zA-Z]:[\\/]|~([\\/]|$)|\\\\|\/)/.test(f)) return "Give the folder's full path, from the drive.";
-    if (crewAt(f) && !joining()) return "A crew is running in that folder: add these agents to it, or pick another folder.";
-    if (!crewForm.members.length) return "Add at least one agent.";
-    if (crewForm.members.length > 12) return "A crew has at most 12 agents.";
-    const seen = new Set(), open = openNames();
-    for (const m of crewForm.members) {
-      const n = m.name.trim();
-      if (!NAME_OK.test(n)) return "\"" + n + "\": a name starts with a letter a to z or a digit, then those, spaces, - _ or . (32 at most).";
-      if (seen.has(n.toLowerCase())) return "Two agents are named \"" + n + "\".";
-      if (open.has(n.toLowerCase())) return "An agent named \"" + n + "\" is already open. Give this one another name.";
-      seen.add(n.toLowerCase());
-    }
-    return "";
-  }
-  function drawCrewForm() {
-    const review = $("review");
-    const sheet = h("div", "sheet newcrew");
-    const top = h("div", "top"); top.append(h("h2", "", "New crew")); sheet.append(top);
-    // Folder
-    const fg = h("div", "grp"); fg.append(h("p", "h3", "Folder"));
-    const folder = h("input", "field mono"); folder.value = crewForm.folder; folder.placeholder = "The full path, from the drive letter"; folder.spellcheck = false; folder.autocomplete = "off";
-    folder.setAttribute("aria-label", "The folder the crew works in, in full");
-    const was = joining();
-    folder.addEventListener("input", () => { crewForm.folder = folder.value; if (joining() !== was) { drawCrewForm(); return; } refresh(); });
-    fg.append(folder);
-    // A folder where a crew runs: said before Start, with the two plain choices. Nothing starts until one is made.
-    const there = h("div", "there"); there.setAttribute("role", "status"); fg.append(there);
-    // Picks: the folder Lillignode was started in, and the recent ones; a click fills the field.
-    const recent = (() => { try { return JSON.parse(localStorage.getItem("lillignode-crew-folders") || "[]"); } catch { return []; } })();
-    const picks = [...new Set([teams && teams.start_folder, ...recent].filter(Boolean))].slice(0, 6);
-    // Browse: the system's own folder dialog, opened by Lillignode only on this press.
-    const browsed = h("p", "d"); browsed.setAttribute("role", "status"); browsed.hidden = true;
-    const browseBtn = teams && teams.browse ? btn("Browse\u2026", "sec", () => {
-      browseBtn.disabled = true; browseBtn.textContent = "Choosing\u2026"; browsed.hidden = true;
-      fetch("folder", { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ token: teams.starting, from: crewForm.folder.trim() }), signal: AbortSignal.timeout(30 * 60 * 1000) })
-        .then((r) => (r.ok ? r.json() : r.text().then((t) => ({ outcome: "refused", words: t }))))
-        .then((heard) => {
-          if (heard.outcome === "sent" && heard.folder) { crewForm.folder = heard.folder; crewForm.joinAt = null; drawCrewForm(); return; }
-          browseBtn.disabled = false; browseBtn.textContent = "Browse\u2026";
-          if (heard.words) { browsed.textContent = heard.words; browsed.hidden = false; }
-        })
-        .catch(() => { browseBtn.disabled = false; browseBtn.textContent = "Browse\u2026"; browsed.textContent = "Lillignode did not answer. Type the folder's full path instead."; browsed.hidden = false; });
-    }) : null;
-    if (browseBtn) browseBtn.title = "Opens your system's own folder dialog";
-    if (picks.length || browseBtn) {
-      const row = h("div", "picks");
-      if (browseBtn) row.append(browseBtn);
-      for (const f of picks) { const b = btn(f === (teams && teams.start_folder) ? f + "  (Lillignode's folder)" : f, "qui", () => { crewForm.folder = f; folder.value = f; if (joining() !== was) { drawCrewForm(); return; } refresh(); }); b.title = "Use " + f; row.append(b); }
-      fg.append(row, browsed);
-    }
-    if (crewForm.folder && crewForm.folder === (() => { try { return localStorage.getItem(CREW_FOLDER); } catch { return null; } })()) fg.append(h("p", "d", "The folder the last crew started in."));
-    sheet.append(fg);
-    // Agents: a stepper per kind found on this machine
-    const ag = h("div", "grp"); ag.append(h("p", "h3", "Agents"));
-    const known = teams && teams.agents ? teams.agents : [];
-    for (const a of known) {
-      const li = h("div", "li" + (a.found ? "" : " off"));
-      li.append(ico(progOfName(a.name), false), h("span", "", a.name));
-      if (!a.found) { const s = h("span", "d v", "Set up"); s.title = "Not installed. In Lillignode's window, the menu key then g sets it up."; li.append(s); ag.append(li); continue; }
-      const n = crewForm.counts.get(a.name) || 0;
-      const step = h("span", "stepper v");
-      const minus = h("button", "", "−"); minus.type = "button"; minus.setAttribute("aria-label", "One fewer " + a.name); minus.disabled = n === 0;
-      const plus = h("button", "", "+"); plus.type = "button"; plus.setAttribute("aria-label", "One more " + a.name); plus.disabled = n >= 4;
-      const num = h("span", "n", String(n)); num.setAttribute("aria-live", "polite");
-      const set = (v) => { crewForm.counts.set(a.name, v); syncMembers(); drawCrewForm(); const again = $("review").querySelectorAll(".stepper")[known.filter((x) => x.found).indexOf(a)]; if (again) again.querySelector(v > n ? "button:last-child" : "button:first-child").focus(); };
-      minus.addEventListener("click", () => set(Math.max(0, n - 1)));
-      plus.addEventListener("click", () => set(Math.min(4, n + 1)));
-      step.append(minus, num, plus); li.append(step); ag.append(li);
-    }
-    sheet.append(ag);
-    // Names: one row each, its kind beside it, and who leads
-    const ng = h("div", "grp"); ng.append(h("p", "h3", "Names"));
-    crewForm.members.forEach((m, i) => {
-      const li = h("div", "li");
-      const name = h("input", "field"); name.value = m.name; name.spellcheck = false; name.autocomplete = "off"; name.maxLength = 32;
-      name.setAttribute("aria-label", "Name of " + m.kind + " " + (i + 1));
-      name.addEventListener("input", () => { m.name = name.value; refresh(); });
-      li.append(ico(progOfName(m.kind), !was && i === crewForm.leadAt), name, h("span", "d", m.kind));
-      // Joining a crew with a lead: that lead stays, so no lead is picked here.
-      if (was && crewAt(crewForm.folder).lead) { if (i === 0) li.append(h("span", "d v", "joins " + crewAt(crewForm.folder).lead + "'s crew")); }
-      else if (i === crewForm.leadAt) li.append(h("span", "d v", "lead"));
-      else { const mk = h("button", "qui v", "Make lead"); mk.type = "button"; mk.addEventListener("click", () => { crewForm.leadAt = i; drawCrewForm(); }); li.append(mk); }
-      ng.append(li);
-    });
-    if (!crewForm.members.length) ng.append(h("p", "d", "Add an agent above."));
-    sheet.append(ng);
-    // First message, to the lead: put in its box after the start, sent only when you press Send
-    const lead = crewForm.members[crewForm.leadAt];
-    const mg = h("div", "grp"); mg.hidden = !(state && state.typing);
-    mg.append(h("p", "h3", "First message" + (lead ? ", to " + lead.name.trim() : "")));
-    const fm = h("textarea"); fm.value = crewForm.first; fm.spellcheck = false;
-    fm.addEventListener("input", () => { crewForm.first = fm.value; });
-    mg.append(fm, h("p", "d", "Put in " + (was ? (lead ? lead.name.trim() + "'s" : "its") : "the lead's") + " message box once it starts. Nothing is sent until you press Send."));
-    sheet.append(mg);
-    // Rules: what is true, nothing more
-    const rg = h("div", "grp"); rg.append(h("p", "h3", "Rules"), h("p", "", "Each agent starts with no options of its own: its own settings decide what it asks you first."));
-    sheet.append(rg);
-    const acts = h("div", "acts");
-    const why = h("p", "why");
-    const go = btn("", "pri", () => {
-      const p = crewProblem(); if (p) { why.textContent = p; return; }
-      const members = [crewForm.members[crewForm.leadAt], ...crewForm.members.filter((_, i) => i !== crewForm.leadAt)].map((m) => ({ kind: m.kind, name: m.name.trim() }));
-      openReview({ members, folder: crewForm.folder.trim(), first: crewForm.first, join: joining() ? crewAt(crewForm.folder) : null, create: inProjects(crewForm.folder) });
-    });
-    acts.append(go, btn("Back", "qui", closeReview));
-    sheet.append(acts, why);
-    function refresh() {
-      const n = crewForm.members.length;
-      const c = crewAt(crewForm.folder), joined = joining();
-      there.replaceChildren(); there.hidden = !c;
-      if (c && !joined) {
-        there.append(h("p", "", crewThereLine(c)));
-        if (c.other) there.append(h("p", "d", "\"" + crewForm.folder.trim() + "\" is the same folder, written another way."));
-        const row = h("div", "acts");
-        row.append(btn("Add these agents to that crew", "sec", () => { crewForm.joinAt = c.key; drawCrewForm(); const g = $("review").querySelector(".acts .pri"); if (g) g.focus(); }),
-          btn("Pick another folder", "qui", () => { crewForm.folder = ""; crewForm.joinAt = null; drawCrewForm(); }));
-        there.append(row);
-      } else if (c) {
-        there.append(h("p", "", joinsLine(c, crewForm.members[0] && crewForm.members[0].name.trim())));
-        const row = h("div", "acts"); row.append(btn("Pick another folder", "qui", () => { crewForm.folder = ""; crewForm.joinAt = null; drawCrewForm(); })); there.append(row);
-      }
-      go.textContent = joined ? "Add " + n + " to crew" : "Start " + n + (n === 1 ? " agent" : " agents");
-      const p = teams && !teams.starting ? "This page may not start crews: \"page_can_start\" is off in Lillignode's settings." : crewProblem();
-      go.disabled = !!p; go.title = p; why.textContent = p;
-    }
-    refresh();
-    review.replaceChildren(sheet); review.hidden = false;
-    review.onclick = (e) => { if (e.target === review) closeReview(); };
-    folder.focus();
-  }
 
 
   // ---------- setting up an agent that is not on this machine ----------
@@ -3631,11 +3437,11 @@
         }
         if (made) {
           try {
-            localStorage.setItem(CREW_FOLDER, made.folder);
+            localStorage.setItem("lillignode-crew-folder", made.folder);
             const recent = JSON.parse(localStorage.getItem("lillignode-crew-folders") || "[]").filter((f) => f !== made.folder);
             localStorage.setItem("lillignode-crew-folders", JSON.stringify([made.folder, ...recent].slice(0, 5)));
           } catch {}
-          crewForm = null; tiles = [];
+          tiles = [];
         }
         closeReview(); closeStart();
         // The first message goes into the message box of the first agent this press started,
