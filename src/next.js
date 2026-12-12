@@ -894,7 +894,7 @@
     st.append(h("span", "age", short(since(a.reported_at != null ? a.reported_at : a.text_changed_at))), sign(s));
     if (s !== "work" && s !== "done" && s !== "idle") st.append(h("span", "", s === "need" ? "Needs you" + (a.needs ? ": " + a.needs : "") : s === "unknown" ? WORD.unknown : a.words || WORD[s]));
     const mdl = h("span", "dim model", modelLine(a));
-    if (a.model_from) mdl.title = "Read from " + a.model_from;
+    mdl.title = modelLine(a) + (a.model_from ? ". Read from " + a.model_from : "");
     const pw = planWord(a), pl = h("span", "plan-w" + (perUse(pw) ? " per-use" : pw === "not signed in" ? " out" : ""), perUse(pw) ? "⚠ " + pw : pw);
     pl.title = perUse(pw) ? "Billed per use: every turn is charged, not covered by a plan" : pw === "not signed in" ? "It is not signed in" : "Its plan";
     put(ico(progOf(a), a.lead), h("span", "nm", a.name), h("span", "dim", projName(a)), mdl, ...(pw ? [pl] : []), h("span", "grow"), st);
