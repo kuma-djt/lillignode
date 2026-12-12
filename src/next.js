@@ -108,7 +108,7 @@
     if (state) state.taken_at = message.at;
     draw();
     if (state) { handoffPass(); sceneTend(); }
-    if (state) { firstStart(); tendNotify(); if (teams === null && !teamsAsked) { teamsAsked = true; readTeams().then(draw).then(() => { if (wantSetup()) openStart(); }); setTimeout(() => readTeams(), 2500); setTimeout(() => readTeams(), 6000); } }
+    if (state) { tendNotify(); if (teams === null && !teamsAsked) { teamsAsked = true; readTeams().then(draw).then(() => { if (wantSetup()) openStart(); }); setTimeout(() => readTeams(), 2500); setTimeout(() => readTeams(), 6000); } }
     if (state && asked !== shownKey()) listen();
   }
   function lost() {
@@ -2225,58 +2225,6 @@
     if (said) return "Found " + kind + ", " + said + " on this machine" + (vendor ? " (" + vendor + ")" : "") + ". Lillignode starts it as you.";
     return "Found " + kind + " on this machine. Lillignode starts it as you, with the account it is signed in to here" + (vendor ? " (" + vendor + ")" : "") + ".";
   }
-
-  // ---------- first start: what is being used, once ----------
-  // The first time this page opens, each running agent and what it uses: its own sign-in here,
-  // its vendor and its model. "Use it" is remembered; "Back" shows it again next time.
-  const USED_SEEN = "lillignode-used-seen";
-  let usedShown = false;
-  function usedNote(kinds) {
-    let seen = false; try { seen = localStorage.getItem(USED_SEEN) === "1"; } catch {}
-    if (seen) return "";
-    try { localStorage.setItem(USED_SEEN, "1"); } catch {}
-    return " " + [...new Set(kinds)].map(usedLine).join(" ") + " Every message is spent from that agent's own account.";
-  }
-  // Was a sheet over the page after the first start; now a line in the project (usedWords), and the
-  // notification offer is the "?" page's switch.
-  function firstStart() {
-    return;
-    if (usedShown || !state || !state.agents.length) return;
-    // After the agents' own sign-in commands have answered (a few seconds at most), so the lines say what they reported.
-    const waiting = !teams || (performance.now() < 7000 && (teams.agents || []).some((k) => k.found && kindNamed(k.name).vendor && kindNamed(k.name).state === "reports" && !k.sign_in));
-    if (waiting) return;
-    usedShown = true;
-    let seenBefore = false; try { seenBefore = localStorage.getItem(USED_SEEN) === "1"; } catch {}
-    const askNotify = canNotify && notifyChoice() === null;
-    if (seenBefore && !askNotify) return;
-    const help = $("help");
-    const sheet = h("div", "sheet");
-    const top = h("div", "top"); top.append(h("h2", "", seenBefore ? "Tell you when you're needed?" : "What Lillignode is using"));
-    sheet.append(top);
-    const g = h("div", "grp"); g.hidden = seenBefore;
-    for (const a of state.agents) {
-      g.append(h("p", "", usedLine(a.kind_name)));
-      g.append(h("p", "d", a.label + ": " + modelLine(a)));
-    }
-    g.append(h("p", "d", "Lillignode reads no credentials and shows no account names. Every message an agent sends is spent from that agent's own account."));
-    sheet.append(g);
-    // Notifications: offered once, here. Off until the person says yes.
-    if (askNotify) {
-      const n = h("div", "grp notify-offer"); n.append(h("p", "h3", "Tell you when you're needed"));
-      n.append(h("p", "", "A notification from your browser when an agent asks you something or a hand-off waits for you, while this page is not in front. Clicking it opens that card."));
-      const say = h("p", "d", "Off unless you say yes. The \"?\" page turns it off again.");
-      const yes = btn("Notify me", "sec", () => { setNotify(true); say.textContent = "On. Your browser asks once whether this page may notify you."; yes.disabled = true; no.disabled = true; });
-      const no = btn("Not now", "qui", () => { setNotify(false); say.textContent = "Off. The \"?\" page turns it on."; yes.disabled = true; no.disabled = true; });
-      const row = h("div", "acts"); row.append(yes, no); n.append(row, say);
-      sheet.append(n);
-    }
-    const acts = h("div", "acts");
-    if (seenBefore) acts.append(btn("Close", "qui", () => { help.hidden = true; }));
-    else acts.append(btn("Got it", "pri", () => { try { localStorage.setItem(USED_SEEN, "1"); } catch {} help.hidden = true; }));
-    sheet.append(acts);
-    help.replaceChildren(sheet); help.hidden = false;
-  }
-
 
   // ---------- the workshop scene (pass 8): the default look's decoration on the start page ----------
   // Full when nothing is running, a band when projects exist; Start stays in view. The stills, their
