@@ -3565,8 +3565,12 @@ impl<B: AgentBackend> Engine<B> {
     /// folder, in the next few minutes, its one-time Yes is typed for the
     /// person, once. Only that question, only that folder, and only while
     /// the folder still holds nothing; anything else is left on its card.
-    /// Nothing is written into the agent's own settings.
+    /// Only for Claude Code, whoever asks: any other program's trust question
+    /// is the person's. Nothing is written into the agent's own settings.
     pub fn trust_new_folder(&mut self, agent: AgentKey, folder: PathBuf) {
+        if !self.ws.by_key(agent).is_some_and(Entry::is_claude_code) {
+            return;
+        }
         self.made_folders.retain(|(a, _)| *a != agent);
         self.made_folders.push((agent, folder.clone()));
         self.trust_new.retain(|(a, _, _)| *a != agent);
@@ -5547,16 +5551,17 @@ mod tests {
     #[test]
     fn a_program_at_its_own_trust_question_needs_you_and_is_never_answered_for_the_person() {
         // Grok Build 2.0.15: it reports no status, and asks with letter keys.
-        let fake = Fake::default();
-        let sent = fake.sent.clone();
-        let mut ws = Workspace::new(fake, Size { rows: 30, cols: 120 });
-        let folder = std::env::temp_dir().join("work");
-        ws.start_new("grok", Vec::new(), AgentKind::Program, folder.clone()).unwrap();
-        let screen = "\x1b[2J\x1b[H\r\n          Do you trust the contents of this directory?\r\n\r\n            C:\\work\\x\r\n\r\n   Grok Build may run or modify contents in this directory,\r\n          posing security risks.\r\n\r\n             Yes, proceed                 y\r\n             No, quit                     n\r\n";
-        ws.handle(AgentEvent::Output(AgentId(1), screen.as_bytes().to_vec()));
-        let mut e = Engine::new(ws);
+        // The folder it names is the one it was started in, made just now and still empty:
+        // all that keeps Lillignode from pressing its Yes is which program asks.
+        let folder = std::env::temp_dir().join(format!("lillignode-grok-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let (mut e, sent) = grok_trusting_in(&folder);
         let a = key(&e, 0);
-        e.trust_new_folder(a, folder);
+        assert_eq!(
+            e.question_of(a).and_then(|q| q.folder).as_deref(),
+            Some(folder.display().to_string().as_str())
+        );
+        e.trust_new_folder(a, folder.clone());
         e.settle();
         let copy = e.copy(SystemTime::now());
         let c = copy.agent(a).unwrap();
@@ -5571,7 +5576,8 @@ mod tests {
             Some("Do you trust the contents of this directory?"),
             "what it waits for"
         );
-        assert!(got(&sent).is_empty(), "nothing typed for the person");
+        assert!(got(&sent).is_empty(), "nothing typed for the person: {:?}", got(&sent));
+        let _ = std::fs::remove_dir_all(folder);
     }
 
     /// A message from the page goes into no question Lillignode reads: its
