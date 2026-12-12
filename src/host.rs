@@ -58,7 +58,6 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
-use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
@@ -250,10 +249,9 @@ pub fn serve(state: &Path, withheld: Vec<String>, given: Vec<(String, String)>) 
     }
     let key = address.key.clone();
     {
-        let tx = Mutex::new(tx.clone());
+        let tx = tx.clone();
         let numbers = AtomicU64::new(0);
         door.answer(move |conn| {
-            let tx = tx.lock().unwrap_or_else(|p| p.into_inner()).clone();
             let_in(conn, numbers.fetch_add(1, Ordering::SeqCst) + 1, &key, &tx);
         })?;
     }
@@ -741,9 +739,8 @@ mod tests {
         std::fs::create_dir_all(&state).unwrap();
         let door = Door::open(&state).unwrap();
         let (tx, came) = mpsc::channel();
-        let tx = Mutex::new(tx);
         door.answer(move |conn| {
-            let _ = tx.lock().unwrap().send(conn);
+            let _ = tx.send(conn);
             std::thread::sleep(Duration::from_secs(60));
         })
         .unwrap();

@@ -793,10 +793,9 @@ pub(crate) mod tests {
         let dir = beside("close");
         let door = Door::open(&dir).unwrap();
         let (tx, ended) = std::sync::mpsc::channel();
-        let tx = std::sync::Mutex::new(tx);
         door.answer(move |mut conn| {
             let got = conn.read(&mut [0u8; 8]);
-            let _ = tx.lock().unwrap().send(got.unwrap_or(0));
+            let _ = tx.send(got.unwrap_or(0));
         })
         .unwrap();
         let window = Conn::connect(door.name()).unwrap();
