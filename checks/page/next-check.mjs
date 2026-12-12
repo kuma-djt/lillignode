@@ -108,6 +108,9 @@ await new Promise((d, f) => ((ws.onopen = d), (ws.onerror = f)));
 ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.method === "Runtime.exceptionThrown") { const d = m.params.exceptionDetails; console.log("  PAGE ERROR  " + ((d.exception && d.exception.description) || d.text).split("\n").slice(0, 3).join(" | ") + " at " + d.lineNumber + ":" + d.columnNumber); } if (m.id && pending.has(m.id)) { const p = pending.get(m.id); pending.delete(m.id); m.error ? p.f(new Error(JSON.stringify(m.error))) : p.d(m.result); } };
 await send("Page.enable"); await send("Runtime.enable");
 await send("Emulation.setDeviceMetricsOverride", { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false });
+// Motion on, whatever this machine is set to: GitHub's Windows machines have animations off.
+const motion = (value) => send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value }] });
+await motion("no-preference");
 await send("Page.navigate", { url }); await sleep(4000);
 // The first-start notice ("What Lillignode is using") is seen once and put away, as a person would.
 const firstStart = await ev(`(() => { const hp = document.getElementById('help'); const shown = !hp.hidden && /What Lillignode is using/.test(hp.textContent); const use = [...hp.querySelectorAll('button')].find((b) => b.textContent === 'Use it'); if (use) use.click(); return shown; })()`);
@@ -498,7 +501,7 @@ await test("l: Save as setup opens the form unsaved with one Save; after Save, w
   await ev(`window.__leaveHome()`);
   await picture("l-setup.png");
   await ev(`(() => { const x = document.querySelector('#board .rtabs button[aria-label^="Close"]'); if (x) x.click(); })()`);
-  const good = !r.error && r.fits && r.fits.overflow <= 1 && r.fits.nameWidth >= 160 && r.button && r.tab && /Setup/.test(r.tab) && r.unsaved && r.name === "w2 crew" && JSON.stringify(r.buttons) === JSON.stringify(["Save", "Cancel"]) && !r.countdown && r.undoStays && r.quietAfterSave && r.liveOnChange && r.saved && r.saved.first === true && !r.old && /is on Home/.test(r.lives || "") && r.card === "Renamed crew" && r.counted === r.saved.agents && r.icons <= r.saved.agents && JSON.stringify(r.trio) === JSON.stringify(["3:3 × standin.exe"]);
+  const good = !r.error && r.fits && r.fits.overflow <= 1 && r.fits.nameWidth >= 160 && r.button && r.tab && /Setup/.test(r.tab) && r.unsaved && r.name === "w2 crew" && JSON.stringify(r.buttons) === JSON.stringify(["Save", "Cancel"]) && !r.countdown && r.undoStays && r.quietAfterSave && r.liveOnChange && r.saved && r.saved.first === true && !r.old && /is on Home/.test(r.lives || "") && r.card === "Renamed crew" && r.counted === r.saved.agents && r.icons <= r.saved.agents && JSON.stringify(r.trio) === JSON.stringify(["3:3 × standin" + EXT]);
   return [good, JSON.stringify(r)];
 });
 
@@ -659,8 +662,11 @@ await test("zoom: at 90% size the page fills the window, menus open under their 
     })()`);
   }
   await send("Emulation.setDeviceMetricsOverride", { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false }); await sleep(300);
+  // GitHub's Linux machines draw in a wider font, which moves the last button to a second row at 1440.
+  // That is what the header does when its words do not fit; nothing may be cut or run out of it there either.
+  const secondRow = (x) => process.platform === "linux" && x.inner[0] === 1440;
   const ok = Object.values(out).every((x) => x && x.zoom === "0.9" && Math.abs(x.appBottom - x.inner[1]) <= 2 && Math.abs(x.appRight - x.inner[0]) <= 2
-    && x.menuGap !== undefined && x.menuGap >= 3 && x.menuGap <= 8 && Math.abs(x.menuLeft) <= 2 && x.headOneLine && x.headInside && !x.headCut.length);
+    && x.menuGap !== undefined && x.menuGap >= 3 && x.menuGap <= 8 && Math.abs(x.menuLeft) <= 2 && (x.headOneLine || secondRow(x)) && x.headInside && !x.headCut.length);
   return [ok, JSON.stringify(out)];
 });
 
@@ -1302,13 +1308,15 @@ await test("typed: a folder you already have is typed in full; the dialog opens 
 await test("homepath: a full path in Home's words is the folder worked in, not a new one", async () => {
   await ev(`(() => { for (const id of ['review', 'help']) { const e = document.getElementById(id); if (e) e.hidden = true; } document.getElementById('brand').click(); })()`); await sleep(1000);
   const folder = join(ROOT, "w1");
+  // A path that starts with / is read as one only in quotes.
+  const typed = EXT ? folder : `"${folder}"`;
   const r = await ev(`(async () => {
     const wait = (ms) => new Promise((d) => setTimeout(d, ms));
     const st = document.getElementById('start'); const out = {}; const real = window.fetch;
     window.fetch = (url, opts) => { if (String(url).split('?')[0].endsWith('start')) { out.sent = JSON.parse(opts.body); return Promise.resolve(new Response(JSON.stringify({ outcome: "refused", words: "stood in" }), { status: 200, headers: { "Content-Type": "application/json" } })); } return real(url, opts); };
     try {
     const box = document.getElementById('start-input');
-    box.value = 'Fix the failing tests in ' + ${JSON.stringify(folder)}; box.dispatchEvent(new Event('input')); await wait(1200);
+    box.value = 'Fix the failing tests in ' + ${JSON.stringify(typed)}; box.dispatchEvent(new Event('input')); await wait(1200);
     out.line = (st.querySelector('.goline') || {}).innerText || '';
     box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); await wait(2500);
     const back = [...st.querySelectorAll('button')].find((x) => /Projects$/.test(x.textContent.trim())); if (back) back.click(); await wait(500);
@@ -1672,9 +1680,9 @@ await test("still: a loud card slides in, and does not under reduced motion", as
       for (let i = 0; i < 100 && !c; i++) { c = [...document.querySelectorAll('#board .card.loud')].find((x) => x.textContent.includes(${JSON.stringify(title)})); if (!c) await wait(100); }
       if (!c) return { none: true, board: document.getElementById('board').innerText.slice(0, 200), on: (await (await fetch('state', { cache: 'no-store' })).json()).state.handoffs.cards.filter((x) => x.words.includes(${JSON.stringify(title)})).map((x) => [x.state, x.to, x.extra && x.extra.finished && x.extra.finished.waits]) }; const cs = getComputedStyle(c); return { name: cs.animationName, ms: cs.animationDuration }; })()`); };
   const moving = await arrive("Slide rule");
-  await send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value: "reduce" }] });
+  await motion("reduce");
   const still = await arrive("Still rule");
-  await send("Emulation.setEmulatedMedia", { features: [] });
+  await motion("no-preference");
   return [moving.name === "arrive" && moving.ms === "0.24s" && still.name === "none", JSON.stringify({ moving, still })];
 });
 const headOf = async (name, dir) => { await openProj(keyOf(dir)); const at = await rowAt(name); if (at) await mouse(at.x, at.y); await sleep(900); return ev(`document.getElementById('chead').innerText`); };
