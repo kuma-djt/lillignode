@@ -17,6 +17,7 @@
 //!
 //! Anything not read is Unknown with the reason, never zero.
 
+use crate::state::SavedAgent;
 use serde_json::{json, Value};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -439,50 +440,69 @@ fn codex_files(sessions: &Path) -> Vec<PathBuf> {
     files.into_iter().take(CODEX_FILES).map(|(_, p)| p).collect()
 }
 
-/// The model a Codex seat started in `folder` runs: the newest turn Codex
-/// recorded for that folder in its newest session files. Codex names its
-/// model there even when its settings name none.
-pub fn codex_model(home: &Path, folder: &Path) -> Option<String> {
-    let same = |cwd: &str| {
-        let plain = |p: &Path| p.display().to_string().trim_end_matches(['\\', '/']).to_lowercase();
-        plain(Path::new(cwd)) == plain(folder)
-    };
-    codex_files(&home.join("sessions")).iter().find_map(|f| {
-        tail(f)?.lines().rev().filter(|l| l.contains("\"turn_context\"")).find_map(|l| {
-            let v: Value = serde_json::from_str(l).ok()?;
-            let p = &v["payload"];
-            (v["type"] == "turn_context" && p["cwd"].as_str().is_some_and(same))
-                .then(|| short(&p["model"]))?
-        })
+/// The model a Codex seat runs, and where it was read: the one its screen
+/// names, which is there from its start and follows a change; else its
+/// newest turn in its own session file, read only when it is `alone` in
+/// its folder.
+pub fn codex_model(
+    home: &Path,
+    seat: &SavedAgent,
+    screen: &str,
+    alone: bool,
+) -> Option<(String, &'static str)> {
+    if let Some(shown) = codex_screen_model(screen, &seat.folder) {
+        return Some((shown, "its own screen"));
+    }
+    let (_, file) = alone.then(|| codex_session(home, seat).ok())??;
+    tail(&file)?.lines().rev().filter(|l| l.contains("\"turn_context\"")).find_map(|l| {
+        let v: Value = serde_json::from_str(l).ok()?;
+        (v["type"] == "turn_context")
+            .then(|| short(&v["payload"]["model"]))?
+            .map(|m| (m, "its own session file"))
     })
 }
 
-/// The newest of Codex's session files begun in `folder`, with its
-/// session id: the first line of each names its folder and id.
-pub fn codex_session(home: &Path, folder: &Path) -> Option<(String, PathBuf)> {
+/// A Codex seat's own session file, with its session id: the one it was
+/// asked to continue, or begun in its folder since it was started. The
+/// first line of each names its folder, its id and when it began. With more
+/// than one, or no start time kept, whose is whose is not known.
+pub fn codex_session(home: &Path, seat: &SavedAgent) -> Result<(String, PathBuf), String> {
+    let since = crate::workspace::started_at(seat);
     let same = |cwd: &str| {
         let plain = |p: &Path| p.display().to_string().trim_end_matches(['\\', '/']).to_lowercase();
-        plain(Path::new(cwd)) == plain(folder)
+        plain(Path::new(cwd)) == plain(&seat.folder)
     };
-    codex_files(&home.join("sessions")).into_iter().find_map(|f| {
+    let mut own = codex_files(&home.join("sessions")).into_iter().filter_map(|f| {
         let mut first = String::new();
         let file = std::fs::File::open(&f).ok()?;
         std::io::BufRead::read_line(&mut std::io::BufReader::new(file.take(MOST_INPUT)), &mut first).ok()?;
         let v: Value = serde_json::from_str(first.trim()).ok()?;
         let p = &v["payload"];
-        (v["type"] == "session_meta" && p["cwd"].as_str().is_some_and(same)).then(|| {
-            short(&p["id"]).filter(|id| crate::workspace::is_conversation_id(id)).map(|id| (id, f))
-        })?
-    })
+        let id = short(&p["id"]).filter(|id| crate::workspace::is_conversation_id(id))?;
+        let its_own = seat.conversation.as_ref() == Some(&id)
+            || since.is_some_and(|since| when(&v["timestamp"]).is_some_and(|began| began >= since));
+        (v["type"] == "session_meta" && p["cwd"].as_str().is_some_and(same) && its_own).then_some((id, f))
+    });
+    match (own.next(), own.next()) {
+        (Some(one), None) => Ok(one),
+        (Some(_), Some(_)) => Err(
+            "Codex has begun more than one conversation in this folder since this one started, so whose is whose is not known"
+                .into(),
+        ),
+        (None, _) if since.is_none() => Err(
+            "Lillignode did not keep when this Codex started, so which conversation is its own is not known".into(),
+        ),
+        (None, _) => Err(
+            "Codex has no session file for this conversation yet: it writes one after its first answer".into(),
+        ),
+    }
 }
 
-/// The tokens a Codex conversation begun in `folder` has run: the
+/// The tokens a Codex seat's conversation has run: the
 /// `total_token_usage.total_tokens` of the newest `token_count` line of its
-/// newest session file there.
-pub fn codex_tokens(home: &Path, folder: &Path) -> Result<u64, String> {
-    let (_, file) = codex_session(home, folder).ok_or_else(|| {
-        "Codex has no session file for this folder yet: it writes one after its first answer".to_string()
-    })?;
+/// own session file.
+pub fn codex_tokens(home: &Path, seat: &SavedAgent) -> Result<u64, String> {
+    let (_, file) = codex_session(home, seat)?;
     let text = tail(&file).ok_or_else(|| "Codex's session file could not be read".to_string())?;
     text.lines()
         .rev()
@@ -520,9 +540,10 @@ pub fn grok_tokens(home: &Path, id: &str) -> Result<u64, String> {
         .ok_or_else(|| "Grok Build's usage file was not in the shape Lillignode reads".to_string())
 }
 
-/// The model Grok Build last said it runs: its log's newest
+/// The model Grok Build 1 last said it runs: its log's newest
 /// `model changed` line, which it writes when it starts and on a change.
-pub fn grok_model(home: &Path) -> Option<String> {
+/// A line from before `since`, when the seat started, is not its own.
+pub fn grok_model(home: &Path, since: Option<u64>) -> Option<String> {
     if is_grok2(home) {
         return None;
     }
@@ -532,7 +553,7 @@ pub fn grok_model(home: &Path) -> Option<String> {
         .filter(|l| l.contains("\"model changed\""))
         .find_map(|l| {
             let v: Value = serde_json::from_str(l).ok()?;
-            (v["msg"] == "model changed").then(|| short(&v["ctx"]["model"]))?
+            (v["msg"] == "model changed" && when(&v["ts"])? >= since?).then(|| short(&v["ctx"]["model"]))?
         })
 }
 
@@ -959,65 +980,72 @@ mod tests {
     }
 
     #[test]
-    fn a_codex_seats_model_is_its_folders_newest_turn() {
-        let home = temp("codex-model");
+    fn a_codex_seats_model_and_tokens_are_its_own_session_files() {
+        let home = temp("codex-own");
         let work = home.join("Work");
-        assert_eq!(codex_model(&home, &work), None, "no session files: not reported");
-        let day = home.join("sessions").join("2026").join("12").join("08");
-        std::fs::create_dir_all(&day).unwrap();
-        let turn = |cwd: &Path, model: &str| {
-            let cwd = serde_json::to_string(&cwd.display().to_string()).unwrap();
-            format!(
-                r#"{{"timestamp":"2026-12-08T06:13:00Z","type":"turn_context","payload":{{"cwd":{cwd},"model":"{model}"}}}}"#
-            )
-        };
-        let elsewhere = home.join("other");
-        let text = format!(
-            "{}\n{}\n{}\n",
-            turn(&work, "gpt-old"),
-            turn(&work, "gpt-6.2-sol"),
-            turn(&elsewhere, "gpt-x")
-        );
-        std::fs::write(day.join("rollout-2026-12-08T00-13-00-a.jsonl"), text).unwrap();
-        assert_eq!(codex_model(&home, &work).as_deref(), Some("gpt-6.2-sol"), "its own folder's newest turn");
-        let other_case = PathBuf::from(work.display().to_string().to_uppercase());
-        assert_eq!(
-            codex_model(&home, &other_case).as_deref(),
-            Some("gpt-6.2-sol"),
-            "the same folder written another way"
-        );
-        assert_eq!(codex_model(&home, &home.join("none")), None, "no turn in that folder");
-        let _ = std::fs::remove_dir_all(&home);
-    }
-
-    #[test]
-    fn codex_tokens_are_its_folders_newest_session_count() {
-        let home = temp("codex-tokens");
-        let work = home.join("Work");
-        assert!(codex_tokens(&home, &work).is_err(), "no session file: not known");
         let day = home.join("sessions").join("2026").join("12").join("08");
         std::fs::create_dir_all(&day).unwrap();
         let cwd = serde_json::to_string(&work.display().to_string()).unwrap();
-        let id = "01a25448-b4ad-7422-8cef-0611bdb0d1e5";
-        let meta = format!(
-            r#"{{"timestamp":"2026-12-08T06:13:02Z","type":"session_meta","payload":{{"id":"{id}","cwd":{cwd}}}}}"#
-        );
-        let count = |n: u64| {
-            format!(
-                r#"{{"timestamp":"2026-12-08T06:14:00Z","type":"event_msg","payload":{{"type":"token_count","info":{{"total_token_usage":{{"input_tokens":1,"total_tokens":{n}}}}}}}}}"#
-            )
+        let session = |id: &str, began: &str, model: &str, tokens: u64| {
+            let text = [
+                format!(r#"{{"timestamp":"{began}","type":"session_meta","payload":{{"id":"{id}","cwd":{cwd}}}}}"#),
+                r#"{"timestamp":"2026-12-08T09:00:00Z","type":"turn_context","payload":{"model":"gpt-first"}}"#.into(),
+                format!(r#"{{"timestamp":"2026-12-08T09:00:00Z","type":"turn_context","payload":{{"model":"{model}"}}}}"#),
+                r#"{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":1}}}}"#.into(),
+                format!(r#"{{"type":"event_msg","payload":{{"type":"token_count","info":{{"total_token_usage":{{"input_tokens":1,"total_tokens":{tokens}}}}}}}}}"#),
+            ];
+            std::fs::write(day.join(format!("rollout-{id}.jsonl")), text.join("\n") + "\n").unwrap();
         };
-        std::fs::write(
-            day.join("rollout-2026-12-08T00-13-00-a.jsonl"),
-            format!("{meta}\n{}\n{}\n", count(100), count(16933)),
-        )
-        .unwrap();
-        assert_eq!(codex_tokens(&home, &work), Ok(16933));
-        assert_eq!(codex_session(&home, &work).map(|(i, _)| i).as_deref(), Some(id));
-        assert!(
-            codex_tokens(&home, &home.join("elsewhere")).is_err(),
-            "another folder's session is not this one's"
+        let (old, own, other) = (
+            "01a25448-b4ad-7422-8cef-0611bdb0d1e5",
+            "01a25448-b4ad-7422-8cef-0611bdb0d1e6",
+            "01a25448-b4ad-7422-8cef-0611bdb0d1e7",
         );
+        let seat = |folder: &Path, since: Option<&str>, conversation: Option<&str>| SavedAgent {
+            name: "Codex".into(),
+            command: "codex".into(),
+            kind: Some("codex".into()),
+            args: vec![],
+            folder: folder.to_path_buf(),
+            conversation: conversation.map(String::from),
+            other: since
+                .map(|t| (crate::workspace::STARTED_AT.to_string(), rfc3339(t).unwrap().into()))
+                .into_iter()
+                .collect(),
+        };
+        let since = Some("2026-12-08T08:00:00Z");
+        let fresh = seat(&work, since, None);
+        let model = |s: &SavedAgent| codex_model(&home, s, "", true).map(|(m, _)| m);
+        assert!(codex_tokens(&home, &fresh).is_err(), "no session file: not known");
+
+        // An earlier conversation in the same folder is not this seat's.
+        session(old, "2026-12-08T07:59:59Z", "gpt-old", 999);
+        assert_eq!(model(&fresh), None);
+        assert!(codex_tokens(&home, &fresh).unwrap_err().contains("after its first answer"));
+        let screen = format!("  gpt-new high \u{b7} {}\n", work.display());
+        let shown = Some(("gpt-new".to_string(), "its own screen"));
+        assert_eq!(codex_model(&home, &fresh, &screen, true), shown);
+        // It is the seat's own once the seat was asked to continue it.
+        let asked = seat(&work, since, Some(old));
+        assert_eq!((model(&asked).as_deref(), codex_tokens(&home, &asked)), (Some("gpt-old"), Ok(999)));
+
+        // Its own, begun since it was started: the newest turn and count.
+        session(own, "2026-12-08T08:00:00Z", "gpt-6.2-sol", 16933);
+        assert_eq!(model(&fresh).as_deref(), Some("gpt-6.2-sol"));
+        assert_eq!(codex_tokens(&home, &fresh), Ok(16933));
+        assert_eq!(codex_session(&home, &fresh).map(|(id, _)| id).as_deref(), Ok(own));
+        let other_case = PathBuf::from(work.display().to_string().to_uppercase());
+        assert_eq!(codex_tokens(&home, &seat(&other_case, since, None)), Ok(16933), "written another way");
+        assert!(codex_tokens(&home, &seat(&home.join("elsewhere"), since, None)).is_err());
+        assert_eq!(codex_model(&home, &fresh, "", false), None, "another Codex works there");
+        assert_eq!(codex_model(&home, &fresh, &screen, true), shown, "its screen is asked first");
+        // Started before its start was kept.
+        assert!(codex_tokens(&home, &seat(&work, None, None)).unwrap_err().contains("did not keep"));
+
+        // Two begun since: whose is whose is not known.
+        session(other, "2026-12-08T08:30:00Z", "gpt-other", 5);
+        assert_eq!(model(&fresh), None);
+        assert!(codex_tokens(&home, &fresh).unwrap_err().contains("more than one"));
         let _ = std::fs::remove_dir_all(&home);
     }
 
@@ -1117,7 +1145,7 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(grok_plan(&home), Plan::Read { .. }), "Grok Build 1 alone: its own");
-        assert_eq!(grok_model(&home).as_deref(), Some("grok-4.5"));
+        assert_eq!(grok_model(&home, Some(1)).as_deref(), Some("grok-4.5"));
         assert_eq!(grok_tokens(&home, id), Ok(71084));
         std::fs::create_dir_all(home.join("agent-host")).unwrap();
         assert!(
@@ -1125,7 +1153,7 @@ mod tests {
             "{:?}",
             grok_plan(&home)
         );
-        assert_eq!(grok_model(&home), None);
+        assert_eq!(grok_model(&home, Some(1)), None);
         assert!(grok_tokens(&home, id).is_err());
         let _ = std::fs::remove_dir_all(home);
     }
@@ -1165,7 +1193,8 @@ mod tests {
     #[test]
     fn grok_builds_model_is_its_logs_newest_model_line() {
         let home = temp("grok-model");
-        assert_eq!(grok_model(&home), None);
+        let began = rfc3339("2026-12-08T06:12:24Z").unwrap();
+        assert_eq!(grok_model(&home, Some(began)), None);
         std::fs::create_dir_all(home.join("logs")).unwrap();
         let line = |m: &str| {
             format!(r#"{{"ts":"2026-12-08T06:12:24.582Z","msg":"model changed","ctx":{{"model":"{m}"}}}}"#)
@@ -1176,7 +1205,9 @@ mod tests {
             format!("{}\n{}\n{other}\n", line("grok-4.6"), line("grok-4.7")),
         )
         .unwrap();
-        assert_eq!(grok_model(&home).as_deref(), Some("grok-4.7"));
+        assert_eq!(grok_model(&home, Some(began)).as_deref(), Some("grok-4.7"));
+        assert_eq!(grok_model(&home, Some(began + 1)), None, "written before this one started");
+        assert_eq!(grok_model(&home, None), None, "when it started is not known");
         let _ = std::fs::remove_dir_all(&home);
     }
 

@@ -1755,15 +1755,9 @@ impl<B: AgentBackend> Engine<B> {
                     == 1
             };
             let model = match (row.model_runs, row.home()) {
-                (Some(Reader::CodexSessions), Some(home)) => alone(true)
-                    .then(|| crate::hub::codex_model(&home, &e.saved.folder))
-                    .flatten()
-                    .map(|m| (m, "its newest session file for this folder"))
-                    // Before its first answer: the model it names on its own screen, for its folder.
-                    .or_else(|| {
-                        crate::hub::codex_screen_model(&e.term.screen().contents(), &e.saved.folder)
-                            .map(|m| (m, "its own screen"))
-                    }),
+                (Some(Reader::CodexSessions), Some(home)) => {
+                    crate::hub::codex_model(&home, &e.saved, &e.term.screen().contents(), alone(true))
+                }
                 (Some(Reader::GrokLog), Some(home)) => e
                     .saved
                     .conversation
@@ -1771,7 +1765,10 @@ impl<B: AgentBackend> Engine<B> {
                     .and_then(|id| crate::hub::grok2_turn(&home, id).ok())
                     .map(|t| (t.model, "its log for this conversation"))
                     .or_else(|| {
-                        alone(false).then(|| crate::hub::grok_model(&home)).flatten().map(|m| (m, "its log"))
+                        alone(false)
+                            .then(|| crate::hub::grok_model(&home, crate::workspace::started_at(&e.saved)))
+                            .flatten()
+                            .map(|m| (m, "its log"))
                     }),
                 _ => None,
             };
@@ -1795,7 +1792,7 @@ impl<B: AgentBackend> Engine<B> {
                         Err("another Codex works in this folder, so whose session file is whose is not known"
                             .into())
                     } else {
-                        crate::hub::codex_tokens(&home, &e.saved.folder)
+                        crate::hub::codex_tokens(&home, &e.saved)
                     }
                 }
                 (Some(Reader::GrokSessions), Some(home)) => match &e.saved.conversation {
@@ -4139,7 +4136,7 @@ impl<B: AgentBackend> Engine<B> {
         self.set_next_model(agent, model)?;
         let entry = self.ws.by_key(agent).ok_or("That agent is no longer open. Nothing was changed.")?;
         let row = crate::abilities::read_as(entry.kind(), &entry.saved.command);
-        let folder = entry.saved.folder.clone();
+        let seat = entry.saved.clone();
         if let (crate::abilities::Resume::Found { .. }, None, Some(home)) =
             (row.resume, &entry.saved.conversation, row.home())
         {
@@ -4148,10 +4145,10 @@ impl<B: AgentBackend> Engine<B> {
                 .entries()
                 .iter()
                 .filter(|o| crate::abilities::read_as(o.kind(), &o.saved.command).name == row.name)
-                .filter(|o| o.saved.folder == folder)
+                .filter(|o| o.saved.folder == seat.folder)
                 .count()
                 == 1;
-            let found = alone.then(|| crate::hub::codex_session(&home, &folder)).flatten();
+            let found = alone.then(|| crate::hub::codex_session(&home, &seat).ok()).flatten();
             if let (Some((id, _)), Some(e)) = (found, self.ws.entries_mut().find(|e| e.key() == agent)) {
                 e.saved.conversation = Some(id);
             }

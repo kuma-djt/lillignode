@@ -407,6 +407,15 @@ pub struct Restored {
 /// starting it again cannot help.
 /// Where an agent's saved record keeps the name of the agent it helps.
 pub const HELPER_OF: &str = "helper_of";
+/// Where the record keeps when its program was last started (seconds since
+/// 1970), for a program whose own files do not say which seat they are for.
+/// One given back still running keeps the time it was started.
+pub const STARTED_AT: &str = "started_at";
+
+/// When this agent's program was last started, where that is kept.
+pub fn started_at(saved: &SavedAgent) -> Option<u64> {
+    saved.other.get(STARTED_AT)?.as_u64()
+}
 
 pub fn start_again_cannot_help(why: &str) -> bool {
     why.contains(FIX_IN_THE_FILE)
@@ -609,6 +618,21 @@ impl<B: AgentBackend> Workspace<B> {
         let mut seats = self.backend.refused_keys();
         seats.extend(self.key_desk.iter().flat_map(|d| d.take_refused()));
         self.untied.extend(seats.into_iter().map(|s| (s, Untied::Refused)));
+    }
+
+    /// Hands a program to the backend, and keeps what its start says.
+    fn start_spec(&mut self, saved: &mut SavedAgent, spec: &AgentSpec) -> Result<AgentId, StartError> {
+        use crate::abilities::Reader;
+        // Taken before the start: nothing it writes is older.
+        let at =
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let started = self.backend.start(spec, self.size);
+        self.after_start(saved, spec, started.as_ref().ok().copied());
+        let dated = matches!(row_of(saved).model_runs, Some(Reader::CodexSessions | Reader::GrokLog));
+        if dated && started.as_ref().is_ok_and(|id| !self.backend.was_running(*id)) {
+            saved.other.insert(STARTED_AT.into(), at.into());
+        }
+        started
     }
 
     /// After a start: the launch started here gets its ticket bound to its
@@ -999,9 +1023,7 @@ impl<B: AgentBackend> Workspace<B> {
             Ok(spec) => spec,
             Err(why) => return (Status::NotStarted(why), None),
         };
-        let started = self.backend.start(&spec, self.size);
-        self.after_start(saved, &spec, started.as_ref().ok().copied());
-        match started {
+        match self.start_spec(saved, &spec) {
             Ok(id) => (Status::Running, Some(id)),
             Err(e) => (Status::NotStarted(e.to_string()), None),
         }
@@ -1187,9 +1209,7 @@ impl<B: AgentBackend> Workspace<B> {
             other: Default::default(),
         };
         let (spec, _) = self.spec_for(&mut saved, Conversation::New).map_err(StartError::Failed)?;
-        let started = self.backend.start(&spec, self.size);
-        self.after_start(&saved, &spec, started.as_ref().ok().copied());
-        let id = started?;
+        let id = self.start_spec(&mut saved, &spec)?;
         let key = self.new_key();
         let (term, track) = terminal_and_track(&saved, self.size);
         self.entries.push(Entry {
@@ -1745,9 +1765,14 @@ mod tests {
     struct Fake {
         next: u32,
         log: Rc<RefCell<Vec<String>>>,
+        /// Every agent asked for is given back still running.
+        back: bool,
     }
 
     impl AgentBackend for Fake {
+        fn was_running(&self, _: AgentId) -> bool {
+            self.back
+        }
         fn start(&mut self, spec: &AgentSpec, _: Size) -> Result<AgentId, StartError> {
             if spec.folder.to_string_lossy().contains("gone") {
                 return Err(StartError::FolderMissing(spec.folder.clone()));
@@ -2867,6 +2892,23 @@ mod tests {
     fn codex_says(ws: &mut Workspace<Fake>, id: u32, body: &str) {
         // Codex ends its reports this way.
         ws.handle(AgentEvent::Output(AgentId(id), format!("\x1b]7501;{body}\x1b\\").into_bytes()));
+    }
+
+    #[test]
+    fn when_codex_was_started_is_kept_and_one_given_back_still_running_keeps_it() {
+        let opened = |back: bool, since: Option<u64>| {
+            let mut codex = codex_agent("web");
+            codex.other.extend(since.map(|t| (STARTED_AT.to_string(), t.into())));
+            let mut ws = Workspace::new(Fake { back, ..Fake::default() }, SIZE);
+            ws.restore(saved(vec![codex], Some(0)));
+            started_at(&ws.to_saved().agents[0])
+        };
+        assert!(opened(false, Some(5)).is_some_and(|t| t > 1_700_000_000), "started anew: now");
+        assert_eq!(opened(true, Some(5)), Some(5), "given back: when it was started");
+        assert_eq!(opened(true, None), None, "given back, and its start was never kept");
+        let mut ws = Workspace::new(Fake::default(), SIZE);
+        ws.start_placed("claude", vec![], AgentKind::Codex, root("web"), true).unwrap();
+        assert!(started_at(&ws.to_saved().agents[0]).is_some());
     }
 
     #[test]
