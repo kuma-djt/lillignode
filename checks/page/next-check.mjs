@@ -11,7 +11,7 @@
 import { spawn, execFileSync } from "node:child_process";
 import { mkdirSync, rmSync, writeFileSync, existsSync, readFileSync, readdirSync, copyFileSync, realpathSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join, resolve, dirname } from "node:path";
+import { join, resolve, dirname, delimiter } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServer } from "node:net";
 
@@ -73,7 +73,11 @@ writeFileSync(join(STATE, "workspace.json"), JSON.stringify({ version: 1, focuse
 mkdirSync(join(ROOT, "w2", ".claude"), { recursive: true });
 writeFileSync(join(ROOT, "w2", ".claude", "settings.json"), JSON.stringify({ model: "sonnet-check" }));
 writeFileSync(join(STATE, "teams.json"), JSON.stringify({ teams: [{ name: "Trio", agents: ["t1", "t2", "t3"].map((name) => ({ name, command: sb, kind: "program", args: ["echo"], folder: join(ROOT, "w2") })) }] }));
-const holder = spawn(join(BUILT, "examples", "page_hold" + EXT), [PROGRAM, ROOT], { stdio: ["pipe", "pipe", "inherit"] });
+// Lillignode asks each agent it finds whether it is signed in: a folder holding a real one is left off PATH.
+const folders = process.env.PATH.split(delimiter).filter(Boolean);
+const holds = (dir, name) => ["", ".exe", ".cmd", ".bat"].some((end) => existsSync(join(dir, name + end)));
+const env = { ...process.env, PATH: folders.filter((dir) => !["claude", "codex", "grok"].some((name) => holds(dir, name))).join(delimiter) };
+const holder = spawn(join(BUILT, "examples", "page_hold" + EXT), [PROGRAM, ROOT], { env, stdio: ["pipe", "pipe", "inherit"] });
 let said = "";
 holder.stdout.on("data", (d) => { said += d; });
 const ended = new Promise((done) => holder.on("exit", done));
@@ -1801,6 +1805,8 @@ await test("setup: a Set up tile names its agent, says how to set it up, and Che
   if (!off) return [first.button && !first.error ? null : false, "no Set up tile: every agent Lillignode knows was found on this machine, so this cannot be checked here. " + JSON.stringify(first)];
   const name = off.text.replace(/Set up$/, "");
   const command = { "Codex": "codex", "Grok Build": "grok", "Claude Code": "claude" }[name];
+  // Check again reads this machine's own PATH afresh, so it would find, and ask, the real one.
+  if (command && folders.some((dir) => holds(dir, command))) return [null, name + " is installed on this machine, so Check again would find the real one"];
   const r = await ev(`(async () => {
     const wait = (ms) => new Promise((d) => setTimeout(d, ms)); const out = {}; try {
     const rv = document.getElementById('review');
