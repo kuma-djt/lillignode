@@ -340,10 +340,6 @@ impl Watcher {
     pub fn list(&self) -> BgList {
         self.list.lock().unwrap_or_else(|p| p.into_inner()).as_of(SystemTime::now())
     }
-
-    pub fn program(&self) -> &Path {
-        &self.program
-    }
 }
 
 #[cfg(test)]
