@@ -963,14 +963,18 @@ fn main() -> ExitCode {
     let everything = app.engine.stops_everything_on_quit();
     // Those that go on: under the background host, or Claude Code's own.
     let kept = if everything { Vec::new() } else { app.engine.ws.kept_on_quit() };
-    let stopped: Vec<String> = stopped.into_iter().filter(|l| !kept.contains(l)).collect();
-    app.engine.ws.stop_all(everything);
+    let left = app.engine.ws.stop_all(everything);
+    let stopped: Vec<String> =
+        stopped.into_iter().filter(|l| !kept.contains(l) && !left.contains(l)).collect();
     restore_terminal();
 
     if let Some(e) = draw_error {
         eprintln!("Lillignode could not draw to this terminal ({e}) and closed.");
     }
     println!("{}", lillignode::workspace::closing_line_both(&stopped, &kept, &ended));
+    if let Some(line) = lillignode::workspace::not_ended_line(&left) {
+        eprintln!("{line}");
+    }
     let remembered = app.engine.ws.entries().len();
     match saved {
         Ok(()) if remembered > 0 => {

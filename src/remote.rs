@@ -21,6 +21,10 @@ use crate::seat_key::{HostTicket, Proven};
 /// How long a start may take the host to answer.
 const START_WITHIN: Duration = Duration::from_secs(15);
 
+/// How long closed agents are waited for with none of them ending. The host
+/// ends them one after another, and one can take seconds.
+const END_WITHIN: Duration = Duration::from_secs(15);
+
 /// Agents that run in the background host.
 pub struct RemoteAgents {
     conn: Conn,
@@ -330,6 +334,27 @@ impl AgentBackend for RemoteAgents {
         let _ = self.say(json!({ "close": id.0 }));
     }
 
+    /// A window that went before the host had ended them all would leave the
+    /// rest running: the host stops hearing a window it cannot write to.
+    fn not_ended(&mut self, closed: &[AgentId]) -> Vec<AgentId> {
+        let mut left = closed.to_vec();
+        let mut until = Instant::now() + END_WITHIN;
+        loop {
+            let before = left.len();
+            {
+                let gone = self.gone.lock().unwrap_or_else(|p| p.into_inner());
+                left.retain(|id| !gone.contains(id));
+            }
+            if left.len() < before {
+                until = Instant::now() + END_WITHIN;
+            }
+            if left.is_empty() || Instant::now() >= until {
+                return left;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    }
+
     fn was_running(&self, id: AgentId) -> bool {
         self.back.contains_key(&id)
     }
@@ -428,6 +453,12 @@ impl<E: From<AgentEvent> + Send + 'static> AgentBackend for Agents<E> {
         match self {
             Agents::Here(a) => a.close(id),
             Agents::Host(a) => a.close(id),
+        }
+    }
+    fn not_ended(&mut self, closed: &[AgentId]) -> Vec<AgentId> {
+        match self {
+            Agents::Here(a) => a.not_ended(closed),
+            Agents::Host(a) => a.not_ended(closed),
         }
     }
     fn was_running(&self, id: AgentId) -> bool {
@@ -737,6 +768,35 @@ mod tests {
         let _ = next.say(json!({ "stop": "all" }));
         host.join().unwrap();
         assert!(back, "the agent was started a second time, not given back");
+    }
+
+    /// A window that closes its agents and goes at once, as on quitting and
+    /// stopping them: the host still ends every one, though it can no longer
+    /// write to that window.
+    #[test]
+    fn every_agent_closed_on_quitting_is_ended() {
+        let dir = scratch("quit-stop");
+        let (host, a) = host_and_window(&dir);
+        let mut first = window(&a).ok().expect("the window attaches");
+        let ids: Vec<AgentId> = (0..4).map(|_| first.start(&chatty(&dir), SIZE).unwrap()).collect();
+        std::thread::sleep(Duration::from_millis(500));
+        for id in &ids {
+            first.close(*id);
+        }
+        assert_eq!(first.not_ended(&ids), Vec::new(), "each end is heard of");
+        drop(first);
+        let until = Instant::now() + Duration::from_secs(30);
+        let mut next = loop {
+            match window(&a) {
+                Ok(w) => break w,
+                Err(_) if Instant::now() < until => std::thread::sleep(Duration::from_millis(100)),
+                Err(why) => panic!("the next window could not attach: {}", words(&why)),
+            }
+        };
+        let left = next.running_at_attach;
+        let _ = next.say(json!({ "stop": "all" }));
+        host.join().unwrap();
+        assert_eq!(left, 0, "agents still running after all were closed");
     }
 
     /// Another program with what `host.json` says: first by hand, then as a

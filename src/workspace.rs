@@ -1603,17 +1603,19 @@ impl<B: AgentBackend> Workspace<B> {
         }
     }
 
-    /// Stop every agent. Used at quit.
     /// Stops every running agent, unless they run in the background host
     /// and `stop` is false: then each is let go, and goes on running there.
-    pub fn stop_all(&mut self, stop: bool) {
+    /// Used at quit. Gives the names of those not heard to have ended.
+    pub fn stop_all(&mut self, stop: bool) -> Vec<String> {
         let keep = self.backend.keeps_running() && !stop;
+        let mut closed = Vec::new();
         for entry in &mut self.entries {
             if let Some(id) = entry.id.take() {
                 if !keep {
                     // For Claude Code under its supervisor this ends only
                     // the attach; the session goes on unless asked to stop.
                     self.backend.close(id);
+                    closed.push((id, entry.label()));
                 }
             }
             if let (true, Some(supervisor), Some(session)) =
@@ -1622,6 +1624,9 @@ impl<B: AgentBackend> Workspace<B> {
                 supervisor.stop(session);
             }
         }
+        let ids: Vec<AgentId> = closed.iter().map(|(id, _)| *id).collect();
+        let left = self.backend.not_ended(&ids);
+        closed.into_iter().filter(|(id, _)| left.contains(id)).map(|(_, label)| label).collect()
     }
 
     /// Agents whose program had already ended by itself, so closing
@@ -1673,6 +1678,17 @@ pub fn closing_line_both(stopped: &[String], kept: &[String], ended: &[String]) 
     }
 }
 
+/// The line said when agents were told to stop and not heard to have ended.
+/// None when every end was heard.
+pub fn not_ended_line(left: &[String]) -> Option<String> {
+    (!left.is_empty()).then(|| {
+        format!(
+            "Told to stop, but not seen to end: {}. Start lillignode again to see whether it still runs.",
+            left.join(", ")
+        )
+    })
+}
+
 pub fn closing_line(stopped: &[String], ended: &[String]) -> String {
     let mut line = match stopped {
         [] => "Lillignode closed.".to_string(),
@@ -1697,6 +1713,15 @@ mod closing_tests {
             "Lillignode closed. 1 agent keeps running in the background: Codex (work). Start lillignode again to see them."
         );
         assert_eq!(super::closing_line_kept(&[], &[]), "Lillignode closed.");
+    }
+
+    #[test]
+    fn an_agent_not_seen_to_end_is_named_and_not_called_stopped() {
+        assert_eq!(super::not_ended_line(&[]), None);
+        assert_eq!(
+            super::not_ended_line(&["Grok Build (work)".to_string()]).unwrap(),
+            "Told to stop, but not seen to end: Grok Build (work). Start lillignode again to see whether it still runs."
+        );
     }
 
     #[test]
