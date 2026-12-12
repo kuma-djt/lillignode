@@ -407,6 +407,15 @@ pub struct Restored {
 /// starting it again cannot help.
 /// Where an agent's saved record keeps the name of the agent it helps.
 pub const HELPER_OF: &str = "helper_of";
+/// Where the record keeps when its program was last started (seconds since
+/// 1970), for a program whose own files do not say which seat they are for.
+/// One given back still running keeps the time it was started.
+pub const STARTED_AT: &str = "started_at";
+
+/// When this agent's program was last started, where that is kept.
+pub fn started_at(saved: &SavedAgent) -> Option<u64> {
+    saved.other.get(STARTED_AT)?.as_u64()
+}
 
 pub fn start_again_cannot_help(why: &str) -> bool {
     why.contains(FIX_IN_THE_FILE)
@@ -493,6 +502,9 @@ pub struct Workspace<B: AgentBackend> {
     status_line: Option<(PathBuf, PathBuf)>,
     /// Why the kit could not be attached to an agent, by its label.
     pub kit_problems: Vec<(String, String)>,
+    /// Agents given back running that were started with other options than
+    /// they would be now, by label, with the options that differ; to be said.
+    pub other_options: Vec<(String, Vec<String>)>,
     /// Seats whose proposals are not tied to them, and why, to be said.
     pub untied: Vec<(String, Untied)>,
     /// Each seat's launch mark: a card proven with that launch's key carries
@@ -549,6 +561,7 @@ impl<B: AgentBackend> Workspace<B> {
             status_line: None,
             kit_problems: Vec::new(),
             untied: Vec::new(),
+            other_options: Vec::new(),
             seat_marks: std::collections::HashMap::new(),
             key_desk: None,
             seat_keys: std::collections::HashMap::new(),
@@ -607,11 +620,36 @@ impl<B: AgentBackend> Workspace<B> {
         self.untied.extend(seats.into_iter().map(|s| (s, Untied::Refused)));
     }
 
+    /// Hands a program to the backend, and keeps what its start says.
+    fn start_spec(&mut self, saved: &mut SavedAgent, spec: &AgentSpec) -> Result<AgentId, StartError> {
+        use crate::abilities::Reader;
+        // Taken before the start: nothing it writes is older.
+        let at =
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+        let started = self.backend.start(spec, self.size);
+        self.after_start(saved, spec, started.as_ref().ok().copied());
+        let dated = matches!(row_of(saved).model_runs, Some(Reader::CodexSessions | Reader::GrokLog));
+        if dated && started.as_ref().is_ok_and(|id| !self.backend.was_running(*id)) {
+            saved.other.insert(STARTED_AT.into(), at.into());
+        }
+        started
+    }
+
     /// After a start: the launch started here gets its ticket bound to its
     /// process (one that did not start, or whose process is not known,
     /// answers no one); one under the host that did not start, or was given
     /// back holding no key its ticket stands for, keeps no mark.
-    fn after_start(&mut self, started: Option<AgentId>) {
+    fn after_start(&mut self, saved: &SavedAgent, spec: &AgentSpec, started: Option<AgentId>) {
+        // Another program may have started it under this seat's name while no
+        // window was open.
+        if let Some(running) = started.and_then(|id| self.backend.back_options(id)) {
+            let row = row_of(saved);
+            let (running, now) = (row.without_resuming(running), row.without_resuming(&spec.args));
+            if running != now {
+                let its_own = running.into_iter().filter(|a| !now.contains(a)).collect();
+                self.other_options.push((seat_of(saved), its_own));
+            }
+        }
         if let Some(seat) = self.starting_seat.take() {
             match started {
                 Some(id) if self.backend.back_untied(id) => {
@@ -985,9 +1023,7 @@ impl<B: AgentBackend> Workspace<B> {
             Ok(spec) => spec,
             Err(why) => return (Status::NotStarted(why), None),
         };
-        let started = self.backend.start(&spec, self.size);
-        self.after_start(started.as_ref().ok().copied());
-        match started {
+        match self.start_spec(saved, &spec) {
             Ok(id) => (Status::Running, Some(id)),
             Err(e) => (Status::NotStarted(e.to_string()), None),
         }
@@ -1173,9 +1209,7 @@ impl<B: AgentBackend> Workspace<B> {
             other: Default::default(),
         };
         let (spec, _) = self.spec_for(&mut saved, Conversation::New).map_err(StartError::Failed)?;
-        let started = self.backend.start(&spec, self.size);
-        self.after_start(started.as_ref().ok().copied());
-        let id = started?;
+        let id = self.start_spec(&mut saved, &spec)?;
         let key = self.new_key();
         let (term, track) = terminal_and_track(&saved, self.size);
         self.entries.push(Entry {
@@ -1569,17 +1603,19 @@ impl<B: AgentBackend> Workspace<B> {
         }
     }
 
-    /// Stop every agent. Used at quit.
     /// Stops every running agent, unless they run in the background host
     /// and `stop` is false: then each is let go, and goes on running there.
-    pub fn stop_all(&mut self, stop: bool) {
+    /// Used at quit. Gives the names of those not heard to have ended.
+    pub fn stop_all(&mut self, stop: bool) -> Vec<String> {
         let keep = self.backend.keeps_running() && !stop;
+        let mut closed = Vec::new();
         for entry in &mut self.entries {
             if let Some(id) = entry.id.take() {
                 if !keep {
                     // For Claude Code under its supervisor this ends only
                     // the attach; the session goes on unless asked to stop.
                     self.backend.close(id);
+                    closed.push((id, entry.label()));
                 }
             }
             if let (true, Some(supervisor), Some(session)) =
@@ -1588,6 +1624,9 @@ impl<B: AgentBackend> Workspace<B> {
                 supervisor.stop(session);
             }
         }
+        let ids: Vec<AgentId> = closed.iter().map(|(id, _)| *id).collect();
+        let left = self.backend.not_ended(&ids);
+        closed.into_iter().filter(|(id, _)| left.contains(id)).map(|(_, label)| label).collect()
     }
 
     /// Agents whose program had already ended by itself, so closing
@@ -1639,6 +1678,17 @@ pub fn closing_line_both(stopped: &[String], kept: &[String], ended: &[String]) 
     }
 }
 
+/// The line said when agents were told to stop and not heard to have ended.
+/// None when every end was heard.
+pub fn not_ended_line(left: &[String]) -> Option<String> {
+    (!left.is_empty()).then(|| {
+        format!(
+            "Told to stop, but not seen to end: {}. Start lillignode again to see whether it still runs.",
+            left.join(", ")
+        )
+    })
+}
+
 pub fn closing_line(stopped: &[String], ended: &[String]) -> String {
     let mut line = match stopped {
         [] => "Lillignode closed.".to_string(),
@@ -1666,6 +1716,15 @@ mod closing_tests {
     }
 
     #[test]
+    fn an_agent_not_seen_to_end_is_named_and_not_called_stopped() {
+        assert_eq!(super::not_ended_line(&[]), None);
+        assert_eq!(
+            super::not_ended_line(&["Grok Build (work)".to_string()]).unwrap(),
+            "Told to stop, but not seen to end: Grok Build (work). Start lillignode again to see whether it still runs."
+        );
+    }
+
+    #[test]
     fn the_closing_line_names_every_agent_and_counts_only_those_it_stopped() {
         let s = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
         assert_eq!(closing_line(&[], &[]), "Lillignode closed.");
@@ -1687,15 +1746,58 @@ mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
+    /// A backend that gives back an agent started with these options.
+    struct GivesBack(Vec<String>);
+
+    impl AgentBackend for GivesBack {
+        fn start(&mut self, _: &AgentSpec, _: Size) -> Result<AgentId, StartError> {
+            Ok(AgentId(1))
+        }
+        fn send(&mut self, _: AgentId, _: &[u8]) -> std::io::Result<()> {
+            Ok(())
+        }
+        fn resize(&mut self, _: AgentId, _: Size) {}
+        fn close(&mut self, _: AgentId) {}
+        fn back_options(&self, _: AgentId) -> Option<&[String]> {
+            Some(&self.0)
+        }
+    }
+
+    /// An agent given back that was started another way is named, with what
+    /// differs; one first started by Lillignode, now continued, is not.
+    #[test]
+    fn an_agent_given_back_with_other_options_is_named() {
+        let given_back = |options: &[&str]| {
+            let mut ws = Workspace::new(GivesBack(options.iter().map(|o| o.to_string()).collect()), SIZE);
+            let mut claude = agent("claude", "api");
+            claude.args = vec!["--verbose".into()];
+            ws.restore(saved(vec![claude], None));
+            ws.other_options
+        };
+        assert_eq!(given_back(&["--verbose", "--session-id", ID]), vec![], "its own first start");
+        assert_eq!(given_back(&["--verbose", "--resume", ID]), vec![], "its own later start");
+        let seat = seat_of(&agent("claude", "api"));
+        let found = given_back(&["--verbose", "--skip-checks", "--resume", ID]);
+        assert_eq!(found, vec![(seat.clone(), vec!["--skip-checks".to_string()])]);
+        assert_eq!(given_back(&["--resume", ID]), vec![(seat.clone(), vec![])], "one it lacks");
+        let other = given_back(&["--verbose", "--resume", "another"]);
+        assert_eq!(other, vec![(seat, vec!["another".to_string()])], "another conversation");
+    }
+
     /// A backend that starts nothing. `claude` in an existing folder works;
     /// everything else fails the way the real one would.
     #[derive(Default)]
     struct Fake {
         next: u32,
         log: Rc<RefCell<Vec<String>>>,
+        /// Every agent asked for is given back still running.
+        back: bool,
     }
 
     impl AgentBackend for Fake {
+        fn was_running(&self, _: AgentId) -> bool {
+            self.back
+        }
         fn start(&mut self, spec: &AgentSpec, _: Size) -> Result<AgentId, StartError> {
             if spec.folder.to_string_lossy().contains("gone") {
                 return Err(StartError::FolderMissing(spec.folder.clone()));
@@ -2815,6 +2917,23 @@ mod tests {
     fn codex_says(ws: &mut Workspace<Fake>, id: u32, body: &str) {
         // Codex ends its reports this way.
         ws.handle(AgentEvent::Output(AgentId(id), format!("\x1b]7501;{body}\x1b\\").into_bytes()));
+    }
+
+    #[test]
+    fn when_codex_was_started_is_kept_and_one_given_back_still_running_keeps_it() {
+        let opened = |back: bool, since: Option<u64>| {
+            let mut codex = codex_agent("web");
+            codex.other.extend(since.map(|t| (STARTED_AT.to_string(), t.into())));
+            let mut ws = Workspace::new(Fake { back, ..Fake::default() }, SIZE);
+            ws.restore(saved(vec![codex], Some(0)));
+            started_at(&ws.to_saved().agents[0])
+        };
+        assert!(opened(false, Some(5)).is_some_and(|t| t > 1_700_000_000), "started anew: now");
+        assert_eq!(opened(true, Some(5)), Some(5), "given back: when it was started");
+        assert_eq!(opened(true, None), None, "given back, and its start was never kept");
+        let mut ws = Workspace::new(Fake::default(), SIZE);
+        ws.start_placed("claude", vec![], AgentKind::Codex, root("web"), true).unwrap();
+        assert!(started_at(&ws.to_saved().agents[0]).is_some());
     }
 
     #[test]

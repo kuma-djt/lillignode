@@ -130,6 +130,10 @@ pub struct Card {
     /// The proposal's own id (its file's name), where an answer for a
     /// sender that waits is left (see `answer_file`).
     pub proposal: Option<String>,
+    /// What the person answered on it, once they did ("accept",
+    /// "send-back", "choose" and the rest of `Engine::card_reply`): kept
+    /// with the card and shown, so a finished record says it in any browser.
+    pub answer: Option<String>,
 }
 
 impl Card {
@@ -349,6 +353,7 @@ fn card_from(text: &str, now: SystemTime) -> Result<Card, String> {
             ),
         },
         proposal: None,
+        answer: None,
     })
 }
 
@@ -474,6 +479,8 @@ struct KeptCard {
     tied: bool,
     #[serde(default)]
     extra: Option<Value>,
+    #[serde(default)]
+    answer: Option<String>,
 }
 
 /// Whether a card is kept: still for the person to act on, or a finished
@@ -509,6 +516,7 @@ pub fn kept_text(cards: &Cards, tied: &dyn Fn(&Card) -> bool) -> String {
                 why,
                 tied: tied(c),
                 extra: c.extra.clone(),
+                answer: c.answer.clone(),
             })
         })
         .collect();
@@ -569,6 +577,7 @@ pub fn read_kept(state: &Path) -> Result<Vec<(Card, bool)>, String> {
                 seat_proof: None,
                 extra,
                 proposal: None,
+                answer: k.answer.map(clip),
             },
             k.tied,
         ));
@@ -656,6 +665,7 @@ mod tests {
             seat_proof: None,
             extra,
             proposal: Some("p1".into()),
+            answer: None,
         };
         let choice =
             checked_extra(&json!({ "options": ["Keep", "Drop"], "recommended": 0, "wait": true })).unwrap();
@@ -665,7 +675,10 @@ mod tests {
         let cards = Cards {
             cards: vec![
                 card("waits", "you", CardState::Waiting, Some(choice)),
-                card("record", "you", CardState::Dismissed, Some(record)),
+                Card {
+                    answer: Some("accept".into()),
+                    ..card("record", "you", CardState::Dismissed, Some(record))
+                },
                 card("handoff", "c", CardState::NotSent("c had stopped".into()), None),
                 card("gone", "c", CardState::Sent { at: SystemTime::now(), to_label: "c".into() }, None),
                 card("thrown", "c", CardState::Dismissed, None),
@@ -687,6 +700,8 @@ mod tests {
         assert_eq!(waits.extra.as_ref().unwrap()["wait"], false, "its sender's wait ended with the quit");
         assert_eq!(waits.seat_key, None);
         assert_eq!(back[1].0.extra.as_ref().unwrap()["finished"]["path"], "src/x.rs");
+        assert_eq!(back[1].0.answer.as_deref(), Some("accept"), "which answer a record got is kept");
+        assert_eq!(back[0].0.answer, None);
         // A file someone changed is checked as a new card is.
         std::fs::write(dir.join(KEPT), r#"{"cards":[{"id":"x","to":"you","words":"ok","made_at":1,"state":"waiting","extra":{"evil":1}},{"id":"y","to":"c","words":"fine","made_at":1,"state":"held"}]}"#).unwrap();
         assert!(read_kept(&dir)
@@ -765,6 +780,7 @@ mod tests {
             seat_proof: None,
             extra: None,
             proposal: None,
+            answer: None,
         };
         let mut cards = Cards::default();
         for i in 0..MOST_FOR_YOU {
@@ -859,6 +875,7 @@ mod tests {
             seat_proof: None,
             extra: None,
             proposal: None,
+            answer: None,
         };
         for i in 0..MOST_WAITING {
             cards.add(card(i)).unwrap();

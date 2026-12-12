@@ -107,16 +107,26 @@ fn option(line: &str) -> Option<(u32, String)> {
     (!label.is_empty()).then(|| (n, label.to_string()))
 }
 
-/// Whether the agent waits on a menu: numbered options near the bottom of
-/// its screen, one of them marked as the one chosen ("❯ 1. Yes, proceed"),
-/// whether or not the question above them can be read. A numbered list in
+/// `screen` with the lines that only show `typed` back left empty.
+pub fn without(screen: &str, typed: &str) -> String {
+    let shown_back = |l: &&str| {
+        let l = plain(l);
+        !l.is_empty() && typed.contains(&l)
+    };
+    screen.lines().map(|l| if shown_back(&l) { "" } else { l }).collect::<Vec<_>>().join("\n")
+}
+
+/// Whether the agent waits on a menu: options keyed by letters under a
+/// question, or numbered options near the bottom of its screen, one of them
+/// marked as the one chosen ("❯ 1. Yes, proceed"), whether or not the
+/// question above them can be read. A numbered list in
 /// what an agent wrote carries no such mark.
 pub fn asks(screen: &str) -> bool {
     let lines: Vec<&str> = screen.lines().collect();
-    if arrow_menu(&lines).is_some() {
+    let last_text = lines.iter().rposition(|l| !plain(l).is_empty()).unwrap_or(0);
+    if arrow_menu(&lines).is_some() || read_letter_menu(&lines, last_text).is_some() {
         return true;
     }
-    let last_text = lines.iter().rposition(|l| !plain(l).is_empty()).unwrap_or(0);
     let Some(end) = lines.iter().rposition(|l| option(l).is_some()) else { return false };
     if last_text.saturating_sub(end) > NEAR_BOTTOM {
         return false;
@@ -184,6 +194,9 @@ pub fn read(screen: &str) -> Question {
     if let Some(menu) = arrow_menu(&lines) {
         return read_arrow_menu(&lines, menu).unwrap_or_else(unreadable);
     }
+    if let Some(q) = read_letter_menu(&lines, last_text) {
+        return q;
+    }
     // The last option line on the screen, then its block upward from there.
     let Some(end) = lines.iter().rposition(|l| option(l).is_some()) else { return unreadable() };
     if last_text.saturating_sub(end) > NEAR_BOTTOM {
@@ -241,10 +254,15 @@ pub fn read(screen: &str) -> Question {
     let trust = trust_asked(&lines[trust_from..first], &choices);
     let above = first.saturating_sub(QUESTION_WITHIN);
     let q_at = (above..first).rev().find(|i| plain(lines[*i]).ends_with('?'));
-    let q_at = match (q_at, &trust) {
-        (Some(at), _) => at,
-        (None, Some((at, _))) => *at + trust_from,
-        (None, None) => return unreadable(),
+    // With no line that asks, the heading over its options is shown as its words (Codex's update
+    // menu), but the menu is not read with certainty: nothing in it is chosen for the person.
+    let (q_at, certain) = match (q_at, &trust) {
+        (Some(at), _) => (at, true),
+        (None, Some((at, _))) => (*at + trust_from, true),
+        (None, None) => match heading_above(&lines, first) {
+            Some(at) => (at, false),
+            None => return unreadable(),
+        },
     };
     let text = match (&trust, plain(lines[q_at])) {
         // Its question inside a longer sentence: the sentence up to its question mark.
@@ -255,8 +273,10 @@ pub fn read(screen: &str) -> Question {
             .unwrap_or(line),
         (_, line) => line,
     };
-    // Up to six lines above the question, without the rules a box is drawn with.
-    let context: Vec<String> = lines[q_at.saturating_sub(6)..q_at]
+    // Up to six lines above the question, or for a heading the lines under it, without the rules a
+    // box is drawn with.
+    let around = if certain { &lines[q_at.saturating_sub(6)..q_at] } else { &lines[q_at + 1..first] };
+    let context: Vec<String> = around
         .iter()
         .map(|l| plain(l))
         .filter(|l| !l.is_empty() && !l.chars().all(|c| "─╌━═-_~ ".contains(c)))
@@ -277,13 +297,17 @@ pub fn read(screen: &str) -> Question {
         .collect();
     let text = cut(&text);
     let folder = trust.as_ref().and_then(|(_, folder)| folder.clone());
-    let check = crate::handoff::check(&format!(
-        "{}\n{text}\n{}",
-        context.join("\n"),
-        choices.iter().map(|c| format!("{}={}", c.key, c.label)).collect::<Vec<_>>().join("\n")
-    ));
+    let check = if certain {
+        crate::handoff::check(&format!(
+            "{}\n{text}\n{}",
+            context.join("\n"),
+            choices.iter().map(|c| format!("{}={}", c.key, c.label)).collect::<Vec<_>>().join("\n")
+        ))
+    } else {
+        String::new()
+    };
     Question {
-        certain: true,
+        certain,
         text,
         context,
         choices,
@@ -293,6 +317,21 @@ pub fn read(screen: &str) -> Question {
         by_arrows: false,
         cursor: None,
     }
+}
+
+/// The first line of the lines just over a menu's options, set apart by a
+/// blank line or a rule: the heading a menu sits under when no line asks.
+fn heading_above(lines: &[&str], first: usize) -> Option<usize> {
+    let text = |i: usize| {
+        let t = plain(lines[i]);
+        !t.is_empty() && !t.chars().all(|c| "─╌━═-_~╭╮╰╯ ".contains(c))
+    };
+    let from = first.saturating_sub(QUESTION_WITHIN);
+    let mut top = (from..first).rev().find(|i| text(*i))?;
+    while top > from && text(top - 1) {
+        top -= 1;
+    }
+    Some(top)
 }
 
 /// What a question is about when its options are buttons on the agent's own
@@ -524,6 +563,83 @@ fn read_arrow_menu(lines: &[&str], (first, end, at): (usize, usize, usize)) -> O
     })
 }
 
+/// An option keyed by a letter at the end of its line, set apart by
+/// spaces, as Grok Build 2 asks: "Yes, proceed            y". With the
+/// columns its label and its letter stand in.
+fn letter_option(line: &str) -> Option<(char, String, (usize, usize))> {
+    let l = plain(line);
+    let (label, key) = l.rsplit_once("  ")?;
+    let mut k = key.chars();
+    let (Some(c), None) = (k.next(), k.next()) else { return None };
+    let label = label.trim();
+    if !c.is_ascii_lowercase() || label.is_empty() {
+        return None;
+    }
+    let column = |at: usize| line[..at].chars().count();
+    let columns = (column(line.find(label)?), column(line.rfind(c)?));
+    Some((c, label.to_string(), columns))
+}
+
+/// A menu of two or more letter-keyed options in a row near the bottom of
+/// the screen, each letter once, their labels in one column and their
+/// letters in another, with a question above them and no numbered options
+/// below. A menu in the middle of a tall pane is near the bottom too when no
+/// more than one line of text is below it: the program's own line (Grok
+/// Build's version).
+fn read_letter_menu(lines: &[&str], last_text: usize) -> Option<Question> {
+    let end = lines.iter().rposition(|l| letter_option(l).is_some())?;
+    if lines[end + 1..].iter().any(|l| option(l).is_some()) {
+        return None;
+    }
+    let text_below = lines[end + 1..].iter().filter(|l| !plain(l).is_empty()).count();
+    if last_text.saturating_sub(end) > NEAR_BOTTOM && text_below > 1 {
+        return None;
+    }
+    let first = (0..=end).rev().take_while(|i| letter_option(lines[*i]).is_some()).last()?;
+    let found: Vec<_> = lines[first..=end].iter().filter_map(|l| letter_option(l)).collect();
+    let keys: std::collections::HashSet<char> = found.iter().map(|(k, ..)| *k).collect();
+    let aligned = found.iter().all(|f| f.2 == found[0].2);
+    if found.len() < 2 || found.len() > MOST_OPTIONS || keys.len() != found.len() || !aligned {
+        return None;
+    }
+    let numbered: Vec<(u32, String, usize)> =
+        found.iter().enumerate().map(|(i, (_, l, _))| (i as u32 + 1, l.clone(), 0)).collect();
+    let from = first.saturating_sub(TRUST_WITHIN);
+    let trust = trust_asked(&lines[from..first], &numbered);
+    let q_at = (from..first).rev().find(|i| plain(lines[*i]).ends_with('?'))?;
+    let text = cut(&plain(lines[q_at]));
+    let yes: Vec<usize> =
+        found.iter().enumerate().filter(|(_, c)| is_one_time_yes(&c.1)).map(|(i, _)| i).collect();
+    let choices: Vec<Choice> = found
+        .iter()
+        .enumerate()
+        .map(|(i, (k, label, _))| Choice {
+            key: k.to_string(),
+            typed: vec![k.to_string().into_bytes()],
+            label: cut(label),
+            marked: yes.len() == 1 && yes[0] == i,
+            stops_asking: stops_asking(label),
+        })
+        .collect();
+    let folder = trust.as_ref().and_then(|(_, f)| f.clone());
+    let check = crate::handoff::check(&format!(
+        "{}\n{text}\n{}",
+        folder.as_deref().unwrap_or_default(),
+        choices.iter().map(|c| format!("{}={}", c.key, c.label)).collect::<Vec<_>>().join("\n")
+    ));
+    Some(Question {
+        certain: true,
+        text,
+        context: Vec::new(),
+        choices,
+        check,
+        about: trust.as_ref().map(|_| TRUST_FOLDER),
+        folder,
+        by_arrows: false,
+        cursor: None,
+    })
+}
+
 /// Whether the lines above a menu ask to trust a folder: they say trust,
 /// and a folder (or files, a project, a workspace), and the menu is a Yes
 /// and a No. The line it is asked on, counted in `above`, and the folder
@@ -539,25 +655,107 @@ fn trust_asked(above: &[&str], choices: &[(u32, String, usize)]) -> Option<(usiz
         let t = plain(l).to_lowercase();
         t.contains("trust")
             && t.contains('?')
-            && ["folder", "files", "project", "workspace"].iter().any(|w| t.contains(w))
+            && ["folder", "files", "project", "workspace", "directory"].iter().any(|w| t.contains(w))
     })?;
-    let folder = above
+    // The folder written out nearest below the question, else above it. A
+    // Windows path may hold spaces; a line starting with / or ~ may not, so
+    // a sentence or a command is not taken for one.
+    let path = |l: &String| {
+        let b = l.as_bytes();
+        let drive = b.len() > 2 && b[0].is_ascii_alphabetic() && b[1] == b':';
+        (drive && b[2] == b'\\') || (!l.contains(' ') && (drive || l.starts_with('/') || l.starts_with('~')))
+    };
+    let folder = above[at..]
         .iter()
         .map(|l| plain(l))
-        .find(|l| {
-            let b = l.as_bytes();
-            !l.contains(' ')
-                && (l.starts_with('/')
-                    || l.starts_with('~')
-                    || (b.len() > 2 && b[0].is_ascii_alphabetic() && b[1] == b':'))
-        })
+        .find(path)
+        .or_else(|| above[..at].iter().map(|l| plain(l)).find(path))
         .map(|l| cut(&l));
     Some((at, folder))
 }
 
+/// Codex 0.175.0's update menu at its start, as its screen showed it.
+#[cfg(test)]
+pub(crate) const CODEX_UPDATE: &str = "\r\n  Update available \u{b7} 0.175.0 \u{2192} 0.177.0\r\n  Release notes: https://github.com/openai/codex/releases/latest\r\n\r\n\u{203a} 1. Update now (runs `powershell -ExecutionPolicy Bypass -c '$env:CODEX_NON_INTERACTIVE=1; irm https://chatgpt.com/codex/install.ps1 | iex'`)\r\n  2. Skip\r\n  3. Skip until next version\r\n\r\n  enter continue \u{b7} esc skip\r\n";
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Grok Build 2.0.15 in a folder it has not seen: its options are keyed
+    /// by a letter at the end of the line, not numbered.
+    const GROK_TRUST: &str = "  C:\\w\\new-project\n\n\n                                      Do you trust the contents of this directory?\n\n                                            C:\\work\\new-project\n\n                                Grok Build may run or modify contents in this directory,\n                                                 posing security risks.\n\n                                             Yes, proceed                 y\n                                             No, quit                     n\n\n\n                                                                                          Grok Build  2.0.15 [unified]\n";
+
+    #[test]
+    fn grok_builds_trust_question_is_read_with_its_letter_keys() {
+        let q = read(GROK_TRUST);
+        assert!(q.certain, "{q:?}");
+        assert_eq!(q.text, "Do you trust the contents of this directory?");
+        assert_eq!(q.about, Some(TRUST_FOLDER));
+        assert_eq!(q.folder.as_deref(), Some(r"C:\work\new-project"));
+        let got: Vec<(&str, &str, bool)> =
+            q.choices.iter().map(|c| (c.key.as_str(), c.label.as_str(), c.marked)).collect();
+        assert_eq!(got, [("y", "Yes, proceed", true), ("n", "No, quit", false)]);
+        assert_eq!(q.choices[0].typed, vec![b"y".to_vec()]);
+    }
+
+    #[test]
+    fn only_a_whole_letter_keyed_menu_is_read_as_one() {
+        let menu = |rows: &str| read(&format!("Which do you want?\n\n{rows}"));
+        assert!(menu("  Yes, all      y\n  No, quit      n\n").certain);
+        // Lines of prose that end in a lone letter, under a question.
+        assert!(!menu("written by an agent   a\nand more   b\n").certain);
+        // A letter twice, side by side or apart.
+        assert!(!menu("  Yes      y\n  Yeah     y\n").certain);
+        assert!(!menu("  Yes      y\n  No       n\n  Yeah     y\n").certain);
+        // A numbered box below such lines is the question.
+        let q = read("Pick one?\n  Plan      a\n  Plot      b\n\nRun npm test?\n > 1. Yes\n   2. No\n");
+        assert_eq!((q.certain, q.text.as_str()), (true, "Run npm test?"));
+        assert_eq!(q.choices[0].key, "1");
+    }
+
+    #[test]
+    fn the_same_question_about_another_folder_is_another_question() {
+        let other = GROK_TRUST.replace(r"C:\work\new-project", r"C:\work\old-project");
+        assert_ne!(read(GROK_TRUST).check, read(&other).check);
+        assert_eq!(read(GROK_TRUST).check, read(GROK_TRUST).check);
+    }
+
+    /// The same question as a real seat shows it: a pane 41 rows high, the
+    /// question in its middle and Grok Build's own line on its last row, 21
+    /// rows below its options.
+    #[test]
+    fn grok_builds_trust_question_is_read_in_a_tall_pane() {
+        let pad = |n: usize, t: &str| format!("{}{t}", " ".repeat(n));
+        let mut rows = vec![String::new(), pad(2, r"C:\w\new-project")];
+        rows.extend(std::iter::repeat_n(String::new(), 9));
+        rows.push(pad(74, "Do you trust the contents of this directory?"));
+        rows.push(pad(76, r"C:\work\new-project"));
+        rows.push(String::new());
+        rows.push(pad(68, "Grok Build may run or modify contents in this directory,"));
+        rows.push(pad(85, "posing security risks."));
+        rows.push(String::new());
+        rows.push(pad(81, "Yes, proceed                 y"));
+        rows.push(pad(81, "No, quit                     n"));
+        rows.extend(std::iter::repeat_n(String::new(), 20));
+        rows.push(pad(162, "Grok Build  2.0.15 [unified]"));
+        rows.push(String::new());
+        assert_eq!(rows.len(), 41);
+        let q = read(&rows.join("\n"));
+        assert!(q.certain, "{q:?}");
+        assert_eq!(q.about, Some(TRUST_FOLDER));
+        assert_eq!(q.folder.as_deref(), Some(r"C:\work\new-project"));
+        assert_eq!(q.choices.iter().map(|c| c.key.as_str()).collect::<Vec<_>>(), ["y", "n"]);
+        // A folder whose name has a space, as the page makes one from a project's name.
+        let mut spaced = rows.clone();
+        spaced[12] = pad(76, r"C:\work\seats two");
+        assert_eq!(read(&spaced.join("\n")).folder.as_deref(), Some(r"C:\work\seats two"));
+        // Letter-keyed lines high on a screen that has more text below them are not a menu.
+        let mut busy = rows.clone();
+        busy[30] = "an agent wrote this line".into();
+        busy[34] = "and this one".into();
+        assert!(!read(&busy.join("\n")).certain);
+    }
 
     #[test]
     fn claude_codes_permission_box_is_read_word_for_word() {
@@ -719,6 +917,23 @@ mod tests {
         assert!(!read(&old).certain);
         // No options at all.
         assert!(!read("It says it needs you.\n").certain);
+    }
+
+    /// Codex 0.175.0's update menu at its start, as it was seen: no line ends in "?". Its words are
+    /// shown, from the lines over its options; it is not read with certainty, so nothing in it is
+    /// chosen from the page.
+    #[test]
+    fn a_menu_with_no_question_mark_still_shows_its_words() {
+        let q = read(&CODEX_UPDATE.replace("\r\n", "\n"));
+        assert_eq!(q.text, "Update available \u{b7} 0.175.0 \u{2192} 0.177.0");
+        assert_eq!(q.context, ["Release notes: https://github.com/openai/codex/releases/latest"]);
+        assert!(!q.certain, "not certain: no line asks a question");
+        let labels: Vec<&str> = q.choices.iter().map(|c| c.label.as_str()).collect();
+        assert_eq!(labels.len(), 3);
+        assert!(labels[0].starts_with("Update now"), "{labels:?}");
+        assert_eq!(labels[1..], ["Skip", "Skip until next version"]);
+        // A numbered list with nothing over it still has no words.
+        assert_eq!(read("1. Yes\n2. No\n").text, "");
     }
 
     #[test]

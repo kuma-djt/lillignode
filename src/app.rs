@@ -682,6 +682,9 @@ impl<B: AgentBackend> App<B> {
                 for (seat, why) in std::mem::take(&mut engine.ws.untied) {
                     said.push(untied_words(&seat, &why));
                 }
+                for (seat, options) in std::mem::take(&mut engine.ws.other_options) {
+                    said.push(other_options_words(&seat, &options));
+                }
             }
             Err(why) => said.push(format!(
                 "Lillignode has nowhere to save your workspace ({why}). It works, but nothing will \
@@ -3797,6 +3800,9 @@ impl<B: AgentBackend> App<B> {
         for (seat, why) in std::mem::take(&mut self.engine.ws.untied) {
             self.say_first(untied_words(&seat, &why));
         }
+        for (seat, options) in std::mem::take(&mut self.engine.ws.other_options) {
+            self.say_first(other_options_words(&seat, &options));
+        }
         // A lead gnome stopped: said once; the page goes on without it.
         if let Some(why) = self.engine.lead_gnome_stopped() {
             self.say_first(format!("The lead gnomes: {why}. The page goes on without them; start Lillignode again to start them again."));
@@ -4799,6 +4805,17 @@ fn crew_name_problem(name: &str) -> Option<String> {
     None
 }
 
+/// An agent taken back running that Lillignode would not have started that
+/// way, said with what differs and what to do. The options come from outside
+/// this window, so they are cut short and shown without control characters.
+fn other_options_words(seat: &str, options: &[String]) -> String {
+    let shown: String = options.join(" ").chars().filter(|c| !c.is_control()).collect();
+    let which = if shown.is_empty() { String::new() } else { format!(" ({})", fit::clip(&shown, 80)) };
+    format!(
+        "{seat} was still running and was taken back, but it was started with other options than it would be now{which}. If you changed its options or Lillignode's settings since, that is why. If not, another program may have started it: close it and start it again."
+    )
+}
+
 /// An agent whose proposals are not tied to its seat, said with why and
 /// what to do.
 fn untied_words(seat: &str, why: &crate::workspace::Untied) -> String {
@@ -4819,7 +4836,7 @@ fn untied_words(seat: &str, why: &crate::workspace::Untied) -> String {
             "{not}: it is still running in the background host, and a second start of a running seat gets no key. They still wait for you. Close it, then start it again."
         ),
         Untied::Refused => format!(
-            "{seat}'s connector was not given its key, so its proposals are not tied. Start it again; if it happens again, the agent may start its tools outside its own process (a launcher that exits, a container or WSL)."
+            "{seat}: a program asked for its key from outside it and was refused. If its tools stop proposing, start it again; if this comes back, it may start its tools outside its own process (a launcher that exits, a container or WSL)."
         ),
     }
 }
@@ -4846,6 +4863,15 @@ mod tests {
             assert!(!said.contains("  ") && said.ends_with('.'), "{why:?}: {said}");
         }
     }
+
+    #[test]
+    fn other_options_are_shown_short_and_without_control_characters() {
+        let said = other_options_words("tr (shop)", &["--skip\u{1b}[2J".into(), "x".repeat(300)]);
+        assert!(said.starts_with("tr (shop) was still running") && said.contains("(--skip[2J x"), "{said}");
+        assert!(said.chars().count() < 450 && !said.chars().any(char::is_control), "{said}");
+        assert!(other_options_words("tr (shop)", &[]).contains("would be now. If"));
+    }
+
     use crate::workspace::Restored;
     use std::cell::RefCell;
     use std::rc::Rc;

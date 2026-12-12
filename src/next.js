@@ -8,7 +8,7 @@
   const $ = (id) => document.getElementById(id);
   const h = (tag, cls, words) => { const e = document.createElement(tag); if (cls) e.className = cls; if (words !== undefined) e.textContent = words; return e; };
   const svg = (html) => { const t = document.createElement("template"); t.innerHTML = html.trim(); return t.content.firstChild; };
-  const { C, SIGN, WORD, PROG, HAT, MARK, progOf, progOfRuns, progOfName, stateOf, useKinds, kindOf: rowOf, kindNamed, kindList, runsOf } = window.LG_SIGNS;
+  const { C, SIGN, WORD, PROG, HAT, MARK, progOf, progOfRuns, progOfName, stateOf, useKinds, kindOf: rowOf, kindNamed, kindList, runsOf, modelWord } = window.LG_SIGNS;
 
   function sign(s) { const e = h("span", "sg" + (s === "work" ? " work" : s === "start" ? " start" : "")); e.title = WORD[s]; e.append(svg(SIGN[s])); return e; }
   // A project is its full folder path, never its last name: two folders called "work" are two projects.
@@ -148,17 +148,6 @@
     if (seenRecs === null) seenRecs = new Set(cards.map((c) => c.id));
     // Only ids still on the record are kept, so the list never grows past it.
     try { localStorage.setItem(SEEN_KEY, JSON.stringify(cards.map((c) => c.id).filter((id) => seenRecs.has(id)))); } catch (_) {}
-  }
-  // What this page answered on a record, kept in this browser like what was seen: the state says only that it
-  // was put away, and opening one puts it away too, so accepted and sent back are known only where they were done.
-  const ANSWERED_KEY = "lillignode.answered";
-  const answered = (() => { try { return JSON.parse(localStorage.getItem(ANSWERED_KEY) || "{}"); } catch (_) { return {}; } })();
-  function keepAnswer(c, action, heard) {
-    if (!heard || heard.outcome !== "sent") return;
-    answered[c.id] = action;
-    const ids = new Set((state && state.handoffs ? state.handoffs.cards : []).map((x) => x.id));
-    for (const id of Object.keys(answered)) if (!ids.has(id)) delete answered[id];
-    try { localStorage.setItem(ANSWERED_KEY, JSON.stringify(answered)); } catch (_) {}
   }
   function markSeen(c) { if (!isNew(c)) return; seenRecs.add(c.id); keepSeen(); boardSign = ""; drawBoard(); drawHeader(); }
   const newCount = (scope) => (state && state.handoffs ? state.handoffs.cards.filter((c) => isNew(c) && cardIn(c, scopeOf(scope))).length : 0);
@@ -821,19 +810,10 @@
     if (paneKeys.queue.length > 200) paneFlush();
     else if (!paneKeys.timer) paneKeys.timer = setTimeout(paneFlush, 40);
   });
-  // Who makes the agent, and its model: always shown. The model only as a real source says it: the
-  // agent's own options, environment or settings file, or its own conversation record (the model
-  // that wrote its latest reply), else its start banner, labelled so. Where none says, "model not reported".
-  // The model: as read. Before the start banner of a kind that shows one has been read (or while any agent is
-  // starting), "starting", never "not reported". Stopped with none ever read: nothing. The engine
-  // keeps the last model read after an agent stops.
-  const modelWord = (a) => {
-    // By its name as people read it ("Fable 5.2"); About keeps what was read, and where.
-    if (a.model) return a.model_name || a.model;
-    if (!a.running) return "";
-    if (a.state === "starting" || (rowOf(a).banner && !a.agent_version)) return "starting";
-    return "model not reported";
-  };
+  // Who makes the agent, and its model: always shown, in the one words signs.js gives it.
+  // What a seat that needs you waits for: what it said, else the question read on its screen.
+  // Its report's kind, but for "question": then the question's own words, when they are read.
+  const waitsFor = (a) => (a.needs !== "question" && a.needs) || (a.needs_you && a.question && a.question.text) || a.needs || "";
   const modelLine = (a) => [a.vendor, modelWord(a)].filter(Boolean).join(" · ");
   // What the program of this agent's kind said about itself when Lillignode started (its sign-in).
   const kindOf = (a) => (teams && teams.agents ? teams.agents.find((x) => x.name === a.kind_name) : null) || {};
@@ -1169,10 +1149,10 @@
     if (f && state.handoffs && state.handoffs.token) {
       const acts = h("div", "acts");
       // The record sits above the Board, so nothing moves under its buttons: they are taken at once.
-      if (waitsOnYou(c)) acts.append(btn("Accept", "pri", () => hand({ action: "accept", id: c.id, check: c.check }, true).then((heard) => { keepAnswer(c, "accept", heard); closeReview(); })));
+      if (waitsOnYou(c)) acts.append(btn("Accept", "pri", () => hand({ action: "accept", id: c.id, check: c.check }, true).then(closeReview)));
       acts.append(btn("Send back", "sec", () => {
         const box = h("textarea"); box.placeholder = "What to change (optional)"; box.maxLength = 2000;
-        const go = btn("Send back", "pri", () => hand({ action: "send-back", id: c.id, check: c.check, words: box.value }, true).then((heard) => { keepAnswer(c, "send-back", heard); closeReview(); }));
+        const go = btn("Send back", "pri", () => hand({ action: "send-back", id: c.id, check: c.check, words: box.value }, true).then(closeReview));
         const row = h("div", "acts"); row.append(go, btn("Cancel", "qui", closeReview));
         acts.replaceWith(box, row); box.focus();
       }));
@@ -1208,7 +1188,7 @@
     const heardAgo = since(a.reported_at != null ? a.reported_at : a.text_changed_at);
     for (const [label, value] of [
       ["Made by", a.vendor || "not said"],
-      ["Model", a.model ? a.model + (a.model_from ? " (read from " + a.model_from + ")" : "") : "not reported"],
+      ["Model", a.model ? a.model + (a.model_from ? " (read from " + a.model_from + ")" : "") : modelWord(a) || "not read"],
       ["Kind", (a.kind_name || "a program") + (a.agent_version ? " " + a.agent_version + " (read from its start banner)" : "")],
       ["Plan", a.plan ? a.plan + " (read from its start banner)" : "not shown"],
       ["Permission mode", a.permission_mode ? a.permission_mode + " (read from " + a.permission_mode_from + ")" : "not shown on its screen"],
@@ -1665,8 +1645,8 @@
     const agents = state.agents.filter((a) => agentIn(a, scope) && stateOf(a) === "done" && !wrote.has(a.key)).map((a) => ({ agent: a, at: a.reported_at || a.text_changed_at }));
     return [...recs, ...agents].sort((x, y) => (y.at || 0) - (x.at || 0));
   }
-  // A record's mark, in the text's colour: unread, opened, accepted here, sent back here. Nothing stopped is in
-  // Done, so it has no mark here.
+  // A record's mark, in the text's colour: unread, opened, accepted, sent back. Which answer it got is
+  // Lillignode's, so the mark is the same in any browser. Nothing stopped is in Done, so it has no mark here.
   const g16 = (d) => '<svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + d + "</svg>";
   const MARK_OF = {
     new: ['<svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="4.5" fill="currentColor"/></svg>', "Not opened yet"],
@@ -1675,7 +1655,7 @@
     back: [g16('<path d="M6.2 4.6H10a3 3 0 0 1 0 6H5.4"/><path d="M8 2.4 5.8 4.6 8 6.8"/>'), "Sent back"],
   };
   function recMark(c) {
-    const kind = isNew(c) ? "new" : { accept: "accepted", "send-back": "back" }[answered[c.id]] || "seen";
+    const kind = isNew(c) ? "new" : { accept: "accepted", "send-back": "back" }[c.answer] || "seen";
     const m = h("span", "mk"); m.dataset.mark = kind; m.title = MARK_OF[kind][1]; m.append(svg(MARK_OF[kind][0])); return m;
   }
   function donePanel(items) {
@@ -1968,7 +1948,10 @@
       // Its own screen, for a closer look: quiet, beside the answer, never instead of it.
       const look = h("div", "acts"); const open = btn("Open " + a.name, "qui", () => openToAnswer(a.key)); open.title = "Show " + a.name + "'s pane"; look.append(open); card.append(look);
     } else {
-      card.append(h("p", "d", (a.words ? a.words + ". " : "") + "Lillignode could not read its options with certainty."));
+      // Its words are shown where they are read, though its options are not certain enough to offer.
+      const read = q && q.text;
+      if (read) card.append(h("div", "quote", [q.text, ...(q.context || [])].join("\n")));
+      card.append(h("p", "d", (a.words && !read ? a.words + ". " : "") + "Lillignode could not read its options with certainty."));
       const acts = h("div", "acts"); const open = btn("Open " + a.name, "pri", () => openToAnswer(a.key)); open.title = "Show " + a.name + "'s pane, ready for you to answer there"; acts.append(open); card.append(acts);
     }
     return card;
@@ -3862,13 +3845,13 @@
       const sp = sprite.ready(TILE_SPRITE);
       if (sp) t.art.style.height = sp.h + 8 + "px";
       const s = stateOf(a);
-      const sig = JSON.stringify([a.name, a.lead, s, a.vendor, a.model, a.words, a.needs, short(since(a.reported_at != null ? a.reported_at : a.text_changed_at))]);
+      const sig = JSON.stringify([a.name, a.lead, s, a.vendor, a.model, a.words, waitsFor(a), short(since(a.reported_at != null ? a.reported_at : a.text_changed_at))]);
       if (sig !== t.sig) {
         t.sig = sig;
         t.el.className = "gtile st-" + s; // prefixed: "need" and "work" are other things' classes
         const who = h("span", "who"); who.append(ico(progOf(a), a.lead), h("span", "nm", a.name), h("span", "grow"), h("span", "age", short(since(a.reported_at != null ? a.reported_at : a.text_changed_at))), sign(s));
         const parts = [who, h("span", "vend" + (a.model ? "" : " nr"), modelLine(a))];
-        if (["need", "stop", "exit", "unknown", "start"].includes(s)) parts.push(h("span", "word " + s, s === "need" ? "Needs you" + (a.needs ? ": " + a.needs : "") : WORD[s]));
+        if (["need", "stop", "exit", "unknown", "start"].includes(s)) parts.push(h("span", "word " + s, s === "need" ? "Needs you" + (waitsFor(a) ? ": " + waitsFor(a) : "") : WORD[s]));
         t.body.replaceChildren(...parts);
         t.el.title = a.label + ": " + (a.words || WORD[s]);
       }

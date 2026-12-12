@@ -17,6 +17,7 @@
 //!
 //! Anything not read is Unknown with the reason, never zero.
 
+use crate::state::SavedAgent;
 use serde_json::{json, Value};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -439,49 +440,72 @@ fn codex_files(sessions: &Path) -> Vec<PathBuf> {
     files.into_iter().take(CODEX_FILES).map(|(_, p)| p).collect()
 }
 
-/// The model a Codex seat started in `folder` runs: the newest turn Codex
-/// recorded for that folder in its newest session files. Codex names its
-/// model there even when its settings name none.
-pub fn codex_model(home: &Path, folder: &Path) -> Option<String> {
-    let same = |cwd: &str| {
-        let plain = |p: &Path| p.display().to_string().trim_end_matches(['\\', '/']).to_lowercase();
-        plain(Path::new(cwd)) == plain(folder)
-    };
-    codex_files(&home.join("sessions")).iter().find_map(|f| {
-        tail(f)?.lines().rev().filter(|l| l.contains("\"turn_context\"")).find_map(|l| {
-            let v: Value = serde_json::from_str(l).ok()?;
-            let p = &v["payload"];
-            (v["type"] == "turn_context" && p["cwd"].as_str().is_some_and(same))
-                .then(|| short(&p["model"]))?
-        })
+/// The model a Codex seat runs, and where it was read: the one its screen
+/// names, which is there from its start and follows a change; else its
+/// newest turn in its own session file, read only when it is `alone` in
+/// its folder.
+pub fn codex_model(
+    home: &Path,
+    seat: &SavedAgent,
+    screen: &str,
+    alone: bool,
+) -> Option<(String, &'static str)> {
+    if let Some(shown) = codex_screen_model(screen, &seat.folder) {
+        return Some((shown, "its own screen"));
+    }
+    let (_, file) = alone.then(|| codex_session(home, seat).ok())??;
+    tail(&file)?.lines().rev().filter(|l| l.contains("\"turn_context\"")).find_map(|l| {
+        let v: Value = serde_json::from_str(l).ok()?;
+        (v["type"] == "turn_context")
+            .then(|| short(&v["payload"]["model"]))?
+            .map(|m| (m, "its own session file"))
     })
 }
 
-/// The newest of Codex's session files begun in `folder`, with its
-/// session id: the first line of each names its folder and id.
-pub fn codex_session(home: &Path, folder: &Path) -> Option<(String, PathBuf)> {
-    let same = |cwd: &str| {
-        let plain = |p: &Path| p.display().to_string().trim_end_matches(['\\', '/']).to_lowercase();
-        plain(Path::new(cwd)) == plain(folder)
-    };
-    codex_files(&home.join("sessions")).into_iter().find_map(|f| {
+/// A folder as two writings of it compare: no case, no separator at its end.
+fn folded(folder: &str) -> String {
+    folder.trim().trim_end_matches(['\\', '/']).to_lowercase()
+}
+
+/// A Codex seat's own session file, with its session id: the one it was
+/// asked to continue, or begun in its folder since it was started. The
+/// first line of each names its folder, its id and when it began. With more
+/// than one, or no start time kept, whose is whose is not known.
+pub fn codex_session(home: &Path, seat: &SavedAgent) -> Result<(String, PathBuf), String> {
+    let since = crate::workspace::started_at(seat);
+    let folder = folded(&seat.folder.display().to_string());
+    let mut own = codex_files(&home.join("sessions")).into_iter().filter_map(|f| {
         let mut first = String::new();
         let file = std::fs::File::open(&f).ok()?;
         std::io::BufRead::read_line(&mut std::io::BufReader::new(file.take(MOST_INPUT)), &mut first).ok()?;
         let v: Value = serde_json::from_str(first.trim()).ok()?;
         let p = &v["payload"];
-        (v["type"] == "session_meta" && p["cwd"].as_str().is_some_and(same)).then(|| {
-            short(&p["id"]).filter(|id| crate::workspace::is_conversation_id(id)).map(|id| (id, f))
-        })?
-    })
+        let id = short(&p["id"]).filter(|id| crate::workspace::is_conversation_id(id))?;
+        let its_own = seat.conversation.as_ref() == Some(&id)
+            || since.is_some_and(|since| when(&v["timestamp"]).is_some_and(|began| began >= since));
+        (v["type"] == "session_meta" && p["cwd"].as_str().is_some_and(|cwd| folded(cwd) == folder) && its_own)
+            .then_some((id, f))
+    });
+    match (own.next(), own.next()) {
+        (Some(one), None) => Ok(one),
+        (Some(_), Some(_)) => Err(
+            "Codex has begun more than one conversation in this folder since this one started, so whose is whose is not known"
+                .into(),
+        ),
+        (None, _) if since.is_none() => Err(
+            "Lillignode did not keep when this Codex started, so which conversation is its own is not known".into(),
+        ),
+        (None, _) => Err(
+            "Codex has no session file for this conversation yet: it writes one after its first answer".into(),
+        ),
+    }
 }
 
-/// The tokens a Codex conversation begun in `folder` has run: the
+/// The tokens a Codex seat's conversation has run: the
 /// `total_token_usage.total_tokens` of the newest `token_count` line of its
-/// newest session file there.
-pub fn codex_tokens(home: &Path, folder: &Path) -> Result<u64, String> {
-    let (_, file) = codex_session(home, folder)
-        .ok_or_else(|| "Codex has no session file for this folder yet".to_string())?;
+/// own session file.
+pub fn codex_tokens(home: &Path, seat: &SavedAgent) -> Result<u64, String> {
+    let (_, file) = codex_session(home, seat)?;
     let text = tail(&file).ok_or_else(|| "Codex's session file could not be read".to_string())?;
     text.lines()
         .rev()
@@ -494,11 +518,15 @@ pub fn codex_tokens(home: &Path, folder: &Path) -> Result<u64, String> {
         .ok_or_else(|| "Codex has not counted this conversation's tokens yet".to_string())
 }
 
-/// The tokens a Grok Build conversation has run: `session.totalTokens` in
-/// its own `usage.json`, in the folder named by the conversation's id.
+/// The tokens a Grok Build conversation has run. Grok Build 2 counts in its
+/// daemon log (`grok2_turn`); Grok Build 1 in its own `usage.json`, in the
+/// folder named by the conversation's id, as `session.totalTokens`.
 pub fn grok_tokens(home: &Path, id: &str) -> Result<u64, String> {
     if !crate::workspace::is_conversation_id(id) {
-        return Err("Lillignode gave this Grok Build no conversation id".into());
+        return Err(NO_GROK_ID.into());
+    }
+    if is_grok2(home) {
+        return grok2_turn(home, id).map(|t| t.used);
     }
     let sessions = home.join("sessions");
     let found = std::fs::read_dir(&sessions)
@@ -515,17 +543,143 @@ pub fn grok_tokens(home: &Path, id: &str) -> Result<u64, String> {
         .ok_or_else(|| "Grok Build's usage file was not in the shape Lillignode reads".to_string())
 }
 
-/// The model Grok Build last said it runs: its log's newest
+/// The model Grok Build 1 last said it runs: its log's newest
 /// `model changed` line, which it writes when it starts and on a change.
-pub fn grok_model(home: &Path) -> Option<String> {
+/// A line from before `since`, when the seat started, is not its own.
+pub fn grok_model(home: &Path, since: Option<u64>) -> Option<String> {
+    if is_grok2(home) {
+        return None;
+    }
     tail(&home.join("logs").join("unified.jsonl"))?
         .lines()
         .rev()
         .filter(|l| l.contains("\"model changed\""))
         .find_map(|l| {
             let v: Value = serde_json::from_str(l).ok()?;
-            (v["msg"] == "model changed").then(|| short(&v["ctx"]["model"]))?
+            (v["msg"] == "model changed" && when(&v["ts"])? >= since?).then(|| short(&v["ctx"]["model"]))?
         })
+}
+
+/// Why a Grok Build seat's files cannot be found.
+pub const NO_GROK_ID: &str = "Lillignode gave this Grok Build no conversation id";
+
+/// What Grok Build 2 last counted for one conversation.
+#[derive(Clone, Debug, PartialEq)]
+pub struct GrokTurn {
+    /// Its model, as it names it ("grok-4.7").
+    pub model: String,
+    /// The tokens its conversation holds now.
+    pub used: u64,
+    /// Its context window, in tokens.
+    pub window: u64,
+}
+
+/// How many of Grok Build 2's newest daemon logs are looked in.
+const GROK_LOGS: usize = 24;
+
+/// The longest of them that is read: each is read whole or not at all.
+const GROK_LOG_MOST: u64 = 16 * 1024 * 1024;
+
+/// What Grok Build 2 writes before an id that is not a conversation's: a
+/// request's, a turn's, or a tool call's and the file of what it answered.
+const NOT_CONVERSATIONS: [&str; 8] =
+    ["requestId", "RequestId", "reqId", "turnId", "generationUUID", "\"call", "nfc", "agent-tools"];
+
+/// The conversations a Grok Build 2 daemon log may serve: every id in it,
+/// however it is written, but those only ever named as something else.
+fn named_conversations(text: &str) -> std::collections::BTreeSet<String> {
+    text.match_indices('-')
+        .filter_map(|(dash, _)| {
+            let at = dash.checked_sub(8)?;
+            let id = text.get(at..at + 36)?.to_lowercase();
+            let before = text[..at].trim_end_matches(['"', ':', ' ', '=', '\\', '/', '-', '_']);
+            (crate::workspace::is_conversation_id(&id)
+                && !NOT_CONVERSATIONS.iter().any(|mark| before.ends_with(mark)))
+            .then_some(id)
+        })
+        .collect()
+}
+
+/// Whether Grok Build 2 runs here: it keeps a folder of its own for its
+/// daemon. Grok Build 1's files stay beside it after an upgrade, and none
+/// of their figures is then current.
+pub fn is_grok2(home: &Path) -> bool {
+    home.join("agent-host").is_dir()
+}
+
+/// Grok Build 2's newest token line for conversation `id`: in the newest
+/// of its daemon logs (`<home>/agent-host/daemon-logs`) that names that
+/// conversation. Its token lines name none, so a log that may serve another
+/// too, or is too long to read whole, gives nothing.
+pub fn grok2_turn(home: &Path, id: &str) -> Result<GrokTurn, String> {
+    if !crate::workspace::is_conversation_id(id) {
+        return Err(NO_GROK_ID.into());
+    }
+    let dir = home.join("agent-host").join("daemon-logs");
+    let mut logs: Vec<(SystemTime, PathBuf)> = std::fs::read_dir(&dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| (e.metadata().and_then(|m| m.modified()).unwrap_or(UNIX_EPOCH), e.path()))
+        .filter(|(_, p)| p.extension().is_some_and(|x| x == "log"))
+        .collect();
+    logs.sort_by_key(|l| std::cmp::Reverse(l.0));
+    for (_, log) in logs.into_iter().take(GROK_LOGS) {
+        if std::fs::metadata(&log).map_or(true, |m| m.len() > GROK_LOG_MOST) {
+            return Err("Grok Build's newest log is too long to tell whose count is whose".into());
+        }
+        let Ok(bytes) = std::fs::read(&log) else { continue };
+        let text = String::from_utf8_lossy(&bytes);
+        let named = named_conversations(&text);
+        if !named.contains(id) {
+            continue;
+        }
+        if named.len() > 1 {
+            return Err(
+                "Grok Build's log for this conversation may also serve another, so which figures are its own is not known"
+                    .into(),
+            );
+        }
+        let counted = || text.lines().rev().filter(|l| l.contains("Setting token details"));
+        let turn = counted().find_map(|l| {
+            let v: Value = serde_json::from_str(&l[l.find('{')?..]).ok()?;
+            Some(GrokTurn {
+                model: short(&v["modelName"])?,
+                used: v["usedTokens"].as_u64()?,
+                window: v["maxTokens"].as_u64()?,
+            })
+        });
+        return turn.ok_or_else(|| {
+            if counted().next().is_some() {
+                return "Grok Build's log was not in the shape Lillignode reads".into();
+            }
+            "Grok Build has not counted this conversation's tokens yet: it does after its first answer".into()
+        });
+    }
+    Err("Grok Build has written nothing for this conversation yet: it does after its first answer".into())
+}
+
+/// The model Codex shows on its own last lines for `folder`:
+/// "GPT-6.2-Sol default \u{b7} C:\\work", its reasoning effort dropped. The
+/// folder may be written from the home folder (`~`), and more may follow it.
+pub fn codex_screen_model(screen: &str, folder: &Path) -> Option<String> {
+    let want = [folder.display().to_string(), crate::agent_settings::shown_path(folder)].map(|f| folded(&f));
+    screen.lines().rev().find_map(|l| {
+        let mut parts = l.trim().split(" \u{b7} ");
+        let (left, right) = (parts.next()?, parts.next()?);
+        if !want.contains(&folded(right)) {
+            return None;
+        }
+        let mut words: Vec<&str> = left.split_whitespace().collect();
+        if words.len() > 1
+            && words.last().is_some_and(|w| {
+                ["default", "none", "minimal", "low", "medium", "high", "xhigh", "max"].contains(w)
+            })
+        {
+            words.pop();
+        }
+        (words.len() == 1 && words[0].len() <= 60).then(|| words[0].to_string())
+    })
 }
 
 // ---------- Grok Build: its log ----------
@@ -534,6 +688,13 @@ pub fn grok_model(home: &Path) -> Option<String> {
 /// `<home>/logs/unified.jsonl`. Only `creditUsagePercent` and
 /// `currentPeriod` are read; any other shape is Unknown.
 pub fn grok_plan(home: &Path) -> Plan {
+    // Before any older line: Grok Build 2 writes no plan figure to a log.
+    if is_grok2(home) {
+        return Plan::Unknown(
+            "Grok Build 2 does not write its plan's use where Lillignode can read it: /usage in its pane shows it"
+                .into(),
+        );
+    }
     let log = home.join("logs").join("unified.jsonl");
     let Some(text) = tail(&log) else {
         return Plan::Unknown("Grok Build has no log here, so it has not reported its plan".into());
@@ -830,66 +991,206 @@ mod tests {
     }
 
     #[test]
-    fn a_codex_seats_model_is_its_folders_newest_turn() {
-        let home = temp("codex-model");
+    fn a_codex_seats_model_and_tokens_are_its_own_session_files() {
+        let home = temp("codex-own");
         let work = home.join("Work");
-        assert_eq!(codex_model(&home, &work), None, "no session files: not reported");
         let day = home.join("sessions").join("2026").join("12").join("08");
         std::fs::create_dir_all(&day).unwrap();
-        let turn = |cwd: &Path, model: &str| {
-            let cwd = serde_json::to_string(&cwd.display().to_string()).unwrap();
-            format!(
-                r#"{{"timestamp":"2026-12-08T06:13:00Z","type":"turn_context","payload":{{"cwd":{cwd},"model":"{model}"}}}}"#
-            )
+        let cwd = serde_json::to_string(&work.display().to_string()).unwrap();
+        let session = |id: &str, began: &str, model: &str, tokens: u64| {
+            let text = [
+                format!(r#"{{"timestamp":"{began}","type":"session_meta","payload":{{"id":"{id}","cwd":{cwd}}}}}"#),
+                r#"{"timestamp":"2026-12-08T09:00:00Z","type":"turn_context","payload":{"model":"gpt-first"}}"#.into(),
+                format!(r#"{{"timestamp":"2026-12-08T09:00:00Z","type":"turn_context","payload":{{"model":"{model}"}}}}"#),
+                r#"{"type":"event_msg","payload":{"type":"token_count","info":{"total_token_usage":{"total_tokens":1}}}}"#.into(),
+                format!(r#"{{"type":"event_msg","payload":{{"type":"token_count","info":{{"total_token_usage":{{"input_tokens":1,"total_tokens":{tokens}}}}}}}}}"#),
+            ];
+            std::fs::write(day.join(format!("rollout-{id}.jsonl")), text.join("\n") + "\n").unwrap();
         };
-        let elsewhere = home.join("other");
-        let text = format!(
-            "{}\n{}\n{}\n",
-            turn(&work, "gpt-old"),
-            turn(&work, "gpt-6.2-sol"),
-            turn(&elsewhere, "gpt-x")
+        let (old, own, other) = (
+            "01a25448-b4ad-7422-8cef-0611bdb0d1e5",
+            "01a25448-b4ad-7422-8cef-0611bdb0d1e6",
+            "01a25448-b4ad-7422-8cef-0611bdb0d1e7",
         );
-        std::fs::write(day.join("rollout-2026-12-08T00-13-00-a.jsonl"), text).unwrap();
-        assert_eq!(codex_model(&home, &work).as_deref(), Some("gpt-6.2-sol"), "its own folder's newest turn");
+        let seat = |folder: &Path, since: Option<&str>, conversation: Option<&str>| SavedAgent {
+            name: "Codex".into(),
+            command: "codex".into(),
+            kind: Some("codex".into()),
+            args: vec![],
+            folder: folder.to_path_buf(),
+            conversation: conversation.map(String::from),
+            other: since
+                .map(|t| (crate::workspace::STARTED_AT.to_string(), rfc3339(t).unwrap().into()))
+                .into_iter()
+                .collect(),
+        };
+        let since = Some("2026-12-08T08:00:00Z");
+        let fresh = seat(&work, since, None);
+        let model = |s: &SavedAgent| codex_model(&home, s, "", true).map(|(m, _)| m);
+        assert!(codex_tokens(&home, &fresh).is_err(), "no session file: not known");
+
+        // An earlier conversation in the same folder is not this seat's.
+        session(old, "2026-12-08T07:59:59Z", "gpt-old", 999);
+        assert_eq!(model(&fresh), None);
+        assert!(codex_tokens(&home, &fresh).unwrap_err().contains("after its first answer"));
+        let screen = format!("  gpt-new high \u{b7} {}\n", work.display());
+        let shown = Some(("gpt-new".to_string(), "its own screen"));
+        assert_eq!(codex_model(&home, &fresh, &screen, true), shown);
+        // It is the seat's own once the seat was asked to continue it.
+        let asked = seat(&work, since, Some(old));
+        assert_eq!((model(&asked).as_deref(), codex_tokens(&home, &asked)), (Some("gpt-old"), Ok(999)));
+
+        // Its own, begun since it was started: the newest turn and count.
+        session(own, "2026-12-08T08:00:00Z", "gpt-6.2-sol", 16933);
+        assert_eq!(model(&fresh).as_deref(), Some("gpt-6.2-sol"));
+        assert_eq!(codex_tokens(&home, &fresh), Ok(16933));
+        assert_eq!(codex_session(&home, &fresh).map(|(id, _)| id).as_deref(), Ok(own));
         let other_case = PathBuf::from(work.display().to_string().to_uppercase());
-        assert_eq!(
-            codex_model(&home, &other_case).as_deref(),
-            Some("gpt-6.2-sol"),
-            "the same folder written another way"
-        );
-        assert_eq!(codex_model(&home, &home.join("none")), None, "no turn in that folder");
+        assert_eq!(codex_tokens(&home, &seat(&other_case, since, None)), Ok(16933), "written another way");
+        assert!(codex_tokens(&home, &seat(&home.join("elsewhere"), since, None)).is_err());
+        assert_eq!(codex_model(&home, &fresh, "", false), None, "another Codex works there");
+        assert_eq!(codex_model(&home, &fresh, &screen, true), shown, "its screen is asked first");
+        // Started before its start was kept.
+        assert!(codex_tokens(&home, &seat(&work, None, None)).unwrap_err().contains("did not keep"));
+
+        // Two begun since: whose is whose is not known.
+        session(other, "2026-12-08T08:30:00Z", "gpt-other", 5);
+        assert_eq!(model(&fresh), None);
+        assert!(codex_tokens(&home, &fresh).unwrap_err().contains("more than one"));
         let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
-    fn codex_tokens_are_its_folders_newest_session_count() {
-        let home = temp("codex-tokens");
-        let work = home.join("Work");
-        assert!(codex_tokens(&home, &work).is_err(), "no session file: not known");
-        let day = home.join("sessions").join("2026").join("12").join("08");
-        std::fs::create_dir_all(&day).unwrap();
-        let cwd = serde_json::to_string(&work.display().to_string()).unwrap();
-        let id = "01a25448-b4ad-7422-8cef-0611bdb0d1e5";
-        let meta = format!(
-            r#"{{"timestamp":"2026-12-08T06:13:02Z","type":"session_meta","payload":{{"id":"{id}","cwd":{cwd}}}}}"#
-        );
-        let count = |n: u64| {
+    fn grok_build_2s_model_and_tokens_are_its_own_daemon_log_for_that_conversation_alone() {
+        let home = temp("grok2");
+        let id = "1f0c2b6e-2d7b-4c1a-9a43-5e3f7c9d2a10";
+        let other = "2a1d3c7f-3e8c-4d2b-8b54-6f4a8d0e3b21";
+        assert!(grok2_turn(&home, id).is_err(), "no daemon logs: not known");
+        let logs = home.join("agent-host").join("daemon-logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        let tokens = |model: &str, used: u64| {
             format!(
-                r#"{{"timestamp":"2026-12-08T06:14:00Z","type":"event_msg","payload":{{"type":"token_count","info":{{"total_token_usage":{{"input_tokens":1,"total_tokens":{n}}}}}}}}}"#
+                "debug @anysphere/agent: Setting token details for client token ring {{\"loop\":\"local_loop\",\"modelName\":\"{model}\",\"usedTokens\":{used},\"maxTokens\":256000,\"inputTokens\":1,\"outputTokens\":2}}\n"
             )
         };
+        // As Grok Build 2.0.15 writes it: the session named, then a token line per turn.
+        let mine = format!(
+            "[hostStorage] seeded host-native storage for session {id} (0 piece(s) copied)\n{}agent-host:storage: Turn terminal blob reads {{\"sessionId\":\"{id}\",\"turnId\":\"x\"}}\n{}",
+            tokens("grok-4.7", 30000),
+            tokens("grok-4.7", 37822)
+        );
+        std::fs::write(logs.join("daemon-1-a.log"), &mine).unwrap();
+        let t = grok2_turn(&home, id).unwrap();
+        assert_eq!((t.model.as_str(), t.used, t.window), ("grok-4.7", 37822, 256000), "its newest turn");
+        assert!(grok2_turn(&home, other).is_err(), "another conversation's log is not read for it");
+        // Its count under another name: not read, and not said to be yet to come.
+        std::fs::write(logs.join("daemon-1-a.log"), mine.replace("usedTokens", "used")).unwrap();
+        assert!(grok2_turn(&home, id).unwrap_err().contains("not in the shape"));
+        // A log naming two conversations: whose token line is whose is not known, so it is not read.
+        std::fs::write(logs.join("daemon-1-a.log"), format!("{mine}[grok-host-server] session {other}: x\n"))
+            .unwrap();
+        assert!(grok2_turn(&home, id).is_err());
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    /// A daemon log that may serve another conversation, however it writes that one's
+    /// id and wherever in the log it names it, is no seat's own.
+    #[test]
+    fn a_grok_build_2_log_that_may_serve_another_conversation_is_not_read() {
+        let home = temp("grok2-others");
+        let (id, other) = ("1f0c2b6e-2d7b-4c1a-9a43-5e3f7c9d2a10", "2a1d3c7f-3e8c-4d2b-8b54-6f4a8d0e3b21");
+        let logs = home.join("agent-host").join("daemon-logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        let count =
+            "Setting token details {\"modelName\":\"THEIRS\",\"usedTokens\":999,\"maxTokens\":256000}\n";
+        let write = |text: String| std::fs::write(logs.join("d.log"), text).unwrap();
+        for named in [
+            format!("{{\"session_id\":\"{other}\"}}"),
+            format!("{{\"sessionId\": \"{other}\"}}"),
+            format!("Session {other}"),
+            other.to_uppercase(),
+            // Named once as a request's id and once as something else: it may be a conversation.
+            format!("{{\"requestId\":\"{other}\"}} resumed {other}"),
+        ] {
+            write(format!("session {id}\nx {named}\n{count}"));
+            assert!(grok2_turn(&home, id).is_err(), "{named}: {:?}", grok2_turn(&home, id));
+        }
+        // Named only far back, before the end a long log is usually read from.
+        let filler = "a line that names nothing\n".repeat(TAIL as usize / 20);
+        write(format!("session {other}\n{filler}session {id}\n{count}"));
+        assert!(grok2_turn(&home, id).is_err(), "{:?}", grok2_turn(&home, id));
+        // The ids Grok Build 2.0.15 gives its requests, turns and tool calls are not conversations.
+        let own = [
+            format!("{{\"turnId\":\"{other}\",\"generationUUID\":\"{other}\",\"reqId\":\"{other}\"}}"),
+            format!("{{attemptRequestId: \"{other}\", \"originalRequestId\":\"{other}\",\"requestId\":\"{other}\"}}"),
+            format!("{{\"rpcRequestId\":\"{other}\"}}"),
+            format!("{{\"toolCallId\":\"call-{other}-23\\\\nfc_{other}_0\"}}"),
+            format!("{{\"path\":\"C:\\\\work\\\\agent-tools\\\\{other}.txt\"}}"),
+        ];
+        for named in own {
+            write(format!("session {id}\nx {named}\n{count}"));
+            assert_eq!(grok2_turn(&home, id).map(|t| t.used), Ok(999), "{named}");
+        }
+        // Its newest log is shared: an older one of its own is not given as its count now.
+        write(format!("session {id}\n{count}"));
+        std::thread::sleep(Duration::from_millis(30));
+        std::fs::write(logs.join("e.log"), format!("session {id}\nsession {other}\n{count}")).unwrap();
+        assert!(grok2_turn(&home, id).is_err(), "{:?}", grok2_turn(&home, id));
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    /// Grok Build 1's log and usage files stay where they were after an upgrade: none is Grok Build 2's.
+    #[test]
+    fn grok_build_1s_figures_are_not_shown_for_grok_build_2() {
+        let home = temp("grok-upgrade");
+        let id = "1f0c2b6e-2d7b-4c1a-9a43-5e3f7c9d2a10";
+        let session = home.join("sessions").join("C%3A%5Cwork").join(id);
+        std::fs::create_dir_all(&session).unwrap();
+        std::fs::write(session.join("usage.json"), r#"{"session":{"totalTokens":71084}}"#).unwrap();
+        std::fs::create_dir_all(home.join("logs")).unwrap();
         std::fs::write(
-            day.join("rollout-2026-12-08T00-13-00-a.jsonl"),
-            format!("{meta}\n{}\n{}\n", count(100), count(16933)),
+            home.join("logs").join("unified.jsonl"),
+            concat!(
+                r#"{"ts":"2026-11-01T10:00:00Z","msg":"model changed","ctx":{"model":"grok-4.5"}}"#,
+                "\n",
+                r#"{"ts":"2026-11-01T10:00:00Z","msg":"billing: fetched credits config","ctx":{"config":{"creditUsagePercent":12.0,"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","start":"2026-10-30T00:00:00Z","end":"2026-11-06T00:00:00Z"}}}}"#,
+                "\n"
+            ),
         )
         .unwrap();
-        assert_eq!(codex_tokens(&home, &work), Ok(16933));
-        assert_eq!(codex_session(&home, &work).map(|(i, _)| i).as_deref(), Some(id));
+        assert!(matches!(grok_plan(&home), Plan::Read { .. }), "Grok Build 1 alone: its own");
+        assert_eq!(grok_model(&home, Some(1)).as_deref(), Some("grok-4.5"));
+        assert_eq!(grok_tokens(&home, id), Ok(71084));
+        std::fs::create_dir_all(home.join("agent-host")).unwrap();
         assert!(
-            codex_tokens(&home, &home.join("elsewhere")).is_err(),
-            "another folder's session is not this one's"
+            matches!(grok_plan(&home), Plan::Unknown(ref why) if why.starts_with("Grok Build 2 ")),
+            "{:?}",
+            grok_plan(&home)
         );
-        let _ = std::fs::remove_dir_all(&home);
+        assert_eq!(grok_model(&home, Some(1)), None);
+        assert!(grok_tokens(&home, id).is_err());
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn codexs_model_is_read_from_its_own_last_line_for_its_folder() {
+        let screen = "\u{203a} Ask Codex to do anything\n\n  GPT-6.2-Sol default \u{b7} C:\\work\\one\n  \u{2190} for agents \u{b7} ? for shortcuts\n";
+        assert_eq!(codex_screen_model(screen, Path::new(r"C:\work\one")).as_deref(), Some("GPT-6.2-Sol"));
+        assert_eq!(codex_screen_model(screen, Path::new(r"C:\work\two")), None, "another folder's line");
+        let high = "  gpt-6.2-sol high \u{b7} C:\\work\\one\n";
+        assert_eq!(codex_screen_model(high, Path::new(r"C:\work\one")).as_deref(), Some("gpt-6.2-sol"));
+        assert_eq!(
+            codex_screen_model("Some text \u{b7} C:\\work\\one is here\n", Path::new(r"C:\work\one")),
+            None
+        );
+        // Another effort, more after the folder, and a folder written from the home folder.
+        let more = "  gpt-6.2-sol max \u{b7} C:\\work\\one \u{b7} 93% left\n";
+        assert_eq!(codex_screen_model(more, Path::new(r"C:\work\one")).as_deref(), Some("gpt-6.2-sol"));
+        let home = std::env::var_os("USERPROFILE").or_else(|| std::env::var_os("HOME")).unwrap();
+        let folder = Path::new(&home).join("one");
+        let sep = std::path::MAIN_SEPARATOR;
+        let short = format!("  gpt-6.2-sol high \u{b7} ~{sep}one\n");
+        assert_eq!(codex_screen_model(&short, &folder).as_deref(), Some("gpt-6.2-sol"));
     }
 
     #[test]
@@ -914,7 +1215,8 @@ mod tests {
     #[test]
     fn grok_builds_model_is_its_logs_newest_model_line() {
         let home = temp("grok-model");
-        assert_eq!(grok_model(&home), None);
+        let began = rfc3339("2026-12-08T06:12:24Z").unwrap();
+        assert_eq!(grok_model(&home, Some(began)), None);
         std::fs::create_dir_all(home.join("logs")).unwrap();
         let line = |m: &str| {
             format!(r#"{{"ts":"2026-12-08T06:12:24.582Z","msg":"model changed","ctx":{{"model":"{m}"}}}}"#)
@@ -925,7 +1227,9 @@ mod tests {
             format!("{}\n{}\n{other}\n", line("grok-4.6"), line("grok-4.7")),
         )
         .unwrap();
-        assert_eq!(grok_model(&home).as_deref(), Some("grok-4.7"));
+        assert_eq!(grok_model(&home, Some(began)).as_deref(), Some("grok-4.7"));
+        assert_eq!(grok_model(&home, Some(began + 1)), None, "written before this one started");
+        assert_eq!(grok_model(&home, None), None, "when it started is not known");
         let _ = std::fs::remove_dir_all(&home);
     }
 

@@ -226,18 +226,15 @@ fn connector_command(state_dir: &Result<std::path::PathBuf, String>) -> ExitCode
     // The seat's key, asked for through Lillignode's key pipe and held in
     // memory only. Without it the connector still reads the crew and
     // proposes; its proposals are not tied to its seat.
-    let key = match (given("--key-from"), given("--ticket")) {
-        (Some(pipe), Some(ticket)) => {
-            match lillignode::seat_key::fetch(pipe, ticket) {
-                Ok(key) => Some(key),
-                Err(why) => {
-                    eprintln!("{why}. Proposals from here are not tied to this seat; they still wait for the person.");
-                    None
-                }
-            }
-        }
-        _ => None,
-    };
+    let key = given("--key-file").and_then(|file| {
+        lillignode::connector::key_by(std::path::Path::new(file))
+            .map_err(|why| {
+                eprintln!(
+                    "{why}. Proposals from here are not tied to this seat; they still wait for the person."
+                )
+            })
+            .ok()
+    });
     let key = key.as_deref();
     let named = given("--state").map(std::path::PathBuf::from);
     let state_dir = named.map_or_else(|| state_dir.clone(), Ok);
@@ -318,6 +315,11 @@ fn main() -> ExitCode {
         }
         // The background host, started by a window: not for a person to run.
         Some("--host") => {
+            // Before anything it holds is worth taking.
+            if let Err(why) = lillignode::door::lock_this_process() {
+                eprintln!("The background host did not start: it could not be locked ({why}).");
+                return ExitCode::FAILURE;
+            }
             return match &state_dir {
                 Ok(dir) => match lillignode::host::serve(
                     dir,
@@ -461,6 +463,20 @@ fn main() -> ExitCode {
                 eprintln!(
                     "Lillignode is already open in another window, which has your agents ({why}). Nothing \
                      was started here. Switch to that window, or quit it and run lillignode again."
+                );
+                return ExitCode::FAILURE;
+            }
+            // Not the host this file would start: its agents may be at work, so
+            // no second host is put beside it.
+            Err(lillignode::remote::NotAttached::Other(pid)) => {
+                restore_terminal();
+                eprintln!(
+                    "Your agents are kept by a background Lillignode that runs from another file than this one \
+                     (an earlier version, or a copy in another folder) or with other rights (as \
+                     administrator), and the two do not work together. \
+                     Nothing was started or stopped here. To go on, start that other Lillignode and quit it \
+                     with the menu key, then Shift+Q: this stops its agents. If you no longer have it, end \
+                     process {pid}, which stops them too. Then run lillignode again."
                 );
                 return ExitCode::FAILURE;
             }
@@ -947,14 +963,18 @@ fn main() -> ExitCode {
     let everything = app.engine.stops_everything_on_quit();
     // Those that go on: under the background host, or Claude Code's own.
     let kept = if everything { Vec::new() } else { app.engine.ws.kept_on_quit() };
-    let stopped: Vec<String> = stopped.into_iter().filter(|l| !kept.contains(l)).collect();
-    app.engine.ws.stop_all(everything);
+    let left = app.engine.ws.stop_all(everything);
+    let stopped: Vec<String> =
+        stopped.into_iter().filter(|l| !kept.contains(l) && !left.contains(l)).collect();
     restore_terminal();
 
     if let Some(e) = draw_error {
         eprintln!("Lillignode could not draw to this terminal ({e}) and closed.");
     }
     println!("{}", lillignode::workspace::closing_line_both(&stopped, &kept, &ended));
+    if let Some(line) = lillignode::workspace::not_ended_line(&left) {
+        eprintln!("{line}");
+    }
     let remembered = app.engine.ws.entries().len();
     match saved {
         Ok(()) if remembered > 0 => {

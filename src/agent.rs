@@ -115,11 +115,23 @@ pub trait AgentBackend {
     /// Stop an agent and release everything it holds. Safe to call twice.
     fn close(&mut self, id: AgentId);
 
+    /// Waits for closed agents to have ended, where another process ends
+    /// them, and gives back those whose end was not heard of.
+    fn not_ended(&mut self, _closed: &[AgentId]) -> Vec<AgentId> {
+        Vec::new()
+    }
+
     /// Whether `start` gave back an agent that was already running, kept
     /// by a process that outlived an earlier window, rather than starting
     /// it anew.
     fn was_running(&self, _id: AgentId) -> bool {
         false
+    }
+
+    /// The options an agent given back running was started with, where
+    /// another process kept it.
+    fn back_options(&self, _id: AgentId) -> Option<&[String]> {
+        None
     }
 
     /// Whether agents go on running after this window ends.

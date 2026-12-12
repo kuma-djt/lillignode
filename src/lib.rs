@@ -11,6 +11,7 @@ pub mod connector;
 pub mod cost;
 pub mod crew_talk;
 pub mod desktop;
+pub mod door;
 pub mod engine;
 pub mod faces;
 pub mod fit;

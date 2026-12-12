@@ -1,12 +1,12 @@
 "use strict";
 // The agent hub: it reads the state Lillignode publishes and draws it. What an agent
 // wrote goes on the page as text, never as markup. A figure not reported says Unknown;
-// a sentence that explains sits behind the "?" of its section.
+// a sentence that explains opens from the "?" of its section, over the page.
 (() => {
   const $ = (id) => document.getElementById(id);
   const h = (tag, cls, words) => { const e = document.createElement(tag); if (cls) e.className = cls; if (words != null) e.textContent = words; return e; };
   const svg = (html) => { const t = document.createElement("template"); t.innerHTML = html.trim(); return t.content.firstChild; };
-  const { SIGN, WORD, PROG, HAT, MARK, progOf, progOfName, stateOf, useKinds, kindOf } = window.LG_SIGNS;
+  const { SIGN, WORD, PROG, HAT, MARK, progOf, progOfName, stateOf, useKinds, kindOf, modelWord } = window.LG_SIGNS;
   const CHEV = '<svg class="chev" viewBox="0 0 10 10" fill="none" aria-hidden="true"><path d="M3.5 2 6.5 5 3.5 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const CLOCK = '<svg viewBox="0 0 12 12" fill="none" aria-hidden="true"><circle cx="6" cy="6" r="4.6" stroke="currentColor" stroke-width="1.2"/><path d="M6 3.4V6l1.8 1.2" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>';
 
@@ -15,9 +15,9 @@
 
   let state = null, teams = null, heardAt = Date.now();
   let find = "", scope = Number(new URLSearchParams(location.search).get("seat")) || null;
-  let level = localStorage.getItem("hub-level") === "glance" ? "glance" : "detail";
   const shut = new Set(JSON.parse(localStorage.getItem("hub-shut") || "[]"));
-  const helpOpen = new Set(), more = new Set();
+  const more = new Set();
+  let noteOpen = null; // the one "?" note open, by its id
   let under = null; // { key, what: "pick" | "ask" | "setup" }
   const files = new Map(); // seat key → the files it reads, as the about answer lists them
   const fileText = new Map(); // "key/i" → the text of one, once read
@@ -25,6 +25,15 @@
 
   function sign(s) { const e = h("span", "sg" + (s === "work" ? " work" : s === "start" ? " start" : "")); e.title = WORD[s]; e.append(svg(SIGN[s])); return e; }
   function ico(prog, lead) { const e = h("span", "ico"); e.append(svg(PROG[prog])); if (lead) e.append(svg(HAT(10))); return e; }
+  // A "?" and, while it is open, its note: over the page just under the "?", so nothing on the page moves.
+  function qmark(id, label, words) {
+    const w = h("span", "qwrap"), q = h("button", "qmark", "?"); q.type = "button";
+    q.setAttribute("aria-label", label); q.setAttribute("aria-expanded", String(noteOpen === id));
+    q.addEventListener("click", () => { noteOpen = noteOpen === id ? null : id; draw(); });
+    w.append(q);
+    if (noteOpen === id) { const n = h("p", "help note", words); n.setAttribute("role", "note"); w.append(n); }
+    return w;
+  }
   function btn(words, cls, act, title) { const b = h("button", "btn " + cls, words); b.type = "button"; if (title) b.title = title; b.addEventListener("click", act); return b; }
   const now = () => (state ? state.taken_at + (Date.now() - heardAt) : Date.now());
   function short(ms) { const s = Math.max(0, Math.floor(ms / 1000)); return s < 45 ? "now" : s < 3600 ? Math.round(s / 60) + "m" : s < 86400 ? Math.floor(s / 3600) + "h " + Math.round((s % 3600) / 60) + "m" : Math.round(s / 86400) + "d"; }
@@ -44,9 +53,12 @@
     e.title = p.kind_name + ": " + Math.round(tightest(p)) + "% left, as of " + clock(p.as_of);
     return e;
   }
+  // Unknown, with why and what to do written beside it, never only in a tooltip.
   function unknownWord(why) {
-    const e = h(why ? "button" : "span", "unkw"); if (why) { e.type = "button"; e.title = why; e.addEventListener("click", () => said(why)); }
-    e.append(h("span", "qq", "?"), document.createTextNode("Unknown")); return e;
+    const e = h("span", "unkw");
+    e.append(h("span", "qq", "?"), document.createTextNode("Unknown"));
+    if (why) e.append(h("span", "why", why));
+    return e;
   }
   function ago(p) { const e = h("span", "ago" + (isOld(p) ? " old" : "")); e.append(svg(CLOCK), document.createTextNode(short(now() - p.as_of))); e.title = "As of " + clock(p.as_of); return e; }
   // How long a window is, from the name its program gives it; null when the name says no length.
@@ -123,13 +135,8 @@
     tg.addEventListener("click", () => { if (shut.has(id)) shut.delete(id); else shut.add(id); localStorage.setItem("hub-shut", JSON.stringify([...shut])); draw(); });
     head.append(tg);
     for (const e of (extra && extra.acts) || []) head.append(e);
-    if (extra && extra.help) {
-      const q = h("button", "qmark", "?"); q.type = "button"; q.setAttribute("aria-label", "About " + title); q.setAttribute("aria-expanded", String(helpOpen.has(id)));
-      q.addEventListener("click", () => { if (helpOpen.has(id)) helpOpen.delete(id); else helpOpen.add(id); draw(); });
-      head.append(q);
-    }
+    if (extra && extra.help) head.append(qmark(id, "About " + title, extra.help));
     s.append(head);
-    if (extra && extra.help && helpOpen.has(id)) s.append(h("p", "help", extra.help));
     if (open) { const b = h("div", "sb"); b.append(...[].concat(body())); s.append(b); }
     return s;
   }
@@ -160,15 +167,19 @@
     who.append(pickme);
     // Every card says its state in a word beside its sign.
     who.append(h("span", "wd", WORD[a.needs_you ? "need" : st]));
+    // What it waits for, in its own words: a question read on its screen.
+    if (a.needs_you && a.question && a.question.text) who.append(h("span", "waits", a.question.text));
     // A question Lillignode read on its screen, whether or not the agent reported that it waits.
     if (kindOf(a).questions && (a.needs_you || a.question)) who.append(btn("Answer", "sec tiny", () => toggleUnder(a, "ask")));
     const mdl = h("div", "mdlc"), name = a.model_name || a.model;
     const chip = h(canChoose(a) ? "button" : "span", "mchip" + (name ? "" : " unk") + (under && under.key === a.key && under.what === "pick" ? " on" : ""));
-    chip.append(h("span", "m", name || "model not reported"));
+    chip.append(h("span", "m", modelWord(a, false) || "model not read"));
     if (a.next_model) chip.append(h("span", "nx", a.next_model + " next start"));
     if (canChoose(a)) { chip.type = "button"; chip.append(svg(CHEV)); chip.setAttribute("aria-expanded", String(!!(under && under.key === a.key && under.what === "pick"))); chip.title = "Choose its model"; chip.addEventListener("click", () => toggleUnder(a, "pick")); }
-    else chip.title = name ? "Its model, as it reported it" : "Its model was not reported";
+    else chip.title = name ? "Its model, as it reported it" : "Its model was not read";
     mdl.append(chip);
+    // Why it was not read, and where to see it: in place, not only in a tooltip.
+    if (!name && a.model_why) mdl.append(h("span", "why", a.model_why));
     const lft = h("div", "lft"), p = planOf(a);
     if (p && p.known && p.windows.length) { const v = h("span"); v.append(h("b", "", Math.round(tightest(p)) + "%"), document.createTextNode(" left")); lft.append(mini(p, true), v, ago(p)); }
     else lft.append(mini(p, true), unknownWord(p && p.why));
@@ -230,13 +241,9 @@
       const m = chosenNow(); if (!m) { said("Type a model's name first. Nothing was changed."); return; }
       sendTo(a, { next_model: m }, "Keeping " + m + " for " + a.name + "'s next start.", "keep a model for its next start").then(() => { under = null; chosen.delete(a.key); draw(); });
     }));
-    const q = h("button", "qmark", "?"); q.type = "button"; q.setAttribute("aria-label", "How Switch now works for " + a.name);
-    q.setAttribute("aria-expanded", String(helpOpen.has("switch-" + a.key)));
-    q.addEventListener("click", () => { const id = "switch-" + a.key; if (helpOpen.has(id)) helpOpen.delete(id); else helpOpen.add(id); draw(); });
-    acts.append(h("span", "grow"), q, btn("Cancel", "qui", () => { under = null; chosen.delete(a.key); draw(); }));
+    acts.append(h("span", "grow"), qmark("switch-" + a.key, "How Switch now works for " + a.name, switchHelp(a)), btn("Cancel", "qui", () => { under = null; chosen.delete(a.key); draw(); }));
     box.append(acts);
-    if (helpOpen.has("switch-" + a.key)) box.append(h("p", "help", switchHelp(a)));
-    if (runs == null && !names.length) box.append(h("p", "help", "Its model was not reported."));
+    if (runs == null && !names.length) box.append(h("p", "help", modelWord(a) || "Its model was not read."));
     return box;
   }
   // How Switch now works for this seat's kind, said behind its "?".
@@ -272,21 +279,10 @@
 
   // ---------- usage ----------
   function usageBody() {
-    // A strip: the plans side by side (Glance: one list of them), then the tokens.
+    // A strip: the plans side by side, then the tokens.
     const hub = state.hub, strip = h("div", "ustrip" + (hub.plans.length > 1 ? "" : " one"));
-    if (!hub.plans.length) { strip.append(h("p", "none", "No plan to read yet.")); }
-    else if (level === "glance") {
-      const g = h("div");
-      for (const p of hub.plans) {
-        const r = h("div", "glrow"); r.append(planIco(p), h("b", "", p.kind_name), mini(p, true));
-        if (p.known && p.windows.length) { const v = h("span"); v.append(h("b", "", Math.round(tightest(p)) + "%"), document.createTextNode(" left")); r.append(v, ago(p)); }
-        else r.append(unknownWord(p.why));
-        g.append(r);
-      }
-      strip.append(g);
-    } else {
-      for (const p of hub.plans) strip.append(planBlock(p));
-    }
+    if (!hub.plans.length) strip.append(h("p", "none", "No plan to read yet."));
+    for (const p of hub.plans) strip.append(planBlock(p));
     // Each project's agents and the tokens each ran, as its own program counts them: never added up across programs.
     const tok = h("div", "tokens"); tok.append(h("div", "sub", "Tokens, per project"));
     for (const p of hub.projects) {
@@ -305,14 +301,6 @@
     strip.append(tok);
     return strip;
   }
-  function levelSwitch() {
-    const box = h("span", "lvl");
-    for (const [k, w] of [["glance", "Glance"], ["detail", "Detail"]]) {
-      const b = h("button", "", w); b.type = "button"; b.setAttribute("aria-pressed", String(level === k));
-      b.addEventListener("click", () => { level = k; localStorage.setItem("hub-level", k); draw(); }); box.append(b);
-    }
-    return box;
-  }
 
   // ---------- what a seat has ----------
   function itemMatches(i) { return !find || (i.name + " " + i.whose + " " + i.what).toLowerCase().includes(find); }
@@ -321,6 +309,7 @@
     const one = scope && state.agents.find((a) => a.key === scope);
     const ids = []; for (const inv of invs) for (const s of inv.sections) if (!ids.some((x) => x.id === s.id)) ids.push({ id: s.id, title: s.title });
     if (!invs.length) return [h("p", "none", scope ? "Nothing read for this seat yet." : "Nothing read yet.")];
+    // A section Find hides is null, not left out, so the others keep their places.
     return ids.map(({ id, title }) => {
       const parts = invs.map((inv) => ({ agent: state.agents.find((a) => a.key === inv.agent), s: inv.sections.find((x) => x.id === id) })).filter((x) => x.s);
       const known = parts.filter((x) => !x.s.problem), unknown = parts.length - known.length;
@@ -345,7 +334,7 @@
         if (unknown) { const r = h("div", "it"); r.append(unknownWord(help)); out.push(r); }
         return out;
       }, { acts, help });
-    }).filter(Boolean).concat(one && teams && teams.about ? [filesPart(one)] : []);
+    }).concat(one && teams && teams.about ? [filesPart(one)] : []);
   }
   // The files it reads, each readable here as text: what About showed, read only.
   function filesPart(a) {
@@ -384,6 +373,10 @@
   }
 
   // ---------- drawing ----------
+  // Its things' columns: at least this wide, with this gap, up to three.
+  const COL = 380, GAP = 28;
+  let cols = 0;
+  const colsFor = (e) => Math.max(1, Math.min(3, Math.floor((e.clientWidth + GAP) / (COL + GAP))));
   function draw() {
     if (!state) return;
     // The field being typed in keeps its place through a redraw.
@@ -406,11 +399,20 @@
       if (!seats.length) box.append(h("p", "none", state.agents.length ? "No seat matches." : "No agents yet."));
       return box;
     }, { help: "Each agent here, its model, and what is left on its plan. Every seat has the same two model buttons; the \"?\" beside them says how Switch now works for that agent. Pick a seat to see its own things." });
-    const useSec = section("usage", "Usage", "", "", usageBody, { acts: [levelSwitch()],
+    const useSec = section("usage", "Usage", "", "", usageBody, {
       help: "Each plan as its program reports it, with as many windows as it reports. The mark on a bar is how far through the window it is; hatching is use ahead of that pace. A report older than 15 minutes is faded: Ask again reads it again. Tokens are each agent's conversation as its own program counts them; programs count differently, so they are never added up. A cost in dollars shows only for a seat billed per use. Unknown is not reported, never zero." });
     left.replaceChildren(seatsSec, useSec);
-    right.replaceChildren(...inventoryParts());
+    // Its things in fixed columns, as many as fit. A section's column is its place in the list, so one opening
+    // or closing never moves another.
+    cols = colsFor(right);
+    const boxes = Array.from({ length: cols }, () => h("div", "mcol"));
+    inventoryParts().forEach((p, i) => { if (p) boxes[i % cols].append(p); });
+    right.style.gridTemplateColumns = "repeat(" + cols + ", minmax(0, 1fr))"; right.style.columnGap = GAP + "px";
+    right.replaceChildren(...boxes);
     $("all").textContent = shut.size ? "Open all" : "Close all";
+    // An open note near the left edge is moved right until it is all on screen.
+    const note = document.querySelector(".note"), nb = note && note.getBoundingClientRect();
+    if (nb && nb.left < 8) note.style.right = (parseFloat(getComputedStyle(note).right) + nb.left - 8) + "px";
     if (focusKey) { const back = document.querySelector('[data-focus="' + focusKey + '"]'); if (back) { back.focus(); if (caret != null) back.setSelectionRange(caret, caret); } }
   }
 
@@ -421,15 +423,22 @@
   function readTeams() { return fetch("teams", { cache: "no-store" }).then((r) => r.json()).then((t) => { teams = t; draw(); }).catch(() => {}); }
 
   $("mark").append(svg(MARK));
+  // Its things are drawn again only when the number of columns that fit changes.
+  new ResizeObserver(() => { if (colsFor($("right")) !== cols) draw(); }).observe($("right"));
   $("find").addEventListener("input", (e) => { find = e.target.value.trim().toLowerCase(); draw(); });
   $("all").addEventListener("click", () => {
     const ids = [...document.querySelectorAll("section.sec")].map((s) => s.dataset.section);
     if (shut.size) shut.clear(); else ids.forEach((id) => shut.add(id));
     localStorage.setItem("hub-shut", JSON.stringify([...shut])); draw();
   });
-  $("glance").addEventListener("click", () => { shut.delete("usage"); level = "detail"; localStorage.setItem("hub-level", level); draw(); document.querySelector('[data-section="usage"]').scrollIntoView({ block: "start", behavior: "smooth" }); });
+  $("glance").addEventListener("click", () => { shut.delete("usage"); draw(); document.querySelector('[data-section="usage"]').scrollIntoView({ block: "start", behavior: "smooth" }); });
   $("need").addEventListener("click", () => { const a = state.agents.find((x) => x.needs_you); if (!a) return; shut.delete("seats"); under = { key: a.key, what: "ask" }; draw(); const r = document.querySelector('.seat[data-agent="' + a.key + '"]'); if (r) r.scrollIntoView({ block: "center" }); });
-  document.addEventListener("keydown", (e) => { if (e.key === "/" && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); $("find").focus(); } });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && noteOpen) { noteOpen = null; draw(); }
+    if (e.key === "/" && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); $("find").focus(); }
+  });
+  // A press anywhere but on a "?" or its note puts the note away.
+  document.addEventListener("click", (e) => { if (noteOpen && !e.target.closest(".qwrap")) { noteOpen = null; draw(); } });
   (function loop() { read().finally(() => setTimeout(loop, 3000)); })();
   readTeams(); setInterval(readTeams, 30000);
 })();

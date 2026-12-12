@@ -60,7 +60,7 @@ impl Reader {
             Reader::ClaudeRecord => "its own record of the conversation",
             Reader::CodexSessions => "its own session files",
             Reader::GrokLog => "its own log",
-            Reader::GrokSessions => "its own usage file for the conversation",
+            Reader::GrokSessions => "its own usage file or log for the conversation",
         }
     }
 }
@@ -291,6 +291,25 @@ impl Kind {
             (Resume::Found { word }, true) => (vec![word.into(), id.into()], vec![]),
             _ => (vec![], vec![]),
         }
+    }
+
+    /// `args` without what differs between an agent's first start and a later
+    /// one, so the two can be compared: whether its conversation is begun or
+    /// continued, and, where the id is only found after the start, the id.
+    pub fn without_resuming(&self, args: &[String]) -> Vec<String> {
+        let mut args = args.to_vec();
+        match self.resume {
+            Resume::Given { new, again } => {
+                if let Some(at) = args.iter().position(|a| a == new || a == again) {
+                    args.remove(at);
+                }
+            }
+            Resume::Found { word } if args.first().is_some_and(|a| a == word) => {
+                args.drain(..args.len().min(2));
+            }
+            _ => {}
+        }
+        args
     }
 
     /// Whether a model can be chosen for it at all.
