@@ -643,7 +643,7 @@ fn note_name(s: &str) -> String {
 
 /// Whether this running agent's state is read from its program's own log.
 fn writes_turns(e: &Entry) -> bool {
-    e.is_running() && e.row().state == crate::abilities::StateFrom::Log
+    e.is_running() && e.row().logs_turns
 }
 
 /// An agent's status as the re-entry gnome reads it.
