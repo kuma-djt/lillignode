@@ -14,17 +14,6 @@ use serde_json::{json, Value};
 
 use crate::kind::AgentKind;
 
-/// How a kind's state is known.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StateFrom {
-    /// It reports its own status, and is expected to.
-    Reports,
-    /// It reports nothing of its own; only its screen is read.
-    Screen,
-    /// It may report nothing, and writes its turns in its own log.
-    Log,
-}
-
 /// How a kind continues a conversation when it is started again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Resume {
@@ -84,7 +73,9 @@ pub struct Kind {
     /// The shape the page draws it with: never a product's logo.
     pub shape: &'static str,
     pub vendor: Option<&'static str>,
-    pub state: StateFrom,
+    /// Whether it writes its turns in its own log, where its state is read
+    /// until it sends a report.
+    pub logs_turns: bool,
     /// Whether a question it asks is read off its screen.
     pub questions: bool,
     /// The option it takes a model by at its start.
@@ -124,7 +115,7 @@ pub const CLAUDE_CODE: Kind = Kind {
     command: "claude",
     shape: "ring",
     vendor: Some("Anthropic"),
-    state: StateFrom::Reports,
+    logs_turns: false,
     questions: true,
     model_at_start: Some("--model"),
     model_names: &crate::agent_settings::CLAUDE_MODELS,
@@ -153,7 +144,7 @@ pub const CODEX: Kind = Kind {
     command: "codex",
     shape: "hex",
     vendor: Some("OpenAI"),
-    state: StateFrom::Reports,
+    logs_turns: false,
     questions: true,
     model_at_start: Some("--model"),
     model_names: &[],
@@ -184,7 +175,7 @@ pub const GROK_BUILD: Kind = Kind {
     command: "grok",
     shape: "prompt",
     vendor: Some("xAI"),
-    state: StateFrom::Log,
+    logs_turns: true,
     questions: true,
     model_at_start: Some("--model"),
     model_names: &[],
@@ -210,7 +201,7 @@ pub const PROGRAM: Kind = Kind {
     command: "",
     shape: "spark",
     vendor: None,
-    state: StateFrom::Screen,
+    logs_turns: false,
     questions: true,
     model_at_start: None,
     model_names: &[],
@@ -315,11 +306,6 @@ impl Kind {
         args
     }
 
-    /// Whether a model can be chosen for it at all.
-    pub fn takes_a_model(&self) -> bool {
-        self.model_at_start.is_some()
-    }
-
     /// Its own folder, where it has one.
     pub fn home(&self) -> Option<std::path::PathBuf> {
         self.home.map(|(var, dir)| crate::hub::own_home(var, dir))
@@ -340,7 +326,6 @@ impl Kind {
             "shape": self.shape,
             "login": self.login,
             "banner": self.banner,
-            "state": match self.state { StateFrom::Reports => "reports", StateFrom::Screen => "screen", StateFrom::Log => "log" },
             "questions": self.questions,
             "model": {
                 "at_start": self.model_at_start.is_some(),
@@ -372,7 +357,7 @@ pub mod tests {
         command: "pebble",
         shape: "spark",
         vendor: None,
-        state: StateFrom::Screen,
+        logs_turns: false,
         questions: true,
         model_at_start: Some("--model"),
         model_names: &["small", "large"],

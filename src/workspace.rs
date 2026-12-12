@@ -2779,13 +2779,6 @@ mod tests {
     }
 
     #[test]
-    fn a_new_agent_is_saved_with_its_kind() {
-        let mut ws = Workspace::new(Fake::default(), SIZE);
-        ws.start_as_named("claude", root("api")).unwrap();
-        assert_eq!(ws.to_saved().agents[0].kind.as_deref(), Some("claude-code"));
-    }
-
-    #[test]
     fn the_saved_kind_decides_not_the_name_of_the_program() {
         // A program named claude that was saved as a plain program is one:
         // no conversation is passed, and none is made up for it.

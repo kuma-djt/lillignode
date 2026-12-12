@@ -690,7 +690,6 @@ fn main() -> ExitCode {
             // Under the background host each seat is tied; under Claude Code's own
             // background service it is not.
             untied: app.config.claude_supervisor.then_some("claude-code"),
-            start_folder: std::env::current_dir().ok().map(|d| lillignode::agent_settings::shown_path(&d)),
             projects_folder: Some(lillignode::agent_settings::shown_path(&app.config.projects_folder())),
             // The system's own folder dialog, opened only by Browse on a page that may start crews.
             choose_folder: app.config.page_can_start.then(|| {
@@ -870,13 +869,7 @@ fn main() -> ExitCode {
                             .store(app.config.projects_folder.is_some(), std::sync::atomic::Ordering::SeqCst);
                         done
                     } else if started.members.is_empty() {
-                        app.start_team_from_page(
-                            &started.run,
-                            &started.name,
-                            &started.shown,
-                            &started.crew,
-                            started.join,
-                        )
+                        app.start_team_from_page(&started.run, &started.name, &started.shown, started.join)
                     } else if let Some(beside) = started.beside {
                         app.add_to_crew_from_page(&started.run, beside, &started.members, started.helper)
                     } else {

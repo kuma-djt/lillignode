@@ -171,10 +171,6 @@ pub struct Started {
     /// The fingerprint of the team as the page showed it: a team changed
     /// since is not started.
     pub shown: String,
-    /// Or, in place of a saved team, a crew picked on the page: the names
-    /// of agents Lillignode knows ("Claude Code", "Codex", "Grok Build"),
-    /// the lead first. Never a command.
-    pub crew: Vec<String>,
     /// Or a new crew from the page's form: the folder as typed, and each
     /// member's kind (an agent Lillignode knows) and name, the lead first.
     pub folder: String,
@@ -275,9 +271,6 @@ pub struct Ways {
     /// under Claude Code's own background service (for the setup review):
     /// "claude-code" or None.
     pub untied: Option<&'static str>,
-    /// The folder Lillignode was started in, as the page shows paths: the
-    /// New crew form's default folder.
-    pub start_folder: Option<String>,
     /// Where new projects live, as the page shows paths.
     pub projects_folder: Option<String>,
     /// Opens the system's own folder dialog, at the folder given if any,
@@ -353,7 +346,6 @@ impl From<Option<Typing>> for Ways {
             connector: false,
             tell_sender: false,
             untied: None,
-            start_folder: None,
             projects_folder: None,
             choose_folder: None,
             projects: None,
@@ -582,7 +574,6 @@ struct Serving {
     connector: bool,
     tell_sender: bool,
     untied: Option<&'static str>,
-    start_folder: Option<String>,
     projects_folder: Option<String>,
     choose_folder: Option<ChooseFolder>,
     projects: Option<Projects>,
@@ -702,7 +693,6 @@ pub fn serve(
         connector,
         tell_sender,
         untied,
-        start_folder,
         projects_folder,
         choose_folder,
         projects,
@@ -747,7 +737,6 @@ pub fn serve(
         connector,
         tell_sender,
         untied,
-        start_folder,
         projects_folder,
         choose_folder,
         projects,
@@ -1243,8 +1232,6 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
             };
             shown["tell_sender"] = json!(serving.tell_sender);
             shown["untied"] = json!(serving.untied);
-            // The folder Lillignode was started in, as the page shows paths ("~" for the home folder).
-            shown["start_folder"] = json!(serving.start_folder);
             // Where new projects live, and whether Browse can open the system's folder dialog.
             shown["projects_folder"] = json!(serving.projects_folder);
             shown["browse"] = json!(serving.starting.is_some() && serving.choose_folder.is_some());
@@ -1429,8 +1416,6 @@ struct StartBody {
     #[serde(default)]
     shown: String,
     #[serde(default)]
-    crew: Vec<String>,
-    #[serde(default)]
     folder: String,
     #[serde(default)]
     members: Vec<MemberBody>,
@@ -1571,7 +1556,6 @@ fn take_started(stream: &TcpStream, body: &[u8], starting: &Starting, token: &st
         run: sent.run,
         name: sent.name,
         shown: sent.shown,
-        crew: sent.crew,
         folder: sent.folder,
         models: sent.members.iter().take(16).map(|m| m.model.clone()).collect(),
         members: sent.members.into_iter().take(16).map(|m| (m.kind, m.name)).collect(),
@@ -3107,7 +3091,6 @@ mod tests {
                 connector: false,
                 tell_sender: false,
                 untied: None,
-                start_folder: None,
                 projects_folder: None,
                 choose_folder: None,
                 projects: None,
@@ -3291,7 +3274,6 @@ mod tests {
                         connector: false,
                         tell_sender: false,
                         untied: None,
-                        start_folder: None,
                         projects_folder: None,
                         choose_folder: None,
                         projects: None,

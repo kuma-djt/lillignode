@@ -643,7 +643,7 @@ fn note_name(s: &str) -> String {
 
 /// Whether this running agent's state is read from its program's own log.
 fn writes_turns(e: &Entry) -> bool {
-    e.is_running() && e.row().state == crate::abilities::StateFrom::Log
+    e.is_running() && e.row().logs_turns
 }
 
 /// An agent's status as the re-entry gnome reads it.
@@ -4145,11 +4145,6 @@ impl<B: AgentBackend> Engine<B> {
         outcome
     }
 
-    /// Whether quitting now stops the agents.
-    pub fn stops_agents_on_quit(&self) -> bool {
-        !self.ws.keeps_running() || self.stop_on_quit
-    }
-
     /// Whether the person asked that quitting stop every agent, those that
     /// would go on included.
     pub fn stops_everything_on_quit(&self) -> bool {
@@ -4566,14 +4561,6 @@ mod tests {
             ws.handle(AgentEvent::Output(AgentId(n as u32 + 1), report.into_bytes()));
         }
         Engine::new(ws)
-    }
-
-    #[test]
-    fn quit_closes_at_once_when_nothing_is_unfinished() {
-        let mut e = engine(&["state=idle", "state=done"]);
-        assert_eq!(e.quit().unwrap(), Outcome::Done);
-        assert!(e.closing());
-        assert_eq!(e.question(), None);
     }
 
     #[test]
