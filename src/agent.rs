@@ -122,6 +122,12 @@ pub trait AgentBackend {
         false
     }
 
+    /// The options an agent given back running was started with, where
+    /// another process kept it.
+    fn back_options(&self, _id: AgentId) -> Option<&[String]> {
+        None
+    }
+
     /// Whether agents go on running after this window ends.
     fn keeps_running(&self) -> bool {
         false

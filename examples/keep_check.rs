@@ -300,6 +300,7 @@ fn main() {
     std::thread::sleep(Duration::from_secs(2));
     let cards = kept(&sb);
     ok(&sb, "and it adds no card", cards.len() == 2, &format!("{cards:?}"));
+    s.never("an agent taken back as it was started raises no notice", "with other options");
     s.raw(CTRL_Q);
     s.keys(b"Q");
     s.expect("quitting and stopping asks first", "Quit and stop 1 running agent? y / n");

@@ -493,6 +493,9 @@ pub struct Workspace<B: AgentBackend> {
     status_line: Option<(PathBuf, PathBuf)>,
     /// Why the kit could not be attached to an agent, by its label.
     pub kit_problems: Vec<(String, String)>,
+    /// Agents given back running that were started with other options than
+    /// they would be now, by label, with the options that differ; to be said.
+    pub other_options: Vec<(String, Vec<String>)>,
     /// Seats whose proposals are not tied to them, and why, to be said.
     pub untied: Vec<(String, Untied)>,
     /// Each seat's launch mark: a card proven with that launch's key carries
@@ -549,6 +552,7 @@ impl<B: AgentBackend> Workspace<B> {
             status_line: None,
             kit_problems: Vec::new(),
             untied: Vec::new(),
+            other_options: Vec::new(),
             seat_marks: std::collections::HashMap::new(),
             key_desk: None,
             seat_keys: std::collections::HashMap::new(),
@@ -611,7 +615,18 @@ impl<B: AgentBackend> Workspace<B> {
     /// process (one that did not start, or whose process is not known,
     /// answers no one); one under the host that did not start, or was given
     /// back holding no key its ticket stands for, keeps no mark.
-    fn after_start(&mut self, started: Option<AgentId>) {
+    fn after_start(&mut self, saved: &SavedAgent, spec: &AgentSpec, started: Option<AgentId>) {
+        // Another program may have started it under this seat's name while no
+        // window was open. Which conversation it uses is not compared: that
+        // differs between a first start and a later one.
+        if let Some(running) = started.and_then(|id| self.backend.back_options(id)) {
+            let row = row_of(saved);
+            let (running, now) = (row.without_conversation(running), row.without_conversation(&spec.args));
+            if running != now {
+                let its_own = running.into_iter().filter(|a| !now.contains(a)).collect();
+                self.other_options.push((seat_of(saved), its_own));
+            }
+        }
         if let Some(seat) = self.starting_seat.take() {
             match started {
                 Some(id) if self.backend.back_untied(id) => {
@@ -986,7 +1001,7 @@ impl<B: AgentBackend> Workspace<B> {
             Err(why) => return (Status::NotStarted(why), None),
         };
         let started = self.backend.start(&spec, self.size);
-        self.after_start(started.as_ref().ok().copied());
+        self.after_start(saved, &spec, started.as_ref().ok().copied());
         match started {
             Ok(id) => (Status::Running, Some(id)),
             Err(e) => (Status::NotStarted(e.to_string()), None),
@@ -1174,7 +1189,7 @@ impl<B: AgentBackend> Workspace<B> {
         };
         let (spec, _) = self.spec_for(&mut saved, Conversation::New).map_err(StartError::Failed)?;
         let started = self.backend.start(&spec, self.size);
-        self.after_start(started.as_ref().ok().copied());
+        self.after_start(&saved, &spec, started.as_ref().ok().copied());
         let id = started?;
         let key = self.new_key();
         let (term, track) = terminal_and_track(&saved, self.size);
@@ -1686,6 +1701,42 @@ mod tests {
     use super::*;
     use std::cell::RefCell;
     use std::rc::Rc;
+
+    /// A backend that gives back an agent started with these options.
+    struct GivesBack(Vec<String>);
+
+    impl AgentBackend for GivesBack {
+        fn start(&mut self, _: &AgentSpec, _: Size) -> Result<AgentId, StartError> {
+            Ok(AgentId(1))
+        }
+        fn send(&mut self, _: AgentId, _: &[u8]) -> std::io::Result<()> {
+            Ok(())
+        }
+        fn resize(&mut self, _: AgentId, _: Size) {}
+        fn close(&mut self, _: AgentId) {}
+        fn back_options(&self, _: AgentId) -> Option<&[String]> {
+            Some(&self.0)
+        }
+    }
+
+    /// An agent given back that was started another way is named, with what
+    /// differs; one first started by Lillignode, now continued, is not.
+    #[test]
+    fn an_agent_given_back_with_other_options_is_named() {
+        let given_back = |options: &[&str]| {
+            let mut ws = Workspace::new(GivesBack(options.iter().map(|o| o.to_string()).collect()), SIZE);
+            let mut claude = agent("claude", "api");
+            claude.args = vec!["--verbose".into()];
+            ws.restore(saved(vec![claude], None));
+            ws.other_options
+        };
+        assert_eq!(given_back(&["--verbose", "--session-id", ID]), vec![], "its own first start");
+        assert_eq!(given_back(&["--verbose", "--resume", ID]), vec![], "its own later start");
+        let seat = seat_of(&agent("claude", "api"));
+        let found = given_back(&["--verbose", "--skip-checks", "--resume", ID]);
+        assert_eq!(found, vec![(seat.clone(), vec!["--skip-checks".to_string()])]);
+        assert_eq!(given_back(&["--resume", ID]), vec![(seat, vec![])], "one it lacks");
+    }
 
     /// A backend that starts nothing. `claude` in an existing folder works;
     /// everything else fails the way the real one would.

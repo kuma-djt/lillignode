@@ -293,6 +293,21 @@ impl Kind {
         }
     }
 
+    /// `args` without the part that says which conversation to use, so two
+    /// launches of one agent can be compared.
+    pub fn without_conversation(&self, args: &[String]) -> Vec<String> {
+        let mut args = args.to_vec();
+        let at = match self.resume {
+            Resume::Never => None,
+            Resume::Given { new, again } => args.iter().position(|a| a == new || a == again),
+            Resume::Found { word } => args.first().filter(|a| *a == word).map(|_| 0),
+        };
+        if let Some(at) = at {
+            args.drain(at..args.len().min(at + 2));
+        }
+        args
+    }
+
     /// Whether a model can be chosen for it at all.
     pub fn takes_a_model(&self) -> bool {
         self.model_at_start.is_some()

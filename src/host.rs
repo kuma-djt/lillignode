@@ -45,7 +45,8 @@
 //!   host:   {"welcome":1,"running":2,"ties":1}   (or "ties":0 and "ties_why")
 //!           {"ticket":6,"pipe":"...","is":"<ticket>","mark":"<launch mark>"}
 //!           {"ticket":6,"running":true}   {"ticket":6,"no":"why"}
-//!           {"started":7,"id":3,"back":true,"mark":"<launch mark>"}   (mark null: not tied)
+//!           {"started":7,"id":3,"back":true,"mark":"<launch mark>","args":[]}   (mark null: not tied;
+//!               args: what it was started with)
 //!           {"refused":7,"kind":"folder","why":"..."}
 //!           {"proven":8,"mark":"<launch mark>"}   {"proven":8,"mark":null,"why":"seen"}
 //!           {"refused_key":"cc (w)"}
@@ -510,7 +511,8 @@ fn handle(
                 drawn.extend_from_slice(r);
                 drawn.push(0x07);
             }
-            say(window, json!({ "started": req, "id": id.0, "back": true, "mark": mark }));
+            let args = &h.spec.args;
+            say(window, json!({ "started": req, "id": id.0, "back": true, "mark": mark, "args": args }));
             say(window, json!({ "out": id.0, "b": b64_encode(&drawn) }));
             agents.resize(id, at);
             return;

@@ -3,7 +3,7 @@
 //! the window closes. And `Agents`, which is either this or the agents the
 //! window runs itself, so the rest of Lillignode sees one backend.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -26,8 +26,9 @@ pub struct RemoteAgents {
     conn: Conn,
     next_request: u64,
     replies: Receiver<Value>,
-    /// Agents the host gave back already running, not started anew.
-    back: HashSet<AgentId>,
+    /// Agents the host gave back already running, not started anew, each
+    /// with the options it was started with.
+    back: HashMap<AgentId, Vec<String>>,
     /// Agents the host says have ended, so a send to one fails as a send
     /// to a gone agent does.
     gone: Arc<Mutex<HashSet<AgentId>>>,
@@ -199,7 +200,7 @@ impl RemoteAgents {
             conn,
             next_request: 1,
             replies,
-            back: HashSet::new(),
+            back: HashMap::new(),
             gone,
             live,
             running_at_attach,
@@ -283,7 +284,7 @@ impl AgentBackend for RemoteAgents {
             if v["started"].as_u64() == Some(request) {
                 let id = AgentId(v["id"].as_u64().and_then(|n| u32::try_from(n).ok()).unwrap_or(0));
                 if v["back"] == true {
-                    self.back.insert(id);
+                    self.back.insert(id, serde_json::from_value(v["args"].clone()).unwrap_or_default());
                     if seat.is_some() && v["mark"].is_null() {
                         self.untied_back.insert(id);
                     }
@@ -325,7 +326,11 @@ impl AgentBackend for RemoteAgents {
     }
 
     fn was_running(&self, id: AgentId) -> bool {
-        self.back.contains(&id)
+        self.back.contains_key(&id)
+    }
+
+    fn back_options(&self, id: AgentId) -> Option<&[String]> {
+        self.back.get(&id).map(Vec::as_slice)
     }
 
     fn keeps_running(&self) -> bool {
@@ -424,6 +429,12 @@ impl<E: From<AgentEvent> + Send + 'static> AgentBackend for Agents<E> {
         match self {
             Agents::Here(a) => a.was_running(id),
             Agents::Host(a) => a.was_running(id),
+        }
+    }
+    fn back_options(&self, id: AgentId) -> Option<&[String]> {
+        match self {
+            Agents::Here(a) => a.back_options(id),
+            Agents::Host(a) => a.back_options(id),
         }
     }
     fn keeps_running(&self) -> bool {
@@ -640,6 +651,7 @@ mod tests {
         let back = second.start(&spec, SIZE).unwrap();
         assert_eq!(back, id, "the same agent given back");
         assert!(second.was_running(back) && !second.back_untied(back));
+        assert_eq!(second.back_options(back), Some(&spec.args[..]), "with what it was started with");
         assert_eq!(
             second.prove(SEAT, "p1", "p1\u{0}words", &p[0].1),
             Proven::Seen,
