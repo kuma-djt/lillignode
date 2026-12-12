@@ -2649,19 +2649,6 @@ impl<B: AgentBackend> App<B> {
         ))
     }
 
-    /// Starts a new crew: each member an agent Lillignode knows, by the
-    /// command Lillignode knows for it and no options, under the name given,
-    /// in the folder given; the first is made the lead. Everything is
-    /// checked first: one thing wrong starts nothing.
-    pub fn start_new_crew(
-        &mut self,
-        folder: &str,
-        members: &[(String, String)],
-        join: bool,
-    ) -> Result<String, String> {
-        self.start_new_crew_making(folder, members, join, false)
-    }
-
     /// The model picked for the `i`th member of this launch, as Claude
     /// Code's own `--model`: only a name Claude Code itself lists, and
     /// nothing for its default or for any other program.
@@ -2679,8 +2666,12 @@ impl<B: AgentBackend> App<B> {
         Ok(vec!["--model".to_string(), picked.to_string()])
     }
 
-    /// As `start_new_crew`; with `create`, a folder that is not there is
-    /// made, once everything else has been checked, just before the start.
+    /// Starts a new crew: each member an agent Lillignode knows, by the
+    /// command Lillignode knows for it and no options, under the name given,
+    /// in the folder given; the first is made the lead. Everything is
+    /// checked first: one thing wrong starts nothing. With `create`, a folder
+    /// that is not there is made once the rest is checked, just before the
+    /// start.
     fn start_new_crew_making(
         &mut self,
         folder: &str,
