@@ -1799,10 +1799,7 @@ impl<B: AgentBackend> Engine<B> {
                     }
                 }
                 (Some(Reader::GrokSessions), Some(home)) => match &e.saved.conversation {
-                    // Grok Build 2 counts in its daemon log; Grok Build 1 in a usage file.
-                    Some(id) => crate::hub::grok2_turn(&home, id)
-                        .map(|t| t.used)
-                        .or_else(|why| crate::hub::grok_tokens(&home, id).map_err(|_| why)),
+                    Some(id) => crate::hub::grok_tokens(&home, id),
                     None => Err("Lillignode gave this Grok Build no conversation id".into()),
                 },
                 _ => continue,

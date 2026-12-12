@@ -495,11 +495,15 @@ pub fn codex_tokens(home: &Path, folder: &Path) -> Result<u64, String> {
         .ok_or_else(|| "Codex has not counted this conversation's tokens yet".to_string())
 }
 
-/// The tokens a Grok Build conversation has run: `session.totalTokens` in
-/// its own `usage.json`, in the folder named by the conversation's id.
+/// The tokens a Grok Build conversation has run. Grok Build 2 counts in its
+/// daemon log (`grok2_turn`); Grok Build 1 in its own `usage.json`, in the
+/// folder named by the conversation's id, as `session.totalTokens`.
 pub fn grok_tokens(home: &Path, id: &str) -> Result<u64, String> {
     if !crate::workspace::is_conversation_id(id) {
         return Err("Lillignode gave this Grok Build no conversation id".into());
+    }
+    if is_grok2(home) {
+        return grok2_turn(home, id).map(|t| t.used);
     }
     let sessions = home.join("sessions");
     let found = std::fs::read_dir(&sessions)
@@ -519,6 +523,9 @@ pub fn grok_tokens(home: &Path, id: &str) -> Result<u64, String> {
 /// The model Grok Build last said it runs: its log's newest
 /// `model changed` line, which it writes when it starts and on a change.
 pub fn grok_model(home: &Path) -> Option<String> {
+    if is_grok2(home) {
+        return None;
+    }
     tail(&home.join("logs").join("unified.jsonl"))?
         .lines()
         .rev()
@@ -543,23 +550,40 @@ pub struct GrokTurn {
 /// How many of Grok Build 2's newest daemon logs are looked in.
 const GROK_LOGS: usize = 24;
 
-/// The conversations a Grok Build 2 daemon log names.
+/// The longest of them that is read: each is read whole or not at all.
+const GROK_LOG_MOST: u64 = 16 * 1024 * 1024;
+
+/// What Grok Build 2 writes before an id that is not a conversation's: a
+/// request's, a turn's, or a tool call's and the file of what it answered.
+const NOT_CONVERSATIONS: [&str; 8] =
+    ["requestId", "RequestId", "reqId", "turnId", "generationUUID", "\"call", "nfc", "agent-tools"];
+
+/// The conversations a Grok Build 2 daemon log may serve: every id in it,
+/// however it is written, but those only ever named as something else.
 fn named_conversations(text: &str) -> std::collections::BTreeSet<String> {
-    let mut found = std::collections::BTreeSet::new();
-    for mark in ["session ", "\"sessionId\":\"", "\"conversationId\":\""] {
-        for (at, _) in text.match_indices(mark) {
-            let id: String = text[at + mark.len()..].chars().take(36).collect();
-            if crate::workspace::is_conversation_id(&id) {
-                found.insert(id);
-            }
-        }
-    }
-    found
+    text.match_indices('-')
+        .filter_map(|(dash, _)| {
+            let at = dash.checked_sub(8)?;
+            let id = text.get(at..at + 36)?.to_lowercase();
+            let before = text[..at].trim_end_matches(['"', ':', ' ', '=', '\\', '/', '-', '_']);
+            (crate::workspace::is_conversation_id(&id)
+                && !NOT_CONVERSATIONS.iter().any(|mark| before.ends_with(mark)))
+            .then_some(id)
+        })
+        .collect()
+}
+
+/// Whether Grok Build 2 runs here: it keeps a folder of its own for its
+/// daemon. Grok Build 1's files stay beside it after an upgrade, and none
+/// of their figures is then current.
+fn is_grok2(home: &Path) -> bool {
+    home.join("agent-host").is_dir()
 }
 
 /// Grok Build 2's newest token line for conversation `id`: in the newest
 /// of its daemon logs (`<home>/agent-host/daemon-logs`) that names that
-/// conversation and no other, since its token lines do not name one.
+/// conversation. Its token lines name none, so a log that may serve another
+/// too, or is too long to read whole, gives nothing.
 pub fn grok2_turn(home: &Path, id: &str) -> Result<GrokTurn, String> {
     if !crate::workspace::is_conversation_id(id) {
         return Err("Lillignode gave this Grok Build no conversation id".into());
@@ -573,16 +597,21 @@ pub fn grok2_turn(home: &Path, id: &str) -> Result<GrokTurn, String> {
         .filter(|(_, p)| p.extension().is_some_and(|x| x == "log"))
         .collect();
     logs.sort_by_key(|l| std::cmp::Reverse(l.0));
-    let mut shared = false;
     for (_, log) in logs.into_iter().take(GROK_LOGS) {
-        let Some(text) = tail(&log) else { continue };
+        if std::fs::metadata(&log).map_or(true, |m| m.len() > GROK_LOG_MOST) {
+            return Err("Grok Build's newest log is too long to tell whose count is whose".into());
+        }
+        let Ok(bytes) = std::fs::read(&log) else { continue };
+        let text = String::from_utf8_lossy(&bytes);
         let named = named_conversations(&text);
         if !named.contains(id) {
             continue;
         }
         if named.len() > 1 {
-            shared = true;
-            continue;
+            return Err(
+                "Grok Build's log for this conversation may also serve another, so whose count is whose is not known"
+                    .into(),
+            );
         }
         let turn = text.lines().rev().filter(|l| l.contains("Setting token details")).find_map(|l| {
             let v: Value = serde_json::from_str(&l[l.find('{')?..]).ok()?;
@@ -596,12 +625,7 @@ pub fn grok2_turn(home: &Path, id: &str) -> Result<GrokTurn, String> {
             "Grok Build has not counted this conversation's tokens yet: it does after its first answer".into()
         });
     }
-    Err(if shared {
-        "Grok Build's log for this conversation also serves another, so whose count is whose is not known"
-            .into()
-    } else {
-        "Grok Build has written nothing for this conversation yet: it does after its first answer".into()
-    })
+    Err("Grok Build has written nothing for this conversation yet: it does after its first answer".into())
 }
 
 /// The model Codex shows on its own last lines for `folder`:
@@ -632,6 +656,13 @@ pub fn codex_screen_model(screen: &str, folder: &Path) -> Option<String> {
 /// `<home>/logs/unified.jsonl`. Only `creditUsagePercent` and
 /// `currentPeriod` are read; any other shape is Unknown.
 pub fn grok_plan(home: &Path) -> Plan {
+    // Before any older line: Grok Build 2 writes no plan figure to a log.
+    if is_grok2(home) {
+        return Plan::Unknown(
+            "Grok Build 2 does not write its plan's use where Lillignode can read it: /usage in its pane shows it"
+                .into(),
+        );
+    }
     let log = home.join("logs").join("unified.jsonl");
     let Some(text) = tail(&log) else {
         return Plan::Unknown("Grok Build has no log here, so it has not reported its plan".into());
@@ -641,13 +672,6 @@ pub fn grok_plan(home: &Path) -> Plan {
         (v["msg"] == "billing: fetched credits config").then_some(v)
     });
     let Some(v) = found else {
-        // Grok Build 2 keeps its own folder for its daemon, and writes no plan figure to its log.
-        if home.join("agent-host").is_dir() {
-            return Plan::Unknown(
-                "Grok Build 2 does not write its plan's use where Lillignode can read it: /usage in its pane shows it"
-                    .into(),
-            );
-        }
         return Plan::Unknown(
             "Grok Build's log holds no plan figure yet: it writes one when it starts and after each turn"
                 .into(),
@@ -1024,6 +1048,85 @@ mod tests {
         std::fs::write(logs.join("daemon-1-a.log"), format!("{mine}[grok-host-server] session {other}: x\n"))
             .unwrap();
         assert!(grok2_turn(&home, id).is_err());
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    /// A daemon log that may serve another conversation, however it writes that one's
+    /// id and wherever in the log it names it, is no seat's own.
+    #[test]
+    fn a_grok_build_2_log_that_may_serve_another_conversation_is_not_read() {
+        let home = temp("grok2-others");
+        let (id, other) = ("1f0c2b6e-2d7b-4c1a-9a43-5e3f7c9d2a10", "2a1d3c7f-3e8c-4d2b-8b54-6f4a8d0e3b21");
+        let logs = home.join("agent-host").join("daemon-logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        let count =
+            "Setting token details {\"modelName\":\"THEIRS\",\"usedTokens\":999,\"maxTokens\":256000}\n";
+        let write = |text: String| std::fs::write(logs.join("d.log"), text).unwrap();
+        for named in [
+            format!("{{\"session_id\":\"{other}\"}}"),
+            format!("{{\"sessionId\": \"{other}\"}}"),
+            format!("Session {other}"),
+            other.to_uppercase(),
+            // Named once as a request's id and once as something else: it may be a conversation.
+            format!("{{\"requestId\":\"{other}\"}} resumed {other}"),
+        ] {
+            write(format!("session {id}\nx {named}\n{count}"));
+            assert!(grok2_turn(&home, id).is_err(), "{named}: {:?}", grok2_turn(&home, id));
+        }
+        // Named only far back, before the end a long log is usually read from.
+        let filler = "a line that names nothing\n".repeat(TAIL as usize / 20);
+        write(format!("session {other}\n{filler}session {id}\n{count}"));
+        assert!(grok2_turn(&home, id).is_err(), "{:?}", grok2_turn(&home, id));
+        // The ids Grok Build 2.0.15 gives its requests, turns and tool calls are not conversations.
+        let own = [
+            format!("{{\"turnId\":\"{other}\",\"generationUUID\":\"{other}\",\"reqId\":\"{other}\"}}"),
+            format!("{{attemptRequestId: \"{other}\", \"originalRequestId\":\"{other}\",\"requestId\":\"{other}\"}}"),
+            format!("{{\"rpcRequestId\":\"{other}\"}}"),
+            format!("{{\"toolCallId\":\"call-{other}-23\\\\nfc_{other}_0\"}}"),
+            format!("{{\"path\":\"C:\\\\work\\\\agent-tools\\\\{other}.txt\"}}"),
+        ];
+        for named in own {
+            write(format!("session {id}\nx {named}\n{count}"));
+            assert_eq!(grok2_turn(&home, id).map(|t| t.used), Ok(999), "{named}");
+        }
+        // Its newest log is shared: an older one of its own is not given as its count now.
+        write(format!("session {id}\n{count}"));
+        std::thread::sleep(Duration::from_millis(30));
+        std::fs::write(logs.join("e.log"), format!("session {id}\nsession {other}\n{count}")).unwrap();
+        assert!(grok2_turn(&home, id).is_err(), "{:?}", grok2_turn(&home, id));
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    /// Grok Build 1's log and usage files stay where they were after an upgrade: none is Grok Build 2's.
+    #[test]
+    fn grok_build_1s_figures_are_not_shown_for_grok_build_2() {
+        let home = temp("grok-upgrade");
+        let id = "1f0c2b6e-2d7b-4c1a-9a43-5e3f7c9d2a10";
+        let session = home.join("sessions").join("C%3A%5Cwork").join(id);
+        std::fs::create_dir_all(&session).unwrap();
+        std::fs::write(session.join("usage.json"), r#"{"session":{"totalTokens":71084}}"#).unwrap();
+        std::fs::create_dir_all(home.join("logs")).unwrap();
+        std::fs::write(
+            home.join("logs").join("unified.jsonl"),
+            concat!(
+                r#"{"ts":"2026-11-01T10:00:00Z","msg":"model changed","ctx":{"model":"grok-4.5"}}"#,
+                "\n",
+                r#"{"ts":"2026-11-01T10:00:00Z","msg":"billing: fetched credits config","ctx":{"config":{"creditUsagePercent":12.0,"currentPeriod":{"type":"USAGE_PERIOD_TYPE_WEEKLY","start":"2026-10-30T00:00:00Z","end":"2026-11-06T00:00:00Z"}}}}"#,
+                "\n"
+            ),
+        )
+        .unwrap();
+        assert!(matches!(grok_plan(&home), Plan::Read { .. }), "Grok Build 1 alone: its own");
+        assert_eq!(grok_model(&home).as_deref(), Some("grok-4.5"));
+        assert_eq!(grok_tokens(&home, id), Ok(71084));
+        std::fs::create_dir_all(home.join("agent-host")).unwrap();
+        assert!(
+            matches!(grok_plan(&home), Plan::Unknown(ref why) if why.starts_with("Grok Build 2 ")),
+            "{:?}",
+            grok_plan(&home)
+        );
+        assert_eq!(grok_model(&home), None);
+        assert!(grok_tokens(&home, id).is_err());
         let _ = std::fs::remove_dir_all(home);
     }
 
