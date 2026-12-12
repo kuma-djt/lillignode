@@ -151,7 +151,7 @@ fn question_on(e: &Entry, screen: &str) -> Option<crate::question::Question> {
     // of its own. A program that reports is taken at its word, and the same
     // words with neither are an agent's answer.
     let trust = q.about == Some(crate::question::TRUST_FOLDER)
-        && e.track.reported_at().is_none()
+        && (e.track.reported_at().is_none() || e.track.from_log())
         && crate::question::asks(screen);
     if q.certain && (e.needs_you().is_some() || q.by_arrows || trust || crate::question::confirm_menu(screen))
     {
@@ -485,6 +485,9 @@ struct EnterDue {
 /// How often the hub's readings are read again.
 const HUB_EVERY: std::time::Duration = std::time::Duration::from_secs(5);
 
+/// How often a program's own log is looked at for whether it works.
+const LOG_EVERY: std::time::Duration = std::time::Duration::from_secs(1);
+
 /// The agent hub's readings (see `hub`).
 struct Hub {
     kit: std::path::PathBuf,
@@ -638,6 +641,11 @@ fn note_name(s: &str) -> String {
     }
 }
 
+/// Whether this running agent's state is read from its program's own log.
+fn writes_turns(e: &Entry) -> bool {
+    e.is_running() && e.row().state == crate::abilities::StateFrom::Log
+}
+
 /// An agent's status as the re-entry gnome reads it.
 fn lead_status_word(e: &Entry) -> &'static str {
     match (e.needs_you(), e.own_status()) {
@@ -725,6 +733,10 @@ pub struct Engine<B: AgentBackend> {
     kept_tied: std::collections::HashSet<String>,
     /// Enter to press once an agent has taken in a paste (see `type_from_page`).
     enter_due: Vec<EnterDue>,
+    /// When Grok Build 2's log was last looked at, and when it was written then.
+    log_read: Option<(std::time::Instant, Option<SystemTime>)>,
+    /// When each agent wrote the turn last taken from that log.
+    log_turns: std::collections::HashMap<AgentKey, String>,
     /// The folder the crew's file is written in, while the connector is on.
     connector: Option<std::path::PathBuf>,
     crew_written: Option<std::time::Instant>,
@@ -830,6 +842,8 @@ impl<B: AgentBackend> Engine<B> {
             kept: None,
             kept_tied: std::collections::HashSet::new(),
             enter_due: Vec::new(),
+            log_read: None,
+            log_turns: std::collections::HashMap::new(),
             connector: None,
             crew_written: None,
             crew_text: None,
@@ -1722,6 +1736,43 @@ impl<B: AgentBackend> Engine<B> {
             unread: Default::default(),
             tokens: Default::default(),
         });
+    }
+
+    /// Reads whether each Grok Build works, from its own log, at most once
+    /// every `LOG_EVERY` and only when that has been written to.
+    fn tend_logs(&mut self, clock: std::time::Instant) {
+        let seen = match self.log_read {
+            Some((at, _)) if clock.duration_since(at) < LOG_EVERY => return,
+            read => read.and_then(|(_, seen)| seen),
+        };
+        if !self.ws.entries().iter().any(writes_turns) {
+            return;
+        }
+        let found = crate::abilities::GROK_BUILD.home().and_then(|h| crate::hub::grok2_log(&h, seen));
+        self.log_read = Some((clock, found.as_ref().map_or(seen, |(at, _)| Some(*at))));
+        if let Some((_, log)) = found {
+            self.take_log(&log);
+        }
+    }
+
+    /// Each turn line is taken once: what was said since stands.
+    fn take_log(&mut self, log: &str) {
+        let found: Vec<_> = self
+            .ws
+            .entries()
+            .iter()
+            .filter(|e| writes_turns(e))
+            .filter_map(|e| {
+                let id = e.saved.conversation.as_deref()?;
+                let since = crate::workspace::started_at(&e.saved)?;
+                let (at, status) = crate::hub::grok2_status(log, id, since)?;
+                (self.log_turns.get(&e.key()) != Some(&at)).then(|| (e.key(), at, status))
+            })
+            .collect();
+        for (agent, at, status) in found {
+            self.ws.written(agent, status);
+            self.log_turns.insert(agent, at);
+        }
     }
 
     /// Reads the hub's plans, status lines and inventories again, at most
@@ -2717,6 +2768,7 @@ impl<B: AgentBackend> Engine<B> {
         self.tend_notes(std::time::Instant::now());
         self.read_models();
         self.tend_hub(std::time::Instant::now());
+        self.tend_logs(std::time::Instant::now());
         self.tend_enters(std::time::Instant::now());
         self.tend_trust(std::time::Instant::now());
         self.tend_choices(std::time::Instant::now());
@@ -2909,10 +2961,12 @@ impl<B: AgentBackend> Engine<B> {
                         .map(|(_, l)| l.strip_prefix(FOR_INFORMATION).unwrap_or(l).to_string())
                         .collect()
                 }),
-                // A program that reports nothing (or Unknown) but shows a question Lillignode
+                // A program that reports nothing (or Unknown), or whose state is from its log, but shows a question Lillignode
                 // reads waits on the person: its state and words say so, as `needs_you` does.
                 status: match (e.reported(), &question) {
-                    (None | Some(AgentStatus::Unknown(_)), Some(_)) => {
+                    (reported, Some(_))
+                        if matches!(reported, None | Some(AgentStatus::Unknown(_))) || e.track.from_log() =>
+                    {
                         Some(AgentStatus::NeedsYou(Some(crate::status::Kind::Question)))
                     }
                     (reported, _) => reported,
@@ -4772,10 +4826,16 @@ mod tests {
 
     /// One Codex agent (id 1) that has drawn its screen once.
     fn codex_and_sent() -> (Engine<Fake>, Sent) {
+        one_and_sent("codex")
+    }
+
+    /// One agent (id 1), started by `command`, that has drawn its screen once.
+    fn one_and_sent(command: &str) -> (Engine<Fake>, Sent) {
         let fake = Fake::default();
         let sent = fake.sent.clone();
         let mut ws = Workspace::new(fake, Size { rows: 24, cols: 80 });
-        ws.start_new("codex", Vec::new(), AgentKind::Codex, std::env::temp_dir().join("work")).unwrap();
+        let kind = AgentKind::of_command(command);
+        ws.start_new(command, Vec::new(), kind, std::env::temp_dir().join("work")).unwrap();
         ws.handle(AgentEvent::Output(AgentId(1), b"ready\x1b[?2004h".to_vec()));
         (Engine::new(ws), sent)
     }
@@ -4793,6 +4853,45 @@ mod tests {
             panic!("sent, Enter to follow")
         };
         std::time::Instant::now()
+    }
+
+    #[test]
+    fn a_grok_build_is_working_then_done_by_its_own_log_and_needs_you_at_its_question() {
+        let (mut e, _) = one_and_sent("grok");
+        let a = key(&e, 0);
+        let id = e.ws.entries()[0].saved.conversation.clone().expect("Grok Build is given an id");
+        assert!(matches!(e.ws.entries()[0].own_status(), Some(AgentStatus::Unknown(_))), "no turn yet");
+        let line = |year: u32, msg: &str| {
+            format!("{{\"ts\":\"{year}-01-01T00:00:00.000Z\",\"pid\":5,\"sid\":\"{id}\",\"msg\":\"agent-host live turn {msg}\",\"ctx\":{{\"outcome\":\"Completed\"}}}}\n")
+        };
+        let mut log = line(2001, "started");
+        e.take_log(&log);
+        assert!(matches!(e.ws.entries()[0].own_status(), Some(AgentStatus::Unknown(_))), "before its start");
+        log += &line(2101, "started");
+        e.take_log(&log);
+        assert_eq!(e.ws.entries()[0].own_status(), Some(AgentStatus::Working));
+        // Its own question, in the middle of a turn, is the person's.
+        let ask = "\x1b[2J\x1b[HSwitch model?\r\n\r\n \u{276f} 1. Yes\r\n   2. No\r\n\r\n Enter to confirm \u{b7} Esc to cancel\r\n";
+        e.ws.handle(AgentEvent::Output(AgentId(1), ask.as_bytes().to_vec()));
+        let c = e.copy(SystemTime::now());
+        assert!(
+            matches!(c.agent(a).unwrap().status, Some(AgentStatus::NeedsYou(_))),
+            "{:?}",
+            c.agent(a).unwrap().status
+        );
+        e.ws.handle(AgentEvent::Output(AgentId(1), b"\x1b[2J\x1b[H> ".to_vec()));
+        log += &line(2102, "settled");
+        e.take_log(&log);
+        assert_eq!(e.ws.entries()[0].own_status(), Some(AgentStatus::Done));
+    }
+
+    #[test]
+    fn a_starting_agent_that_reports_stays_starting_at_a_question_on_its_screen() {
+        let (mut e, _) = codex_and_sent();
+        let a = key(&e, 0);
+        let ask = "\x1b[2J\x1b[HSwitch model?\r\n\r\n \u{276f} 1. Yes\r\n   2. No\r\n\r\n Enter to confirm \u{b7} Esc to cancel\r\n";
+        e.ws.handle(AgentEvent::Output(AgentId(1), ask.as_bytes().to_vec()));
+        assert_eq!(e.copy(SystemTime::now()).agent(a).unwrap().status, Some(AgentStatus::Starting));
     }
 
     #[test]
@@ -5447,13 +5546,20 @@ mod tests {
     }
 
     #[test]
-    fn a_hand_off_to_codex_is_sending_until_its_enter_then_sent() {
+    fn a_hand_off_is_sending_until_its_enter_then_sent() {
+        // Both lose an Enter that comes while the lines are still arriving.
+        for command in ["codex", "grok"] {
+            hand_off_is_sending_until_its_enter(command);
+        }
+    }
+
+    fn hand_off_is_sending_until_its_enter(command: &str) {
         use crate::handoff::CardState;
-        let (mut e, sent) = codex_and_sent();
+        let (mut e, sent) = one_and_sent(command);
         let folder = std::env::temp_dir().join(format!("lillignode-enter-{}", uuid::Uuid::new_v4().simple()));
         std::fs::create_dir_all(&folder).unwrap();
         e.allow_handoffs(folder.clone());
-        let id = e.propose_handoff(Some("lead".into()), "codex".into(), "build the tower".into()).unwrap();
+        let id = e.propose_handoff(Some("lead".into()), command.into(), "build\nthe tower".into()).unwrap();
         let card = |e: &Engine<Fake>| {
             e.handoffs.as_ref().unwrap().0.cards.iter().find(|c| c.id == id).unwrap().clone()
         };
@@ -5462,7 +5568,7 @@ mod tests {
         e.handoff_act(&id, &check, "approve", now).unwrap();
         e.tend_handoffs(now + Duration::from_secs(11), std::time::Instant::now());
         let t0 = std::time::Instant::now();
-        assert!(matches!(card(&e).state, CardState::Sending { .. }), "{:?}", card(&e).state);
+        assert!(matches!(card(&e).state, CardState::Sending { .. }), "{command}: {:?}", card(&e).state);
         assert_eq!(enters(&sent), 0);
         e.ws.handle(AgentEvent::Output(AgentId(1), b"build the tower".to_vec()));
         e.tend_enters(t0 + Duration::from_millis(10));
@@ -5604,7 +5710,7 @@ mod tests {
         e.ws.handle(AgentEvent::Output(AgentId(1), b"\x1b[2J\x1b[H> ".to_vec()));
         assert!(matches!(
             e.type_from_page(a, "please say why".into(), vec![], false),
-            Ok(PageTyped::Sent { entered: true, .. })
+            Ok(PageTyped::Sent { enter_follows: true, .. })
         ));
     }
 

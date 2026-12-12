@@ -840,6 +840,8 @@ pub struct Track {
     needs_you_since: Option<SystemTime>,
     /// When the report arrived that said what is shown now.
     said_at: Option<SystemTime>,
+    /// What is shown now is from its log (see `from_log`).
+    from_log: bool,
     /// How many bells this agent may still ring in a row, and when one was
     /// last given back.
     bells: u8,
@@ -858,6 +860,7 @@ impl Track {
             began_needing_you: false,
             needs_you_since: None,
             said_at: None,
+            from_log: false,
             bells: BELLS,
             bell_back_since: started,
             bells_held: 0,
@@ -1009,11 +1012,28 @@ impl Track {
         if let Some(status) = self.source.received(body, now) {
             self.show(status);
             self.said_at = Some(now);
+            self.from_log = false;
         }
         if !was && self.needs_you() {
             self.began_needing_you = true;
             self.needs_you_since = Some(now);
         }
+    }
+
+    /// What the program wrote of itself in its own log. Its own reports,
+    /// once it has sent one, are its word instead.
+    pub fn written(&mut self, status: AgentStatus, now: SystemTime) {
+        if self.trace().reports == 0 {
+            self.show(status);
+            self.said_at = Some(now);
+            self.from_log = true;
+        }
+    }
+
+    /// Whether what is shown is from its log, not a report it sent. Only its
+    /// screen can then say that it waits on the person.
+    pub fn from_log(&self) -> bool {
+        self.from_log
     }
 
     /// Call regularly. True if the status changed.
@@ -1711,6 +1731,20 @@ mod tests {
     /// The tracker of a program nothing is known about.
     fn program(started: Instant) -> Track {
         Track::new(started, Box::new(Report::unexpected(Why::NothingSent)))
+    }
+
+    #[test]
+    fn what_a_program_wrote_in_its_log_stands_until_it_reports_for_itself() {
+        let now = SystemTime::now();
+        let mut t = program(Instant::now());
+        t.written(AgentStatus::Working, now);
+        assert_eq!((t.status(), t.reported_at()), (AgentStatus::Working, Some(now)));
+        assert_eq!(t.trace().reports, 0, "not counted as a report it sent");
+        t.written(AgentStatus::Done, now);
+        assert_eq!(t.status(), AgentStatus::Done);
+        t.received(b"state=working", now);
+        t.written(AgentStatus::Done, now);
+        assert_eq!(t.status(), AgentStatus::Working, "its own report is newer than any log");
     }
 
     #[test]

@@ -4364,6 +4364,9 @@ impl<B: AgentBackend> App<B> {
         }
         out += "\n";
         match &heard.last {
+            None if t.from_log() => {
+                out += "No report has been received. Its status is read from its own log.\n"
+            }
             None => out += "No report has been received.\n",
             Some(last) => {
                 let ago = last.at.elapsed().unwrap_or(Duration::ZERO).as_secs();
