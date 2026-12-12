@@ -529,7 +529,11 @@ mod imp {
                 let left = t.saturating_duration_since(Instant::now()).max(Duration::from_millis(1));
                 let _ = self.stream.set_read_timeout(Some(left));
             }
-            (&self.stream).read(buf)
+            match (&self.stream).read(buf) {
+                // The other end has gone, without reading all it was sent.
+                Err(e) if e.kind() == std::io::ErrorKind::ConnectionReset => Ok(0),
+                other => other,
+            }
         }
 
         pub fn write(&self, buf: &[u8]) -> std::io::Result<usize> {
@@ -850,6 +854,21 @@ pub(crate) mod tests {
             assert_ne!(AdjustTokenPrivileges(token, 0, &off, 0, none, std::ptr::null_mut()), 0);
             CloseHandle(token);
         }
+    }
+
+    /// An end that goes without reading what it was sent is read as the end
+    /// of the connection, on every system, not as an error.
+    #[test]
+    fn an_end_gone_with_words_unread_is_the_end() {
+        let dir = beside("unread");
+        let door = Door::open(&dir).unwrap();
+        door.answer(|_conn| std::thread::sleep(std::time::Duration::from_millis(300))).unwrap();
+        let mut window = Conn::connect(door.name()).unwrap();
+        window.write_all(b"not read\n").unwrap();
+        window.read_until(Some(Instant::now() + std::time::Duration::from_secs(10)));
+        let got = window.read(&mut [0u8; 8]).map_err(|e| e.to_string());
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(got, Ok(0));
     }
 
     /// A locked process can be seen and told by its file where the system
