@@ -462,16 +462,18 @@ pub fn codex_model(
     })
 }
 
+/// A folder as two writings of it compare: no case, no separator at its end.
+fn folded(folder: &str) -> String {
+    folder.trim().trim_end_matches(['\\', '/']).to_lowercase()
+}
+
 /// A Codex seat's own session file, with its session id: the one it was
 /// asked to continue, or begun in its folder since it was started. The
 /// first line of each names its folder, its id and when it began. With more
 /// than one, or no start time kept, whose is whose is not known.
 pub fn codex_session(home: &Path, seat: &SavedAgent) -> Result<(String, PathBuf), String> {
     let since = crate::workspace::started_at(seat);
-    let same = |cwd: &str| {
-        let plain = |p: &Path| p.display().to_string().trim_end_matches(['\\', '/']).to_lowercase();
-        plain(Path::new(cwd)) == plain(&seat.folder)
-    };
+    let folder = folded(&seat.folder.display().to_string());
     let mut own = codex_files(&home.join("sessions")).into_iter().filter_map(|f| {
         let mut first = String::new();
         let file = std::fs::File::open(&f).ok()?;
@@ -481,7 +483,8 @@ pub fn codex_session(home: &Path, seat: &SavedAgent) -> Result<(String, PathBuf)
         let id = short(&p["id"]).filter(|id| crate::workspace::is_conversation_id(id))?;
         let its_own = seat.conversation.as_ref() == Some(&id)
             || since.is_some_and(|since| when(&v["timestamp"]).is_some_and(|began| began >= since));
-        (v["type"] == "session_meta" && p["cwd"].as_str().is_some_and(same) && its_own).then_some((id, f))
+        (v["type"] == "session_meta" && p["cwd"].as_str().is_some_and(|cwd| folded(cwd) == folder) && its_own)
+            .then_some((id, f))
     });
     match (own.next(), own.next()) {
         (Some(one), None) => Ok(one),
@@ -520,7 +523,7 @@ pub fn codex_tokens(home: &Path, seat: &SavedAgent) -> Result<u64, String> {
 /// folder named by the conversation's id, as `session.totalTokens`.
 pub fn grok_tokens(home: &Path, id: &str) -> Result<u64, String> {
     if !crate::workspace::is_conversation_id(id) {
-        return Err("Lillignode gave this Grok Build no conversation id".into());
+        return Err(NO_GROK_ID.into());
     }
     if is_grok2(home) {
         return grok2_turn(home, id).map(|t| t.used);
@@ -556,6 +559,9 @@ pub fn grok_model(home: &Path, since: Option<u64>) -> Option<String> {
             (v["msg"] == "model changed" && when(&v["ts"])? >= since?).then(|| short(&v["ctx"]["model"]))?
         })
 }
+
+/// Why a Grok Build seat's files cannot be found.
+pub const NO_GROK_ID: &str = "Lillignode gave this Grok Build no conversation id";
 
 /// What Grok Build 2 last counted for one conversation.
 #[derive(Clone, Debug, PartialEq)]
@@ -607,7 +613,7 @@ pub fn is_grok2(home: &Path) -> bool {
 /// too, or is too long to read whole, gives nothing.
 pub fn grok2_turn(home: &Path, id: &str) -> Result<GrokTurn, String> {
     if !crate::workspace::is_conversation_id(id) {
-        return Err("Lillignode gave this Grok Build no conversation id".into());
+        return Err(NO_GROK_ID.into());
     }
     let dir = home.join("agent-host").join("daemon-logs");
     let mut logs: Vec<(SystemTime, PathBuf)> = std::fs::read_dir(&dir)
@@ -657,12 +663,11 @@ pub fn grok2_turn(home: &Path, id: &str) -> Result<GrokTurn, String> {
 /// "GPT-6.2-Sol default \u{b7} C:\\work", its reasoning effort dropped. The
 /// folder may be written from the home folder (`~`), and more may follow it.
 pub fn codex_screen_model(screen: &str, folder: &Path) -> Option<String> {
-    let plain = |p: &str| p.trim().trim_end_matches(['\\', '/']).to_lowercase();
-    let want = [folder.display().to_string(), crate::agent_settings::shown_path(folder)].map(|f| plain(&f));
+    let want = [folder.display().to_string(), crate::agent_settings::shown_path(folder)].map(|f| folded(&f));
     screen.lines().rev().find_map(|l| {
         let mut parts = l.trim().split(" \u{b7} ");
         let (left, right) = (parts.next()?, parts.next()?);
-        if !want.contains(&plain(right)) {
+        if !want.contains(&folded(right)) {
             return None;
         }
         let mut words: Vec<&str> = left.split_whitespace().collect();

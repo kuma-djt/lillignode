@@ -1808,7 +1808,7 @@ impl<B: AgentBackend> Engine<B> {
                 }
                 (Some(Reader::GrokSessions), Some(home)) => match &e.saved.conversation {
                     Some(id) => crate::hub::grok_tokens(&home, id),
-                    None => Err("Lillignode gave this Grok Build no conversation id".into()),
+                    None => Err(crate::hub::NO_GROK_ID.into()),
                 },
                 _ => continue,
             };
