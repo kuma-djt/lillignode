@@ -293,12 +293,8 @@ pub fn serve(state: &Path, withheld: Vec<String>, given: Vec<(String, String)>) 
                 }
             }
             Ok(Inbox::Gone(number)) => {
-                if window.is_some() && number == window_number {
+                if number == window_number {
                     window = None;
-                    for h in held.values_mut() {
-                        h.claimed = false;
-                    }
-                    alone_since = Some(Instant::now());
                 }
             }
             Ok(Inbox::Agent(AgentEvent::Output(id, bytes))) => {
@@ -340,6 +336,11 @@ pub fn serve(state: &Path, withheld: Vec<String>, given: Vec<(String, String)>) 
             }
             Err(mpsc::RecvTimeoutError::Timeout) => {}
             Err(mpsc::RecvTimeoutError::Disconnected) => break Err("the host's own channel ended".into()),
+        }
+        // However the window was lost (its reader's word, or a write to it that failed first),
+        // its agents are free for the next one.
+        if window.is_none() {
+            held.values_mut().for_each(|h| h.claimed = false);
         }
         // A connector refused its key: told to the window, or kept for the next one.
         if let Ok(desk) = &ties.desk {

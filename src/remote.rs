@@ -627,6 +627,69 @@ mod tests {
         host.join().unwrap();
     }
 
+    /// An agent that never stops printing.
+    fn chatty(dir: &Path) -> AgentSpec {
+        #[cfg(windows)]
+        let (command, args) = (
+            "cmd".to_string(),
+            vec!["/d".into(), "/c".into(), "for /l %i in (1,0,2) do @echo %i chatting".into()],
+        );
+        #[cfg(unix)]
+        let (command, args) = ("sh".to_string(), vec!["-c".into(), "while :; do echo chatting; done".into()]);
+        AgentSpec { command, args, folder: dir.to_path_buf() }
+    }
+
+    /// A window in a process of its own, with an agent that keeps printing,
+    /// for the test below to kill.
+    #[test]
+    fn window_helper() {
+        let Ok(dir) = std::env::var("LG_TEST_WINDOW_DIR") else { return };
+        let dir = PathBuf::from(dir);
+        let a = Address::read(&dir.join("state")).unwrap();
+        let mut w = window(&a).ok().expect("the helper's window attaches");
+        w.start(&chatty(&dir), SIZE).unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+        std::fs::write(dir.join("attached"), "").unwrap();
+        std::thread::sleep(Duration::from_secs(60));
+    }
+
+    /// A window whose process is killed while its agent prints is noticed:
+    /// the next window attaches and is given that agent back.
+    #[test]
+    fn a_window_killed_outright_gives_its_agents_to_the_next() {
+        let dir = scratch("killed");
+        let (host, a) = host_and_window(&dir);
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["remote::tests::window_helper", "--exact"])
+            .env("LG_TEST_WINDOW_DIR", &dir)
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let until = std::time::Instant::now() + Duration::from_secs(20);
+        while !dir.join("attached").exists() {
+            assert!(std::time::Instant::now() < until, "the helper's window did not attach");
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert!(matches!(window(&a), Err(Refusal::Final(_))), "one window at a time");
+        child.kill().unwrap();
+        child.wait().unwrap();
+        let until = std::time::Instant::now() + Duration::from_secs(5);
+        let mut next = loop {
+            match window(&a) {
+                Ok(w) => break w,
+                Err(_) if std::time::Instant::now() < until => std::thread::sleep(Duration::from_millis(100)),
+                Err(Refusal::Final(w) | Refusal::NoAnswer(w)) => {
+                    panic!("the next window could not attach: {w}")
+                }
+            }
+        };
+        let id = next.start(&chatty(&dir), SIZE).unwrap();
+        let back = next.was_running(id);
+        let _ = next.say(json!({ "stop": "all" }));
+        host.join().unwrap();
+        assert!(back, "the agent was started a second time, not given back");
+    }
+
     /// A connector that asks with its seat's ticket from outside its agent is
     /// refused, and the window is told which seat.
     #[test]
