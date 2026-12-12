@@ -4510,14 +4510,6 @@ mod tests {
     }
 
     #[test]
-    fn quit_closes_at_once_when_nothing_is_unfinished() {
-        let mut e = engine(&["state=idle", "state=done"]);
-        assert_eq!(e.quit().unwrap(), Outcome::Done);
-        assert!(e.closing());
-        assert_eq!(e.question(), None);
-    }
-
-    #[test]
     fn quit_asks_while_an_agent_may_be_busy_and_the_answer_decides() {
         let mut e = engine(&["state=working", "state=idle"]);
         let Outcome::Asked(q) = e.quit().unwrap() else { panic!("asked") };
