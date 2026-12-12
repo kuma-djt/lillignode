@@ -151,7 +151,7 @@ fn question_on(e: &Entry, screen: &str) -> Option<crate::question::Question> {
     // of its own. A program that reports is taken at its word, and the same
     // words with neither are an agent's answer.
     let trust = q.about == Some(crate::question::TRUST_FOLDER)
-        && e.track.silent_on_questions()
+        && (e.track.reported_at().is_none() || e.track.from_log())
         && crate::question::asks(screen);
     if q.certain && (e.needs_you().is_some() || q.by_arrows || trust || crate::question::confirm_menu(screen))
     {
@@ -2961,12 +2961,11 @@ impl<B: AgentBackend> Engine<B> {
                         .map(|(_, l)| l.strip_prefix(FOR_INFORMATION).unwrap_or(l).to_string())
                         .collect()
                 }),
-                // A program that reports nothing (or Unknown, or only in its log) but shows a question Lillignode
+                // A program that reports nothing (or Unknown), or whose state is from its log, but shows a question Lillignode
                 // reads waits on the person: its state and words say so, as `needs_you` does.
                 status: match (e.reported(), &question) {
                     (reported, Some(_))
-                        if matches!(reported, None | Some(AgentStatus::Unknown(_)))
-                            || e.track.silent_on_questions() =>
+                        if matches!(reported, None | Some(AgentStatus::Unknown(_))) || e.track.from_log() =>
                     {
                         Some(AgentStatus::NeedsYou(Some(crate::status::Kind::Question)))
                     }
@@ -4897,6 +4896,15 @@ mod tests {
         log += &line(2102, "settled");
         e.take_log(&log);
         assert_eq!(e.ws.entries()[0].own_status(), Some(AgentStatus::Done));
+    }
+
+    #[test]
+    fn a_starting_agent_that_reports_stays_starting_at_a_question_on_its_screen() {
+        let (mut e, _) = codex_and_sent();
+        let a = key(&e, 0);
+        let ask = "\x1b[2J\x1b[HSwitch model?\r\n\r\n \u{276f} 1. Yes\r\n   2. No\r\n\r\n Enter to confirm \u{b7} Esc to cancel\r\n";
+        e.ws.handle(AgentEvent::Output(AgentId(1), ask.as_bytes().to_vec()));
+        assert_eq!(e.copy(SystemTime::now()).agent(a).unwrap().status, Some(AgentStatus::Starting));
     }
 
     #[test]

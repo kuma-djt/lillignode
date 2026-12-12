@@ -840,7 +840,7 @@ pub struct Track {
     needs_you_since: Option<SystemTime>,
     /// When the report arrived that said what is shown now.
     said_at: Option<SystemTime>,
-    /// What is shown now is from its log, which never says it waits on the person.
+    /// What is shown now is from its log (see `from_log`).
     from_log: bool,
     /// How many bells this agent may still ring in a row, and when one was
     /// last given back.
@@ -1030,10 +1030,10 @@ impl Track {
         }
     }
 
-    /// Whether only the screen can say that it waits on the person: it has
-    /// reported nothing, or what is shown is from its log.
-    pub fn silent_on_questions(&self) -> bool {
-        self.from_log || self.said_at.is_none()
+    /// Whether what is shown is from its log, not a report it sent. Only its
+    /// screen can then say that it waits on the person.
+    pub fn from_log(&self) -> bool {
+        self.from_log
     }
 
     /// Call regularly. True if the status changed.

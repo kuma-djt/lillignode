@@ -4438,7 +4438,7 @@ impl<B: AgentBackend> App<B> {
         }
         out += "\n";
         match &heard.last {
-            None if t.reported_at().is_some() => {
+            None if t.from_log() => {
                 out += "No report has been received. Its status is read from its own log.\n"
             }
             None => out += "No report has been received.\n",
