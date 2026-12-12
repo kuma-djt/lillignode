@@ -749,7 +749,7 @@ mod tests {
         .unwrap();
         let peer = Conn::connect(door.name()).unwrap();
         let mut window = Some(came.recv().unwrap());
-        peer.close();
+        drop(peer);
         let mut alone_since = None; // attached: not alone
                                     // Writes to the closed window fail within a moment, and the window is let go.
         for _ in 0..200 {

@@ -826,6 +826,33 @@ pub(crate) mod tests {
         drop(held);
     }
 
+    /// Puts down this process's debug privilege. An administrator who has it
+    /// on may open any process whatever its list says, and the machines that
+    /// run these checks have it on.
+    #[cfg(windows)]
+    fn without_debug_privilege() {
+        use windows_sys::Win32::Foundation::CloseHandle;
+        use windows_sys::Win32::Security::{
+            AdjustTokenPrivileges, LookupPrivilegeValueW, TOKEN_ADJUST_PRIVILEGES, TOKEN_PRIVILEGES,
+        };
+        use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
+        let none = std::ptr::null_mut();
+        unsafe {
+            // All zero: one privilege, with no attribute, is one that is off.
+            let mut off: TOKEN_PRIVILEGES = std::mem::zeroed();
+            off.PrivilegeCount = 1;
+            let name = crate::seat_key::wide("SeDebugPrivilege");
+            assert_ne!(
+                LookupPrivilegeValueW(std::ptr::null(), name.as_ptr(), &mut off.Privileges[0].Luid),
+                0
+            );
+            let mut token = std::ptr::null_mut();
+            assert_ne!(OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES, &mut token), 0);
+            assert_ne!(AdjustTokenPrivileges(token, 0, &off, 0, none, std::ptr::null_mut()), 0);
+            CloseHandle(token);
+        }
+    }
+
     /// A locked process can be seen and told by its file where the system
     /// allows, and not reached into.
     #[cfg(windows)]
@@ -840,6 +867,7 @@ pub(crate) mod tests {
             let h = OpenProcess(right, 0, pid);
             !h.is_null() && CloseHandle(h) != 0
         };
+        without_debug_privilege();
         let dir = beside("lock");
         let me = std::env::current_exe().unwrap();
         let open = waiting(&me, &dir);
