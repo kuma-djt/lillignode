@@ -127,8 +127,13 @@ impl RemoteAgents {
         let mut lines = BufReader::new(conn.clone());
         conn.read_until(Some(Instant::now() + Duration::from_secs(5)));
         let mut first = String::new();
-        let _ = lines.read_line(&mut first);
+        let read = lines.read_line(&mut first);
         conn.read_until(None);
+        // This program's own host, still there and silent: at work for another
+        // window that does not take what it is sent.
+        if read.is_err() && crate::host::is_running_host(address.pid) {
+            return Err(Refusal::Final("the background host did not answer within 5 seconds".into()));
+        }
         let welcome: Value = serde_json::from_str(first.trim()).unwrap_or_default();
         if let Some(busy) = welcome["busy"].as_str() {
             return Err(Refusal::Final(format!("the background host is in use: {busy}")));
@@ -824,6 +829,17 @@ mod tests {
         assert_eq!(said, vec![SEAT.to_string()]);
         let _ = w.say(json!({ "stop": "all" }));
         host.join().unwrap();
+    }
+
+    /// A host that takes the window in and says nothing is not taken for
+    /// another file's, and no second host is started beside it.
+    #[test]
+    fn a_silent_host_is_said_to_be_busy() {
+        let door = crate::door::Door::open(&scratch("silent")).unwrap();
+        door.answer(|_conn| std::thread::sleep(Duration::from_secs(20))).unwrap();
+        let a = Address { door: door.name().into(), key: "k".into(), pid: std::process::id() };
+        let why = window(&a).err().expect("refused");
+        assert!(matches!(&why, Refusal::Final(w) if w.contains("did not answer")), "{}", words(&why));
     }
 
     /// A host from before ties answers no ticket: the window starts the seat

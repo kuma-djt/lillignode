@@ -472,7 +472,8 @@ fn main() -> ExitCode {
                 restore_terminal();
                 eprintln!(
                     "Your agents are kept by a background Lillignode that runs from another file than this one \
-                     (an earlier version, or a copy in another folder), and the two do not work together. \
+                     (an earlier version, or a copy in another folder) or with other rights (as \
+                     administrator), and the two do not work together. \
                      Nothing was started or stopped here. To go on, start that other Lillignode and quit it \
                      with the menu key, then Shift+Q: this stops its agents. If you no longer have it, end \
                      process {pid}, which stops them too. Then run lillignode again."
