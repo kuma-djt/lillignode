@@ -14,7 +14,7 @@ On Windows, the agent's output reaches Lillignode already tidied up by the opera
 
 Tests never run a real agent or touch real settings (see CONTRIBUTING.md). So nothing automated proves that real Claude Code behaves as the stand-in does. A person checks that by hand before each release, and release notes should say so.
 
-The stand-in reads raw input through the Windows console API on Windows and through `stty` elsewhere. The second path has never been run.
+The stand-in reads raw input through the Windows console API on Windows and through `stty` elsewhere; the end-to-end check runs both on every push.
 
 ## macOS and Linux only
 

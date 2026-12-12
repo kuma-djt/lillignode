@@ -62,9 +62,9 @@ What these do not prove is listed in [docs/ci-coverage.md](docs/ci-coverage.md).
 
 ## Where things are
 
-- `src/agent.rs` is the one interface to running agents; `src/local.rs` is the only implementation.
+- `src/agent.rs` is the one interface to running agents; `src/local.rs` runs them in this program, and `src/remote.rs` reaches those kept running in the background host (`src/host.rs`).
 - `src/workspace.rs` holds the open agents and what became of each; `src/state.rs` saves and loads them.
 - `src/app.rs` holds key handling and every sentence shown to the user; `src/ui.rs` and `src/view.rs` draw.
 - `src/input.rs` reads the keyboard and tells typing from pasting; `src/config.rs` reads the settings file.
-- `src/terminal.rs` is the terminal an agent believes it is in. `src/status.rs` reads Claude Code's status reports. `src/cost.rs` reads what a conversation has used.
+- `src/terminal.rs` is the terminal an agent believes it is in. `src/status.rs` reads the status reports any program sends. `src/cost.rs` reads what a conversation has used.
 - `examples/standin.rs` is the stand-in agent, `examples/e2e.rs` drives the real program, `examples/probe.rs` measures keystroke delay.
