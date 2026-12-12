@@ -690,7 +690,6 @@ fn main() -> ExitCode {
             // Under the background host each seat is tied; under Claude Code's own
             // background service it is not.
             untied: app.config.claude_supervisor.then_some("claude-code"),
-            start_folder: std::env::current_dir().ok().map(|d| lillignode::agent_settings::shown_path(&d)),
             projects_folder: Some(lillignode::agent_settings::shown_path(&app.config.projects_folder())),
             // The system's own folder dialog, opened only by Browse on a page that may start crews.
             choose_folder: app.config.page_can_start.then(|| {
