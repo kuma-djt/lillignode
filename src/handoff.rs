@@ -47,6 +47,8 @@ pub const MOST_WORDS: usize = 4000;
 
 /// The most cards that may wait for the person at once.
 pub const MOST_WAITING: usize = 20;
+/// How old a half-written proposal is when the window clears it.
+const PART_LEFT_AFTER: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// A proposal file larger than this is refused unread: room for the most
 /// words in any script, and the rest of the file.
@@ -229,7 +231,12 @@ pub fn propose_with(
     }
     let dir = folder(state);
     std::fs::create_dir_all(&dir).map_err(|e| format!("{} could not be made ({e})", dir.display()))?;
-    let waiting = std::fs::read_dir(&dir).map(|d| d.filter_map(Result::ok).count()).unwrap_or(0);
+    // Only whole proposals wait to be read; a half-written one does not count.
+    let waiting = std::fs::read_dir(&dir)
+        .map(|d| {
+            d.filter_map(Result::ok).filter(|e| e.path().extension().is_some_and(|x| x == "json")).count()
+        })
+        .unwrap_or(0);
     if waiting >= MOST_WAITING {
         return Err(format!("{waiting} hand-offs are already waiting to be read; none was added"));
     }
@@ -273,12 +280,21 @@ pub fn take_in(state: &Path, now: SystemTime) -> Vec<Result<Card, String>> {
 pub fn take_in_named(state: &Path, now: SystemTime) -> Vec<(String, Result<Card, String>)> {
     let dir = folder(state);
     let Ok(entries) = std::fs::read_dir(&dir) else { return Vec::new() };
-    let mut found: Vec<(SystemTime, PathBuf)> = entries
+    let files: Vec<(SystemTime, PathBuf)> = entries
         .filter_map(Result::ok)
         .filter(|e| e.file_type().is_ok_and(|t| t.is_file() && !t.is_symlink()))
         .map(|e| (e.metadata().and_then(|m| m.modified()).unwrap_or(now), e.path()))
-        .filter(|(_, p)| p.extension().is_some_and(|x| x == "json"))
         .collect();
+    let (mut found, parts): (Vec<_>, Vec<_>) =
+        files.into_iter().partition(|(_, p)| p.extension().is_some_and(|x| x == "json"));
+    // A half-written proposal is renamed to .json within moments. One older
+    // than that was left by a connector stopped mid-write, and is cleared.
+    for (at, path) in parts {
+        let stale = now.duration_since(at).is_ok_and(|age| age >= PART_LEFT_AFTER);
+        if stale && path.extension().is_some_and(|x| x == "part") {
+            let _ = std::fs::remove_file(&path);
+        }
+    }
     found.sort();
     found.truncate(MOST_AT_ONCE);
     let mut out = Vec::new();
