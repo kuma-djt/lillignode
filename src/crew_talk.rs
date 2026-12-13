@@ -278,7 +278,7 @@ pub fn newest_change(folder: &Path) -> Option<SystemTime> {
 pub fn needs_the_person(words: &str) -> Option<&'static str> {
     let lower = words.to_lowercase();
     const MONEY: [&str; 8] = ["$", "€", "£", "pay ", "payment", "purchase", "buy ", "spend"];
-    const RISK: [&str; 16] = [
+    const RISK: [&str; 18] = [
         "push",
         "deploy",
         "publish",
@@ -291,6 +291,8 @@ pub fn needs_the_person(words: &str) -> Option<&'static str> {
         "erase",
         "wipe",
         "reset --hard",
+        "git clean",
+        "truncate",
         "drop table",
         "force",
         "production",
@@ -420,6 +422,8 @@ mod tests {
             "Erase last year's records",
             "Wipe the staging tables",
             "Run git reset --hard and git clean -fdx",
+            "Run git clean -fdx in the repository",
+            "Truncate the events table",
         ]
         .into_iter()
         .filter(|words| needs_the_person(words).is_none())
