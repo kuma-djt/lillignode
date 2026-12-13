@@ -484,12 +484,17 @@ struct KeptCard {
 }
 
 /// Whether a card is kept: still for the person to act on, or a finished
-/// record. A card approved and on its way is not: the agent it was for has
-/// gone with the quit. One approved and still held is kept as waiting.
+/// record. One approved and still held is kept as waiting. One caught
+/// between its words and its Enter is kept as not sent, with why: the
+/// agent it was for has gone with the quit, and the Enter never came.
 fn kept_state(card: &Card) -> Option<(&'static str, Option<String>)> {
     match &card.state {
         CardState::Waiting | CardState::Held { .. } => Some(("waiting", None)),
         CardState::NotSent(why) => Some(("not-sent", Some(why.clone()))),
+        CardState::Sending { to_label } => Some((
+            "not-sent",
+            Some(format!("Lillignode closed after typing it to {to_label} and before pressing Enter")),
+        )),
         CardState::Dismissed if card.extra.as_ref().is_some_and(|x| x["finished"].is_object()) => {
             Some(("dismissed", None))
         }
