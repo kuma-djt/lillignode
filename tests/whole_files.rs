@@ -3,10 +3,10 @@
 //!
 //!   cargo test --test whole_files
 
-use std::io::Read;
 mod common;
 
-use std::path::{Path, PathBuf};
+use std::io::Read;
+use std::path::Path;
 
 use common::Scratch;
 use lillignode::config::{set_projects_folder, set_trust_new_folders, write_projects_folder};
@@ -125,7 +125,7 @@ fn kept_when_the_write_fails(file: &Path, before: &str, change: impl FnOnce() ->
 #[test]
 fn a_settings_change_that_fails_leaves_the_settings_as_they_were() {
     let dir = scratch("settings-full");
-    let long = PathBuf::from(format!("C:/{}", "p".repeat(40_000)));
+    let long = std::path::PathBuf::from(format!("C:/{}", "p".repeat(40_000)));
     kept_when_the_write_fails(&dir.join("config.json"), SETTINGS, || set_projects_folder(&dir, &long));
 }
 
