@@ -201,6 +201,19 @@ impl Session {
         self.fail(step, &format!("expected to see: {needle}"));
     }
 
+    /// A reporting stand-in (`standin status`), in front, that has had its
+    /// answer to the status question and so reads keys. Until that answer
+    /// comes it takes what it is sent as part of it, and a key typed after
+    /// "STANDIN READY" alone can be lost on a slow machine. `label` is the
+    /// agent's name in the window: another agent's screen, still drawn, also
+    /// shows these lines.
+    pub fn reporter_ready(&mut self, step: &str, label: &str) {
+        self.expect(&format!("{step}, in front"), &format!("Typing goes to {label} ("));
+        self.settle();
+        self.expect(step, "STANDIN READY status");
+        self.expect("and it has its answer to the status question", "STATUS QUESTION ");
+    }
+
     /// A start with agents back lands on the first screen; Enter goes to them.
     pub fn enter_to_agents(&mut self) {
         self.expect(

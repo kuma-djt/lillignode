@@ -247,7 +247,7 @@ fn side_by_side(sb: &Sandbox, standin: &Path) {
 
     // An agent that is waiting for the user, and the view.
     s.new_agent(&dir.join("claude").display().to_string());
-    s.expect("a stand-in for Claude Code that reports status", "STANDIN READY status");
+    s.reporter_ready("a stand-in for Claude Code that reports status", "Claude Code");
     s.keys(b"p");
     s.expect("it needs you", " Lillignode  1 NEEDS YOU");
     s.raw(CTRL_Q);
