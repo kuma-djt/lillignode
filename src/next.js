@@ -1380,7 +1380,7 @@
     quiet.append(svg(TALK_IC.file), dots(q, b.no_progress, q >= b.no_progress && t.tripped), h("span", "", q + " of " + b.no_progress + " with no change"));
     bounds.append(row, quiet);
     box.append(bounds);
-    if (t.auto) box.append(h("p", "d auto", "Passing without asking in this project. Money, pushing, publishing, deleting and production still ask."));
+    if (t.auto) box.append(h("p", "d auto", "Passing without asking in this project. Money, pushing, publishing, production and common delete words still ask, but not every case is caught."));
     if (t.held && !t.tripped) box.append(h("p", "d auto", "Held: " + t.held + "."));
     if (t.lines.length) {
       const stream = h("div", "stream");
