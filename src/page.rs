@@ -1689,8 +1689,6 @@ fn said_back(stream: &TcpStream, heard: &mpsc::Receiver<TypedAnswer>) -> std::io
     }
 }
 
-/// A Send from this page: check its token, pass it on, and say back what
-/// became of it. Nothing here decides what is sent to whom.
 /// An agent's kind and folder, as the newest copy of state has them.
 fn seat_of(reader: &Reader, agent: Option<u64>) -> Option<(&'static str, PathBuf)> {
     reader.latest().and_then(|(_, published)| {
@@ -1726,6 +1724,8 @@ fn take_skill(
     }
 }
 
+/// A Send from this page: check its token, pass it on, and say back what
+/// became of it. Nothing here decides what is sent to whom.
 fn take_typed(stream: &TcpStream, body: &[u8], typing: &Typing, token: &str) -> std::io::Result<()> {
     let Ok(sent) = serde_json::from_slice::<SendBody>(body) else {
         return refuse(stream, "400 Bad Request", "The request could not be read.");
