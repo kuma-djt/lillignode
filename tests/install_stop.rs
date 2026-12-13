@@ -19,12 +19,14 @@ fn stand_in(dir: &std::path::Path, beat: &std::path::Path) -> Vec<String> {
         std::fs::write(&outer, format!("@cmd /d /c \"{}\"\r\n", inner.display())).unwrap();
         vec![outer.display().to_string()]
     } else {
-        let inner = format!(
-            "i=0; while [ $i -lt 12 ]; do echo beat >> '{}'; sleep 1; i=$((i+1)); done",
+        let inner = dir.join("inner.sh");
+        let line = format!(
+            "i=0; while [ $i -lt 12 ]; do echo beat >> '{}'; sleep 1; i=$((i+1)); done\n",
             beat.display()
         );
+        std::fs::write(&inner, line).unwrap();
         // `; true` keeps the outer shell waiting on the inner one, as an installer would.
-        vec!["sh".into(), "-c".into(), format!("sh -c \"{inner}\"; true")]
+        vec!["sh".into(), "-c".into(), format!("sh '{}'; true", inner.display())]
     }
 }
 

@@ -915,7 +915,8 @@ mod tests {
     /// another file's, and no second host is started beside it.
     #[test]
     fn a_silent_host_is_said_to_be_busy() {
-        let door = crate::door::Door::open(&scratch("silent")).unwrap();
+        let dir = scratch("silent");
+        let door = crate::door::Door::open(&dir).unwrap();
         door.answer(|_conn| std::thread::sleep(Duration::from_secs(20))).unwrap();
         let a = Address { door: door.name().into(), key: "k".into(), pid: std::process::id() };
         let why = window(&a).err().expect("refused");
@@ -926,7 +927,8 @@ mod tests {
     /// untied and says why.
     #[test]
     fn an_older_host_gives_no_ticket() {
-        let door = crate::door::Door::open(&scratch("older")).unwrap();
+        let dir = scratch("older");
+        let door = crate::door::Door::open(&dir).unwrap();
         door.answer(|mut conn| {
             let mut hello = String::new();
             BufReader::new(conn.clone()).read_line(&mut hello).unwrap();
