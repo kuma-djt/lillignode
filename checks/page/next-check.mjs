@@ -248,6 +248,48 @@ await test("c: the needs-you filter says it is on, and how to clear it", async (
   return [good, `bar: ${JSON.stringify(r.text)}; rows ${r.rows} of ${r.needing}; after Esc: ${JSON.stringify(after)}`];
 });
 
+// The page holds still: what did not change is not made again. g redraws its spinner ten times a second,
+// and the page hears of it each time; its header's Working arc must stay the same element, turning.
+await test("steady: a working agent's header keeps its Working arc, so the arc completes its turns", async () => {
+  const at = await rowAt("g"); if (!at) return [false, "no row for g"];
+  await mouse(at.x, at.y, 120); await sleep(1500);
+  const r = await ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms));
+    const first = document.querySelector('#chead .sg.work'); if (!first) return { arc: false };
+    await wait(3000);
+    const now = document.querySelector('#chead .sg.work');
+    const turned = now ? Math.max(0, ...now.getAnimations({ subtree: true }).map((a) => Number(a.currentTime) || 0)) : 0;
+    return { arc: true, same: first === now, turnedMs: Math.round(turned) }; })()`);
+  const back = await rowAt("a"); if (back) { await mouse(back.x, back.y, 120); await sleep(500); }
+  // One turn is 1.2 s: in 3 s on the one element, it has finished two.
+  return [r.arc && r.same && r.turnedMs >= 2400, JSON.stringify(r)];
+});
+
+// A card arriving on the Board: the cards already there stay the same elements, and a button that has
+// the keyboard keeps it. (The Board once made every card again when any card came.)
+await test("keepfocus: a card arriving on the Board keeps the cards there, and the keyboard where it was", async () => {
+  const made = new Date().toISOString();
+  const card = (id, title) => ({ id, owner: "a", kind: "decide", tier: "now", title, recommendation: "Stand-in card " + id + ".", status: "queued", created_at: made });
+  const shown = (ids) => ev(`[${ids.map((id) => JSON.stringify(id)).join(",")}].every((id) => document.querySelector('#board [data-id="' + id + '"]'))`);
+  const until = async (ok) => { for (let i = 0; i < 30 && !(await ok()); i++) await sleep(250); return ok(); };
+  writeFileSync(join(STATE, "board.json"), JSON.stringify({ cards: [card("k1", "First kept card"), card("k2", "Second kept card")] }));
+  try {
+    if (!(await until(() => shown(["k1", "k2"])))) return [false, "the two cards were not shown"];
+    await sleep(800);
+    const before = await ev(`(() => { for (const id of ['k1', 'k2']) document.querySelector('#board [data-id="' + id + '"]').__was = id;
+      const b = document.querySelector('#board .card button:not([disabled])') || document.querySelector('#board [data-id="k1"]');
+      b.focus(); window.__had = b; return { focused: (b.textContent || b.dataset.id).slice(0, 30), has: document.activeElement === b }; })()`);
+    writeFileSync(join(STATE, "board.json"), JSON.stringify({ cards: [card("k1", "First kept card"), card("k2", "Second kept card"), card("k3", "Third card, arriving")] }));
+    if (!(await until(() => shown(["k3"])))) return [false, "the third card was not shown"];
+    await sleep(800);
+    const r = await ev(`(() => ({ kept: ['k1', 'k2'].filter((id) => (document.querySelector('#board [data-id="' + id + '"]') || {}).__was === id).length,
+      focusKept: document.activeElement === window.__had, now: document.activeElement === document.body ? 'body' : (document.activeElement.textContent || '').slice(0, 30) }))()`);
+    return [before.has && r.kept === 2 && r.focusKept, JSON.stringify({ before, ...r })];
+  } finally {
+    rmSync(join(STATE, "board.json"), { force: true });
+    await until(async () => !(await shown(["k1"])));
+  }
+});
+
 // Home's box: Enter with words opens New project, with a name from the words (shown and
 // editable), the folder it makes, and the words as the first message. An empty box only says what to
 // do; the four starters fill the box; Back goes to the projects. Nothing is started here.
@@ -1284,18 +1326,22 @@ await test("typed: a folder you already have is typed in full; the dialog opens 
   await ev(`(() => { for (const id of ['review', 'help']) { const e = document.getElementById(id); if (e) e.hidden = true; } document.getElementById('brand').click(); })()`); await sleep(1000);
   const r = await ev(`(async () => {
     const wait = (ms) => new Promise((d) => setTimeout(d, ms));
+    // Each step waits for what it needs, up to 5 s, not for a fixed time.
+    const until = async (find) => { const end = Date.now() + 5000; let v; while (!(v = find()) && Date.now() < end) await wait(50); return v; };
     const st = document.getElementById('start'); const out = { asked: 0 }; const real = window.fetch;
     window.fetch = (url, opts) => { if (String(url).split('?')[0].endsWith('folder')) { out.asked++; return Promise.resolve(new Response(JSON.stringify({ outcome: "refused", words: "stood in" }), { status: 200, headers: { "Content-Type": "application/json" } })); } return real(url, opts); };
     try {
     const box = document.getElementById('start-input');
-    box.value = 'Tidy the site'; box.dispatchEvent(new Event('input')); await wait(900); const more = [...(st.querySelector('.goline') || st).querySelectorAll('button')].find((b) => b.textContent.trim() === 'More'); if (more) more.click(); await wait(1200);
-    const link = [...st.querySelectorAll('.f-where button')].find((b) => /folder I already have/.test(b.textContent));
-    out.link = !!link; if (link) link.click(); await wait(400);
-    const typed = st.querySelector('.f-where input.field');
+    box.value = 'Tidy the site'; box.dispatchEvent(new Event('input'));
+    const more = await until(() => [...(st.querySelector('.goline') || st).querySelectorAll('button')].find((b) => b.textContent.trim() === 'More')); out.more = !!more; if (more) more.click();
+    const link = await until(() => [...st.querySelectorAll('.f-where button')].find((b) => /folder I already have/.test(b.textContent)));
+    out.link = !!link; if (link) link.click();
+    const typed = await until(() => st.querySelector('.f-where input.field'));
     out.typing = !!typed && typed.getClientRects().length > 0;
-    out.focused = document.activeElement === typed;
-    out.browse = [...st.querySelectorAll('.f-where button')].some((b) => /^Browse/.test(b.textContent));
+    out.focused = !!typed && !!(await until(() => document.activeElement === typed));
+    out.browse = !!(await until(() => [...st.querySelectorAll('.f-where button')].find((b) => /^Browse/.test(b.textContent))));
     out.askedBefore = out.asked;
+    if (!out.link || !out.browse) out.form = (st.querySelector('.f-where') || st).innerText.slice(0, 300);
     if (typed) { typed.value = 'C:\\\\work\\\\old-site'; typed.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); await wait(400); }
     out.picked = (st.querySelector('.f-where .path') || {}).textContent || null;
     out.startShown = [...st.querySelectorAll('button')].some((b) => /^Start/.test(b.textContent) && !b.hidden);
@@ -1338,20 +1384,24 @@ await test("browse: a dialog that cannot be shown says so and offers typing the 
   await ev(`(() => { for (const id of ['review', 'help']) { const e = document.getElementById(id); if (e) e.hidden = true; } document.getElementById('brand').click(); })()`); await sleep(1000);
   const r = await ev(`(async () => {
     const wait = (ms) => new Promise((d) => setTimeout(d, ms));
+    const until = async (find) => { const end = Date.now() + 5000; let v; while (!(v = find()) && Date.now() < end) await wait(50); return v; };
     const st = document.getElementById('start'); const out = {}; const real = window.fetch;
     window.fetch = (url, opts) => String(url).split('?')[0].endsWith('folder')
       ? Promise.resolve(new Response(JSON.stringify({ outcome: "refused", type_instead: true, words: "The folder dialog could not be shown on this screen. Type the folder's full path instead." }), { status: 200, headers: { "Content-Type": "application/json" } }))
       : real(url, opts);
     try {
     const box = document.getElementById('start-input');
-    box.value = 'Tidy the docs'; box.dispatchEvent(new Event('input')); await wait(900); const more = [...(st.querySelector('.goline') || st).querySelectorAll('button')].find((b) => b.textContent.trim() === 'More'); if (more) more.click(); await wait(1200);
-    const browse = [...st.querySelectorAll('.f-where button')].find((b) => /folder I already have/.test(b.textContent));
-    out.browse = !!browse; if (browse) browse.click(); await wait(300);
-    const dialog = [...st.querySelectorAll('.f-where button')].find((b) => /^Browse/.test(b.textContent));
-    out.dialog = !!dialog; if (dialog) dialog.click(); await wait(600);
+    box.value = 'Tidy the docs'; box.dispatchEvent(new Event('input'));
+    const more = await until(() => [...(st.querySelector('.goline') || st).querySelectorAll('button')].find((b) => b.textContent.trim() === 'More')); out.more = !!more; if (more) more.click();
+    const browse = await until(() => [...st.querySelectorAll('.f-where button')].find((b) => /folder I already have/.test(b.textContent)));
+    out.browse = !!browse; if (browse) browse.click();
+    const dialog = await until(() => [...st.querySelectorAll('.f-where button')].find((b) => /^Browse/.test(b.textContent)));
+    out.dialog = !!dialog; if (dialog) dialog.click();
+    const said = await until(() => [...st.querySelectorAll('*')].some((e) => e.children.length === 0 && /could not be shown/.test(e.textContent)));
     const typed = st.querySelector('.f-where input.field');
     out.typing = !!typed && typed.getClientRects().length > 0;
-    out.said = [...st.querySelectorAll('*')].some((e) => e.children.length === 0 && /could not be shown/.test(e.textContent));
+    out.said = !!said;
+    if (!out.browse || !out.dialog || !out.said) out.form = (st.querySelector('.f-where') || st).innerText.slice(0, 300);
     const cancel = [...st.querySelectorAll('.f-where button')].find((b) => b.textContent.trim() === 'Cancel'); if (cancel) cancel.click(); await wait(200);
     const back = [...st.querySelectorAll('button')].find((x) => /Projects$/.test(x.textContent.trim())); if (back) back.click(); await wait(500);
     } catch (e) { out.error = String(e); } finally { window.fetch = real; }
@@ -2130,6 +2180,30 @@ await test("colkeep: a section keeps its column when another closes or opens", a
   await ev(`sessionStorage.removeItem('patch'); localStorage.removeItem('hub-shut')`); await backToPage();
   const cols = new Set(Object.values(r.before || {}));
   return [!r.error && Object.keys(r.before || {}).length >= 3 && cols.size >= 2 && !r.moved.length, JSON.stringify(r)];
+});
+
+// The hub reads Lillignode every 3 seconds. A text box being typed in stays the same element through
+// that: its text, its selection and the keyboard. b is given Codex's row, so its model is typed.
+await test("hubtext: a hub text box keeps its text, its selection and the keyboard across the hub's readings", async () => {
+  await ev(`localStorage.removeItem('hub-shut'); sessionStorage.setItem('patch', ${JSON.stringify(JSON.stringify({ agents: { b: { kind_name: "Codex" } } }))})`);
+  await hubAt(1400);
+  try {
+    const opened = await ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms));
+      const seat = [...document.querySelectorAll('.seat')].find((x) => (x.querySelector('.nm') || {}).textContent === 'b');
+      const chip = seat && seat.querySelector('button.mchip'); if (!chip) return false; chip.click(); await wait(300);
+      const box = document.querySelector('.under input[data-focus]'); if (!box) return false;
+      box.value = ''; box.focus(); return document.activeElement === box; })()`);
+    if (!opened) return [false, "no model box to type in under b"];
+    await send("Input.insertText", { text: "gpt-check" });
+    await ev(`(() => { const box = document.activeElement; box.setSelectionRange(2, 5); window.__box = box; })()`);
+    // Two readings.
+    await sleep(7000);
+    const r = await ev(`(() => { const box = document.querySelector('.under input[data-focus]');
+      return { same: box === window.__box, text: box && box.value, has: document.activeElement === window.__box, sel: box ? [box.selectionStart, box.selectionEnd] : null }; })()`);
+    return [r.same && r.text === "gpt-check" && r.has && JSON.stringify(r.sel) === "[2,5]", JSON.stringify(r)];
+  } finally {
+    await ev(`sessionStorage.removeItem('patch')`); await backToPage();
+  }
 });
 
 // One source for a plan: what the hub reads for a vendor is what the Usage popover says for it.

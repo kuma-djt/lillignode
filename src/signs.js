@@ -56,5 +56,46 @@ window.LG_SIGNS = (() => {
     if (a.state === "starting" || (kindOf(a).banner && !a.agent_version)) return "starting";
     return "model not read" + (withWhy !== false && a.model_why ? ": " + a.model_why : "");
   }
-  return { C, SIGN, WORD, PROG, HAT, MARK, progOf, progOfRuns, progOfName, stateOf, useKinds, kindOf, kindNamed, kindList, runsOf, modelWord };
+
+  // ---------- keeping elements across a redraw ----------
+  // The agent list's way, for any part of either page: a redraw makes its elements as before, then
+  // keep() puts them in `box`, and where one would be drawn as the element already there is drawn, the
+  // one there stays, with its keyboard, its typed text and anything turning in it. An element is matched
+  // by its data-id, else by `el.keep` (set where it is made), else by how it is drawn. One with a `keep`
+  // that differs is not replaced: it takes the new one's attributes, and its insides are kept the same
+  // way. Anything else that differs is replaced whole, so a button never keeps another button's action.
+  // `el.keepData` is added to how an element is drawn: the data its buttons act on. `dropped` hears of
+  // every element taken off the page or not used.
+  const drawnAs = (n) => (n.nodeType === 1 ? n.outerHTML + (n.keepData || "") : "#" + n.nodeType + n.data);
+  const typedIn = (n) => (n.nodeType !== 1 ? "" : [...(n.matches("input,textarea,select") ? [n] : []), ...n.querySelectorAll("input,textarea,select")]
+    .map((x) => (x.type === "checkbox" || x.type === "radio" ? String(x.checked) : x.value)).join("\u0001"));
+  const keyOf = (n) => (n.nodeType !== 1 ? null : n.keep != null ? "k:" + n.keep : n.dataset && n.dataset.id ? "i:" + n.dataset.id : null);
+  function keep(box, kids, dropped) {
+    const old = new Map();
+    for (const c of box.childNodes) if (c.kept) old.set(c.kept.key, c);
+    const used = new Set(), count = new Map();
+    const out = kids.filter((n) => n != null).map((n) => {
+      // Already here and kept by its maker (the header's buttons).
+      if (n.kept && n.parentNode === box && !used.has(n)) { used.add(n); return n; }
+      const drawn = drawnAs(n), typed = typedIn(n);
+      const k = keyOf(n) || "h:" + drawn, nth = count.get(k) || 0; count.set(k, nth + 1);
+      const key = k + "#" + nth, o = old.get(key);
+      if (o && !used.has(o)) {
+        if (o.kept.drawn === drawn && typedIn(o) === typed) { used.add(o); if (dropped) dropped(n); return o; }
+        if (n.keep != null && o.nodeName === n.nodeName) {
+          for (const at of [...o.attributes]) if (!n.hasAttribute(at.name)) o.removeAttribute(at.name);
+          for (const at of [...n.attributes]) if (o.getAttribute(at.name) !== at.value) o.setAttribute(at.name, at.value);
+          keep(o, [...n.childNodes], dropped);
+          o.kept = { key, drawn }; o.keepData = n.keepData; used.add(o); return o;
+        }
+      }
+      n.kept = { key, drawn }; used.add(n);
+      // Its insides are marked too, so the next redraw can keep them.
+      if (n.keep != null) keep(n, [...n.childNodes], dropped);
+      return n;
+    });
+    out.forEach((n, i) => { if (box.childNodes[i] !== n) box.insertBefore(n, box.childNodes[i] || null); });
+    while (box.childNodes.length > out.length) { const gone = box.lastChild; gone.remove(); if (dropped) dropped(gone); }
+  }
+  return { C, SIGN, WORD, PROG, HAT, MARK, progOf, progOfRuns, progOfName, stateOf, useKinds, kindOf, kindNamed, kindList, runsOf, modelWord, keep };
 })();

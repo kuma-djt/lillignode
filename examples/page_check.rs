@@ -270,7 +270,7 @@ fn started(sb: &Sandbox, port: u16) -> (Session, Page) {
     s.new_agent(shell);
     s.expect("a shell starts", &format!("Started {shell} in"));
     s.new_agent("reporter");
-    s.expect("a reporting stand-in starts", "STANDIN READY status");
+    s.reporter_ready("a reporting stand-in starts", "reporter");
     (s, page)
 }
 
@@ -302,7 +302,7 @@ fn serve(sb: &Sandbox, port: u16, can_type: bool, can_act: bool) {
         let mut s = Session::start_with(sb, &sb.state, &[("BG_STANDIN_FILE", list_value.as_str())]);
         let page = page_on_screen(&mut s, port);
         s.new_agent("reporter");
-        s.expect("a reporting stand-in starts", "STANDIN READY status");
+        s.reporter_ready("a reporting stand-in starts", "reporter");
         (s, page)
     } else if std::env::args().any(|a| a == "--helper") {
         // The stand-in helper, and one agent that reports nothing.
@@ -335,7 +335,7 @@ fn serve(sb: &Sandbox, port: u16, can_type: bool, can_act: bool) {
         let mut s = Session::start(sb);
         let page = page_on_screen(&mut s, port);
         s.new_agent("reporter");
-        s.expect("a reporting stand-in starts", "STANDIN READY status");
+        s.reporter_ready("a reporting stand-in starts", "reporter");
         (s, page)
     } else if can_type {
         // Any other settings a check brings, as `"name": value` pairs.
@@ -346,7 +346,7 @@ fn serve(sb: &Sandbox, port: u16, can_type: bool, can_act: bool) {
         s.new_agent("plain");
         s.expect("a stand-in that says what it is sent starts", "STANDIN READY echo-plain");
         s.new_agent("reporter");
-        s.expect("a reporting stand-in starts", "STANDIN READY status");
+        s.reporter_ready("a reporting stand-in starts", "reporter");
         // A third agent, for a check that shows several states at once.
         // `PAGE_CHECK_THIRD=whole`: one that takes pastes whole, so the
         // three have three names.
@@ -357,7 +357,7 @@ fn serve(sb: &Sandbox, port: u16, can_type: bool, can_act: bool) {
             }
             Ok(_) => {
                 s.new_agent("reporter");
-                s.expect("a second reporting stand-in starts", "STANDIN READY status");
+                s.reporter_ready("a second reporting stand-in starts", "reporter 2");
             }
             Err(_) => {}
         }
