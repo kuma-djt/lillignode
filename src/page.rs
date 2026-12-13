@@ -3317,11 +3317,8 @@ mod tests {
     }
 
     /// A folder of this test's own, empty.
-    fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("lillignode-page-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn scratch(name: &str) -> crate::Scratch {
+        crate::Scratch::new(&format!("lillignode-page-{name}"))
     }
 
     fn served_in(folder: &Path) -> (Publisher, Served) {

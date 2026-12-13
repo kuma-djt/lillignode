@@ -1266,7 +1266,8 @@
       .catch(() => { body.textContent = "Lillignode did not answer."; });
   }
   // A file a finished record names: opened with its own program on this machine, only on this press,
-  // and only as Lillignode allows (inside the agent's folder, never a program). What happened is said.
+  // and only as Lillignode allows (inside the agent's folder; a kind not known to be safe shows its
+  // folder instead). What happened is said.
   const openWords = new Map();
   function openSaid(c) { const p = h("p", "d opensaid"); p.setAttribute("role", "status"); p.dataset.card = c.id; p.textContent = openWords.get(c.id) || ""; p.hidden = !p.textContent; return p; }
   // Open stands only where Lillignode says the place can be opened now (a file or a folder in the agent's folder).
@@ -1281,7 +1282,7 @@
         for (const p of document.querySelectorAll(".opensaid")) if (p.dataset.card === c.id) { p.textContent = openWords.get(c.id); p.hidden = false; }
       }).catch(() => { b.disabled = false; });
     });
-    b.title = "Open " + c.extra.finished.path + " on the machine Lillignode runs on: a file with its own program, a folder as a folder";
+    b.title = "Open " + c.extra.finished.path + " on the machine Lillignode runs on: a document, picture or text file with its own program; a folder, or any other kind of file, by showing the folder";
     return b;
   }
   const RECORD_FIELDS = [["Asked", "asked"], ["Why", "why"], ["Changed", "changed"], ["Before", "before"], ["After", "after"], ["Checked", "checked"], ["Where", "path"]];
@@ -1379,7 +1380,7 @@
     quiet.append(svg(TALK_IC.file), dots(q, b.no_progress, q >= b.no_progress && t.tripped), h("span", "", q + " of " + b.no_progress + " with no change"));
     bounds.append(row, quiet);
     box.append(bounds);
-    if (t.auto) box.append(h("p", "d auto", "Passing without asking in this project. Money, pushing, publishing, deleting and production still ask."));
+    if (t.auto) box.append(h("p", "d auto", "Passing without asking in this project. Money, pushing, publishing, production and common delete words still ask, but not every case is caught."));
     if (t.held && !t.tripped) box.append(h("p", "d auto", "Held: " + t.held + "."));
     if (t.lines.length) {
       const stream = h("div", "stream");
@@ -2600,10 +2601,12 @@
     nameMembers(made);
     return made;
   }
-  // A folder's full path in the words ("Fix the failing tests in C:\work\shop"), in quotes when it has
-  // spaces: the folder the project works in. A full stop or comma after it is not part of it.
+  // A folder's full path in the words ("Fix the failing tests in C:\work\shop", or /home/me/shop), in
+  // quotes when it has spaces: the folder the project works in. Without quotes, one that starts with /
+  // needs two parts (/home/me), so a slash command such as /init is not taken for one. A full stop or
+  // comma after it is not part of it.
   function pathIn(words) {
-    const m = String(words || "").match(/"((?:[a-zA-Z]:[\\/]|\\\\|~[\\/]|\/)[^"]*)"|(?:^|\s)((?:[a-zA-Z]:[\\/]|\\\\|~[\\/])\S*)/);
+    const m = String(words || "").match(/"((?:[a-zA-Z]:[\\/]|\\\\|~[\\/]|\/)[^"]*)"|(?:^|\s)((?:[a-zA-Z]:[\\/]|\\\\|~[\\/]|\/[^\s\/]+\/)\S*)/);
     if (!m) return null;
     const p = (m[1] || m[2]).replace(/[.,;:!?]+$/, "");
     return /^[a-zA-Z]:[\\/]?$/.test(p) ? null : p;

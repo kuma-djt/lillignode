@@ -104,6 +104,9 @@ impl Setups {
             use std::os::windows::process::CommandExt;
             cmd.creation_flags(0x0800_0000);
         }
+        // A group of its own, so that Stop ends what the install started too.
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
         let child_slot = Arc::new(Mutex::new(None));
         let mut job = Job { run: Run::Running, lines: Vec::new(), child: child_slot.clone() };
         match cmd.spawn() {
@@ -174,8 +177,7 @@ impl Setups {
         if let Some(j) = jobs.get_mut(a.name).filter(|j| j.run == Run::Running) {
             if let Ok(mut slot) = j.child.lock() {
                 if let Some(mut c) = slot.take() {
-                    let _ = c.kill();
-                    let _ = c.wait();
+                    crate::agent_settings::stop_tree(&mut c);
                 }
             }
             j.run = Run::Stopped;

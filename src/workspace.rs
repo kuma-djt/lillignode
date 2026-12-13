@@ -1458,7 +1458,7 @@ impl<B: AgentBackend> Workspace<B> {
     }
 
     /// Send to the agent with this key, as `send_to_focused` does. False if
-    /// it is gone or not running, and nothing was sent.
+    /// it is gone or not running, or the write to it failed: nothing reached it.
     pub fn send_to(&mut self, key: AgentKey, bytes: &[u8]) -> bool {
         let Some(entry) = self.entries.iter_mut().find(|e| e.key == key) else { return false };
         let (Some(id), Status::Running) = (entry.id, &entry.status) else { return false };
@@ -1466,8 +1466,7 @@ impl<B: AgentBackend> Workspace<B> {
         entry.term.scroll_to_live();
         // Once the user is using it, the resume worked.
         entry.resuming_since = None;
-        let _ = self.backend.send(id, bytes);
-        true
+        self.backend.send(id, bytes).is_ok()
     }
 
     pub fn resize(&mut self, size: Size) {

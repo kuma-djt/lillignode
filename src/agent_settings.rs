@@ -1151,8 +1151,10 @@ fn listed(program: &Path, folder: &Path, withheld: &[String]) -> Result<String, 
     String::from_utf8(text).map_err(|_| "its list was not text".to_string())
 }
 
-/// Ends a list command and every program it started.
-fn stop_tree(child: &mut std::process::Child) {
+/// Ends a command and every program it started. On macOS and Linux that
+/// reaches its own process group, so a command started in a group of its
+/// own (as an install is) takes everything it started with it.
+pub(crate) fn stop_tree(child: &mut std::process::Child) {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -1166,6 +1168,12 @@ fn stop_tree(child: &mut std::process::Child) {
             .stderr(Stdio::null())
             .creation_flags(0x0800_0000)
             .status();
+    }
+    #[cfg(unix)]
+    if let Ok(group) = i32::try_from(child.id()) {
+        // SAFETY: sends a signal to a process group; no memory is touched.
+        // A child that leads no group of its own makes this a no-op.
+        unsafe { libc::kill(-group, libc::SIGKILL) };
     }
     let _ = child.kill();
     let _ = child.wait();
@@ -1360,11 +1368,8 @@ mod tests {
     }
     use serde_json::json;
 
-    fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("lg-agent-settings-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn scratch(name: &str) -> crate::Scratch {
+        crate::Scratch::new(&format!("lg-agent-settings-{name}"))
     }
 
     #[test]

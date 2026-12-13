@@ -290,7 +290,11 @@ pub fn resolve_command(command: &str) -> Option<PathBuf> {
         return candidates(given);
     }
     let paths = std::env::var_os("PATH")?;
-    std::env::split_paths(&paths).find_map(|dir| candidates(&dir.join(command)))
+    // An empty or relative entry (a doubled or trailing separator, or ".")
+    // would mean the folder Lillignode was started from: skipped.
+    std::env::split_paths(&paths)
+        .filter(|dir| dir.is_absolute())
+        .find_map(|dir| candidates(&dir.join(command)))
 }
 
 /// The program to start for `command`, and anything to add to its

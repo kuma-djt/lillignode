@@ -108,6 +108,9 @@ fn busy(keep_running: bool, picture: Option<&str>) {
     press(&mut s, CTRL_Q);
     let menu = until(&mut s, "MENU", Duration::from_secs(120));
     if let Some(file) = picture {
+        // "MENU" is seen as soon as its first bytes arrive, before the rest
+        // of that frame: a picture taken then shows cells of the frame before.
+        s.pump_for(Duration::from_millis(300));
         std::fs::write(file, as_page(&s)).unwrap();
     }
     press(&mut s, ESC);
