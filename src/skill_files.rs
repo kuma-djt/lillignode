@@ -282,8 +282,9 @@ fn files_in(dir: &Path) -> Result<Vec<PathBuf>, String> {
 }
 
 /// Kinds a skill can be copied to, and their own folders.
-fn kind_own(kind_name: &str) -> Option<(&'static str, Option<PathBuf>)> {
-    crate::abilities::KINDS.iter().find(|k| k.name == kind_name).map(|k| (k.name, k.home()))
+/// The folder of a kind's own, which every project uses, if it is known.
+fn home_of(kind_name: &str) -> Option<PathBuf> {
+    crate::abilities::KINDS.iter().find(|k| k.name == kind_name).and_then(|k| k.home())
 }
 
 /// The plan for copying skill `id` to `to_kind`: into this project, or
@@ -487,14 +488,10 @@ pub fn undo(receipt: &str, backups: &Path) -> Value {
 /// `seat` is the kind and folder of the agent the page shows it under.
 pub fn answer(seat: (&str, &Path), ask: &Value, backups: &Path) -> Value {
     let (kind_name, folder) = seat;
-    let own = kind_own(kind_name).and_then(|(_, own)| own);
+    let own = home_of(kind_name);
     let own = own.as_deref();
     let text = |k: &str| ask.get(k).and_then(Value::as_str).unwrap_or("");
     let id = text("id");
-    let to = || {
-        let to = text("to");
-        (to, kind_own(to).and_then(|(_, own)| own))
-    };
     let name_as = Some(text("name_as")).filter(|n| !n.is_empty());
     let everywhere = ask.get("everywhere").and_then(Value::as_bool).unwrap_or(false);
     match text("do") {
@@ -502,13 +499,12 @@ pub fn answer(seat: (&str, &Path), ask: &Value, backups: &Path) -> Value {
         "save" => save(kind_name, folder, own, id, text("was"), text("text"), backups),
         "undo" => undo(text("receipt"), backups),
         "targets" => {
-            let src_own = own;
             let others: Vec<Value> = crate::abilities::KINDS
                 .iter()
                 .filter(|k| k.name != kind_name && !roots(k.name, folder, None).is_empty())
                 .map(|k| {
                     let to_own = k.home();
-                    match plan(kind_name, folder, src_own, id, (k.name, to_own.as_deref()), false, None) {
+                    match plan(kind_name, folder, own, id, (k.name, to_own.as_deref()), false, None) {
                         Ok((_, p)) => json!({ "kind": k.name, "plan": plan_json(&p), "everywhere": to_own.as_deref().map(|o| shown(&o.join("skills"))) }),
                         Err(problem) => json!({ "kind": k.name, "problem": problem }),
                     }
@@ -517,7 +513,8 @@ pub fn answer(seat: (&str, &Path), ask: &Value, backups: &Path) -> Value {
             json!({ "targets": others })
         }
         "copy" => {
-            let (to_kind, to_own) = to();
+            let to_kind = text("to");
+            let to_own = home_of(to_kind);
             copy(
                 kind_name,
                 folder,
