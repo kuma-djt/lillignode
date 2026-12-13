@@ -613,7 +613,8 @@ fn main() -> ExitCode {
     // Lillignode started are shown, unless the settings ask for all.
     if let Some(named) = app.config.claude_background.clone() {
         let program = lillignode::local::resolve_command(&named).unwrap_or_else(|| named.clone().into());
-        app.engine.set_background(lillignode::background::Watcher::start(program));
+        let withheld = app.config.withheld_from_agents();
+        app.engine.set_background(lillignode::background::Watcher::start(program, withheld));
         app.engine.show_all_background(app.config.claude_background_all);
     }
     // Where new projects go, shared with the page: the "?" page can change it.
@@ -699,9 +700,10 @@ fn main() -> ExitCode {
             sign_in: {
                 let said = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
                 let fill = said.clone();
+                let withheld = app.config.withheld_from_agents();
                 std::thread::spawn(move || {
                     for a in lillignode::guide::AGENTS {
-                        if let Some(words) = lillignode::agent_settings::sign_in(a.name) {
+                        if let Some(words) = lillignode::agent_settings::sign_in(a.name, &withheld) {
                             if let Ok(mut s) = fill.lock() {
                                 s.push((a.name, words));
                             }
@@ -781,8 +783,9 @@ fn main() -> ExitCode {
             hub: app.config.hub,
             settings: app.config.page_settings.then(|| {
                 let folder = std::env::current_dir().unwrap_or_default();
+                let withheld = app.config.withheld_from_agents();
                 let read: page::Settings =
-                    std::sync::Arc::new(move || lillignode::agent_settings::shown(&folder));
+                    std::sync::Arc::new(move || lillignode::agent_settings::shown(&folder, &withheld));
                 read
             }),
         };

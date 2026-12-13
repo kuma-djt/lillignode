@@ -240,8 +240,12 @@ const NO_ANSWER: &str = "Claude Code did not answer in time";
 const NOT_FINISHED: &str = "Claude Code's list did not finish";
 
 /// Runs the list command once, with a time limit, and reads what it said.
-pub fn ask(program: &Path) -> Reading {
+/// It is run without the variables named in `withheld`.
+pub fn ask(program: &Path, withheld: &[String]) -> Reading {
     let mut cmd = Command::new(program);
+    for name in withheld {
+        cmd.env_remove(name);
+    }
     cmd.args(["agents", "--json", "--all"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
     no_window(crate::private::not_from_here(&mut cmd));
     let mut child = match cmd.spawn() {
@@ -306,18 +310,18 @@ fn no_window(_: &mut Command) {}
 #[derive(Clone)]
 pub struct Watcher {
     list: Arc<Mutex<BgList>>,
-    program: PathBuf,
 }
 
 impl Watcher {
-    /// Starts asking. The thread ends with the program.
-    pub fn start(program: PathBuf) -> Watcher {
-        let watcher = Watcher { list: Arc::new(Mutex::new(BgList::default())), program };
+    /// Starts asking, without the variables named in `withheld`. The thread
+    /// ends with the program.
+    pub fn start(program: PathBuf, withheld: Vec<String>) -> Watcher {
+        let watcher = Watcher { list: Arc::new(Mutex::new(BgList::default())) };
         let w = watcher.clone();
         std::thread::Builder::new()
             .name("claude-background".into())
             .spawn(move || loop {
-                let reading = ask(&w.program);
+                let reading = ask(&program, &withheld);
                 let slow =
                     matches!(&reading, Reading::Unknown(why) if why == NO_ANSWER || why == NOT_FINISHED);
                 w.list.lock().unwrap_or_else(|p| p.into_inner()).take(reading, SystemTime::now());
@@ -329,7 +333,7 @@ impl Watcher {
 
     /// A watcher that never asks, for tests: they hand it readings.
     pub fn detached() -> Watcher {
-        Watcher { list: Arc::new(Mutex::new(BgList::default())), program: PathBuf::new() }
+        Watcher { list: Arc::new(Mutex::new(BgList::default())) }
     }
 
     pub fn take(&self, reading: Reading, at: SystemTime) {
@@ -458,7 +462,7 @@ mod tests {
 
     #[test]
     fn a_program_that_is_not_there_is_unknown_with_why() {
-        let r = ask(Path::new("this-program-is-not-there-anywhere"));
+        let r = ask(Path::new("this-program-is-not-there-anywhere"), &[]);
         assert!(matches!(&r, Reading::Unknown(why) if why.contains("could not be run")), "{r:?}");
     }
 

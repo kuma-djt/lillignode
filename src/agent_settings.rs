@@ -91,8 +91,9 @@ pub fn shown_path(path: &Path) -> String {
 /// "signed in using ChatGPT", or "not signed in". None where the agent has
 /// no such command, or it said something not read here: the page then keeps
 /// its own wording. Only these fields are read; an email, an organisation or
-/// an account name in the answer is never kept.
-pub fn sign_in(kind_name: &str) -> Option<String> {
+/// an account name in the answer is never kept. The command is run without
+/// the variables named in `withheld`, as the agent itself is.
+pub fn sign_in(kind_name: &str, withheld: &[String]) -> Option<String> {
     let (command, args): (&str, &[&str]) = match kind_name {
         "Claude Code" => ("claude", &["auth", "status", "--json"]),
         "Codex" => ("codex", &["login", "status"]),
@@ -100,6 +101,9 @@ pub fn sign_in(kind_name: &str) -> Option<String> {
     };
     let (program, _) = crate::local::resolve_program(command)?;
     let mut run = Command::new(program);
+    for name in withheld {
+        run.env_remove(name);
+    }
     let mut child = crate::private::not_from_here(&mut run)
         .args(args)
         .stdin(std::process::Stdio::null())
@@ -777,7 +781,8 @@ pub fn about_file(kind_name: &str, folder: &Path, at: usize, check: &str) -> Val
 }
 
 /// Every agent kind Lillignode knows that is on this machine, for `folder`.
-pub fn read_all(folder: &Path) -> Vec<Listing> {
+/// A list command is run without the variables named in `withheld`.
+pub fn read_all(folder: &Path, withheld: &[String]) -> Vec<Listing> {
     let mut all = Vec::new();
     if crate::local::resolve_command("claude").is_some() {
         let (servers, notes) = match claude(&claude_file(), folder) {
@@ -822,7 +827,7 @@ pub fn read_all(folder: &Path) -> Vec<Listing> {
         // there could load what that folder holds. So its project servers are
         // not read; said beside the list.
         let neutral = std::env::temp_dir();
-        let mut servers = listed(&path, &neutral).and_then(|text| from_list(agent, &text));
+        let mut servers = listed(&path, &neutral, withheld).and_then(|text| from_list(agent, &text));
         // The project file Lillignode wrote for its own runs of Grok Build
         // is Lillignode's, not the person's.
         if lillignode_wrote_grok_file(folder) {
@@ -848,8 +853,8 @@ fn lillignode_wrote_grok_file(folder: &Path) -> bool {
 }
 
 /// Every agent's servers as the page shows them, for `folder`.
-pub fn shown(folder: &Path) -> Value {
-    let agents: Vec<Value> = read_all(folder)
+pub fn shown(folder: &Path, withheld: &[String]) -> Value {
+    let agents: Vec<Value> = read_all(folder, withheld)
         .into_iter()
         .map(|l| {
             let (servers, problem) = match l.servers {
@@ -1092,8 +1097,11 @@ fn plain(s: &str) -> String {
 /// Runs `<agent> mcp list --json` in `folder`, with no input and a time
 /// limit. Its output, or why there is none. What it says on its error
 /// stream is never shown: a bad setting's message can quote the setting.
-fn listed(program: &Path, folder: &Path) -> Result<String, String> {
+fn listed(program: &Path, folder: &Path, withheld: &[String]) -> Result<String, String> {
     let mut command = Command::new(program);
+    for name in withheld {
+        command.env_remove(name);
+    }
     crate::private::not_from_here(&mut command)
         .args(["mcp", "list", "--json"])
         .current_dir(folder)
