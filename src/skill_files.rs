@@ -533,11 +533,8 @@ pub fn answer(seat: (&str, &Path), ask: &Value, backups: &Path) -> Value {
 mod tests {
     use super::*;
 
-    fn temp(name: &str) -> PathBuf {
-        let d =
-            std::env::temp_dir().join(format!("lillignode-skills-{name}-{}", uuid::Uuid::new_v4().simple()));
-        std::fs::create_dir_all(&d).unwrap();
-        d
+    fn temp(name: &str) -> crate::Scratch {
+        crate::Scratch::new(&format!("lillignode-skills-{name}"))
     }
 
     fn skill(root: &Path, name: &str, text: &str) -> PathBuf {
@@ -571,7 +568,6 @@ mod tests {
         assert_eq!(opened["takes_effect"], "next turn");
         // An id the list did not give reads nothing.
         assert!(open("Claude Code", &project, Some(&own), "0000000000000000")["problem"].is_string());
-        let _ = (std::fs::remove_dir_all(&project), std::fs::remove_dir_all(&own));
     }
 
     #[test]
@@ -597,7 +593,6 @@ mod tests {
         // Undone once only, and a receipt is never a path.
         assert!(undo(&receipt, &backups)["problem"].is_string());
         assert!(undo("../x", &backups)["problem"].is_string());
-        let _ = (std::fs::remove_dir_all(&project), std::fs::remove_dir_all(&backups));
     }
 
     #[test]
@@ -619,11 +614,6 @@ mod tests {
         assert_eq!(undo(&receipt, &backups)["undone"], "copy");
         assert!(!copied.exists(), "the copy is taken away whole");
         assert!(dir.join("SKILL.md").is_file(), "the first is untouched");
-        let _ = (
-            std::fs::remove_dir_all(&project),
-            std::fs::remove_dir_all(&other_own),
-            std::fs::remove_dir_all(&backups),
-        );
     }
 
     #[test]
@@ -664,10 +654,5 @@ mod tests {
         assert!(copy("Claude Code", &project, None, &id, grok, (false, Some("../x"), true), &backups)
             ["problem"]
             .is_string());
-        let _ = (
-            std::fs::remove_dir_all(&project),
-            std::fs::remove_dir_all(&other_own),
-            std::fs::remove_dir_all(&backups),
-        );
     }
 }

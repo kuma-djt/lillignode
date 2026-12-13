@@ -5,6 +5,8 @@
 //!
 //!   cargo test --test not_from_here
 
+mod common;
+
 use std::path::Path;
 
 /// Every start in `src/` asks for the setting: as many `private::not_from_here`
@@ -34,15 +36,16 @@ mod a_launcher {
     use std::path::PathBuf;
     use std::time::{Duration, Instant};
 
+    use crate::common::Scratch;
     use lillignode::agent::{AgentBackend, AgentEvent, AgentSpec, Size};
 
-    /// A folder holding a harmless launcher that prints whether it was told.
-    fn launcher(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("lg-here-{name}-{}", uuid::Uuid::new_v4().simple()));
-        std::fs::create_dir_all(&dir).unwrap();
+    /// A folder holding a harmless launcher that prints whether it was told,
+    /// and the launcher.
+    fn launcher(name: &str) -> (Scratch, PathBuf) {
+        let dir = Scratch::new(&format!("here-{name}"));
         let file = dir.join("say.cmd");
         std::fs::write(&file, "@echo TOLD=[%NoDefaultCurrentDirectoryInExePath%]\r\n").unwrap();
-        file
+        (dir, file)
     }
 
     /// Runs this one test again in a process of its own, without the
@@ -69,7 +72,7 @@ mod a_launcher {
         if alone("of_an_agent_is_told") {
             return;
         }
-        let file = launcher("agent");
+        let (_dir, file) = launcher("agent");
         let (tx, rx) = std::sync::mpsc::channel::<AgentEvent>();
         let mut agents = lillignode::local::LocalAgents::new(tx);
         let folder = file.parent().unwrap().to_path_buf();
@@ -96,7 +99,7 @@ mod a_launcher {
         if alone("the_guide_checks_is_told") {
             return;
         }
-        let file = launcher("guide");
+        let (_dir, file) = launcher("guide");
         let said = lillignode::guide::check(&lillignode::guide::AGENTS[2], |_| Some(file.clone()), &[]);
         assert_eq!(said.installed.expect("the stand-in ran").1, "TOLD=[1]");
     }
