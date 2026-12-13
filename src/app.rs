@@ -553,10 +553,22 @@ pub fn load_problem_text(outcome: &LoadOutcome) -> Option<String> {
             ago(*previous_saved),
             kept(unreadable_kept_as)
         )),
-        LoadOutcome::Lost { unreadable_kept_as, why } => Some(format!(
+        LoadOutcome::Lost { unreadable_kept_as, why, earlier_kept_as: None } => Some(format!(
             "Your saved workspace could not be read: {why}. There is no earlier copy, so the \
              workspace starts empty. The unreadable file was kept beside it, as {}.",
             kept(unreadable_kept_as)
+        )),
+        // The earlier copy's name is the same with `.earlier` added, so it is
+        // not named again: two names would not fit the notice.
+        LoadOutcome::Lost { unreadable_kept_as, why, earlier_kept_as: Some(_) } => Some(format!(
+            "Your saved workspace and its earlier copy were damaged: {why}. Both were set aside, as {} \
+             and its earlier copy, so the workspace starts empty.",
+            kept(unreadable_kept_as)
+        )),
+        LoadOutcome::EarlierLost { kept_as, why } => Some(format!(
+            "Your saved workspace's earlier copy, the only one there, was damaged: {why}. It was set \
+             aside, as {}, so the workspace starts empty.",
+            kept(kept_as)
         )),
     }
 }
@@ -7054,7 +7066,9 @@ Cost",
         let deep: PathBuf = std::iter::repeat_n("a-rather-long-folder-name", 12)
             .collect::<PathBuf>()
             .join("workspace.unreadable-1.json");
-        let outcome = LoadOutcome::Lost { unreadable_kept_as: deep, why: "line 1: expected a value".into() };
+        let why = "line 1: expected a value".to_string();
+        let outcome =
+            LoadOutcome::Lost { unreadable_kept_as: deep.clone(), why: why.clone(), earlier_kept_as: None };
         let text = load_problem_text(&outcome).unwrap();
         assert_eq!(
             text,
@@ -7063,6 +7077,30 @@ Cost",
              workspace.unreadable-1.json."
         );
         // Short enough that two rows of a 100-column notice hold it whole.
+        assert!(text.chars().count() < 200, "{text}");
+
+        // There was an earlier copy, damaged too: it is not called missing.
+        let earlier = deep.with_file_name("workspace.unreadable-1.earlier.json");
+        let both = LoadOutcome::Lost {
+            unreadable_kept_as: deep,
+            why: why.clone(),
+            earlier_kept_as: Some(earlier.clone()),
+        };
+        let text = load_problem_text(&both).unwrap();
+        assert_eq!(
+            text,
+            "Your saved workspace and its earlier copy were damaged: line 1: expected a value. Both were \
+             set aside, as workspace.unreadable-1.json and its earlier copy, so the workspace starts empty."
+        );
+        assert!(text.chars().count() < 200, "{text}");
+
+        // Only the earlier copy was there, and it was damaged.
+        let text = load_problem_text(&LoadOutcome::EarlierLost { kept_as: earlier, why }).unwrap();
+        assert_eq!(
+            text,
+            "Your saved workspace's earlier copy, the only one there, was damaged: line 1: expected a \
+             value. It was set aside, as workspace.unreadable-1.earlier.json, so the workspace starts empty."
+        );
         assert!(text.chars().count() < 200, "{text}");
     }
 

@@ -292,7 +292,7 @@ pub fn needs_the_person(words: &str) -> Option<&'static str> {
         "wipe",
         "reset --hard",
         "git clean",
-        "truncate",
+        "truncate table",
         "drop table",
         "force",
         "production",
@@ -423,7 +423,7 @@ mod tests {
             "Wipe the staging tables",
             "Run git reset --hard and git clean -fdx",
             "Run git clean -fdx in the repository",
-            "Truncate the events table",
+            "Run TRUNCATE TABLE events",
         ]
         .into_iter()
         .filter(|words| needs_the_person(words).is_none())
@@ -431,6 +431,9 @@ mod tests {
         assert!(passed.is_empty(), "these would pass without asking: {passed:#?}");
         // "del" is only asked about as the command: it ends other words too.
         assert!(needs_the_person("Do: compare the model with the last run").is_none());
+        // "truncate" is only asked about as the table command: alone it
+        // also means shortening text on screen.
+        assert!(needs_the_person("Truncate the log view").is_none());
     }
 
     /// The newest change is read from files, leaving out build output and hidden folders.
