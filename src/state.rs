@@ -78,8 +78,13 @@ pub enum LoadOutcome {
     Loaded,
     /// The saved workspace was unreadable; the previous copy was used.
     UsedPrevious { unreadable_kept_as: PathBuf, previous_saved: Option<SystemTime>, why: String },
-    /// The saved workspace was unreadable and there was no usable previous copy.
-    Lost { unreadable_kept_as: PathBuf, why: String },
+    /// The saved workspace was unreadable and there was no usable previous
+    /// copy. If there was one, damaged, `earlier_kept_as` is where it was set
+    /// aside.
+    Lost { unreadable_kept_as: PathBuf, why: String, earlier_kept_as: Option<PathBuf> },
+    /// There was no saved workspace, only its previous copy, and that was
+    /// unreadable: set aside as `kept_as`.
+    EarlierLost { kept_as: PathBuf, why: String },
 }
 
 pub struct Loaded {
@@ -168,10 +173,13 @@ fn read(path: &Path) -> Result<SavedWorkspace, String> {
     Ok(ws)
 }
 
-/// Move an unreadable file out of the way without losing it.
+/// Move an unreadable file out of the way without losing it. The previous
+/// copy's name ends `.earlier.json`, so the two can be set aside in the same
+/// second without one replacing the other.
 fn set_aside(path: &Path) -> PathBuf {
     let stamp = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
-    let kept = path.with_file_name(format!("workspace.unreadable-{stamp}.json"));
+    let ending = if path.file_name() == Some(PREVIOUS.as_ref()) { ".earlier" } else { "" };
+    let kept = path.with_file_name(format!("workspace.unreadable-{stamp}{ending}.json"));
     // If the move fails the file stays where it is, which is also not lost.
     // The next save will then keep it as the previous copy.
     match fs::rename(path, &kept) {
@@ -198,9 +206,15 @@ pub fn load(dir: &Path) -> Loaded {
                             outcome: LoadOutcome::UsedPrevious { unreadable_kept_as, previous_saved, why },
                         }
                     }
+                    // A damaged previous copy is set aside too: the second
+                    // save after would otherwise replace it.
                     Err(_) => Loaded {
                         workspace: SavedWorkspace::default(),
-                        outcome: LoadOutcome::Lost { unreadable_kept_as, why },
+                        outcome: LoadOutcome::Lost {
+                            unreadable_kept_as,
+                            why,
+                            earlier_kept_as: previous.exists().then(|| set_aside(&previous)),
+                        },
                     },
                 };
             }
@@ -214,7 +228,7 @@ pub fn load(dir: &Path) -> Loaded {
         Ok(workspace) => Loaded { workspace, outcome: LoadOutcome::Loaded },
         Err(why) if previous.exists() => Loaded {
             workspace: SavedWorkspace::default(),
-            outcome: LoadOutcome::Lost { unreadable_kept_as: set_aside(&previous), why },
+            outcome: LoadOutcome::EarlierLost { kept_as: set_aside(&previous), why },
         },
         Err(_) => Loaded { workspace: SavedWorkspace::default(), outcome: LoadOutcome::Nothing },
     }
@@ -348,11 +362,31 @@ mod tests {
         fs::write(dir.join(PREVIOUS), "{ cut short").unwrap();
         let l = load(&dir);
         assert!(l.workspace.agents.is_empty());
-        let LoadOutcome::Lost { unreadable_kept_as, .. } = l.outcome else {
-            panic!("expected Lost, got {:?}", l.outcome)
+        let LoadOutcome::EarlierLost { kept_as, .. } = l.outcome else {
+            panic!("expected EarlierLost, got {:?}", l.outcome)
         };
-        assert_eq!(fs::read_to_string(&unreadable_kept_as).unwrap(), "{ cut short");
+        assert_eq!(fs::read_to_string(&kept_as).unwrap(), "{ cut short");
         assert!(!dir.join(PREVIOUS).exists(), "set aside, so no later save can replace it");
+    }
+
+    /// The saved workspace and its earlier copy both damaged: both are set
+    /// aside, and said, so the second save after does not replace the
+    /// earlier copy.
+    #[test]
+    fn a_damaged_workspace_and_a_damaged_earlier_copy_are_both_said_and_kept() {
+        let dir = temp_dir("both-damaged");
+        fs::write(dir.join(FILE), "{ current").unwrap();
+        fs::write(dir.join(PREVIOUS), "{ earlier").unwrap();
+        let l = load(&dir);
+        assert!(l.workspace.agents.is_empty());
+        let LoadOutcome::Lost { unreadable_kept_as, earlier_kept_as: Some(earlier), .. } = l.outcome else {
+            panic!("expected Lost with a damaged earlier copy, got {:?}", l.outcome)
+        };
+        assert!(!dir.join(PREVIOUS).exists(), "set aside, so no later save can replace it");
+        save(&dir, &one("a")).unwrap();
+        save(&dir, &one("b")).unwrap();
+        assert_eq!(fs::read_to_string(&unreadable_kept_as).unwrap(), "{ current");
+        assert_eq!(fs::read_to_string(&earlier).unwrap(), "{ earlier");
     }
 
     #[test]
@@ -376,7 +410,7 @@ mod tests {
         let text = r#"{"version": 999, "agents": [], "future_field": true}"#;
         fs::write(dir.join(FILE), text).unwrap();
         let l = load(&dir);
-        let LoadOutcome::Lost { unreadable_kept_as, why } = l.outcome else {
+        let LoadOutcome::Lost { unreadable_kept_as, why, .. } = l.outcome else {
             panic!("expected Lost, got {:?}", l.outcome)
         };
         assert!(why.contains("newer Lillignode"), "{why}");
@@ -418,7 +452,7 @@ mod tests {
         text.push_str(&" ".repeat(LARGEST_FILE as usize));
         fs::write(file_in(&dir), &text).unwrap();
         let l = load(&dir);
-        let LoadOutcome::Lost { why, unreadable_kept_as } = l.outcome else { panic!("{:?}", l.outcome) };
+        let LoadOutcome::Lost { why, unreadable_kept_as, .. } = l.outcome else { panic!("{:?}", l.outcome) };
         assert!(why.contains("larger than the 1000000 Lillignode reads"), "{why}");
         assert!(l.workspace.agents.is_empty());
         assert_eq!(fs::metadata(unreadable_kept_as).unwrap().len(), text.len() as u64, "kept whole");
