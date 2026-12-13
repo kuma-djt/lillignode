@@ -12,9 +12,7 @@
 //! (`tests/boundaries.rs`).
 
 use std::io::Write;
-use std::path::Path;
-#[cfg(windows)]
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 #[cfg(windows)]
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -294,6 +292,46 @@ pub fn write_whole(folder: &Path, name: &str, text: &str) -> std::io::Result<()>
         std::fs::rename(&inside, folder.join(name))
     })();
     let _ = std::fs::remove_dir_all(&staging);
+    written
+}
+
+/// Put `text` in the person's own file at `path`, whole or not at all: it
+/// is written beside the file, then renamed into place, so a write that
+/// fails leaves what was there. A link is followed, and the file it leads to
+/// is the one replaced; a file marked read only is left alone.
+pub fn write_over(path: &Path, text: &str) -> std::io::Result<()> {
+    let path = match std::fs::canonicalize(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => path.to_path_buf(),
+        found => found?,
+    };
+    let was = match std::fs::metadata(&path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        found => Some(found?.permissions()),
+    };
+    if was.as_ref().is_some_and(|p| p.readonly()) {
+        return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "it is marked read only"));
+    }
+    let mut part = path.clone().into_os_string();
+    part.push(".part");
+    let part = PathBuf::from(part);
+    match std::fs::remove_file(&part) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    let written = (|| {
+        // Made new, so a link put at that name is not written through.
+        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&part)?;
+        if let Some(was) = was {
+            file.set_permissions(was)?;
+        }
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&part, &path)
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
     written
 }
 

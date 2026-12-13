@@ -664,7 +664,8 @@ pub fn write_projects_folder(dir: &Path, folder: &Path) -> Result<(), String> {
     // Written only if it still reads as settings, with the one setting added.
     parse(&text).map_err(|why| format!("the settings would not read after the change ({why})"))?;
     std::fs::create_dir_all(dir).map_err(|e| format!("{} could not be made ({e})", dir.display()))?;
-    std::fs::write(&path, text).map_err(|e| format!("{} could not be written ({e})", path.display()))
+    crate::private::write_over(&path, &text)
+        .map_err(|e| format!("{} could not be written ({e})", path.display()))
 }
 
 /// Sets `"projects_folder"` in the settings file in `dir`: added as
@@ -706,7 +707,8 @@ pub fn set_projects_folder(dir: &Path, folder: &Path) -> Result<(), String> {
     let value = serde_json::to_string(&folder.display().to_string()).map_err(|e| e.to_string())?;
     let changed = format!("{}{}{}", &text[..open], value, &text[close + 1..]);
     parse(&changed).map_err(|why| format!("the settings would not read after the change ({why})"))?;
-    std::fs::write(&path, changed).map_err(|e| format!("{} could not be written ({e})", path.display()))
+    crate::private::write_over(&path, &changed)
+        .map_err(|e| format!("{} could not be written ({e})", path.display()))
 }
 
 /// Sets `"trust_new_folders"` in the settings file to `on`, changing only
@@ -749,7 +751,8 @@ pub fn set_trust_new_folders(dir: &Path, on: bool) -> Result<(), String> {
         };
     parse(&text).map_err(|why| format!("the settings would not read after the change ({why})"))?;
     std::fs::create_dir_all(dir).map_err(|e| format!("{} could not be made ({e})", dir.display()))?;
-    std::fs::write(&path, text).map_err(|e| format!("{} could not be written ({e})", path.display()))
+    crate::private::write_over(&path, &text)
+        .map_err(|e| format!("{} could not be written ({e})", path.display()))
 }
 
 /// Returns the settings to use and, if the file was there but unusable, what
