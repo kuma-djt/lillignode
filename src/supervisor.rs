@@ -58,10 +58,7 @@ pub fn new_name() -> String {
 impl Supervisor {
     fn command(&self, program: &Path) -> Command {
         let mut cmd = Command::new(program);
-        crate::private::not_from_here(&mut cmd);
-        for name in &self.withheld {
-            cmd.env_remove(name);
-        }
+        crate::private::as_an_agent(&mut cmd, &self.withheld);
         cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         #[cfg(windows)]
         {

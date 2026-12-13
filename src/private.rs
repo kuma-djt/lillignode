@@ -351,6 +351,18 @@ pub fn not_from_here(run: &mut std::process::Command) -> &mut std::process::Comm
     run
 }
 
+/// As `not_from_here`, for one of the agents' own programs: run without the
+/// variables named in `withheld`, as the agents are.
+pub fn as_an_agent<'a>(
+    run: &'a mut std::process::Command,
+    withheld: &[String],
+) -> &'a mut std::process::Command {
+    for name in withheld {
+        run.env_remove(name);
+    }
+    not_from_here(run)
+}
+
 /// Windows: one of the system's own tools, named whole so that nothing
 /// else of that name on PATH is run. What it printed, if it succeeded.
 #[cfg(windows)]

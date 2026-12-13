@@ -243,11 +243,8 @@ const NOT_FINISHED: &str = "Claude Code's list did not finish";
 /// It is run without the variables named in `withheld`.
 pub fn ask(program: &Path, withheld: &[String]) -> Reading {
     let mut cmd = Command::new(program);
-    for name in withheld {
-        cmd.env_remove(name);
-    }
     cmd.args(["agents", "--json", "--all"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
-    no_window(crate::private::not_from_here(&mut cmd));
+    no_window(crate::private::as_an_agent(&mut cmd, withheld));
     let mut child = match cmd.spawn() {
         Ok(child) => child,
         Err(e) => return Reading::Unknown(format!("{} could not be run ({e})", program.display())),

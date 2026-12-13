@@ -7,8 +7,8 @@
 
 use std::path::Path;
 
-/// Every start in `src/` asks for the setting: as many
-/// `private::not_from_here` as there are programs started, file by file.
+/// Every start in `src/` asks for the setting: as many `private::not_from_here`
+/// or `private::as_an_agent` as there are programs started, file by file.
 /// Agents go through `local::command_for`, checked below by running one.
 #[test]
 fn every_program_lillignode_starts_is_told() {
@@ -22,7 +22,7 @@ fn every_program_lillignode_starts_is_told() {
         // Each arm of a `match` that picks one program is the same start.
         let arms = code.matches("let mut c = Command::new(").count();
         let starts = code.matches("Command::new(").count() - arms + arms.min(1);
-        let told = code.matches("not_from_here(").count() - code.matches("fn not_from_here(").count();
+        let told = code.matches("not_from_here(&mut").count() + code.matches("as_an_agent(&mut").count();
         assert_eq!(starts, told, "{}: programs started, and starts told", path.display());
         started += starts;
     }

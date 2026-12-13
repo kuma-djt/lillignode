@@ -101,10 +101,7 @@ pub fn sign_in(kind_name: &str, withheld: &[String]) -> Option<String> {
     };
     let (program, _) = crate::local::resolve_program(command)?;
     let mut run = Command::new(program);
-    for name in withheld {
-        run.env_remove(name);
-    }
-    let mut child = crate::private::not_from_here(&mut run)
+    let mut child = crate::private::as_an_agent(&mut run, withheld)
         .args(args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
@@ -1099,10 +1096,7 @@ fn plain(s: &str) -> String {
 /// stream is never shown: a bad setting's message can quote the setting.
 fn listed(program: &Path, folder: &Path, withheld: &[String]) -> Result<String, String> {
     let mut command = Command::new(program);
-    for name in withheld {
-        command.env_remove(name);
-    }
-    crate::private::not_from_here(&mut command)
+    crate::private::as_an_agent(&mut command, withheld)
         .args(["mcp", "list", "--json"])
         .current_dir(folder)
         .stdin(Stdio::null())
