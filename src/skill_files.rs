@@ -278,7 +278,6 @@ fn files_in(dir: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(out)
 }
 
-/// Kinds a skill can be copied to, and their own folders.
 /// The folder of a kind's own, which every project uses, if it is known.
 fn home_of(kind_name: &str) -> Option<PathBuf> {
     crate::abilities::KINDS.iter().find(|k| k.name == kind_name).and_then(|k| k.home())
