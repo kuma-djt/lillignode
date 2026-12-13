@@ -59,10 +59,7 @@ pub fn roots(kind_name: &str, folder: &Path, own: Option<&Path>) -> Vec<(PathBuf
 
 /// The id the page names a skill by.
 pub fn id_of(dir: &Path) -> String {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    dir.join("SKILL.md").hash(&mut hasher);
-    format!("{:016x}", hasher.finish())
+    sum(dir.join("SKILL.md"))
 }
 
 fn shown_name(n: &str) -> String {
@@ -96,10 +93,10 @@ pub fn takes_effect(kind_name: &str) -> &'static str {
     }
 }
 
-fn sum(bytes: &[u8]) -> String {
-    use std::hash::{Hash, Hasher};
+fn sum(of: impl std::hash::Hash) -> String {
+    use std::hash::Hasher;
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    bytes.hash(&mut hasher);
+    of.hash(&mut hasher);
     format!("{:016x}", hasher.finish())
 }
 
