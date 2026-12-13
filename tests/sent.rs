@@ -5,7 +5,7 @@ mod common;
 use std::time::{Duration, Instant};
 
 use common::{engine, Scratch};
-use lillignode::engine::Event;
+use lillignode::engine::{Event, PageTyped};
 
 /// A first message of several lines, for an agent that does not take a paste
 /// whole, would go in line by line. Nobody agreed to that, so nothing is
@@ -32,4 +32,16 @@ fn a_first_message_of_several_lines_is_not_said_to_be_sent_when_nothing_was() {
     let given_back =
         events.iter().any(|(_, ev)| matches!(ev, Event::FirstMessageNotSent { words: w, .. } if w == words));
     assert!(said_sent || given_back, "neither sent nor given back: {events:?}");
+}
+/// Words that could not be written to the agent are not said to be sent.
+#[test]
+fn words_that_did_not_reach_the_agent_are_not_said_to_be_sent() {
+    let dir = Scratch::new("broken");
+    let (mut e, _) = engine(&dir, true);
+    let key = e.ws.entries()[0].key();
+    let done = e.type_from_page(key, "hello".into(), Vec::new(), false);
+    assert!(
+        !matches!(done, Ok(PageTyped::Sent { .. })),
+        "every write to the agent failed, and it was said to be sent: {done:?}"
+    );
 }

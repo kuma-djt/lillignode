@@ -3476,7 +3476,9 @@ impl<B: AgentBackend> Engine<B> {
         let label = entry.label();
         if entry.term.takes_pastes_whole() {
             let body = text.replace('\n', "\r");
-            self.ws.send_to(agent, format!("\x1b[200~{body}\x1b[201~").as_bytes());
+            if !self.ws.send_to(agent, format!("\x1b[200~{body}\x1b[201~").as_bytes()) {
+                return Err(Refused::AgentStopped);
+            }
             return Ok(PasteOutcome::Sent(Sent { label, left_out, tabs: false, how: SentAs::Whole }));
         }
         let tabs = text.contains('\t');
@@ -3485,7 +3487,9 @@ impl<B: AgentBackend> Engine<B> {
             self.held = Some(HeldPaste { text, left_out, tabs });
             return Ok(PasteOutcome::Asked(self.ask(About::Paste(agent))));
         }
-        self.ws.send_to(agent, text.as_bytes());
+        if !self.ws.send_to(agent, text.as_bytes()) {
+            return Err(Refused::AgentStopped);
+        }
         Ok(PasteOutcome::Sent(Sent { label, left_out, tabs, how: SentAs::Typed }))
     }
 
