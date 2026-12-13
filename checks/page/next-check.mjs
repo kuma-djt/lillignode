@@ -248,6 +248,24 @@ await test("c: the needs-you filter says it is on, and how to clear it", async (
   return [good, `bar: ${JSON.stringify(r.text)}; rows ${r.rows} of ${r.needing}; after Esc: ${JSON.stringify(after)}`];
 });
 
+// The page holds still: what did not change is not made again. g redraws its spinner ten times a second,
+// and the page hears of it each time; its header's Working arc must stay the same element, turning.
+await test("steady: a working agent's header keeps its Working arc, so the arc completes its turns", async () => {
+  const at = await rowAt("g"); if (!at) return [false, "no row for g"];
+  await mouse(at.x, at.y, 120); await sleep(1500);
+  const r = await ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms));
+    const first = document.querySelector('#chead .sg.work'); if (!first) return { arc: false };
+    await wait(3000);
+    const now = document.querySelector('#chead .sg.work');
+    const turned = now ? Math.max(0, ...now.getAnimations({ subtree: true }).map((a) => Number(a.currentTime) || 0)) : 0;
+    return { arc: true, same: first === now, turnedMs: Math.round(turned) }; })()`);
+  const back = await rowAt("a"); if (back) { await mouse(back.x, back.y, 120); await sleep(500); }
+  // One turn is 1.2 s: in 3 s on the one element, it has finished two.
+  return [r.arc && r.same && r.turnedMs >= 2400, JSON.stringify(r)];
+});
+
+// A card arriving on the Board: the cards already there stay the same elements, and a button that has
+
 // Home's box: Enter with words opens New project, with a name from the words (shown and
 // editable), the folder it makes, and the words as the first message. An empty box only says what to
 // do; the four starters fill the box; Back goes to the projects. Nothing is started here.
@@ -2131,6 +2149,8 @@ await test("colkeep: a section keeps its column when another closes or opens", a
   const cols = new Set(Object.values(r.before || {}));
   return [!r.error && Object.keys(r.before || {}).length >= 3 && cols.size >= 2 && !r.moved.length, JSON.stringify(r)];
 });
+
+// The hub reads Lillignode every 3 seconds. A text box being typed in stays the same element through
 
 // One source for a plan: what the hub reads for a vendor is what the Usage popover says for it.
 await test("p2: the Usage popover and the hub say the same of a plan, from one source", async () => {

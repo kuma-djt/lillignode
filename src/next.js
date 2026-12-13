@@ -8,7 +8,7 @@
   const $ = (id) => document.getElementById(id);
   const h = (tag, cls, words) => { const e = document.createElement(tag); if (cls) e.className = cls; if (words !== undefined) e.textContent = words; return e; };
   const svg = (html) => { const t = document.createElement("template"); t.innerHTML = html.trim(); return t.content.firstChild; };
-  const { C, SIGN, WORD, PROG, HAT, MARK, progOf, progOfRuns, progOfName, stateOf, useKinds, kindOf: rowOf, kindNamed, kindList, runsOf, modelWord } = window.LG_SIGNS;
+  const { C, SIGN, WORD, PROG, HAT, MARK, progOf, progOfRuns, progOfName, stateOf, useKinds, kindOf: rowOf, kindNamed, kindList, runsOf, modelWord, keep: keepEls } = window.LG_SIGNS;
 
   function sign(s) { const e = h("span", "sg" + (s === "work" ? " work" : s === "start" ? " start" : "")); e.title = WORD[s]; e.append(svg(SIGN[s])); return e; }
   // A project is its full folder path, never its last name: two folders called "work" are two projects.
@@ -290,8 +290,8 @@
     }
     // Nothing to count yet (no project at all): the count waits until there is something to count.
     need.hidden = !here && !projectList().length && n === 0;
-    need.replaceChildren(svg(SIGN.need), h("b", "num", String(n)));
-    need.id = "need"; need.querySelector(".num").id = "num";
+    const num = h("b", "num", String(n)); num.id = "num";
+    keepEls(need, [svg(SIGN.need), num]);
     need.classList.toggle("on", filterNeed);
     need.setAttribute("aria-pressed", String(filterNeed));
     drawFilterBar(n);
@@ -300,7 +300,7 @@
     // Beside it, finished work not yet seen, in text colour: it reaches someone on another tab.
     const fresh = $("fresh"), k = newCount();
     fresh.hidden = !k;
-    if (k) { fresh.replaceChildren(h("span", "dot"), h("b", "", String(k)), newPill()); fresh.title = k + " finished, not yet seen"; fresh.setAttribute("aria-label", fresh.title); }
+    if (k) { keepEls(fresh, [h("span", "dot"), h("b", "", String(k)), newPill()]); fresh.title = k + " finished, not yet seen"; fresh.setAttribute("aria-label", fresh.title); }
     const lostBar = $("lost");
     if (movedOn) { lostBar.hidden = false; lostBar.textContent = "This page's address has changed. Open the new one from Lillignode."; }
     else if (lostAt !== null) { lostBar.hidden = false; lostBar.textContent = "Lost contact " + short(Date.now() - lostAt).replace("now", "just now") + ". What you see is from then."; }
@@ -412,7 +412,7 @@
   function drawPlan() {
     const rows = planRows();
     planBtn.classList.toggle("limit", rows.some((r) => r.limit));
-    planBtn.replaceChildren(h("span", "", "Usage"));
+    keepEls(planBtn, [h("span", "", "Usage")]);
     planBtn.title = rows.map((r) => r.vendor + ": " + planWords(r)).join("\n") || "What each vendor reports about your usage";
     let pop = $("planpop");
     if (!planOpen) { if (pop) pop.remove(); return; }
@@ -436,8 +436,8 @@
     const settings = !state || state.hub ? [] : state.settings_problem
       ? [h("p", "d why", "The agent hub is off, because the settings file was not used. " + state.settings_problem)]
       : [h("p", "d why", "The agent hub is off, so plans and tokens are not read. Add \"hub\": true to the settings file, then start Lillignode again.")];
-    pop.replaceChildren(h("p", "h3", "Usage, as each vendor reports it"), list, ...settings,
-      h("p", "d", "A plan and tokens are shown as each program reports them, the same reading as the hub. A limit shows when an agent's own status report says it reached one."));
+    keepEls(pop, [h("p", "h3", "Usage, as each vendor reports it"), list, ...settings,
+      h("p", "d", "A plan and tokens are shown as each program reports them, the same reading as the hub. A limit shows when an agent's own status report says it reached one.")]);
     const r = planBtn.getBoundingClientRect(); pop.style.top = px(r.bottom) + 6 + "px"; pop.style.right = Math.max(8, px(innerWidth - r.right)) + "px";
   }
   planBtn.addEventListener("click", () => { planOpen = !planOpen; drawPlan(); });
@@ -884,23 +884,21 @@
       // With the hub on, About is the hub, opened on this agent's seat.
       if (state.hub) { const ab = btn("About " + a.name, "qui", () => { location.href = "hub?seat=" + key; }); ab.title = a.name + "'s model, plan, skills and tool servers, in the agent hub"; headBtns.push(ab); }
       else if (teams && teams.about) { const ab = btn("About " + a.name, "qui", () => aboutView(now())); ab.title = "What " + a.name + " is, what it can call, the files it reads, and its work: read only"; headBtns.push(ab); }
+      // Each button carries what it was made for, so one made for another agent is never kept in its place.
+      for (const b of headBtns) b.keepData = btnSign;
     }
-    // Everything but the kept buttons is drawn again; the buttons stay where they are, last.
-    for (const c of [...chead.childNodes]) if (!headBtns.includes(c)) c.remove();
-    const firstBtn = headBtns.find((b) => b.parentNode === chead) || null;
-    const put = (...nodes) => { for (const n of nodes) chead.insertBefore(n, firstBtn); };
+    // The rest is made again and kept where it is drawn the same (the Working arc goes on turning);
+    // the buttons stay where they are, last.
     const s = stateOf(a);
-    const st = h("span", "state");
+    const st = h("span", "state"); st.keep = "state";
     st.append(h("span", "age", short(since(a.reported_at != null ? a.reported_at : a.text_changed_at))), sign(s));
     if (s !== "work" && s !== "done" && s !== "idle") st.append(h("span", "", s === "need" ? "Needs you" + (a.needs ? ": " + a.needs : "") : s === "unknown" ? WORD.unknown : a.words || WORD[s]));
     const mdl = h("span", "dim model", modelLine(a));
     mdl.title = modelLine(a) + (a.model_from ? ". Read from " + a.model_from : "");
     const pw = planWord(a), pl = h("span", "plan-w" + (perUse(pw) ? " per-use" : pw === "not signed in" ? " out" : ""), perUse(pw) ? "⚠ " + pw : pw);
     pl.title = perUse(pw) ? "Billed per use: every turn is charged, not covered by a plan" : pw === "not signed in" ? "It is not signed in" : "Its plan";
-    put(ico(progOf(a), a.lead), h("span", "nm", a.name), h("span", "dim", projName(a)), mdl, ...(pw ? [pl] : []), h("span", "grow"), st);
-    if (a.from_home) put(h("span", "dim home", "runs in a home folder"));
-    if (a.helper_of) chead.insertBefore(h("span", "dim", "helper of " + a.helper_of), mdl);
-    for (const b of headBtns) if (b.parentNode !== chead) chead.append(b);
+    keepEls(chead, [ico(progOf(a), a.lead), h("span", "nm", a.name), h("span", "dim", projName(a)), ...(a.helper_of ? [h("span", "dim", "helper of " + a.helper_of)] : []),
+      mdl, ...(pw ? [pl] : []), h("span", "grow"), st, ...(a.from_home ? [h("span", "dim home", "runs in a home folder")] : []), ...headBtns]);
     // A header that took two rows while the agent ran keeps them once it stops: the pane does not move.
     // (Its tallest while running, as its state words come and go.)
     chead.style.minHeight = "";
@@ -3643,13 +3641,17 @@
 
   // ---------- phone tabs ----------
   const phone = matchMedia("(max-width: 767px)");
-  function tabWith(el, words, n) { el.replaceChildren(h("span", "", words)); if (n) { const c = h("span", "n"); c.append(svg(SIGN.need), h("b", "", String(n))); el.append(c); } }
+  function tabWith(el, words, n, pill) {
+    const parts = [h("span", "", words)];
+    if (n) { const c = h("span", "n"); c.append(svg(SIGN.need), h("b", "", String(n))); parts.push(c); }
+    if (pill) parts.push(newPill());
+    keepEls(el, parts);
+  }
   function drawTabs() {
     $("tabs").hidden = !phone.matches;
     tabWith($("tab-agents"), "Agents", agentsNeeding());
     tabWith($("tab-board"), "Board", decideCards());
-    tabWith($("tab-done"), "Done", 0);
-    if (state && state.handoffs && state.handoffs.cards.some((c) => isNew(c) && !loud(c) && cardIn(c, scopeOf()))) $("tab-done").append(newPill());
+    tabWith($("tab-done"), "Done", 0, !!(state && state.handoffs && state.handoffs.cards.some((c) => isNew(c) && !loud(c) && cardIn(c, scopeOf()))));
   }
   const phoneTab = (which) => {
     for (const t of ["agents", "board", "done"]) $("tab-" + t).classList.toggle("on", t === which);
