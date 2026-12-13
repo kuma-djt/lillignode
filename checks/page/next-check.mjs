@@ -2175,6 +2175,28 @@ await test("colkeep: a section keeps its column when another closes or opens", a
 });
 
 // The hub reads Lillignode every 3 seconds. A text box being typed in stays the same element through
+// that: its text, its selection and the keyboard. b is given Codex's row, so its model is typed.
+await test("hubtext: a hub text box keeps its text, its selection and the keyboard across the hub's readings", async () => {
+  await ev(`localStorage.removeItem('hub-shut'); sessionStorage.setItem('patch', ${JSON.stringify(JSON.stringify({ agents: { b: { kind_name: "Codex" } } }))})`);
+  await hubAt(1400);
+  try {
+    const opened = await ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms));
+      const seat = [...document.querySelectorAll('.seat')].find((x) => (x.querySelector('.nm') || {}).textContent === 'b');
+      const chip = seat && seat.querySelector('button.mchip'); if (!chip) return false; chip.click(); await wait(300);
+      const box = document.querySelector('.under input[data-focus]'); if (!box) return false;
+      box.value = ''; box.focus(); return document.activeElement === box; })()`);
+    if (!opened) return [false, "no model box to type in under b"];
+    await send("Input.insertText", { text: "gpt-check" });
+    await ev(`(() => { const box = document.activeElement; box.setSelectionRange(2, 5); window.__box = box; })()`);
+    // Two readings.
+    await sleep(7000);
+    const r = await ev(`(() => { const box = document.querySelector('.under input[data-focus]');
+      return { same: box === window.__box, text: box && box.value, has: document.activeElement === window.__box, sel: box ? [box.selectionStart, box.selectionEnd] : null }; })()`);
+    return [r.same && r.text === "gpt-check" && r.has && JSON.stringify(r.sel) === "[2,5]", JSON.stringify(r)];
+  } finally {
+    await ev(`sessionStorage.removeItem('patch')`); await backToPage();
+  }
+});
 
 // One source for a plan: what the hub reads for a vendor is what the Usage popover says for it.
 await test("p2: the Usage popover and the hub say the same of a plan, from one source", async () => {

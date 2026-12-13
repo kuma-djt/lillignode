@@ -6,7 +6,7 @@
   const $ = (id) => document.getElementById(id);
   const h = (tag, cls, words) => { const e = document.createElement(tag); if (cls) e.className = cls; if (words != null) e.textContent = words; return e; };
   const svg = (html) => { const t = document.createElement("template"); t.innerHTML = html.trim(); return t.content.firstChild; };
-  const { SIGN, WORD, PROG, HAT, MARK, progOf, progOfName, stateOf, useKinds, kindOf, modelWord } = window.LG_SIGNS;
+  const { SIGN, WORD, PROG, HAT, MARK, progOf, progOfName, stateOf, useKinds, kindOf, modelWord, keep } = window.LG_SIGNS;
   const CHEV = '<svg class="chev" viewBox="0 0 10 10" fill="none" aria-hidden="true"><path d="M3.5 2 6.5 5 3.5 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const CLOCK = '<svg viewBox="0 0 12 12" fill="none" aria-hidden="true"><circle cx="6" cy="6" r="4.6" stroke="currentColor" stroke-width="1.2"/><path d="M6 3.4V6l1.8 1.2" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>';
 
@@ -126,8 +126,8 @@
 
   // ---------- sections ----------
   function section(id, title, n, src, body, extra) {
-    const s = h("section", "sec"); s.dataset.section = id;
-    const head = h("div", "sh"), tg = h("button", "tg"); tg.type = "button";
+    const s = h("section", "sec"); s.dataset.section = id; s.keep = id;
+    const head = h("div", "sh"), tg = h("button", "tg"); tg.type = "button"; head.keep = "head";
     const open = find ? true : !shut.has(id);
     tg.setAttribute("aria-expanded", String(open));
     tg.append(svg(CHEV), h("span", "ti", title)); if (n != null && n !== "") tg.append(h("span", "n", String(n)));
@@ -137,7 +137,7 @@
     for (const e of (extra && extra.acts) || []) head.append(e);
     if (extra && extra.help) head.append(qmark(id, "About " + title, extra.help));
     s.append(head);
-    if (open) { const b = h("div", "sb"); b.append(...[].concat(body())); s.append(b); }
+    if (open) { const b = h("div", "sb"); b.keep = "body"; b.append(...[].concat(body())); s.append(b); }
     return s;
   }
 
@@ -150,11 +150,11 @@
   function sameModel(a, runs, asked) { if (!runs) return false; const r = String(runs).replace(/\[1m\]$/, "").toLowerCase(); return r === asked || r.startsWith((kindOf(a).command || "") + "-" + asked + "-"); }
   function seatMatches(a) { return !find || [a.name, a.kind_name, a.model, a.model_name, a.folder_shown].join(" ").toLowerCase().includes(find); }
   function seatRow(a) {
-    const st = stateOf(a), row = h("div", "seat"); row.dataset.agent = a.key;
+    const st = stateOf(a), row = h("div", "seat"); row.dataset.agent = a.key; row.keep = "seat:" + a.key;
     if (scope === a.key) row.classList.add("on");
     if (st === "exit" || st === "stop") row.classList.add("exited");
     if (a.needs_you) row.classList.add("needs");
-    const who = h("div", "who");
+    const who = h("div", "who"); who.keep = "who";
     if (missing(a)) {
       row.className = "seat missing";
       const g = h("span", "ghost"); g.append(svg(PROG[progOf(a)])); who.append(g, h("span", "nm", a.name), h("span", "kd", a.kind_name + " · not on this machine"));
@@ -171,7 +171,7 @@
     if (a.needs_you && a.question && a.question.text) who.append(h("span", "waits", a.question.text));
     // A question Lillignode read on its screen, whether or not the agent reported that it waits.
     if (kindOf(a).questions && (a.needs_you || a.question)) who.append(btn("Answer", "sec tiny", () => toggleUnder(a, "ask")));
-    const mdl = h("div", "mdlc"), name = a.model_name || a.model;
+    const mdl = h("div", "mdlc"), name = a.model_name || a.model; mdl.keep = "model";
     const chip = h(canChoose(a) ? "button" : "span", "mchip" + (name ? "" : " unk") + (under && under.key === a.key && under.what === "pick" ? " on" : ""));
     chip.append(h("span", "m", modelWord(a, false) || "model not read"));
     if (a.next_model) chip.append(h("span", "nx", a.next_model + " next start"));
@@ -180,15 +180,15 @@
     mdl.append(chip);
     // Why it was not read, and where to see it: in place, not only in a tooltip.
     if (!name && a.model_why) mdl.append(h("span", "why", a.model_why));
-    const lft = h("div", "lft"), p = planOf(a);
+    const lft = h("div", "lft"), p = planOf(a); lft.keep = "left";
     if (p && p.known && p.windows.length) { const v = h("span"); v.append(h("b", "", Math.round(tightest(p)) + "%"), document.createTextNode(" left")); lft.append(mini(p, true), v, ago(p)); }
     else lft.append(mini(p, true), unknownWord(p && p.why));
-    const mrow = h("div", "mrow"); mrow.append(mdl, lft);
+    const mrow = h("div", "mrow"); mrow.keep = "mrow"; mrow.append(mdl, lft);
     row.append(who, mrow); return row;
   }
   function toggleUnder(a, what) { under = under && under.key === a.key && under.what === what ? null : { key: a.key, what }; draw(); }
   function underPart(a) {
-    const box = h("div", "under"); box.dataset.under = under.what;
+    const box = h("div", "under"); box.dataset.under = under.what; box.keep = "under:" + a.key + ":" + under.what;
     if (under.what === "setup") {
       const t = teams.agents.find((x) => x.name === a.kind_name);
       box.append(h("div", "quote", a.kind_name + " is not on this machine."));
@@ -264,7 +264,7 @@
     box.append(quote);
     const acts = h("div", "acts"), choices = (q.choices || []);
     if (q.certain && choices.length && choices.every((c) => c.typed)) {
-      for (const c of choices) { const b = btn(c.label, "sec tiny", () => sendTo(a, { answer: c.key, check: q.check }, "Choosing \"" + c.label + "\" for " + a.name + ".", "answer")); b.dataset.choice = c.key; acts.append(b); }
+      for (const c of choices) { const b = btn(c.label, "sec tiny", () => sendTo(a, { answer: c.key, check: q.check }, "Choosing \"" + c.label + "\" for " + a.name + ".", "answer")); b.dataset.choice = c.key; b.keepData = q.check; acts.append(b); }
     } else {
       for (const c of choices) acts.append(h("span", "ownbtn", "[" + c.label + "]"));
       const go = h("a", "btn sec tiny", "Answer in its pane"); go.href = "./"; acts.append(go);
@@ -280,11 +280,11 @@
   // ---------- usage ----------
   function usageBody() {
     // A strip: the plans side by side, then the tokens.
-    const hub = state.hub, strip = h("div", "ustrip" + (hub.plans.length > 1 ? "" : " one"));
+    const hub = state.hub, strip = h("div", "ustrip" + (hub.plans.length > 1 ? "" : " one")); strip.keep = "strip";
     if (!hub.plans.length) strip.append(h("p", "none", "No plan to read yet."));
     for (const p of hub.plans) strip.append(planBlock(p));
     // Each project's agents and the tokens each ran, as its own program counts them: never added up across programs.
-    const tok = h("div", "tokens"); tok.append(h("div", "sub", "Tokens, per project"));
+    const tok = h("div", "tokens"); tok.keep = "tokens"; tok.append(h("div", "sub", "Tokens, per project"));
     for (const p of hub.projects) {
       const head = h("div", "tf", p.folder); head.title = p.folder; tok.append(head);
       for (const x of p.agents) {
@@ -364,12 +364,13 @@
 
   // ---------- the header ----------
   function drawHeader() {
-    const gl = $("glance"); gl.replaceChildren();
-    for (const p of state.hub ? state.hub.plans : []) { const o = h("span", "one"); o.append(planIco(p), mini(p)); if (!p.known) o.append(h("span", "qm", "?")); gl.append(o); }
-    gl.append(h("span", "lbl", "Usage"));
+    const parts = [];
+    for (const p of state.hub ? state.hub.plans : []) { const o = h("span", "one"); o.append(planIco(p), mini(p)); if (!p.known) o.append(h("span", "qm", "?")); parts.push(o); }
+    keep($("glance"), [...parts, h("span", "lbl", "Usage")]);
     const needing = state.agents.filter((a) => a.needs_you), need = $("need");
-    need.hidden = !needing.length; need.replaceChildren();
-    if (needing.length) { need.append(sign("need"), h("b", "num", String(needing.length))); need.title = needing.length + " need you"; }
+    need.hidden = !needing.length;
+    keep(need, needing.length ? [sign("need"), h("b", "num", String(needing.length))] : []);
+    if (needing.length) need.title = needing.length + " need you";
   }
 
   // ---------- drawing ----------
@@ -386,34 +387,35 @@
     const left = $("left"), right = $("right");
     if (!state.hub) { left.replaceChildren(h("p", "none", "The hub has no readings yet.")); right.replaceChildren(); return; }
     if (scope && !state.agents.some((a) => a.key === scope)) scope = null;
-    const sc = $("scope"); sc.replaceChildren();
-    const one = scope && state.agents.find((a) => a.key === scope);
+    const one = scope && state.agents.find((a) => a.key === scope), chips = [];
     if (one) {
       const chip = h("span", "scope"); chip.append(ico(progOf(one), one.lead), h("span", "nm", one.name));
-      const x = h("button", "", "×"); x.type = "button"; x.setAttribute("aria-label", "Show every seat's"); x.addEventListener("click", () => setScope(null)); chip.append(x); sc.append(chip);
+      const x = h("button", "", "×"); x.type = "button"; x.setAttribute("aria-label", "Show every seat's"); x.addEventListener("click", () => setScope(null)); chip.append(x); chips.push(chip);
     }
+    keep($("scope"), chips);
     const seats = state.agents.filter(seatMatches);
     const seatsSec = section("seats", "Seats", state.agents.length, "", () => {
-      const box = h("div", "seats" + (seats.length === 1 ? " one" : ""));
+      const box = h("div", "seats" + (seats.length === 1 ? " one" : "")); box.keep = "seats";
       for (const a of seats) { box.append(seatRow(a)); if (under && under.key === a.key) box.append(underPart(a)); }
       if (!seats.length) box.append(h("p", "none", state.agents.length ? "No seat matches." : "No agents yet."));
       return box;
     }, { help: "Each agent here, its model, and what is left on its plan. Every seat has the same two model buttons; the \"?\" beside them says how Switch now works for that agent. Pick a seat to see its own things." });
     const useSec = section("usage", "Usage", "", "", usageBody, {
       help: "Each plan as its program reports it, with as many windows as it reports. The mark on a bar is how far through the window it is; hatching is use ahead of that pace. A report older than 15 minutes is faded: Ask again reads it again. Tokens are each agent's conversation as its own program counts them; programs count differently, so they are never added up. A cost in dollars shows only for a seat billed per use. Unknown is not reported, never zero." });
-    left.replaceChildren(seatsSec, useSec);
+    keep(left, [seatsSec, useSec]);
     // Its things in fixed columns, as many as fit. A section's column is its place in the list, so one opening
     // or closing never moves another.
     cols = colsFor(right);
-    const boxes = Array.from({ length: cols }, () => h("div", "mcol"));
+    const boxes = Array.from({ length: cols }, (_, i) => { const b = h("div", "mcol"); b.keep = "col" + i; return b; });
     inventoryParts().forEach((p, i) => { if (p) boxes[i % cols].append(p); });
     right.style.gridTemplateColumns = "repeat(" + cols + ", minmax(0, 1fr))"; right.style.columnGap = GAP + "px";
-    right.replaceChildren(...boxes);
+    keep(right, boxes);
     $("all").textContent = shut.size ? "Open all" : "Close all";
     // An open note near the left edge is moved right until it is all on screen.
     const note = document.querySelector(".note"), nb = note && note.getBoundingClientRect();
     if (nb && nb.left < 8) note.style.right = (parseFloat(getComputedStyle(note).right) + nb.left - 8) + "px";
-    if (focusKey) { const back = document.querySelector('[data-focus="' + focusKey + '"]'); if (back) { back.focus(); if (caret != null) back.setSelectionRange(caret, caret); } }
+    // Kept fields keep the keyboard by themselves; one made anew gets it back, at the same place.
+    if (focusKey && document.activeElement !== act) { const back = document.querySelector('[data-focus="' + focusKey + '"]'); if (back) { back.focus(); if (caret != null) back.setSelectionRange(caret, caret); } }
   }
 
   function read(again) {
