@@ -2601,10 +2601,12 @@
     nameMembers(made);
     return made;
   }
-  // A folder's full path in the words ("Fix the failing tests in C:\work\shop"), in quotes when it has
-  // spaces: the folder the project works in. A full stop or comma after it is not part of it.
+  // A folder's full path in the words ("Fix the failing tests in C:\work\shop", or /home/me/shop), in
+  // quotes when it has spaces: the folder the project works in. Without quotes, one that starts with /
+  // needs two parts (/home/me), so a slash command such as /init is not taken for one. A full stop or
+  // comma after it is not part of it.
   function pathIn(words) {
-    const m = String(words || "").match(/"((?:[a-zA-Z]:[\\/]|\\\\|~[\\/]|\/)[^"]*)"|(?:^|\s)((?:[a-zA-Z]:[\\/]|\\\\|~[\\/])\S*)/);
+    const m = String(words || "").match(/"((?:[a-zA-Z]:[\\/]|\\\\|~[\\/]|\/)[^"]*)"|(?:^|\s)((?:[a-zA-Z]:[\\/]|\\\\|~[\\/]|\/[^\s\/]+\/)\S*)/);
     if (!m) return null;
     const p = (m[1] || m[2]).replace(/[.,;:!?]+$/, "");
     return /^[a-zA-Z]:[\\/]?$/.test(p) ? null : p;

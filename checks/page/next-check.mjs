@@ -1312,8 +1312,8 @@ await test("typed: a folder you already have is typed in full; the dialog opens 
 await test("homepath: a full path in Home's words is the folder worked in, not a new one", async () => {
   await ev(`(() => { for (const id of ['review', 'help']) { const e = document.getElementById(id); if (e) e.hidden = true; } document.getElementById('brand').click(); })()`); await sleep(1000);
   const folder = join(ROOT, "w1");
-  // A path that starts with / is read as one only in quotes.
-  const typed = EXT ? folder : `"${folder}"`;
+  // Typed without quotes, on every system.
+  const typed = folder;
   const r = await ev(`(async () => {
     const wait = (ms) => new Promise((d) => setTimeout(d, ms));
     const st = document.getElementById('start'); const out = {}; const real = window.fetch;
