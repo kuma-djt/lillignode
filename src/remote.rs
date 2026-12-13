@@ -656,11 +656,8 @@ mod tests {
         text.lines().filter_map(|l| l.split_once(' ')).map(|(a, b)| (a.to_string(), b.to_string())).collect()
     }
 
-    fn scratch(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("lg-tie-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
+    fn scratch(name: &str) -> crate::Scratch {
+        crate::Scratch::new(&format!("lg-tie-{name}"))
     }
 
     fn words(why: &Refusal) -> &str {

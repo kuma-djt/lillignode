@@ -737,8 +737,7 @@ mod tests {
     /// gone; the reader's word is then ignored. The host must still end.
     #[test]
     fn a_window_lost_on_a_failed_write_still_lets_the_host_end() {
-        let state = std::env::temp_dir().join(format!("lg-lost-{}", std::process::id()));
-        std::fs::create_dir_all(&state).unwrap();
+        let state = crate::Scratch::new("lg-lost");
         let door = Door::open(&state).unwrap();
         let (tx, came) = mpsc::channel();
         door.answer(move |conn| {

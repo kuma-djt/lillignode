@@ -924,11 +924,8 @@ mod tests {
         assert_eq!(crew_text(&[seat(reported)], 0, true), crew_text(&[seat(reported)], 0, true));
     }
 
-    fn scratch(name: &str) -> PathBuf {
-        let p = std::env::temp_dir()
-            .join(format!("lillignode-connector-{name}-{}", uuid::Uuid::new_v4().simple()));
-        std::fs::create_dir_all(&p).unwrap();
-        p
+    fn scratch(name: &str) -> crate::Scratch {
+        crate::Scratch::new(&format!("lillignode-connector-{name}"))
     }
     fn call(state: &Path, seat: Option<&str>, name: &str, args: Value) -> Value {
         answer(state, seat, None, &json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": name, "arguments": args } }), SystemTime::now())

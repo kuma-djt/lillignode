@@ -246,11 +246,8 @@ pub fn save(dir: &Path, workspace: &SavedWorkspace) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    fn temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("lillignode-test-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        dir
+    fn temp_dir(name: &str) -> crate::Scratch {
+        crate::Scratch::new(&format!("lillignode-test-{name}"))
     }
 
     fn one(name: &str) -> SavedWorkspace {

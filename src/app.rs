@@ -7778,10 +7778,8 @@ Cost",
 
     /// A page being served for a test, on any free port, its word kept in
     /// a folder of the test's own.
-    fn page_in(name: &str) -> (page::Served, std::path::PathBuf) {
-        let folder = std::env::temp_dir().join(format!("lillignode-app-{}-{name}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&folder);
-        std::fs::create_dir_all(&folder).unwrap();
+    fn page_in(name: &str) -> (page::Served, crate::Scratch) {
+        let folder = crate::Scratch::new(&format!("lillignode-app-{name}"));
         let (_publisher, reader) = crate::snapshot::channel();
         (page::serve(reader, 0, Some(&folder), None).unwrap(), folder)
     }
