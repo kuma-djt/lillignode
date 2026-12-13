@@ -297,6 +297,7 @@ pub fn serve(state: &Path, withheld: Vec<String>, given: Vec<(String, String)>) 
                 }
             }
             Ok(Inbox::Agent(AgentEvent::Output(id, bytes))) => {
+                agents.took(bytes.len());
                 if let Some(h) = held.get_mut(&id) {
                     let replies = h.term.feed(&bytes);
                     for message in h.term.take_status() {

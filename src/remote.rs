@@ -6,6 +6,7 @@
 use std::collections::{HashMap, HashSet};
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::AtomicU64;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -15,7 +16,7 @@ use serde_json::{json, Value};
 use crate::agent::{AgentBackend, AgentEvent, AgentId, AgentSpec, Exit, Size, StartError};
 use crate::door::{Conn, Runs};
 use crate::host::{b64_decode, b64_encode, Address, VERSION};
-use crate::local::LocalAgents;
+use crate::local::{LocalAgents, Room};
 use crate::seat_key::{HostTicket, Proven};
 
 /// How long a start may take the host to answer.
@@ -56,6 +57,10 @@ pub struct RemoteAgents {
     untied_back: HashSet<AgentId>,
     /// Seats whose connector the host's desk refused, not yet taken.
     refused: Arc<Mutex<Vec<String>>>,
+    /// Held to for output as for an agent of the window's own. One thread
+    /// reads every agent and every answer, so it must not wait for room
+    /// while an answer, or an agent's end, is waited for.
+    room: Arc<Room>,
 }
 
 /// Why the window could not attach to the background host.
@@ -169,6 +174,8 @@ impl RemoteAgents {
         let gone_seen = gone.clone();
         let live = Arc::new(Mutex::new(HashSet::<AgentId>::new()));
         let live_seen = live.clone();
+        let room: Arc<Room> = Arc::default();
+        let reader_room = room.clone();
         std::thread::spawn(move || {
             let mut line = String::new();
             loop {
@@ -181,6 +188,7 @@ impl RemoteAgents {
                 let id = |name: &str| v[name].as_u64().and_then(|n| u32::try_from(n).ok()).map(AgentId);
                 if let Some(id) = id("out") {
                     if let Some(bytes) = v["b"].as_str().and_then(b64_decode) {
+                        reader_room.take(bytes.len(), &AtomicU64::new(0));
                         if events.send(AgentEvent::Output(id, bytes).into()).is_err() {
                             break;
                         }
@@ -219,11 +227,13 @@ impl RemoteAgents {
             seat_next: None,
             untied_back: HashSet::new(),
             refused,
+            room,
         })
     }
 
     /// One line to the host, in one write.
     fn say(&mut self, v: Value) -> std::io::Result<()> {
+        let _busy = self.room.while_busy();
         self.conn.write_all(format!("{v}\n").as_bytes())
     }
 
@@ -234,6 +244,7 @@ impl RemoteAgents {
         if self.host_gone {
             return None;
         }
+        let _busy = self.room.while_busy();
         let request = self.next_request;
         self.next_request += 1;
         v[field] = json!(request);
@@ -269,6 +280,7 @@ impl AgentBackend for RemoteAgents {
         if self.host_gone {
             return Err(StartError::Failed("the background host has ended".into()));
         }
+        let _busy = self.room.while_busy();
         let request = self.next_request;
         self.next_request += 1;
         let seat = self.seat_next.take();
@@ -334,9 +346,14 @@ impl AgentBackend for RemoteAgents {
         let _ = self.say(json!({ "close": id.0 }));
     }
 
+    fn took(&mut self, bytes: usize) {
+        self.room.give_back(bytes);
+    }
+
     /// A window that went before the host had ended them all would leave the
     /// rest running: the host stops hearing a window it cannot write to.
     fn not_ended(&mut self, closed: &[AgentId]) -> Vec<AgentId> {
+        let _busy = self.room.while_busy();
         let mut left = closed.to_vec();
         let mut until = Instant::now() + END_WITHIN;
         loop {
@@ -453,6 +470,12 @@ impl<E: From<AgentEvent> + Send + 'static> AgentBackend for Agents<E> {
         match self {
             Agents::Here(a) => a.close(id),
             Agents::Host(a) => a.close(id),
+        }
+    }
+    fn took(&mut self, bytes: usize) {
+        match self {
+            Agents::Here(a) => a.took(bytes),
+            Agents::Host(a) => a.took(bytes),
         }
     }
     fn not_ended(&mut self, closed: &[AgentId]) -> Vec<AgentId> {

@@ -1494,6 +1494,8 @@ impl<B: AgentBackend> Workspace<B> {
     pub fn handle(&mut self, event: AgentEvent) -> Option<Happened> {
         match event {
             AgentEvent::Output(id, bytes) => {
+                // Before anything else: a closed agent's last output took up room too.
+                self.backend.took(bytes.len());
                 let entry = self.entries.iter_mut().find(|e| e.id == Some(id))?;
                 entry.track.output(Instant::now());
                 let reply = entry.term.feed(&bytes);

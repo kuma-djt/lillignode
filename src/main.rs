@@ -1,6 +1,6 @@
 use std::io::Write;
 use std::process::ExitCode;
-use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::time::{Duration, Instant, SystemTime};
 
 use crossterm::event::{DisableBracketedPaste, EnableBracketedPaste};
@@ -18,10 +18,16 @@ use lillignode::{page, snapshot, state, ui};
 /// agents write.
 const PUBLISH_EVERY: Duration = Duration::from_millis(50);
 
+/// How long agents' output is taken in before keys are looked for and the
+/// screen is drawn again, however much more is waiting.
+const OUTPUT_FOR: Duration = Duration::from_millis(30);
+
 enum Msg {
     /// A key, paste or resize, and when it was read.
     Input(Input, Instant),
     Agent(AgentEvent),
+    /// Something is waiting in the keyboard's own queue.
+    Keyboard,
     /// Text typed on the page for an agent.
     Typed(page::Typed),
     /// Something done to a card of the Board on the page.
@@ -292,6 +298,27 @@ fn crew_command(state_dir: &Result<std::path::PathBuf, String>) -> ExitCode {
         println!("--to lead names the lead of the sender's crew.");
     }
     ExitCode::SUCCESS
+}
+
+/// The keys waiting, then `first`, then what else is waiting until `until`.
+/// A key that comes meanwhile is taken where its `Msg::Keyboard` stands: the
+/// loop may wait a whole second once that word is gone from the queue.
+fn keys_first<'a>(
+    keys: &'a Receiver<Msg>,
+    first: Option<Msg>,
+    rest: &'a Receiver<Msg>,
+    until: Instant,
+) -> impl Iterator<Item = Msg> + 'a {
+    let more = std::iter::from_fn(move || {
+        if Instant::now() >= until {
+            return None;
+        }
+        match rest.try_recv().ok()? {
+            Msg::Keyboard => Some(keys.try_recv().unwrap_or(Msg::Keyboard)),
+            other => Some(other),
+        }
+    });
+    keys.try_iter().chain(first).chain(more)
 }
 
 fn main() -> ExitCode {
@@ -772,7 +799,11 @@ fn main() -> ExitCode {
     });
     let mut published_at: Option<Instant> = None;
     let started = Instant::now();
-    input::spawn_reader(tx, Msg::Input);
+    // Keys have a queue of their own, so none waits behind agents' output.
+    let (keys_tx, keys_rx) = mpsc::channel::<Msg>();
+    input::spawn_reader(move |input, at| {
+        keys_tx.send(Msg::Input(input, at)).is_ok() && tx.send(Msg::Keyboard).is_ok()
+    });
 
     // Measurement only: with LILLIGNODE_TIMING=<file>, record for each key how
     // long Lillignode held it before handing it to the agent, and how long until
@@ -810,8 +841,8 @@ fn main() -> ExitCode {
         }
         output_since_key = false;
 
-        // Block for one message, then take everything else already waiting so
-        // a burst of output costs one redraw.
+        // Block for one message, then take every key, and what else is
+        // already waiting for a moment, so a burst of output costs one redraw.
         // Wake at least once a second, so a status that has gone past its
         // deadline is shown without waiting for a key or output. Sooner
         // when a copy for the page was held back, so the page is never more
@@ -836,8 +867,9 @@ fn main() -> ExitCode {
             Err(RecvTimeoutError::Disconnected) => break,
         };
         app.engine.ws.tick(Instant::now());
-        for msg in first.into_iter().chain(rx.try_iter()) {
+        for msg in keys_first(&keys_rx, first, &rx, Instant::now() + OUTPUT_FOR) {
             match msg {
+                Msg::Keyboard => {}
                 Msg::Agent(event) => {
                     output_since_key = key_read.is_some();
                     app.on_agent_event(event);
@@ -985,6 +1017,24 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A key that comes while output is being taken in is taken in the same
+    /// turn: the word that it is there is gone from the queue, and the loop
+    /// would otherwise sleep with the key still waiting.
+    #[test]
+    fn a_key_that_comes_while_output_is_taken_in_is_not_left_waiting() {
+        let (tx, rx) = mpsc::channel();
+        let (keys_tx, keys_rx) = mpsc::channel();
+        let output = || Msg::Agent(AgentEvent::Output(lillignode::agent::AgentId(1), b"x".to_vec()));
+        tx.send(output()).unwrap();
+        let mut turn = keys_first(&keys_rx, Some(output()), &rx, Instant::now() + Duration::from_secs(60));
+        assert!(matches!(turn.next(), Some(Msg::Agent(_))));
+        assert!(matches!(turn.next(), Some(Msg::Agent(_))));
+        keys_tx.send(Msg::Input(Input::Resize { cols: 1, rows: 1 }, Instant::now())).unwrap();
+        tx.send(Msg::Keyboard).unwrap();
+        assert!(matches!(turn.next(), Some(Msg::Input(..))), "the key is left in its queue");
+        assert!(turn.next().is_none());
+    }
 
     /// Every setting a person may put in the settings file is named in
     /// `--help`, with what is kept beside the workspace.

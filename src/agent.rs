@@ -115,6 +115,10 @@ pub trait AgentBackend {
     /// Stop an agent and release everything it holds. Safe to call twice.
     fn close(&mut self, id: AgentId);
 
+    /// This much of an agent's output has been dealt with: there is room for
+    /// as much again. Said for every `AgentEvent::Output`, whoever it is from.
+    fn took(&mut self, _bytes: usize) {}
+
     /// Waits for closed agents to have ended, where another process ends
     /// them, and gives back those whose end was not heard of.
     fn not_ended(&mut self, _closed: &[AgentId]) -> Vec<AgentId> {
