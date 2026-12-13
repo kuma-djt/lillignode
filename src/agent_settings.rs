@@ -99,7 +99,8 @@ pub fn sign_in(kind_name: &str) -> Option<String> {
         _ => return None,
     };
     let (program, _) = crate::local::resolve_program(command)?;
-    let mut child = std::process::Command::new(program)
+    let mut run = Command::new(program);
+    let mut child = crate::private::not_from_here(&mut run)
         .args(args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
@@ -1093,13 +1094,9 @@ fn plain(s: &str) -> String {
 /// stream is never shown: a bad setting's message can quote the setting.
 fn listed(program: &Path, folder: &Path) -> Result<String, String> {
     let mut command = Command::new(program);
-    command
+    crate::private::not_from_here(&mut command)
         .args(["mcp", "list", "--json"])
         .current_dir(folder)
-        // A .cmd launcher runs through cmd.exe, which would otherwise look
-        // for the programs it names (node) in the folder first: a folder
-        // holding its own node.bat would be run.
-        .env("NoDefaultCurrentDirectoryInExePath", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
@@ -1159,7 +1156,8 @@ fn stop_tree(child: &mut std::process::Child) {
         use std::os::windows::process::CommandExt;
         let system =
             std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
-        let _ = Command::new(system.join("System32").join("taskkill.exe"))
+        let mut run = Command::new(system.join("System32").join("taskkill.exe"));
+        let _ = crate::private::not_from_here(&mut run)
             .args(["/T", "/F", "/PID", &child.id().to_string()])
             .stdin(Stdio::null())
             .stdout(Stdio::null())

@@ -335,13 +335,30 @@ pub fn write_over(path: &Path, text: &str) -> std::io::Result<()> {
     written
 }
 
+/// Windows' command interpreter looks for a program in the folder it is in
+/// before it looks on PATH, unless this is set. An agent installed as a
+/// `.cmd` launcher runs in the project's folder and asks for `node` by name:
+/// a project holding its own `node.bat` would be run. Set for every program
+/// Lillignode starts, and passed on by it to what it starts.
+pub const NOT_FROM_HERE: &str = "NoDefaultCurrentDirectoryInExePath";
+
+/// Sets `NOT_FROM_HERE` for a program about to be started. After any
+/// `env_clear`, which would take it out again.
+pub fn not_from_here(run: &mut std::process::Command) -> &mut std::process::Command {
+    if cfg!(windows) {
+        run.env(NOT_FROM_HERE, "1");
+    }
+    run
+}
+
 /// Windows: one of the system's own tools, named whole so that nothing
 /// else of that name on PATH is run. What it printed, if it succeeded.
 #[cfg(windows)]
 pub fn system_tool(program: &str, args: &[std::ffi::OsString]) -> std::io::Result<String> {
     use std::process::{Command, Stdio};
     let system = std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
-    let out = Command::new(system.join("System32").join(program)).args(args).stdin(Stdio::null()).output()?;
+    let mut run = Command::new(system.join("System32").join(program));
+    let out = not_from_here(&mut run).args(args).stdin(Stdio::null()).output()?;
     if !out.status.success() {
         return Err(std::io::Error::other(format!("{program} could not do it")));
     }

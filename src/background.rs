@@ -243,7 +243,7 @@ const NOT_FINISHED: &str = "Claude Code's list did not finish";
 pub fn ask(program: &Path) -> Reading {
     let mut cmd = Command::new(program);
     cmd.args(["agents", "--json", "--all"]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null());
-    no_window(&mut cmd);
+    no_window(crate::private::not_from_here(&mut cmd));
     let mut child = match cmd.spawn() {
         Ok(child) => child,
         Err(e) => return Reading::Unknown(format!("{} could not be run ({e})", program.display())),

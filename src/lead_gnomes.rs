@@ -123,7 +123,7 @@ impl Gnome {
             use std::os::windows::process::CommandExt;
             run.creation_flags(0x0800_0000);
         }
-        let mut child = run
+        let mut child = crate::private::not_from_here(&mut run)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())

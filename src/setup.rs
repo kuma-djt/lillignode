@@ -97,6 +97,7 @@ impl Setups {
                 c
             }
         };
+        crate::private::not_from_here(&mut cmd);
         cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
         for name in &self.withheld {
             cmd.env_remove(name);

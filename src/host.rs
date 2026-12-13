@@ -688,7 +688,8 @@ pub fn spawn(state: &Path) -> Result<(Address, bool), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let before = Address::read(state);
     let mut cmd = std::process::Command::new(exe);
-    cmd.arg("--host")
+    crate::private::not_from_here(&mut cmd)
+        .arg("--host")
         .env("LILLIGNODE_STATE_DIR", state)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::null())

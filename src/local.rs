@@ -477,6 +477,9 @@ fn command_for(program: &Path, args: &[String]) -> CommandBuilder {
         CommandBuilder::new(program)
     };
     cmd.args(args);
+    if cfg!(windows) {
+        cmd.env(crate::private::NOT_FROM_HERE, "1");
+    }
     cmd
 }
 
