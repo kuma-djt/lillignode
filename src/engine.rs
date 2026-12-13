@@ -2378,7 +2378,7 @@ impl<B: AgentBackend> Engine<B> {
                     format!(
                         "Sending to {} in ten seconds, unless you undo it. From now on, hand-offs between this \
                          project's agents pass without asking, within the crew talk bounds; money, pushing, \
-                         publishing, deleting and production still ask.",
+                         publishing, production and common delete words still ask, but not every case is caught.",
                         card.to
                     )
                 } else {

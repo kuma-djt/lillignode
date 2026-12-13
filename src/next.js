@@ -1517,7 +1517,7 @@
       // Crew talk: approve this one, and pass the rest between this project's agents without a card.
       if (state.crew_talk && from && to && from.key !== to.key && sameProj(from, to) && c.state === "waiting") {
         const all = btn("Approve and stop asking in this project", "sec", () => hand({ action: "approve-project", id: c.id, check: c.check }));
-        all.title = "Later hand-offs between " + lastPart(proj(to)) + "'s agents pass without a card, within the crew talk bounds. Money, pushing, publishing, deleting and production still ask.";
+        all.title = "Later hand-offs between " + lastPart(proj(to)) + "'s agents pass without a card, within the crew talk bounds. Money, pushing, publishing, production and common delete words still ask, but not every case is caught.";
         acts.append(all);
       }
       acts.append(btn("Revise", "sec", () => { revising = "hand:" + c.id; wordsDraft = c.words; boardSign = ""; drawBoard(); }),
