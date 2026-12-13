@@ -43,6 +43,10 @@
 //! of the person's own status line in that seat. Off unless set to true.
 //! Needs `page`.
 //!
+//! `hub_edits`: with the hub and `page_can_type` on, the hub can edit a
+//! skill's file and copy it to another agent, each with a backup and Undo.
+//! On with the hub unless set false. Needs `hub`.
+//!
 //! `page_can_act`: true to let that page act on the cards of its Board:
 //! approve, revise, hold, done, got it. What is done is added to a file
 //! beside the workspace, `board-outbox.jsonl`; the Board's own file is
@@ -172,6 +176,8 @@ pub struct Config {
     /// The agent hub on the page, and Claude Code's status line for it.
     /// Off unless the user asks. Needs `page`.
     pub hub: bool,
+    /// Let the hub edit and copy skills. On with `hub` unless set false.
+    pub hub_edits: bool,
     /// Let the page start projects and saved teams. On with `page` unless
     /// set false: starting agents is more than typing to them.
     pub page_can_start: bool,
@@ -316,6 +322,7 @@ impl Default for Config {
             page_can_type: true,
             page_can_act: false,
             hub: false,
+            hub_edits: false,
             page_can_start: true,
             page_settings: true,
             lead_gnomes: None,
@@ -388,6 +395,7 @@ struct File {
     page_can_type: Option<bool>,
     page_can_act: Option<bool>,
     hub: Option<bool>,
+    hub_edits: Option<bool>,
     page_can_start: Option<bool>,
     page_settings: Option<bool>,
     lead_gnomes: Option<std::path::PathBuf>,
@@ -485,6 +493,12 @@ fn parse(text: &str) -> Result<Config, String> {
             return Err("add \"page\": true, or take out \"hub\", which needs it".to_string());
         }
         on => on.unwrap_or(false),
+    };
+    config.hub_edits = match file.hub_edits {
+        Some(true) if !config.hub => {
+            return Err("add \"hub\": true, or take out \"hub_edits\", which needs it".to_string());
+        }
+        on => on.unwrap_or(config.hub),
     };
     config.page_notify = match file.page_notify {
         Some(true) if !config.page => {
@@ -1105,6 +1119,10 @@ mod tests {
         assert!(parse(r#"{"hub": true}"#).unwrap().hub);
         assert!(parse(r#"{"page": false, "hub": true}"#).unwrap_err().contains("\"hub\""));
         assert!(parse(r#"{"hub": "yes"}"#).is_err());
+        // Editing and copying skills: on with the hub unless set false, and it needs the hub.
+        assert!(parse(r#"{"hub": true}"#).unwrap().hub_edits && !on.hub_edits);
+        assert!(!parse(r#"{"hub": true, "hub_edits": false}"#).unwrap().hub_edits);
+        assert!(parse(r#"{"hub_edits": true}"#).unwrap_err().contains("\"hub_edits\""));
         assert_eq!(parse(r#"{"page": true, "page_port": 8123}"#).unwrap().page_port, 8123);
         assert_eq!(parse(r#"{"page_port": 8123}"#).unwrap().page_port, 8123, "the page is on by default");
         let off = parse(r#"{"page": false}"#).unwrap();

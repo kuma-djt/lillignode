@@ -284,7 +284,13 @@ pub struct Ways {
     pub about: Option<About>,
     /// The plain agent hub page, at `hub`.
     pub hub: bool,
+    /// A skill's file, opened from the hub, and, where the page may send,
+    /// edited and copied (`skill_files::answer`).
+    pub skills: Option<SkillDoor>,
 }
+
+/// An agent's kind and folder, and what the hub asks of one of its skills.
+pub type SkillDoor = Arc<dyn Fn(&str, &Path, &serde_json::Value) -> serde_json::Value + Send + Sync>;
 
 /// An agent Lillignode knows by name, as the page offers it: whether it was
 /// found on this machine and, for one that was not, what it is, the line its
@@ -350,6 +356,7 @@ impl From<Option<Typing>> for Ways {
             choose_folder: None,
             projects: None,
             about: None,
+            skills: None,
         }
     }
 }
@@ -579,6 +586,7 @@ struct Serving {
     projects: Option<Projects>,
     about: Option<About>,
     hub: bool,
+    skills: Option<SkillDoor>,
     /// True while a folder dialog is open: one at a time.
     choosing: AtomicBool,
     /// Agents' pictures, from the `faces` folder beside the workspace.
@@ -698,6 +706,7 @@ pub fn serve(
         projects,
         about,
         hub,
+        skills,
     } = ways.into();
     let sends = typing.is_some() || acting.is_some() || starting.is_some() || handing.is_some();
     let listener = listen_alone(port).map_err(|e| e.to_string())?;
@@ -742,6 +751,7 @@ pub fn serve(
         projects,
         about,
         hub,
+        skills,
         choosing: AtomicBool::new(false),
         faces: Mutex::new(crate::faces::Faces::beside(folder)),
     });
@@ -1067,6 +1077,9 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
         if let (Some(token), Some("handoff"), Some(handing)) = (token, rest, &serving.handing) {
             return take_handed(stream, &request.body, handing, token);
         }
+        if let (Some(token), Some("skill"), Some(door)) = (token, rest, &serving.skills) {
+            return take_skill(stream, &request.body, &serving.reader, door, token);
+        }
         return match (token, rest, &serving.typing, &serving.acting) {
             (Some(token), Some("send"), Some(typing), _) => take_typed(stream, &request.body, typing, token),
             (Some(token), Some("act"), _, Some(acting)) => take_acted(stream, &request.body, acting, token),
@@ -1181,6 +1194,20 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
                 })
                 .map(|at| (at as usize, check));
             send(stream, "200 OK", "application/json", &about(kind, &folder, file).to_string())
+        }
+        // One of an agent's skills, opened to read: by the id the hub's list gave it.
+        "skill" => {
+            let Some(door) = &serving.skills else {
+                return refuse(stream, "404 Not Found", "The hub is off in Lillignode's settings.");
+            };
+            let id = request.query.split('&').find_map(|pair| pair.strip_prefix("id=")).unwrap_or("");
+            let ask = json!({ "do": "open", "id": id });
+            match seat_of(reader, number(&request.query, "agent")) {
+                Some((kind, folder)) => {
+                    send(stream, "200 OK", "application/json", &door(kind, &folder, &ask).to_string())
+                }
+                None => refuse(stream, "404 Not Found", "There is no such agent."),
+            }
         }
         // Setting an agent up: where it stands. Read only; acting is a POST.
         "setup" if serving.starting.is_some() && serving.setup.is_some() => {
@@ -1659,6 +1686,41 @@ fn said_back(stream: &TcpStream, heard: &mpsc::Receiver<TypedAnswer>) -> std::io
             send(stream, "200 OK", "application/json", &body.to_string())
         }
         Err(_) => refuse(stream, "503 Service Unavailable", NO_ANSWER),
+    }
+}
+
+/// An agent's kind and folder, as the newest copy of state has them.
+fn seat_of(reader: &Reader, agent: Option<u64>) -> Option<(&'static str, PathBuf)> {
+    reader.latest().and_then(|(_, published)| {
+        published
+            .state
+            .agents
+            .iter()
+            .find(|a| Some(a.key.number()) == agent)
+            .map(|a| (a.kind_name, a.folder.clone()))
+    })
+}
+
+/// What the hub asks of a skill: the token, the agent it is shown under,
+/// and what to do. Only what `skill_files` lists can be read or written.
+fn take_skill(
+    stream: &TcpStream,
+    body: &[u8],
+    reader: &Reader,
+    door: &SkillDoor,
+    token: &str,
+) -> std::io::Result<()> {
+    let Ok(ask) = serde_json::from_slice::<serde_json::Value>(body) else {
+        return refuse(stream, "400 Bad Request", "The request could not be read.");
+    };
+    if !same(ask["token"].as_str().unwrap_or(""), token) {
+        return refuse(stream, "403 Forbidden", STALE);
+    }
+    match seat_of(reader, ask["agent"].as_u64()) {
+        Some((kind, folder)) => {
+            send(stream, "200 OK", "application/json", &door(kind, &folder, &ask).to_string())
+        }
+        None => refuse(stream, "404 Not Found", "There is no such agent. Nothing was changed."),
     }
 }
 
@@ -3095,6 +3157,7 @@ mod tests {
                 choose_folder: None,
                 projects: None,
                 about: None,
+                skills: None,
                 hub: false,
             },
         )
@@ -3278,6 +3341,7 @@ mod tests {
                         choose_folder: None,
                         projects: None,
                         about: None,
+                        skills: None,
                         hub: false,
                     },
                 )

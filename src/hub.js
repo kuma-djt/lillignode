@@ -303,7 +303,11 @@
   }
 
   // ---------- what a seat has ----------
-  function itemMatches(i) { return !find || (i.name + " " + i.whose + " " + i.what).toLowerCase().includes(find); }
+  function itemMatches(i) { return !find || (i.name + " " + i.whose + " " + i.what + " " + (i.tag || "")).toLowerCase().includes(find); }
+  // Where a thing lives, on every row: in this project, or in a folder every project uses.
+  function tagChip(tag) { const t = h("span", "tag" + (tag === "Everywhere" ? " ev" : ""), tag); t.title = tag === "This project" ? "In this project's folder" : "In a folder every project uses"; return t; }
+  // A section's state, each in its own words: can't read, none found, has none of its own, waits for trust.
+  function stateLine(kind, head, words) { const p = h("div", "st " + kind); p.dataset.state = kind; p.append(h("b", "", head)); if (words) p.append(document.createTextNode(" " + words)); return p; }
   function inventoryParts() {
     const invs = state.hub.inventories.filter((x) => !scope || x.agent === scope);
     const one = scope && state.agents.find((a) => a.key === scope);
@@ -313,10 +317,11 @@
     return ids.map(({ id, title }) => {
       const parts = invs.map((inv) => ({ agent: state.agents.find((a) => a.key === inv.agent), s: inv.sections.find((x) => x.id === id) })).filter((x) => x.s);
       const known = parts.filter((x) => !x.s.problem), unknown = parts.length - known.length;
+      const ownless = known.filter((x) => x.s.state === "none_of_its_own");
       const shown = known.flatMap((x) => x.s.items.filter(itemMatches).map((i) => ({ i, a: x.agent })));
       if (find && !shown.length) return null;
       const total = known.reduce((n, x) => n + x.s.items.length, 0);
-      const n = find ? shown.length + " of " + total : unknown && !total ? "?" : total + (unknown ? "+?" : "");
+      const n = find ? shown.length + " of " + total : unknown && !total ? "?" : ownless.length === parts.length ? "none" : total + (unknown ? "+?" : "");
       const src = [...new Set(parts.map((x) => x.s.read_from))].join(" · ");
       const cmd = one && ((kindOf(one).inventory || []).find((x) => x.id === id) || {}).command, acts = [];
       if (cmd && one.running && state.typing) { const b = h("button", "cmd", cmd); b.type = "button"; b.title = "Types " + cmd + " into " + one.name + "'s pane"; b.addEventListener("click", () => sendTo(one, { text: cmd }, "Typing " + cmd + " into " + one.name + "'s pane.", "type " + cmd)); acts.push(b); }
@@ -326,12 +331,23 @@
         const out = [];
         const cap = more.has(id) || find ? shown.length : 6;
         for (const { i, a } of shown.slice(0, cap)) {
-          const r = h("div", "it"); r.append(h("span", "nm", i.name)); r.append(h("span", "w", scope ? i.whose : (a ? a.name : "") + " · " + i.whose));
+          // A skill opens in the pane beside the list; the rest are read here.
+          const on = opened && a && opened.agent === a.key && opened.id === i.id;
+          const r = h(i.id && a ? "button" : "div", "it" + (i.id && a ? " opens" : "") + (on ? " on" : ""));
+          if (i.id && a) { r.type = "button"; r.dataset.id = "sk:" + a.key + ":" + i.id; r.title = "Open " + i.name; r.setAttribute("aria-pressed", String(!!on)); r.addEventListener("click", () => openSkill(a.key, i.id)); }
+          r.append(h("span", "nm", i.name));
+          const w = h("span", "w"); if (!scope && a) w.append(h("span", "who", a.name));
+          if (i.waits_for_trust) { const t = h("span", "tag trust", "Waits for trust"); t.title = "On disk; its program runs it only once you say so there"; w.append(t); }
+          if (i.tag) w.append(tagChip(i.tag));
+          r.append(w);
           if (i.what) r.append(h("span", "d", i.what)); out.push(r);
         }
         if (shown.length > cap) { const m = h("button", "more"); m.type = "button"; m.append(svg(CHEV), document.createTextNode((shown.length - cap) + " more")); m.addEventListener("click", () => { more.add(id); draw(); }); out.push(m); }
-        if (!shown.length && !unknown) out.push(h("p", "none", "None found."));
-        if (unknown) { const r = h("div", "it"); r.append(unknownWord(help)); out.push(r); }
+        const waiting = known.reduce((k, x) => k + x.s.items.filter((i) => i.waits_for_trust).length, 0);
+        if (waiting) out.push(stateLine("trust", "Waits for trust:", waiting + (waiting === 1 ? " is" : " are") + " on disk, and " + (waiting === 1 ? "its" : "their") + " program runs " + (waiting === 1 ? "it" : "them") + " only once you say so in that program."));
+        for (const x of ownless) out.push(stateLine("ownless", "Has none of its own.", (scope ? "" : (x.agent ? x.agent.name + ": " : "")) + x.s.none_of_its_own));
+        if (!shown.length && !find && known.length > ownless.length && !known.some((x) => x.s.items.length)) out.push(stateLine("none", "None found.", ""));
+        if (unknown) { const r = h("div", "it st cant"); r.dataset.state = "cant"; r.append(h("b", "", "Can't read."), unknownWord(help)); out.push(r); }
         return out;
       }, { acts, help });
     }).concat(one && teams && teams.about ? [filesPart(one)] : []);
@@ -363,6 +379,184 @@
   }
 
   // ---------- the header ----------
+  // ---------- a skill, open beside the list ----------
+  // What is open lives in the address (?open=<seat>.<id>), so the phone's Back closes it.
+  const openedFrom = (q) => { const m = /^(\d+)\.([0-9a-f]{16})$/.exec(new URLSearchParams(q).get("open") || ""); return m ? { agent: Number(m[1]), id: m[2] } : null; };
+  let opened = openedFrom(location.search), toPane = !!opened; // opened from the address: shown once it is drawn
+  let mode = "read"; // "read" | "edit" | "review" | "copy"
+  let asking = null; // a copy that asks first: { to, plan, name_as }
+  let pane = null; // { agent, id, got } — got is the open answer, or null while it is read
+  const receipts = []; // what was done here, newest first, each with its Undo
+  // What is typed in a skill stays through every redraw, and through a reload of the page.
+  const drafts = new Map(JSON.parse(sessionStorage.getItem("skill-drafts") || "[]"));
+  const keepDrafts = () => sessionStorage.setItem("skill-drafts", JSON.stringify([...drafts]));
+  let pushedOpen = false; // this page put the open skill in the address, so Back takes it out
+  const openKey = () => opened.agent + "." + opened.id;
+
+  function openSkill(agent, id) {
+    const was = opened; opened = { agent, id }; mode = "read"; asking = null;
+    const u = new URL(location.href); u.searchParams.set("open", openKey());
+    if (was) history.replaceState(null, "", u); else { history.pushState(null, "", u); pushedOpen = true; }
+    draw();
+    const r = document.querySelector(".pane"); if (r) { r.focus({ preventScroll: true }); $("right").scrollIntoView({ block: "start" }); }
+  }
+  function closeSkill() {
+    if (pushedOpen) { pushedOpen = false; history.back(); return; }
+    opened = null; mode = "read"; asking = null;
+    const u = new URL(location.href); u.searchParams.delete("open"); history.replaceState(null, "", u); draw();
+  }
+
+  function skillCall(ask) {
+    if (!state.typing) return Promise.resolve({ problem: "This page cannot change files, so nothing was changed. Lillignode's settings turn this on (\"page_can_type\")." });
+    return fetch("skill", { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify(Object.assign({ token: state.typing, agent: opened.agent }, ask)) })
+      .then((r) => (r.ok ? r.json() : r.text().then((t) => ({ problem: t }))))
+      .catch(() => ({ problem: "Lillignode did not answer, so nothing is known to have changed. Open the skill again to see its text." }));
+  }
+  function readPane(force) {
+    if (!force && pane && pane.agent === opened.agent && pane.id === opened.id) return;
+    const want = { agent: opened.agent, id: opened.id };
+    pane = { agent: want.agent, id: want.id, got: null, targets: null };
+    fetch("skill?agent=" + want.agent + "&id=" + want.id, { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : r.text().then((t) => ({ problem: t }))))
+      .catch(() => ({ problem: "Lillignode did not answer." }))
+      .then((got) => { if (pane && pane.agent === want.agent && pane.id === want.id) { pane.got = got; draw(); } });
+  }
+
+  // The lines that changed, as a line diff: each line is " ", "-" or "+".
+  function lineDiff(a, b) {
+    const both = a.endsWith("\n") && b.endsWith("\n"), x = (both ? a.slice(0, -1) : a).split("\n"), y = (both ? b.slice(0, -1) : b).split("\n");
+    let s = 0; while (s < x.length && s < y.length && x[s] === y[s]) s++;
+    let ex = x.length, ey = y.length; while (ex > s && ey > s && x[ex - 1] === y[ey - 1]) { ex--; ey--; }
+    const X = x.slice(s, ex), Y = y.slice(s, ey), out = [];
+    for (let i = Math.max(0, s - 2); i < s; i++) out.push([" ", x[i], i + 1]);
+    if (X.length * Y.length > 250000) { X.forEach((l, i) => out.push(["-", l, s + i + 1])); Y.forEach((l) => out.push(["+", l])); }
+    else {
+      const L = Array.from({ length: X.length + 1 }, () => new Uint32Array(Y.length + 1));
+      for (let i = X.length - 1; i >= 0; i--) for (let j = Y.length - 1; j >= 0; j--) L[i][j] = X[i] === Y[j] ? L[i + 1][j + 1] + 1 : Math.max(L[i + 1][j], L[i][j + 1]);
+      let i = 0, j = 0;
+      while (i < X.length || j < Y.length) {
+        if (i < X.length && j < Y.length && X[i] === Y[j]) { out.push([" ", X[i], s + i + 1]); i++; j++; }
+        else if (j < Y.length && (i >= X.length || L[i][j + 1] >= L[i + 1][j])) { out.push(["+", Y[j]]); j++; }
+        else { out.push(["-", X[i], s + i + 1]); i++; }
+      }
+    }
+    for (let i = ex; i < Math.min(x.length, ex + 2); i++) out.push([" ", x[i], i + 1]);
+    return out;
+  }
+  function counted(d) { const m = d.filter((l) => l[0] === "-").length, p = d.filter((l) => l[0] === "+").length; return [p && p + (p === 1 ? " line added" : " lines added"), m && m + (m === 1 ? " line taken out" : " lines taken out")].filter(Boolean).join(", "); }
+
+  function receiptRow(r) {
+    const row = h("div", "rcpt" + (r.undone ? " undone" : "")); row.dataset.receipt = r.receipt;
+    row.append(h("span", "", r.words));
+    if (r.problem) row.append(h("span", "bad", r.problem));
+    else if (!r.undone) row.append(btn("Undo", "qui tiny", () => {
+      skillCall({ do: "undo", receipt: r.receipt }).then((x) => {
+        if (x.problem) { r.problem = x.problem; said(x.problem); } else { r.undone = true; r.words = "Undone: " + r.words; said("Undone. " + x.path + " is as it was."); }
+        readPane(true); read();
+      });
+    }, "Puts it back as it was, if no one has changed it since"));
+    return row;
+  }
+
+  function panePart() {
+    readPane();
+    const a = state.agents.find((x) => x.key === opened.agent), got = pane.got;
+    const box = h("aside", "pane"); box.keep = "pane"; box.tabIndex = -1; box.setAttribute("aria-label", "A skill, open");
+    // On a phone the pane is the whole screen: Back says where it goes.
+    const back = h("button", "back", "‹ " + (a ? a.name : "Agent") + " · Skills"); back.type = "button"; back.addEventListener("click", closeSkill); box.append(back);
+    if (!got) { box.append(h("p", "none", "Reading.")); return box; }
+    if (got.problem) { box.append(h("p", "st cant", got.problem)); return box; }
+    const head = h("div", "phead"); head.append(h("h2", "pname", got.name), tagChip(got.tag));
+    const x = h("button", "x", "×"); x.type = "button"; x.title = "Close"; x.setAttribute("aria-label", "Close " + got.name); x.addEventListener("click", closeSkill); head.append(x);
+    box.append(head, h("div", "ppath", got.path));
+    const key = openKey(), draft = drafts.has(key) ? drafts.get(key) : null;
+    const whom = (a ? a.name : "This agent") + " reads the new text from its " + got.takes_effect + ".";
+    if (mode === "read") {
+      const acts = h("div", "pacts");
+      if (got.editable) acts.append(btn(draft != null && draft !== got.text ? "Go on editing" : "Edit", "sec", () => { mode = "edit"; draw(); }));
+      acts.append(btn("Copy to…", "sec", () => { mode = "copy"; asking = null; pane.targets = null; draw(); }));
+      box.append(acts);
+      if (!got.editable) box.append(h("p", "note-line", "It is over " + got.most_edit_kb + " KB, more than the hub edits. It can be read and copied here."));
+      const lines = got.text.replace(/\n$/, "").split("\n"), text = h("pre", "ptext");
+      lines.forEach((l, i) => { const r = h("span", "ln"); r.append(h("i", "", String(i + 1)), document.createTextNode(l)); text.append(r); });
+      box.append(text, h("p", "effect", "A change takes effect at its " + got.takes_effect + "."));
+    } else if (mode === "edit") {
+      const ta = h("textarea", "pedit"); ta.dataset.focus = "skill-" + key; ta.spellcheck = false; ta.keep = "edit";
+      ta.value = draft != null ? draft : got.text; ta.setAttribute("aria-label", "The text of " + got.name);
+      ta.addEventListener("input", () => { drafts.set(key, ta.value); keepDrafts(); });
+      const acts = h("div", "pacts");
+      acts.append(btn("Review the change", "pri", () => { const t = drafts.has(key) ? drafts.get(key) : got.text; if (t === got.text) { said("Nothing has changed yet."); return; } mode = "review"; draw(); }));
+      acts.append(btn("Cancel", "qui", () => { drafts.delete(key); keepDrafts(); mode = "read"; draw(); }, "Puts the typed text away; the file is not touched"));
+      box.append(ta, acts);
+    } else if (mode === "review") {
+      const t = draft != null ? draft : got.text, d = lineDiff(got.text, t);
+      const card = h("div", "card"); card.setAttribute("role", "group"); card.setAttribute("aria-label", "The change");
+      card.append(h("h3", "", "Save this change to " + got.name + "?"), h("p", "csub", counted(d) + " in " + got.path));
+      const diff = h("pre", "diff");
+      for (const [s, l, n] of d) { const r = h("span", "dl " + (s === "+" ? "add" : s === "-" ? "del" : "same")); r.append(h("i", "", n ? String(n) : ""), h("b", "", s === " " ? " " : s), document.createTextNode(l)); diff.append(r); }
+      const facts = h("ul", "facts");
+      facts.append(h("li", "", "When: " + whom), h("li", "", "Backup first: the file as it is now is kept in Lillignode's folder before anything is written."), h("li", "", "Undo: puts that backup back, while no one has changed the file since."));
+      const acts = h("div", "pacts");
+      acts.append(btn("Save it", "pri", () => {
+        skillCall({ do: "save", id: opened.id, was: got.sum, text: t }).then((x) => {
+          if (x.problem) { said(x.problem); return; }
+          drafts.delete(key); keepDrafts(); mode = "read";
+          receipts.unshift({ agent: opened.agent, receipt: x.receipt, words: "Saved " + x.name + ". " + whom });
+          said("Saved. The old text is kept, and Undo puts it back."); readPane(true); read();
+        });
+      }), btn("Back to editing", "qui", () => { mode = "edit"; draw(); }));
+      card.append(diff, facts, acts); box.append(card);
+    } else if (mode === "copy") box.append(copyPart(got, a));
+    const mine = receipts.filter((r) => r.agent === opened.agent);
+    if (mine.length) { const rs = h("div", "rcpts"); mine.slice(0, 5).forEach((r) => rs.append(receiptRow(r))); box.append(rs); }
+    return box;
+  }
+
+  function copyPart(got, a) {
+    const wrap = h("div", "copy"); wrap.keep = "copy";
+    if (!pane.targets) {
+      pane.targets = "reading";
+      skillCall({ do: "targets", id: opened.id }).then((x) => { pane.targets = x; draw(); });
+    }
+    wrap.append(h("h3", "", "Copy " + got.name + " to"));
+    if (pane.targets === "reading") { wrap.append(h("p", "none", "Reading.")); return wrap; }
+    if (pane.targets.problem) { wrap.append(h("p", "st cant", pane.targets.problem)); return wrap; }
+    const done = (x, to) => {
+      if (x.problem) { said(x.problem); return; }
+      if (x.asks) { asking = { to, plan: x.asks }; draw(); return; }
+      asking = null; mode = "read";
+      receipts.unshift({ agent: opened.agent, receipt: x.receipt, words: "Copied " + x.name + " to " + to + ": " + x.path + ". " + to + " reads it from its " + x.copied.takes_effect + "." });
+      said("Copied. Undo takes the copy away."); pane.targets = null; draw(); read();
+    };
+    const go = (to, extra) => skillCall(Object.assign({ do: "copy", id: opened.id, to }, extra)).then((x) => done(x, to));
+    for (const t of pane.targets.targets) {
+      const row = h("div", "tgt"); row.dataset.kind = t.kind;
+      row.append(h("b", "", t.kind));
+      if (t.problem) { row.append(h("span", "bad", t.problem)); wrap.append(row); continue; }
+      const p = t.plan; row.append(h("span", "w", p.path), tagChip(p.tag));
+      if (p.taken) row.append(h("span", "bad", t.kind + " has a skill of this name there already; the hub does not write over it."));
+      else if (!p.asks.length) row.append(btn("Copy", "sec tiny", () => go(t.kind, {}), "One press: a new file, nothing written over. Undo takes it away."));
+      else row.append(btn("Copy…", "sec tiny", () => { asking = { to: t.kind, plan: p }; draw(); }));
+      if (t.everywhere) row.append(btn("Everywhere…", "qui tiny", () => go(t.kind, { everywhere: true }), "Into " + t.everywhere + ", which every project uses: it asks first"));
+      wrap.append(row);
+    }
+    if (asking) {
+      const p = asking.plan, card = h("div", "card"); card.setAttribute("role", "group");
+      card.append(h("h3", "", "Copy " + got.name + " to " + asking.to + "?"), h("p", "csub", "It would be written to " + p.path + "."));
+      const facts = h("ul", "facts"); p.asks.forEach((s) => facts.append(h("li", "", s)));
+      facts.append(h("li", "", asking.to + " reads it from its " + p.takes_effect + ". Undo takes the copy away."));
+      card.append(facts);
+      const acts = h("div", "pacts"), everywhere = p.tag === "Everywhere";
+      if (p.reads_it) {
+        const as = got.name + "-" + asking.to.split(" ")[0].toLowerCase();
+        acts.append(btn("Leave it as it is", "sec", () => { asking = null; mode = "read"; said("Nothing was copied."); draw(); }), btn("Copy as " + as, "qui", () => go(asking.to, { name_as: as, everywhere, agreed: true })));
+      } else acts.append(btn("Copy it", "pri", () => go(asking.to, { everywhere, agreed: true })), btn("Cancel", "qui", () => { asking = null; draw(); }));
+      card.append(acts); wrap.append(card);
+    }
+    wrap.append(btn("Done", "qui", () => { mode = "read"; asking = null; draw(); }));
+    return wrap;
+  }
+
   function drawHeader() {
     const parts = [];
     for (const p of state.hub ? state.hub.plans : []) { const o = h("span", "one"); o.append(planIco(p), mini(p)); if (!p.known) o.append(h("span", "qm", "?")); parts.push(o); }
@@ -405,12 +599,17 @@
     keep(left, [seatsSec, useSec]);
     // Its things in fixed columns, as many as fit. A section's column is its place in the list, so one opening
     // or closing never moves another.
-    cols = colsFor(right);
+    // A thing open: its list in one column, and the thing beside it; on a phone the thing alone.
+    if (opened && !state.agents.some((a) => a.key === opened.agent)) opened = null;
+    document.body.classList.toggle("opened", !!opened);
+    cols = opened ? 1 : colsFor(right);
     const boxes = Array.from({ length: cols }, (_, i) => { const b = h("div", "mcol"); b.keep = "col" + i; return b; });
     inventoryParts().forEach((p, i) => { if (p) boxes[i % cols].append(p); });
-    right.style.gridTemplateColumns = "repeat(" + cols + ", minmax(0, 1fr))"; right.style.columnGap = GAP + "px";
-    keep(right, boxes);
+    right.style.gridTemplateColumns = opened ? "" : "repeat(" + cols + ", minmax(0, 1fr))"; right.style.columnGap = GAP + "px";
+    right.classList.toggle("split", !!opened);
+    keep(right, opened ? [...boxes, panePart()] : boxes);
     $("all").textContent = shut.size ? "Open all" : "Close all";
+    const shownPane = toPane && document.querySelector(".pane .phead"); if (shownPane) { toPane = false; $("right").scrollIntoView({ block: "start" }); }
     // An open note near the left edge is moved right until it is all on screen.
     const note = document.querySelector(".note"), nb = note && note.getBoundingClientRect();
     if (nb && nb.left < 8) note.style.right = (parseFloat(getComputedStyle(note).right) + nb.left - 8) + "px";
@@ -426,7 +625,9 @@
 
   $("mark").append(svg(MARK));
   // Its things are drawn again only when the number of columns that fit changes.
-  new ResizeObserver(() => { if (colsFor($("right")) !== cols) draw(); }).observe($("right"));
+  new ResizeObserver(() => { if (!opened && colsFor($("right")) !== cols) draw(); }).observe($("right"));
+  // The phone's own back gesture closes an open thing, as Back does.
+  window.addEventListener("popstate", () => { pushedOpen = false; opened = openedFrom(location.search); mode = "read"; asking = null; draw(); });
   $("find").addEventListener("input", (e) => { find = e.target.value.trim().toLowerCase(); draw(); });
   $("all").addEventListener("click", () => {
     const ids = [...document.querySelectorAll("section.sec")].map((s) => s.dataset.section);
@@ -436,7 +637,8 @@
   $("glance").addEventListener("click", () => { shut.delete("usage"); draw(); document.querySelector('[data-section="usage"]').scrollIntoView({ block: "start", behavior: "smooth" }); });
   $("need").addEventListener("click", () => { const a = state.agents.find((x) => x.needs_you); if (!a) return; shut.delete("seats"); under = { key: a.key, what: "ask" }; draw(); const r = document.querySelector('.seat[data-agent="' + a.key + '"]'); if (r) r.scrollIntoView({ block: "center" }); });
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape" && noteOpen) { noteOpen = null; draw(); }
+    if (e.key === "Escape" && noteOpen) { noteOpen = null; draw(); return; }
+    if (e.key === "Escape" && opened && !/TEXTAREA/.test(document.activeElement.tagName)) { if (asking) { asking = null; draw(); } else if (mode !== "read") { mode = "read"; draw(); } else closeSkill(); }
     if (e.key === "/" && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); $("find").focus(); }
   });
   // A press anywhere but on a "?" or its note puts the note away.

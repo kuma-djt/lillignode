@@ -631,22 +631,10 @@ fn shown_name(n: &str) -> String {
 
 /// Its skills, by folder name: the project's and its own.
 pub fn skills(kind_name: &str, folder: &Path, own: &Path) -> Vec<Named> {
-    let project = match kind_name {
-        "Claude Code" => folder.join(".claude"),
-        "Codex" => folder.join(".codex"),
-        _ => return Vec::new(),
-    };
-    let mut found = Vec::new();
-    for (whose, base) in [("this project", project), ("its own folder", own.to_path_buf())] {
-        for skill in folders_in(&base.join("skills")) {
-            if skill.join("SKILL.md").is_file() {
-                let name = skill.file_name().map(|n| shown_name(&n.to_string_lossy())).unwrap_or_default();
-                found.push(Named { name, whose, what: String::new() });
-            }
-        }
-    }
-    found.truncate(MOST_FILES);
-    found
+    crate::skill_files::list(kind_name, folder, Some(own))
+        .into_iter()
+        .map(|s| Named { name: s.name, whose: s.whose, what: String::new() })
+        .collect()
 }
 
 /// Its hooks, by the event each answers and how many commands it runs. The
@@ -1268,8 +1256,9 @@ mod tests {
             names(hooks("Codex", &project, &codex_own)),
             ["notify|its own folder|runs a program when a turn ends"]
         );
-        // A program Lillignode does not know: nothing guessed.
-        assert!(skills("Grok Build", &project, &own).is_empty());
+        // Grok Build's own folder is read like the others; a program Lillignode does not know: nothing guessed.
+        assert_eq!(names(skills("Grok Build", &project, &own)), ["tidy|its own folder|"]);
+        assert!(skills("program", &project, &own).is_empty());
         let _ = std::fs::remove_dir_all(&root);
     }
 
