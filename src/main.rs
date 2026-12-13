@@ -321,7 +321,27 @@ fn keys_first<'a>(
     keys.try_iter().chain(first).chain(more)
 }
 
+/// Windows looks for a library asked for by name alone in this program's own
+/// folder and the system's, and nowhere else: the terminal library asks for
+/// `conpty.dll` that way, and the current folder is often a project's.
+#[cfg(windows)]
+fn only_our_own_libraries() -> bool {
+    use windows_sys::Win32::System::LibraryLoader::{
+        SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_APPLICATION_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32,
+    };
+    // SAFETY: takes two flags and no pointers.
+    unsafe {
+        SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_APPLICATION_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32) != 0
+    }
+}
+
 fn main() -> ExitCode {
+    // Before anything else, so before any library is asked for.
+    #[cfg(windows)]
+    if !only_our_own_libraries() {
+        eprintln!("Lillignode did not start: Windows would not limit where it looks for libraries.");
+        return ExitCode::FAILURE;
+    }
     let mut state_dir = state::default_dir();
     let (mut config, config_problem) = match &state_dir {
         Ok(dir) => config::load(dir),
