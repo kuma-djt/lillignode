@@ -1326,18 +1326,22 @@ await test("typed: a folder you already have is typed in full; the dialog opens 
   await ev(`(() => { for (const id of ['review', 'help']) { const e = document.getElementById(id); if (e) e.hidden = true; } document.getElementById('brand').click(); })()`); await sleep(1000);
   const r = await ev(`(async () => {
     const wait = (ms) => new Promise((d) => setTimeout(d, ms));
+    // Each step waits for what it needs, up to 5 s, not for a fixed time.
+    const until = async (find) => { const end = Date.now() + 5000; let v; while (!(v = find()) && Date.now() < end) await wait(50); return v; };
     const st = document.getElementById('start'); const out = { asked: 0 }; const real = window.fetch;
     window.fetch = (url, opts) => { if (String(url).split('?')[0].endsWith('folder')) { out.asked++; return Promise.resolve(new Response(JSON.stringify({ outcome: "refused", words: "stood in" }), { status: 200, headers: { "Content-Type": "application/json" } })); } return real(url, opts); };
     try {
     const box = document.getElementById('start-input');
-    box.value = 'Tidy the site'; box.dispatchEvent(new Event('input')); await wait(900); const more = [...(st.querySelector('.goline') || st).querySelectorAll('button')].find((b) => b.textContent.trim() === 'More'); if (more) more.click(); await wait(1200);
-    const link = [...st.querySelectorAll('.f-where button')].find((b) => /folder I already have/.test(b.textContent));
-    out.link = !!link; if (link) link.click(); await wait(400);
-    const typed = st.querySelector('.f-where input.field');
+    box.value = 'Tidy the site'; box.dispatchEvent(new Event('input'));
+    const more = await until(() => [...(st.querySelector('.goline') || st).querySelectorAll('button')].find((b) => b.textContent.trim() === 'More')); out.more = !!more; if (more) more.click();
+    const link = await until(() => [...st.querySelectorAll('.f-where button')].find((b) => /folder I already have/.test(b.textContent)));
+    out.link = !!link; if (link) link.click();
+    const typed = await until(() => st.querySelector('.f-where input.field'));
     out.typing = !!typed && typed.getClientRects().length > 0;
-    out.focused = document.activeElement === typed;
-    out.browse = [...st.querySelectorAll('.f-where button')].some((b) => /^Browse/.test(b.textContent));
+    out.focused = !!typed && !!(await until(() => document.activeElement === typed));
+    out.browse = !!(await until(() => [...st.querySelectorAll('.f-where button')].find((b) => /^Browse/.test(b.textContent))));
     out.askedBefore = out.asked;
+    if (!out.link || !out.browse) out.form = (st.querySelector('.f-where') || st).innerText.slice(0, 300);
     if (typed) { typed.value = 'C:\\\\work\\\\old-site'; typed.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); await wait(400); }
     out.picked = (st.querySelector('.f-where .path') || {}).textContent || null;
     out.startShown = [...st.querySelectorAll('button')].some((b) => /^Start/.test(b.textContent) && !b.hidden);
@@ -1380,20 +1384,24 @@ await test("browse: a dialog that cannot be shown says so and offers typing the 
   await ev(`(() => { for (const id of ['review', 'help']) { const e = document.getElementById(id); if (e) e.hidden = true; } document.getElementById('brand').click(); })()`); await sleep(1000);
   const r = await ev(`(async () => {
     const wait = (ms) => new Promise((d) => setTimeout(d, ms));
+    const until = async (find) => { const end = Date.now() + 5000; let v; while (!(v = find()) && Date.now() < end) await wait(50); return v; };
     const st = document.getElementById('start'); const out = {}; const real = window.fetch;
     window.fetch = (url, opts) => String(url).split('?')[0].endsWith('folder')
       ? Promise.resolve(new Response(JSON.stringify({ outcome: "refused", type_instead: true, words: "The folder dialog could not be shown on this screen. Type the folder's full path instead." }), { status: 200, headers: { "Content-Type": "application/json" } }))
       : real(url, opts);
     try {
     const box = document.getElementById('start-input');
-    box.value = 'Tidy the docs'; box.dispatchEvent(new Event('input')); await wait(900); const more = [...(st.querySelector('.goline') || st).querySelectorAll('button')].find((b) => b.textContent.trim() === 'More'); if (more) more.click(); await wait(1200);
-    const browse = [...st.querySelectorAll('.f-where button')].find((b) => /folder I already have/.test(b.textContent));
-    out.browse = !!browse; if (browse) browse.click(); await wait(300);
-    const dialog = [...st.querySelectorAll('.f-where button')].find((b) => /^Browse/.test(b.textContent));
-    out.dialog = !!dialog; if (dialog) dialog.click(); await wait(600);
+    box.value = 'Tidy the docs'; box.dispatchEvent(new Event('input'));
+    const more = await until(() => [...(st.querySelector('.goline') || st).querySelectorAll('button')].find((b) => b.textContent.trim() === 'More')); out.more = !!more; if (more) more.click();
+    const browse = await until(() => [...st.querySelectorAll('.f-where button')].find((b) => /folder I already have/.test(b.textContent)));
+    out.browse = !!browse; if (browse) browse.click();
+    const dialog = await until(() => [...st.querySelectorAll('.f-where button')].find((b) => /^Browse/.test(b.textContent)));
+    out.dialog = !!dialog; if (dialog) dialog.click();
+    const said = await until(() => [...st.querySelectorAll('*')].some((e) => e.children.length === 0 && /could not be shown/.test(e.textContent)));
     const typed = st.querySelector('.f-where input.field');
     out.typing = !!typed && typed.getClientRects().length > 0;
-    out.said = [...st.querySelectorAll('*')].some((e) => e.children.length === 0 && /could not be shown/.test(e.textContent));
+    out.said = !!said;
+    if (!out.browse || !out.dialog || !out.said) out.form = (st.querySelector('.f-where') || st).innerText.slice(0, 300);
     const cancel = [...st.querySelectorAll('.f-where button')].find((b) => b.textContent.trim() === 'Cancel'); if (cancel) cancel.click(); await wait(200);
     const back = [...st.querySelectorAll('button')].find((x) => /Projects$/.test(x.textContent.trim())); if (back) back.click(); await wait(500);
     } catch (e) { out.error = String(e); } finally { window.fetch = real; }
