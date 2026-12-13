@@ -1679,10 +1679,19 @@ await test("still: a loud card slides in, and does not under reduced motion", as
     for (const c of s.handoffs.cards.filter((x) => x.extra && x.extra.finished && x.state === 'waiting'))
       await fetch('handoff', { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: s.handoffs.token, action: 'accept', id: c.id, check: c.check }) }); })()`);
   await openProj(keyOf("w2")); await boardOf(1400);
-  const arrive = async (title) => { const not = await fromTr(rec(title)); if (not) return { not };
-    return ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); let c = null;
-      for (let i = 0; i < 100 && !c; i++) { c = [...document.querySelectorAll('#board .card.loud')].find((x) => x.textContent.includes(${JSON.stringify(title)})); if (!c) await wait(100); }
-      if (!c) return { none: true, board: document.getElementById('board').innerText.slice(0, 200), on: (await (await fetch('state', { cache: 'no-store' })).json()).state.handoffs.cards.filter((x) => x.words.includes(${JSON.stringify(title)})).map((x) => [x.state, x.to, x.extra && x.extra.finished && x.extra.finished.waits]) }; const cs = getComputedStyle(c); return { name: cs.animationName, ms: cs.animationDuration }; })()`); };
+  // The card's animation is read the moment it is first drawn: the Board is drawn again at each
+  // change, and a card drawn again has already arrived, so a later look could miss its slide.
+  const arrive = async (title) => {
+    await ev(`(() => { window.firstDrawn = null; const board = document.getElementById('board');
+      const look = () => { if (window.firstDrawn) return; const c = [...board.querySelectorAll('.card.loud')].find((x) => x.textContent.includes(${JSON.stringify(title)}));
+        if (c) { const cs = getComputedStyle(c); window.firstDrawn = { name: cs.animationName, ms: cs.animationDuration }; } };
+      new MutationObserver(look).observe(board, { childList: true, subtree: true }); })()`);
+    const not = await fromTr(rec(title)); if (not) return { not };
+    return ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms));
+      for (let i = 0; i < 100 && !window.firstDrawn; i++) await wait(100);
+      if (!window.firstDrawn) return { none: true, board: document.getElementById('board').innerText.slice(0, 200), on: (await (await fetch('state', { cache: 'no-store' })).json()).state.handoffs.cards.filter((x) => x.words.includes(${JSON.stringify(title)})).map((x) => [x.state, x.to, x.extra && x.extra.finished && x.extra.finished.waits]) };
+      return window.firstDrawn; })()`);
+  };
   const moving = await arrive("Slide rule");
   await motion("reduce");
   const still = await arrive("Still rule");

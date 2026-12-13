@@ -17,28 +17,6 @@ use std::time::{Duration, Instant};
 mod owned;
 use owned::*;
 
-fn host_file(sb: &Sandbox) -> std::path::PathBuf {
-    sb.state.join("host.json")
-}
-
-fn host_pid(sb: &Sandbox) -> Option<u64> {
-    let text = std::fs::read_to_string(host_file(sb)).ok()?;
-    serde_json::from_str::<serde_json::Value>(&text).ok()?["pid"].as_u64()
-}
-
-/// Ends the host this check started, and what it holds, so a failed run
-/// leaves nothing behind.
-fn stop_host(sb: &Sandbox) {
-    if let Some(pid) = host_pid(sb) {
-        let pid = pid.to_string();
-        if cfg!(windows) {
-            let _ = std::process::Command::new("taskkill").args(["/T", "/F", "/PID", &pid]).output();
-        } else {
-            let _ = std::process::Command::new("kill").args(["-9", &pid]).output();
-        }
-    }
-}
-
 /// As `check`, but a failure first ends the host.
 fn ok(sb: &Sandbox, step: &str, good: bool, detail: &str) {
     if !good {

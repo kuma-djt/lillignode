@@ -804,7 +804,8 @@ pub fn write_project_file(path: &Path, text: &str) -> Result<(), String> {
     }
     let dir = path.parent().ok_or("no folder")?;
     std::fs::create_dir_all(dir).map_err(|e| format!("{} could not be made ({e})", dir.display()))?;
-    std::fs::write(path, text).map_err(|e| format!("{} could not be written ({e})", path.display()))
+    crate::private::write_over(path, text)
+        .map_err(|e| format!("{} could not be written ({e})", path.display()))
 }
 
 #[cfg(test)]

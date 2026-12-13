@@ -46,7 +46,7 @@ pub fn browser_command(url: &str, os: &str) -> Result<(String, Vec<String>), Str
 /// wait for the browser, and nothing the opener says reaches the screen.
 pub fn open_in_browser(url: &str) -> Result<(), String> {
     let (program, args) = browser_command(url, std::env::consts::OS)?;
-    Command::new(&program)
+    crate::private::not_from_here(&mut Command::new(&program))
         .args(&args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -90,7 +90,7 @@ pub fn file_command(file: &Path, os: &str) -> (PathBuf, Vec<String>) {
 /// nothing it says reaches the screen. The caller has checked the file.
 pub fn open_file(file: &Path) -> Result<(), String> {
     let (program, args) = file_command(file, std::env::consts::OS);
-    Command::new(&program)
+    crate::private::not_from_here(&mut Command::new(&program))
         .args(&args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -217,7 +217,9 @@ pub fn choose_folder(from: Option<&Path>, title: &str) -> Result<Option<PathBuf>
         }
         let mut tried = Vec::new();
         for (program, args) in folder_dialog_commands(std::env::consts::OS, from.as_deref(), title) {
-            let out = match Command::new(&program).args(&args).stdin(Stdio::null()).output() {
+            let mut run = Command::new(&program);
+            let out = match crate::private::not_from_here(&mut run).args(&args).stdin(Stdio::null()).output()
+            {
                 Ok(out) => out,
                 Err(_) => {
                     tried.push(program);

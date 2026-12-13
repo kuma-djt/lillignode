@@ -3,12 +3,88 @@
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::Sender;
+use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread;
+use std::time::{Duration, Instant};
 
 use portable_pty::{native_pty_system, ChildKiller, CommandBuilder, MasterPty, PtySize};
 
 use crate::agent::{AgentBackend, AgentEvent, AgentId, AgentSpec, Exit, Size, StartError};
+
+/// The most output, in bytes, that waits in memory to be dealt with, all
+/// agents together. Past it agents are read no further, so they wait to
+/// write, as they would at any terminal that is slower than they are.
+pub const MOST_WAITING: usize = 1024 * 1024;
+
+/// What each piece of output counts for on top of its bytes, so a great many
+/// tiny pieces are limited too.
+const EACH: usize = 64;
+
+/// The longest an agent's end waits to be said after its last words.
+const LAST_WORDS: Duration = Duration::from_secs(5);
+
+/// How much more output may be put in the queue: asked by the threads that
+/// read agents, given back by the loop that deals with what they read.
+#[derive(Default)]
+pub struct Room {
+    now: Mutex<Waiting>,
+    changed: Condvar,
+}
+
+#[derive(Default)]
+struct Waiting {
+    bytes: usize,
+    /// How many calls the loop is inside: see `Room::while_busy`.
+    busy: usize,
+}
+
+impl Room {
+    fn lock(&self) -> MutexGuard<'_, Waiting> {
+        self.now.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
+    /// Waits until there is room, then takes it for `bytes`. `held` goes up
+    /// by one as a wait begins and by one as it ends: odd while waiting.
+    pub fn take(&self, bytes: usize, held: &AtomicU64) {
+        let full = |w: &Waiting| w.bytes >= MOST_WAITING && w.busy == 0;
+        let mut now = self.lock();
+        if full(&now) {
+            held.fetch_add(1, Ordering::SeqCst);
+            now = self.changed.wait_while(now, |w| full(w)).unwrap_or_else(|p| p.into_inner());
+            held.fetch_add(1, Ordering::SeqCst);
+        }
+        now.bytes += bytes + EACH;
+    }
+
+    /// `bytes` taken earlier have been dealt with.
+    pub fn give_back(&self, bytes: usize) {
+        let mut now = self.lock();
+        now.bytes = now.bytes.saturating_sub(bytes + EACH);
+        drop(now);
+        self.changed.notify_all();
+    }
+
+    /// Until what this returns is dropped, no reader waits for room. Held by
+    /// the loop for each call in which it could itself wait for an agent (or
+    /// for the background host): it deals with no output meanwhile, and an
+    /// agent that cannot write may not read either, so each would wait for
+    /// the other.
+    pub fn while_busy(self: &Arc<Self>) -> Busy {
+        self.lock().busy += 1;
+        self.changed.notify_all();
+        Busy(self.clone())
+    }
+}
+
+pub struct Busy(Arc<Room>);
+
+impl Drop for Busy {
+    fn drop(&mut self) {
+        self.0.lock().busy -= 1;
+    }
+}
 
 struct Running {
     master: Box<dyn MasterPty + Send>,
@@ -28,11 +104,19 @@ pub struct LocalAgents<E> {
     withheld: Vec<String>,
     /// Variables every agent is given, on top of what it inherits.
     given: Vec<(String, String)>,
+    room: Arc<Room>,
 }
 
 impl<E: From<AgentEvent> + Send + 'static> LocalAgents<E> {
     pub fn new(events: Sender<E>) -> Self {
-        Self { next_id: 1, running: HashMap::new(), events, withheld: Vec::new(), given: Vec::new() }
+        Self {
+            next_id: 1,
+            running: HashMap::new(),
+            events,
+            withheld: Vec::new(),
+            given: Vec::new(),
+            room: Arc::default(),
+        }
     }
 
     /// Give every agent these environment variables.
@@ -393,6 +477,9 @@ fn command_for(program: &Path, args: &[String]) -> CommandBuilder {
         CommandBuilder::new(program)
     };
     cmd.args(args);
+    if cfg!(windows) {
+        cmd.env(crate::private::NOT_FROM_HERE, "1");
+    }
     cmd
 }
 
@@ -422,6 +509,7 @@ impl<E: From<AgentEvent> + Send + 'static> AgentBackend for LocalAgents<E> {
             }
         }
 
+        let _busy = self.room.while_busy();
         let failed = |e: &dyn std::fmt::Display| StartError::Failed(e.to_string());
         let pair = native_pty_system().openpty(pty_size(size)).map_err(|e| failed(&e))?;
 
@@ -444,12 +532,16 @@ impl<E: From<AgentEvent> + Send + 'static> AgentBackend for LocalAgents<E> {
         self.next_id += 1;
 
         let out = self.events.clone();
+        let room = self.room.clone();
+        let held = Arc::new(AtomicU64::new(0));
+        let reader_held = held.clone();
         thread::spawn(move || {
             let mut buf = [0u8; 8192];
             loop {
                 match reader.read(&mut buf) {
                     Ok(0) | Err(_) => break,
                     Ok(n) => {
+                        room.take(n, &reader_held);
                         if out.send(AgentEvent::Output(id, buf[..n].to_vec()).into()).is_err() {
                             break;
                         }
@@ -463,6 +555,18 @@ impl<E: From<AgentEvent> + Send + 'static> AgentBackend for LocalAgents<E> {
             // If waiting itself fails we cannot know the exit code. Report a
             // non-zero one so it is never shown as a clean exit.
             let code = child.wait().map(|s| s.exit_code()).unwrap_or(u32::MAX);
+            // Nothing an agent wrote is taken in once its end is said. Where
+            // its reader has had to wait for room, the end waits for it.
+            let end = Instant::now() + LAST_WORDS;
+            let mut seen = held.load(Ordering::SeqCst);
+            while seen > 0 && Instant::now() < end {
+                thread::sleep(Duration::from_millis(50));
+                let now = held.load(Ordering::SeqCst);
+                if now == seen && now.is_multiple_of(2) {
+                    break;
+                }
+                seen = now;
+            }
             let _ = done.send(AgentEvent::Exited(id, Exit { code }).into());
         });
 
@@ -474,7 +578,12 @@ impl<E: From<AgentEvent> + Send + 'static> AgentBackend for LocalAgents<E> {
         self.running.get(&id).and_then(|r| r.pid)
     }
 
+    fn took(&mut self, bytes: usize) {
+        self.room.give_back(bytes);
+    }
+
     fn send(&mut self, id: AgentId, bytes: &[u8]) -> std::io::Result<()> {
+        let _busy = self.room.while_busy();
         match self.running.get_mut(&id) {
             Some(r) => {
                 r.writer.write_all(bytes)?;
@@ -485,12 +594,14 @@ impl<E: From<AgentEvent> + Send + 'static> AgentBackend for LocalAgents<E> {
     }
 
     fn resize(&mut self, id: AgentId, size: Size) {
+        let _busy = self.room.while_busy();
         if let Some(r) = self.running.get(&id) {
             let _ = r.master.resize(pty_size(size));
         }
     }
 
     fn close(&mut self, id: AgentId) {
+        let _busy = self.room.while_busy();
         if let Some(mut r) = self.running.remove(&id) {
             // Killing an agent that already exited fails, and that is fine.
             let _ = r.killer.kill();
@@ -500,6 +611,7 @@ impl<E: From<AgentEvent> + Send + 'static> AgentBackend for LocalAgents<E> {
 
 impl<E> Drop for LocalAgents<E> {
     fn drop(&mut self) {
+        let _busy = self.room.while_busy();
         for (_, mut r) in self.running.drain() {
             let _ = r.killer.kill();
         }

@@ -76,6 +76,10 @@ jobs:
         run: cargo run --release --locked --example handcheck
       - name: Agents that keep running after the window closes, against the stand-in
         run: cargo run --release --locked --example keep_check
+      - name: Sixteen agents writing at once, against the stand-in
+        run: cargo run --release --locked --example busy_check
+      - name: What is withheld reaches none of the agents' own commands, against stand-ins
+        run: cargo run --release --locked --example withheld_check
       - name: The lead and hand-offs, against the stand-in
         run: cargo run --release --locked --example handoff_check
       - name: The guided setup, timed, against the stand-in

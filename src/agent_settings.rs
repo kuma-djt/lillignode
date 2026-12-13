@@ -91,15 +91,17 @@ pub fn shown_path(path: &Path) -> String {
 /// "signed in using ChatGPT", or "not signed in". None where the agent has
 /// no such command, or it said something not read here: the page then keeps
 /// its own wording. Only these fields are read; an email, an organisation or
-/// an account name in the answer is never kept.
-pub fn sign_in(kind_name: &str) -> Option<String> {
+/// an account name in the answer is never kept. The command is run without
+/// the variables named in `withheld`, as the agent itself is.
+pub fn sign_in(kind_name: &str, withheld: &[String]) -> Option<String> {
     let (command, args): (&str, &[&str]) = match kind_name {
         "Claude Code" => ("claude", &["auth", "status", "--json"]),
         "Codex" => ("codex", &["login", "status"]),
         _ => return None,
     };
     let (program, _) = crate::local::resolve_program(command)?;
-    let mut child = std::process::Command::new(program)
+    let mut run = Command::new(program);
+    let mut child = crate::private::as_an_agent(&mut run, withheld)
         .args(args)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
@@ -776,7 +778,8 @@ pub fn about_file(kind_name: &str, folder: &Path, at: usize, check: &str) -> Val
 }
 
 /// Every agent kind Lillignode knows that is on this machine, for `folder`.
-pub fn read_all(folder: &Path) -> Vec<Listing> {
+/// A list command is run without the variables named in `withheld`.
+pub fn read_all(folder: &Path, withheld: &[String]) -> Vec<Listing> {
     let mut all = Vec::new();
     if crate::local::resolve_command("claude").is_some() {
         let (servers, notes) = match claude(&claude_file(), folder) {
@@ -821,7 +824,7 @@ pub fn read_all(folder: &Path) -> Vec<Listing> {
         // there could load what that folder holds. So its project servers are
         // not read; said beside the list.
         let neutral = std::env::temp_dir();
-        let mut servers = listed(&path, &neutral).and_then(|text| from_list(agent, &text));
+        let mut servers = listed(&path, &neutral, withheld).and_then(|text| from_list(agent, &text));
         // The project file Lillignode wrote for its own runs of Grok Build
         // is Lillignode's, not the person's.
         if lillignode_wrote_grok_file(folder) {
@@ -847,8 +850,8 @@ fn lillignode_wrote_grok_file(folder: &Path) -> bool {
 }
 
 /// Every agent's servers as the page shows them, for `folder`.
-pub fn shown(folder: &Path) -> Value {
-    let agents: Vec<Value> = read_all(folder)
+pub fn shown(folder: &Path, withheld: &[String]) -> Value {
+    let agents: Vec<Value> = read_all(folder, withheld)
         .into_iter()
         .map(|l| {
             let (servers, problem) = match l.servers {
@@ -1091,15 +1094,11 @@ fn plain(s: &str) -> String {
 /// Runs `<agent> mcp list --json` in `folder`, with no input and a time
 /// limit. Its output, or why there is none. What it says on its error
 /// stream is never shown: a bad setting's message can quote the setting.
-fn listed(program: &Path, folder: &Path) -> Result<String, String> {
+fn listed(program: &Path, folder: &Path, withheld: &[String]) -> Result<String, String> {
     let mut command = Command::new(program);
-    command
+    crate::private::as_an_agent(&mut command, withheld)
         .args(["mcp", "list", "--json"])
         .current_dir(folder)
-        // A .cmd launcher runs through cmd.exe, which would otherwise look
-        // for the programs it names (node) in the folder first: a folder
-        // holding its own node.bat would be run.
-        .env("NoDefaultCurrentDirectoryInExePath", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
@@ -1159,7 +1158,8 @@ fn stop_tree(child: &mut std::process::Child) {
         use std::os::windows::process::CommandExt;
         let system =
             std::env::var_os("SystemRoot").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
-        let _ = Command::new(system.join("System32").join("taskkill.exe"))
+        let mut run = Command::new(system.join("System32").join("taskkill.exe"));
+        let _ = crate::private::not_from_here(&mut run)
             .args(["/T", "/F", "/PID", &child.id().to_string()])
             .stdin(Stdio::null())
             .stdout(Stdio::null())

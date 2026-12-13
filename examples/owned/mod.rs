@@ -358,6 +358,28 @@ pub fn kill(s: &mut Session) {
     }
 }
 
+pub fn host_file(sb: &Sandbox) -> PathBuf {
+    sb.state.join("host.json")
+}
+
+pub fn host_pid(sb: &Sandbox) -> Option<u64> {
+    let text = std::fs::read_to_string(host_file(sb)).ok()?;
+    serde_json::from_str::<serde_json::Value>(&text).ok()?["pid"].as_u64()
+}
+
+/// Ends the background host this check started, and what it holds, so a failed run
+/// leaves nothing behind.
+pub fn stop_host(sb: &Sandbox) {
+    if let Some(pid) = host_pid(sb) {
+        let pid = pid.to_string();
+        if cfg!(windows) {
+            let _ = std::process::Command::new("taskkill").args(["/T", "/F", "/PID", &pid]).output();
+        } else {
+            let _ = std::process::Command::new("kill").args(["-9", &pid]).output();
+        }
+    }
+}
+
 /// The program under test and the stand-in, found beside this check, and a
 /// throwaway folder for everything a run creates.
 pub fn sandbox(tag: &str) -> (Sandbox, PathBuf) {

@@ -16,7 +16,6 @@
 //!    paste arrives there as plain key presses in one read, so this check
 //!    is the one that runs.
 
-use std::sync::mpsc::Sender;
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -244,9 +243,9 @@ fn flush_run(run: &mut Vec<KeyEvent>, out: &mut Vec<Input>) {
 /// before it is taken as a paste.
 const PASTE_TEXT: usize = 4;
 
-/// Read the keyboard on its own thread and send what arrives, with the time
-/// it was read.
-pub fn spawn_reader<M: Send + 'static>(tx: Sender<M>, wrap: fn(Input, Instant) -> M) {
+/// Read the keyboard on its own thread and pass on what arrives, with the time
+/// it was read, until `pass` says nobody is left to take it.
+pub fn spawn_reader(pass: impl Fn(Input, Instant) -> bool + Send + 'static) {
     thread::spawn(move || {
         let mut detector = PasteDetector::default();
         loop {
@@ -270,7 +269,7 @@ pub fn spawn_reader<M: Send + 'static>(tx: Sender<M>, wrap: fn(Input, Instant) -
             };
             let now = Instant::now();
             for input in inputs {
-                if tx.send(wrap(input, now)).is_err() {
+                if !pass(input, now) {
                     return;
                 }
             }

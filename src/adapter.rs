@@ -213,7 +213,7 @@ impl Link {
                 run.env(name, value);
             }
         }
-        let mut child = run
+        let mut child = crate::private::not_from_here(&mut run)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())

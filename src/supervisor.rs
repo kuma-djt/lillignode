@@ -58,9 +58,7 @@ pub fn new_name() -> String {
 impl Supervisor {
     fn command(&self, program: &Path) -> Command {
         let mut cmd = Command::new(program);
-        for name in &self.withheld {
-            cmd.env_remove(name);
-        }
+        crate::private::as_an_agent(&mut cmd, &self.withheld);
         cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
         #[cfg(windows)]
         {
@@ -95,7 +93,7 @@ impl Supervisor {
         }
         let end = Instant::now() + LISTED_WITHIN;
         while Instant::now() < end {
-            if let Reading::Sessions(sessions) = ask(&self.program) {
+            if let Reading::Sessions(sessions) = ask(&self.program, &self.withheld) {
                 // Names are not promised unique: only one with this name is taken.
                 let found: Vec<_> = sessions.iter().filter(|s| s.name.as_deref() == Some(name)).collect();
                 if let [one] = found.as_slice() {
@@ -117,7 +115,7 @@ impl Supervisor {
         std::thread::spawn(move || {
             let end = Instant::now() + Duration::from_secs(60);
             while Instant::now() < end {
-                if let Reading::Sessions(sessions) = ask(&me.program) {
+                if let Reading::Sessions(sessions) = ask(&me.program, &me.withheld) {
                     let found: Vec<_> =
                         sessions.iter().filter(|s| s.name.as_deref() == Some(name.as_str())).collect();
                     if let [one] = found.as_slice() {
@@ -134,7 +132,7 @@ impl Supervisor {
     /// be attached to. Unknown (the list cannot be read) counts as there:
     /// attaching then says what is wrong itself.
     pub fn still_there(&self, id: &str) -> Option<bool> {
-        match ask(&self.program) {
+        match ask(&self.program, &self.withheld) {
             Reading::Sessions(sessions) => {
                 Some(sessions.iter().any(|s| s.id == id && !matches!(s.state, BgState::Stopped)))
             }

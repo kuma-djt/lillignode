@@ -97,10 +97,8 @@ impl Setups {
                 c
             }
         };
+        crate::private::as_an_agent(&mut cmd, &self.withheld);
         cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-        for name in &self.withheld {
-            cmd.env_remove(name);
-        }
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;

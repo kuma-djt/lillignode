@@ -101,10 +101,8 @@ const CHECK_WITHIN: Duration = Duration::from_secs(10);
 fn run(program: &PathBuf, args: &[&str], withheld: &[String]) -> Result<(bool, String), String> {
     use std::io::Read;
     let mut cmd = Command::new(program);
+    crate::private::as_an_agent(&mut cmd, withheld);
     cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    for name in withheld {
-        cmd.env_remove(name);
-    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

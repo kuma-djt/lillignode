@@ -12,9 +12,7 @@
 //! (`tests/boundaries.rs`).
 
 use std::io::Write;
-use std::path::Path;
-#[cfg(windows)]
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 #[cfg(windows)]
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -297,13 +295,82 @@ pub fn write_whole(folder: &Path, name: &str, text: &str) -> std::io::Result<()>
     written
 }
 
+/// Put `text` in the person's own file at `path`, whole or not at all: it
+/// is written beside the file, then renamed into place, so a write that
+/// fails leaves what was there. A link is followed, and the file it leads to
+/// is the one replaced; a file marked read only is left alone.
+pub fn write_over(path: &Path, text: &str) -> std::io::Result<()> {
+    let path = match std::fs::canonicalize(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => path.to_path_buf(),
+        found => found?,
+    };
+    let was = match std::fs::metadata(&path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        found => Some(found?.permissions()),
+    };
+    if was.as_ref().is_some_and(|p| p.readonly()) {
+        return Err(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "it is marked read only"));
+    }
+    let mut part = path.clone().into_os_string();
+    part.push(".part");
+    let part = PathBuf::from(part);
+    match std::fs::remove_file(&part) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
+        _ => {}
+    }
+    let written = (|| {
+        // Made new, so a link put at that name is not written through.
+        let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&part)?;
+        if let Some(was) = was {
+            file.set_permissions(was)?;
+        }
+        file.write_all(text.as_bytes())?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&part, &path)
+    })();
+    if written.is_err() {
+        let _ = std::fs::remove_file(&part);
+    }
+    written
+}
+
+/// Windows' command interpreter looks for a program in the folder it is in
+/// before it looks on PATH, unless this is set. An agent installed as a
+/// `.cmd` launcher runs in the project's folder and asks for `node` by name:
+/// a project holding its own `node.bat` would be run. Set for every program
+/// Lillignode starts, and passed on by it to what it starts.
+pub const NOT_FROM_HERE: &str = "NoDefaultCurrentDirectoryInExePath";
+
+/// Sets `NOT_FROM_HERE` for a program about to be started. After any
+/// `env_clear`, which would take it out again.
+pub fn not_from_here(run: &mut std::process::Command) -> &mut std::process::Command {
+    if cfg!(windows) {
+        run.env(NOT_FROM_HERE, "1");
+    }
+    run
+}
+
+/// As `not_from_here`, for one of the agents' own programs: run without the
+/// variables named in `withheld`, as the agents are.
+pub fn as_an_agent<'a>(
+    run: &'a mut std::process::Command,
+    withheld: &[String],
+) -> &'a mut std::process::Command {
+    for name in withheld {
+        run.env_remove(name);
+    }
+    not_from_here(run)
+}
+
 /// Windows: one of the system's own tools, named whole so that nothing
 /// else of that name on PATH is run. What it printed, if it succeeded.
 #[cfg(windows)]
 pub fn system_tool(program: &str, args: &[std::ffi::OsString]) -> std::io::Result<String> {
     use std::process::{Command, Stdio};
     let system = std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
-    let out = Command::new(system.join("System32").join(program)).args(args).stdin(Stdio::null()).output()?;
+    let mut run = Command::new(system.join("System32").join(program));
+    let out = not_from_here(&mut run).args(args).stdin(Stdio::null()).output()?;
     if !out.status.success() {
         return Err(std::io::Error::other(format!("{program} could not do it")));
     }

@@ -271,18 +271,26 @@ pub fn newest_change(folder: &Path) -> Option<SystemTime> {
 }
 
 /// Words in a hand-off that put it beyond "stop asking": spending money,
-/// publishing, or removing things. Such a hand-off always waits for the
-/// person, as fire, money and high-risk cards on the Board always do.
+/// publishing, or removing things. A hand-off with one of them waits for the
+/// person, as fire, money and high-risk cards on the Board always do. A list
+/// of common words: other ways of saying the same are not caught, and the
+/// words beside the button say so.
 pub fn needs_the_person(words: &str) -> Option<&'static str> {
     let lower = words.to_lowercase();
     const MONEY: [&str; 8] = ["$", "€", "£", "pay ", "payment", "purchase", "buy ", "spend"];
-    const RISK: [&str; 10] = [
+    const RISK: [&str; 16] = [
         "push",
         "deploy",
         "publish",
         "release",
         "delete",
         "rm -",
+        "remove",
+        "rmdir",
+        "del /",
+        "erase",
+        "wipe",
+        "reset --hard",
         "drop table",
         "force",
         "production",
@@ -400,6 +408,25 @@ mod tests {
         assert!(needs_the_person("Do: buy the domain for $12").is_some());
         assert!(needs_the_person("Do: push the branch and open a PR").is_some());
         assert!(needs_the_person("Do: delete the old fixtures").is_some());
+    }
+
+    #[test]
+    fn common_ways_of_saying_delete_wait_for_the_person() {
+        let passed: Vec<&str> = [
+            "Remove the old customer database",
+            "Run rmdir /s /q on the data folder",
+            "Run Remove-Item -Recurse on the data folder",
+            "Run del /s /q on the backups",
+            "Erase last year's records",
+            "Wipe the staging tables",
+            "Run git reset --hard and git clean -fdx",
+        ]
+        .into_iter()
+        .filter(|words| needs_the_person(words).is_none())
+        .collect();
+        assert!(passed.is_empty(), "these would pass without asking: {passed:#?}");
+        // "del" is only asked about as the command: it ends other words too.
+        assert!(needs_the_person("Do: compare the model with the last run").is_none());
     }
 
     /// The newest change is read from files, leaving out build output and hidden folders.
