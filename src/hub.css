@@ -210,9 +210,58 @@ button.mchip:hover,.mchip.on{background:var(--sel)}
 .filetext{font:12px/18px var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;max-height:320px;overflow:auto;padding:8px 10px;margin:2px 0 6px;border-radius:var(--r-sm);background:var(--faint);color:var(--muted)}
 button.cmd:hover{background:var(--hover);color:var(--text)}
 
+/* where a thing lives, and a section's state, each in its own words */
+.tag{display:inline-block;font:var(--xs);color:var(--muted);padding:0 6px;margin-left:6px;border-radius:9px;box-shadow:inset 0 0 0 1px var(--line2);white-space:nowrap}
+.tag.ev{color:var(--text)}
+.tag.trust{border-style:dashed;box-shadow:none;outline:1px dashed rgba(var(--rgb),.45);outline-offset:-1px}
+.it .who{margin-right:2px}
+.st{font:var(--sm);color:var(--muted);padding:2px 6px}
+.st b{color:var(--text);font-weight:600}
+button.it{width:100%;text-align:left}
+button.it.opens:hover{background:var(--hover)}
+button.it.on{background:var(--sel)}
+
+/* a skill, open beside its list; on a phone it is the screen */
+.mas.split{grid-template-columns:minmax(260px,340px) minmax(0,1fr)}
+.pane{min-width:0;display:flex;flex-direction:column;gap:10px;padding:4px 0 0 24px;border-left:1px solid var(--line);position:sticky;top:8px;max-height:calc(100vh - 16px);overflow:auto}
+.pane .back{display:none;align-self:flex-start;height:32px;padding:0 6px;margin-left:-6px;border-radius:var(--r-sm);color:var(--muted)}
+.pane .back:hover{background:var(--hover);color:var(--text)}
+.phead{display:flex;align-items:center;gap:6px}
+.pname{font:600 16px/24px var(--ui);overflow-wrap:anywhere}
+.phead .x{margin-left:auto;width:28px;height:28px;border-radius:var(--r-sm);color:var(--muted);font-size:18px}
+.phead .x:hover{background:var(--hover);color:var(--text)}
+.ppath{font:12px/18px var(--mono);color:var(--dim);overflow-wrap:anywhere}
+.pacts{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.ptext,.diff{font:12px/18px var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;max-height:60vh;overflow:auto;padding:8px 10px;border-radius:var(--r-sm);background:var(--faint)}
+.ptext .ln,.diff .dl{display:block;min-height:18px;padding-left:38px;text-indent:-38px}
+.ptext i,.diff i{display:inline-block;width:30px;margin-right:8px;text-indent:0;text-align:right;font-style:normal;color:var(--dim);user-select:none}
+.diff b{display:inline-block;width:14px;text-indent:0;font-weight:400;color:var(--dim)}
+.diff .add{background:rgba(var(--rgb),.07)}
+.diff .add b{color:var(--text)}
+.diff .del{color:var(--muted);text-decoration:line-through;text-decoration-color:rgba(var(--rgb),.35)}
+.effect,.note-line{font:var(--sm);color:var(--muted)}
+.pedit{width:100%;min-height:50vh;resize:vertical;font:12px/18px var(--mono);color:var(--text);background:var(--faint);border:0;border-radius:var(--r-sm);padding:8px 10px}
+.card{display:flex;flex-direction:column;gap:10px;padding:14px;border-radius:var(--r-md);box-shadow:inset 0 0 0 1px var(--line2)}
+.card h3,.copy h3{font:600 14px/20px var(--ui)}
+.csub{font:var(--sm);color:var(--muted);overflow-wrap:anywhere}
+.facts{list-style:none;display:flex;flex-direction:column;gap:4px;font:var(--sm);color:var(--muted)}
+.facts li::before{content:"·";margin-right:6px;color:var(--dim)}
+.copy{display:flex;flex-direction:column;gap:10px;align-items:flex-start}
+.tgt{display:flex;flex-wrap:wrap;align-items:center;gap:6px 8px;width:100%}
+.tgt .w{font:12px/18px var(--mono);color:var(--dim);overflow-wrap:anywhere}
+.bad{font:var(--sm);color:var(--muted)}
+.rcpts{display:flex;flex-direction:column;gap:4px;border-top:1px solid var(--line);padding-top:8px}
+.rcpt{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;font:var(--sm);color:var(--muted)}
+.rcpt.undone{color:var(--dim)}
+
 /* narrower */
 @media (max-width:767px){
   .hub{padding:12px 12px 24px}
+  body.opened .hhead,body.opened #left,body.opened .mcol{display:none}
+  .mas.split{grid-template-columns:minmax(0,1fr)}
+  .pane{padding:0;border-left:0;position:static;max-height:none;overflow:visible}
+  .pane .back{display:inline-flex;align-items:center}
+  .phead .x{display:none}
   .hdr{padding:0 12px}
   .hdr .bname,.hdr .sl{display:none}
   .gl .lbl{display:none}
