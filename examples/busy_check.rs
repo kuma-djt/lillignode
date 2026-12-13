@@ -18,7 +18,9 @@ mod owned;
 use owned::*;
 
 const SEATS: usize = 16;
-const LINES: &str = "40000";
+/// Enough for the agents to be writing still when the key is answered: on
+/// Linux 40,000 lines were done within half a second of it.
+const LINES: &str = if cfg!(windows) { "40000" } else { "200000" };
 const ANSWERED_WITHIN: Duration = Duration::from_secs(2);
 
 /// How long until the screen shows `what`, or None if it did not in `most`.
