@@ -3998,7 +3998,20 @@ impl<B: AgentBackend> Engine<B> {
                 self.say(Event::FirstMessageNotSent { agent, label, why, words });
             } else if self.ready_for_first(agent) {
                 match self.type_from_page(agent, words.clone(), Vec::new(), false) {
-                    Ok(_) => self.say(Event::FirstMessageSent { agent, label }),
+                    Ok(PageTyped::Sent { .. }) => self.say(Event::FirstMessageSent { agent, label }),
+                    // Nothing was typed: no one agreed to it going in line by line,
+                    // or nothing was left to type. The words go back to the person.
+                    Ok(PageTyped::MustAgree { lines, .. }) => {
+                        let why = format!(
+                            "it has {lines} lines and {label} would take them one line at a time, so nothing was typed"
+                        );
+                        self.say(Event::FirstMessageNotSent { agent, label, why, words });
+                    }
+                    Ok(PageTyped::OnlyControls(_)) => {
+                        let why =
+                            "nothing was left to type once control characters were taken out".to_string();
+                        self.say(Event::FirstMessageNotSent { agent, label, why, words });
+                    }
                     Err(Refused::AgentAsking) => self.first_sends.push((agent, words, until)),
                     Err(r) => {
                         let why = format!("{r:?}").to_lowercase();
