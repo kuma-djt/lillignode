@@ -208,8 +208,14 @@ pub fn load(dir: &Path) -> Loaded {
     }
     // No current file. A previous copy on its own means a save was interrupted
     // between its two steps; the previous copy is the newest complete one.
+    // If it is there but cannot be read, it is set aside and said, as the
+    // current file would be: this is not a first run.
     match read(&previous) {
         Ok(workspace) => Loaded { workspace, outcome: LoadOutcome::Loaded },
+        Err(why) if previous.exists() => Loaded {
+            workspace: SavedWorkspace::default(),
+            outcome: LoadOutcome::Lost { unreadable_kept_as: set_aside(&previous), why },
+        },
         Err(_) => Loaded { workspace: SavedWorkspace::default(), outcome: LoadOutcome::Nothing },
     }
 }
@@ -334,6 +340,22 @@ mod tests {
             panic!("expected UsedPrevious, got {:?}", l.outcome)
         };
         assert_eq!(fs::read_to_string(unreadable_kept_as).unwrap(), "{ this is not json");
+    }
+
+    /// A save stopped between its two steps leaves only the previous copy.
+    /// If that cannot be read either, it is said and set aside: not taken
+    /// for a first run, which the second save after would replace.
+    #[test]
+    fn a_damaged_previous_copy_on_its_own_is_said_and_kept() {
+        let dir = temp_dir("previous-only");
+        fs::write(dir.join(PREVIOUS), "{ cut short").unwrap();
+        let l = load(&dir);
+        assert!(l.workspace.agents.is_empty());
+        let LoadOutcome::Lost { unreadable_kept_as, .. } = l.outcome else {
+            panic!("expected Lost, got {:?}", l.outcome)
+        };
+        assert_eq!(fs::read_to_string(&unreadable_kept_as).unwrap(), "{ cut short");
+        assert!(!dir.join(PREVIOUS).exists(), "set aside, so no later save can replace it");
     }
 
     #[test]
