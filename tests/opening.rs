@@ -20,6 +20,8 @@ fn only_files_known_to_be_safe_are_opened_and_the_rest_show_their_folder() {
         ("bat", false),
         ("md", true),
         ("PDF", true),
+        ("html", true),
+        ("HTM", true),
     ] {
         let name = format!("report.{ending}");
         std::fs::write(work.join(&name), "not a program").unwrap();

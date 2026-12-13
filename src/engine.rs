@@ -4440,14 +4440,15 @@ pub struct TeamStarted {
 }
 
 /// Whether a file is of a kind known to open as something to look at, not
-/// to run: text, pictures, sound, video, PDF, and office files without
-/// macros. Any other kind, and a file with no ending, is not opened; its
-/// folder is shown instead.
+/// to run: text, web pages, pictures, sound, video, PDF, and office files
+/// without macros. A web page opens in the browser, where its scripts run
+/// within the browser's own limits. Any other kind, and a file with no
+/// ending, is not opened; its folder is shown instead.
 fn safe_to_open(file: &std::path::Path) -> bool {
     const LOOK: &[&str] = &[
         "txt", "md", "markdown", "log", "csv", "tsv", "json", "yaml", "yml", "toml", "pdf", "png", "jpg",
         "jpeg", "gif", "webp", "bmp", "tif", "tiff", "mp3", "wav", "ogg", "flac", "m4a", "mp4", "mov",
-        "webm", "mkv", "docx", "xlsx", "pptx", "odt", "ods", "odp", "rtf",
+        "webm", "mkv", "docx", "xlsx", "pptx", "odt", "ods", "odp", "rtf", "html", "htm",
     ];
     let ext = file.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
     LOOK.contains(&ext.as_str())
