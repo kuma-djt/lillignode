@@ -1821,7 +1821,7 @@
     // its buttons act on, so a card is kept only while that is the same too.
     const out = [];
     const add = (el, data) => { if (data !== undefined) el.keepData = JSON.stringify(data); out.push(el); };
-    const main = drawCards(add);
+    const main = drawCards(add, scope, asking, lead, signedOut);
     keepEls(boardEl, out, (n) => { if (n.nodeType === 1) for (const e of [n, ...n.querySelectorAll(".lg")]) if (e.forget) e.forget(); });
     if (main) {
       const ids = [...boardEl.querySelectorAll("[data-id]")].map((e) => e.dataset.id).join(",");
@@ -1840,13 +1840,9 @@
       if (same || back) (same || back).focus();
     }
   }
-  // The Board's parts, in order, each given to `add` with the data it acts on. True for the Board
-  // itself, false for a setup, a lead's work or Done.
-  function drawCards(add) {
-    const scope = here || "*";
-    const asking = state ? state.agents.filter((a) => a.running && a.needs_you && agentIn(a, scope)) : [];
-    const lead = workFor !== null && state ? state.agents.find((x) => x.key === workFor) : null;
-    const signedOut = state ? state.agents.filter((a) => a.running && agentIn(a, scope) && kindOf(a).sign_in === "not signed in") : [];
+  // The Board's parts, in order, each given to `add` with the data it acts on, from what drawBoard
+  // read. True for the Board itself, false for a setup, a lead's work or Done.
+  function drawCards(add, scope, asking, lead, signedOut) {
     // Tabs, while a lead's work or a setup is open: the Board with its count, and that tab, closable.
     if (setupFor !== null && !lead) {
       const tabs = h("div", "rtabs"); tabs.setAttribute("role", "tablist");
