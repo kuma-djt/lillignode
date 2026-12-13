@@ -1167,10 +1167,10 @@ await test("scroll: the pane scrolls back with the wheel and keys, jumps to late
 });
 
 // A file a finished record names has Open beside it. Lillignode opens it only inside the folder of the
-// agent whose connector sent the record, and never a program or script; each refusal is said. (Opening
+// agent whose connector sent the record; a program or script shows its folder instead. (Opening
 // a file for real would start a program on this machine, so the check stops at the refusals; the engine's
 // own test covers which file is opened.)
-await test("open: Open stands only where a file or folder can be opened: not for a program, a file outside the folder, or a missing one", async () => {
+await test("open: Open stands only where a file or folder can be opened or shown: for a script (its folder), not for a file outside the folder or a missing one", async () => {
   const kit = join(STATE, "kit");
   const file = existsSync(kit) ? readdirSync(kit).find((f) => /^claude-mcp-.*\.json$/.test(f)) : null;
   if (!file) return [false, "no connector kit for tr"];
@@ -1185,7 +1185,7 @@ await test("open: Open stands only where a file or folder can be opened: not for
   await ev(`(() => { for (const id of ['review', 'help']) { const e = document.getElementById(id); if (e) e.hidden = true; } window.__leaveHome(); document.body.classList.remove('view-board'); document.body.classList.add('view-agent'); })()`);
   const tr = await rowAt("tr"); if (!tr) return [false, "no row for tr"];
   await mouse(tr.x, tr.y); await sleep(800);
-  for (const [title, hasButton] of [["Open a script", false], ["Open elsewhere", false], ["Open missing", false], ["Open a folder", true]]) {
+  for (const [title, hasButton] of [["Open a script", true], ["Open elsewhere", false], ["Open missing", false], ["Open a folder", true]]) {
     const r = await ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms));
       for (const id of ['review', 'help']) { const e = document.getElementById(id); if (e) e.hidden = true; }
       const all = ((await (await fetch('state', { cache: 'no-store' })).json()).state.handoffs || { cards: [] }).cards;

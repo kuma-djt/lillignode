@@ -1266,7 +1266,8 @@
       .catch(() => { body.textContent = "Lillignode did not answer."; });
   }
   // A file a finished record names: opened with its own program on this machine, only on this press,
-  // and only as Lillignode allows (inside the agent's folder, never a program). What happened is said.
+  // and only as Lillignode allows (inside the agent's folder; a kind not known to be safe shows its
+  // folder instead). What happened is said.
   const openWords = new Map();
   function openSaid(c) { const p = h("p", "d opensaid"); p.setAttribute("role", "status"); p.dataset.card = c.id; p.textContent = openWords.get(c.id) || ""; p.hidden = !p.textContent; return p; }
   // Open stands only where Lillignode says the place can be opened now (a file or a folder in the agent's folder).
@@ -1281,7 +1282,7 @@
         for (const p of document.querySelectorAll(".opensaid")) if (p.dataset.card === c.id) { p.textContent = openWords.get(c.id); p.hidden = false; }
       }).catch(() => { b.disabled = false; });
     });
-    b.title = "Open " + c.extra.finished.path + " on the machine Lillignode runs on: a file with its own program, a folder as a folder";
+    b.title = "Open " + c.extra.finished.path + " on the machine Lillignode runs on: a document, picture or text file with its own program; a folder, or any other kind of file, by showing the folder";
     return b;
   }
   const RECORD_FIELDS = [["Asked", "asked"], ["Why", "why"], ["Changed", "changed"], ["Before", "before"], ["After", "after"], ["Checked", "checked"], ["Where", "path"]];

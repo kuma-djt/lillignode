@@ -377,6 +377,16 @@ pub enum PageTyped {
     MustAgree { lines: usize, label: String },
 }
 
+/// What Open opens for a finished-work record, all paths in full.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ToOpen {
+    /// The file or folder the record names.
+    Itself(std::path::PathBuf),
+    /// The folder holding `file`, which is not of a kind known to be safe
+    /// to open with its own program.
+    ItsFolder { folder: std::path::PathBuf, file: std::path::PathBuf },
+}
+
 /// A question the engine has asked and is waiting for an answer to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Question {
@@ -2088,9 +2098,10 @@ impl<B: AgentBackend> Engine<B> {
 
     /// The file a finished-work record names, for the person to open with its
     /// own program. Only from a card tied to its sender's seat, with that agent
-    /// still open; only a file inside that agent's folder, there now; and never
-    /// a program or script, which "open" would run. Returns the file, in full.
-    pub fn finished_file(&self, id: &str, check: &str) -> Result<std::path::PathBuf, String> {
+    /// still open; only a file inside that agent's folder, there now. A file
+    /// opens only if it is of a kind known to be safe: for any other kind,
+    /// which "open" might run, its folder is what is opened.
+    pub fn finished_file(&self, id: &str, check: &str) -> Result<ToOpen, String> {
         let Some((cards, _)) = &self.handoffs else { return Err("hand-offs are off".into()) };
         let card = cards.cards.iter().find(|c| c.id == id).ok_or("there is no such card")?;
         if card.check() != check {
@@ -2122,13 +2133,13 @@ impl<B: AgentBackend> Engine<B> {
                 sender.label()
             ));
         }
-        // A folder opens as a folder; only a file can be one that runs.
-        if file.is_file() && runs_when_opened(&file) {
-            return Err(format!(
-                "{named} is a program or script, and opening it would run it; open its folder yourself"
-            ));
+        // A folder opens as a folder. A file opens only if it is of a kind
+        // known to be safe; for any other, its folder is shown.
+        if file.is_file() && !safe_to_open(&file) {
+            let folder = file.parent().map(std::path::Path::to_path_buf).unwrap_or(folder);
+            return Ok(ToOpen::ItsFolder { folder, file });
         }
-        Ok(file)
+        Ok(ToOpen::Itself(file))
     }
 
     /// The person's reply to a card an agent raised for them: a choice among
@@ -4428,73 +4439,18 @@ pub struct TeamStarted {
     pub not_started: Vec<(String, String)>,
 }
 
-/// Whether opening a file with its own program would run it: programs,
-/// scripts, shortcuts and installers, on any system.
-fn runs_when_opened(file: &std::path::Path) -> bool {
-    const RUN: &[&str] = &[
-        "exe",
-        "com",
-        "bat",
-        "cmd",
-        "ps1",
-        "psm1",
-        "psd1",
-        "vbs",
-        "vbe",
-        "js",
-        "jse",
-        "wsf",
-        "wsh",
-        "msi",
-        "msp",
-        "msc",
-        "scr",
-        "pif",
-        "cpl",
-        "hta",
-        "lnk",
-        "url",
-        "reg",
-        "inf",
-        "jar",
-        "app",
-        "command",
-        "sh",
-        "bash",
-        "zsh",
-        "fish",
-        "csh",
-        "ksh",
-        "desktop",
-        "appimage",
-        "run",
-        "py",
-        "pyw",
-        "rb",
-        "pl",
-        "applescript",
-        "scpt",
-        "workflow",
-        "action",
-        "pkg",
-        "dmg",
-        "deb",
-        "rpm",
-        "dll",
-        "sys",
-        "ocx",
-        "chm",
-        "settingcontent-ms",
-        "appref-ms",
-        "application",
-        "gadget",
-        "xbap",
-        "library-ms",
-        "searchconnector-ms",
-        "diagcab",
+/// Whether a file is of a kind known to open as something to look at, not
+/// to run: text, pictures, sound, video, PDF, and office files without
+/// macros. Any other kind, and a file with no ending, is not opened; its
+/// folder is shown instead.
+fn safe_to_open(file: &std::path::Path) -> bool {
+    const LOOK: &[&str] = &[
+        "txt", "md", "markdown", "log", "csv", "tsv", "json", "yaml", "yml", "toml", "pdf", "png", "jpg",
+        "jpeg", "gif", "webp", "bmp", "tif", "tiff", "mp3", "wav", "ogg", "flac", "m4a", "mp4", "mov",
+        "webm", "mkv", "docx", "xlsx", "pptx", "odt", "ods", "odp", "rtf",
     ];
     let ext = file.extension().map(|e| e.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
-    RUN.contains(&ext.as_str())
+    LOOK.contains(&ext.as_str())
 }
 
 /// Whether a card came through its sender's own connector: proposed through
@@ -5139,7 +5095,8 @@ mod tests {
     }
 
     /// A finished record's file opens only from a card tied to its sender's seat, only inside that
-    /// agent's folder, only a file there now, and never a program or script.
+    /// agent's folder, only a file there now, and only of a kind known to be safe: for any other
+    /// kind, its folder is opened.
     #[test]
     fn a_finished_records_file_is_opened_only_inside_its_agents_folder_and_never_a_program() {
         let (mut e, _sent) = engine_and_sent(&["state=idle", "state=idle"]);
@@ -5148,6 +5105,7 @@ mod tests {
         std::fs::create_dir_all(folder.join("src")).unwrap();
         std::fs::write(folder.join("src").join("cart.rs"), "fn main() {}").unwrap();
         std::fs::write(folder.join("run.bat"), "echo hi").unwrap();
+        std::fs::write(folder.join("src").join("notes.md"), "notes").unwrap();
         std::fs::write(state.join("outside.txt"), "x").unwrap();
         e.allow_handoffs(state.clone());
         for entry in e.ws.entries_mut() {
@@ -5165,18 +5123,27 @@ mod tests {
             (id, check)
         };
         // Inside the folder, named from it or in full: the file itself.
-        let want = std::fs::canonicalize(folder.join("src").join("cart.rs")).unwrap();
-        let (id, check) = record(&mut e, "src/cart.rs", true);
+        let src = std::fs::canonicalize(folder.join("src")).unwrap();
+        let want = ToOpen::Itself(src.join("notes.md"));
+        let (id, check) = record(&mut e, "src/notes.md", true);
         assert_eq!(e.finished_file(&id, &check).unwrap(), want);
-        let full = folder.join("src").join("cart.rs").display().to_string();
+        let full = folder.join("src").join("notes.md").display().to_string();
         let (id, check) = record(&mut e, &full, true);
         assert_eq!(e.finished_file(&id, &check).unwrap(), want);
         assert!(e.finished_file(&id, "not-the-check").is_err(), "bound to what the page showed");
-        // Refused: outside the folder, by name or by climbing out of it; a program; not there; a folder.
+        // A kind not known to be safe, a program or not: its folder, never the file.
+        for (path, folder, file) in [
+            ("run.bat", std::fs::canonicalize(&folder).unwrap(), "run.bat"),
+            ("src/cart.rs", src.clone(), "cart.rs"),
+        ] {
+            let (id, check) = record(&mut e, path, true);
+            let file = folder.join(file);
+            assert_eq!(e.finished_file(&id, &check).unwrap(), ToOpen::ItsFolder { folder, file }, "{path}");
+        }
+        // Refused: outside the folder, by name or by climbing out of it; not there.
         for (path, why) in [
             (state.join("outside.txt").display().to_string(), "inside"),
             ("../outside.txt".to_string(), "inside"),
-            ("run.bat".to_string(), "program"),
             ("src/gone.rs".to_string(), "not there"),
         ] {
             let (id, check) = record(&mut e, &path, true);
@@ -5185,7 +5152,7 @@ mod tests {
         }
         // A folder inside the agent's folder opens as a folder.
         let (id, check) = record(&mut e, "src", true);
-        assert_eq!(e.finished_file(&id, &check).unwrap(), std::fs::canonicalize(folder.join("src")).unwrap());
+        assert_eq!(e.finished_file(&id, &check).unwrap(), ToOpen::Itself(src.clone()));
         // The page is told whether Open can open it, so no button stands where nothing can be opened.
         let openable = |e: &Engine<Fake>, id: &str| {
             e.copy(SystemTime::now())
@@ -5246,7 +5213,7 @@ mod tests {
         let check = card_of(&e, &record).check();
         assert_eq!(
             e.finished_file(&record, &check).unwrap(),
-            std::fs::canonicalize(folder.join("notes.md")).unwrap()
+            ToOpen::Itself(std::fs::canonicalize(folder.join("notes.md")).unwrap())
         );
         let check = card_of(&e, &loose).check();
         assert!(e.finished_file(&loose, &check).unwrap_err().contains("connector"), "untied stays untied");

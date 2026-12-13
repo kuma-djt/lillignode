@@ -1067,14 +1067,29 @@ impl<B: AgentBackend> App<B> {
                 None => Err(format!("no agent is named {}", handed.to)),
             },
             // A finished record's file, with its own program: only as the engine allows.
-            "open" => self.engine.finished_file(&handed.id, &handed.check).and_then(|file| {
-                let name = file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                let said = if file.is_dir() {
-                    format!("Opened the folder {name}.")
-                } else {
-                    format!("Opened {name} with its own program.")
+            "open" => self.engine.finished_file(&handed.id, &handed.check).and_then(|open| {
+                let name = |p: &std::path::Path| {
+                    p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default()
                 };
-                (self.open_file)(&file).map(|()| said)
+                let (path, said) = match open {
+                    crate::engine::ToOpen::Itself(p) if p.is_dir() => {
+                        let said = format!("Opened the folder {}.", name(&p));
+                        (p, said)
+                    }
+                    crate::engine::ToOpen::Itself(p) => {
+                        let said = format!("Opened {} with its own program.", name(&p));
+                        (p, said)
+                    }
+                    crate::engine::ToOpen::ItsFolder { folder, file } => {
+                        let said = format!(
+                            "{} is not a kind of file Lillignode opens, so its folder {} was opened instead.",
+                            name(&file),
+                            name(&folder)
+                        );
+                        (folder, said)
+                    }
+                };
+                (self.open_file)(&path).map(|()| said)
             }),
             // Crew talk: Pause and Resume for the project whose folder the page names.
             "crew-pause" | "crew-resume" => {
