@@ -1294,11 +1294,11 @@
   const newPill = () => h("span", "newp", "new");
   // A result arriving: the gnome, "<agent> finished" and "new", the title, one line of proof,
   // and one button, Open it. Accept and Send back are in the record it opens.
-  let loudGnomes = [];
   function loudCard(c) {
     const f = c.extra.finished, by = cardAgent(c);
     const card = h("div", "card loud"); card.tabIndex = 0; card.dataset.id = c.id;
-    const g = h("div", "lg"); loudGnomes.push(sprite.mount(g, "done", !!(by && by.lead), TILE_SPRITE, 1));
+    // Its gnome stops when the card leaves the Board, or when a card already there is kept in its place.
+    const g = h("div", "lg"), gnome = sprite.mount(g, "done", !!(by && by.lead), TILE_SPRITE, 1); g.forget = () => sprite.forget(gnome);
     const body = h("div", "lb");
     const who = h("div", "who"); if (by) who.append(ico(progOf(by), by.lead)); who.append(h("span", "", (by ? by.name : c.from || "An agent") + " finished"), newPill());
     body.append(who, h("div", "lt", recTitle(c)));
@@ -1813,8 +1813,40 @@
     const sign = JSON.stringify([here, rightTab, signedOut.map((a) => a.key), asking.map((a) => [a.key, a.name, a.lead, a.question, a.words]), state && state.handoffs, state && state.crew_talk, board, live, seenRecs && seenRecs.size, [...personAsked], [...heldHere], revising, boardSaid, ages, [...answering], workFor, lead && state.agents.map((x) => [x.key, x.state, x.words, x.helper_of, x.asked]), setupFor, !!setupNew, setupJustSaved]);
     if (sign === boardSign) return;
     boardSign = sign;
-    const focusId = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.id : null;
-    boardEl.replaceChildren();
+    // Where the keyboard is: its card, and the button in it, to find again if that card is made anew.
+    const act = document.activeElement, actCard = act && act.closest && boardEl.contains(act) ? act.closest("[data-id]") : null;
+    const focusId = actCard ? actCard.dataset.id : null, focusWords = act && act !== actCard ? act.textContent : null;
+    // What is drawn is made again, then kept where it is drawn the same, as the agent list does: a card
+    // that stays keeps its element, the keyboard and anything turning in it. Each card carries the data
+    // its buttons act on, so a card is kept only while that is the same too.
+    const out = [];
+    const add = (el, data) => { if (data !== undefined) el.keepData = JSON.stringify(data); out.push(el); };
+    const main = drawCards(add);
+    keepEls(boardEl, out, (n) => { if (n.nodeType === 1) for (const e of [n, ...n.querySelectorAll(".lg")]) if (e.forget) e.forget(); });
+    if (main) {
+      const ids = [...boardEl.querySelectorAll("[data-id]")].map((e) => e.dataset.id).join(",");
+      if (ids !== cardIds) { cardIds = ids; cardsChangedAt = Date.now(); }
+      // A card that is new since the last look arrives (and a gnome may pat it).
+      for (const el of boardEl.querySelectorAll(".card[data-id]")) {
+        if (!known.has(el.dataset.id)) { known.add(el.dataset.id); if (boardSeeded) el.classList.add("arrive"); }
+      }
+      // The first look at the Board (and the hand-offs) is what was already there: nothing arrives then.
+      if (board && state) boardSeeded = true;
+    }
+    // The keyboard's card was made anew: the keyboard goes back to the same button in it, or to the card.
+    if (focusId && !boardEl.contains(document.activeElement)) {
+      const back = boardEl.querySelector(`[data-id="${CSS.escape(focusId)}"]`);
+      const same = back && focusWords !== null ? [...back.querySelectorAll("button")].find((b) => b.textContent === focusWords) : null;
+      if (same || back) (same || back).focus();
+    }
+  }
+  // The Board's parts, in order, each given to `add` with the data it acts on. True for the Board
+  // itself, false for a setup, a lead's work or Done.
+  function drawCards(add) {
+    const scope = here || "*";
+    const asking = state ? state.agents.filter((a) => a.running && a.needs_you && agentIn(a, scope)) : [];
+    const lead = workFor !== null && state ? state.agents.find((x) => x.key === workFor) : null;
+    const signedOut = state ? state.agents.filter((a) => a.running && agentIn(a, scope) && kindOf(a).sign_in === "not signed in") : [];
     // Tabs, while a lead's work or a setup is open: the Board with its count, and that tab, closable.
     if (setupFor !== null && !lead) {
       const tabs = h("div", "rtabs"); tabs.setAttribute("role", "tablist");
@@ -1824,8 +1856,8 @@
       const st = h("span", "on", "Setup"); st.setAttribute("role", "tab"); st.setAttribute("aria-selected", "true");
       const x = btn("×", "qui", closeSetup); x.setAttribute("aria-label", "Close the setup");
       st.append(x); tabs.append(bt, st);
-      boardEl.append(tabs, setupPanel());
-      return;
+      add(tabs); add(setupPanel(), setupFor);
+      return false;
     }
     if (lead) {
       const tabs = h("div", "rtabs"); tabs.setAttribute("role", "tablist");
@@ -1835,8 +1867,8 @@
       const wt = h("span", "on", lead.name + "'s work"); wt.setAttribute("role", "tab"); wt.setAttribute("aria-selected", "true");
       const x = btn("×", "qui", () => { workFor = null; boardSign = ""; drawBoard(); }); x.setAttribute("aria-label", "Close " + lead.name + "'s work");
       wt.append(x); tabs.append(bt, wt);
-      boardEl.append(tabs, workPanel(lead));
-      return;
+      add(tabs); add(workPanel(lead), lead.key);
+      return false;
     }
     if (workFor !== null) workFor = null;
     const inScope = (c) => cardIn(c, scope);
@@ -1857,45 +1889,36 @@
       if (done.some((it) => it.rec && isNew(it.rec) && !loud(it.rec))) dt.append(newPill());
       dt.addEventListener("click", () => { rightTab = "done"; boardSign = ""; drawBoard(); });
       tabs.append(bt, dt);
-      boardEl.append(tabs);
+      add(tabs);
     }
-    if (rightTab === "done") { boardEl.append(donePanel(done)); return; }
+    if (rightTab === "done") { add(donePanel(done)); return false; }
     // Told apart by form, not by headings: a decide card has its "!", a to-do a circle, a note a dot.
     // First, each agent that needs you: its own question, as a card. One card per agent, as the header counts them.
-    for (const a of asking) boardEl.append(questionCard(a));
-    for (const a of signedOut) boardEl.append(signInCard(a));
+    for (const a of asking) add(questionCard(a), [a.key, a.name, a.label, a.lead, a.question, a.words, a.needs, answering.has(a.key)]);
+    for (const a of signedOut) add(signInCard(a), a.key);
     // Crew talk: a held talk's card, then the project's talk with its Pause, always on screen.
     const talkHeld = (c) => c.extra && c.extra.crew_talk && c.state === "waiting";
     const talking = !!(state && state.crew_talk && state.handoffs);
-    if (talking) for (const c of [...hands].reverse()) if (talkHeld(c)) boardEl.append(handoffCard(c));
+    if (talking) for (const c of [...hands].reverse()) if (talkHeld(c)) add(handoffCard(c), c);
     // Then the hand-offs and the Board's cards that wait on you, and, directly under all that needs
     // you, finished work: loud while new, a row while it still waits (it is in Done either way).
     const rest = [...hands].reverse().filter((c) => !(talking && (talkHeld(c) || talkHolds(c))));
-    for (const c of rest) if (!finishedOf(c) && handWaiting(c)) boardEl.append(handoffCard(c));
-    decide.forEach((c) => boardEl.append(boardCard(c)));
-    for (const c of rest) if (!loud(c) && waitsOnYou(c)) boardEl.append(waitingRow(c));
-    for (const g of loudGnomes) sprite.forget(g); loudGnomes = [];
-    for (const c of rest) if (loud(c)) boardEl.append(loudCard(c));
+    for (const c of rest) if (!finishedOf(c) && handWaiting(c)) add(handoffCard(c), c);
+    decide.forEach((c) => add(boardCard(c), c));
+    for (const c of rest) if (!loud(c) && waitsOnYou(c)) add(waitingRow(c), c);
+    for (const c of rest) if (loud(c)) add(loudCard(c), c);
     // The project's talk with its Pause, always on screen, where there is a crew to talk: two agents or more.
     if (talking) {
       const crew = here ? state.agents.filter((a) => projKey(a) === here) : [];
       const folder = crew.length > 1 ? crew[0].folder_shown : null;
-      if (folder) boardEl.append(talkPanel(folder));
+      if (folder) add(talkPanel(folder), folder);
     }
-    for (const c of rest) if (!finishedOf(c) && !handWaiting(c)) boardEl.append(handoffCard(c));
-    yours.forEach((c) => boardEl.append(todoCard(c)));
-    know.forEach((c) => boardEl.append(noteCard(c)));
-    if (!asking.length && !hands.some((c) => !finishedOf(c) || loud(c) || waitsOnYou(c)) && !decide.length && !yours.length && !know.length) boardEl.append(h("p", "empty", board && board.problem ? board.problem : "Nothing on the Board."));
-    if (boardSaid) boardEl.append(h("p", "empty", boardSaid));
-    const ids = [...boardEl.querySelectorAll("[data-id]")].map((e) => e.dataset.id).join(",");
-    if (ids !== cardIds) { cardIds = ids; cardsChangedAt = Date.now(); }
-    // A card that is new since the last look arrives (and a gnome may pat it).
-    for (const el of boardEl.querySelectorAll(".card[data-id]")) {
-      if (!known.has(el.dataset.id)) { known.add(el.dataset.id); if (boardSeeded) el.classList.add("arrive"); }
-    }
-    // The first look at the Board (and the hand-offs) is what was already there: nothing arrives then.
-    if (board && state) boardSeeded = true;
-    if (focusId) { const back = boardEl.querySelector(`[data-id="${CSS.escape(focusId)}"]`); if (back) back.focus(); }
+    for (const c of rest) if (!finishedOf(c) && !handWaiting(c)) add(handoffCard(c), c);
+    yours.forEach((c) => add(todoCard(c), c));
+    know.forEach((c) => add(noteCard(c), c));
+    if (!asking.length && !hands.some((c) => !finishedOf(c) || loud(c) || waitsOnYou(c)) && !decide.length && !yours.length && !know.length) add(h("p", "empty", board && board.problem ? board.problem : "Nothing on the Board."));
+    if (boardSaid) add(h("p", "empty", boardSaid));
+    return true;
   }
   // ---------- an agent's question, as a card ----------
   // Its own options, word for word, as buttons; a press types that option's key to that agent,

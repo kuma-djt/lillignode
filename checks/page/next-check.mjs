@@ -265,6 +265,30 @@ await test("steady: a working agent's header keeps its Working arc, so the arc c
 });
 
 // A card arriving on the Board: the cards already there stay the same elements, and a button that has
+// the keyboard keeps it. (The Board once made every card again when any card came.)
+await test("keepfocus: a card arriving on the Board keeps the cards there, and the keyboard where it was", async () => {
+  const made = new Date().toISOString();
+  const card = (id, title) => ({ id, owner: "a", kind: "decide", tier: "now", title, recommendation: "Stand-in card " + id + ".", status: "queued", created_at: made });
+  const shown = (ids) => ev(`[${ids.map((id) => JSON.stringify(id)).join(",")}].every((id) => document.querySelector('#board [data-id="' + id + '"]'))`);
+  const until = async (ok) => { for (let i = 0; i < 30 && !(await ok()); i++) await sleep(250); return ok(); };
+  writeFileSync(join(STATE, "board.json"), JSON.stringify({ cards: [card("k1", "First kept card"), card("k2", "Second kept card")] }));
+  try {
+    if (!(await until(() => shown(["k1", "k2"])))) return [false, "the two cards were not shown"];
+    await sleep(800);
+    const before = await ev(`(() => { for (const id of ['k1', 'k2']) document.querySelector('#board [data-id="' + id + '"]').__was = id;
+      const b = document.querySelector('#board .card button:not([disabled])') || document.querySelector('#board [data-id="k1"]');
+      b.focus(); window.__had = b; return { focused: (b.textContent || b.dataset.id).slice(0, 30), has: document.activeElement === b }; })()`);
+    writeFileSync(join(STATE, "board.json"), JSON.stringify({ cards: [card("k1", "First kept card"), card("k2", "Second kept card"), card("k3", "Third card, arriving")] }));
+    if (!(await until(() => shown(["k3"])))) return [false, "the third card was not shown"];
+    await sleep(800);
+    const r = await ev(`(() => ({ kept: ['k1', 'k2'].filter((id) => (document.querySelector('#board [data-id="' + id + '"]') || {}).__was === id).length,
+      focusKept: document.activeElement === window.__had, now: document.activeElement === document.body ? 'body' : (document.activeElement.textContent || '').slice(0, 30) }))()`);
+    return [before.has && r.kept === 2 && r.focusKept, JSON.stringify({ before, ...r })];
+  } finally {
+    rmSync(join(STATE, "board.json"), { force: true });
+    await until(async () => !(await shown(["k1"])));
+  }
+});
 
 // Home's box: Enter with words opens New project, with a name from the words (shown and
 // editable), the folder it makes, and the words as the first message. An empty box only says what to
