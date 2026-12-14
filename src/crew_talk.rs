@@ -278,7 +278,7 @@ pub fn newest_change(folder: &Path) -> Option<SystemTime> {
 pub fn needs_the_person(words: &str) -> Option<&'static str> {
     let lower = words.to_lowercase();
     const MONEY: [&str; 8] = ["$", "€", "£", "pay ", "payment", "purchase", "buy ", "spend"];
-    const RISK: [&str; 18] = [
+    const RISK: [&str; 17] = [
         "push",
         "deploy",
         "publish",
@@ -292,7 +292,6 @@ pub fn needs_the_person(words: &str) -> Option<&'static str> {
         "wipe",
         "reset --hard",
         "git clean",
-        "truncate table",
         "drop table",
         "force",
         "production",
@@ -300,11 +299,38 @@ pub fn needs_the_person(words: &str) -> Option<&'static str> {
     ];
     if MONEY.iter().any(|w| lower.contains(w)) {
         Some("it mentions money")
-    } else if RISK.iter().any(|w| lower.contains(w)) {
+    } else if RISK.iter().any(|w| lower.contains(w)) || truncates_a_table(&lower) {
         Some("it mentions pushing, publishing, deleting or production")
     } else {
         None
     }
+}
+
+/// "truncate" and "table" (or "tables") as words in the same sentence, in
+/// either order. "truncate" alone also means shortening text on screen, so
+/// it is not asked about by itself. A sentence ends at ".", "!" or "?"
+/// followed by a space or the end, or at a line break; a dot inside a name
+/// like "db.events" does not end one.
+fn truncates_a_table(lower: &str) -> bool {
+    let mut sentences = Vec::new();
+    let mut start = 0;
+    let mut chars = lower.char_indices().peekable();
+    while let Some((i, c)) = chars.next() {
+        let ends = match c {
+            '\n' => true,
+            '.' | '!' | '?' => chars.peek().is_none_or(|(_, next)| next.is_whitespace()),
+            _ => false,
+        };
+        if ends {
+            sentences.push(&lower[start..i]);
+            start = i + c.len_utf8();
+        }
+    }
+    sentences.push(&lower[start..]);
+    sentences.iter().any(|sentence| {
+        let words: Vec<&str> = sentence.split(|c: char| !c.is_alphanumeric() && c != '_').collect();
+        words.contains(&"truncate") && (words.contains(&"table") || words.contains(&"tables"))
+    })
 }
 
 #[cfg(test)]
@@ -424,6 +450,9 @@ mod tests {
             "Run git reset --hard and git clean -fdx",
             "Run git clean -fdx in the repository",
             "Run TRUNCATE TABLE events",
+            "Truncate the events table",
+            "Truncate the db.events table",
+            "Empty the logs table: truncate it",
         ]
         .into_iter()
         .filter(|words| needs_the_person(words).is_none())
@@ -431,9 +460,11 @@ mod tests {
         assert!(passed.is_empty(), "these would pass without asking: {passed:#?}");
         // "del" is only asked about as the command: it ends other words too.
         assert!(needs_the_person("Do: compare the model with the last run").is_none());
-        // "truncate" is only asked about as the table command: alone it
-        // also means shortening text on screen.
+        // "truncate" is only asked about with "table" in the same sentence:
+        // alone it also means shortening text on screen.
         assert!(needs_the_person("Truncate the log view").is_none());
+        assert!(needs_the_person("Truncate the log view. Then add a table of contents.").is_none());
+        assert!(needs_the_person("Truncate the timetable view").is_none());
     }
 
     /// The newest change is read from files, leaving out build output and hidden folders.
