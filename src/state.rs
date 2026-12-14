@@ -472,8 +472,7 @@ mod claim_tests {
 
     #[test]
     fn a_second_claim_is_refused_until_the_first_is_released() {
-        let dir = std::env::temp_dir().join(format!("lillignode-test-claim-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
+        let dir = crate::Scratch::new("lillignode-test-claim");
         let first = claim(&dir).unwrap();
         assert!(matches!(claim(&dir), Err(ClaimError::InUse)));
         drop(first);

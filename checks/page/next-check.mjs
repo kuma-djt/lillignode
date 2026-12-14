@@ -38,8 +38,17 @@ const freePort = () => new Promise((done) => { const s = createServer(); s.liste
 rmSync(ROOT, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
 for (const d of ["bin", "work", "state", "out", "w1", "w2", "w3", "w4", join("deep", "w1")]) mkdirSync(join(ROOT, d), { recursive: true });
 copyFileSync(join(BUILT, "lillignode" + EXT), PROGRAM);
-// Microsoft's two files, where they are beside the build (scripts/package-windows.ps1 -BesideBuild).
-for (const f of ["conpty.dll", "OpenConsole.exe"]) if (EXT && existsSync(join(BUILT, f))) copyFileSync(join(BUILT, f), join(ROOT, "bin", f));
+// Microsoft's two files, beside the build (scripts/package-windows.ps1 -BesideBuild). Without them the
+// stand-ins' status reads "no report" on Windows, and the checks that read status fail.
+for (const f of ["conpty.dll", "OpenConsole.exe"]) if (EXT) {
+  if (!existsSync(join(BUILT, f))) {
+    console.log(`${f} is not beside the build in ${BUILT}, so no check was run. scripts\\package-windows.ps1 -BesideBuild`
+      + " puts both in target\\release; with CARGO_TARGET_DIR, copy them from there.");
+    rmSync(ROOT, { recursive: true, force: true });
+    process.exit(2);
+  }
+  copyFileSync(join(BUILT, f), join(ROOT, "bin", f));
+}
 for (const f of ["standin", "claude"]) copyFileSync(STANDIN, join(ROOT, "bin", f + EXT));
 const port = await freePort();
 writeFileSync(join(STATE, "config.json"), JSON.stringify({ page: true, page_can_type: true, page_can_start: true, page_settings: true, handoffs: true, connector: true, page_look: "next", hub: true, page_port: port, projects_folder: join(ROOT, "projects"), crew_talk: true }));

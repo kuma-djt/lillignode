@@ -59,10 +59,7 @@ pub fn roots(kind_name: &str, folder: &Path, own: Option<&Path>) -> Vec<(PathBuf
 
 /// The id the page names a skill by.
 pub fn id_of(dir: &Path) -> String {
-    use std::hash::{Hash, Hasher};
-    let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    dir.join("SKILL.md").hash(&mut hasher);
-    format!("{:016x}", hasher.finish())
+    sum(dir.join("SKILL.md"))
 }
 
 fn shown_name(n: &str) -> String {
@@ -96,10 +93,10 @@ pub fn takes_effect(kind_name: &str) -> &'static str {
     }
 }
 
-fn sum(bytes: &[u8]) -> String {
-    use std::hash::{Hash, Hasher};
+fn sum(of: impl std::hash::Hash) -> String {
+    use std::hash::Hasher;
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
-    bytes.hash(&mut hasher);
+    of.hash(&mut hasher);
     format!("{:016x}", hasher.finish())
 }
 
@@ -281,7 +278,6 @@ fn files_in(dir: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(out)
 }
 
-/// Kinds a skill can be copied to, and their own folders.
 /// The folder of a kind's own, which every project uses, if it is known.
 fn home_of(kind_name: &str) -> Option<PathBuf> {
     crate::abilities::KINDS.iter().find(|k| k.name == kind_name).and_then(|k| k.home())
@@ -533,11 +529,8 @@ pub fn answer(seat: (&str, &Path), ask: &Value, backups: &Path) -> Value {
 mod tests {
     use super::*;
 
-    fn temp(name: &str) -> PathBuf {
-        let d =
-            std::env::temp_dir().join(format!("lillignode-skills-{name}-{}", uuid::Uuid::new_v4().simple()));
-        std::fs::create_dir_all(&d).unwrap();
-        d
+    fn temp(name: &str) -> crate::Scratch {
+        crate::Scratch::new(&format!("lillignode-skills-{name}"))
     }
 
     fn skill(root: &Path, name: &str, text: &str) -> PathBuf {
@@ -571,7 +564,6 @@ mod tests {
         assert_eq!(opened["takes_effect"], "next turn");
         // An id the list did not give reads nothing.
         assert!(open("Claude Code", &project, Some(&own), "0000000000000000")["problem"].is_string());
-        let _ = (std::fs::remove_dir_all(&project), std::fs::remove_dir_all(&own));
     }
 
     #[test]
@@ -597,7 +589,6 @@ mod tests {
         // Undone once only, and a receipt is never a path.
         assert!(undo(&receipt, &backups)["problem"].is_string());
         assert!(undo("../x", &backups)["problem"].is_string());
-        let _ = (std::fs::remove_dir_all(&project), std::fs::remove_dir_all(&backups));
     }
 
     #[test]
@@ -619,11 +610,6 @@ mod tests {
         assert_eq!(undo(&receipt, &backups)["undone"], "copy");
         assert!(!copied.exists(), "the copy is taken away whole");
         assert!(dir.join("SKILL.md").is_file(), "the first is untouched");
-        let _ = (
-            std::fs::remove_dir_all(&project),
-            std::fs::remove_dir_all(&other_own),
-            std::fs::remove_dir_all(&backups),
-        );
     }
 
     #[test]
@@ -664,10 +650,5 @@ mod tests {
         assert!(copy("Claude Code", &project, None, &id, grok, (false, Some("../x"), true), &backups)
             ["problem"]
             .is_string());
-        let _ = (
-            std::fs::remove_dir_all(&project),
-            std::fs::remove_dir_all(&other_own),
-            std::fs::remove_dir_all(&backups),
-        );
     }
 }

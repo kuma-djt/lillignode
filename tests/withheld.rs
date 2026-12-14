@@ -8,6 +8,8 @@
 //!
 //!   cargo test --test withheld
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -47,8 +49,7 @@ fn inside(test: &str) -> Option<PathBuf> {
     if let Some(root) = std::env::var_os(ROOT) {
         return Some(PathBuf::from(root));
     }
-    let root = std::env::temp_dir().join(format!("lg-withheld-{}", uuid::Uuid::new_v4().simple()));
-    std::fs::create_dir_all(&root).unwrap();
+    let root = common::Scratch::new("withheld");
     stand_ins(&root);
     let system = if cfg!(windows) {
         PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32")
@@ -57,9 +58,9 @@ fn inside(test: &str) -> Option<PathBuf> {
     };
     let out = Command::new(std::env::current_exe().unwrap())
         .args([test, "--exact", "--nocapture"])
-        .env(ROOT, &root)
+        .env(ROOT, &*root)
         .env(KEY, "a-made-up-value")
-        .env("PATH", std::env::join_paths([root.clone(), system]).unwrap())
+        .env("PATH", std::env::join_paths([root.to_path_buf(), system]).unwrap())
         .env("CLAUDE_CONFIG_DIR", root.join("no-claude"))
         .env("CODEX_HOME", root.join("no-codex"))
         .output()

@@ -3,16 +3,17 @@
 //!
 //!   cargo test --test whole_files
 
-use std::io::Read;
-use std::path::{Path, PathBuf};
+mod common;
 
+use std::io::Read;
+use std::path::Path;
+
+use common::Scratch;
 use lillignode::config::{set_projects_folder, set_trust_new_folders, write_projects_folder};
 use lillignode::connector::write_project_file;
 
-fn scratch(name: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!("lg-whole-{name}-{}", uuid::Uuid::new_v4().simple()));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
+fn scratch(name: &str) -> Scratch {
+    Scratch::new(&format!("whole-{name}"))
 }
 
 /// The names in a folder, so that nothing half-written is left in it.
@@ -53,7 +54,8 @@ fn each_settings_change_replaces_the_file_whole() {
 
 #[test]
 fn a_projects_file_is_replaced_whole() {
-    let file = scratch("project").join("config.toml");
+    let dir = scratch("project");
+    let file = dir.join("config.toml");
     replaced_not_emptied(&file, OURS, || write_project_file(&file, &format!("{OURS}changed\n")));
 }
 
@@ -78,7 +80,8 @@ fn a_read_only_settings_file_is_left_alone() {
 fn a_linked_settings_file_stays_linked_and_as_private_as_it_was() {
     use std::os::unix::fs::PermissionsExt;
     let dir = scratch("linked");
-    let real = scratch("real").join("mine.json");
+    let other = scratch("real");
+    let real = other.join("mine.json");
     std::fs::write(&real, SETTINGS).unwrap();
     std::fs::set_permissions(&real, std::fs::Permissions::from_mode(0o600)).unwrap();
     std::os::unix::fs::symlink(&real, dir.join("config.json")).unwrap();
@@ -122,14 +125,15 @@ fn kept_when_the_write_fails(file: &Path, before: &str, change: impl FnOnce() ->
 #[test]
 fn a_settings_change_that_fails_leaves_the_settings_as_they_were() {
     let dir = scratch("settings-full");
-    let long = PathBuf::from(format!("C:/{}", "p".repeat(40_000)));
+    let long = std::path::PathBuf::from(format!("C:/{}", "p".repeat(40_000)));
     kept_when_the_write_fails(&dir.join("config.json"), SETTINGS, || set_projects_folder(&dir, &long));
 }
 
 #[cfg(windows)]
 #[test]
 fn a_projects_file_that_cannot_be_written_is_left_as_it_was() {
-    let file = scratch("project-full").join("config.toml");
+    let dir = scratch("project-full");
+    let file = dir.join("config.toml");
     let long = format!("{OURS}{}\n", "p".repeat(40_000));
     kept_when_the_write_fails(&file, OURS, || write_project_file(&file, &long));
 }

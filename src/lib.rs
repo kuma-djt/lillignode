@@ -69,8 +69,15 @@ impl std::ops::Deref for Scratch {
 
 #[cfg(test)]
 impl Drop for Scratch {
+    /// On Windows a folder cannot go while a program it started is still
+    /// ending in it, so this tries again for a few seconds.
     fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
+        for _ in 0..50 {
+            if std::fs::remove_dir_all(&self.0).is_ok() || !self.0.exists() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(100));
+        }
     }
 }
 
