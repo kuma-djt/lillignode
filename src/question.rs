@@ -283,6 +283,29 @@ fn read_radio_menu(lines: &[&str]) -> Option<Question> {
     })
 }
 
+/// Where the option is that the last lines of `lines` carry on: going up
+/// from the last line, lines with text, each set further in than that
+/// option, and then the option. None when a blank line or a line not set
+/// in comes first.
+fn carried_on(lines: &[&str]) -> Option<usize> {
+    let last = lines.len().checked_sub(1)?;
+    if option(lines[last]).is_some() {
+        return None;
+    }
+    let mut least = usize::MAX;
+    for at in (0..=last).rev() {
+        let line = lines[at];
+        if plain(line).is_empty() {
+            return None;
+        }
+        if option(line).is_some() {
+            return (indent(line) < least).then_some(at);
+        }
+        least = least.min(indent(line));
+    }
+    None
+}
+
 fn indent(line: &str) -> usize {
     line.chars().take_while(|c| *c == ' ' || *c == '│' || *c == '|').count()
 }
@@ -358,13 +381,11 @@ pub fn read(screen: &str) -> Question {
             i -= 1;
             continue;
         }
-        // A line indented further than the option below it carries on the option above it.
-        if !plain(up).is_empty()
-            && i - 1 > 0
-            && lines[..i - 1].iter().rev().take(3).any(|l| option(l).is_some())
-            && indent(up) > indent(lines[i])
-        {
-            i -= 1;
+        // Lines set further in than an option above them carry that option on, however many
+        // lines it takes (a long command in Codex's "don't ask again" option wraps over four).
+        if let Some(at) = carried_on(&lines[..i]) {
+            first = at;
+            i = at;
             continue;
         }
         break;
@@ -414,7 +435,17 @@ pub fn read(screen: &str) -> Question {
     // A folder trust question: its words name trust and the folder, well above its options.
     let trust_from = first.saturating_sub(TRUST_WITHIN);
     let trust = trust_asked(&lines[trust_from..first], &choices);
-    let above = first.saturating_sub(QUESTION_WITHIN);
+    // What it asks about, just over its options, counts as one line however far it wraps (a long
+    // command under Codex's question).
+    let mut gap = first;
+    while gap > 0 && plain(lines[gap - 1]).is_empty() {
+        gap -= 1;
+    }
+    let mut block = gap;
+    while block > 0 && !plain(lines[block - 1]).is_empty() && !plain(lines[block - 1]).ends_with('?') {
+        block -= 1;
+    }
+    let above = block.saturating_sub(QUESTION_WITHIN.saturating_sub(first - gap));
     let q_at = (above..first).rev().find(|i| plain(lines[*i]).ends_with('?'));
     // With no line that asks, the heading over its options is shown as its words (Codex's update
     // menu), but the menu is not read with certainty: nothing in it is chosen for the person.
@@ -870,6 +901,36 @@ pub(crate) const CODEX_UPDATE: &str = "\r\n  Update available \u{b7} 0.175.0 \u{
 
 #[cfg(test)]
 mod tests {
+
+    /// Codex 0.177.4's permission question for a command too long for one line, as it showed it
+    /// on Dec 16 at 120 columns: the command wraps over three lines and its second option over four.
+    const CODEX_WRAPPED: &str = "    ▸ Running Set-Content -Path probe-wrap.txt -Value ('entry for the permission card wrapping check in the throwaway pr\n\n\n  Would you like to run the following command?\n\n  Environment: local\n\n  Reason: May I run the exact PowerShell command you provided to write probe-wrap.txt and print its completion marker?\n\n  $ Set-Content -Path probe-wrap.txt -Value ('entry for the permission card wrapping check in the throwaway probe\n  folder, written once ' + (Get-Date -Format o) + ' with a long tail of plain words so that the command is wide enough\n  to wrap over several lines'); Write-Output 'probe-wrap-done'\n\n\n› 1. Yes, proceed (y)\n  2. Yes, and don't ask again for commands that start with `Set-Content -Path probe-wrap.txt -Value ('entry for the\n     permission card wrapping check in the throwaway probe folder, written once ' + (Get-Date -Format o) + ' with a long\n     tail of plain words so that the command is wide enough to wrap over several lines'); Write-Output 'probe-wrap-\n     done'` (p)\n  3. No, and tell Codex what to do differently (esc)\n\n  Press enter to confirm or esc to cancel\n";
+
+    #[test]
+    fn codex_options_are_read_when_its_command_wraps() {
+        let q = read(CODEX_WRAPPED);
+        assert!(q.certain, "{q:?}");
+        let keys: Vec<&str> = q.choices.iter().map(|c| c.key.as_str()).collect();
+        assert_eq!(keys, ["1", "2", "3"]);
+        assert!(q.choices[0].marked, "Yes, proceed is the one-time yes");
+        let again = &q.choices[1];
+        assert!(again
+            .label
+            .starts_with("Yes, and don't ask again for commands that start with `Set-Content"));
+        assert!(
+            again.label.contains("permission card wrapping check"),
+            "its wrapped lines are its own: {again:?}"
+        );
+        assert_eq!(again.stops_asking, Some("session"));
+        assert_eq!(q.choices[2].label, "No, and tell Codex what to do differently (esc)");
+        // Its reason, when Codex words it without a question mark: the question over the
+        // wrapped command is still found.
+        let plain_reason = CODEX_WRAPPED.replace("completion marker?", "completion marker.");
+        let q = read(&plain_reason);
+        assert!(q.certain, "{q:?}");
+        assert_eq!(q.text, "Would you like to run the following command?");
+        assert_eq!(q.choices.len(), 3);
+    }
     use super::*;
 
     /// Grok Build 2.0.15 in a folder it has not seen: its options are keyed
