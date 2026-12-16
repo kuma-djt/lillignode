@@ -28,6 +28,9 @@ const TEXT_MAX: usize = 300;
 const TRUST_WITHIN: usize = 20;
 /// What a folder trust question is about (`Question::about`).
 pub const TRUST_FOLDER: &str = "trust-folder";
+/// What a question asked in an agent's own words, at the end of its turn, is
+/// about: it is answered with a message, so a message is not held back.
+pub const IN_ITS_WORDS: &str = "in-its-words";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Choice {
@@ -38,8 +41,12 @@ pub struct Choice {
     /// arrow presses from the marked option to it and then Enter.
     #[serde(skip)]
     pub typed: Vec<Vec<u8>>,
-    /// Its words, as the agent shows them.
+    /// Its words, as the agent shows them: its name.
     pub label: String,
+    /// The lines the agent shows under its name, set further in: what the
+    /// option does ("Write the explanation to report.md"). Shown apart from
+    /// its name, never run into it.
+    pub detail: Option<String>,
     /// The agent's one-time Yes.
     pub marked: bool,
     /// Lillignode's warning, shown under the option and never in it: set
@@ -140,6 +147,142 @@ pub fn asks(screen: &str) -> bool {
         && options.iter().filter(|(_, m)| *m).count() == 1
 }
 
+/// A question Grok Build ended its turn with, in its own words: the last
+/// lines of its answer, just over its "Worked for …" line, are a line that
+/// asks ("Should hello.txt say hi or hello?"), with any numbered answers it
+/// listed under it. Read for the person to see; it is answered with a
+/// message, so nothing in it is chosen or offered as a button.
+pub fn asked_at_turn_end(screen: &str) -> Option<Question> {
+    let lines: Vec<&str> = screen.lines().collect();
+    let ended = lines.iter().rposition(|l| plain(l).starts_with("Worked for "))?;
+    // Nothing after it but its input box and key line: its turn ended there, and it waits.
+    if lines[ended + 1..].iter().filter(|l| !plain(l).is_empty() && !is_rule(l)).count() > 4 {
+        return None;
+    }
+    // Its first line carries the time at its far right ("…two or 2?      5:12 AM"): not its words.
+    let timeless = |l: &str| -> String {
+        let t = plain(l);
+        let Some((words, time)) = t.rsplit_once("  ") else { return t };
+        let time = time.trim();
+        let clock = time.strip_suffix(" AM").or_else(|| time.strip_suffix(" PM"));
+        let is_clock = clock.and_then(|c| c.split_once(':')).is_some_and(|(h, m)| {
+            (1..=2).contains(&h.len())
+                && m.len() == 2
+                && h.chars().chain(m.chars()).all(|c| c.is_ascii_digit())
+        });
+        if is_clock {
+            words.trim_end().to_string()
+        } else {
+            t
+        }
+    };
+    let said: Vec<String> = lines[..ended]
+        .iter()
+        .rev()
+        .map(|l| timeless(l))
+        .filter(|l| !l.is_empty())
+        .take(QUESTION_WITHIN)
+        .collect();
+    let listed = said.iter().take_while(|l| option(l).is_some()).count();
+    let asks = said.get(listed).filter(|l| l.ends_with('?'))?;
+    Some(Question {
+        certain: false,
+        text: cut(asks),
+        context: said[..listed].iter().rev().map(|l| cut(l)).collect(),
+        choices: Vec::new(),
+        check: String::new(),
+        about: Some(IN_ITS_WORDS),
+        folder: None,
+        by_arrows: false,
+        cursor: None,
+    })
+}
+
+/// A radio option, as Grok Build draws one: its number if it shows one,
+/// whether its mark is filled, and its words: "3 (●) Yes", "(○) Yes, and
+/// don't ask again for anything (always-approve mode)".
+fn radio(line: &str) -> Option<(Option<u32>, bool, String)> {
+    let l = plain(line);
+    let digits: String = l.chars().take_while(char::is_ascii_digit).collect();
+    let rest = l[digits.len()..].trim_start();
+    let (filled, label) = [("(\u{25cf})", true), ("(\u{2022})", true), ("(\u{25cb})", false)]
+        .iter()
+        .find_map(|(m, filled)| rest.strip_prefix(m).map(|r| (*filled, r.trim())))?;
+    (!label.is_empty() && digits.len() <= 1).then(|| (digits.parse().ok(), filled, label.to_string()))
+}
+
+/// The block of radio options nearest the bottom of the screen, first and
+/// last line, when it is a menu: two or more options, one filled, and no
+/// more than a few lines of text under it.
+fn radio_block(lines: &[&str]) -> Option<(usize, usize)> {
+    let last_text = lines.iter().rposition(|l| !plain(l).is_empty()).unwrap_or(0);
+    let end = lines.iter().rposition(|l| radio(l).is_some())?;
+    if last_text.saturating_sub(end) > NEAR_BOTTOM {
+        return None;
+    }
+    let mut first = end;
+    while first > 0 && radio(lines[first - 1]).is_some() {
+        first -= 1;
+    }
+    let marks: Vec<bool> = lines[first..=end].iter().filter_map(|l| radio(l)).map(|(_, f, _)| f).collect();
+    (marks.len() >= 2 && marks.len() <= MOST_OPTIONS && marks.iter().filter(|f| **f).count() == 1)
+        .then_some((first, end))
+}
+
+/// Whether the agent waits on a menu of radio options near the bottom of its
+/// screen, one of them filled, as Grok Build asks before an edit or a
+/// command: "Allow Edit to a.html?" over "2 (○) Yes, allow edits …", "3 (●)
+/// Yes" and "4 (○) No, reject". A list an agent wrote has no such marks.
+pub fn radio_menu(screen: &str) -> bool {
+    radio_block(&screen.lines().collect::<Vec<_>>()).is_some()
+}
+
+/// Such a menu, read: its question, and each numbered option, chosen by its
+/// number. An option with no number shown (Grok Build 2.0.21 lists its
+/// always-approve last, unnumbered) is not offered: it is chosen in the
+/// agent's own screen or not at all.
+fn read_radio_menu(lines: &[&str]) -> Option<Question> {
+    let (first, end) = radio_block(lines)?;
+    let numbered: Vec<(u32, String)> = lines[first..=end]
+        .iter()
+        .filter_map(|l| radio(l))
+        .filter_map(|(n, _, l)| n.map(|n| (n, l)))
+        .collect();
+    if numbered.len() < 2 || numbered.windows(2).any(|w| w[1].0 != w[0].0 + 1) {
+        return None;
+    }
+    let q_at =
+        (first.saturating_sub(QUESTION_WITHIN)..first).rev().find(|i| plain(lines[*i]).ends_with('?'))?;
+    let context = context_above(lines, q_at);
+    let text = cut(&plain(lines[q_at]));
+    let yes: Vec<usize> =
+        numbered.iter().enumerate().filter(|(_, (_, l))| is_one_time_yes(l)).map(|(i, _)| i).collect();
+    let choices: Vec<Choice> = numbered
+        .iter()
+        .enumerate()
+        .map(|(i, (n, label))| Choice {
+            key: n.to_string(),
+            typed: vec![n.to_string().into_bytes()],
+            label: cut(label),
+            detail: None,
+            marked: yes.len() == 1 && yes[0] == i,
+            stops_asking: stops_asking(label),
+        })
+        .collect();
+    let check = check_of(&context, &text, &choices);
+    Some(Question {
+        certain: true,
+        text,
+        context,
+        choices,
+        check,
+        about: None,
+        folder: None,
+        by_arrows: false,
+        cursor: None,
+    })
+}
+
 fn indent(line: &str) -> usize {
     line.chars().take_while(|c| *c == ' ' || *c == '│' || *c == '|').count()
 }
@@ -197,6 +340,9 @@ pub fn read(screen: &str) -> Question {
     if let Some(q) = read_letter_menu(&lines, last_text) {
         return q;
     }
+    if radio_block(&lines).is_some() {
+        return read_radio_menu(&lines).unwrap_or_else(unreadable);
+    }
     // The last option line on the screen, then its block upward from there.
     let Some(end) = lines.iter().rposition(|l| option(l).is_some()) else { return unreadable() };
     if last_text.saturating_sub(end) > NEAR_BOTTOM {
@@ -223,27 +369,43 @@ pub fn read(screen: &str) -> Question {
         }
         break;
     }
+    // Each option's name, and the lines set further in under it: the rest of a name too long for
+    // its line (the line above had no room left for its first word), or else its description.
+    let widest = lines.iter().map(|l| l.trim_end().chars().count()).max().unwrap_or(0);
+    let wrapped = |above: &str, more: &str| {
+        let word = more.split_whitespace().next().map_or(0, |w| w.chars().count());
+        above.trim_end().chars().count() + 1 + word > widest
+    };
     let mut choices: Vec<(u32, String, usize)> = Vec::new();
-    for line in &lines[first..=end] {
-        if let Some((n, label)) = option(line) {
-            choices.push((n, label, indent(line)));
-        } else if let Some(last) = choices.last_mut() {
+    let mut details: Vec<Vec<String>> = Vec::new();
+    let carry_on =
+        |line: &str, above: &str, choices: &mut Vec<(u32, String, usize)>, details: &mut Vec<Vec<String>>| {
             let more = plain(line);
-            if !more.is_empty() && indent(line) > last.2 {
+            let (Some(last), Some(detail)) = (choices.last_mut(), details.last_mut()) else { return false };
+            if more.is_empty() || indent(line) <= last.2 || option(line).is_some() {
+                return false;
+            }
+            if detail.is_empty() && wrapped(above, &more) {
                 last.1.push(' ');
                 last.1.push_str(&more);
+            } else {
+                detail.push(more);
             }
+            true
+        };
+    for (i, line) in lines.iter().enumerate().take(end + 1).skip(first) {
+        if let Some((n, label)) = option(line) {
+            choices.push((n, label, indent(line)));
+            details.push(Vec::new());
+        } else {
+            carry_on(line, lines[i - 1], &mut choices, &mut details);
         }
     }
     // Lines below the last option that carry it on.
-    for line in &lines[end + 1..] {
-        let more = plain(line);
-        let Some(last) = choices.last_mut() else { break };
-        if more.is_empty() || indent(line) <= last.2 || option(line).is_some() {
+    for i in end + 1..lines.len() {
+        if !carry_on(lines[i], lines[i - 1], &mut choices, &mut details) {
             break;
         }
-        last.1.push(' ');
-        last.1.push_str(&more);
     }
     let numbered_from_one = choices.iter().enumerate().all(|(i, (n, _, _))| *n as usize == i + 1);
     if choices.len() < 2 || choices.len() > MOST_OPTIONS || !numbered_from_one {
@@ -273,39 +435,31 @@ pub fn read(screen: &str) -> Question {
             .unwrap_or(line),
         (_, line) => line,
     };
-    // Up to six lines above the question, or for a heading the lines under it, without the rules a
-    // box is drawn with.
-    let around = if certain { &lines[q_at.saturating_sub(6)..q_at] } else { &lines[q_at + 1..first] };
-    let context: Vec<String> = around
-        .iter()
-        .map(|l| plain(l))
-        .filter(|l| !l.is_empty() && !l.chars().all(|c| "─╌━═-_~ ".contains(c)))
-        .map(|l| cut(&l))
-        .collect();
+    // For a heading, what it asks about is the lines under it.
+    let context =
+        if certain { context_above(lines.as_slice(), q_at) } else { context_of(&lines[q_at + 1..first]) };
     let yes: Vec<usize> =
         choices.iter().enumerate().filter(|(_, c)| is_one_time_yes(&c.1)).map(|(i, _)| i).collect();
     let choices: Vec<Choice> = choices
         .iter()
+        .zip(&details)
         .enumerate()
-        .map(|(i, (n, label, _))| Choice {
-            key: n.to_string(),
-            typed: vec![n.to_string().into_bytes()],
-            label: cut(label),
-            marked: yes.len() == 1 && yes[0] == i,
-            stops_asking: stops_asking(label),
+        .map(|(i, ((n, label, _), detail))| {
+            let detail = (!detail.is_empty()).then(|| cut(&detail.join(" ")));
+            let whole = detail.as_ref().map_or_else(|| label.clone(), |d| format!("{label} {d}"));
+            Choice {
+                key: n.to_string(),
+                typed: vec![n.to_string().into_bytes()],
+                label: cut(label),
+                detail,
+                marked: yes.len() == 1 && yes[0] == i,
+                stops_asking: stops_asking(&whole),
+            }
         })
         .collect();
     let text = cut(&text);
     let folder = trust.as_ref().and_then(|(_, folder)| folder.clone());
-    let check = if certain {
-        crate::handoff::check(&format!(
-            "{}\n{text}\n{}",
-            context.join("\n"),
-            choices.iter().map(|c| format!("{}={}", c.key, c.label)).collect::<Vec<_>>().join("\n")
-        ))
-    } else {
-        String::new()
-    };
+    let check = if certain { check_of(&context, &text, &choices) } else { String::new() };
     Question {
         certain,
         text,
@@ -317,6 +471,39 @@ pub fn read(screen: &str) -> Question {
         by_arrows: false,
         cursor: None,
     }
+}
+
+/// What a question asks about: up to six lines above it, up to the rule the
+/// agent draws over its question (what is above that rule is its
+/// conversation, the person's own words among it).
+fn context_above(lines: &[&str], q_at: usize) -> Vec<String> {
+    let from = q_at.saturating_sub(6);
+    let top = (from..q_at).rev().find(|i| is_rule(lines[*i])).map_or(from, |at| at + 1);
+    context_of(&lines[top..q_at])
+}
+
+/// These lines as the agent shows them, without the rules a box is drawn with.
+fn context_of(lines: &[&str]) -> Vec<String> {
+    lines.iter().map(|l| plain(l)).filter(|l| !l.is_empty() && !is_rule(l)).map(|l| cut(&l)).collect()
+}
+
+/// Ties a press to the question as it was shown: what it asks about, its
+/// words, and each option's key, name and description.
+fn check_of(context: &[String], text: &str, choices: &[Choice]) -> String {
+    let options = choices.iter().map(|c| match &c.detail {
+        Some(d) => format!("{}={} {d}", c.key, c.label),
+        None => format!("{}={}", c.key, c.label),
+    });
+    crate::handoff::check(&format!(
+        "{}\n{text}\n{}",
+        context.join("\n"),
+        options.collect::<Vec<_>>().join("\n")
+    ))
+}
+
+/// A line that is only a rule or a box's edge: nothing in it to read.
+fn is_rule(line: &str) -> bool {
+    line.chars().any(|c| !c.is_whitespace()) && line.chars().all(|c| "─╌━═-_~╭╮╰╯│|┃ ".contains(c))
 }
 
 /// The first line of the lines just over a menu's options, set apart by a
@@ -366,6 +553,7 @@ pub fn button_question(screen: &str) -> Option<Question> {
             key: (i + 1).to_string(),
             typed: Vec::new(),
             label: cut(label),
+            detail: None,
             marked: false,
             stops_asking: None,
         })
@@ -539,6 +727,7 @@ fn read_arrow_menu(lines: &[&str], (first, end, at): (usize, usize, usize)) -> O
                 key: (i + 1).to_string(),
                 typed,
                 label: label.clone(),
+                detail: None,
                 marked: yes.len() == 1 && yes[0] == i,
                 stops_asking: stops_asking(label),
             }
@@ -617,6 +806,7 @@ fn read_letter_menu(lines: &[&str], last_text: usize) -> Option<Question> {
             key: k.to_string(),
             typed: vec![k.to_string().into_bytes()],
             label: cut(label),
+            detail: None,
             marked: yes.len() == 1 && yes[0] == i,
             stops_asking: stops_asking(label),
         })
@@ -775,6 +965,33 @@ mod tests {
         assert_eq!(q.choices.iter().filter(|c| c.marked).map(|c| c.key.as_str()).collect::<Vec<_>>(), ["1"]);
     }
 
+    /// A question asked under the person's own message: the card shows the agent's question only, and
+    /// each option's name apart from the line under it that says what it does.
+    #[test]
+    fn a_question_is_read_without_the_conversation_above_it_and_each_option_apart_from_its_description() {
+        let screen = "> Explain hash maps in 40 lines, and ask me where it should go\n\n\u{25cf} I will ask where to put it.\n\u{2500}\u{2500}\u{2500}\u{2500}\n \u{2610} Output\n\nWhere should the explanation go?\n\n\u{276f} 1. report.md\n     Write the 40-line hash map explanation to report.md\n  2. Chat only\n     Answer here and write no file\n  3. Type something.\n\u{2500}\u{2500}\u{2500}\u{2500}\nEnter to select \u{b7} \u{2191}/\u{2193} to navigate \u{b7} Esc to cancel\n";
+        let q = read(screen);
+        assert!(q.certain, "{q:?}");
+        assert_eq!(q.text, "Where should the explanation go?");
+        assert!(
+            q.context.iter().all(|l| !l.contains("Explain hash maps") && !l.contains("I will ask")),
+            "{q:?}"
+        );
+        let parts: Vec<(&str, Option<&str>)> =
+            q.choices.iter().map(|c| (c.label.as_str(), c.detail.as_deref())).collect();
+        assert_eq!(
+            parts,
+            [
+                ("report.md", Some("Write the 40-line hash map explanation to report.md")),
+                ("Chat only", Some("Answer here and write no file")),
+                ("Type something.", None),
+            ]
+        );
+        // A description is part of what the question was, as shown.
+        let other = screen.replace("Answer here and write no file", "Answer here and write report.md");
+        assert_ne!(read(screen).check, read(&other).check);
+    }
+
     #[test]
     fn claude_codes_switch_model_question_is_a_question_though_it_does_not_say_it_waits() {
         for cursor in ['>', '\u{276f}'] {
@@ -792,6 +1009,51 @@ mod tests {
             "no option marked"
         );
         assert!(!confirm_menu("  > 1. Yes\n    2. No\n"), "no footer of its own");
+    }
+
+    /// Grok Build 2.0.21 at its own permission menu, as it was on the screen: its numbers start at 2,
+    /// and its always-approve option comes last with no number.
+    const GROK_EDIT: &str = "     \u{25c6} Create hello.txt +1\n       1  hi\n   \u{25c6} Running Write `C:\\w\\hello.txt` 1m34s\n  \u{2503}\n  \u{2503}  \u{203a}  Allow Edit to C:\\w\\hello.txt?\n  \u{2503}\n  \u{2503}  2 (\u{25cb}) Yes, allow edits in work/ and memory for this session\n  \u{2503}  3 (\u{25cf}) Yes\n  \u{2503}  4 (\u{25cb}) No, reject (type to add feedback)\n  \u{2503}    (\u{25cb}) Yes, and don't ask again for anything (always-approve mode)\n  \u{2503}\n  2/4:select  \u{2502}  Tab:next option  \u{2502}  Ctrl+c:cancel  \u{2502}  Esc:scrollback\n";
+
+    #[test]
+    fn grok_builds_permission_menu_is_read_with_its_own_numbers_and_no_always_approve() {
+        assert!(radio_menu(GROK_EDIT));
+        let q = read(GROK_EDIT);
+        assert!(q.certain, "{q:?}");
+        assert_eq!(q.text, r"Allow Edit to C:\w\hello.txt?");
+        let shown: Vec<(&str, &str, bool, Option<&str>)> =
+            q.choices.iter().map(|c| (c.key.as_str(), c.label.as_str(), c.marked, c.stops_asking)).collect();
+        assert_eq!(
+            shown,
+            [
+                ("2", "Yes, allow edits in work/ and memory for this session", false, Some("session")),
+                ("3", "Yes", true, None),
+                ("4", "No, reject (type to add feedback)", false, None),
+            ]
+        );
+        // None filled, or a list an agent wrote: not a menu.
+        assert!(!radio_menu(&GROK_EDIT.replace('\u{25cf}', "\u{25cb}")));
+        assert!(!radio_menu("Steps:\n 1. one\n 2. two\n"));
+    }
+
+    /// Grok Build 2.0.21 ending its turn with a question in its own words, as it was on the screen.
+    #[test]
+    fn a_question_grok_build_ends_its_turn_with_is_read_in_its_words() {
+        let rule = "\u{2500}".repeat(40);
+        let screen = format!("     \u{276f} Ask me one question\n     I do not have that tool here.\n     Should hello.txt say hi or hello?                                5:12 AM\n\n     1. hi\n     2. hello\n\n     Worked for 9.7s\n  \u{256d}{rule}\u{256e}\n  \u{2502} \u{276f}  \u{2502}\n  \u{2570}{rule} Grok 4.5 (high) \u{2500}\u{256f}\n  Shift+Tab:mode  \u{2502}  Ctrl+x:shortcuts   [unified]\n");
+        let q = asked_at_turn_end(&screen).expect("its question");
+        assert_eq!((q.text.as_str(), q.about), ("Should hello.txt say hi or hello?", Some(IN_ITS_WORDS)));
+        assert_eq!(q.context, ["1. hi", "2. hello"]);
+        assert!(!q.certain && q.choices.is_empty(), "answered with a message: nothing offered as a button");
+        // An answer that ends without asking, or a turn still going: nothing.
+        assert!(asked_at_turn_end(&screen.replace("hi or hello?", "hi.")).is_none());
+        assert!(asked_at_turn_end(&screen.replace("Worked for 9.7s", "Working 9.7s")).is_none());
+        // A question with no list under it.
+        let plain_ask = screen.replace("\n     1. hi\n     2. hello\n", "");
+        assert_eq!(
+            asked_at_turn_end(&plain_ask).map(|q| q.text),
+            Some("Should hello.txt say hi or hello?".into())
+        );
     }
 
     #[test]

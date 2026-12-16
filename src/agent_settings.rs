@@ -641,31 +641,50 @@ pub fn skills(kind_name: &str, folder: &Path, own: &Path) -> Vec<Named> {
 /// commands themselves are not shown.
 pub fn hooks(kind_name: &str, folder: &Path, own: &Path) -> Vec<Named> {
     let mut found = Vec::new();
+    // Each event in a file's "hooks", Claude Code's shape, which Grok Build reads too.
+    let mut read = |whose: &'static str, file: &Path| {
+        let Some(Value::Object(events)) = std::fs::read_to_string(file)
+            .ok()
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+            .and_then(|s| s.get("hooks").cloned())
+        else {
+            return;
+        };
+        for (event, groups) in events {
+            let n: usize = groups
+                .as_array()
+                .map(|g| g.iter().map(|m| m["hooks"].as_array().map_or(0, |h| h.len())).sum())
+                .unwrap_or(0);
+            let what = match n {
+                1 => "runs 1 command".to_string(),
+                n => format!("runs {n} commands"),
+            };
+            found.push(Named { name: shown_name(&event), whose, what });
+        }
+    };
     match kind_name {
         "Claude Code" => {
             let claude = folder.join(".claude");
-            for (whose, file) in [
-                ("its own folder", own.join("settings.json")),
-                ("this project", claude.join("settings.json")),
-                ("this project, this machine only", claude.join("settings.local.json")),
-            ] {
-                let Some(Value::Object(events)) = std::fs::read_to_string(&file)
-                    .ok()
-                    .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-                    .and_then(|s| s.get("hooks").cloned())
-                else {
-                    continue;
-                };
-                for (event, groups) in events {
-                    let n: usize = groups
-                        .as_array()
-                        .map(|g| g.iter().map(|m| m["hooks"].as_array().map_or(0, |h| h.len())).sum())
-                        .unwrap_or(0);
-                    let what = match n {
-                        1 => "runs 1 command".to_string(),
-                        n => format!("runs {n} commands"),
-                    };
-                    found.push(Named { name: shown_name(&event), whose, what });
+            read("its own folder", &own.join("settings.json"));
+            read("this project", &claude.join("settings.json"));
+            read("this project, this machine only", &claude.join("settings.local.json"));
+        }
+        // Every .json file in its own hooks folder and in the project's .grok\hooks folder.
+        "Grok Build" => {
+            for (whose, dir) in
+                [("its own folder", own.join("hooks")), ("this project", folder.join(".grok").join("hooks"))]
+            {
+                let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
+                    .map(|d| {
+                        d.flatten()
+                            .map(|e| e.path())
+                            .filter(|p| p.extension().is_some_and(|x| x == "json"))
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                files.sort();
+                for file in files.iter().take(MOST_FILES) {
+                    read(whose, file);
                 }
             }
         }
@@ -1256,6 +1275,26 @@ mod tests {
             names(hooks("Codex", &project, &codex_own)),
             ["notify|its own folder|runs a program when a turn ends"]
         );
+        // Grok Build: every .json file in its own hooks folder and the project's .grok\hooks folder.
+        assert!(hooks("Grok Build", &project, &own).is_empty(), "none there: an empty list");
+        std::fs::create_dir_all(own.join("hooks")).unwrap();
+        std::fs::create_dir_all(project.join(".grok").join("hooks")).unwrap();
+        std::fs::write(
+            own.join("hooks").join("log.json"),
+            r#"{"hooks":{"PreToolUse":[{"matcher":"Bash","hooks":[{"type":"command","command":"secret-path"}]}]}}"#,
+        )
+        .unwrap();
+        std::fs::write(
+            project.join(".grok").join("hooks").join("ask.json"),
+            r#"{"hooks":{"Notification":[{"matcher":"permission_prompt","hooks":[{"type":"command","command":"a"},{"type":"command","command":"b"}]}]}}"#,
+        )
+        .unwrap();
+        std::fs::write(project.join(".grok").join("hooks").join("notes.txt"), "not a hook file").unwrap();
+        assert_eq!(
+            names(hooks("Grok Build", &project, &own)),
+            ["PreToolUse|its own folder|runs 1 command", "Notification|this project|runs 2 commands"]
+        );
+        assert!(!format!("{:?}", hooks("Grok Build", &project, &own)).contains("secret-path"));
         // Grok Build's own folder is read like the others; a program Lillignode does not know: nothing guessed.
         assert_eq!(names(skills("Grok Build", &project, &own)), ["tidy|its own folder|"]);
         assert!(skills("program", &project, &own).is_empty());

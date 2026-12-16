@@ -353,6 +353,8 @@ h1{font-size:30px;line-height:38px;font-weight:600;letter-spacing:-.02em;margin-
 /* An agent's question: its own options, one button each, wrapping. */
 .qcard .opts{flex-wrap:wrap;justify-content:flex-start}
 .qcard .opts .btn{white-space:normal;text-align:left;max-width:100%}
+.qcard .opts .btn.described{height:auto;min-height:30px;padding:6px 12px;flex-direction:column;align-items:flex-start;gap:2px}
+.qcard .opts .btn.described .od{font-weight:400;font-size:12px;line-height:16px;opacity:.78}
 /* Typing in the pane: who it goes to, and the way out. */
 /* Typing on: the teal outline on the pane says so, and nothing else; it sits inside the edge and moves nothing. */
 .term.typing{outline:2px solid var(--focus);outline-offset:-2px;cursor:text}

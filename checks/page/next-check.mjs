@@ -1844,6 +1844,22 @@ for (const w of [1400, 520, 320]) {
     return [r.loud && r.under && r.fresh === "1new" && r.sw <= r.iw && r.inside && r.title === "17px 700" && r.acts === "Open it*" && !hues, JSON.stringify(r) + (hues ? " hues: " + hues : "")];
   });
 }
+// A question whose options each have a line saying what they do: on its card each option shows its name
+// and, under it, that line, as two parts and never run together, at 1400 and 320 wide.
+for (const w of [1400, 320]) {
+  await test("qparts" + w + ": an option's name and its description are two parts, the description under the name, at " + w + " wide", async () => {
+    const choices = [{ key: "1", label: "report.md", detail: "Write the 40-line hash map explanation to report.md", marked: false }, { key: "2", label: "Chat only", detail: "Answer here and write no file", marked: false }, { key: "3", label: "Type something.", detail: null, marked: false }];
+    await patched({ agents: { b: { needs_you: true, state: "needs-you", question: { certain: true, text: "Where should the explanation go?", context: [], choices, check: "x" } } } });
+    await openProj(keyOf("w2")); await boardOf(w);
+    const r = await ev(`(() => { const c = [...document.querySelectorAll('#board .qcard')].find((x) => x.textContent.includes('Where should the explanation go?')); if (!c) return null;
+      return [...c.querySelectorAll('.opts button')].filter((b) => !/^Open/.test(b.textContent)).map((b) => { const on = b.querySelector('.on'), od = b.querySelector('.od');
+        return { name: on ? on.textContent : b.textContent, said: od ? od.textContent : null, under: !!(on && od) && od.getBoundingClientRect().top >= on.getBoundingClientRect().bottom - 1 }; }); })()`);
+    await picture("qparts-" + w + ".png");
+    await ev(`sessionStorage.removeItem('patch')`);
+    const good = r && r.length === 3 && r[0].name === "report.md" && r[0].said === choices[0].detail && r[0].under && r[1].under && r[2].said === null && r[2].name === "Type something.";
+    return [good, JSON.stringify(r)];
+  });
+}
 // It folds once seen: ten seconds on screen with the window focused, not before; it still waits, so it
 // is then a row on the Board with its Needs-you sign, and the header's "new" goes.
 await test("fold: the loud card folds after ten seconds on screen with the window focused, not before", async () => {
@@ -2363,8 +2379,35 @@ await test("skillstates: rows keep their tags, and can't read, none found, none 
   const good = JSON.stringify([...r.tags].sort()) === '["Everywhere","This project","This project","Waits for trust"]'
     && r.plugins.length === 1 && /^ownless:Has none of its own\. .*no plugins of its own/.test(r.plugins[0])
     && JSON.stringify(r.hooks) === '["none:None found."]' && r.servers.length === 1 && /^trust:Waits for trust:/.test(r.servers[0])
-    && r.tasks.length === 1 && /^cant:Can't read\./.test(r.tasks[0]);
+    && r.tasks.length === 1 && /^cant:Can't read\./.test(r.tasks[0]) && !/from \./.test(r.tasks[0]);
   return [good, JSON.stringify(r)];
+});
+// Two seats of one kind, one whose hooks and tool servers read none and one whose cannot be read: each
+// section shows one state, Can't read, and its words and Unknown do not overlap, narrow or wide.
+await test("onestate: a section one seat cannot read shows Can't read alone, with nothing drawn over its words", async () => {
+  const sec = (id, title, cant) => cant
+    ? { id, title, read_from: "", problem: "Its settings file could not be read.", count: null, items: [], state: "cant_read" }
+    : { id, title, read_from: "its settings files", problem: null, count: 0, items: [], state: "none_found" };
+  const stage = { agents: { a: { kind_name: "Grok Build" }, b: { kind_name: "Grok Build" } },
+    hub: { cost_on: true, plans: [], projects: [], inventories: [
+      { agent: "a", sections: [sec("hooks", "Hooks", false), sec("servers", "Tool servers", false)] },
+      { agent: "b", sections: [sec("hooks", "Hooks", true), sec("servers", "Tool servers", true)] }] } };
+  await ev(`sessionStorage.setItem('patch', ${JSON.stringify(JSON.stringify(stage))})`);
+  const seen = {};
+  for (const w of [1440, 420]) {
+    await hubAt(w);
+    seen[w] = await ev(`(() => { const part = (id) => document.querySelector('[data-section=inv-' + id + ']');
+      const over = (x, y) => { const p = x.getBoundingClientRect(), q = y.getBoundingClientRect(); return p.width > 0 && q.width > 0 && p.left < q.right && q.left < p.right && p.top < q.bottom && q.top < p.bottom; };
+      const one = (id) => { const s = part(id); if (!s) return null; const st = [...s.querySelectorAll('[data-state]')].map((x) => x.dataset.state);
+        const c = s.querySelector('[data-state=cant]'); const b = c && c.querySelector('b'), u = c && c.querySelector('.unkw');
+        return { st, overlap: !!(b && u && over(b, u)) }; };
+      return { hooks: one('hooks'), servers: one('servers') }; })()`);
+    await ev(`(() => { const s = document.querySelector('[data-section=inv-hooks]'); if (s) s.scrollIntoView({ block: 'center' }); })()`);
+    await picture("hub-one-state-" + w + ".png");
+  }
+  await ev(`sessionStorage.removeItem('patch')`); await backToPage();
+  const good = Object.values(seen).every((r) => ["hooks", "servers"].every((id) => r[id] && JSON.stringify(r[id].st) === '["cant"]' && !r[id].overlap));
+  return [good, JSON.stringify(seen)];
 });
 // A "?" note is closed on each visit: opened, then the page loaded again, none is open (hub and page).
 await test("notes: a \"?\" opened on the hub or the page is closed again on the next visit", async () => {
