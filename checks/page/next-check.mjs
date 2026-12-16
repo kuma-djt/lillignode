@@ -2379,7 +2379,7 @@ await test("skillstates: rows keep their tags, and can't read, none found, none 
   const good = JSON.stringify([...r.tags].sort()) === '["Everywhere","This project","This project","Waits for trust"]'
     && r.plugins.length === 1 && /^ownless:Has none of its own\. .*no plugins of its own/.test(r.plugins[0])
     && JSON.stringify(r.hooks) === '["none:None found."]' && r.servers.length === 1 && /^trust:Waits for trust:/.test(r.servers[0])
-    && r.tasks.length === 1 && /^cant:Can't read\./.test(r.tasks[0]);
+    && r.tasks.length === 1 && /^cant:Can't read\./.test(r.tasks[0]) && !/from \./.test(r.tasks[0]);
   return [good, JSON.stringify(r)];
 });
 // Two seats of one kind, one whose hooks and tool servers read none and one whose cannot be read: each

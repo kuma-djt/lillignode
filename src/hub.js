@@ -330,7 +330,7 @@
       const src = [...new Set(parts.map((x) => x.s.read_from).filter(Boolean))].join(" · ");
       const cmd = one && ((kindOf(one).inventory || []).find((x) => x.id === id) || {}).command, acts = [];
       if (cmd && one.running && state.typing) { const b = h("button", "cmd", cmd); b.type = "button"; b.title = "Types " + cmd + " into " + one.name + "'s pane"; b.addEventListener("click", () => sendTo(one, { text: cmd }, "Typing " + cmd + " into " + one.name + "'s pane.", "type " + cmd)); acts.push(b); }
-      const help = "Read from " + src + ". Reading changes nothing." + (cmd ? " " + cmd + " opens its own screen for this." : "")
+      const help = (src ? "Read from " + src + ". " : "") + "Reading changes nothing." + (cmd ? " " + cmd + " opens its own screen for this." : "")
         + (unknown ? " " + parts.filter((x) => x.s.problem).map((x) => (x.agent ? x.agent.name + ": " : "") + x.s.problem).join(" ") : "");
       return section("inv-" + id, title, n, src, () => {
         const out = [];
