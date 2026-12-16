@@ -513,7 +513,10 @@ struct Hub {
     tokens: std::collections::HashMap<AgentKey, Result<u64, String>>,
 }
 
-const FOR_INFORMATION: &str = "[From Lillignode, for your information; nothing to do] ";
+const FOR_INFORMATION: &str = "[From Lillignode, for your information; this note asks nothing of you] ";
+/// Set between Lillignode's held notes and the person's message, so a note
+/// cannot be read as covering what the person asks.
+const PERSON_FOLLOWS: &str = "[End of Lillignode's note. The person's own message follows.]";
 
 /// How long the screen must be still after a paste before its Enter.
 const ENTER_SETTLED: std::time::Duration = std::time::Duration::from_millis(500);
@@ -3633,7 +3636,7 @@ impl<B: AgentBackend> Engine<B> {
             _ => None,
         };
         let text = match &notes_held {
-            Some((lines, joint)) => format!("{}{joint}{text}", lines.join(joint)),
+            Some((lines, joint)) => format!("{}{joint}{PERSON_FOLLOWS}{joint}{text}", lines.join(joint)),
             None => text,
         };
         let typed = text.clone();
@@ -5134,9 +5137,14 @@ mod tests {
         assert!(e.copy(SystemTime::now()).agent(b).unwrap().held.is_empty(), "sent: no longer shown");
         let one: String = got(&sent).into_iter().filter(|(n, _)| *n == 2).map(|(_, t)| t).collect();
         let note = one.find(
-            "[From Lillignode, for your information; nothing to do] The person approved your hand-off to a",
+            "[From Lillignode, for your information; this note asks nothing of you] The person approved your \
+             hand-off to a",
         );
-        assert!(note.is_some_and(|at| one[at..].contains("Next, the tests")), "{one}");
+        // Where the note ends and the person's words start is said plainly, before the person's words.
+        let ends = one.find("[End of Lillignode's note. The person's own message follows.]");
+        let person = one.find("Next, the tests");
+        assert!(note.is_some() && note < ends && ends < person, "{one}");
+        assert!(!one.contains("nothing to do"), "no words that could cover the person's request: {one}");
         // Sent once: the next message carries nothing more. A command carries nothing.
         let _ = e.type_from_page(b, "And the docs".into(), vec![], false).unwrap();
         let all: String = got(&sent).into_iter().filter(|(n, _)| *n == 2).map(|(_, t)| t).collect();
