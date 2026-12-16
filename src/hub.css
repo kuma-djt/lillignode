@@ -219,6 +219,7 @@ button.cmd:hover{background:var(--hover);color:var(--text)}
 .it .who{margin-right:2px}
 .st{font:var(--sm);color:var(--muted);padding:2px 6px}
 .st b{color:var(--text);font-weight:600}
+.st.cant{display:flex;flex-direction:column;align-items:flex-start;gap:2px}
 button.it{width:100%;text-align:left}
 button.it.opens:hover{background:var(--hover)}
 button.it.on{background:var(--sel)}

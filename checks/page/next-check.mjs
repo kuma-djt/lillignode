@@ -2366,6 +2366,33 @@ await test("skillstates: rows keep their tags, and can't read, none found, none 
     && r.tasks.length === 1 && /^cant:Can't read\./.test(r.tasks[0]);
   return [good, JSON.stringify(r)];
 });
+// Two seats of one kind, one whose hooks and tool servers read none and one whose cannot be read: each
+// section shows one state, Can't read, and its words and Unknown do not overlap, narrow or wide.
+await test("onestate: a section one seat cannot read shows Can't read alone, with nothing drawn over its words", async () => {
+  const sec = (id, title, cant) => cant
+    ? { id, title, read_from: "", problem: "Its settings file could not be read.", count: null, items: [], state: "cant_read" }
+    : { id, title, read_from: "its settings files", problem: null, count: 0, items: [], state: "none_found" };
+  const stage = { agents: { a: { kind_name: "Grok Build" }, b: { kind_name: "Grok Build" } },
+    hub: { cost_on: true, plans: [], projects: [], inventories: [
+      { agent: "a", sections: [sec("hooks", "Hooks", false), sec("servers", "Tool servers", false)] },
+      { agent: "b", sections: [sec("hooks", "Hooks", true), sec("servers", "Tool servers", true)] }] } };
+  await ev(`sessionStorage.setItem('patch', ${JSON.stringify(JSON.stringify(stage))})`);
+  const seen = {};
+  for (const w of [1440, 420]) {
+    await hubAt(w);
+    seen[w] = await ev(`(() => { const part = (id) => document.querySelector('[data-section=inv-' + id + ']');
+      const over = (x, y) => { const p = x.getBoundingClientRect(), q = y.getBoundingClientRect(); return p.width > 0 && q.width > 0 && p.left < q.right && q.left < p.right && p.top < q.bottom && q.top < p.bottom; };
+      const one = (id) => { const s = part(id); if (!s) return null; const st = [...s.querySelectorAll('[data-state]')].map((x) => x.dataset.state);
+        const c = s.querySelector('[data-state=cant]'); const b = c && c.querySelector('b'), u = c && c.querySelector('.unkw');
+        return { st, overlap: !!(b && u && over(b, u)) }; };
+      return { hooks: one('hooks'), servers: one('servers') }; })()`);
+    await ev(`(() => { const s = document.querySelector('[data-section=inv-hooks]'); if (s) s.scrollIntoView({ block: 'center' }); })()`);
+    await picture("hub-one-state-" + w + ".png");
+  }
+  await ev(`sessionStorage.removeItem('patch')`); await backToPage();
+  const good = Object.values(seen).every((r) => ["hooks", "servers"].every((id) => r[id] && JSON.stringify(r[id].st) === '["cant"]' && !r[id].overlap));
+  return [good, JSON.stringify(seen)];
+});
 // A "?" note is closed on each visit: opened, then the page loaded again, none is open (hub and page).
 await test("notes: a \"?\" opened on the hub or the page is closed again on the next visit", async () => {
   await hubAt(1400);

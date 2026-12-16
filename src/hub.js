@@ -327,7 +327,7 @@
       if (find && !shown.length) return null;
       const total = known.reduce((n, x) => n + x.s.items.length, 0);
       const n = find ? shown.length + " of " + total : unknown && !total ? "?" : ownless.length === parts.length ? "none" : total + (unknown ? "+?" : "");
-      const src = [...new Set(parts.map((x) => x.s.read_from))].join(" · ");
+      const src = [...new Set(parts.map((x) => x.s.read_from).filter(Boolean))].join(" · ");
       const cmd = one && ((kindOf(one).inventory || []).find((x) => x.id === id) || {}).command, acts = [];
       if (cmd && one.running && state.typing) { const b = h("button", "cmd", cmd); b.type = "button"; b.title = "Types " + cmd + " into " + one.name + "'s pane"; b.addEventListener("click", () => sendTo(one, { text: cmd }, "Typing " + cmd + " into " + one.name + "'s pane.", "type " + cmd)); acts.push(b); }
       const help = "Read from " + src + ". Reading changes nothing." + (cmd ? " " + cmd + " opens its own screen for this." : "")
@@ -351,8 +351,9 @@
         const waiting = known.reduce((k, x) => k + x.s.items.filter((i) => i.waits_for_trust).length, 0);
         if (waiting) out.push(stateLine("trust", "Waits for trust:", waiting + (waiting === 1 ? " is" : " are") + " on disk, and " + (waiting === 1 ? "its" : "their") + " program runs " + (waiting === 1 ? "it" : "them") + " only once you say so in that program."));
         for (const x of ownless) out.push(stateLine("ownless", "Has none of its own.", (scope ? "" : (x.agent ? x.agent.name + ": " : "")) + x.s.none_of_its_own));
-        if (!shown.length && !find && known.length > ownless.length && !known.some((x) => x.s.items.length)) out.push(stateLine("none", "None found.", ""));
-        if (unknown) { const r = h("div", "it st cant"); r.dataset.state = "cant"; r.append(h("b", "", "Can't read."), unknownWord(help)); out.push(r); }
+        // One state for what is not listed: a seat that cannot be read leaves "none found" untrue.
+        if (!unknown && !shown.length && !find && known.length > ownless.length && !known.some((x) => x.s.items.length)) out.push(stateLine("none", "None found.", ""));
+        if (unknown) { const r = h("div", "st cant"); r.dataset.state = "cant"; r.append(h("b", "", "Can't read."), unknownWord(help)); out.push(r); }
         return out;
       }, { acts, help });
     }).concat(one && teams && teams.about ? [filesPart(one)] : []);
