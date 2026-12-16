@@ -1857,12 +1857,13 @@ await test("fold: the loud card folds after ten seconds on screen with the windo
 });
 // The Board's motions, watched in the page while one plays: what it animates, for how long and on what
 // curve, the colours and shadow it shows, how far it moves, and whether anything else on the page moves or
-// starts to move meanwhile. `during(el)` runs once, on its first frame, to act while it plays.
-const WATCH_MOTION = `window.__watchMotion = async (el, ms, during) => {
+// starts to move meanwhile (in `scope`, else the whole page). `during(el)` runs once, on its first frame,
+// to act while it plays.
+const WATCH_MOTION = `window.__watchMotion = async (el, ms, during, scope) => {
   const frame = () => new Promise((d) => requestAnimationFrame(() => d()));
   const mine = (e) => el.contains(e) || e === el;
   // Not the motion: every element drawn, but the agents' own screens and the signs that turn.
-  const list = [...document.body.querySelectorAll('*')].filter((e) => !mine(e) && !e.closest('#term, .sg.work, .sg.start, .gnomes') && e.getClientRects().length);
+  const list = [...(scope || document.body).querySelectorAll('*')].filter((e) => !mine(e) && !e.closest('#term, .sg.work, .sg.start, .gnomes') && e.getClientRects().length);
   const where = () => list.filter((e) => document.contains(e)).map((e) => { const r = e.getBoundingClientRect(); return [e, [r.x, r.y, r.width, r.height].map(Math.round).join()]; });
   // One frame first: the rest of the page that this card's arrival changes (the header's count) is drawn.
   await frame();
@@ -1949,6 +1950,57 @@ await test("land: a finished card lands and settles, moves nothing else, takes a
   const r = { tokens, wide: OWN_LOOK(wide, want, tokens), narrow: OWN_LOOK(narrow, want, tokens), press: press.during, still: still.names, counted: [wide.others, narrow.others] };
   const good = !wide.not && !narrow.not && r.wide.length === 0 && r.narrow.length === 0 && press.during && press.during.playing && press.during.onButton && press.during.open
     && still.names && Object.keys(still.names).length === 0 && wide.others > 50 && narrow.others > 20;
+  return [good, JSON.stringify(r)];
+});
+// Accept answers the press with a tick, once Lillignode has the answer, and the record closes as it ends.
+// The button keeps its size and nothing else in the record moves; Esc is taken while it plays; with
+// reduced motion there is no tick and the record closes at once. Desktop and phone width.
+await test("tick: Accept draws a tick, then the record closes; nothing else moves, Esc is taken as it plays, none under reduced motion", async () => {
+  await ev(`(async () => { const s = (await (await fetch('state', { cache: 'no-store' })).json()).state;
+    for (const c of s.handoffs.cards.filter((x) => x.extra && x.extra.finished && x.state === 'waiting'))
+      await fetch('handoff', { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: s.handoffs.token, action: 'accept', id: c.id, check: c.check }) }); })()`);
+  await ev(WATCH_MOTION);
+  const tokens = await TOKENS();
+  await openProj(keyOf("w2"));
+  const accept = async (title, during) => {
+    const not = await fromTr(rec(title)); if (not) return { not };
+    // Its own landing over, Open it, then Accept pressed where it is drawn.
+    await sleep(parseFloat(tokens["--m-settle"]) || 0);
+    return ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)), frame = () => new Promise((d) => requestAnimationFrame(() => d()));
+      const card = [...document.querySelectorAll('#board .card.loud')].find((x) => x.textContent.includes(${JSON.stringify(title)}));
+      if (!card) return { none: document.getElementById('board').innerText.slice(0, 200) };
+      [...card.querySelectorAll('.acts button')].find((b) => b.textContent === 'Open it').click(); await wait(300);
+      const rv = document.getElementById('review'), sheet = rv.querySelector('.sheet');
+      const ok = [...rv.querySelectorAll('.acts button')].find((b) => b.textContent === 'Accept');
+      if (!ok) return { noAccept: rv.innerText.slice(0, 200) };
+      const size = () => { const r = ok.getBoundingClientRect(); return [r.width, r.height].map(Math.round).join(); };
+      const out = { size: size() }; const t = performance.now();
+      const r = ok.getBoundingClientRect(), hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); hit.click();
+      while (!ok.classList.contains('ticked') && !rv.hidden && performance.now() - t < 2000) await frame();
+      out.answeredMs = Math.round(performance.now() - t); out.ticked = ok.classList.contains('ticked'); out.closedAtOnce = rv.hidden;
+      if (out.ticked) { out.sizeNow = size(); out.m = await window.__watchMotion(ok, ${parseFloat(tokens["--m-tick"]) || 0} - 40, ${during || "null"}, sheet); }
+      for (let i = 0; i < 60 && !rv.hidden; i++) await frame();
+      out.closedMs = Math.round(performance.now() - t);
+      out.onBoard = [...document.querySelectorAll('#board .card.loud')].some((x) => x.textContent.includes(${JSON.stringify(title)}));
+      return out; })()`);
+  };
+  const want = { tick: "--m-tick" };
+  const copper = ["rgb(193, 123, 62)", "rgb(17, 18, 20)"];
+  const looks = (a) => (a && a.m ? OWN_LOOK({ ...a.m, ownColours: copper }, want, tokens) : ["no tick"]);
+  await boardOf(1400);
+  const wide = await accept("Tick wide");
+  await boardOf(390);
+  const narrow = await accept("Tick narrow");
+  await boardOf(1400);
+  const esc = await accept("Tick esc", `() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); return document.getElementById('review').hidden; }`);
+  await motion("reduce");
+  const still = await accept("Tick still");
+  await motion("no-preference");
+  const tick = parseFloat(tokens["--m-tick"]);
+  const r = { tokens, wide: looks(wide), narrow: looks(narrow), esc: esc.m ? esc.m.during : null, still, w: { ...wide, m: undefined }, n: { ...narrow, m: undefined } };
+  const fine = (a) => a && a.ticked && a.size === a.sizeNow && a.answeredMs < 1000 && a.closedMs >= tick && a.closedMs < tick + 600 && !a.onBoard;
+  const good = r.wide.length === 0 && r.narrow.length === 0 && fine(wide) && fine(narrow) && esc.m && esc.m.during === true
+    && still && !still.ticked && still.closedAtOnce && !still.onBoard;
   return [good, JSON.stringify(r)];
 });
 const headOf = async (name, dir) => { await openProj(keyOf(dir)); const at = await rowAt(name); if (at) await mouse(at.x, at.y); await sleep(900); return ev(`document.getElementById('chead').innerText`); };
