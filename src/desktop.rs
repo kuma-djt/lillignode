@@ -86,10 +86,81 @@ pub fn file_command(file: &Path, os: &str) -> (PathBuf, Vec<String>) {
     }
 }
 
-/// Opens a file with its own program. Lillignode does not wait for it, and
-/// nothing it says reaches the screen. The caller has checked the file.
+/// Whether a file is a web page, which opens in the person's browser.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn is_web_page(file: &Path) -> bool {
+    file.extension().is_some_and(|e| e.eq_ignore_ascii_case("html") || e.eq_ignore_ascii_case("htm"))
+}
+
+/// The program and arguments that open `file` in the browser whose own
+/// open command is `open` (as Windows keeps it for the browser chosen for
+/// web addresses: `"C:\...\chrome.exe" --single-argument %1`). The file
+/// takes the place of `%1`, or goes last; no shell between.
+pub fn browser_open_command(open: &str, file: &str) -> Option<(PathBuf, Vec<String>)> {
+    let mut words: Vec<String> = Vec::new();
+    let (mut word, mut quoted, mut any) = (String::new(), false, false);
+    for c in open.trim().chars() {
+        match c {
+            '"' => (quoted, any) = (!quoted, true),
+            c if c.is_whitespace() && !quoted => {
+                if any {
+                    words.push(std::mem::take(&mut word));
+                }
+                any = false;
+            }
+            c => (word.push(c), any = true).1,
+        }
+    }
+    if any {
+        words.push(word);
+    }
+    let mut words = words.into_iter();
+    let program = PathBuf::from(words.next().filter(|p| !p.is_empty())?);
+    if !program.is_absolute() {
+        return None;
+    }
+    let mut args: Vec<String> = Vec::new();
+    let mut placed = false;
+    for w in words {
+        if w.contains("%1") || w.contains("%L") || w.contains("%l") {
+            args.push(w.replace("%1", file).replace("%L", file).replace("%l", file));
+            placed = true;
+        } else if !w.starts_with('%') {
+            args.push(w);
+        }
+    }
+    if !placed {
+        args.push(file.to_string());
+    }
+    Some((program, args))
+}
+
+/// On Windows, the open command of the browser the person chose for web
+/// addresses: a web page goes there, not to whatever program `.html` files
+/// were last given to (Word, on one machine).
+#[cfg(windows)]
+fn chosen_browser() -> Option<String> {
+    use windows_sys::Win32::System::Registry::{HKEY_CLASSES_ROOT, HKEY_CURRENT_USER};
+    let choice = r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations";
+    let prog = ["https", "http"].iter().find_map(|scheme| {
+        crate::local::registry_text(HKEY_CURRENT_USER, &format!(r"{choice}\{scheme}\UserChoice"), "ProgId")
+    })?;
+    crate::local::registry_text(HKEY_CLASSES_ROOT, &format!(r"{prog}\shell\open\command"), "")
+}
+
+/// Opens a file with its own program, and a web page in the person's
+/// browser. Lillignode does not wait for it, and nothing it says reaches the
+/// screen. The caller has checked the file.
 pub fn open_file(file: &Path) -> Result<(), String> {
-    let (program, args) = file_command(file, std::env::consts::OS);
+    #[cfg(windows)]
+    let browser = is_web_page(file)
+        .then(chosen_browser)
+        .flatten()
+        .and_then(|open| browser_open_command(&open, &plain_path(file).display().to_string()));
+    // Elsewhere the system's own opener gives a web page to the browser.
+    #[cfg(not(windows))]
+    let browser: Option<(PathBuf, Vec<String>)> = None;
+    let (program, args) = browser.unwrap_or_else(|| file_command(file, std::env::consts::OS));
     crate::private::not_from_here(&mut Command::new(&program))
         .args(&args)
         .stdin(Stdio::null())
@@ -506,6 +577,32 @@ mod tests {
             (PathBuf::from("open"), vec!["/w/a.md".to_string()])
         );
         assert_eq!(file_command(Path::new("/w/a.md"), "linux").0, PathBuf::from("xdg-open"));
+    }
+
+    /// A web page goes to the browser chosen for web addresses, by that browser's own open command,
+    /// whatever program .html files were given to; the page takes the place of %1, as one argument.
+    #[test]
+    fn a_web_page_opens_in_the_chosen_browser_by_its_own_command() {
+        assert!(is_web_page(Path::new(r"C:\w\report.HTML")) && is_web_page(Path::new("a.htm")));
+        assert!(!is_web_page(Path::new("a.md")) && !is_web_page(Path::new("html")));
+        let page = r"C:\work\a b\report.html";
+        let chrome = r#""C:\Program Files\Google\Chrome\Application\chrome.exe" --single-argument %1"#;
+        let edge = r#""C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe" --single-argument %1"#;
+        let firefox = r#""C:\Program Files\Mozilla Firefox\firefox.exe" -osint -url "%1""#;
+        assert_eq!(
+            browser_open_command(chrome, page),
+            Some((
+                PathBuf::from(r"C:\Program Files\Google\Chrome\Application\chrome.exe"),
+                vec!["--single-argument".to_string(), page.to_string()]
+            ))
+        );
+        assert_eq!(browser_open_command(edge, page).unwrap().1, ["--single-argument", page]);
+        assert_eq!(browser_open_command(firefox, page).unwrap().1, ["-osint", "-url", page]);
+        // No %1: the page goes last. Another %word is left out, never passed on.
+        assert_eq!(browser_open_command(r#""C:\b\b.exe" %*"#, page).unwrap().1, [page]);
+        // Not a whole path to a program: not run.
+        assert_eq!(browser_open_command("browser.exe %1", page), None);
+        assert_eq!(browser_open_command("", page), None);
     }
 
     #[test]

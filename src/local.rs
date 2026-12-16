@@ -188,52 +188,58 @@ fn with_more_folders(now: &std::ffi::OsStr, more: Vec<PathBuf>) -> Option<std::f
     (folders.len() > before).then(|| std::env::join_paths(folders).ok()).flatten()
 }
 
+/// A registry value as text, its %NAMES% filled in. `name` "" is the key's own value.
+#[cfg(windows)]
+pub(crate) fn registry_text(
+    root: windows_sys::Win32::System::Registry::HKEY,
+    key: &str,
+    name: &str,
+) -> Option<String> {
+    use windows_sys::Win32::System::Registry::{RegGetValueW, RRF_RT_REG_SZ};
+    let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+    let (key, name) = (wide(key), wide(name));
+    let mut bytes: u32 = 0;
+    // SAFETY: both names end in a nul; the first call only measures.
+    let first = unsafe {
+        RegGetValueW(
+            root,
+            key.as_ptr(),
+            name.as_ptr(),
+            RRF_RT_REG_SZ,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+            &mut bytes,
+        )
+    };
+    if first != 0 || bytes == 0 {
+        return None;
+    }
+    let mut buf = vec![0u16; (bytes as usize).div_ceil(2) + 1];
+    let mut size = (buf.len() * 2) as u32;
+    // SAFETY: buf holds `size` bytes, as said.
+    let got = unsafe {
+        RegGetValueW(
+            root,
+            key.as_ptr(),
+            name.as_ptr(),
+            RRF_RT_REG_SZ,
+            std::ptr::null_mut(),
+            buf.as_mut_ptr().cast(),
+            &mut size,
+        )
+    };
+    if got != 0 {
+        return None;
+    }
+    let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    Some(String::from_utf16_lossy(&buf[..end]))
+}
+
 /// The folders a new terminal's PATH would have that this program's may not.
 #[cfg(windows)]
 fn new_terminal_folders() -> Vec<PathBuf> {
-    use windows_sys::Win32::System::Registry::{
-        RegGetValueW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RRF_RT_REG_SZ,
-    };
-    // A value as text, its %NAMES% filled in (RRF_RT_REG_SZ expands REG_EXPAND_SZ).
-    fn read(root: HKEY, key: &str) -> Option<String> {
-        let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
-        let (key, name) = (wide(key), wide("Path"));
-        let mut bytes: u32 = 0;
-        // SAFETY: both names end in a nul; the first call only measures.
-        let first = unsafe {
-            RegGetValueW(
-                root,
-                key.as_ptr(),
-                name.as_ptr(),
-                RRF_RT_REG_SZ,
-                std::ptr::null_mut(),
-                std::ptr::null_mut(),
-                &mut bytes,
-            )
-        };
-        if first != 0 || bytes == 0 {
-            return None;
-        }
-        let mut buf = vec![0u16; (bytes as usize).div_ceil(2) + 1];
-        let mut size = (buf.len() * 2) as u32;
-        // SAFETY: buf holds `size` bytes, as said.
-        let got = unsafe {
-            RegGetValueW(
-                root,
-                key.as_ptr(),
-                name.as_ptr(),
-                RRF_RT_REG_SZ,
-                std::ptr::null_mut(),
-                buf.as_mut_ptr().cast(),
-                &mut size,
-            )
-        };
-        if got != 0 {
-            return None;
-        }
-        let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
-        Some(String::from_utf16_lossy(&buf[..end]))
-    }
+    use windows_sys::Win32::System::Registry::{HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE};
+    let read = |root: HKEY, key: &str| registry_text(root, key, "Path");
     let machine = read(HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment");
     let user = read(HKEY_CURRENT_USER, "Environment");
     [machine, user]
