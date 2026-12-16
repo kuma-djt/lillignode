@@ -229,7 +229,6 @@ impl Entry {
     }
 }
 
-/// `text` with every control character shown as a space.
 /// Why a name cannot be an agent's, or None. A name is a word or a few on
 /// one line: the crew and hand-offs address agents by it.
 pub fn bad_name(name: &str) -> Option<String> {
@@ -255,6 +254,7 @@ pub fn bad_name(name: &str) -> Option<String> {
 /// The longest name an agent may be given.
 pub const NAME_MAX: usize = 40;
 
+/// `text` with every control character shown as a space.
 pub fn printable(text: &str) -> String {
     text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect()
 }
