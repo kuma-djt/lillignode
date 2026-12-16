@@ -9,6 +9,10 @@
   --faint:rgba(var(--rgb),.06); --muted:rgba(var(--rgb),.6); --dim:rgba(var(--rgb),.4);
   --s1:4px; --s2:8px; --s3:12px; --s4:16px; --s5:24px; --s6:32px; --r-sm:6px; --r-md:8px;
   --ease:cubic-bezier(.2,.8,.2,1);
+  /* The Board's motions, named once: each one's length and their one curve (it eases out and never
+     overshoots). The page's script reads its lengths here too. Reduced motion turns them all off. */
+  --m-curve:var(--ease);
+  --m-land:320ms; --m-settle:1600ms; --m-tick:260ms; --m-swap:180ms;
   --ui:"Segoe UI Variable Text","Segoe UI Variable","Segoe UI",system-ui,sans-serif;
   --mono:"Cascadia Mono","Cascadia Code",Consolas,monospace;
   /* The pixel gnome's tokens (pass 7, item 10): the sprite file names only these. */
@@ -216,6 +220,20 @@ textarea.quote{width:100%;min-height:96px;resize:vertical;border-top:0;border-ri
 .board .empty{color:var(--muted);padding:var(--s3) 0}
 .card.arrive{animation:arrive .24s var(--ease)}
 @keyframes arrive{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+/* Finished work lands: it rises into its place, its ground and edge lighter at first, then settles to the
+   card's own. Only the card moves; nothing is pushed while it plays. */
+.card.loud.land{animation:land var(--m-land) var(--m-curve),settle var(--m-settle) var(--m-curve)}
+@keyframes land{from{opacity:0;transform:translateY(12px)}}
+@keyframes settle{from{background-color:rgba(var(--rgb),.12);border-color:rgba(var(--rgb),.5)}}
+/* Accept, once Lillignode has it: a tick draws in over the button's word, in the button's own colour, and
+   the record closes as it ends. The button keeps its size. */
+.btn.ticked{position:relative;color:transparent}
+.btn.ticked .tick{position:absolute;left:50%;top:50%;margin:-8px 0 0 -8px;color:var(--ground)}
+.btn.ticked .tick path{stroke-dasharray:1;animation:tick var(--m-tick) var(--m-curve)}
+@keyframes tick{from{stroke-dashoffset:1}}
+/* Another agent shown: its name in the pane's header fades in. */
+#chead .nm.swap{animation:swap var(--m-swap) var(--m-curve)}
+@keyframes swap{from{opacity:0}}
 
 /* tabs (phone) */
 .tabs{height:56px;flex:none;display:grid;grid-template-columns:1fr 1fr;border-top:1px solid var(--line);background:var(--side)}

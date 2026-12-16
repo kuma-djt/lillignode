@@ -1855,31 +1855,234 @@ await test("fold: the loud card folds after ten seconds on screen with the windo
   await send("Emulation.setFocusEmulationEnabled", { enabled: false });
   return [start.loud && start.fresh && five.loud && !after.loud && after.row === true && !after.fresh, JSON.stringify({ start, five, after })];
 });
-// The arrival slides in (240 ms), and not at all under reduced motion.
-await test("still: a loud card slides in, and does not under reduced motion", async () => {
+// The Board's motions, watched in the page while one plays (on `el`, or on each of a list, the first
+// sampled for its look): what it animates, for how long and on what curve, the colours and shadow it
+// shows, how far it moves, and whether anything else (in `scope`, else the whole page) moves or starts to
+// move meanwhile. `during(el)` runs once, on its first frame, to act while it plays.
+const WATCH_MOTION = `window.__watchMotion = async (el, ms, during, scope) => {
+  const frame = () => new Promise((d) => requestAnimationFrame(() => d()));
+  const els = [].concat(el); el = els[0];
+  const mine = (e) => els.some((x) => x.contains(e));
+  // Not the motion: every element drawn, but the agents' own screens and the signs that turn.
+  const list = [...(scope || document.body).querySelectorAll('*')].filter((e) => !mine(e) && !e.closest('#term, .sg.work, .sg.start, .gnomes') && e.getClientRects().length);
+  const where = () => list.filter((e) => document.contains(e)).map((e) => { const r = e.getBoundingClientRect(); return [e, [r.x, r.y, r.width, r.height].map(Math.round).join()]; });
+  // What was already playing is noted now, before the browser draws: a motion that starts on the next
+  // frame (a card moved in the page playing its own again) counts as started.
+  const before = new Set(document.getAnimations());
+  // One frame first: the rest of the page that this card's arrival changes (the header's count) is drawn.
+  await frame();
+  const first = new Map(where());
+  // Anything added to or taken off the page outside the motion meanwhile: a move after it is that change's, not the motion's.
+  const outside = new Set(), ob = new MutationObserver((recs) => { for (const r of recs) if (r.type === 'childList' && !mine(r.target) && !r.target.closest('#term') && [...r.addedNodes, ...r.removedNodes].some((n) => n.nodeType === 1)) outside.add(r.target.tagName.toLowerCase() + (r.target.id ? '#' + r.target.id : '.' + r.target.className)); });
+  ob.observe(scope || document.body, { childList: true, subtree: true });
+  const out = { names: {}, colours: new Set(), shadow: new Set(), lowest: 0, started: new Set(), moved: new Set(), others: list.length };
+  const box = () => { const r = el.getBoundingClientRect(); return [r.width, r.height].map(Math.round).join(); };
+  // What inside it changed size, if it did: the reason anything after it moved.
+  const parts = () => new Map([...el.querySelectorAll('*')].map((e) => { const r = e.getBoundingClientRect(); return [e, Math.round(r.width) + 'x' + Math.round(r.height)]; }));
+  const parts0 = parts(); out.size = [box()];
+  const look = () => { if (!el.getClientRects().length) return; out.size.push(box()); if (out.size[0] !== box()) out.inside = [...parts()].filter(([e, v]) => parts0.get(e) !== v).map(([e, v]) => e.tagName.toLowerCase() + '.' + e.className + ' ' + (parts0.get(e) || 'new') + ' to ' + v).slice(0, 6); for (const [e, r] of where()) if (first.get(e) !== r) out.moved.add(e.tagName.toLowerCase() + '.' + e.className + ' ' + first.get(e) + ' to ' + r + ' at ' + Math.round(performance.now() - t0)); };
+  const t0 = performance.now(); let looked = false;
+  for (let n = 0; performance.now() - t0 < ms; n++) {
+    for (const a of document.getAnimations()) {
+      const t = a.effect && a.effect.target; if (!t) continue;
+      if (mine(t)) { const k = a.effect.getKeyframes(); out.names[a.animationName || a.transitionProperty] = { ms: Number(a.effect.getTiming().duration), easing: (k[0] && k[0].easing) || a.effect.getTiming().easing,
+        props: [...new Set(k.flatMap((f) => Object.keys(f)).filter((x) => !['offset', 'computedOffset', 'easing', 'composite'].includes(x)))] }; }
+      else if (!before.has(a) && a.effect.getTiming().iterations !== Infinity) out.started.add((a.animationName || a.transitionProperty) + ' on ' + t.tagName.toLowerCase() + '.' + t.className);
+    }
+    const cs = getComputedStyle(el);
+    out.colours.add(cs.backgroundColor); out.colours.add(cs.borderTopColor); out.shadow.add(cs.boxShadow + ' ' + cs.filter);
+    if (cs.transform !== 'none') out.lowest = Math.min(out.lowest, new DOMMatrixReadOnly(cs.transform).m42);
+    if (n === 0 && during) out.during = await during(el);
+    if (!looked && performance.now() - t0 > ms / 3) { looked = true; look(); }
+    await frame();
+  }
+  look(); ob.disconnect();
+  out.pageChanged = [...outside].slice(0, 4);
+  return { ...out, colours: [...out.colours], shadow: [...out.shadow], started: [...out.started], moved: [...out.moved].slice(0, 8) };
+}`;
+// The named lengths and the curve, as the page's style sheet holds them.
+const TOKENS = () => ev(`(() => { const cs = getComputedStyle(document.documentElement); const out = {};
+  for (const n of ['--m-curve', '--m-land', '--m-settle', '--m-tick', '--m-swap']) out[n] = cs.getPropertyValue(n).trim(); return out; })()`);
+// Still Lillignode: only the cream at an opacity (or nothing), no shadow or filter that comes and goes, a
+// curve that never overshoots, never moved past its place, and each motion as long as its named length.
+// Nothing else moves: it animates only what cannot move another box, and, where the rest of the page held
+// still meanwhile, nothing else on it moved.
+const OWN_LOOK = (m, want, tokens) => {
+  const bad = [];
+  const ms = (v) => parseFloat(v);
+  for (const [name, token] of Object.entries(want)) {
+    const got = m.names[name];
+    if (!got) { bad.push(name + " did not play"); continue; }
+    if (got.ms !== ms(tokens[token])) bad.push(name + " is " + got.ms + " ms, not " + token);
+    const y = (got.easing.match(/^cubic-bezier\(([^)]+)\)$/) || [0, ""])[1].split(",").map(Number);
+    if (y.length !== 4 || [y[1], y[3]].some((v) => v < 0 || v > 1)) bad.push(name + " has a curve that overshoots: " + got.easing);
+    // Only what cannot move another box: opacity, a transform of its own, colours, a line's dash.
+    const moves = (got.props || []).filter((x) => !/^(opacity|transform|backgroundColor|border\w*Color|color|strokeDashoffset)$/.test(x));
+    if (moves.length) bad.push(name + " animates " + moves.join(", "));
+  }
+  for (const n of Object.keys(m.names)) if (!(n in want)) bad.push("also played: " + n);
+  if (m.inside) bad.push("it changed size inside: " + m.inside.join(", "));
+  for (const c of m.colours) if (!/^rgba?\(236, 236, 238(, [\d.]+)?\)$/.test(c) && c !== "rgba(0, 0, 0, 0)" && !(m.ownColours || []).includes(c)) bad.push("colour " + c);
+  if (m.shadow.length > 1) bad.push("shadow or filter changed: " + m.shadow.join(" / "));
+  if (m.lowest < 0) bad.push("moved " + m.lowest + " px past its place");
+  if (m.started.length) bad.push("started elsewhere: " + m.started.join(", "));
+  // Moves are the motion's only while nothing else on the page was added or taken off meanwhile.
+  if (m.moved.length && !m.pageChanged.length) bad.push("moved elsewhere: " + m.moved.join(", "));
+  return bad;
+};
+// Finished work lands: it catches the eye, then settles. At desktop and phone width; nothing else moves; a
+// press on it is taken while it plays; with reduced motion it does not play.
+await test("land: a finished card lands and settles, moves nothing else, takes a press as it plays, and is still under reduced motion", async () => {
   // At most five cards wait for the person at once; earlier checks' finished records are accepted first to make room.
   await ev(`(async () => { const s = (await (await fetch('state', { cache: 'no-store' })).json()).state;
     for (const c of s.handoffs.cards.filter((x) => x.extra && x.extra.finished && x.state === 'waiting'))
       await fetch('handoff', { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: s.handoffs.token, action: 'accept', id: c.id, check: c.check }) }); })()`);
-  await openProj(keyOf("w2")); await boardOf(1400);
-  // The card's animation is read the moment it is first drawn: the Board is drawn again at each
-  // change, and a card drawn again has already arrived, so a later look could miss its slide.
-  const arrive = async (title) => {
-    await ev(`(() => { window.firstDrawn = null; const board = document.getElementById('board');
-      const look = () => { if (window.firstDrawn) return; const c = [...board.querySelectorAll('.card.loud')].find((x) => x.textContent.includes(${JSON.stringify(title)}));
-        if (c) { const cs = getComputedStyle(c); window.firstDrawn = { name: cs.animationName, ms: cs.animationDuration }; } };
-      new MutationObserver(look).observe(board, { childList: true, subtree: true }); })()`);
+  await ev(WATCH_MOTION);
+  const tokens = await TOKENS();
+  const long = parseFloat(tokens["--m-settle"]) + 150;
+  await openProj(keyOf("w2"));
+  // The card is watched from the moment it is first drawn, before the browser shows it.
+  const land = async (title, during) => {
+    await ev(`(() => { window.__landed = null; const board = document.getElementById('board');
+      const ob = new MutationObserver(() => { const c = [...board.querySelectorAll('.card.loud')].find((x) => x.textContent.includes(${JSON.stringify(title)}));
+        if (c) { ob.disconnect(); window.__landed = window.__watchMotion(c, ${long}, ${during || "null"}); } });
+      ob.observe(board, { childList: true, subtree: true }); })()`);
     const not = await fromTr(rec(title)); if (not) return { not };
     return ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms));
-      for (let i = 0; i < 100 && !window.firstDrawn; i++) await wait(100);
-      if (!window.firstDrawn) return { none: true, board: document.getElementById('board').innerText.slice(0, 200), on: (await (await fetch('state', { cache: 'no-store' })).json()).state.handoffs.cards.filter((x) => x.words.includes(${JSON.stringify(title)})).map((x) => [x.state, x.to, x.extra && x.extra.finished && x.extra.finished.waits]) };
-      return window.firstDrawn; })()`);
+      for (let i = 0; i < 100 && !window.__landed; i++) await wait(100);
+      return window.__landed ? await window.__landed : { none: document.getElementById('board').innerText.slice(0, 200) }; })()`);
   };
-  const moving = await arrive("Slide rule");
+  const want = { land: "--m-land", settle: "--m-settle" };
+  await boardOf(1400);
+  const wide = await land("Land wide");
+  await boardOf(390);
+  const narrow = await land("Land narrow");
+  await boardOf(1400);
+  // Open it, pressed where it is drawn on the motion's first frame: the record opens in that same press.
+  const press = await land("Land press", `(el) => { const b = [...el.querySelectorAll('.acts button')].find((x) => x.textContent === 'Open it');
+    const r = b.getBoundingClientRect(), hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);
+    const playing = el.getAnimations().some((a) => a.playState === 'running'); (hit.closest('button') || hit).click();
+    return { playing, onButton: hit.closest('button') === b, open: !document.getElementById('review').hidden }; }`);
+  await ev(`document.getElementById('review').hidden = true`);
+  // At most five finished records wait at once: room is made before each of the two still ones.
+  const room = () => ev(`(async () => { const s = (await (await fetch('state', { cache: 'no-store' })).json()).state;
+    for (const c of s.handoffs.cards.filter((x) => x.extra && x.extra.finished && x.state === 'waiting'))
+      await fetch('handoff', { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: s.handoffs.token, action: 'accept', id: c.id, check: c.check }) }); })()`);
   await motion("reduce");
-  const still = await arrive("Still rule");
+  await room();
+  const still = await land("Land still");
+  // The same arrival at phone width with no motion: what moves then is not the motion's doing.
+  await boardOf(390);
+  await room();
+  const narrowStill = await land("Land still narrow");
+  await boardOf(1400);
   await motion("no-preference");
-  return [moving.name === "arrive" && moving.ms === "0.24s" && still.name === "none", JSON.stringify({ moving, still })];
+  // Played once: no card keeps a motion's class after it, so a card moved in the page later does not play it again.
+  const leftOn = await ev(`[...document.querySelectorAll('#board .land, #board .arrive')].map((c) => c.className)`);
+  const r = { tokens, leftOn, wide: OWN_LOOK(wide, want, tokens), narrow: OWN_LOOK(narrow, want, tokens), press: press.during, still: still.names || still, counted: [wide.others, narrow.others], changed: [wide.pageChanged, narrow.pageChanged],
+    stillNarrow: { not: narrowStill.not, moved: narrowStill.moved } };
+  const good = !wide.not && !narrow.not && r.wide.length === 0 && r.narrow.length === 0 && press.during && press.during.playing && press.during.onButton && press.during.open
+    && still.names && Object.keys(still.names).length === 0 && wide.others > 50 && narrow.others > 20
+    // At least one of the two watched with the rest of the page holding still, so "moved" was looked at.
+    && (!wide.pageChanged.length || !narrow.pageChanged.length) && leftOn.length === 0;
+  return [!!good, JSON.stringify(r)];
+});
+// Accept answers the press with a tick, once Lillignode has the answer, and the record closes as it ends.
+// The button keeps its size and nothing else in the record moves; Esc is taken while it plays; with
+// reduced motion there is no tick and the record closes at once. Desktop and phone width.
+await test("tick: Accept draws a tick, then the record closes; nothing else moves, Esc is taken as it plays, none under reduced motion", async () => {
+  await ev(`(async () => { const s = (await (await fetch('state', { cache: 'no-store' })).json()).state;
+    for (const c of s.handoffs.cards.filter((x) => x.extra && x.extra.finished && x.state === 'waiting'))
+      await fetch('handoff', { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: s.handoffs.token, action: 'accept', id: c.id, check: c.check }) }); })()`);
+  await ev(WATCH_MOTION);
+  const tokens = await TOKENS();
+  await openProj(keyOf("w2"));
+  const accept = async (title, during) => {
+    const not = await fromTr(rec(title)); if (not) return { not };
+    // Its own landing over, Open it, then Accept pressed where it is drawn.
+    await sleep(parseFloat(tokens["--m-settle"]) || 0);
+    return ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)), frame = () => new Promise((d) => requestAnimationFrame(() => d()));
+      const card = [...document.querySelectorAll('#board .card.loud')].find((x) => x.textContent.includes(${JSON.stringify(title)}));
+      if (!card) return { none: document.getElementById('board').innerText.slice(0, 200) };
+      [...card.querySelectorAll('.acts button')].find((b) => b.textContent === 'Open it').click(); await wait(300);
+      const rv = document.getElementById('review'), sheet = rv.querySelector('.sheet');
+      const ok = [...rv.querySelectorAll('.acts button')].find((b) => b.textContent === 'Accept');
+      if (!ok) return { noAccept: rv.innerText.slice(0, 200) };
+      const size = () => { const r = ok.getBoundingClientRect(); return [r.width, r.height].map(Math.round).join(); };
+      const out = { size: size() }; const t = performance.now();
+      const r = ok.getBoundingClientRect(), hit = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2); hit.click();
+      while (!ok.classList.contains('ticked') && !rv.hidden && performance.now() - t < 2000) await frame();
+      out.answeredMs = Math.round(performance.now() - t); out.ticked = ok.classList.contains('ticked'); out.closedAtOnce = rv.hidden;
+      if (out.ticked) { out.sizeNow = size(); out.m = await window.__watchMotion(ok, ${parseFloat(tokens["--m-tick"]) || 0} - 40, ${during || "null"}, sheet); }
+      for (let i = 0; i < 60 && !rv.hidden; i++) await frame();
+      out.closedMs = Math.round(performance.now() - t);
+      out.onBoard = [...document.querySelectorAll('#board .card.loud')].some((x) => x.textContent.includes(${JSON.stringify(title)}));
+      return out; })()`);
+  };
+  const want = { tick: "--m-tick" };
+  const copper = ["rgb(193, 123, 62)", "rgb(17, 18, 20)"];
+  const looks = (a) => (a && a.m ? OWN_LOOK({ ...a.m, ownColours: copper }, want, tokens) : ["no tick"]);
+  await boardOf(1400);
+  const wide = await accept("Tick wide");
+  await boardOf(390);
+  const narrow = await accept("Tick narrow");
+  await boardOf(1400);
+  const esc = await accept("Tick esc", `() => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); return document.getElementById('review').hidden; }`);
+  await motion("reduce");
+  const still = await accept("Tick still");
+  await motion("no-preference");
+  const tick = parseFloat(tokens["--m-tick"]);
+  const r = { tokens, wide: looks(wide), narrow: looks(narrow), esc: esc.m ? esc.m.during : null, still, w: { ...wide, m: undefined }, n: { ...narrow, m: undefined }, changed: [wide.m && wide.m.pageChanged, narrow.m && narrow.m.pageChanged] };
+  const fine = (a) => a && a.ticked && a.size === a.sizeNow && a.answeredMs < 1000 && a.closedMs >= tick && a.closedMs < tick + 600 && !a.onBoard;
+  const good = r.wide.length === 0 && r.narrow.length === 0 && fine(wide) && fine(narrow) && esc.m && esc.m.during === true
+    && still && !still.ticked && still.closedAtOnce && !still.onBoard && (!wide.m.pageChanged.length || !narrow.m.pageChanged.length);
+  return [!!good, JSON.stringify(r)];
+});
+// Switching agents: the name in the pane's header fades in (the message box's "Message <agent>" changes
+// at once: browsers play no motion on a placeholder); the Working arc in the header stays the same element
+// and goes on turning; letters typed as it plays reach the message box; nothing else moves; with reduced
+// motion it does not play. Desktop and phone width.
+await test("swap: another agent's name fades in, the Working arc is kept, typing is taken as it plays", async () => {
+  await ev(WATCH_MOTION);
+  const tokens = await TOKENS();
+  const swap = parseFloat(tokens["--m-swap"]) || 0;
+  await openProj(keyOf("w3"));
+  await ev(`(() => { document.getElementById('review').hidden = true; document.body.classList.remove('view-board'); })()`);
+  const pick = (name) => `[...document.querySelectorAll('#side .arow')].find((b) => b.querySelector('.nm') && b.querySelector('.nm').firstChild.textContent === ${JSON.stringify(name)})`;
+  // From one agent at work to the other: the click, then the watch from the next frame, while letters are typed.
+  const switchTo = async (from, to, phone) => {
+    await ev(`(() => { const r = ${pick(from)}; if (r) r.click(); })()`); await sleep(1200);
+    if (phone) { await ev(`document.body.classList.remove('view-agent')`); await sleep(300); }
+    await ev(`(() => { window.__swapped = null; window.__typedWhile = null; const msg = document.getElementById('msg'); msg.value = '';
+      const arc = document.querySelector('#chead .sg.work'), turned = () => Math.max(0, ...(arc ? arc.getAnimations({ subtree: true }) : []).map((a) => Number(a.currentTime) || 0));
+      const arcAt = turned(), r = ${pick(to)}; if (!r) { window.__swapped = Promise.resolve({ noRow: true }); return; }
+      r.click();
+      requestAnimationFrame(() => { const nm = document.querySelector('#chead .nm'), t0 = performance.now();
+        msg.addEventListener('input', () => { window.__typedWhile = { ms: Math.round(performance.now() - t0), playing: nm.getAnimations().some((a) => a.playState === 'running'), value: msg.value }; }, { once: true });
+        window.__swapped = window.__watchMotion(nm, ${swap + 120}, () => { msg.focus(); return true; }, document.getElementById('pane')).then((m) => ({ m, shown: nm.textContent, holder: msg.placeholder,
+          arcKept: !!arc && document.querySelector('#chead .sg.work') === arc, arcGoesOn: turned() > arcAt })); }); })()`);
+    await sleep(40);
+    await send("Input.insertText", { text: "hi" });
+    const got = await ev(`(async () => { for (let i = 0; i < 50 && !window.__swapped; i++) await new Promise((d) => setTimeout(d, 20)); return window.__swapped; })()`);
+    const typed = await ev(`(() => { const t = window.__typedWhile; const msg = document.getElementById('msg'); msg.value = ''; msg.dispatchEvent(new Event('input', { bubbles: true })); msg.blur(); return t; })()`);
+    return { ...got, typed };
+  };
+  const want = { swap: "--m-swap" };
+  const looks = (a) => (a && a.m ? OWN_LOOK(a.m, want, tokens) : ["no switch"]);
+  await send("Emulation.setDeviceMetricsOverride", { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false });
+  const wide = await switchTo("g", "d");
+  await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+  const narrow = await switchTo("d", "g", true);
+  await send("Emulation.setDeviceMetricsOverride", { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false });
+  await motion("reduce");
+  const still = await switchTo("g", "d");
+  await motion("no-preference");
+  const ok = (a, name, arc) => a && a.shown === name && a.holder === "Message " + name && a.typed && a.typed.playing && a.typed.value === "hi" && (!arc || (a.arcKept && a.arcGoesOn));
+  const r = { tokens, wide: looks(wide), narrow: looks(narrow), still: still.m && still.m.names, w: { ...wide, m: undefined }, n: { ...narrow, m: undefined }, changed: [wide.m && wide.m.pageChanged, narrow.m && narrow.m.pageChanged] };
+  // Both a pair at work: the arc is the one already there. (On a phone the header is drawn as the pane opens.)
+  const good = r.wide.length === 0 && r.narrow.length === 0 && ok(wide, "d", true) && ok(narrow, "g", false)
+    && still.m && Object.keys(still.m.names).length === 0 && still.shown === "d" && (!wide.m.pageChanged.length || !narrow.m.pageChanged.length);
+  return [!!good, JSON.stringify(r)];
 });
 const headOf = async (name, dir) => { await openProj(keyOf(dir)); const at = await rowAt(name); if (at) await mouse(at.x, at.y); await sleep(900); return ev(`document.getElementById('chead').innerText`); };
 

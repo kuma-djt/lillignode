@@ -8,6 +8,18 @@
   const $ = (id) => document.getElementById(id);
   const h = (tag, cls, words) => { const e = document.createElement(tag); if (cls) e.className = cls; if (words !== undefined) e.textContent = words; return e; };
   const svg = (html) => { const t = document.createElement("template"); t.innerHTML = html.trim(); return t.content.firstChild; };
+  // A motion's length, as the style sheet names it.
+  const motionMs = (name) => parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name)) || 0;
+  // A motion played once on an element: its class goes when the last of its animations ends, so the
+  // element moved in the page later (a card put after a new one) does not play it again.
+  const playOnce = (el, cls) => {
+    if (el.classList.contains(cls)) { el.classList.remove(cls); void el.offsetWidth; }
+    el.classList.add(cls);
+    // With reduced motion nothing plays, and the class goes at once.
+    if (!el.getAnimations().length) { el.classList.remove(cls); return; }
+    const done = () => { if (!el.getAnimations().some((a) => a.playState === "running")) { el.classList.remove(cls); el.removeEventListener("animationend", done); } };
+    el.addEventListener("animationend", done);
+  };
   const { C, SIGN, WORD, PROG, HAT, MARK, progOf, progOfRuns, progOfName, stateOf, useKinds, kindOf: rowOf, kindNamed, kindList, runsOf, modelWord, keep: keepEls } = window.LG_SIGNS;
 
   function sign(s) { const e = h("span", "sg" + (s === "work" ? " work" : s === "start" ? " start" : "")); e.title = WORD[s]; e.append(svg(SIGN[s])); return e; }
@@ -863,12 +875,12 @@
   }
   // The header's buttons, kept from one redraw to the next while they would be the same: a press
   // and its release must land on one button, or the click is lost while the agent redraws.
-  let headBtns = [], headSign = "";
+  let headBtns = [], headSign = "", swapFrom = null;
   const headTall = new Map();
   function drawConversation() {
     const key = shownKey();
     const a = state && state.agents.find((x) => x.key === key);
-    if (!a) { chead.replaceChildren(); headBtns = []; headSign = ""; term.replaceChildren(h("span", "note", state && state.agents.length ? "Choose an agent." : "No agents yet.")); drawn = null; drawComposer(null); return; }
+    if (!a) { chead.replaceChildren(); headBtns = []; headSign = ""; swapFrom = null; term.replaceChildren(h("span", "note", state && state.agents.length ? "Choose an agent." : "No agents yet.")); drawn = null; drawComposer(null); return; }
     const now = () => (state && state.agents.find((x) => x.key === key)) || a;
     const btnSign = [key, a.name, a.lead ? 1 : 0, a.running ? 1 : 0, againBusy.has(key) ? 1 : 0, state && state.typing ? 1 : 0, teams && teams.starting ? 1 : 0, teams && teams.about ? 1 : 0, a.folder_shown || a.folder || ""].join("\u0001");
     if (btnSign !== headSign) {
@@ -899,8 +911,15 @@
     mdl.title = modelLine(a) + (a.model_from ? ". Read from " + a.model_from : "");
     const pw = planWord(a), pl = h("span", "plan-w" + (perUse(pw) ? " per-use" : pw === "not signed in" ? " out" : ""), perUse(pw) ? "⚠ " + pw : pw);
     pl.title = perUse(pw) ? "Billed per use: every turn is charged, not covered by a plan" : pw === "not signed in" ? "It is not signed in" : "Its plan";
-    keepEls(chead, [ico(progOf(a), a.lead), h("span", "nm", a.name), h("span", "dim", projName(a)), ...(a.helper_of ? [h("span", "dim", "helper of " + a.helper_of)] : []),
+    const nm = h("span", "nm", a.name); nm.keep = "nm";
+    keepEls(chead, [ico(progOf(a), a.lead), nm, h("span", "dim", projName(a)), ...(a.helper_of ? [h("span", "dim", "helper of " + a.helper_of)] : []),
       mdl, ...(pw ? [pl] : []), h("span", "grow"), st, ...(a.from_home ? [h("span", "dim home", "runs in a home folder")] : []), ...headBtns]);
+    // Another agent shown: its name fades in where the last one's was. Only the name; the rest of the
+    // header, the arc in it and the keys are not held. (Browsers do not play a motion on a text box's
+    // placeholder, so "Message <agent>" changes at once.)
+    const shownNm = chead.querySelector(".nm");
+    if (key !== swapFrom && swapFrom !== null && shownNm) playOnce(shownNm, "swap");
+    swapFrom = key;
     // A header that took two rows while the agent ran keeps them once it stops: the pane does not move.
     // (Its tallest while running, as its state words come and go.)
     chead.style.minHeight = "";
@@ -1149,7 +1168,21 @@
     if (f && state.handoffs && state.handoffs.token) {
       const acts = h("div", "acts");
       // The record sits above the Board, so nothing moves under its buttons: they are taken at once.
-      if (waitsOnYou(c)) acts.append(btn("Accept", "pri", () => hand({ action: "accept", id: c.id, check: c.check }, true).then(closeReview)));
+      // Once Lillignode has the answer, a tick draws in on Accept and the record closes as it ends; a key or
+      // a click meanwhile is taken as ever. Anything but "sent" closes it at once, and the Board says why.
+      if (waitsOnYou(c)) {
+        const ok = btn("Accept", "pri", () => {
+          if (ok.classList.contains("ticked")) return;
+          hand({ action: "accept", id: c.id, check: c.check }, true).then((heard) => {
+            const close = () => { if (review.firstChild === sheet) closeReview(); };
+            if (!heard || heard.outcome !== "sent" || matchMedia("(prefers-reduced-motion: reduce)").matches) return close();
+            ok.classList.add("ticked");
+            ok.append(svg('<svg class="tick" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true"><path d="m3.6 8.4 3 3 6-6.6" pathLength="1" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>'));
+            setTimeout(close, motionMs("--m-tick"));
+          });
+        });
+        acts.append(ok);
+      }
       acts.append(btn("Send back", "sec", () => {
         const box = h("textarea"); box.placeholder = "What to change (optional)"; box.maxLength = 2000;
         const go = btn("Send back", "pri", () => hand({ action: "send-back", id: c.id, check: c.check, words: box.value }, true).then(closeReview));
@@ -1640,7 +1673,7 @@
     return n;
   }
   let boardSign = "", boardSeeded = false, cardIds = "";
-  const known = new Set();
+  const known = new Set(), landed = new Set();
 
   // ---------- the lead's work (pass 6, screen 5): a tab beside the Board ----------
   // What the person asked the lead (sent from this page; what is typed in its pane is not kept),
@@ -1878,9 +1911,12 @@
     if (main) {
       const ids = [...boardEl.querySelectorAll("[data-id]")].map((e) => e.dataset.id).join(",");
       if (ids !== cardIds) { cardIds = ids; cardsChangedAt = Date.now(); }
-      // A card that is new since the last look arrives (and a gnome may pat it).
+      // A card that is new since the last look arrives (and a gnome may pat it). Finished work lands
+      // instead, the first time it is drawn loud, also when a hand-off already on the Board finishes.
       for (const el of boardEl.querySelectorAll(".card[data-id]")) {
-        if (!known.has(el.dataset.id)) { known.add(el.dataset.id); if (boardSeeded) el.classList.add("arrive"); }
+        const id = el.dataset.id, isLoud = el.classList.contains("loud");
+        if (!known.has(id)) { known.add(id); if (boardSeeded && !isLoud) playOnce(el, "arrive"); }
+        if (isLoud && !landed.has(id)) { landed.add(id); if (boardSeeded) playOnce(el, "land"); }
       }
       // The first look at the Board (and the hand-offs) is what was already there: nothing arrives then.
       if (board && state) boardSeeded = true;
@@ -3582,7 +3618,8 @@
       el.appendChild(cv);
       const f = load(file);
       const h = { cv, scale, lead, timer: 0, state, i: 0, sp: f.sp, tint };
-      if (h.sp) { size(h); set(h, state); } else f.waiting.push(h);
+      // Until its file is read it takes no room: a canvas's own 300 by 150 would make its card shrink then.
+      if (h.sp) { size(h); set(h, state); } else { cv.style.width = cv.style.height = "0"; f.waiting.push(h); }
       return h;
     }
     function set(h, state, then) {
