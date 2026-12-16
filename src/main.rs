@@ -684,7 +684,14 @@ fn main() -> ExitCode {
             let pass: page::Handing = std::sync::Arc::new(move |handed| tx.send(Msg::Handed(handed)).is_ok());
             pass
         });
+        // Editing an agent from the page goes where the page's typing may: the same yes.
+        let seating = app.config.page_can_type.then(|| {
+            let tx = tx.clone();
+            let pass: page::Handing = std::sync::Arc::new(move |handed| tx.send(Msg::Handed(handed)).is_ok());
+            pass
+        });
         let ways = page::Ways {
+            seating,
             typing,
             acting,
             adapter,

@@ -874,6 +874,8 @@
     if (btnSign !== headSign) {
       headSign = btnSign; headBtns = [];
       if (!a.running) headBtns.push(againButton(a, "pri"));
+      // Its name, its standing instructions and removing it: one place, on the agent itself.
+      if (state && state.typing) { const ed = btn("Edit", "qui", () => seatView(now())); ed.id = "seat-edit"; ed.title = "Rename " + a.name + ", give it standing instructions, or remove it"; headBtns.push(ed); }
       // Model: types the agent's own model command, where its kind takes one while it runs; the person picks there.
       const live = rowOf(a).model.live;
       if (live && a.running) { const m = btn("Model", "qui", () => send(key, live, false), state && state.typing ? "" : "This page cannot type to your agents."); if (!m.disabled) m.title = "Types " + live + " in " + a.name + ": pick its model there"; headBtns.push(m); }
@@ -1159,6 +1161,56 @@
     review.replaceChildren(sheet); review.hidden = false;
     review.onclick = (e) => { if (e.target === review) closeReview(); };
     markSeen(c);
+  }
+  // ---------- Edit an agent ----------
+  // One place for what the person changes about an agent: its name, its standing instructions
+  // (Lillignode keeps them and sends them as its first message when it starts a new conversation;
+  // nothing is written into the agent's own files), and removing it, asked first, as the window does.
+  function seatPost(action, a, words) {
+    if (!state || !state.typing) return Promise.resolve({ outcome: "refused", words: "This page cannot change your agents." });
+    return post("seat", { token: state.typing, action, id: String(a.key), words: words || "" });
+  }
+  function seatView(a0, saidBefore, renamedTo) {
+    const review = $("review");
+    const now = () => (state && state.agents.find((x) => x.key === a0.key)) || null;
+    // Just renamed, before the next copy of state comes: drawn under the new name.
+    const a = Object.assign({}, now() || a0, renamedTo ? { name: renamedTo } : {});
+    const sheet = h("div", "sheet seat");
+    const top = h("div", "top"); top.append(h("h2", "", "Edit " + a.name), h("span", "grow"), btn("\u00d7", "qui", closeReview)); sheet.append(top);
+    const out = h("p", "why", ""); out.setAttribute("role", "status");
+    const tell = (heard) => { out.textContent = heard.words || ""; };
+    // Name.
+    const nameBox = h("input", "field"); nameBox.id = "seat-name"; nameBox.value = a.name; nameBox.maxLength = 40; nameBox.setAttribute("aria-label", "Name");
+    const rename = btn("Rename", "sec", () => seatPost("rename", a, nameBox.value).then((heard) => { if (heard.outcome === "sent") seatView(a0, heard, nameBox.value.trim()); else tell(heard); }));
+    nameBox.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); rename.click(); } });
+    const namePart = h("div", "about-part"); namePart.append(h("h3", "", "Name"), h("p", "d", "Shown in the agent list, on the Board, in hand-offs and to the crew."));
+    const nameRow = h("div", "acts"); nameRow.append(nameBox, rename); namePart.append(nameRow);
+    // Standing instructions.
+    const words = h("textarea", "field"); words.id = "seat-words"; words.value = a.instructions || ""; words.maxLength = 4000; words.placeholder = "For example: Answer briefly. Run the tests before you say a change is done.";
+    words.setAttribute("aria-label", "Standing instructions");
+    const keep = btn("Save instructions", "sec", () => seatPost("instructions", a, words.value).then(tell));
+    const insPart = h("div", "about-part"); insPart.append(h("h3", "", "Standing instructions"),
+      h("p", "d", "Lillignode keeps these and sends them as " + a.name + "\u2019s first message each time it starts a new conversation. You see them here and can change them. Nothing is written into its own files."), words);
+    const insRow = h("div", "acts"); insRow.append(keep); insPart.append(insRow);
+    // Removing it: the words say what it leaves undone, then a second press removes it.
+    const remPart = h("div", "about-part"); remPart.append(h("h3", "", "Remove"));
+    const asked = h("p", "d", "");
+    const remRow = h("div", "acts");
+    const ask = btn("Remove " + a.name + "\u2026", "sec", () => seatPost("remove-ask", a).then((heard) => {
+      if (heard.outcome !== "ask") return tell(heard);
+      asked.textContent = heard.words;
+      const yes = btn("Remove", "pri", () => seatPost("remove", a).then((done) => { if (done.outcome === "sent") { closeReview(); said(done.words); } else tell(done); }));
+      yes.id = "seat-remove-yes";
+      remRow.replaceChildren(yes, btn("Cancel", "qui", () => { asked.textContent = ""; remRow.replaceChildren(ask); }));
+      yes.focus();
+    }));
+    ask.id = "seat-remove";
+    remRow.append(ask); remPart.append(asked, remRow);
+    sheet.append(namePart, insPart, remPart, out);
+    review.replaceChildren(sheet); review.hidden = false;
+    review.onclick = (e) => { if (e.target === review) closeReview(); };
+    if (saidBefore) tell(saidBefore);
+    nameBox.focus(); nameBox.select();
   }
   // ---------- About an agent ----------
   // Read only: what it is, the tool servers it can call, the instruction, memory and skill files it

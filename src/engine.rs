@@ -821,6 +821,9 @@ pub struct Engine<B: AgentBackend> {
     made_folders: Vec<(AgentKey, PathBuf)>,
     /// Words to send an agent as its first message once it is ready, until when.
     first_sends: Vec<(AgentKey, String, std::time::Instant)>,
+    /// Each start Lillignode has looked at for standing instructions: the
+    /// agent and its program's id for that start.
+    instructed: Vec<(AgentKey, crate::agent::AgentId)>,
 }
 
 impl<B: AgentBackend> Engine<B> {
@@ -886,6 +889,7 @@ impl<B: AgentBackend> Engine<B> {
             choice_moving: Vec::new(),
             made_folders: Vec::new(),
             first_sends: Vec::new(),
+            instructed: Vec::new(),
         }
     }
 
@@ -2056,6 +2060,8 @@ impl<B: AgentBackend> Engine<B> {
         let only = |found: Vec<&Entry>| (found.len() == 1).then(|| found[0].key());
         only(entries.iter().filter(|e| e.label().eq_ignore_ascii_case(to)).collect())
             .or_else(|| only(entries.iter().filter(|e| e.name().eq_ignore_ascii_case(to)).collect()))
+            // A name an agent had before it was renamed: its connector still uses it.
+            .or_else(|| self.ws.renamed_from(to).map(|(k, _)| k))
     }
 
     /// How many hand-offs wait for the person: not yet approved, held in
@@ -2581,6 +2587,13 @@ impl<B: AgentBackend> Engine<B> {
                             x["finished"]["waits"] = serde_json::Value::Bool(true);
                         }
                     }
+                    // Proven and tied above under the name it was sent under; shown under the name it has now.
+                    if let Some((_, now)) = card.from.as_deref().and_then(|f| self.ws.renamed_from(f)) {
+                        card.from = Some(now);
+                    }
+                    if let Some((_, now)) = self.ws.renamed_from(&card.to) {
+                        card.to = now;
+                    }
                     let (id, to, from) = (card.id.clone(), card.to.clone(), card.from.clone());
                     let Some((cards, _)) = &mut self.handoffs else { return Err("hand-offs are off".into()) };
                     cards.add(card).map(|()| (id, to, from))
@@ -2784,6 +2797,7 @@ impl<B: AgentBackend> Engine<B> {
         self.tend_trust(std::time::Instant::now());
         self.tend_choices(std::time::Instant::now());
         self.tend_keys(std::time::Instant::now());
+        self.tend_instructions();
         self.tend_first_sends(std::time::Instant::now());
         self.write_crew(std::time::Instant::now());
         // At most once a second; and at the quit (see main).
@@ -3001,6 +3015,7 @@ impl<B: AgentBackend> Engine<B> {
                 start_again_cannot_help: e.start_again_cannot_help(),
                 guess: self.guess(e.key()),
                 lead: self.ws.is_lead(e.key()),
+                instructions: e.instructions().map(str::to_string),
                 helper_of: e
                     .saved
                     .other
@@ -3157,6 +3172,72 @@ impl<B: AgentBackend> Engine<B> {
         let done = self.ws.toggle_lead(agent)?;
         self.changed();
         Some(done)
+    }
+
+    /// What removing an agent would leave undone, said in its question:
+    /// that it is working, and the cards from it or to it that wait for the
+    /// person. Empty when there is nothing of the kind.
+    pub fn before_removing(&self, agent: AgentKey) -> Vec<String> {
+        let Some(entry) = self.ws.by_key(agent) else { return Vec::new() };
+        let mut said = Vec::new();
+        if entry.is_running()
+            && matches!(
+                entry.track.status(),
+                crate::status::AgentStatus::Working | crate::status::AgentStatus::WorkingQuiet(_)
+            )
+        {
+            said.push("It is working.".to_string());
+        }
+        let waiting = self.handoffs.as_ref().map_or(0, |(cards, _)| {
+            cards
+                .cards
+                .iter()
+                .filter(|c| c.state.open())
+                .filter(|c| {
+                    c.from.as_deref().and_then(|f| self.handoff_target(f)) == Some(agent)
+                        || self.handoff_target(&c.to) == Some(agent)
+                })
+                .count()
+        });
+        match waiting {
+            0 => {}
+            1 => said.push("A card from it or to it waits for you on the Board.".to_string()),
+            n => said.push(format!("{n} cards from it or to it wait for you on the Board.")),
+        }
+        said
+    }
+
+    /// Renames an agent, and saves it. Every card that named it by its old
+    /// label or name names it by the new one. What to say, or why the name
+    /// was refused (nothing changed then).
+    pub fn rename(&mut self, agent: AgentKey, new: &str) -> Result<String, String> {
+        let (old_label, old_name) = self.ws.rename(agent, new)?;
+        let entry = self.ws.by_key(agent).expect("just renamed");
+        let (label, name, running) = (entry.label(), entry.name(), entry.is_running());
+        let swap = |text: &mut String| {
+            if text.eq_ignore_ascii_case(&old_label) {
+                *text = label.clone();
+            } else if text.eq_ignore_ascii_case(&old_name) {
+                *text = name.clone();
+            }
+        };
+        if let Some((cards, _)) = &mut self.handoffs {
+            for card in &mut cards.cards {
+                card.from.iter_mut().for_each(swap);
+                swap(&mut card.to);
+                if let crate::handoff::CardState::Sending { to_label }
+                | crate::handoff::CardState::Sent { to_label, .. } = &mut card.state
+                {
+                    swap(to_label);
+                }
+            }
+        }
+        self.changed();
+        Ok(if running {
+            format!("Renamed {old_name} to {name}. Its connector knows the new name when it next starts; until then hand-offs it sends still reach the right place.")
+        } else {
+            format!("Renamed {old_name} to {name}.")
+        })
     }
 
     /// Marks `agent` as a helper of the agent named `of`, and saves it.
@@ -3973,7 +4054,16 @@ impl<B: AgentBackend> Engine<B> {
     /// open, and Idle by its own report (or, with no report, its screen
     /// still a moment). Said either way; the words are never lost silently.
     pub fn send_when_ready(&mut self, agent: AgentKey, words: String) {
-        self.first_sends.retain(|(a, _, _)| *a != agent);
+        // Its standing instructions, already waiting, stay first.
+        let kept =
+            self.first_sends.iter().position(|(a, _, _)| *a == agent).map(|at| self.first_sends.remove(at).1);
+        let standing = self.ws.by_key(agent).and_then(|e| e.instructions()).map(str::to_string);
+        let words = match (kept, standing) {
+            (Some(kept), Some(i)) if kept.starts_with(&i) && !words.starts_with(&i) => {
+                format!("{i}\n\n{words}")
+            }
+            _ => words,
+        };
         self.first_sends.push((agent, words, std::time::Instant::now() + FIRST_SEND_WITHIN));
     }
 
@@ -4002,6 +4092,49 @@ impl<B: AgentBackend> Engine<B> {
                 .is_some_and(|still| still >= STILL_FOR),
             _ => false,
         }
+    }
+
+    /// An agent with standing instructions that has just started a new
+    /// conversation gets them as its first message, before any first
+    /// message a saved setup gives it. One asked to continue a conversation
+    /// has had them already, and is not sent them again.
+    fn tend_instructions(&mut self) {
+        let mut due = Vec::new();
+        for e in self.ws.entries() {
+            let Some(id) = e.process().filter(|_| e.is_running()) else { continue };
+            if self.instructed.contains(&(e.key(), id)) {
+                continue;
+            }
+            self.instructed.push((e.key(), id));
+            if let Some(words) = e.instructions().filter(|_| !e.begun()) {
+                due.push((e.key(), words.to_string()));
+            }
+        }
+        let open: Vec<AgentKey> = self.ws.entries().iter().map(Entry::key).collect();
+        self.instructed.retain(|(a, _)| open.contains(a));
+        for (agent, words) in due {
+            match self.first_sends.iter_mut().find(|(a, _, _)| *a == agent) {
+                Some((_, first, _)) => *first = format!("{words}\n\n{first}"),
+                None => self.send_when_ready(agent, words),
+            }
+        }
+    }
+
+    /// Sets an agent's standing instructions, or clears them, and saves.
+    /// What to say, or why nothing changed.
+    pub fn set_instructions(&mut self, agent: AgentKey, words: &str) -> Result<String, String> {
+        self.ws.set_instructions(agent, words)?;
+        self.changed();
+        let e = self.ws.by_key(agent).expect("just set");
+        let name = e.name();
+        Ok(match (e.instructions().is_some(), e.is_running()) {
+            (false, _) => format!("{name} has no standing instructions now."),
+            (true, false) => format!("Saved. They go to {name} as its first message when it starts."),
+            (true, true) => format!(
+                "Saved. They go to {name} as its first message the next time it starts a new conversation; \
+                 it is not sent them now."
+            ),
+        })
     }
 
     fn tend_first_sends(&mut self, clock: std::time::Instant) {
@@ -6015,6 +6148,62 @@ mod tests {
         assert!(said(&e).contains(&"first-message-not-sent"), "{:?}", said(&e));
         let _ = std::fs::remove_dir_all(base);
     }
+    /// Standing instructions are kept with the agent's saved record, never
+    /// typed into the start already running, and sent as its first message
+    /// when it next starts a new conversation, before a setup's first
+    /// message. Cleared, nothing is sent.
+    #[test]
+    fn standing_instructions_go_first_when_an_agent_starts_and_not_before() {
+        // A kind that takes a message of several lines as one paste.
+        let fake = Fake::default();
+        let sent = fake.sent.clone();
+        let mut ws = Workspace::new(fake, Size { rows: 24, cols: 80 });
+        let work =
+            std::env::temp_dir().join(format!("lillignode-standing-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&work).unwrap();
+        ws.start_new("claude", Vec::new(), AgentKind::ClaudeCode, work.clone()).unwrap();
+        ws.handle(AgentEvent::Output(AgentId(1), b"\x1b]7501;state=idle\x1b\\".to_vec()));
+        let mut e = Engine::new(ws);
+        let a = key(&e, 0);
+        e.settle();
+        let said = e.set_instructions(a, "Answer in French.\r\n\nKeep it short.\x07").unwrap();
+        assert!(said.contains("next time it starts a new conversation"), "{said}");
+        assert_eq!(e.ws.to_saved().agents[0].other["instructions"], "Answer in French.\n\nKeep it short.");
+        assert!(e.set_instructions(a, &"x".repeat(crate::workspace::INSTRUCTIONS_MAX + 1)).is_err());
+        e.settle();
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        e.settle();
+        assert!(got(&sent).is_empty(), "the start already running is not sent them");
+
+        // Started again: they go, then a setup's first message after them.
+        e.ws.handle(AgentEvent::Exited(AgentId(1), crate::agent::Exit { code: 0 }));
+        e.ws.restart(a).unwrap();
+        e.settle();
+        e.send_when_ready(a, "Build a recipe tracker".into());
+        e.ws.handle(AgentEvent::Output(AgentId(2), b"\x1b[?2004h\x1b]7501;state=idle\x1b\\> ".to_vec()));
+        e.settle();
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        e.settle();
+        let typed: String = got(&sent).into_iter().map(|(_, s)| s).collect();
+        let (french, recipe) = (typed.find("Answer in French."), typed.find("Build a recipe tracker"));
+        let events: Vec<_> = e.events_after(0).events.into_iter().map(|(_, ev)| format!("{ev:?}")).collect();
+        assert!(french.is_some() && recipe.is_some() && french < recipe, "{typed:?} {events:?}");
+        assert!(typed.contains("Keep it short."), "{typed:?}");
+
+        // Cleared: the next start is sent nothing.
+        assert!(e.set_instructions(a, "  ").unwrap().contains("no standing instructions"));
+        let n = got(&sent).len();
+        e.ws.handle(AgentEvent::Exited(AgentId(2), crate::agent::Exit { code: 0 }));
+        e.ws.restart(a).unwrap();
+        e.ws.handle(AgentEvent::Output(AgentId(3), b"\x1b]7501;state=idle\x1b\\> ".to_vec()));
+        e.settle();
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        e.settle();
+        assert_eq!(got(&sent).len(), n);
+        assert!(!e.first_waiting(a));
+        let _ = std::fs::remove_dir_all(work);
+    }
+
     #[test]
     fn a_line_from_the_page_is_not_entered_into_an_agent_that_is_asking() {
         // A menu the agent waits on, its question too far above to read: as a folder trust question.
@@ -7199,6 +7388,45 @@ mod crew_tests {
         assert_eq!(changed.seat_key, None, "changed words: not tied");
         let copied = cards.iter().find(|c| c.words == "Look at the log").unwrap();
         assert_eq!(copied.seat_key, None, "the proof under another proposal's id: not tied");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A renamed agent is called by its new name on every card, as its
+    /// crew's lead and as its helper's parent, and in what is saved. A
+    /// hand-off its connector sends under the old name is still tied to it
+    /// and shown under the new one. A name another agent here has, or one
+    /// the crew reads as something else, changes nothing.
+    #[test]
+    fn a_renamed_agent_is_called_by_its_new_name_everywhere_and_its_old_name_still_reaches_it() {
+        let (mut e, _, root) = crew_of(&["a", "b", "c"], None);
+        let earlier = propose(&mut e, &root, "a", "b", "Run the tests", 1).unwrap();
+        let (a, c) = (e.handoff_target("a").unwrap(), e.handoff_target("c").unwrap());
+        e.toggle_lead(a);
+        e.mark_helper(c, "a");
+        for bad in ["B", "lead", "You", "x (y)", "  ", "two\nlines"] {
+            assert!(e.rename(a, bad).is_err(), "{bad:?} refused");
+        }
+        assert_eq!(e.ws.by_key(a).unwrap().name(), "a", "a refused name changes nothing");
+
+        let said = e.rename(a, " planner ").unwrap();
+        assert!(said.starts_with("Renamed a to planner."), "{said}");
+        let card = |e: &Engine<Fake>, id: &str| {
+            e.handoffs.as_ref().unwrap().0.cards.iter().find(|x| x.id == id).cloned().unwrap()
+        };
+        assert_eq!(card(&e, &earlier.id).from.as_deref(), Some("planner"), "an earlier card follows");
+        assert_eq!(e.ws.lead(), Some(a), "still its crew's lead");
+        let helper = e.ws.by_key(c).unwrap();
+        assert_eq!(helper.saved.other[crate::workspace::HELPER_OF], "planner", "its helper follows");
+        assert_eq!(e.ws.to_saved().agents[0].name, "planner", "saved under the new name");
+
+        // Its connector was started as "a": what it sends is tied, and shown as planner.
+        let later = propose(&mut e, &root, "a", "b", "Look at the log", 2).unwrap();
+        assert_eq!(later.from.as_deref(), Some("planner"));
+        assert!(later.seat_key.is_some(), "still tied to its seat");
+        assert_eq!(e.handoff_target("a"), Some(a), "the old name still reaches it");
+        assert_eq!(e.handoff_target("planner"), Some(a));
+        let to_it = propose(&mut e, &root, "b", "a", "Here is the log", 3).unwrap();
+        assert_eq!(to_it.to, "planner", "a card to the old name is shown to the new one");
         let _ = std::fs::remove_dir_all(root);
     }
 

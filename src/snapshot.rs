@@ -104,6 +104,8 @@ pub struct AgentCopy {
     pub lead: bool,
     /// The name of the agent it helps, if it joined as a helper.
     pub helper_of: Option<String>,
+    /// Its standing instructions, sent as its first message when it starts.
+    pub instructions: Option<String>,
 }
 
 impl AgentCopy {

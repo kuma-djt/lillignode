@@ -114,7 +114,8 @@ Inside Lillignode, press `n` to start an agent: Enter for Claude Code, then its 
 | q | quit |
 | Tab, Shift+Tab | next agent, previous agent |
 | n | new agent |
-| x | close the agent in front |
+| e | edit the agent in front: its name, its standing instructions (sent as its first message each time it starts a new conversation), or removing it (asks first; the other agents go on). Tab moves between the three |
+| x | close the agent in front (asks first) |
 | r | start it again after it has stopped |
 | s | its status report (and its cost, if switched on). When it is longer than the window, PgUp, PgDn, Up, Down and Home move through it. While a part of the agent is waiting, `d` there stops showing it |
 | PgUp | read back its history |
