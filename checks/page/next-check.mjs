@@ -1855,13 +1855,15 @@ await test("fold: the loud card folds after ten seconds on screen with the windo
   await send("Emulation.setFocusEmulationEnabled", { enabled: false });
   return [start.loud && start.fresh && five.loud && !after.loud && after.row === true && !after.fresh, JSON.stringify({ start, five, after })];
 });
-// The Board's motions, watched in the page while one plays: what it animates, for how long and on what
+// The Board's motions, watched in the page while one plays (on `el`, or on each of a list, the first
+// sampled for its look): what it animates, for how long and on what
 // curve, the colours and shadow it shows, how far it moves, and whether anything else on the page moves or
 // starts to move meanwhile (in `scope`, else the whole page). `during(el)` runs once, on its first frame,
 // to act while it plays.
 const WATCH_MOTION = `window.__watchMotion = async (el, ms, during, scope) => {
   const frame = () => new Promise((d) => requestAnimationFrame(() => d()));
-  const mine = (e) => el.contains(e) || e === el;
+  const els = [].concat(el); el = els[0];
+  const mine = (e) => els.some((x) => x.contains(e));
   // Not the motion: every element drawn, but the agents' own screens and the signs that turn.
   const list = [...(scope || document.body).querySelectorAll('*')].filter((e) => !mine(e) && !e.closest('#term, .sg.work, .sg.start, .gnomes') && e.getClientRects().length);
   const where = () => list.filter((e) => document.contains(e)).map((e) => { const r = e.getBoundingClientRect(); return [e, [r.x, r.y, r.width, r.height].map(Math.round).join()]; });
@@ -2001,6 +2003,51 @@ await test("tick: Accept draws a tick, then the record closes; nothing else move
   const fine = (a) => a && a.ticked && a.size === a.sizeNow && a.answeredMs < 1000 && a.closedMs >= tick && a.closedMs < tick + 600 && !a.onBoard;
   const good = r.wide.length === 0 && r.narrow.length === 0 && fine(wide) && fine(narrow) && esc.m && esc.m.during === true
     && still && !still.ticked && still.closedAtOnce && !still.onBoard;
+  return [good, JSON.stringify(r)];
+});
+// Switching agents: the name in the pane's header fades in (the message box's "Message <agent>" changes at
+// once: browsers play no motion on a placeholder); the Working arc in the header stays the same element and goes on turning; letters typed as it plays reach
+// the message box; nothing else moves; with reduced motion it does not play. Desktop and phone width.
+await test("swap: another agent's name fades in, the Working arc is kept, typing is taken as it plays", async () => {
+  await ev(WATCH_MOTION);
+  const tokens = await TOKENS();
+  const swap = parseFloat(tokens["--m-swap"]) || 0;
+  await openProj(keyOf("w3"));
+  await ev(`(() => { document.getElementById('review').hidden = true; document.body.classList.remove('view-board'); })()`);
+  const pick = (name) => `[...document.querySelectorAll('#side .arow')].find((b) => b.querySelector('.nm') && b.querySelector('.nm').firstChild.textContent === ${JSON.stringify(name)})`;
+  // From one agent at work to the other: the click, then the watch from the next frame, while letters are typed.
+  const switchTo = async (from, to, phone) => {
+    await ev(`(() => { const r = ${pick(from)}; if (r) r.click(); })()`); await sleep(1200);
+    if (phone) { await ev(`document.body.classList.remove('view-agent')`); await sleep(300); }
+    await ev(`(() => { window.__swapped = null; window.__typedWhile = null; const msg = document.getElementById('msg'); msg.value = '';
+      const arc = document.querySelector('#chead .sg.work'), turned = () => Math.max(0, ...(arc ? arc.getAnimations({ subtree: true }) : []).map((a) => Number(a.currentTime) || 0));
+      const arcAt = turned(), r = ${pick(to)}; if (!r) { window.__swapped = Promise.resolve({ noRow: true }); return; }
+      r.click();
+      requestAnimationFrame(() => { const nm = document.querySelector('#chead .nm'), t0 = performance.now();
+        msg.addEventListener('input', () => { window.__typedWhile = { ms: Math.round(performance.now() - t0), playing: nm.getAnimations().some((a) => a.playState === 'running'), value: msg.value }; }, { once: true });
+        window.__swapped = window.__watchMotion(nm, ${swap + 120}, () => { msg.focus(); return true; }).then((m) => ({ m, shown: nm.textContent, holder: msg.placeholder,
+          arcKept: !!arc && document.querySelector('#chead .sg.work') === arc, arcGoesOn: turned() > arcAt })); }); })()`);
+    await sleep(40);
+    await send("Input.insertText", { text: "hi" });
+    const got = await ev(`(async () => { for (let i = 0; i < 50 && !window.__swapped; i++) await new Promise((d) => setTimeout(d, 20)); return window.__swapped; })()`);
+    const typed = await ev(`(() => { const t = window.__typedWhile; const msg = document.getElementById('msg'); msg.value = ''; msg.dispatchEvent(new Event('input', { bubbles: true })); msg.blur(); return t; })()`);
+    return { ...got, typed };
+  };
+  const want = { swap: "--m-swap" };
+  const looks = (a) => (a && a.m ? OWN_LOOK(a.m, want, tokens) : ["no switch"]);
+  await send("Emulation.setDeviceMetricsOverride", { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false });
+  const wide = await switchTo("g", "d");
+  await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 1, mobile: true });
+  const narrow = await switchTo("d", "g", true);
+  await send("Emulation.setDeviceMetricsOverride", { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false });
+  await motion("reduce");
+  const still = await switchTo("g", "d");
+  await motion("no-preference");
+  const ok = (a, name, arc) => a && a.shown === name && a.holder === "Message " + name && a.typed && a.typed.playing && a.typed.value === "hi" && (!arc || (a.arcKept && a.arcGoesOn));
+  const r = { tokens, wide: looks(wide), narrow: looks(narrow), still: still.m && still.m.names, w: { ...wide, m: undefined }, n: { ...narrow, m: undefined } };
+  // Both a pair at work: the arc is the one already there. (On a phone the header is drawn as the pane opens.)
+  const good = r.wide.length === 0 && r.narrow.length === 0 && ok(wide, "d", true) && ok(narrow, "g", false)
+    && still.m && Object.keys(still.m.names).length === 0 && still.shown === "d";
   return [good, JSON.stringify(r)];
 });
 const headOf = async (name, dir) => { await openProj(keyOf(dir)); const at = await rowAt(name); if (at) await mouse(at.x, at.y); await sleep(900); return ev(`document.getElementById('chead').innerText`); };

@@ -12,7 +12,7 @@
   /* The Board's motions, named once: each one's length and their one curve (it eases out and never
      overshoots). The page's script reads its lengths here too. Reduced motion turns them all off. */
   --m-curve:cubic-bezier(.2,.8,.2,1);
-  --m-land:320ms; --m-settle:1600ms; --m-tick:260ms;
+  --m-land:320ms; --m-settle:1600ms; --m-tick:260ms; --m-swap:180ms;
   --ui:"Segoe UI Variable Text","Segoe UI Variable","Segoe UI",system-ui,sans-serif;
   --mono:"Cascadia Mono","Cascadia Code",Consolas,monospace;
   /* The pixel gnome's tokens (pass 7, item 10): the sprite file names only these. */
@@ -231,6 +231,9 @@ textarea.quote{width:100%;min-height:96px;resize:vertical;border-top:0;border-ri
 .btn.ticked .tick{position:absolute;left:50%;top:50%;margin:-8px 0 0 -8px;color:var(--ground)}
 .btn.ticked .tick path{stroke-dasharray:1;animation:tick var(--m-tick) var(--m-curve)}
 @keyframes tick{from{stroke-dashoffset:1}}
+/* Another agent shown: its name in the pane's header fades in. */
+#chead .nm.swap{animation:swap var(--m-swap) var(--m-curve)}
+@keyframes swap{from{opacity:0}}
 
 /* tabs (phone) */
 .tabs{height:56px;flex:none;display:grid;grid-template-columns:1fr 1fr;border-top:1px solid var(--line);background:var(--side)}

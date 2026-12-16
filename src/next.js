@@ -866,12 +866,14 @@
   }
   // The header's buttons, kept from one redraw to the next while they would be the same: a press
   // and its release must land on one button, or the click is lost while the agent redraws.
-  let headBtns = [], headSign = "";
+  let headBtns = [], headSign = "", swapFrom = null;
+  // A motion played again from its start on an element that has it already.
+  const replay = (el, cls) => { if (!el) return; el.classList.remove(cls); void el.offsetWidth; el.classList.add(cls); };
   const headTall = new Map();
   function drawConversation() {
     const key = shownKey();
     const a = state && state.agents.find((x) => x.key === key);
-    if (!a) { chead.replaceChildren(); headBtns = []; headSign = ""; term.replaceChildren(h("span", "note", state && state.agents.length ? "Choose an agent." : "No agents yet.")); drawn = null; drawComposer(null); return; }
+    if (!a) { chead.replaceChildren(); headBtns = []; headSign = ""; swapFrom = null; term.replaceChildren(h("span", "note", state && state.agents.length ? "Choose an agent." : "No agents yet.")); drawn = null; drawComposer(null); return; }
     const now = () => (state && state.agents.find((x) => x.key === key)) || a;
     const btnSign = [key, a.name, a.lead ? 1 : 0, a.running ? 1 : 0, againBusy.has(key) ? 1 : 0, state && state.typing ? 1 : 0, teams && teams.starting ? 1 : 0, teams && teams.about ? 1 : 0, a.folder_shown || a.folder || ""].join("\u0001");
     if (btnSign !== headSign) {
@@ -902,8 +904,13 @@
     mdl.title = modelLine(a) + (a.model_from ? ". Read from " + a.model_from : "");
     const pw = planWord(a), pl = h("span", "plan-w" + (perUse(pw) ? " per-use" : pw === "not signed in" ? " out" : ""), perUse(pw) ? "⚠ " + pw : pw);
     pl.title = perUse(pw) ? "Billed per use: every turn is charged, not covered by a plan" : pw === "not signed in" ? "It is not signed in" : "Its plan";
-    keepEls(chead, [ico(progOf(a), a.lead), h("span", "nm", a.name), h("span", "dim", projName(a)), ...(a.helper_of ? [h("span", "dim", "helper of " + a.helper_of)] : []),
+    const nm = h("span", "nm", a.name); nm.keep = "nm";
+    keepEls(chead, [ico(progOf(a), a.lead), nm, h("span", "dim", projName(a)), ...(a.helper_of ? [h("span", "dim", "helper of " + a.helper_of)] : []),
       mdl, ...(pw ? [pl] : []), h("span", "grow"), st, ...(a.from_home ? [h("span", "dim home", "runs in a home folder")] : []), ...headBtns]);
+    // Another agent shown: its name fades in where the last one's was. Only the name; the rest of the
+    // header, the arc in it and the keys are not held. (Browsers do not play a motion on a text box's
+    // placeholder, so "Message <agent>" changes at once.)
+    if (key !== swapFrom) { if (swapFrom !== null) replay(chead.querySelector(".nm"), "swap"); swapFrom = key; }
     // A header that took two rows while the agent ran keeps them once it stops: the pane does not move.
     // (Its tallest while running, as its state words come and go.)
     chead.style.minHeight = "";
