@@ -1856,10 +1856,9 @@ await test("fold: the loud card folds after ten seconds on screen with the windo
   return [start.loud && start.fresh && five.loud && !after.loud && after.row === true && !after.fresh, JSON.stringify({ start, five, after })];
 });
 // The Board's motions, watched in the page while one plays (on `el`, or on each of a list, the first
-// sampled for its look): what it animates, for how long and on what
-// curve, the colours and shadow it shows, how far it moves, and whether anything else on the page moves or
-// starts to move meanwhile (in `scope`, else the whole page). `during(el)` runs once, on its first frame,
-// to act while it plays.
+// sampled for its look): what it animates, for how long and on what curve, the colours and shadow it
+// shows, how far it moves, and whether anything else (in `scope`, else the whole page) moves or starts to
+// move meanwhile. `during(el)` runs once, on its first frame, to act while it plays.
 const WATCH_MOTION = `window.__watchMotion = async (el, ms, during, scope) => {
   const frame = () => new Promise((d) => requestAnimationFrame(() => d()));
   const els = [].concat(el); el = els[0];
@@ -1874,7 +1873,7 @@ const WATCH_MOTION = `window.__watchMotion = async (el, ms, during, scope) => {
   const outside = new Set(), ob = new MutationObserver((recs) => { for (const r of recs) if (r.type === 'childList' && !mine(r.target) && !r.target.closest('#term') && [...r.addedNodes, ...r.removedNodes].some((n) => n.nodeType === 1)) outside.add(r.target.tagName.toLowerCase() + (r.target.id ? '#' + r.target.id : '.' + r.target.className)); });
   ob.observe(scope || document.body, { childList: true, subtree: true });
   const out = { names: {}, colours: new Set(), shadow: new Set(), lowest: 0, started: new Set(), moved: new Set(), others: list.length };
-    const box = () => { const r = el.getBoundingClientRect(); return [r.width, r.height].map(Math.round).join(); };
+  const box = () => { const r = el.getBoundingClientRect(); return [r.width, r.height].map(Math.round).join(); };
   // What inside it changed size, if it did: the reason anything after it moved.
   const parts = () => new Map([...el.querySelectorAll('*')].map((e) => { const r = e.getBoundingClientRect(); return [e, Math.round(r.width) + 'x' + Math.round(r.height)]; }));
   const parts0 = parts(); out.size = [box()];
@@ -2023,9 +2022,10 @@ await test("tick: Accept draws a tick, then the record closes; nothing else move
     && still && !still.ticked && still.closedAtOnce && !still.onBoard && (!wide.m.pageChanged.length || !narrow.m.pageChanged.length);
   return [good, JSON.stringify(r)];
 });
-// Switching agents: the name in the pane's header fades in (the message box's "Message <agent>" changes at
-// once: browsers play no motion on a placeholder); the Working arc in the header stays the same element and goes on turning; letters typed as it plays reach
-// the message box; nothing else moves; with reduced motion it does not play. Desktop and phone width.
+// Switching agents: the name in the pane's header fades in (the message box's "Message <agent>" changes
+// at once: browsers play no motion on a placeholder); the Working arc in the header stays the same element
+// and goes on turning; letters typed as it plays reach the message box; nothing else moves; with reduced
+// motion it does not play. Desktop and phone width.
 await test("swap: another agent's name fades in, the Working arc is kept, typing is taken as it plays", async () => {
   await ev(WATCH_MOTION);
   const tokens = await TOKENS();
