@@ -11,7 +11,7 @@
   --ease:cubic-bezier(.2,.8,.2,1);
   /* The Board's motions, named once: each one's length and their one curve (it eases out and never
      overshoots). The page's script reads its lengths here too. Reduced motion turns them all off. */
-  --m-curve:cubic-bezier(.2,.8,.2,1);
+  --m-curve:var(--ease);
   --m-land:320ms; --m-settle:1600ms; --m-tick:260ms; --m-swap:180ms;
   --ui:"Segoe UI Variable Text","Segoe UI Variable","Segoe UI",system-ui,sans-serif;
   --mono:"Cascadia Mono","Cascadia Code",Consolas,monospace;
