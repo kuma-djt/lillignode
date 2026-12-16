@@ -1397,7 +1397,8 @@ mod tests {
         assert_eq!(ids, ["plugins", "skills", "hooks", "tasks", "servers"]);
         // The four states, each its own: has none of its own, none found, can't read.
         let states: Vec<&str> = grok.iter().map(Section::state).collect();
-        assert_eq!(states, ["none_of_its_own", "none_found", "cant_read", "none_found", "cant_read"]);
+        // Its hooks are read from its own hooks folder and the project's .grok\hooks: none there, none found.
+        assert_eq!(states, ["none_of_its_own", "none_found", "none_found", "none_found", "cant_read"]);
         std::fs::create_dir_all(folder.join(".github").join("workflows")).unwrap();
         std::fs::write(folder.join(".github").join("workflows").join("ci.yml"), "on: push").unwrap();
         std::fs::create_dir_all(folder.join(".grok").join("skills").join("ship")).unwrap();
@@ -1429,7 +1430,7 @@ mod tests {
         let shown = to_json(&HubCopy { inventories: vec![(3, grok)], ..HubCopy::default() });
         let sections = &shown["inventories"][0]["sections"];
         assert_eq!(shown["inventories"][0]["agent"], 3);
-        assert_eq!(sections[2]["count"], Value::Null, "a section not read has no count");
+        assert_eq!(sections[4]["count"], Value::Null, "a section not read has no count");
         assert_eq!(sections[3]["count"], 1);
         assert_eq!(
             (sections[0]["state"].as_str(), sections[3]["items"][0]["tag"].as_str()),

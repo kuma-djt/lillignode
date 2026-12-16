@@ -187,7 +187,7 @@ pub const GROK_BUILD: Kind = Kind {
     tokens: Some(Reader::GrokSessions),
     per_use: &[],
     home: Some(("GROK_HOME", ".grok")),
-    inventory: &[("skills", None), ("tasks", None)],
+    inventory: &[("skills", None), ("hooks", None), ("tasks", None)],
     // An Enter that comes while several pasted lines are still arriving is lost.
     settles_before_enter: true,
     login: None,
