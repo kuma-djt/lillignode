@@ -28,7 +28,6 @@ const TEXT_MAX: usize = 300;
 const TRUST_WITHIN: usize = 20;
 /// What a folder trust question is about (`Question::about`).
 pub const TRUST_FOLDER: &str = "trust-folder";
-
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Choice {
     /// Which option it is: its number, or for a menu with none, its place
@@ -144,6 +143,104 @@ pub fn asks(screen: &str) -> bool {
         && options.iter().filter(|(_, m)| *m).count() == 1
 }
 
+/// A radio option, as Grok Build draws one: its number if it shows one,
+/// whether its mark is filled, and its words: "3 (●) Yes", "(○) Yes, and
+/// don't ask again for anything (always-approve mode)".
+fn radio(line: &str) -> Option<(Option<u32>, bool, String)> {
+    let l = plain(line);
+    let digits: String = l.chars().take_while(char::is_ascii_digit).collect();
+    let rest = l[digits.len()..].trim_start();
+    let (filled, label) = [("(\u{25cf})", true), ("(\u{2022})", true), ("(\u{25cb})", false)]
+        .iter()
+        .find_map(|(m, filled)| rest.strip_prefix(m).map(|r| (*filled, r.trim())))?;
+    (!label.is_empty() && digits.len() <= 1).then(|| (digits.parse().ok(), filled, label.to_string()))
+}
+
+/// The block of radio options nearest the bottom of the screen, first and
+/// last line, when it is a menu: two or more options, one filled, and no
+/// more than a few lines of text under it.
+fn radio_block(lines: &[&str]) -> Option<(usize, usize)> {
+    let last_text = lines.iter().rposition(|l| !plain(l).is_empty()).unwrap_or(0);
+    let end = lines.iter().rposition(|l| radio(l).is_some())?;
+    if last_text.saturating_sub(end) > NEAR_BOTTOM {
+        return None;
+    }
+    let mut first = end;
+    while first > 0 && radio(lines[first - 1]).is_some() {
+        first -= 1;
+    }
+    let marks: Vec<bool> = lines[first..=end].iter().filter_map(|l| radio(l)).map(|(_, f, _)| f).collect();
+    (marks.len() >= 2 && marks.len() <= MOST_OPTIONS && marks.iter().filter(|f| **f).count() == 1)
+        .then_some((first, end))
+}
+
+/// Whether the agent waits on a menu of radio options near the bottom of its
+/// screen, one of them filled, as Grok Build asks before an edit or a
+/// command: "Allow Edit to a.html?" over "2 (○) Yes, allow edits …", "3 (●)
+/// Yes" and "4 (○) No, reject". A list an agent wrote has no such marks.
+pub fn radio_menu(screen: &str) -> bool {
+    radio_block(&screen.lines().collect::<Vec<_>>()).is_some()
+}
+
+/// Such a menu, read: its question, and each numbered option, chosen by its
+/// number. An option with no number shown (Grok Build 2.0.21 lists its
+/// always-approve last, unnumbered) is not offered: it is chosen in the
+/// agent's own screen or not at all.
+fn read_radio_menu(lines: &[&str]) -> Option<Question> {
+    let (first, end) = radio_block(lines)?;
+    let numbered: Vec<(u32, String)> = lines[first..=end]
+        .iter()
+        .filter_map(|l| radio(l))
+        .filter_map(|(n, _, l)| n.map(|n| (n, l)))
+        .collect();
+    if numbered.len() < 2 || numbered.windows(2).any(|w| w[1].0 != w[0].0 + 1) {
+        return None;
+    }
+    let q_at =
+        (first.saturating_sub(QUESTION_WITHIN)..first).rev().find(|i| plain(lines[*i]).ends_with('?'))?;
+    let top = (q_at.saturating_sub(6)..q_at)
+        .rev()
+        .find(|i| is_rule(lines[*i]))
+        .map_or(q_at.saturating_sub(6), |at| at + 1);
+    let context: Vec<String> = lines[top..q_at]
+        .iter()
+        .map(|l| plain(l))
+        .filter(|l| !l.is_empty() && !is_rule(l))
+        .map(|l| cut(&l))
+        .collect();
+    let text = cut(&plain(lines[q_at]));
+    let yes: Vec<usize> =
+        numbered.iter().enumerate().filter(|(_, (_, l))| is_one_time_yes(l)).map(|(i, _)| i).collect();
+    let choices: Vec<Choice> = numbered
+        .iter()
+        .enumerate()
+        .map(|(i, (n, label))| Choice {
+            key: n.to_string(),
+            typed: vec![n.to_string().into_bytes()],
+            label: cut(label),
+            detail: None,
+            marked: yes.len() == 1 && yes[0] == i,
+            stops_asking: stops_asking(label),
+        })
+        .collect();
+    let check = crate::handoff::check(&format!(
+        "{}\n{text}\n{}",
+        context.join("\n"),
+        choices.iter().map(|c| format!("{}={}", c.key, c.label)).collect::<Vec<_>>().join("\n")
+    ));
+    Some(Question {
+        certain: true,
+        text,
+        context,
+        choices,
+        check,
+        about: None,
+        folder: None,
+        by_arrows: false,
+        cursor: None,
+    })
+}
+
 fn indent(line: &str) -> usize {
     line.chars().take_while(|c| *c == ' ' || *c == '│' || *c == '|').count()
 }
@@ -200,6 +297,9 @@ pub fn read(screen: &str) -> Question {
     }
     if let Some(q) = read_letter_menu(&lines, last_text) {
         return q;
+    }
+    if radio_block(&lines).is_some() {
+        return read_radio_menu(&lines).unwrap_or_else(unreadable);
     }
     // The last option line on the screen, then its block upward from there.
     let Some(end) = lines.iter().rposition(|l| option(l).is_some()) else { return unreadable() };
@@ -867,11 +967,40 @@ mod tests {
         assert!(!confirm_menu("  > 1. Yes\n    2. No\n"), "no footer of its own");
     }
 
+    /// Grok Build 2.0.21 at its own permission menu, as it was on the screen: its numbers start at 2,
+    /// and its always-approve option comes last with no number.
+    const GROK_EDIT: &str = "     \u{25c6} Create hello.txt +1\n       1  hi\n   \u{25c6} Running Write `C:\\w\\hello.txt` 1m34s\n  \u{2503}\n  \u{2503}  \u{203a}  Allow Edit to C:\\w\\hello.txt?\n  \u{2503}\n  \u{2503}  2 (\u{25cb}) Yes, allow edits in work/ and memory for this session\n  \u{2503}  3 (\u{25cf}) Yes\n  \u{2503}  4 (\u{25cb}) No, reject (type to add feedback)\n  \u{2503}    (\u{25cb}) Yes, and don't ask again for anything (always-approve mode)\n  \u{2503}\n  2/4:select  \u{2502}  Tab:next option  \u{2502}  Ctrl+c:cancel  \u{2502}  Esc:scrollback\n";
+
+    #[test]
+    fn grok_builds_permission_menu_is_read_with_its_own_numbers_and_no_always_approve() {
+        assert!(radio_menu(GROK_EDIT));
+        let q = read(GROK_EDIT);
+        assert!(q.certain, "{q:?}");
+        assert_eq!(q.text, r"Allow Edit to C:\w\hello.txt?");
+        let shown: Vec<(&str, &str, bool, Option<&str>)> =
+            q.choices.iter().map(|c| (c.key.as_str(), c.label.as_str(), c.marked, c.stops_asking)).collect();
+        assert_eq!(
+            shown,
+            [
+                ("2", "Yes, allow edits in work/ and memory for this session", false, Some("session")),
+                ("3", "Yes", true, None),
+                ("4", "No, reject (type to add feedback)", false, None),
+            ]
+        );
+        // None filled, or a list an agent wrote: not a menu.
+        assert!(!radio_menu(&GROK_EDIT.replace('\u{25cf}', "\u{25cb}")));
+        assert!(!radio_menu("Steps:\n 1. one\n 2. two\n"));
+    }
+
     #[test]
     fn always_and_dont_ask_again_are_shown_and_never_marked() {
         let grok = "│ Allow Edit to C:\\work\\a.html?\n│  1 (○) Yes, and don't ask again for anything (always-approve mode)\n│  2 (○) Yes, allow all edits during this session\n│  3 (•) Yes\n│  4 (○) No, reject (type to add feedback)\n";
         let q = read(grok);
         assert!(q.certain, "{q:?}");
+        // Its radio marks, one filled, say it waits on this menu, though it reports nothing.
+        assert!(radio_menu(grok));
+        assert!(!radio_menu("Steps:\n 1. one\n 2. two\n"), "a list an agent wrote");
+        assert!(!radio_menu(&grok.replace("(\u{2022})", "(\u{25cb})")), "none filled: not a menu");
         assert_eq!(q.choices.len(), 4);
         assert_eq!(q.choices[0].label, "Yes, and don't ask again for anything (always-approve mode)");
         assert!(!q.choices[0].marked);

@@ -153,7 +153,12 @@ fn question_on(e: &Entry, screen: &str) -> Option<crate::question::Question> {
     let trust = q.about == Some(crate::question::TRUST_FOLDER)
         && (e.track.reported_at().is_none() || e.track.from_log())
         && crate::question::asks(screen);
-    if q.certain && (e.needs_you().is_some() || q.by_arrows || trust || crate::question::confirm_menu(screen))
+    if q.certain
+        && (e.needs_you().is_some()
+            || q.by_arrows
+            || trust
+            || crate::question::confirm_menu(screen)
+            || crate::question::radio_menu(screen))
     {
         return Some(q);
     }
