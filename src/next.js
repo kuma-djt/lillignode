@@ -1640,7 +1640,7 @@
     return n;
   }
   let boardSign = "", boardSeeded = false, cardIds = "";
-  const known = new Set();
+  const known = new Set(), landed = new Set();
 
   // ---------- the lead's work (pass 6, screen 5): a tab beside the Board ----------
   // What the person asked the lead (sent from this page; what is typed in its pane is not kept),
@@ -1878,9 +1878,12 @@
     if (main) {
       const ids = [...boardEl.querySelectorAll("[data-id]")].map((e) => e.dataset.id).join(",");
       if (ids !== cardIds) { cardIds = ids; cardsChangedAt = Date.now(); }
-      // A card that is new since the last look arrives (and a gnome may pat it).
+      // A card that is new since the last look arrives (and a gnome may pat it). Finished work lands
+      // instead, the first time it is drawn loud, also when a hand-off already on the Board finishes.
       for (const el of boardEl.querySelectorAll(".card[data-id]")) {
-        if (!known.has(el.dataset.id)) { known.add(el.dataset.id); if (boardSeeded) el.classList.add("arrive"); }
+        const id = el.dataset.id, isLoud = el.classList.contains("loud");
+        if (!known.has(id)) { known.add(id); if (boardSeeded && !isLoud) el.classList.add("arrive"); }
+        if (isLoud && !landed.has(id)) { landed.add(id); if (boardSeeded) el.classList.add("land"); }
       }
       // The first look at the Board (and the hand-offs) is what was already there: nothing arrives then.
       if (board && state) boardSeeded = true;
@@ -3582,7 +3585,8 @@
       el.appendChild(cv);
       const f = load(file);
       const h = { cv, scale, lead, timer: 0, state, i: 0, sp: f.sp, tint };
-      if (h.sp) { size(h); set(h, state); } else f.waiting.push(h);
+      // Until its file is read it takes no room: a canvas's own 300 by 150 would make its card shrink then.
+      if (h.sp) { size(h); set(h, state); } else { cv.style.width = cv.style.height = "0"; f.waiting.push(h); }
       return h;
     }
     function set(h, state, then) {
