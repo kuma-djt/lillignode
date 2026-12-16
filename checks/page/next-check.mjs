@@ -1866,9 +1866,12 @@ const WATCH_MOTION = `window.__watchMotion = async (el, ms, during, scope) => {
   // Not the motion: every element drawn, but the agents' own screens and the signs that turn.
   const list = [...(scope || document.body).querySelectorAll('*')].filter((e) => !mine(e) && !e.closest('#term, .sg.work, .sg.start, .gnomes') && e.getClientRects().length);
   const where = () => list.filter((e) => document.contains(e)).map((e) => { const r = e.getBoundingClientRect(); return [e, [r.x, r.y, r.width, r.height].map(Math.round).join()]; });
+  // What was already playing is noted now, before the browser draws: a motion that starts on the next
+  // frame (a card moved in the page playing its own again) counts as started.
+  const before = new Set(document.getAnimations());
   // One frame first: the rest of the page that this card's arrival changes (the header's count) is drawn.
   await frame();
-  const first = new Map(where()), before = new Set(document.getAnimations());
+  const first = new Map(where());
   // Anything added to or taken off the page outside the motion meanwhile: a move after it is that change's, not the motion's.
   const outside = new Set(), ob = new MutationObserver((recs) => { for (const r of recs) if (r.type === 'childList' && !mine(r.target) && !r.target.closest('#term') && [...r.addedNodes, ...r.removedNodes].some((n) => n.nodeType === 1)) outside.add(r.target.tagName.toLowerCase() + (r.target.id ? '#' + r.target.id : '.' + r.target.className)); });
   ob.observe(scope || document.body, { childList: true, subtree: true });
@@ -1877,7 +1880,12 @@ const WATCH_MOTION = `window.__watchMotion = async (el, ms, during, scope) => {
   // What inside it changed size, if it did: the reason anything after it moved.
   const parts = () => new Map([...el.querySelectorAll('*')].map((e) => { const r = e.getBoundingClientRect(); return [e, Math.round(r.width) + 'x' + Math.round(r.height)]; }));
   const parts0 = parts(); out.size = [box()];
-  const look = () => { if (!el.getClientRects().length) return; out.size.push(box()); if (out.size[0] !== box()) out.inside = [...parts()].filter(([e, v]) => parts0.get(e) !== v).map(([e, v]) => e.tagName.toLowerCase() + '.' + e.className + ' ' + (parts0.get(e) || 'new') + ' to ' + v).slice(0, 6); for (const [e, r] of where()) if (first.get(e) !== r) out.moved.add(e.tagName.toLowerCase() + '.' + e.className + ' ' + first.get(e) + ' to ' + r + ' at ' + Math.round(performance.now() - t0)); };
+  // Where each box that scrolls is scrolled: a change there moves what is in it.
+  const scrolls = () => [...document.querySelectorAll('*')].filter((e) => e.scrollHeight > e.clientHeight + 1 && e.scrollTop > 0).map((e) => (e.id || e.className) + ':' + Math.round(e.scrollTop)).join(' ');
+  out.scrolls = [scrolls()];
+  const spot = () => { const p = el.previousElementSibling, r = el.getBoundingClientRect(), q = p ? p.getBoundingClientRect() : null; return Math.round(r.top - (parseFloat(getComputedStyle(el).transform.split(',')[5]) || 0)) + (p ? ' after ' + p.className + '@' + Math.round(q.top) + '+' + Math.round(q.height) : ''); };
+  out.spot = [spot()];
+  const look = () => { if (!el.getClientRects().length) return; out.size.push(box()); out.scrolls.push(scrolls()); out.spot.push(spot()); if (out.size[0] !== box()) out.inside = [...parts()].filter(([e, v]) => parts0.get(e) !== v).map(([e, v]) => e.tagName.toLowerCase() + '.' + e.className + ' ' + (parts0.get(e) || 'new') + ' to ' + v).slice(0, 6); for (const [e, r] of where()) if (first.get(e) !== r) out.moved.add(e.tagName.toLowerCase() + '.' + e.className + ' ' + first.get(e) + ' to ' + r + ' at ' + Math.round(performance.now() - t0)); };
   const t0 = performance.now(); let looked = false;
   for (let n = 0; performance.now() - t0 < ms; n++) {
     for (const a of document.getAnimations()) {
@@ -1963,12 +1971,22 @@ await test("land: a finished card lands and settles, moves nothing else, takes a
   await ev(`document.getElementById('review').hidden = true`);
   await motion("reduce");
   const still = await land("Land still");
+  // The same arrival at phone width with no motion: what moves then is not the motion's doing.
+  await boardOf(390);
+  await ev(`(async () => { const s = (await (await fetch('state', { cache: 'no-store' })).json()).state;
+    for (const c of s.handoffs.cards.filter((x) => x.extra && x.extra.finished && x.state === 'waiting'))
+      await fetch('handoff', { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: s.handoffs.token, action: 'accept', id: c.id, check: c.check }) }); })()`);
+  const narrowStill = await land("Land still narrow");
+  await boardOf(1400);
   await motion("no-preference");
-  const r = { tokens, wide: OWN_LOOK(wide, want, tokens), narrow: OWN_LOOK(narrow, want, tokens), press: press.during, still: still.names, counted: [wide.others, narrow.others], changed: [wide.pageChanged, narrow.pageChanged] };
+  // Played once: no card keeps a motion's class after it, so a card moved in the page later does not play it again.
+  const leftOn = await ev(`[...document.querySelectorAll('#board .land, #board .arrive')].map((c) => c.className)`);
+  const r = { tokens, leftOn, wide: OWN_LOOK(wide, want, tokens), narrow: OWN_LOOK(narrow, want, tokens), press: press.during, still: still.names, counted: [wide.others, narrow.others], changed: [wide.pageChanged, narrow.pageChanged], scrolls: [wide.scrolls, narrow.scrolls],
+    spot: [wide.spot, narrow.spot], stillNarrow: { not: narrowStill.not, moved: narrowStill.moved, spot: narrowStill.spot } };
   const good = !wide.not && !narrow.not && r.wide.length === 0 && r.narrow.length === 0 && press.during && press.during.playing && press.during.onButton && press.during.open
     && still.names && Object.keys(still.names).length === 0 && wide.others > 50 && narrow.others > 20
     // At least one of the two watched with the rest of the page holding still, so "moved" was looked at.
-    && (!wide.pageChanged.length || !narrow.pageChanged.length);
+    && (!wide.pageChanged.length || !narrow.pageChanged.length) && leftOn.length === 0;
   return [good, JSON.stringify(r)];
 });
 // Accept answers the press with a tick, once Lillignode has the answer, and the record closes as it ends.
@@ -2043,7 +2061,7 @@ await test("swap: another agent's name fades in, the Working arc is kept, typing
       r.click();
       requestAnimationFrame(() => { const nm = document.querySelector('#chead .nm'), t0 = performance.now();
         msg.addEventListener('input', () => { window.__typedWhile = { ms: Math.round(performance.now() - t0), playing: nm.getAnimations().some((a) => a.playState === 'running'), value: msg.value }; }, { once: true });
-        window.__swapped = window.__watchMotion(nm, ${swap + 120}, () => { msg.focus(); return true; }).then((m) => ({ m, shown: nm.textContent, holder: msg.placeholder,
+        window.__swapped = window.__watchMotion(nm, ${swap + 120}, () => { msg.focus(); return true; }, document.getElementById('pane')).then((m) => ({ m, shown: nm.textContent, holder: msg.placeholder,
           arcKept: !!arc && document.querySelector('#chead .sg.work') === arc, arcGoesOn: turned() > arcAt })); }); })()`);
     await sleep(40);
     await send("Input.insertText", { text: "hi" });

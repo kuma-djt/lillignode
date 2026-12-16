@@ -10,6 +10,16 @@
   const svg = (html) => { const t = document.createElement("template"); t.innerHTML = html.trim(); return t.content.firstChild; };
   // A motion's length, as the style sheet names it.
   const motionMs = (name) => parseFloat(getComputedStyle(document.documentElement).getPropertyValue(name)) || 0;
+  // A motion played once on an element: its class goes when the last of its animations ends, so the
+  // element moved in the page later (a card put after a new one) does not play it again.
+  const playOnce = (el, cls) => {
+    if (el.classList.contains(cls)) { el.classList.remove(cls); void el.offsetWidth; }
+    el.classList.add(cls);
+    // With reduced motion nothing plays, and the class goes at once.
+    if (!el.getAnimations().length) { el.classList.remove(cls); return; }
+    const done = () => { if (!el.getAnimations().some((a) => a.playState === "running")) { el.classList.remove(cls); el.removeEventListener("animationend", done); } };
+    el.addEventListener("animationend", done);
+  };
   const { C, SIGN, WORD, PROG, HAT, MARK, progOf, progOfRuns, progOfName, stateOf, useKinds, kindOf: rowOf, kindNamed, kindList, runsOf, modelWord, keep: keepEls } = window.LG_SIGNS;
 
   function sign(s) { const e = h("span", "sg" + (s === "work" ? " work" : s === "start" ? " start" : "")); e.title = WORD[s]; e.append(svg(SIGN[s])); return e; }
@@ -908,7 +918,7 @@
     // header, the arc in it and the keys are not held. (Browsers do not play a motion on a text box's
     // placeholder, so "Message <agent>" changes at once.)
     const shownNm = chead.querySelector(".nm");
-    if (key !== swapFrom && swapFrom !== null && shownNm) { shownNm.classList.remove("swap"); void shownNm.offsetWidth; shownNm.classList.add("swap"); }
+    if (key !== swapFrom && swapFrom !== null && shownNm) playOnce(shownNm, "swap");
     swapFrom = key;
     // A header that took two rows while the agent ran keeps them once it stops: the pane does not move.
     // (Its tallest while running, as its state words come and go.)
@@ -1905,8 +1915,8 @@
       // instead, the first time it is drawn loud, also when a hand-off already on the Board finishes.
       for (const el of boardEl.querySelectorAll(".card[data-id]")) {
         const id = el.dataset.id, isLoud = el.classList.contains("loud");
-        if (!known.has(id)) { known.add(id); if (boardSeeded && !isLoud) el.classList.add("arrive"); }
-        if (isLoud && !landed.has(id)) { landed.add(id); if (boardSeeded) el.classList.add("land"); }
+        if (!known.has(id)) { known.add(id); if (boardSeeded && !isLoud) playOnce(el, "arrive"); }
+        if (isLoud && !landed.has(id)) { landed.add(id); if (boardSeeded) playOnce(el, "land"); }
       }
       // The first look at the Board (and the hand-offs) is what was already there: nothing arrives then.
       if (board && state) boardSeeded = true;
