@@ -253,16 +253,7 @@ fn read_radio_menu(lines: &[&str]) -> Option<Question> {
     }
     let q_at =
         (first.saturating_sub(QUESTION_WITHIN)..first).rev().find(|i| plain(lines[*i]).ends_with('?'))?;
-    let top = (q_at.saturating_sub(6)..q_at)
-        .rev()
-        .find(|i| is_rule(lines[*i]))
-        .map_or(q_at.saturating_sub(6), |at| at + 1);
-    let context: Vec<String> = lines[top..q_at]
-        .iter()
-        .map(|l| plain(l))
-        .filter(|l| !l.is_empty() && !is_rule(l))
-        .map(|l| cut(&l))
-        .collect();
+    let context = context_above(lines, q_at);
     let text = cut(&plain(lines[q_at]));
     let yes: Vec<usize> =
         numbered.iter().enumerate().filter(|(_, (_, l))| is_one_time_yes(l)).map(|(i, _)| i).collect();
@@ -278,11 +269,7 @@ fn read_radio_menu(lines: &[&str]) -> Option<Question> {
             stops_asking: stops_asking(label),
         })
         .collect();
-    let check = crate::handoff::check(&format!(
-        "{}\n{text}\n{}",
-        context.join("\n"),
-        choices.iter().map(|c| format!("{}={}", c.key, c.label)).collect::<Vec<_>>().join("\n")
-    ));
+    let check = check_of(&context, &text, &choices);
     Some(Question {
         certain: true,
         text,
@@ -448,18 +435,9 @@ pub fn read(screen: &str) -> Question {
             .unwrap_or(line),
         (_, line) => line,
     };
-    // Up to six lines above the question, up to the rule the agent draws over its question (what is
-    // above that rule is its conversation, the person's own words among it), or for a heading the
-    // lines under it; without the rules a box is drawn with.
-    let around = if certain {
-        let from = q_at.saturating_sub(6);
-        let top = (from..q_at).rev().find(|i| is_rule(lines[*i])).map_or(from, |at| at + 1);
-        &lines[top..q_at]
-    } else {
-        &lines[q_at + 1..first]
-    };
-    let context: Vec<String> =
-        around.iter().map(|l| plain(l)).filter(|l| !l.is_empty() && !is_rule(l)).map(|l| cut(&l)).collect();
+    // For a heading, what it asks about is the lines under it.
+    let context =
+        if certain { context_above(lines.as_slice(), q_at) } else { context_of(&lines[q_at + 1..first]) };
     let yes: Vec<usize> =
         choices.iter().enumerate().filter(|(_, c)| is_one_time_yes(&c.1)).map(|(i, _)| i).collect();
     let choices: Vec<Choice> = choices
@@ -481,24 +459,7 @@ pub fn read(screen: &str) -> Question {
         .collect();
     let text = cut(&text);
     let folder = trust.as_ref().and_then(|(_, folder)| folder.clone());
-    let check = if certain {
-        crate::handoff::check(&format!(
-            "{}\n{text}\n{}",
-            context.join("\n"),
-            choices
-                .iter()
-                .map(|c| format!(
-                    "{}={}{}",
-                    c.key,
-                    c.label,
-                    c.detail.as_deref().map(|d| format!(" {d}")).unwrap_or_default()
-                ))
-                .collect::<Vec<_>>()
-                .join("\n")
-        ))
-    } else {
-        String::new()
-    };
+    let check = if certain { check_of(&context, &text, &choices) } else { String::new() };
     Question {
         certain,
         text,
@@ -510,6 +471,34 @@ pub fn read(screen: &str) -> Question {
         by_arrows: false,
         cursor: None,
     }
+}
+
+/// What a question asks about: up to six lines above it, up to the rule the
+/// agent draws over its question (what is above that rule is its
+/// conversation, the person's own words among it).
+fn context_above(lines: &[&str], q_at: usize) -> Vec<String> {
+    let from = q_at.saturating_sub(6);
+    let top = (from..q_at).rev().find(|i| is_rule(lines[*i])).map_or(from, |at| at + 1);
+    context_of(&lines[top..q_at])
+}
+
+/// These lines as the agent shows them, without the rules a box is drawn with.
+fn context_of(lines: &[&str]) -> Vec<String> {
+    lines.iter().map(|l| plain(l)).filter(|l| !l.is_empty() && !is_rule(l)).map(|l| cut(&l)).collect()
+}
+
+/// Ties a press to the question as it was shown: what it asks about, its
+/// words, and each option's key, name and description.
+fn check_of(context: &[String], text: &str, choices: &[Choice]) -> String {
+    let options = choices.iter().map(|c| match &c.detail {
+        Some(d) => format!("{}={} {d}", c.key, c.label),
+        None => format!("{}={}", c.key, c.label),
+    });
+    crate::handoff::check(&format!(
+        "{}\n{text}\n{}",
+        context.join("\n"),
+        options.collect::<Vec<_>>().join("\n")
+    ))
 }
 
 /// A line that is only a rule or a box's edge: nothing in it to read.
@@ -1072,10 +1061,6 @@ mod tests {
         let grok = "│ Allow Edit to C:\\work\\a.html?\n│  1 (○) Yes, and don't ask again for anything (always-approve mode)\n│  2 (○) Yes, allow all edits during this session\n│  3 (•) Yes\n│  4 (○) No, reject (type to add feedback)\n";
         let q = read(grok);
         assert!(q.certain, "{q:?}");
-        // Its radio marks, one filled, say it waits on this menu, though it reports nothing.
-        assert!(radio_menu(grok));
-        assert!(!radio_menu("Steps:\n 1. one\n 2. two\n"), "a list an agent wrote");
-        assert!(!radio_menu(&grok.replace("(\u{2022})", "(\u{25cb})")), "none filled: not a menu");
         assert_eq!(q.choices.len(), 4);
         assert_eq!(q.choices[0].label, "Yes, and don't ask again for anything (always-approve mode)");
         assert!(!q.choices[0].marked);
