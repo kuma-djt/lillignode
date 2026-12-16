@@ -2100,6 +2100,20 @@ await test("swap: another agent's name fades in, the Working arc is kept, typing
     && still.m && Object.keys(still.m.names).length === 0 && still.shown === "d" && (!wide.m.pageChanged.length || !narrow.m.pageChanged.length);
   return [!!good, JSON.stringify(r)];
 });
+// A part kept by a redraw stays where it is: when the part before it is drawn anew (the header's age,
+// "now" then "2m"), the Working arc after it is not moved, so its turn is not started again.
+await test("keepplace: a kept part is not moved when the part before it is new, so the Working arc keeps turning", async () => {
+  const r = await ev(`(async () => { const keep = window.LG_SIGNS.keep, box = document.createElement('span'); document.body.append(box);
+    const part = (cls, html) => { const e = document.createElement('span'); e.className = cls; e.innerHTML = html; return e; };
+    const arc = () => part('sg work', '<svg viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>');
+    keep(box, [part('age', 'now'), arc()]);
+    const shown = box.querySelector('.sg'), turned = () => Math.max(0, ...shown.getAnimations({ subtree: true }).map((a) => Number(a.currentTime) || 0));
+    await new Promise((d) => setTimeout(d, 400)); const before = turned();
+    keep(box, [part('age', '2m'), arc()]);
+    const after = turned(), same = box.querySelector('.sg') === shown, age = box.querySelector('.age').textContent; box.remove();
+    return { same, before: Math.round(before), after: Math.round(after), age }; })()`);
+  return [r.same && r.age === "2m" && r.before > 0 && r.after >= r.before, JSON.stringify(r)];
+});
 const headOf = async (name, dir) => { await openProj(keyOf(dir)); const at = await rowAt(name); if (at) await mouse(at.x, at.y); await sleep(900); return ev(`document.getElementById('chead').innerText`); };
 
 // The header says the plan, or per-use billing with the warning sign, and the model by its name.

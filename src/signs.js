@@ -94,8 +94,10 @@ window.LG_SIGNS = (() => {
       if (n.keep != null) keep(n, [...n.childNodes], dropped);
       return n;
     });
+    // What is not kept goes first, so a kept part is never moved: moving it would start its motion again.
+    const stays = new Set(out);
+    for (const gone of [...box.childNodes]) if (!stays.has(gone)) { gone.remove(); if (dropped) dropped(gone); }
     out.forEach((n, i) => { if (box.childNodes[i] !== n) box.insertBefore(n, box.childNodes[i] || null); });
-    while (box.childNodes.length > out.length) { const gone = box.lastChild; gone.remove(); if (dropped) dropped(gone); }
   }
   return { C, SIGN, WORD, PROG, HAT, MARK, progOf, progOfRuns, progOfName, stateOf, useKinds, kindOf, kindNamed, kindList, runsOf, modelWord, keep };
 })();
