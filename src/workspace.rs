@@ -121,6 +121,19 @@ impl Entry {
         self.status == Status::Running
     }
 
+    /// Whether its conversation is known to have begun (see `begun`). Just
+    /// after a start, true only when it was asked to continue one.
+    pub fn begun(&self) -> bool {
+        self.begun
+    }
+
+    /// Its standing instructions: words the person gave it, which
+    /// Lillignode keeps and sends as its first message when it starts a new
+    /// conversation. Nothing is written into the agent's own files.
+    pub fn instructions(&self) -> Option<&str> {
+        self.saved.other.get(INSTRUCTIONS).and_then(|v| v.as_str()).filter(|w| !w.trim().is_empty())
+    }
+
     /// True for an agent Lillignode refused to start because of what its
     /// saved entry holds. Starting it again reads the same entry, so the
     /// key for that is not offered.
@@ -217,6 +230,31 @@ impl Entry {
 }
 
 /// `text` with every control character shown as a space.
+/// Why a name cannot be an agent's, or None. A name is a word or a few on
+/// one line: the crew and hand-offs address agents by it.
+pub fn bad_name(name: &str) -> Option<String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Some("a name needs at least one letter or digit".into());
+    }
+    if name.chars().count() > NAME_MAX {
+        return Some(format!("a name is at most {NAME_MAX} characters"));
+    }
+    if name.chars().any(|c| c.is_control() || c == '(' || c == ')') {
+        return Some("a name cannot have brackets or line breaks".into());
+    }
+    if !name.chars().any(char::is_alphanumeric) {
+        return Some("a name needs at least one letter or digit".into());
+    }
+    if ["lead", crate::connector::TO_YOU].iter().any(|w| name.eq_ignore_ascii_case(w)) {
+        return Some(format!("\"{name}\" already means something to the crew"));
+    }
+    None
+}
+
+/// The longest name an agent may be given.
+pub const NAME_MAX: usize = 40;
+
 pub fn printable(text: &str) -> String {
     text.chars().map(|c| if c.is_control() { ' ' } else { c }).collect()
 }
@@ -407,6 +445,10 @@ pub struct Restored {
 /// starting it again cannot help.
 /// Where an agent's saved record keeps the name of the agent it helps.
 pub const HELPER_OF: &str = "helper_of";
+/// Where the record keeps an agent's standing instructions.
+pub const INSTRUCTIONS: &str = "instructions";
+/// The longest standing instructions may be, in characters.
+pub const INSTRUCTIONS_MAX: usize = 4000;
 /// Where the record keeps when its program was last started (seconds since
 /// 1970), for a program whose own files do not say which seat they are for.
 /// One given back still running keeps the time it was started.
@@ -511,6 +553,10 @@ pub struct Workspace<B: AgentBackend> {
     /// it, and a card is tied while its mark is its seat's. A mark proves
     /// nothing on its own; the key stays where the agent was started.
     seat_marks: std::collections::HashMap<String, String>,
+    /// Names agents had before they were renamed in this run, newest last:
+    /// (agent, old label, old name). A running agent's connector keeps the
+    /// name it was started under until the agent is started again.
+    former: Vec<(AgentKey, String, String)>,
     /// In window mode, this window's key desk (see `seat_key`), each seat's
     /// key for its current launch, given only to that seat's connector, and
     /// each seat's ticket there. Under the background host, the host holds
@@ -563,6 +609,7 @@ impl<B: AgentBackend> Workspace<B> {
             untied: Vec::new(),
             other_options: Vec::new(),
             seat_marks: std::collections::HashMap::new(),
+            former: Vec::new(),
             key_desk: None,
             seat_keys: std::collections::HashMap::new(),
             seat_tickets: std::collections::HashMap::new(),
@@ -936,6 +983,96 @@ impl<B: AgentBackend> Workspace<B> {
         self.entries.iter().position(|e| e.key == key)
     }
 
+    /// Renames an agent. The new name is shown wherever the old one was: it
+    /// is saved, its crew's lead and its helpers follow it, and the old name
+    /// is kept for this run, so what its connector (started under the old
+    /// name) sends is still known as it. Its old label and name; Err says why
+    /// the name was refused, and nothing changed.
+    pub fn rename(&mut self, agent: AgentKey, new: &str) -> Result<(String, String), String> {
+        let new = new.trim();
+        let entry = self.by_key(agent).ok_or("that agent is not open any more")?;
+        if let Some(why) = bad_name(new) {
+            return Err(why);
+        }
+        let (old_label, old_name, folder) = (entry.label(), entry.name(), entry.saved.folder.clone());
+        if new == old_name {
+            return Err(format!("it is already called {new}"));
+        }
+        let shown = entry.folder_name();
+        if self
+            .entries
+            .iter()
+            .any(|e| e.key != agent && e.folder_name() == shown && e.name().eq_ignore_ascii_case(new))
+        {
+            return Err(format!("another agent in {shown} is called {new}"));
+        }
+        for (name, f) in &mut self.leads {
+            if *name == old_name && *f == folder {
+                *name = new.to_string();
+            }
+        }
+        for e in &mut self.entries {
+            if e.saved.other.get(HELPER_OF).and_then(|v| v.as_str()) == Some(old_name.as_str()) {
+                e.saved.other.insert(HELPER_OF.into(), serde_json::Value::String(new.to_string()));
+            }
+        }
+        let entry = self.entries.iter_mut().find(|e| e.key == agent).expect("found above");
+        entry.saved.name = new.to_string();
+        let new_label = entry.label();
+        // A card its connector proves under the old name is tied to it under the new one too.
+        if let Some(mark) = self.seat_marks.get(&old_label).cloned() {
+            self.seat_marks.insert(new_label, mark);
+        }
+        self.former.push((agent, old_label.clone(), old_name.clone()));
+        Ok((old_label, old_name))
+    }
+
+    /// The open agent a former label or name means, for a name no open agent
+    /// has now: Some((agent, its current label or name, as `old` was one)).
+    pub fn renamed_from(&self, old: &str) -> Option<(AgentKey, String)> {
+        let old = old.trim();
+        let now_taken = self
+            .entries
+            .iter()
+            .any(|e| e.label().eq_ignore_ascii_case(old) || e.name().eq_ignore_ascii_case(old));
+        if now_taken {
+            return None;
+        }
+        self.former.iter().rev().find_map(|(key, label, name)| {
+            let entry = self.by_key(*key)?;
+            if label.eq_ignore_ascii_case(old) {
+                Some((*key, entry.label()))
+            } else if name.eq_ignore_ascii_case(old) {
+                Some((*key, entry.name()))
+            } else {
+                None
+            }
+        })
+    }
+
+    /// Sets or, with nothing but spaces, clears an agent's standing
+    /// instructions. Line breaks and tabs are kept; other control
+    /// characters are taken out. Err when there is no such agent or the
+    /// words are too long; nothing changed then.
+    pub fn set_instructions(&mut self, agent: AgentKey, words: &str) -> Result<(), String> {
+        let words: String = words.chars().filter(|c| !c.is_control() || *c == '\n' || *c == '\t').collect();
+        let words = words.replace("\r\n", "\n");
+        if words.chars().count() > INSTRUCTIONS_MAX {
+            return Err(format!("instructions are at most {INSTRUCTIONS_MAX} characters"));
+        }
+        let entry =
+            self.entries.iter_mut().find(|e| e.key == agent).ok_or("that agent is not open any more")?;
+        if words.trim().is_empty() {
+            entry.saved.other.remove(INSTRUCTIONS);
+        } else {
+            entry
+                .saved
+                .other
+                .insert(INSTRUCTIONS.into(), serde_json::Value::String(words.trim().to_string()));
+        }
+        Ok(())
+    }
+
     /// Marks an agent as a helper of another, by that one's name, or as no
     /// one's helper. Kept with its saved record, so it is there after a restart.
     pub fn set_helper_of(&mut self, agent: AgentKey, of: Option<&str>) {
@@ -1296,6 +1433,7 @@ impl<B: AgentBackend> Workspace<B> {
     pub fn close(&mut self, key: AgentKey) -> Option<String> {
         let removed = self.index_of(key)?;
         let entry = self.entries.remove(removed);
+        self.former.retain(|(k, _, _)| *k != key);
         if let Some(id) = entry.id {
             self.backend.close(id);
         }
