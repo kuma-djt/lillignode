@@ -581,6 +581,8 @@ mod tests {
 
     /// A web page goes to the browser chosen for web addresses, by that browser's own open command,
     /// whatever program .html files were given to; the page takes the place of %1, as one argument.
+    /// Windows only: these are Windows' own open commands, and their paths are whole only there.
+    #[cfg(windows)]
     #[test]
     fn a_web_page_opens_in_the_chosen_browser_by_its_own_command() {
         assert!(is_web_page(Path::new(r"C:\w\report.HTML")) && is_web_page(Path::new("a.htm")));
