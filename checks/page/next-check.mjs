@@ -1990,7 +1990,7 @@ await test("land: a finished card lands and settles, moves nothing else, takes a
     && still.names && Object.keys(still.names).length === 0 && wide.others > 50 && narrow.others > 20
     // At least one of the two watched with the rest of the page holding still, so "moved" was looked at.
     && (!wide.pageChanged.length || !narrow.pageChanged.length) && leftOn.length === 0;
-  return [good, JSON.stringify(r)];
+  return [!!good, JSON.stringify(r)];
 });
 // Accept answers the press with a tick, once Lillignode has the answer, and the record closes as it ends.
 // The button keeps its size and nothing else in the record moves; Esc is taken while it plays; with
@@ -2041,7 +2041,7 @@ await test("tick: Accept draws a tick, then the record closes; nothing else move
   const fine = (a) => a && a.ticked && a.size === a.sizeNow && a.answeredMs < 1000 && a.closedMs >= tick && a.closedMs < tick + 600 && !a.onBoard;
   const good = r.wide.length === 0 && r.narrow.length === 0 && fine(wide) && fine(narrow) && esc.m && esc.m.during === true
     && still && !still.ticked && still.closedAtOnce && !still.onBoard && (!wide.m.pageChanged.length || !narrow.m.pageChanged.length);
-  return [good, JSON.stringify(r)];
+  return [!!good, JSON.stringify(r)];
 });
 // Switching agents: the name in the pane's header fades in (the message box's "Message <agent>" changes
 // at once: browsers play no motion on a placeholder); the Working arc in the header stays the same element
@@ -2087,7 +2087,7 @@ await test("swap: another agent's name fades in, the Working arc is kept, typing
   // Both a pair at work: the arc is the one already there. (On a phone the header is drawn as the pane opens.)
   const good = r.wide.length === 0 && r.narrow.length === 0 && ok(wide, "d", true) && ok(narrow, "g", false)
     && still.m && Object.keys(still.m.names).length === 0 && still.shown === "d" && (!wide.m.pageChanged.length || !narrow.m.pageChanged.length);
-  return [good, JSON.stringify(r)];
+  return [!!good, JSON.stringify(r)];
 });
 const headOf = async (name, dir) => { await openProj(keyOf(dir)); const at = await rowAt(name); if (at) await mouse(at.x, at.y); await sleep(900); return ev(`document.getElementById('chead').innerText`); };
 
