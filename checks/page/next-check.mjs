@@ -1844,6 +1844,22 @@ for (const w of [1400, 520, 320]) {
     return [r.loud && r.under && r.fresh === "1new" && r.sw <= r.iw && r.inside && r.title === "17px 700" && r.acts === "Open it*" && !hues, JSON.stringify(r) + (hues ? " hues: " + hues : "")];
   });
 }
+// A question whose options each have a line saying what they do: on its card each option shows its name
+// and, under it, that line, as two parts and never run together, at 1400 and 320 wide.
+for (const w of [1400, 320]) {
+  await test("qparts" + w + ": an option's name and its description are two parts, the description under the name, at " + w + " wide", async () => {
+    const choices = [{ key: "1", label: "report.md", detail: "Write the 40-line hash map explanation to report.md", marked: false }, { key: "2", label: "Chat only", detail: "Answer here and write no file", marked: false }, { key: "3", label: "Type something.", detail: null, marked: false }];
+    await patched({ agents: { b: { needs_you: true, state: "needs-you", question: { certain: true, text: "Where should the explanation go?", context: [], choices, check: "x" } } } });
+    await openProj(keyOf("w2")); await boardOf(w);
+    const r = await ev(`(() => { const c = [...document.querySelectorAll('#board .qcard')].find((x) => x.textContent.includes('Where should the explanation go?')); if (!c) return null;
+      return [...c.querySelectorAll('.opts button')].filter((b) => !/^Open/.test(b.textContent)).map((b) => { const on = b.querySelector('.on'), od = b.querySelector('.od');
+        return { name: on ? on.textContent : b.textContent, said: od ? od.textContent : null, under: !!(on && od) && od.getBoundingClientRect().top >= on.getBoundingClientRect().bottom - 1 }; }); })()`);
+    await picture("qparts-" + w + ".png");
+    await ev(`sessionStorage.removeItem('patch')`);
+    const good = r && r.length === 3 && r[0].name === "report.md" && r[0].said === choices[0].detail && r[0].under && r[1].under && r[2].said === null && r[2].name === "Type something.";
+    return [good, JSON.stringify(r)];
+  });
+}
 // It folds once seen: ten seconds on screen with the window focused, not before; it still waits, so it
 // is then a row on the Board with its Needs-you sign, and the header's "new" goes.
 await test("fold: the loud card folds after ten seconds on screen with the window focused, not before", async () => {

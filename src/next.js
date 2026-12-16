@@ -2046,7 +2046,7 @@
       for (const c of q.choices) {
         const b = btn(c.label, c.marked ? "pri" : "sec", () => answer(a, q, c), answering.has(a.key) ? "Sending…" : (state && state.typing ? "" : "This page cannot type to your agents."));
         // Its name, and under it what it does, as two parts: never run together.
-        if (c.detail) { b.textContent = ""; b.classList.add("two"); b.append(h("span", "on", c.label), h("span", "od", c.detail)); }
+        if (c.detail) { b.textContent = ""; b.classList.add("described"); b.append(h("span", "on", c.label), h("span", "od", c.detail)); }
         b.title = (q.by_arrows ? "Moves to it and presses Enter in " : "Types " + c.key + " in ") + a.name + (c.marked ? " (its one-time Yes)" : "");
         acts.append(b);
         // Lillignode's own line under an option that stops future asks: beside it, never inside it.

@@ -267,7 +267,7 @@
       for (const c of choices) {
         const b = btn(c.label, "sec tiny", () => sendTo(a, { answer: c.key, check: q.check }, "Choosing \"" + c.label + "\" for " + a.name + ".", "answer"));
         // Its name, and under it what it does, as two parts: never run together.
-        if (c.detail) { b.textContent = ""; b.classList.add("two"); b.append(h("span", "on", c.label), h("span", "od", c.detail)); }
+        if (c.detail) { b.textContent = ""; b.classList.add("described"); b.append(h("span", "on", c.label), h("span", "od", c.detail)); }
         b.dataset.choice = c.key; b.keepData = q.check; acts.append(b);
       }
     } else {

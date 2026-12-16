@@ -63,8 +63,8 @@ a{color:inherit}
 .btn.sec:hover,.btn.qui:hover{background:var(--hover)}
 .btn.qui{color:var(--muted);padding:0 10px}
 .btn.tiny{height:24px;padding:0 8px;font-size:12px}
-.btn.two{height:auto;min-height:24px;padding:4px 8px;flex-direction:column;align-items:flex-start;gap:1px;white-space:normal;text-align:left}
-.btn.two .od{font-weight:400;opacity:.78}
+.btn.described{height:auto;min-height:24px;padding:4px 8px;flex-direction:column;align-items:flex-start;gap:1px;white-space:normal;text-align:left}
+.btn.described .od{font-weight:400;opacity:.78}
 .btn[disabled]{opacity:.35;cursor:default}
 .qmark{width:20px;height:20px;border-radius:50%;box-shadow:inset 0 0 0 1px var(--line2);color:var(--muted);font:600 11px/20px var(--ui);flex:none;text-align:center}
 .qmark:hover,.qmark[aria-expanded="true"]{background:var(--sel);color:var(--text)}
