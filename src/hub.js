@@ -264,7 +264,12 @@
     box.append(quote);
     const acts = h("div", "acts"), choices = (q.choices || []);
     if (q.certain && choices.length && choices.every((c) => c.typed)) {
-      for (const c of choices) { const b = btn(c.label, "sec tiny", () => sendTo(a, { answer: c.key, check: q.check }, "Choosing \"" + c.label + "\" for " + a.name + ".", "answer")); b.dataset.choice = c.key; b.keepData = q.check; acts.append(b); }
+      for (const c of choices) {
+        const b = btn(c.label, "sec tiny", () => sendTo(a, { answer: c.key, check: q.check }, "Choosing \"" + c.label + "\" for " + a.name + ".", "answer"));
+        // Its name, and under it what it does, as two parts: never run together.
+        if (c.detail) { b.textContent = ""; b.classList.add("two"); b.append(h("span", "on", c.label), h("span", "od", c.detail)); }
+        b.dataset.choice = c.key; b.keepData = q.check; acts.append(b);
+      }
     } else {
       for (const c of choices) acts.append(h("span", "ownbtn", "[" + c.label + "]"));
       const go = h("a", "btn sec tiny", "Answer in its pane"); go.href = "./"; acts.append(go);

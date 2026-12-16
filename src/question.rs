@@ -38,8 +38,12 @@ pub struct Choice {
     /// arrow presses from the marked option to it and then Enter.
     #[serde(skip)]
     pub typed: Vec<Vec<u8>>,
-    /// Its words, as the agent shows them.
+    /// Its words, as the agent shows them: its name.
     pub label: String,
+    /// The lines the agent shows under its name, set further in: what the
+    /// option does ("Write the explanation to report.md"). Shown apart from
+    /// its name, never run into it.
+    pub detail: Option<String>,
     /// The agent's one-time Yes.
     pub marked: bool,
     /// Lillignode's warning, shown under the option and never in it: set
@@ -223,27 +227,43 @@ pub fn read(screen: &str) -> Question {
         }
         break;
     }
+    // Each option's name, and the lines set further in under it: the rest of a name too long for
+    // its line (the line above had no room left for its first word), or else its description.
+    let widest = lines.iter().map(|l| l.trim_end().chars().count()).max().unwrap_or(0);
+    let wrapped = |above: &str, more: &str| {
+        let word = more.split_whitespace().next().map_or(0, |w| w.chars().count());
+        above.trim_end().chars().count() + 1 + word > widest
+    };
     let mut choices: Vec<(u32, String, usize)> = Vec::new();
-    for line in &lines[first..=end] {
-        if let Some((n, label)) = option(line) {
-            choices.push((n, label, indent(line)));
-        } else if let Some(last) = choices.last_mut() {
+    let mut details: Vec<Vec<String>> = Vec::new();
+    let carry_on =
+        |line: &str, above: &str, choices: &mut Vec<(u32, String, usize)>, details: &mut Vec<Vec<String>>| {
             let more = plain(line);
-            if !more.is_empty() && indent(line) > last.2 {
+            let (Some(last), Some(detail)) = (choices.last_mut(), details.last_mut()) else { return false };
+            if more.is_empty() || indent(line) <= last.2 || option(line).is_some() {
+                return false;
+            }
+            if detail.is_empty() && wrapped(above, &more) {
                 last.1.push(' ');
                 last.1.push_str(&more);
+            } else {
+                detail.push(more);
             }
+            true
+        };
+    for (i, line) in lines.iter().enumerate().take(end + 1).skip(first) {
+        if let Some((n, label)) = option(line) {
+            choices.push((n, label, indent(line)));
+            details.push(Vec::new());
+        } else {
+            carry_on(line, lines[i - 1], &mut choices, &mut details);
         }
     }
     // Lines below the last option that carry it on.
-    for line in &lines[end + 1..] {
-        let more = plain(line);
-        let Some(last) = choices.last_mut() else { break };
-        if more.is_empty() || indent(line) <= last.2 || option(line).is_some() {
+    for i in end + 1..lines.len() {
+        if !carry_on(lines[i], lines[i - 1], &mut choices, &mut details) {
             break;
         }
-        last.1.push(' ');
-        last.1.push_str(&more);
     }
     let numbered_from_one = choices.iter().enumerate().all(|(i, (n, _, _))| *n as usize == i + 1);
     if choices.len() < 2 || choices.len() > MOST_OPTIONS || !numbered_from_one {
@@ -273,26 +293,35 @@ pub fn read(screen: &str) -> Question {
             .unwrap_or(line),
         (_, line) => line,
     };
-    // Up to six lines above the question, or for a heading the lines under it, without the rules a
-    // box is drawn with.
-    let around = if certain { &lines[q_at.saturating_sub(6)..q_at] } else { &lines[q_at + 1..first] };
-    let context: Vec<String> = around
-        .iter()
-        .map(|l| plain(l))
-        .filter(|l| !l.is_empty() && !l.chars().all(|c| "─╌━═-_~ ".contains(c)))
-        .map(|l| cut(&l))
-        .collect();
+    // Up to six lines above the question, up to the rule the agent draws over its question (what is
+    // above that rule is its conversation, the person's own words among it), or for a heading the
+    // lines under it; without the rules a box is drawn with.
+    let around = if certain {
+        let from = q_at.saturating_sub(6);
+        let top = (from..q_at).rev().find(|i| is_rule(lines[*i])).map_or(from, |at| at + 1);
+        &lines[top..q_at]
+    } else {
+        &lines[q_at + 1..first]
+    };
+    let context: Vec<String> =
+        around.iter().map(|l| plain(l)).filter(|l| !l.is_empty() && !is_rule(l)).map(|l| cut(&l)).collect();
     let yes: Vec<usize> =
         choices.iter().enumerate().filter(|(_, c)| is_one_time_yes(&c.1)).map(|(i, _)| i).collect();
     let choices: Vec<Choice> = choices
         .iter()
+        .zip(&details)
         .enumerate()
-        .map(|(i, (n, label, _))| Choice {
-            key: n.to_string(),
-            typed: vec![n.to_string().into_bytes()],
-            label: cut(label),
-            marked: yes.len() == 1 && yes[0] == i,
-            stops_asking: stops_asking(label),
+        .map(|(i, ((n, label, _), detail))| {
+            let detail = (!detail.is_empty()).then(|| cut(&detail.join(" ")));
+            let whole = detail.as_ref().map_or_else(|| label.clone(), |d| format!("{label} {d}"));
+            Choice {
+                key: n.to_string(),
+                typed: vec![n.to_string().into_bytes()],
+                label: cut(label),
+                detail,
+                marked: yes.len() == 1 && yes[0] == i,
+                stops_asking: stops_asking(&whole),
+            }
         })
         .collect();
     let text = cut(&text);
@@ -301,7 +330,16 @@ pub fn read(screen: &str) -> Question {
         crate::handoff::check(&format!(
             "{}\n{text}\n{}",
             context.join("\n"),
-            choices.iter().map(|c| format!("{}={}", c.key, c.label)).collect::<Vec<_>>().join("\n")
+            choices
+                .iter()
+                .map(|c| format!(
+                    "{}={}{}",
+                    c.key,
+                    c.label,
+                    c.detail.as_deref().map(|d| format!(" {d}")).unwrap_or_default()
+                ))
+                .collect::<Vec<_>>()
+                .join("\n")
         ))
     } else {
         String::new()
@@ -317,6 +355,11 @@ pub fn read(screen: &str) -> Question {
         by_arrows: false,
         cursor: None,
     }
+}
+
+/// A line that is only a rule or a box's edge: nothing in it to read.
+fn is_rule(line: &str) -> bool {
+    line.chars().any(|c| !c.is_whitespace()) && line.chars().all(|c| "─╌━═-_~╭╮╰╯│|┃ ".contains(c))
 }
 
 /// The first line of the lines just over a menu's options, set apart by a
@@ -366,6 +409,7 @@ pub fn button_question(screen: &str) -> Option<Question> {
             key: (i + 1).to_string(),
             typed: Vec::new(),
             label: cut(label),
+            detail: None,
             marked: false,
             stops_asking: None,
         })
@@ -539,6 +583,7 @@ fn read_arrow_menu(lines: &[&str], (first, end, at): (usize, usize, usize)) -> O
                 key: (i + 1).to_string(),
                 typed,
                 label: label.clone(),
+                detail: None,
                 marked: yes.len() == 1 && yes[0] == i,
                 stops_asking: stops_asking(label),
             }
@@ -617,6 +662,7 @@ fn read_letter_menu(lines: &[&str], last_text: usize) -> Option<Question> {
             key: k.to_string(),
             typed: vec![k.to_string().into_bytes()],
             label: cut(label),
+            detail: None,
             marked: yes.len() == 1 && yes[0] == i,
             stops_asking: stops_asking(label),
         })
@@ -773,6 +819,33 @@ mod tests {
             ]
         );
         assert_eq!(q.choices.iter().filter(|c| c.marked).map(|c| c.key.as_str()).collect::<Vec<_>>(), ["1"]);
+    }
+
+    /// A question asked under the person's own message: the card shows the agent's question only, and
+    /// each option's name apart from the line under it that says what it does.
+    #[test]
+    fn a_question_is_read_without_the_conversation_above_it_and_each_option_apart_from_its_description() {
+        let screen = "> Explain hash maps in 40 lines, and ask me where it should go\n\n\u{25cf} I will ask where to put it.\n\u{2500}\u{2500}\u{2500}\u{2500}\n \u{2610} Output\n\nWhere should the explanation go?\n\n\u{276f} 1. report.md\n     Write the 40-line hash map explanation to report.md\n  2. Chat only\n     Answer here and write no file\n  3. Type something.\n\u{2500}\u{2500}\u{2500}\u{2500}\nEnter to select \u{b7} \u{2191}/\u{2193} to navigate \u{b7} Esc to cancel\n";
+        let q = read(screen);
+        assert!(q.certain, "{q:?}");
+        assert_eq!(q.text, "Where should the explanation go?");
+        assert!(
+            q.context.iter().all(|l| !l.contains("Explain hash maps") && !l.contains("I will ask")),
+            "{q:?}"
+        );
+        let parts: Vec<(&str, Option<&str>)> =
+            q.choices.iter().map(|c| (c.label.as_str(), c.detail.as_deref())).collect();
+        assert_eq!(
+            parts,
+            [
+                ("report.md", Some("Write the 40-line hash map explanation to report.md")),
+                ("Chat only", Some("Answer here and write no file")),
+                ("Type something.", None),
+            ]
+        );
+        // A description is part of what the question was, as shown.
+        let other = screen.replace("Answer here and write no file", "Answer here and write report.md");
+        assert_ne!(read(screen).check, read(&other).check);
     }
 
     #[test]

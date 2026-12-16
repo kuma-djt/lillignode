@@ -875,6 +875,14 @@ fn main() {
             say("STANDIN READY ask");
             ask_mode();
         }
+        "pick" => {
+            // A question with a line under each option saying what it does, asked under the person's
+            // own message, the way Claude Code asks one of its own; it reports that it waits.
+            let rule = "\u{2500}".repeat(60);
+            print!("\x1b[2J\x1b[H> Explain hash maps in 40 lines, and ask me where it should go\r\n\r\n\u{25cf} I will ask where to put it.\r\n\r\n{rule}\r\n \u{2610} Output\r\n\r\nWhere should the explanation go?\r\n\r\n\u{276f} 1. report.md\r\n     Write the 40-line hash map explanation to report.md\r\n  2. Chat only\r\n     Answer here and write no file\r\n  3. Type something.\r\n{rule}\r\nEnter to select \u{b7} \u{2191}/\u{2193} to navigate \u{b7} Esc to cancel\r\n");
+            report("state=blocked:app=claude-code:kind=question");
+            echo(|_| {});
+        }
         "spin" => {
             say("STANDIN READY spin");
             spin_mode();
