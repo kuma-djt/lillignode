@@ -137,7 +137,9 @@ fn would_answer(e: &Entry, typed: &str) -> bool {
     if !typed.is_empty() {
         screen = crate::question::without(&screen, typed);
     }
-    e.is_running() && (question_on(e, &screen).is_some() || crate::question::asks(&screen))
+    e.is_running()
+        && (question_on(e, &screen).is_some_and(|q| q.about != Some(crate::question::IN_ITS_WORDS))
+            || crate::question::asks(&screen))
 }
 
 /// `asking_question`, for this text of its screen.
@@ -162,7 +164,18 @@ fn question_on(e: &Entry, screen: &str) -> Option<crate::question::Question> {
     {
         return Some(q);
     }
-    crate::question::button_question(screen).or_else(|| e.needs_you().is_some().then_some(q))
+    crate::question::button_question(screen)
+        .or_else(|| e.needs_you().is_some().then_some(q))
+        .or_else(|| turn_ended_asking(e, screen))
+}
+
+/// A question Grok Build ended its turn with, in its own words, while its log says the turn is done:
+/// it waits on the person, who answers with a message.
+fn turn_ended_asking(e: &Entry, screen: &str) -> Option<crate::question::Question> {
+    let done = matches!(e.reported(), Some(AgentStatus::Done | AgentStatus::Idle)) && e.track.from_log();
+    (done && crate::abilities::read_as(e.kind(), &e.saved.command).name == crate::abilities::GROK_BUILD.name)
+        .then(|| crate::question::asked_at_turn_end(screen))
+        .flatten()
 }
 
 /// Why a running agent's model is not read, and where the person can see it.
@@ -5813,6 +5826,40 @@ mod tests {
             "what it waits for"
         );
         assert!(got(&sent).is_empty(), "nothing typed for the person: {:?}", got(&sent));
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    /// Grok Build 2.0.21, whose status comes from its own log: at its permission menu its log says
+    /// Working; at the end of a turn that asks in its own words, Done. Both need the person, with the
+    /// words shown, and a reply to the question in its words is not held back.
+    #[test]
+    fn grok_build_at_its_permission_menu_or_ending_a_turn_with_a_question_needs_you() {
+        let folder = std::env::temp_dir().join(format!("lillignode-grok-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let (mut e, sent) = grok_trusting_in(&folder);
+        let a = key(&e, 0);
+        let shows = |e: &mut Engine<Fake>, screen: &str| {
+            e.ws.handle(AgentEvent::Output(
+                AgentId(1),
+                format!("\x1b[2J\x1b[H{}", screen.replace('\n', "\r\n")).into_bytes(),
+            ));
+        };
+        e.ws.written(a, AgentStatus::Working);
+        shows(&mut e, "  \u{2503}  \u{203a}  Allow Edit to C:\\w\\second.txt?\n  \u{2503}\n  \u{2503}  2 (\u{25cb}) Yes, allow edits in work/ and memory for this session\n  \u{2503}  3 (\u{25cf}) Yes\n  \u{2503}  4 (\u{25cb}) No, reject (type to add feedback)\n  \u{2503}    (\u{25cb}) Yes, and don't ask again for anything (always-approve mode)\n  2/4:select\n");
+        let copy = e.copy(SystemTime::now());
+        let c = copy.agent(a).unwrap();
+        assert_eq!(c.status, Some(AgentStatus::NeedsYou(Some(crate::status::Kind::Question))), "not Working");
+        assert_eq!(c.question.as_ref().map(|q| q.text.as_str()), Some(r"Allow Edit to C:\w\second.txt?"));
+        assert!(matches!(e.type_from_page(a, "go on".into(), vec![], false), Err(Refused::AgentAsking)));
+        // Its turn ended with a question in its words: Needs you, and a reply goes as a message.
+        e.ws.written(a, AgentStatus::Done);
+        shows(&mut e, "     Should second.txt say two or 2?                    5:15 AM\n\n     1. two\n     2. 2\n\n     Worked for 4.3s\n\n  \u{256d}\u{2500}\u{2500}\u{256e}\n  \u{2502} \u{276f} \u{2502}\n  \u{2570}\u{2500}\u{2500}\u{256f}\n  Shift+Tab:mode\n");
+        let copy = e.copy(SystemTime::now());
+        let c = copy.agent(a).unwrap();
+        assert_eq!(c.status, Some(AgentStatus::NeedsYou(Some(crate::status::Kind::Question))), "not Done");
+        assert_eq!(c.question.as_ref().map(|q| q.text.as_str()), Some("Should second.txt say two or 2?"));
+        assert!(e.type_from_page(a, "two".into(), vec![], false).is_ok(), "answered with a message");
+        assert!(got(&sent).iter().any(|(_, t)| t.contains("two")), "{:?}", got(&sent));
         let _ = std::fs::remove_dir_all(folder);
     }
 

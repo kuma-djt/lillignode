@@ -2059,7 +2059,7 @@
       // Its words are shown where they are read, though its options are not certain enough to offer.
       const read = q && q.text;
       if (read) card.append(h("div", "quote", [q.text, ...(q.context || [])].join("\n")));
-      card.append(h("p", "d", (a.words && !read ? a.words + ". " : "") + "Lillignode could not read its options with certainty."));
+      card.append(h("p", "d", q && q.about === "in-its-words" ? "It asked in its own words. Answer with a message to " + a.name + "." : (a.words && !read ? a.words + ". " : "") + "Lillignode could not read its options with certainty."));
       const acts = h("div", "acts"); const open = btn("Open " + a.name, "pri", () => openToAnswer(a.key)); open.title = "Show " + a.name + "'s pane, ready for you to answer there"; acts.append(open); card.append(acts);
     }
     return card;

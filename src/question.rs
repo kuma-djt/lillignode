@@ -28,6 +28,10 @@ const TEXT_MAX: usize = 300;
 const TRUST_WITHIN: usize = 20;
 /// What a folder trust question is about (`Question::about`).
 pub const TRUST_FOLDER: &str = "trust-folder";
+/// What a question asked in an agent's own words, at the end of its turn, is
+/// about: it is answered with a message, so a message is not held back.
+pub const IN_ITS_WORDS: &str = "in-its-words";
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Choice {
     /// Which option it is: its number, or for a menu with none, its place
@@ -141,6 +145,57 @@ pub fn asks(screen: &str) -> bool {
     options.len() >= 2
         && options.iter().any(|(n, _)| *n == 1)
         && options.iter().filter(|(_, m)| *m).count() == 1
+}
+
+/// A question Grok Build ended its turn with, in its own words: the last
+/// lines of its answer, just over its "Worked for …" line, are a line that
+/// asks ("Should hello.txt say hi or hello?"), with any numbered answers it
+/// listed under it. Read for the person to see; it is answered with a
+/// message, so nothing in it is chosen or offered as a button.
+pub fn asked_at_turn_end(screen: &str) -> Option<Question> {
+    let lines: Vec<&str> = screen.lines().collect();
+    let ended = lines.iter().rposition(|l| plain(l).starts_with("Worked for "))?;
+    // Nothing after it but its input box and key line: its turn ended there, and it waits.
+    if lines[ended + 1..].iter().filter(|l| !plain(l).is_empty() && !is_rule(l)).count() > 4 {
+        return None;
+    }
+    // Its first line carries the time at its far right ("…two or 2?      5:12 AM"): not its words.
+    let timeless = |l: &str| -> String {
+        let t = plain(l);
+        let Some((words, time)) = t.rsplit_once("  ") else { return t };
+        let time = time.trim();
+        let clock = time.strip_suffix(" AM").or_else(|| time.strip_suffix(" PM"));
+        let is_clock = clock.and_then(|c| c.split_once(':')).is_some_and(|(h, m)| {
+            (1..=2).contains(&h.len())
+                && m.len() == 2
+                && h.chars().chain(m.chars()).all(|c| c.is_ascii_digit())
+        });
+        if is_clock {
+            words.trim_end().to_string()
+        } else {
+            t
+        }
+    };
+    let said: Vec<String> = lines[..ended]
+        .iter()
+        .rev()
+        .map(|l| timeless(l))
+        .filter(|l| !l.is_empty())
+        .take(QUESTION_WITHIN)
+        .collect();
+    let listed = said.iter().take_while(|l| option(l).is_some()).count();
+    let asks = said.get(listed).filter(|l| l.ends_with('?'))?;
+    Some(Question {
+        certain: false,
+        text: cut(asks),
+        context: said[..listed].iter().rev().map(|l| cut(l)).collect(),
+        choices: Vec::new(),
+        check: String::new(),
+        about: Some(IN_ITS_WORDS),
+        folder: None,
+        by_arrows: false,
+        cursor: None,
+    })
 }
 
 /// A radio option, as Grok Build draws one: its number if it shows one,
@@ -990,6 +1045,26 @@ mod tests {
         // None filled, or a list an agent wrote: not a menu.
         assert!(!radio_menu(&GROK_EDIT.replace('\u{25cf}', "\u{25cb}")));
         assert!(!radio_menu("Steps:\n 1. one\n 2. two\n"));
+    }
+
+    /// Grok Build 2.0.21 ending its turn with a question in its own words, as it was on the screen.
+    #[test]
+    fn a_question_grok_build_ends_its_turn_with_is_read_in_its_words() {
+        let rule = "\u{2500}".repeat(40);
+        let screen = format!("     \u{276f} Ask me one question\n     I do not have that tool here.\n     Should hello.txt say hi or hello?                                5:12 AM\n\n     1. hi\n     2. hello\n\n     Worked for 9.7s\n  \u{256d}{rule}\u{256e}\n  \u{2502} \u{276f}  \u{2502}\n  \u{2570}{rule} Grok 4.5 (high) \u{2500}\u{256f}\n  Shift+Tab:mode  \u{2502}  Ctrl+x:shortcuts   [unified]\n");
+        let q = asked_at_turn_end(&screen).expect("its question");
+        assert_eq!((q.text.as_str(), q.about), ("Should hello.txt say hi or hello?", Some(IN_ITS_WORDS)));
+        assert_eq!(q.context, ["1. hi", "2. hello"]);
+        assert!(!q.certain && q.choices.is_empty(), "answered with a message: nothing offered as a button");
+        // An answer that ends without asking, or a turn still going: nothing.
+        assert!(asked_at_turn_end(&screen.replace("hi or hello?", "hi.")).is_none());
+        assert!(asked_at_turn_end(&screen.replace("Worked for 9.7s", "Working 9.7s")).is_none());
+        // A question with no list under it.
+        let plain_ask = screen.replace("\n     1. hi\n     2. hello\n", "");
+        assert_eq!(
+            asked_at_turn_end(&plain_ask).map(|q| q.text),
+            Some("Should hello.txt say hi or hello?".into())
+        );
     }
 
     #[test]
