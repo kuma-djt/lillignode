@@ -87,7 +87,7 @@ pub fn file_command(file: &Path, os: &str) -> (PathBuf, Vec<String>) {
 }
 
 /// Whether a file is a web page, which opens in the person's browser.
-#[cfg_attr(not(windows), allow(dead_code))]
+#[cfg(windows)]
 fn is_web_page(file: &Path) -> bool {
     file.extension().is_some_and(|e| e.eq_ignore_ascii_case("html") || e.eq_ignore_ascii_case("htm"))
 }
@@ -153,14 +153,14 @@ fn chosen_browser() -> Option<String> {
 /// screen. The caller has checked the file.
 pub fn open_file(file: &Path) -> Result<(), String> {
     #[cfg(windows)]
-    let browser = is_web_page(file)
+    let (program, args) = is_web_page(file)
         .then(chosen_browser)
         .flatten()
-        .and_then(|open| browser_open_command(&open, &plain_path(file).display().to_string()));
+        .and_then(|open| browser_open_command(&open, &plain_path(file).display().to_string()))
+        .unwrap_or_else(|| file_command(file, std::env::consts::OS));
     // Elsewhere the system's own opener gives a web page to the browser.
     #[cfg(not(windows))]
-    let browser: Option<(PathBuf, Vec<String>)> = None;
-    let (program, args) = browser.unwrap_or_else(|| file_command(file, std::env::consts::OS));
+    let (program, args) = file_command(file, std::env::consts::OS);
     crate::private::not_from_here(&mut Command::new(&program))
         .args(&args)
         .stdin(Stdio::null())
