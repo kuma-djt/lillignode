@@ -1880,12 +1880,7 @@ const WATCH_MOTION = `window.__watchMotion = async (el, ms, during, scope) => {
   // What inside it changed size, if it did: the reason anything after it moved.
   const parts = () => new Map([...el.querySelectorAll('*')].map((e) => { const r = e.getBoundingClientRect(); return [e, Math.round(r.width) + 'x' + Math.round(r.height)]; }));
   const parts0 = parts(); out.size = [box()];
-  // Where each box that scrolls is scrolled: a change there moves what is in it.
-  const scrolls = () => [...document.querySelectorAll('*')].filter((e) => e.scrollHeight > e.clientHeight + 1 && e.scrollTop > 0).map((e) => (e.id || e.className) + ':' + Math.round(e.scrollTop)).join(' ');
-  out.scrolls = [scrolls()];
-  const spot = () => { const p = el.previousElementSibling, r = el.getBoundingClientRect(), q = p ? p.getBoundingClientRect() : null; return Math.round(r.top - (parseFloat(getComputedStyle(el).transform.split(',')[5]) || 0)) + (p ? ' after ' + p.className + '@' + Math.round(q.top) + '+' + Math.round(q.height) : ''); };
-  out.spot = [spot()];
-  const look = () => { if (!el.getClientRects().length) return; out.size.push(box()); out.scrolls.push(scrolls()); out.spot.push(spot()); if (out.size[0] !== box()) out.inside = [...parts()].filter(([e, v]) => parts0.get(e) !== v).map(([e, v]) => e.tagName.toLowerCase() + '.' + e.className + ' ' + (parts0.get(e) || 'new') + ' to ' + v).slice(0, 6); for (const [e, r] of where()) if (first.get(e) !== r) out.moved.add(e.tagName.toLowerCase() + '.' + e.className + ' ' + first.get(e) + ' to ' + r + ' at ' + Math.round(performance.now() - t0)); };
+  const look = () => { if (!el.getClientRects().length) return; out.size.push(box()); if (out.size[0] !== box()) out.inside = [...parts()].filter(([e, v]) => parts0.get(e) !== v).map(([e, v]) => e.tagName.toLowerCase() + '.' + e.className + ' ' + (parts0.get(e) || 'new') + ' to ' + v).slice(0, 6); for (const [e, r] of where()) if (first.get(e) !== r) out.moved.add(e.tagName.toLowerCase() + '.' + e.className + ' ' + first.get(e) + ' to ' + r + ' at ' + Math.round(performance.now() - t0)); };
   const t0 = performance.now(); let looked = false;
   for (let n = 0; performance.now() - t0 < ms; n++) {
     for (const a of document.getAnimations()) {
@@ -1984,8 +1979,8 @@ await test("land: a finished card lands and settles, moves nothing else, takes a
   await motion("no-preference");
   // Played once: no card keeps a motion's class after it, so a card moved in the page later does not play it again.
   const leftOn = await ev(`[...document.querySelectorAll('#board .land, #board .arrive')].map((c) => c.className)`);
-  const r = { tokens, leftOn, wide: OWN_LOOK(wide, want, tokens), narrow: OWN_LOOK(narrow, want, tokens), press: press.during, still: still.names || still, counted: [wide.others, narrow.others], changed: [wide.pageChanged, narrow.pageChanged], scrolls: [wide.scrolls, narrow.scrolls],
-    spot: [wide.spot, narrow.spot], stillNarrow: { not: narrowStill.not, moved: narrowStill.moved, spot: narrowStill.spot } };
+  const r = { tokens, leftOn, wide: OWN_LOOK(wide, want, tokens), narrow: OWN_LOOK(narrow, want, tokens), press: press.during, still: still.names || still, counted: [wide.others, narrow.others], changed: [wide.pageChanged, narrow.pageChanged],
+    stillNarrow: { not: narrowStill.not, moved: narrowStill.moved } };
   const good = !wide.not && !narrow.not && r.wide.length === 0 && r.narrow.length === 0 && press.during && press.during.playing && press.during.onButton && press.during.open
     && still.names && Object.keys(still.names).length === 0 && wide.others > 50 && narrow.others > 20
     // At least one of the two watched with the rest of the page holding still, so "moved" was looked at.
