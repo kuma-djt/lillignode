@@ -1969,19 +1969,22 @@ await test("land: a finished card lands and settles, moves nothing else, takes a
     const playing = el.getAnimations().some((a) => a.playState === 'running'); (hit.closest('button') || hit).click();
     return { playing, onButton: hit.closest('button') === b, open: !document.getElementById('review').hidden }; }`);
   await ev(`document.getElementById('review').hidden = true`);
+  // At most five finished records wait at once: room is made before each of the two still ones.
+  const room = () => ev(`(async () => { const s = (await (await fetch('state', { cache: 'no-store' })).json()).state;
+    for (const c of s.handoffs.cards.filter((x) => x.extra && x.extra.finished && x.state === 'waiting'))
+      await fetch('handoff', { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: s.handoffs.token, action: 'accept', id: c.id, check: c.check }) }); })()`);
   await motion("reduce");
+  await room();
   const still = await land("Land still");
   // The same arrival at phone width with no motion: what moves then is not the motion's doing.
   await boardOf(390);
-  await ev(`(async () => { const s = (await (await fetch('state', { cache: 'no-store' })).json()).state;
-    for (const c of s.handoffs.cards.filter((x) => x.extra && x.extra.finished && x.state === 'waiting'))
-      await fetch('handoff', { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: s.handoffs.token, action: 'accept', id: c.id, check: c.check }) }); })()`);
+  await room();
   const narrowStill = await land("Land still narrow");
   await boardOf(1400);
   await motion("no-preference");
   // Played once: no card keeps a motion's class after it, so a card moved in the page later does not play it again.
   const leftOn = await ev(`[...document.querySelectorAll('#board .land, #board .arrive')].map((c) => c.className)`);
-  const r = { tokens, leftOn, wide: OWN_LOOK(wide, want, tokens), narrow: OWN_LOOK(narrow, want, tokens), press: press.during, still: still.names, counted: [wide.others, narrow.others], changed: [wide.pageChanged, narrow.pageChanged], scrolls: [wide.scrolls, narrow.scrolls],
+  const r = { tokens, leftOn, wide: OWN_LOOK(wide, want, tokens), narrow: OWN_LOOK(narrow, want, tokens), press: press.during, still: still.names || still, counted: [wide.others, narrow.others], changed: [wide.pageChanged, narrow.pageChanged], scrolls: [wide.scrolls, narrow.scrolls],
     spot: [wide.spot, narrow.spot], stillNarrow: { not: narrowStill.not, moved: narrowStill.moved, spot: narrowStill.spot } };
   const good = !wide.not && !narrow.not && r.wide.length === 0 && r.narrow.length === 0 && press.during && press.during.playing && press.during.onButton && press.during.open
     && still.names && Object.keys(still.names).length === 0 && wide.others > 50 && narrow.others > 20
