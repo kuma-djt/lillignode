@@ -1870,13 +1870,21 @@ const WATCH_MOTION = `window.__watchMotion = async (el, ms, during, scope) => {
   // One frame first: the rest of the page that this card's arrival changes (the header's count) is drawn.
   await frame();
   const first = new Map(where()), before = new Set(document.getAnimations());
+  // Anything added to or taken off the page outside the motion meanwhile: a move after it is that change's, not the motion's.
+  const outside = new Set(), ob = new MutationObserver((recs) => { for (const r of recs) if (r.type === 'childList' && !mine(r.target) && !r.target.closest('#term') && [...r.addedNodes, ...r.removedNodes].some((n) => n.nodeType === 1)) outside.add(r.target.tagName.toLowerCase() + (r.target.id ? '#' + r.target.id : '.' + r.target.className)); });
+  ob.observe(scope || document.body, { childList: true, subtree: true });
   const out = { names: {}, colours: new Set(), shadow: new Set(), lowest: 0, started: new Set(), moved: new Set(), others: list.length };
-    const look = () => { for (const [e, r] of where()) if (first.get(e) !== r) out.moved.add(e.tagName.toLowerCase() + '.' + e.className + ' ' + first.get(e) + ' to ' + r + ' at ' + Math.round(performance.now() - t0)); };
+    const box = () => { const r = el.getBoundingClientRect(); return [r.width, r.height].map(Math.round).join(); };
+  // What inside it changed size, if it did: the reason anything after it moved.
+  const parts = () => new Map([...el.querySelectorAll('*')].map((e) => { const r = e.getBoundingClientRect(); return [e, Math.round(r.width) + 'x' + Math.round(r.height)]; }));
+  const parts0 = parts(); out.size = [box()];
+  const look = () => { if (!el.getClientRects().length) return; out.size.push(box()); if (out.size[0] !== box()) out.inside = [...parts()].filter(([e, v]) => parts0.get(e) !== v).map(([e, v]) => e.tagName.toLowerCase() + '.' + e.className + ' ' + (parts0.get(e) || 'new') + ' to ' + v).slice(0, 6); for (const [e, r] of where()) if (first.get(e) !== r) out.moved.add(e.tagName.toLowerCase() + '.' + e.className + ' ' + first.get(e) + ' to ' + r + ' at ' + Math.round(performance.now() - t0)); };
   const t0 = performance.now(); let looked = false;
   for (let n = 0; performance.now() - t0 < ms; n++) {
     for (const a of document.getAnimations()) {
       const t = a.effect && a.effect.target; if (!t) continue;
-      if (mine(t)) { const k = a.effect.getKeyframes(); out.names[a.animationName || a.transitionProperty] = { ms: Number(a.effect.getTiming().duration), easing: (k[0] && k[0].easing) || a.effect.getTiming().easing }; }
+      if (mine(t)) { const k = a.effect.getKeyframes(); out.names[a.animationName || a.transitionProperty] = { ms: Number(a.effect.getTiming().duration), easing: (k[0] && k[0].easing) || a.effect.getTiming().easing,
+        props: [...new Set(k.flatMap((f) => Object.keys(f)).filter((x) => !['offset', 'computedOffset', 'easing', 'composite'].includes(x)))] }; }
       else if (!before.has(a) && a.effect.getTiming().iterations !== Infinity) out.started.add((a.animationName || a.transitionProperty) + ' on ' + t.tagName.toLowerCase() + '.' + t.className);
     }
     const cs = getComputedStyle(el);
@@ -1886,7 +1894,8 @@ const WATCH_MOTION = `window.__watchMotion = async (el, ms, during, scope) => {
     if (!looked && performance.now() - t0 > ms / 3) { looked = true; look(); }
     await frame();
   }
-  look();
+  look(); ob.disconnect();
+  out.pageChanged = [...outside].slice(0, 4);
   return { ...out, colours: [...out.colours], shadow: [...out.shadow], started: [...out.started], moved: [...out.moved].slice(0, 8) };
 }`;
 // The named lengths and the curve, as the page's style sheet holds them.
@@ -1894,6 +1903,8 @@ const TOKENS = () => ev(`(() => { const cs = getComputedStyle(document.documentE
   for (const n of ['--m-curve', '--m-land', '--m-settle', '--m-tick', '--m-swap']) out[n] = cs.getPropertyValue(n).trim(); return out; })()`);
 // Still Lillignode: only the cream at an opacity (or nothing), no shadow or filter that comes and goes, a
 // curve that never overshoots, never moved past its place, and each motion as long as its named length.
+// Nothing else moves: it animates only what cannot move another box, and, where the rest of the page held
+// still meanwhile, nothing else on it moved.
 const OWN_LOOK = (m, want, tokens) => {
   const bad = [];
   const ms = (v) => parseFloat(v);
@@ -1903,13 +1914,18 @@ const OWN_LOOK = (m, want, tokens) => {
     if (got.ms !== ms(tokens[token])) bad.push(name + " is " + got.ms + " ms, not " + token);
     const y = (got.easing.match(/^cubic-bezier\(([^)]+)\)$/) || [0, ""])[1].split(",").map(Number);
     if (y.length !== 4 || [y[1], y[3]].some((v) => v < 0 || v > 1)) bad.push(name + " has a curve that overshoots: " + got.easing);
+    // Only what cannot move another box: opacity, a transform of its own, colours, a line's dash.
+    const moves = (got.props || []).filter((x) => !/^(opacity|transform|backgroundColor|border\w*Color|color|strokeDashoffset)$/.test(x));
+    if (moves.length) bad.push(name + " animates " + moves.join(", "));
   }
   for (const n of Object.keys(m.names)) if (!(n in want)) bad.push("also played: " + n);
+  if (m.inside) bad.push("it changed size inside: " + m.inside.join(", "));
   for (const c of m.colours) if (!/^rgba?\(236, 236, 238(, [\d.]+)?\)$/.test(c) && c !== "rgba(0, 0, 0, 0)" && !(m.ownColours || []).includes(c)) bad.push("colour " + c);
   if (m.shadow.length > 1) bad.push("shadow or filter changed: " + m.shadow.join(" / "));
   if (m.lowest < 0) bad.push("moved " + m.lowest + " px past its place");
   if (m.started.length) bad.push("started elsewhere: " + m.started.join(", "));
-  if (m.moved.length) bad.push("moved elsewhere: " + m.moved.join(", "));
+  // Moves are the motion's only while nothing else on the page was added or taken off meanwhile.
+  if (m.moved.length && !m.pageChanged.length) bad.push("moved elsewhere: " + m.moved.join(", "));
   return bad;
 };
 // Finished work lands: it catches the eye, then settles. At desktop and phone width; nothing else moves; a
@@ -1949,9 +1965,11 @@ await test("land: a finished card lands and settles, moves nothing else, takes a
   await motion("reduce");
   const still = await land("Land still");
   await motion("no-preference");
-  const r = { tokens, wide: OWN_LOOK(wide, want, tokens), narrow: OWN_LOOK(narrow, want, tokens), press: press.during, still: still.names, counted: [wide.others, narrow.others] };
+  const r = { tokens, wide: OWN_LOOK(wide, want, tokens), narrow: OWN_LOOK(narrow, want, tokens), press: press.during, still: still.names, counted: [wide.others, narrow.others], changed: [wide.pageChanged, narrow.pageChanged] };
   const good = !wide.not && !narrow.not && r.wide.length === 0 && r.narrow.length === 0 && press.during && press.during.playing && press.during.onButton && press.during.open
-    && still.names && Object.keys(still.names).length === 0 && wide.others > 50 && narrow.others > 20;
+    && still.names && Object.keys(still.names).length === 0 && wide.others > 50 && narrow.others > 20
+    // At least one of the two watched with the rest of the page holding still, so "moved" was looked at.
+    && (!wide.pageChanged.length || !narrow.pageChanged.length);
   return [good, JSON.stringify(r)];
 });
 // Accept answers the press with a tick, once Lillignode has the answer, and the record closes as it ends.
@@ -1999,10 +2017,10 @@ await test("tick: Accept draws a tick, then the record closes; nothing else move
   const still = await accept("Tick still");
   await motion("no-preference");
   const tick = parseFloat(tokens["--m-tick"]);
-  const r = { tokens, wide: looks(wide), narrow: looks(narrow), esc: esc.m ? esc.m.during : null, still, w: { ...wide, m: undefined }, n: { ...narrow, m: undefined } };
+  const r = { tokens, wide: looks(wide), narrow: looks(narrow), esc: esc.m ? esc.m.during : null, still, w: { ...wide, m: undefined }, n: { ...narrow, m: undefined }, changed: [wide.m && wide.m.pageChanged, narrow.m && narrow.m.pageChanged] };
   const fine = (a) => a && a.ticked && a.size === a.sizeNow && a.answeredMs < 1000 && a.closedMs >= tick && a.closedMs < tick + 600 && !a.onBoard;
   const good = r.wide.length === 0 && r.narrow.length === 0 && fine(wide) && fine(narrow) && esc.m && esc.m.during === true
-    && still && !still.ticked && still.closedAtOnce && !still.onBoard;
+    && still && !still.ticked && still.closedAtOnce && !still.onBoard && (!wide.m.pageChanged.length || !narrow.m.pageChanged.length);
   return [good, JSON.stringify(r)];
 });
 // Switching agents: the name in the pane's header fades in (the message box's "Message <agent>" changes at
@@ -2044,10 +2062,10 @@ await test("swap: another agent's name fades in, the Working arc is kept, typing
   const still = await switchTo("g", "d");
   await motion("no-preference");
   const ok = (a, name, arc) => a && a.shown === name && a.holder === "Message " + name && a.typed && a.typed.playing && a.typed.value === "hi" && (!arc || (a.arcKept && a.arcGoesOn));
-  const r = { tokens, wide: looks(wide), narrow: looks(narrow), still: still.m && still.m.names, w: { ...wide, m: undefined }, n: { ...narrow, m: undefined } };
+  const r = { tokens, wide: looks(wide), narrow: looks(narrow), still: still.m && still.m.names, w: { ...wide, m: undefined }, n: { ...narrow, m: undefined }, changed: [wide.m && wide.m.pageChanged, narrow.m && narrow.m.pageChanged] };
   // Both a pair at work: the arc is the one already there. (On a phone the header is drawn as the pane opens.)
   const good = r.wide.length === 0 && r.narrow.length === 0 && ok(wide, "d", true) && ok(narrow, "g", false)
-    && still.m && Object.keys(still.m.names).length === 0 && still.shown === "d";
+    && still.m && Object.keys(still.m.names).length === 0 && still.shown === "d" && (!wide.m.pageChanged.length || !narrow.m.pageChanged.length);
   return [good, JSON.stringify(r)];
 });
 const headOf = async (name, dir) => { await openProj(keyOf(dir)); const at = await rowAt(name); if (at) await mouse(at.x, at.y); await sleep(900); return ev(`document.getElementById('chead').innerText`); };
