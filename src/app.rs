@@ -80,7 +80,7 @@ fn menu_line() -> String {
         ("q", "quit"),
         ("Tab", "next"),
         ("n", "new"),
-        ("x", "close"),
+        ("e", "edit"),
         ("r", "start"),
         ("s", "status"),
         ("PgUp", "history"),
@@ -106,6 +106,25 @@ pub enum Mode {
     TeamName(String),
     /// The guided setup: one agent's steps, and what its check found.
     Guide(Guide),
+    /// Editing one agent: its name, its standing instructions, or removing it.
+    Seat(Seat),
+}
+
+/// The agent being edited, which part, and what is typed there.
+pub struct Seat {
+    pub agent: AgentKey,
+    pub part: SeatPart,
+    pub input: String,
+    /// What the part held when it was opened: Enter with nothing typed
+    /// over it changes nothing (instructions keep their line breaks).
+    shown: String,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SeatPart {
+    Name,
+    Instructions,
+    Remove,
 }
 
 /// The guided setup as it stands: which agent, and its last check.
@@ -1071,6 +1090,34 @@ impl<B: AgentBackend> App<B> {
                     .propose_handoff(from, handed.to.trim().to_string(), handed.words.clone())
                     .map(|_| "Added: it waits on its card for you to approve.".to_string())
             }
+            // Editing one agent, named by its key in `id`: its name and its standing
+            // instructions; removing it, which the page asks first (`remove-ask` gives
+            // the words), as the window does.
+            "rename" | "instructions" | "remove-ask" | "remove" => {
+                let agent =
+                    handed.id.parse::<u64>().ok().and_then(|n| {
+                        self.engine.ws.entries().iter().map(Entry::key).find(|k| k.number() == n)
+                    });
+                let done = match agent {
+                    None => Err("that agent is not open any more".to_string()),
+                    Some(agent) => match handed.action.as_str() {
+                        "rename" => self.engine.rename(agent, &handed.words).map(|said| {
+                            self.notice = Some(format!("From the page: {said}"));
+                            said
+                        }),
+                        "instructions" => self.engine.set_instructions(agent, &handed.words),
+                        "remove-ask" => {
+                            let (asked, rest) = self.closing_words(agent);
+                            return (crate::page::TypedOutcome::Ask, format!("{asked} {rest}"));
+                        }
+                        _ => self.remove_from_page(agent),
+                    },
+                };
+                return match done {
+                    Ok(words) => (crate::page::TypedOutcome::Sent, words),
+                    Err(why) => (crate::page::TypedOutcome::Refused, format!("Nothing was changed: {why}.")),
+                };
+            }
             "lead" => match self.engine.handoff_target(&handed.to) {
                 Some(agent) => {
                     self.toggle_lead(agent);
@@ -1952,6 +1999,7 @@ impl<B: AgentBackend> App<B> {
             Mode::Guide(_) => self.guide_key(key),
             Mode::NewAgent(_) => self.new_agent_key(key),
             Mode::TeamName(_) => self.team_name_key(key),
+            Mode::Seat(_) => self.seat_key(key),
             Mode::Confirm(what) => {
                 self.mode = Mode::Normal;
                 let yes = key.code == KeyCode::Char('y');
@@ -2071,6 +2119,20 @@ impl<B: AgentBackend> App<B> {
             }
             return;
         }
+        // A pasted name is its first line; pasted instructions keep their
+        // line breaks (shown as spaces in the bar, saved as they were).
+        if let Mode::Seat(seat) = &mut self.mode {
+            match seat.part {
+                SeatPart::Name => {
+                    seat.input.extend(text.lines().next().unwrap_or("").chars().filter(|c| !c.is_control()))
+                }
+                SeatPart::Instructions => {
+                    seat.input.extend(text.chars().filter(|c| !c.is_control() || *c == '\n'))
+                }
+                SeatPart::Remove => {}
+            }
+            return;
+        }
         // A window too small to show an agent takes no paste (the face
         // knows what is shown); every other rule is the engine's.
         let agent = self.engine.ws.focused().map(Entry::key);
@@ -2132,6 +2194,11 @@ impl<B: AgentBackend> App<B> {
             }
             KeyCode::Char('r') => self.act(Action::StartAgain),
             KeyCode::Char('x') if self.engine.ws.focused().is_some() => self.act(Action::Close),
+            // The agent in front: its name, its standing instructions, removing it.
+            KeyCode::Char('e') => match self.engine.ws.focused().map(Entry::key) {
+                Some(agent) => self.edit_seat(agent, SeatPart::Name),
+                None => self.refuse("There is no agent to edit.".to_string()),
+            },
             KeyCode::Char('s') => {
                 if self.engine.ws.focused().is_some() {
                     self.report_top = 0;
@@ -2174,6 +2241,95 @@ impl<B: AgentBackend> App<B> {
                 )),
             },
             _ => {}
+        }
+    }
+
+    /// Opens the form for one agent, at `part`, with what that part holds.
+    pub fn edit_seat(&mut self, agent: AgentKey, part: SeatPart) {
+        let Some(e) = self.engine.ws.by_key(agent) else { return };
+        let shown = match part {
+            SeatPart::Name => e.name(),
+            SeatPart::Instructions => e.instructions().unwrap_or_default().replace(['\n', '\t'], " "),
+            SeatPart::Remove => String::new(),
+        };
+        self.mode = Mode::Seat(Seat { agent, part, input: shown.clone(), shown });
+    }
+
+    /// A key in the form for one agent. Tab goes round its three parts;
+    /// Enter does what the part says; Esc leaves with nothing changed.
+    fn seat_key(&mut self, key: KeyEvent) {
+        let Mode::Seat(seat) = &mut self.mode else { return };
+        let plain = !key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        let most = match seat.part {
+            SeatPart::Name => crate::workspace::NAME_MAX,
+            SeatPart::Instructions => crate::workspace::INSTRUCTIONS_MAX,
+            SeatPart::Remove => 0,
+        };
+        match key.code {
+            KeyCode::Esc => {
+                self.mode = Mode::Normal;
+                self.notice = Some("Nothing was changed.".to_string());
+            }
+            KeyCode::Tab | KeyCode::BackTab => {
+                let order = [SeatPart::Name, SeatPart::Instructions, SeatPart::Remove];
+                let at = order.iter().position(|p| *p == seat.part).unwrap_or(0);
+                let next = if key.code == KeyCode::Tab { (at + 1) % 3 } else { (at + 2) % 3 };
+                let agent = seat.agent;
+                self.edit_seat(agent, order[next]);
+            }
+            KeyCode::Backspace => {
+                seat.input.pop();
+            }
+            KeyCode::Char(c) if plain && seat.input.chars().count() < most => seat.input.push(c),
+            KeyCode::Enter => {
+                let (agent, part, typed, unchanged) =
+                    (seat.agent, seat.part, seat.input.clone(), seat.input == seat.shown);
+                self.mode = Mode::Normal;
+                if self.engine.ws.by_key(agent).is_none() {
+                    return self.refuse("That agent is not open any more. Nothing was changed.".to_string());
+                }
+                match part {
+                    SeatPart::Remove => self.close_asking(agent),
+                    _ if unchanged => self.notice = Some("Nothing was changed.".to_string()),
+                    SeatPart::Name => match self.engine.rename(agent, &typed) {
+                        Ok(said) => self.notice = Some(said),
+                        Err(why) => self.refuse(format!("Not renamed: {why}. Nothing was changed.")),
+                    },
+                    SeatPart::Instructions => match self.engine.set_instructions(agent, &typed) {
+                        Ok(said) => self.notice = Some(said),
+                        Err(why) => self.refuse(format!("Not saved: {why}. Nothing was changed.")),
+                    },
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Removing an agent the person agreed to remove on the page, where it
+    /// was asked. The engine's own question is asked and answered here, so
+    /// nothing is left open in the window.
+    fn remove_from_page(&mut self, agent: AgentKey) -> Result<String, String> {
+        let two_before = self.engine.ws.pair().is_some();
+        let q = match self.engine.close(agent) {
+            Ok(Outcome::Asked(q)) => q,
+            Ok(Outcome::Done) => return Ok("Done.".to_string()),
+            Err(why) => return Err(self.refusal(why, "")),
+        };
+        match self.engine.answer(q.id, true) {
+            Ok(Answered::Closed { label }) => {
+                self.closed(&label, two_before);
+                Ok(self.notice.clone().unwrap_or_else(|| format!("{label} was removed.")))
+            }
+            _ => Err("that agent was already gone, so nothing was removed".to_string()),
+        }
+    }
+
+    /// Closing an agent, asked first, as the menu's x does.
+    fn close_asking(&mut self, agent: AgentKey) {
+        match self.engine.close(agent) {
+            Ok(Outcome::Asked(q)) => self.mode = Mode::Confirm(Confirm::Close(q.id)),
+            Ok(Outcome::Done) => {}
+            Err(why) => self.refuse(self.refusal(why, "")),
         }
     }
 
@@ -2830,11 +2986,7 @@ impl<B: AgentBackend> App<B> {
             // The engine always asks first; the face shows its question.
             Action::Close => {
                 let Some(key) = self.engine.ws.focused().map(Entry::key) else { return };
-                match self.engine.close(key) {
-                    Ok(Outcome::Asked(q)) => self.mode = Mode::Confirm(Confirm::Close(q.id)),
-                    Ok(Outcome::Done) => {}
-                    Err(why) => self.refuse(self.refusal(why, "")),
-                }
+                self.close_asking(key);
             }
             // Changing the view tells every agent a new size, and each
             // redraws. While one is waiting for an answer, that is asked
@@ -3094,6 +3246,27 @@ impl<B: AgentBackend> App<B> {
         });
         debug_assert!(subject.is_some(), "the face shows the engine's question, never one of its own");
         subject
+    }
+
+    /// The question before closing or removing an agent, and what follows
+    /// it: what it would leave undone (the engine decides), what closing
+    /// does, and that the others go on. Said the same in the window and on
+    /// the page.
+    fn closing_words(&self, agent: AgentKey) -> (String, String) {
+        let Some(e) = self.engine.ws.by_key(agent) else { return (String::new(), String::new()) };
+        let mut rest = self.engine.before_removing(agent);
+        let asked = if e.is_running() {
+            rest.push("It is running: closing stops it and removes it from your workspace.".to_string());
+            format!("Close {}?", e.label())
+        } else {
+            rest.push(
+                "It has stopped: removing it takes it and its conversation out of your workspace."
+                    .to_string(),
+            );
+            format!("Remove {}?", e.label())
+        };
+        rest.push("The other agents go on.".to_string());
+        (asked, rest.join(" "))
     }
 
     fn close_subject_label(&self, id: QuestionId) -> String {
@@ -3564,17 +3737,16 @@ impl<B: AgentBackend> App<B> {
             // Every question puts the question and its keys first. The bar
             // is one line, and a question cut off before "y / n" cannot be
             // answered.
-            Mode::Confirm(Confirm::Close(id)) if self.close_subject(*id).is_some_and(Entry::is_running) => {
-                format!(
-                    "Close {}? y / n   It is running: closing stops it and removes it from your workspace.",
-                    self.close_subject_label(*id)
-                )
+            Mode::Confirm(Confirm::Close(id)) => {
+                let agent = self.close_subject(*id).map(Entry::key);
+                match agent {
+                    Some(agent) => {
+                        let (asked, rest) = self.closing_words(agent);
+                        format!("{asked} y / n   {rest}")
+                    }
+                    None => format!("Close {}? y / n", self.close_subject_label(*id)),
+                }
             }
-            Mode::Confirm(Confirm::Close(id)) => format!(
-                "Remove {}? y / n   It has stopped: removing it takes it and its conversation out of your \
-                 workspace.",
-                self.close_subject_label(*id)
-            ),
             Mode::Confirm(Confirm::Quit(id)) => {
                 // The face shows the engine's question, never one of its own.
                 debug_assert_eq!(self.engine.question().map(|q| q.id), Some(*id));
@@ -3589,6 +3761,23 @@ impl<B: AgentBackend> App<B> {
                      kept; not its conversation.",
                     plural(open, "agent", "agents")
                 )
+            }
+            Mode::Seat(seat) => {
+                let name = self.engine.ws.by_key(seat.agent).map(Entry::name).unwrap_or_default();
+                match seat.part {
+                    SeatPart::Name => format!(
+                        "Name of {name}: {}   Enter: rename   Tab: its instructions, removing it   Esc: back",
+                        seat.input
+                    ),
+                    SeatPart::Instructions => format!(
+                        "Instructions for {name}: {}   Enter: save   Tab: remove it   Esc: back   \
+                         Sent as its first message each time it starts a new conversation.",
+                        seat.input.replace('\n', " ")
+                    ),
+                    SeatPart::Remove => {
+                        format!("Remove {name}?   Enter: asks first   Tab: its name   Esc: back   The other agents go on.")
+                    }
+                }
             }
             Mode::TeamName(input) => {
                 let saved = match crate::teams::read(self.board_folder.as_deref()) {
@@ -4473,6 +4662,14 @@ impl<B: AgentBackend> App<B> {
                 };
                 Some(fit::width(&prompt) + fit::width(&form.input))
             }
+            Mode::Seat(seat) if seat.part != SeatPart::Remove => {
+                let name = self.engine.ws.by_key(seat.agent).map(Entry::name).unwrap_or_default();
+                let prompt = match seat.part {
+                    SeatPart::Name => format!("Name of {name}: "),
+                    _ => format!("Instructions for {name}: "),
+                };
+                Some(fit::width(&prompt) + fit::width(&seat.input.replace('\n', " ")))
+            }
             _ => None,
         }
     }
@@ -4970,6 +5167,79 @@ mod tests {
         assert_eq!(resolve_folder(base, "api"), base.join("api"));
         let other = if cfg!(windows) { "D:\\else" } else { "/else" };
         assert_eq!(resolve_folder(base, other), Path::new(other));
+    }
+
+    /// The menu's e opens the agent in front for editing, in the bar: its
+    /// name, then (Tab) its standing instructions, then removing it, which
+    /// asks first and leaves the other agents running.
+    #[test]
+    fn the_agent_in_front_is_renamed_given_instructions_and_removed_from_one_place() {
+        let (mut app, sent) = app_with_agent();
+        app.engine.ws.start_as_named("other", std::env::temp_dir()).unwrap();
+        let a = app.engine.ws.entries()[0].key();
+        while app.engine.ws.focused().unwrap().key() != a {
+            app.engine.ws.focus_next();
+        }
+        assert!(menu_line().contains("e") && menu_line().contains("edit"), "{}", menu_line());
+        app.on_key(press(KeyCode::F(12)));
+        app.on_key(press(KeyCode::Char('e')));
+        assert!(app.bar().starts_with("Name of cmd: cmd"), "{}", app.bar());
+        for _ in 0..3 {
+            app.on_key(press(KeyCode::Backspace));
+        }
+        for c in "planner".chars() {
+            app.on_key(press(KeyCode::Char(c)));
+        }
+        app.on_key(press(KeyCode::Enter));
+        assert_eq!(app.engine.ws.by_key(a).unwrap().name(), "planner");
+        assert!(app.notice.as_deref().unwrap().starts_with("Renamed cmd to planner."), "{:?}", app.notice);
+
+        app.on_key(press(KeyCode::F(12)));
+        app.on_key(press(KeyCode::Char('e')));
+        app.on_key(press(KeyCode::Tab));
+        assert!(app.bar().starts_with("Instructions for planner: "), "{}", app.bar());
+        app.on_paste(Pasted { text: "Answer in French.\nKeep it short.".into(), left_out: Vec::new() });
+        app.on_key(press(KeyCode::Enter));
+        assert_eq!(
+            app.engine.ws.by_key(a).unwrap().instructions(),
+            Some("Answer in French.\nKeep it short.")
+        );
+        // Opened again and left as it was: its line breaks are kept.
+        app.on_key(press(KeyCode::F(12)));
+        app.on_key(press(KeyCode::Char('e')));
+        app.on_key(press(KeyCode::Tab));
+        assert!(app.bar().contains("Answer in French. Keep it short."), "{}", app.bar());
+        app.on_key(press(KeyCode::Enter));
+        assert_eq!(app.notice.as_deref(), Some("Nothing was changed."));
+        assert_eq!(
+            app.engine.ws.by_key(a).unwrap().instructions(),
+            Some("Answer in French.\nKeep it short.")
+        );
+        assert!(sent.borrow().is_empty(), "nothing typed into the agent");
+
+        // Removing it asks first; the other agent goes on.
+        app.on_key(press(KeyCode::F(12)));
+        app.on_key(press(KeyCode::Char('e')));
+        app.on_key(press(KeyCode::BackTab));
+        assert!(app.bar().starts_with("Remove planner?"), "{}", app.bar());
+        app.on_key(press(KeyCode::Enter));
+        assert!(
+            app.bar().contains("? y / n") && app.bar().contains("The other agents go on."),
+            "{}",
+            app.bar()
+        );
+        app.on_key(press(KeyCode::Char('y')));
+        assert!(app.engine.ws.by_key(a).is_none());
+        assert_eq!(app.engine.ws.entries().len(), 1);
+        assert!(app.engine.ws.entries()[0].is_running(), "the other is still running");
+
+        // A refused name changes nothing, and says why.
+        app.on_key(press(KeyCode::F(12)));
+        app.on_key(press(KeyCode::Char('e')));
+        app.on_key(press(KeyCode::Char('(')));
+        app.on_key(press(KeyCode::Enter));
+        assert!(app.notice.as_deref().unwrap_or_default().contains("Not renamed"), "{:?}", app.notice);
+        assert_eq!(app.engine.ws.entries()[0].name(), "other");
     }
 
     #[test]
@@ -7199,7 +7469,7 @@ Cost",
         let line = bar.trim_end_matches("  t team");
         assert!(line.chars().count() <= usize::from(crate::ui::MIN_COLS), "{} columns: {line}", line.len());
         assert!(bar.starts_with("MENU Esc back  q quit  "), "{bar}");
-        for key in ["Tab next", "n new", "x close", "r start", "s status", "PgUp history"] {
+        for key in ["Tab next", "n new", "e edit", "r start", "s status", "PgUp history"] {
             assert!(bar.contains(key), "{key} is not named: {bar}");
         }
     }
@@ -7369,7 +7639,7 @@ Cost",
         app.on_key(press(KeyCode::F(12)));
         assert_eq!(joined(&app), app.bar());
         assert_eq!(app.bar_parts()[0], (BarPart::Mode, "MENU".to_string()));
-        assert_eq!(keys(&app), ["Esc", "q", "Tab", "n", "x", "r", "s", "PgUp", "t"]);
+        assert_eq!(keys(&app), ["Esc", "q", "Tab", "n", "e", "r", "s", "PgUp", "t"]);
         // No mark is ever shown.
         assert!(app.bar().chars().all(|c| !c.is_control()), "{:?}", app.bar());
     }
@@ -9033,7 +9303,7 @@ Cost",
         assert!(!bar.contains('\n'), "{bar:?}");
         let (keys, rest) = bar.split_once("? y / n   ").expect("keys first");
         assert!(!keys.contains("  ") && !rest.contains("  "), "{bar:?}");
-        assert!(rest.ends_with("out of your workspace."), "{bar:?}");
+        assert!(rest.ends_with("out of your workspace. The other agents go on."), "{bar:?}");
         assert!(app.bar().contains("? y / n"), "{}", app.bar());
         app.on_key(press(KeyCode::Char('n')));
         assert_eq!(app.engine.ws.entries().len(), 2);

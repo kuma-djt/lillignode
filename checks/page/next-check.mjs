@@ -2479,6 +2479,58 @@ await test("su: New project's not-found agents have a Set up that opens the wind
   return [fine, JSON.stringify(r)];
 });
 
+// An agent is edited from one place on it: the Edit button in its header opens its name, its standing
+// instructions and removing it. A rename shows in the agent list and the crew's file the connector reads;
+// the instructions are kept with its saved record; removing it says what it leaves undone, asks, and the
+// other agents go on. Last, as it removes an agent.
+await test("seat: Edit on an agent renames it, keeps its instructions and removes it, asked first", async () => {
+  const at = await rowAt("claude-2");
+  if (!at) return [false, "no row for claude-2"];
+  await mouse(at.x, at.y); await sleep(500);
+  await picture("seat-head-desktop.png");
+  await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }); await sleep(600);
+  const phoneEdit = await ev(`(() => { const b = document.getElementById('seat-edit'); return !!b && b.getClientRects().length > 0; })()`);
+  await picture("seat-head-phone.png");
+  await send("Emulation.setDeviceMetricsOverride", { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false }); await sleep(600);
+  const r = await ev(`(async () => { const out = {}; try {
+    const wait = (ms) => new Promise((d) => setTimeout(d, ms));
+    const until = async (f) => { for (let i = 0; i < 40 && !f(); i++) await wait(150); return f(); };
+    const edit = document.getElementById('seat-edit'); out.edit = !!edit && edit.getClientRects().length > 0;
+    edit.click(); await wait(300);
+    const name = document.getElementById('seat-name'); out.nameShown = name.value;
+    name.value = 'reviewer'; [...document.querySelectorAll('#review button')].find((b) => b.textContent === 'Rename').click();
+    out.renamed = await until(() => /Renamed claude-2 to reviewer/.test(document.querySelector('#review .why').textContent)) && document.querySelector('#review .why').textContent;
+    const words = document.getElementById('seat-words'); words.value = 'Answer briefly.\\nRun the tests first.';
+    [...document.querySelectorAll('#review button')].find((b) => b.textContent === 'Save instructions').click();
+    out.saved = await until(() => /^Saved\\./.test(document.querySelector('#review .why').textContent)) && document.querySelector('#review .why').textContent;
+    out.listed = await until(() => [...document.querySelectorAll('#side .arow .nm')].some((n) => n.firstChild.textContent === 'reviewer'));
+    out.sheetNames = [...document.querySelectorAll('#review h2, #review .about-part .d, #review button')].map((e) => e.textContent).filter((t) => /claude-2/.test(t));
+  } catch (e) { out.error = String(e); } return out; })()`);
+  await picture("seat-edit-desktop.png");
+  await send("Emulation.setDeviceMetricsOverride", { width: 390, height: 844, deviceScaleFactor: 2, mobile: true }); await sleep(600);
+  await picture("seat-edit-phone.png");
+  await send("Emulation.setDeviceMetricsOverride", { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false }); await sleep(600);
+  const crew = JSON.parse(readFileSync(join(STATE, "crew.json"), "utf8"));
+  r.crew = crew.agents.map((a) => a.label).filter((l) => /^(reviewer|claude-2) /.test(l));
+  const saved = JSON.parse(readFileSync(join(STATE, "workspace.json"), "utf8")).agents.find((a) => a.name === "reviewer");
+  r.kept = saved ? saved.instructions : null;
+  const rm = await ev(`(async () => { const out = {}; try {
+    const wait = (ms) => new Promise((d) => setTimeout(d, ms));
+    const until = async (f) => { for (let i = 0; i < 40 && !f(); i++) await wait(150); return f(); };
+    document.getElementById('seat-remove').click();
+    out.asked = await until(() => !!document.getElementById('seat-remove-yes')) && document.querySelector('#review .about-part:last-of-type .d').textContent;
+    out.goneBefore = ![...document.querySelectorAll('#side .arow .nm')].some((n) => n.firstChild.textContent === 'reviewer');
+    document.getElementById('seat-remove-yes').click();
+    out.gone = await until(() => ![...document.querySelectorAll('#side .arow .nm')].some((n) => n.firstChild.textContent === 'reviewer'));
+    out.left = [...document.querySelectorAll('#side .arow .nm')].map((n) => n.firstChild.textContent);
+  } catch (e) { out.error = String(e); } return out; })()`);
+  r.remove = rm; r.phoneEdit = phoneEdit;
+  const fine = !r.error && r.edit && phoneEdit && r.sheetNames.length === 0 && r.nameShown === "claude-2" && r.renamed && r.saved && r.listed
+    && r.crew.length === 1 && r.crew[0].startsWith("reviewer (") && r.kept === "Answer briefly.\nRun the tests first."
+    && !rm.error && /^Close reviewer \(w3\)\?/.test(rm.asked || "") && /The other agents go on\./.test(rm.asked) && rm.goneBefore === false && rm.gone && rm.left.includes("d");
+  return [fine, JSON.stringify(r)];
+});
+
 const failed = results.filter((r) => r[0] === false).length, notRun = results.filter((r) => r[0] === null), ran = results.length - notRun.length;
 console.log((failed ? `${failed} of ${ran} failed.` : `All ${ran} passed.`) + (notRun.length ? ` ${notRun.length} not run: ${notRun.map((r) => r[1].split(":")[0]).join(", ")}.` : ""));
 await finish(failed || !ran ? 1 : 0);

@@ -250,6 +250,9 @@ pub struct Ways {
     pub notify: bool,
     /// Hand-offs, where the settings allow them.
     pub handing: Option<Handing>,
+    /// Editing an agent from the page: its name, its standing instructions,
+    /// removing it. Passed on as a hand-off action is, to the same place.
+    pub seating: Option<Handing>,
     /// Looks for the agents Lillignode knows by name on this machine (for
     /// the next look's "Your agents" and the set-up panel). Nothing is run.
     pub agents: Option<FindAgents>,
@@ -345,6 +348,7 @@ impl From<Option<Typing>> for Ways {
             look: None,
             notify: false,
             handing: None,
+            seating: None,
             agents: None,
             setup: None,
             sign_in: Default::default(),
@@ -573,6 +577,7 @@ struct Serving {
     look: Option<&'static str>,
     notify: bool,
     handing: Option<Handing>,
+    seating: Option<Handing>,
     agents: Option<FindAgents>,
     setup: Option<SettingUp>,
     sign_in: Arc<Mutex<Vec<(&'static str, String)>>>,
@@ -694,6 +699,7 @@ pub fn serve(
         look,
         notify,
         handing,
+        seating,
         agents,
         setup,
         sign_in,
@@ -739,6 +745,7 @@ pub fn serve(
         look,
         notify,
         handing,
+        seating,
         agents,
         setup,
         sign_in,
@@ -1076,6 +1083,9 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
         }
         if let (Some(token), Some("handoff"), Some(handing)) = (token, rest, &serving.handing) {
             return take_handed(stream, &request.body, handing, token);
+        }
+        if let (Some(token), Some("seat"), Some(seating)) = (token, rest, &serving.seating) {
+            return take_handed(stream, &request.body, seating, token);
         }
         if let (Some(token), Some("skill"), Some(door)) = (token, rest, &serving.skills) {
             return take_skill(stream, &request.body, &serving.reader, door, token);
@@ -2093,6 +2103,7 @@ fn agent_json(agent: &AgentCopy, front: bool) -> Value {
         // The one the user marked as the lead.
         "lead": agent.lead,
         "helper_of": agent.helper_of,
+        "instructions": agent.instructions,
     })
 }
 
@@ -3146,6 +3157,7 @@ mod tests {
                 look: None,
                 notify: false,
                 handing: None,
+                seating: None,
                 agents: None,
                 setup: None,
                 sign_in: Default::default(),
@@ -3330,6 +3342,7 @@ mod tests {
                         look: None,
                         notify: false,
                         handing: None,
+                        seating: None,
                         agents: None,
                         setup: None,
                         sign_in: Default::default(),
