@@ -124,7 +124,7 @@ impl Item {
 /// One section of an agent's inventory.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Section {
-    /// "plugins", "skills", "hooks", "tasks", "servers": stable, for the page.
+    /// "skills", "plugins", "hooks", "servers", "tasks": stable, for the page.
     pub id: &'static str,
     pub title: &'static str,
     pub items: Vec<Item>,
@@ -1464,24 +1464,24 @@ mod tests {
         let own = Some(folder.join("not-its-real-own-folder"));
         let grok = inventory_in(&crate::abilities::GROK_BUILD, &folder, own.clone());
         let ids: Vec<&str> = grok.iter().map(|s| s.id).collect();
-        assert_eq!(ids, ["plugins", "skills", "hooks", "tasks", "servers"]);
+        assert_eq!(ids, ["skills", "plugins", "hooks", "servers", "tasks"]);
         // The four states, each its own: has none of its own, none found, can't read.
         let states: Vec<&str> = grok.iter().map(Section::state).collect();
         // Its hooks are read from its own hooks folder and the project's .grok\hooks: none there, none found.
-        assert_eq!(states, ["none_of_its_own", "none_found", "none_found", "none_found", "cant_read"]);
+        assert_eq!(states, ["none_found", "none_of_its_own", "none_found", "cant_read", "none_found"]);
         std::fs::create_dir_all(folder.join(".github").join("workflows")).unwrap();
         std::fs::write(folder.join(".github").join("workflows").join("ci.yml"), "on: push").unwrap();
         std::fs::create_dir_all(folder.join(".grok").join("skills").join("ship")).unwrap();
         std::fs::write(folder.join(".grok").join("skills").join("ship").join("SKILL.md"), "Ship.").unwrap();
         let grok = inventory_in(&crate::abilities::GROK_BUILD, &folder, own);
         assert_eq!(
-            grok[3].items,
+            grok[4].items,
             vec![Item::new("ci.yml".into(), "this project".into(), "a GitHub workflow".into())]
         );
-        assert_eq!(grok[3].items[0].tag, "This project");
+        assert_eq!(grok[4].items[0].tag, "This project");
         // A skill carries the id the page opens it by.
         assert_eq!(
-            grok[1].items[0].id.as_deref(),
+            grok[0].items[0].id.as_deref(),
             Some(crate::skill_files::id_of(&folder.join(".grok").join("skills").join("ship")).as_str())
         );
         // A section whose every thing waits for trust says so.
@@ -1490,7 +1490,7 @@ mod tests {
                 waits_for_trust: true,
                 ..Item::new("db".into(), "project".into(), String::new())
             }],
-            ..grok[4].clone()
+            ..grok[3].clone()
         };
         assert_eq!(Section { problem: None, ..waiting }.state(), "waits_for_trust");
         assert_eq!(
@@ -1500,10 +1500,10 @@ mod tests {
         let shown = to_json(&HubCopy { inventories: vec![(3, grok)], ..HubCopy::default() });
         let sections = &shown["inventories"][0]["sections"];
         assert_eq!(shown["inventories"][0]["agent"], 3);
-        assert_eq!(sections[4]["count"], Value::Null, "a section not read has no count");
-        assert_eq!(sections[3]["count"], 1);
+        assert_eq!(sections[3]["count"], Value::Null, "a section not read has no count");
+        assert_eq!(sections[4]["count"], 1);
         assert_eq!(
-            (sections[0]["state"].as_str(), sections[3]["items"][0]["tag"].as_str()),
+            (sections[1]["state"].as_str(), sections[4]["items"][0]["tag"].as_str()),
             (Some("none_of_its_own"), Some("This project"))
         );
         let _ = std::fs::remove_dir_all(&folder);

@@ -2747,7 +2747,7 @@ mod tests {
         assert!(answer.starts_with("HTTP/1.1 404") && answer.contains("\"hub\": true"), "{answer}");
         let (_on, on) = at_with(true);
         let answer = get(on, "/hub");
-        assert!(answer.starts_with("HTTP/1.1 200") && answer.contains("<h1>Agents</h1>"), "{answer}");
+        assert!(answer.starts_with("HTTP/1.1 200") && answer.contains("<h1>Your setup</h1>"), "{answer}");
         // Its script is a file of its own: the page's policy refuses a script written in the page.
         assert!(!answer.contains("<script>") && answer.contains("<script src=\"hub.js\">"), "{answer}");
         assert!(get(on, "/hub.js").contains("function seatRow"));

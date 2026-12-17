@@ -210,6 +210,7 @@ const hubAt = async (width, query = "") => {
   await send("Page.navigate", { url: url + "hub" + query }); await sleep(3500);
 };
 const backToPage = async () => { await send("Emulation.setDeviceMetricsOverride", { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false }); await send("Page.navigate", { url }); await sleep(3500); await ev(LEAVE); };
+const pickTab = (kind) => ev(`(async () => { const t = document.querySelector('.tab[data-kind=' + JSON.stringify(${JSON.stringify(kind)}) + ']'); if (t) t.click(); await new Promise((d) => setTimeout(d, 400)); return !!t; })()`);
 // Visible words: what a person reads on the hub as it opens, at 1400 wide.
 const hubWords = () => ev(`(document.body.innerText.match(/\\S+/g) || []).filter((w) => /[\\p{L}\\p{N}]/u.test(w)).length`);
 await ev(LEAVE);
@@ -2332,21 +2333,63 @@ const HUB_STAGE = {
 for (const w of [1400, 520, 320]) {
   await test("hubstage" + w + ": the hub drawn on readings at " + w + " wide, no sideways scroll, orange and teal only where they mean", async () => {
     await ev(`sessionStorage.setItem('patch', ${JSON.stringify(JSON.stringify(HUB_STAGE))})`);
-    await hubAt(w);
+    await hubAt(w, "?tab=Claude%20Code");
     await ev(`(() => { const r = [...document.querySelectorAll('.seat')].find((x) => x.querySelector('.nm').textContent === 'tr'); r.querySelector('.pickme').click(); })()`); await sleep(200);
     await ev(`(() => { const r = [...document.querySelectorAll('.seat')].find((x) => x.querySelector('.nm').textContent === 'tr'); r.querySelector('button.mchip').click(); })()`); await sleep(300);
     const sw = await ev(`[...document.querySelectorAll('.under .btn')].some((b) => b.textContent === 'Switch now')`);
     await picture("hubpick-" + w + ".png", { captureBeyondViewport: true });
+    const next = await ev(`!!document.querySelector('.mchip .nx')`), hooks = await ev(`document.querySelector('[data-section=inv-hooks] .n').textContent.includes('?')`);
+    const hued = [await ev(HUE_CHECK)];
+    await pickTab("Codex"); const setup = await ev(`!!document.querySelector('.seat.missing')`); hued.push(await ev(HUE_CHECK));
+    await pickTab("Grok Build");
     await ev(`[...document.querySelectorAll('.seat .btn')].find((b) => b.textContent === 'Answer').click()`); await sleep(300);
     const r = await ev(`(() => { try { return ({ sw: document.documentElement.scrollWidth, iw: window.innerWidth, old: !!document.querySelector('.ub.old .refresh'), pace: document.querySelectorAll('.tr u').length,
-      next: !!document.querySelector('.mchip .nx'), switch: ${sw},
-      own: document.querySelectorAll('.ownbtn').length, setup: !!document.querySelector('.seat.missing'), unknownHooks: document.querySelector('[data-section=inv-hooks] .n').textContent.includes('?') }); } catch (e) { return { err: String(e), left: document.getElementById('left').innerText.slice(0, 300) }; } })()`);
-    const hues = await ev(HUE_CHECK);
+      next: ${next}, switch: ${sw}, own: document.querySelectorAll('.ownbtn').length, setup: ${setup}, unknownHooks: ${hooks} }); } catch (e) { return { err: String(e), left: document.getElementById('left').innerText.slice(0, 300) }; } })()`);
+    hued.push(await ev(HUE_CHECK)); const hues = hued.filter(Boolean).join(" ");
     await picture("hubstage-" + w + ".png", { captureBeyondViewport: true });
     await ev(`sessionStorage.removeItem('patch')`); await backToPage();
     return [r.sw <= r.iw && r.old && r.pace >= 3 && r.next && r.switch && r.own === 2 && r.setup && r.unknownHooks && !hues, JSON.stringify(r) + (hues ? " hues: " + hues : "")];
   });
 }
+// One equal tab for each program, in the order its first seat was added: its seats' signs, its plan's left and
+// when that resets, or Unknown. The tab picked shows that program's seats and things alone, its sections in one order.
+const tabsNow = `[...document.querySelectorAll('#tabs .tab')].map((t) => t.dataset.kind)`;
+const TABS_STAGE = { ...HUB_STAGE, hub: { ...HUB_STAGE.hub, plans: HUB_STAGE.hub.plans.map((p) => (p.kind_name === "Grok Build" ? { vendor: "xAI", kind_name: "Grok Build", known: false, why: "It writes it nowhere Lillignode reads", windows: [] } : p)),
+  inventories: ["tr", "claude-2", "ask", "st"].map((agent) => ({ agent, sections: ["skills", "plugins", "hooks", "servers", "tasks"].map((id) => ({ id, title: { skills: "Skills", plugins: "Plugins", hooks: "Hooks", servers: "Tool servers", tasks: "Scheduled tasks" }[id], read_from: "its files", problem: null, count: 2, state: "read",
+    items: [{ name: "shared-" + id, whose: "its own folder", what: "", tag: "Everywhere" }, { name: agent + "-" + id, whose: "this project", what: "", tag: "This project" }] })) })) } };
+const stageTabs = () => ev(`localStorage.removeItem('hub-shut'); sessionStorage.setItem('patch', ${JSON.stringify(JSON.stringify(TABS_STAGE))})`);
+await test("tabs: one equal tab per program, in the order added, with its seats, its plan left and its reset; each opens the same five kinds", async () => {
+  await stageTabs();
+  const out = {};
+  for (const w of [1440, 1100, 390]) {
+    await hubAt(w);
+    out[w] = await ev(`(() => { const tabs = [...document.querySelectorAll('#tabs .tab')], box = tabs.map((t) => t.getBoundingClientRect());
+      return { kinds: ${tabsNow}, words: tabs.map((t) => t.innerText.replace(/\\s+/g, ' ')), signs: tabs.map((t) => [...t.querySelectorAll('.sg')].map((s) => s.title)),
+        equal: new Set(box.map((b) => Math.round(b.width) + 'x' + Math.round(b.height))).size === 1, rows: new Set(box.map((b) => Math.round(b.top))).size,
+        on: tabs.filter((t) => t.getAttribute('aria-selected') === 'true').length, sw: document.documentElement.scrollWidth <= innerWidth,
+        under: document.querySelector('.hhead').getBoundingClientRect().bottom <= box[0].top && box[box.length - 1].bottom <= document.querySelector('#shown').getBoundingClientRect().top }; })()`);
+    out[w].hues = await ev(HUE_CHECK);
+    await picture("setup-tabs-" + w + ".png", { captureBeyondViewport: true });
+  }
+  await hubAt(1440); out.pages = {};
+  for (const kind of ["Claude Code", "Grok Build", "Codex"]) {
+    await pickTab(kind);
+    out.pages[kind] = await ev(`({ sections: [...document.querySelectorAll('#right section.sec')].filter((s) => s.dataset.section !== 'files').map((s) => s.dataset.section).sort(),
+      first: [...document.querySelectorAll('#right .mcol')].map((c) => c.querySelector('section').dataset.section), seats: [...document.querySelectorAll('.seat .nm')].map((x) => x.textContent),
+      skills: [...document.querySelectorAll('[data-section=inv-skills] .it .nm')].map((x) => x.textContent), href: location.search })`);
+    if (kind !== "Claude Code") await picture("setup-tab-" + kind.split(" ")[0].toLowerCase() + "-1440.png");
+  }
+  await ev("location.reload()"); await sleep(3500);
+  out.reloaded = await ev(`document.querySelector('.tab[aria-selected=true]').dataset.kind`);
+  await ev(`sessionStorage.removeItem('patch')`); await backToPage();
+  const want = ["program", "Grok Build", "Claude Code", "Codex"], word = (w, k) => out[w].words[want.indexOf(k)];
+  const good = [1440, 1100, 390].every((w) => JSON.stringify(out[w].kinds) === JSON.stringify(want) && out[w].equal && out[w].on === 1 && out[w].sw && out[w].under && !out[w].hues && out[w].rows === (w === 390 ? 4 : 1)
+      && /2 seats 38% left resets /.test(word(w, "Claude Code")) && /1 seat 45% left resets /.test(word(w, "Codex")) && /Plan: Unknown/.test(word(w, "Grok Build")) && out[w].signs[1].includes("Needs you"))
+    && Object.values(out.pages).every((p) => JSON.stringify(p.sections) === JSON.stringify(["inv-hooks", "inv-plugins", "inv-servers", "inv-skills", "inv-tasks"]) && JSON.stringify(p.first) === JSON.stringify(["inv-skills", "inv-plugins", "inv-hooks"]))
+    && JSON.stringify(out.pages["Claude Code"].seats.sort()) === '["claude-2","tr"]' && JSON.stringify(out.pages["Claude Code"].skills.sort()) === '["claude-2-skills","shared-skills","tr-skills"]'
+    && JSON.stringify(out.pages["Grok Build"].seats) === '["ask"]' && out.reloaded === "Codex";
+  return [good, JSON.stringify(out)];
+});
 // A fourth kind, added to the table and nothing else: Pebble, whose row says spark, small and large, /use live, skills only.
 const PEBBLE = { name: "Pebble", command: "pebble", vendor: null, shape: "spark", state: "screen", questions: true, login: null, banner: false,
   model: { at_start: true, names: ["small", "large"], live: "/use", resumes: false, read_from: null }, windows: null, tokens: null, inventory: [{ id: "skills", command: "/skills" }] };
@@ -2354,7 +2397,7 @@ await test("pebble: a fourth kind added as a row is drawn and offered what its r
   const stage = { table: [PEBBLE], agents: { b: { kind_name: "Pebble", model: "large", model_name: "large" } },
     hub: { cost_on: true, plans: [], projects: [], inventories: [{ agent: "b", sections: [{ id: "skills", title: "Skills", read_from: "its skills folders", problem: null, count: 1, items: [{ name: "tidy", whose: "this project", what: "" }] }] }] } };
   await ev(`sessionStorage.setItem('patch', ${JSON.stringify(JSON.stringify(stage))})`);
-  await hubAt(1400);
+  await hubAt(1400, "?tab=Pebble");
   const r = await ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); const out = {}; try {
     const seat = () => [...document.querySelectorAll('.seat')].find((x) => x.querySelector('.nm').textContent === 'b');
     const t = document.createElement('template'); t.innerHTML = window.LG_SIGNS.PROG.spark.trim(); out.shape = seat().querySelector('.ico svg').outerHTML === t.content.firstChild.outerHTML;
@@ -2384,7 +2427,7 @@ await test("skillstates: rows keep their tags, and can't read, none found, none 
       { id: "servers", title: "Tool servers", read_from: "", problem: null, count: 1, state: "waits_for_trust", items: [{ name: "docs", whose: "this project", what: "waits for your approval", tag: "This project", waits_for_trust: true }] },
       { id: "tasks", title: "Scheduled tasks", read_from: "", problem: "Its tasks file could not be read.", count: null, items: [], state: "cant_read" }] }] } };
   await ev(`sessionStorage.setItem('patch', ${JSON.stringify(JSON.stringify(stage))})`);
-  await hubAt(1440);
+  await hubAt(1440, "?tab=Grok%20Build");
   const r = await ev(`(() => { const part = (id) => document.querySelector('[data-section=inv-' + id + ']');
     const st = (id) => [...(part(id) || document).querySelectorAll('[data-state]')].map((x) => x.dataset.state + ':' + x.innerText.replace(/\\s+/g, ' ').trim());
     return { tags: [...document.querySelectorAll('#right .it .tag')].map((t) => t.textContent), plugins: st('plugins'), hooks: st('hooks'), servers: st('servers'), tasks: st('tasks') }; })()`);
@@ -2409,7 +2452,7 @@ await test("onestate: a section one seat cannot read shows Can't read alone, wit
   await ev(`sessionStorage.setItem('patch', ${JSON.stringify(JSON.stringify(stage))})`);
   const seen = {};
   for (const w of [1440, 420]) {
-    await hubAt(w);
+    await hubAt(w, "?tab=Grok%20Build");
     seen[w] = await ev(`(() => { const part = (id) => document.querySelector('[data-section=inv-' + id + ']');
       const over = (x, y) => { const p = x.getBoundingClientRect(), q = y.getBoundingClientRect(); return p.width > 0 && q.width > 0 && p.left < q.right && q.left < p.right && p.top < q.bottom && q.top < p.bottom; };
       const one = (id) => { const s = part(id); if (!s) return null; const st = [...s.querySelectorAll('[data-state]')].map((x) => x.dataset.state);
@@ -2470,7 +2513,7 @@ for (const w of [1400, 520, 320]) {
 for (const w of [1100, 1440, 2560]) {
   await test("hubB" + w + ": the layout at " + w + " wide: cards with a word each, plans side by side, tokens and no Cost, things in columns", async () => {
     await ev(`sessionStorage.setItem('patch', ${JSON.stringify(JSON.stringify(HUB_STAGE))})`);
-    await hubAt(w);
+    await hubAt(w, "?tab=Claude%20Code");
     const r = await ev(`(() => { const out = { sw: document.documentElement.scrollWidth, iw: window.innerWidth }; try {
       out.main = Math.round(document.querySelector('main.hub').getBoundingClientRect().width);
       const cards = [...document.querySelectorAll('.seats > .seat')];
@@ -2580,7 +2623,7 @@ await test("oneuse: Usage has one view, with no Glance and Detail switch", async
 // when another section closes or opens.
 await test("colkeep: a section keeps its column when another closes or opens", async () => {
   await ev(`localStorage.removeItem('hub-shut'); sessionStorage.setItem('patch', ${JSON.stringify(JSON.stringify(HUB_STAGE))})`);
-  await hubAt(1440);
+  await hubAt(1440, "?tab=Claude%20Code");
   const r = await ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); const out = {}; try {
     const where = () => Object.fromEntries([...document.querySelectorAll('#right section.sec')].map((s) => [s.dataset.section, Math.round(s.getBoundingClientRect().left)]));
     const flip = async (id) => { document.querySelector('[data-section="' + id + '"] .tg').click(); await wait(300); };
@@ -2601,7 +2644,7 @@ await test("colkeep: a section keeps its column when another closes or opens", a
 // that: its text, its selection and the keyboard. b is given Codex's row, so its model is typed.
 await test("hubtext: a hub text box keeps its text, its selection and the keyboard across the hub's readings", async () => {
   await ev(`localStorage.removeItem('hub-shut'); sessionStorage.setItem('patch', ${JSON.stringify(JSON.stringify({ agents: { b: { kind_name: "Codex" } } }))})`);
-  await hubAt(1400);
+  await hubAt(1400, "?tab=Codex");
   try {
     const opened = await ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms));
       const seat = [...document.querySelectorAll('.seat')].find((x) => (x.querySelector('.nm') || {}).textContent === 'b');

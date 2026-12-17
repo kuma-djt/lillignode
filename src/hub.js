@@ -14,7 +14,10 @@
   const OLD_MS = 15 * 60 * 1000;
 
   let state = null, teams = null, heardAt = Date.now();
-  let find = "", scope = Number(new URLSearchParams(location.search).get("seat")) || null;
+  let find = "", scope = null, tab = null;
+  // The address keeps the tab picked and the seat shown, so a reload and Back return to them.
+  const fromAddress = () => { const q = new URLSearchParams(location.search); scope = Number(q.get("seat")) || null; tab = q.get("tab"); };
+  fromAddress();
   const shut = new Set(JSON.parse(localStorage.getItem("hub-shut") || "[]"));
   const more = new Set();
   let noteOpen = null; // the one "?" note open, by its id
@@ -140,6 +143,41 @@
     if (open) { const b = h("div", "sb"); b.keep = "body"; b.append(...[].concat(body())); s.append(b); }
     return s;
   }
+
+  // ---------- a tab per agent ----------
+  // One equal tab for each program here, in the order its first seat was added.
+  const tabName = (kind) => (kind === "program" ? "Other programs" : kind);
+  const tabKinds = () => [...new Set(state.agents.map((a) => a.kind_name))];
+  // The tab shown: the open thing's own, else the seat's, else the one picked.
+  function tabShown() {
+    const kinds = tabKinds(), of = (key) => (state.agents.find((a) => a.key === key) || {}).kind_name;
+    return (opened && of(opened.agent)) || (scope && of(scope)) || (kinds.includes(tab) ? tab : kinds[0]);
+  }
+  const seatsIn = (kind) => state.agents.filter((a) => a.kind_name === kind);
+  function tabPart(kind, on) {
+    const seats = seatsIn(kind), p = planOf(seats[0]), t = h("button", "tab"); t.type = "button"; t.keep = "tab:" + kind; t.dataset.kind = kind;
+    t.setAttribute("role", "tab"); t.setAttribute("aria-selected", String(on)); t.setAttribute("aria-controls", "shown"); t.tabIndex = on ? 0 : -1;
+    const who = h("span", "t1"), signs = h("span", "sct"), left = h("span", "t2");
+    // A seat that needs the person is never among those left out.
+    const states = seats.map((a) => (a.needs_you ? "need" : stateOf(a))).sort((a, b) => (b === "need") - (a === "need"));
+    signs.append(...states.slice(0, 5).map(sign), document.createTextNode(seats.length + (seats.length === 1 ? " seat" : " seats")));
+    who.append(h("b", "", tabName(kind)), signs); left.append(mini(p, true));
+    if (p && p.known && p.windows.length) {
+      const w = p.windows.find((x) => x.left_percent === tightest(p)), v = h("span"); v.append(h("b", "", Math.round(w.left_percent) + "%"), document.createTextNode(" left"));
+      left.append(v, h("span", "rs", !w.resets_at ? "reset not reported" : w.resets_at < now() ? "reset passed" : "resets " + when(w.resets_at)));
+      if (isOld(p)) left.append(ago(p));
+    } else left.append(h("span", "", "Plan: Unknown"));
+    const icon = h("span", "ki"); icon.append(ico(progOfName(kind))); t.append(icon, who, left); return t;
+  }
+  function pickTab(kind, focus) {
+    tab = kind; scope = null; under = null; opened = null; pushedOpen = false; mode = "read"; asking = null;
+    const u = new URL(location.href); u.searchParams.set("tab", kind); u.searchParams.delete("seat"); u.searchParams.delete("open");
+    history.replaceState(null, "", u); draw(); if (focus) focusTab(kind);
+  }
+  // The tab shown stays shown, whatever a seat or an open thing said of it before.
+  function keepTab() { tab = tabShown(); if (!tab) return; const u = new URL(location.href); u.searchParams.set("tab", tab); history.replaceState(null, "", u); }
+  const tabEls = () => [...$("tabs").children];
+  function focusTab(kind) { const t = tabEls().find((x) => x.dataset.kind === kind); if (t) t.focus(); }
 
   // ---------- seats ----------
   const missing = (a) => a.state === "not-started" && teams && teams.agents && teams.agents.some((t) => t.name === a.kind_name && t.found === false);
@@ -277,7 +315,7 @@
     box.append(acts); return box;
   }
   function setScope(key) {
-    scope = key; const u = new URL(location.href);
+    keepTab(); scope = key; const u = new URL(location.href);
     if (key) u.searchParams.set("seat", key); else u.searchParams.delete("seat");
     history.replaceState(null, "", u); draw();
   }
@@ -313,19 +351,24 @@
   function tagChip(tag) { const t = h("span", "tag" + (tag === "Everywhere" ? " ev" : ""), tag); t.title = tag === "This project" ? "In this project's folder" : "In a folder every project uses"; return t; }
   // A section's state, each in its own words: can't read, none found, has none of its own, waits for trust.
   function stateLine(kind, head, words) { const p = h("div", "st " + kind); p.dataset.state = kind; p.append(h("b", "", head)); if (words) p.append(document.createTextNode(" " + words)); return p; }
-  function inventoryParts() {
-    const invs = state.hub.inventories.filter((x) => !scope || x.agent === scope);
-    const one = scope && state.agents.find((a) => a.key === scope);
+  function inventoryParts(kind) {
+    const seats = seatsIn(kind).filter((a) => !scope || a.key === scope), one = seats.length === 1 && seats[0];
+    const invs = state.hub.inventories.filter((x) => seats.some((a) => a.key === x.agent));
     const ids = []; for (const inv of invs) for (const s of inv.sections) if (!ids.some((x) => x.id === s.id)) ids.push({ id: s.id, title: s.title });
-    if (!invs.length) return [h("p", "none", scope ? "Nothing read for this seat yet." : "Nothing read yet.")];
+    if (!invs.length) return [h("p", "none", "Nothing read for " + (one ? one.name : "these seats") + " yet.")];
     // A section Find hides is null, not left out, so the others keep their places.
     return ids.map(({ id, title }) => {
       const parts = invs.map((inv) => ({ agent: state.agents.find((a) => a.key === inv.agent), s: inv.sections.find((x) => x.id === id) })).filter((x) => x.s);
       const known = parts.filter((x) => !x.s.problem), unknown = parts.length - known.length;
       const ownless = known.filter((x) => x.s.state === "none_of_its_own");
-      const shown = known.flatMap((x) => x.s.items.filter(itemMatches).map((i) => ({ i, a: x.agent })));
+      // A thing two seats both have is one row.
+      const things = new Map();
+      for (const { agent: a, s } of known) for (const i of s.items) {
+        const k = i.id || [i.name, i.whose, i.what, i.tag === "Everywhere" ? "" : a.folder_shown].join("\n"), t = things.get(k);
+        if (t) t.who.push(a); else things.set(k, { i, who: [a] });
+      }
+      const shown = [...things.values()].filter(({ i }) => itemMatches(i)), total = things.size;
       if (find && !shown.length) return null;
-      const total = known.reduce((n, x) => n + x.s.items.length, 0);
       const n = find ? shown.length + " of " + total : unknown && !total ? "?" : ownless.length === parts.length ? "none" : total + (unknown ? "+?" : "");
       const src = [...new Set(parts.map((x) => x.s.read_from).filter(Boolean))].join(" · ");
       const cmd = one && ((kindOf(one).inventory || []).find((x) => x.id === id) || {}).command, acts = [];
@@ -335,24 +378,26 @@
       return section("inv-" + id, title, n, src, () => {
         const out = [];
         const cap = more.has(id) || find ? shown.length : 6;
-        for (const { i, a } of shown.slice(0, cap)) {
+        for (const { i, who } of shown.slice(0, cap)) {
+          const a = who[0];
           // A skill opens in the pane beside the list; the rest are read here.
-          const on = opened && a && opened.agent === a.key && opened.id === i.id;
-          const r = h(i.id && a ? "button" : "div", "it" + (i.id && a ? " opens" : "") + (on ? " on" : ""));
-          if (i.id && a) { r.type = "button"; r.dataset.id = "sk:" + a.key + ":" + i.id; r.title = "Open " + i.name; r.setAttribute("aria-pressed", String(!!on)); r.addEventListener("click", () => openSkill(a.key, i.id)); }
+          const on = opened && opened.id === i.id;
+          const r = h(i.id ? "button" : "div", "it" + (i.id ? " opens" : "") + (on ? " on" : ""));
+          if (i.id) { r.type = "button"; r.dataset.id = "sk:" + a.key + ":" + i.id; r.title = "Open " + i.name; r.setAttribute("aria-pressed", String(!!on)); r.addEventListener("click", () => openSkill(a.key, i.id)); }
           r.append(h("span", "nm", i.name));
-          const w = h("span", "w"); if (!scope && a) w.append(h("span", "who", a.name));
+          const w = h("span", "w"); if (who.length < invs.length) w.append(h("span", "who", who.map((x) => x.name).join(", ")));
           if (i.waits_for_trust) { const t = h("span", "tag trust", "Waits for trust"); t.title = "On disk; its program runs it only once you say so there"; w.append(t); }
           if (i.tag) w.append(tagChip(i.tag));
           r.append(w);
           if (i.what) r.append(h("span", "d", i.what)); out.push(r);
         }
         if (shown.length > cap) { const m = h("button", "more"); m.type = "button"; m.append(svg(CHEV), document.createTextNode((shown.length - cap) + " more")); m.addEventListener("click", () => { more.add(id); draw(); }); out.push(m); }
-        const waiting = known.reduce((k, x) => k + x.s.items.filter((i) => i.waits_for_trust).length, 0);
+        const waiting = [...things.values()].filter(({ i }) => i.waits_for_trust).length;
         if (waiting) out.push(stateLine("trust", "Waits for trust:", waiting + (waiting === 1 ? " is" : " are") + " on disk, and " + (waiting === 1 ? "its" : "their") + " program runs " + (waiting === 1 ? "it" : "them") + " only once you say so in that program."));
-        for (const x of ownless) out.push(stateLine("ownless", "Has none of its own.", (scope ? "" : (x.agent ? x.agent.name + ": " : "")) + x.s.none_of_its_own));
+        // One kind, so one reason for every seat here.
+        if (ownless.length) out.push(stateLine("ownless", "Has none of its own.", ownless[0].s.none_of_its_own));
         // One state for what is not listed: a seat that cannot be read leaves "none found" untrue.
-        if (!unknown && !shown.length && !find && known.length > ownless.length && !known.some((x) => x.s.items.length)) out.push(stateLine("none", "None found.", ""));
+        if (!unknown && !shown.length && !find && known.length > ownless.length && !total) out.push(stateLine("none", "None found.", ""));
         if (unknown) { const r = h("div", "st cant"); r.dataset.state = "cant"; r.append(h("b", "", "Can't read."), unknownWord(help)); out.push(r); }
         return out;
       }, { acts, help });
@@ -408,7 +453,7 @@
   }
   function closeSkill() {
     if (pushedOpen) { pushedOpen = false; history.back(); return; }
-    opened = null; mode = "read"; asking = null;
+    keepTab(); opened = null; mode = "read"; asking = null;
     const u = new URL(location.href); u.searchParams.delete("open"); history.replaceState(null, "", u); draw();
   }
 
@@ -578,6 +623,14 @@
   const COL = 380, GAP = 28;
   let cols = 0;
   const colsFor = (e) => Math.max(1, Math.min(3, Math.floor((e.clientWidth + GAP) / (COL + GAP))));
+  // Nothing in this tab matches Find: the tabs where something does, each one press away.
+  function elsewhere(kind) {
+    const has = (k) => seatsIn(k).some((a) => seatMatches(a) || state.hub.inventories.some((x) => x.agent === a.key && x.sections.some((s) => s.items.some(itemMatches))));
+    const p = h("div", "acts"), others = tabKinds().filter((k) => k !== kind && has(k));
+    p.append(h("span", "none", "No skill, server or hook of " + tabName(kind) + "'s matches." + (others.length ? " There is a match in:" : "")));
+    for (const k of others) p.append(btn(tabName(k), "sec tiny", () => pickTab(k)));
+    return p;
+  }
   function draw() {
     if (!state) return;
     // The field being typed in keeps its place through a redraw.
@@ -593,24 +646,31 @@
       const x = h("button", "", "×"); x.type = "button"; x.setAttribute("aria-label", "Show every seat's"); x.addEventListener("click", () => setScope(null)); chip.append(x); chips.push(chip);
     }
     keep($("scope"), chips);
-    const seats = state.agents.filter(seatMatches);
-    const seatsSec = section("seats", "Seats", state.agents.length, "", () => {
+    // Opened from the address: what it names may be gone.
+    if (opened && !state.agents.some((a) => a.key === opened.agent)) opened = null;
+    const kind = tabShown();
+    keep($("tabs"), tabKinds().map((k) => tabPart(k, k === kind)));
+    $("tabs").style.setProperty("--n", $("tabs").children.length);
+    $("shown").setAttribute("aria-label", kind ? tabName(kind) : "No agents yet");
+    const all = seatsIn(kind), seats = all.filter(seatMatches);
+    const seatsSec = section("seats", "Seats", all.length, "", () => {
       const box = h("div", "seats" + (seats.length === 1 ? " one" : "")); box.keep = "seats";
       for (const a of seats) { box.append(seatRow(a)); if (under && under.key === a.key) box.append(underPart(a)); }
-      if (!seats.length) box.append(h("p", "none", state.agents.length ? "No seat matches." : "No agents yet."));
+      if (!seats.length) box.append(h("p", "none", all.length ? "No seat matches." : "No agents yet."));
       return box;
-    }, { help: "Each agent here, its model, and what is left on its plan. Every seat has the same two model buttons; the \"?\" beside them says how Switch now works for that agent. Pick a seat to see its own things." });
+    }, { help: "Each " + (kind === "program" ? "agent here" : tabName(kind) + " agent here") + ", its model, and what is left on its plan. Every seat has the same two model buttons; the \"?\" beside them says how Switch now works for that agent. Pick a seat to see its own things." });
     const useSec = section("usage", "Usage", "", "", usageBody, {
       help: "Each plan as its program reports it, with as many windows as it reports. The mark on a bar is how far through the window it is; hatching is use ahead of that pace. A report older than 15 minutes is faded: Ask again reads it again. Tokens are each agent's conversation as its own program counts them; programs count differently, so they are never added up. A cost in dollars shows only for a seat billed per use. Unknown is not reported, never zero." });
-    keep(left, [seatsSec, useSec]);
+    keep(left, [seatsSec]); keep($("foot"), [useSec]);
     // Its things in fixed columns, as many as fit. A section's column is its place in the list, so one opening
     // or closing never moves another.
     // A thing open: its list in one column, and the thing beside it; on a phone the thing alone.
-    if (opened && !state.agents.some((a) => a.key === opened.agent)) opened = null;
     document.body.classList.toggle("opened", !!opened);
     cols = opened ? 1 : colsFor(right);
     const boxes = Array.from({ length: cols }, (_, i) => { const b = h("div", "mcol"); b.keep = "col" + i; return b; });
-    inventoryParts().forEach((p, i) => { if (p) boxes[i % cols].append(p); });
+    const parts = kind ? inventoryParts(kind) : [];
+    parts.forEach((p, i) => { if (p) boxes[i % cols].append(p); });
+    if (find && !parts.some(Boolean)) boxes[0].append(elsewhere(kind));
     right.style.gridTemplateColumns = opened ? "" : "repeat(" + cols + ", minmax(0, 1fr))"; right.style.columnGap = GAP + "px";
     right.classList.toggle("split", !!opened);
     keep(right, opened ? [...boxes, panePart()] : boxes);
@@ -633,7 +693,14 @@
   // Its things are drawn again only when the number of columns that fit changes.
   new ResizeObserver(() => { if (!opened && colsFor($("right")) !== cols) draw(); }).observe($("right"));
   // The phone's own back gesture closes an open thing, as Back does.
-  window.addEventListener("popstate", () => { pushedOpen = false; opened = openedFrom(location.search); mode = "read"; asking = null; draw(); });
+  window.addEventListener("popstate", () => { pushedOpen = false; fromAddress(); opened = openedFrom(location.search); mode = "read"; asking = null; draw(); });
+  const tabs = $("tabs");
+  tabs.addEventListener("click", (e) => { const t = e.target.closest(".tab"); if (t) pickTab(t.dataset.kind); });
+  tabs.addEventListener("keydown", (e) => {
+    const t = e.target.closest(".tab"), step = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key]; if (!t || (!step && e.key !== "Home" && e.key !== "End")) return;
+    const kinds = tabKinds(), at = kinds.indexOf(t.dataset.kind); e.preventDefault();
+    pickTab(kinds[e.key === "Home" ? 0 : e.key === "End" ? kinds.length - 1 : (at + step + kinds.length) % kinds.length], true);
+  });
   $("find").addEventListener("input", (e) => { find = e.target.value.trim().toLowerCase(); draw(); });
   $("all").addEventListener("click", () => {
     const ids = [...document.querySelectorAll("section.sec")].map((s) => s.dataset.section);
@@ -641,7 +708,7 @@
     localStorage.setItem("hub-shut", JSON.stringify([...shut])); draw();
   });
   $("glance").addEventListener("click", () => { shut.delete("usage"); draw(); document.querySelector('[data-section="usage"]').scrollIntoView({ block: "start", behavior: "smooth" }); });
-  $("need").addEventListener("click", () => { const a = state.agents.find((x) => x.needs_you); if (!a) return; shut.delete("seats"); under = { key: a.key, what: "ask" }; draw(); const r = document.querySelector('.seat[data-agent="' + a.key + '"]'); if (r) r.scrollIntoView({ block: "center" }); });
+  $("need").addEventListener("click", () => { const a = state.agents.find((x) => x.needs_you); if (!a) return; pickTab(a.kind_name); shut.delete("seats"); under = { key: a.key, what: "ask" }; draw(); const r = document.querySelector('.seat[data-agent="' + a.key + '"]'); if (r) r.scrollIntoView({ block: "center" }); });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && noteOpen) { noteOpen = null; draw(); return; }
     if (e.key === "Escape" && opened && !/TEXTAREA/.test(document.activeElement.tagName)) { if (asking) { asking = null; draw(); } else if (mode !== "read") { mode = "read"; draw(); } else closeSkill(); }
