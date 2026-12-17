@@ -415,6 +415,9 @@
       const src = [...new Set(parts.map((x) => x.s.read_from).filter(Boolean))].join(" · ");
       const cmd = one && ((kindOf(one).inventory || []).find((x) => x.id === id) || {}).command, acts = [];
       if (cmd && one.running && state.typing) { const b = h("button", "cmd", cmd); b.type = "button"; b.title = "Types " + cmd + " into " + one.name + "'s pane"; b.addEventListener("click", () => sendTo(one, { text: cmd }, "Typing " + cmd + " into " + one.name + "'s pane.", "type " + cmd)); acts.push(b); }
+      if (id === "skills" && kindOf(seats[0]).makes_skills) {
+        const b = btn("+", "sec tiny", () => openSkill(seats[0].key, "new"), "Make a new skill for " + tabName(kind)); b.dataset.id = "sk:" + seats[0].key + ":new"; b.setAttribute("aria-label", "New skill"); acts.push(b);
+      }
       const help = (src ? "Read from " + src + ". " : "") + "Reading changes nothing." + (cmd ? " " + cmd + " opens its own screen for this." : "")
         + (unknown ? " " + parts.filter((x) => x.s.problem).map((x) => (x.agent ? x.agent.name + ": " : "") + x.s.problem).join(" ") : "");
       return section("inv-" + id, title, n, src, () => {
@@ -476,8 +479,8 @@
 
   // ---------- the header ----------
   // ---------- a skill, open beside the list ----------
-  // What is open lives in the address (?open=<seat>.<id>), so the phone's Back closes it.
-  const openedFrom = (q) => { const m = /^(\d+)\.([0-9a-f]{16})$/.exec(new URLSearchParams(q).get("open") || ""); return m ? { agent: Number(m[1]), id: m[2] } : null; };
+  // What is open lives in the address (?open=<seat>.<id>, or .new for one being made), so the phone's Back closes it.
+  const openedFrom = (q) => { const m = /^(\d+)\.([0-9a-f]{16}|new)$/.exec(new URLSearchParams(q).get("open") || ""); return m ? { agent: Number(m[1]), id: m[2] } : null; };
   let opened = openedFrom(location.search), toPane = !!opened; // opened from the address: shown once it is drawn
   let mode = "read"; // "read" | "edit" | "review" | "copy" | "switch"
   let asking = null; // a copy that asks first: { to, plan, name_as }
@@ -519,7 +522,7 @@
     const u = new URL(location.href); u.searchParams.set("open", openKey());
     if (was) history.replaceState(null, "", u); else { history.pushState(null, "", u); pushedOpen = true; }
     draw();
-    const r = document.querySelector(".pane"); if (r) { r.focus({ preventScroll: true }); $("right").scrollIntoView({ block: "start" }); }
+    const r = document.querySelector(".pane"); if (r) { (r.querySelector(".fresh input") || r).focus({ preventScroll: true }); $("right").scrollIntoView({ block: "start" }); }
   }
   function closeSkill() {
     if (pushedOpen) { pushedOpen = false; history.back(); return; }
@@ -537,6 +540,7 @@
     if (!force && pane && pane.agent === opened.agent && pane.id === opened.id) return;
     const want = { agent: opened.agent, id: opened.id };
     pane = { agent: want.agent, id: want.id, got: null, targets: null };
+    if (want.id === "new") return;
     fetch("skill?agent=" + want.agent + "&id=" + want.id, { cache: "no-store" })
       .then((r) => (r.ok ? r.json() : r.text().then((t) => ({ problem: t }))))
       .catch(() => ({ problem: "Lillignode did not answer." }))
@@ -574,6 +578,7 @@
       skillCall({ do: "undo", receipt: r.receipt }).then((x) => {
         if (x.problem) { r.problem = x.problem; said(x.problem); } else {
           r.undone = true; r.words = "Undone: " + r.words; said("Undone. " + x.path + " is as it was.");
+          if (r.made && opened && opened.id === r.made) { closeSkill(); read(); return; } // there is nothing left to show
           if (r.flip) flip(r.flip.id, x.id || r.flip.id, !r.flip.off);
         }
         readPane(true); read();
@@ -613,12 +618,59 @@
     return card;
   }
 
+  // A new skill: its name, what it says and where it goes, then the card with the whole file.
+  const fresh = JSON.parse(sessionStorage.getItem("skill-new") || "{}"); // what is typed, for each kind
+  const keepFresh = () => sessionStorage.setItem("skill-new", JSON.stringify(fresh));
+  function field(label, e, typed, key) {
+    const l = h("label", "field"); l.keep = "f:" + key; e.keep = key; e.dataset.focus = "new-" + key; e.spellcheck = false; e.autocomplete = "off"; e.value = typed[key] || "";
+    e.addEventListener("input", () => { typed[key] = e.value; keepFresh(); pane.why = null; }); l.append(h("span", "", label), e); return l;
+  }
+  function newPart(a) {
+    const kind = a.kind_name, typed = fresh[kind] || (fresh[kind] = {}), box = h("div", "fresh"); box.keep = "fresh";
+    const folders = new Map(); for (const s of seatsIn(kind)) if (!folders.has(s.folder_shown)) folders.set(s.folder_shown, s.key);
+    const wheres = [...folders].map(([folder, agent]) => ({ key: folder, words: folders.size > 1 ? folder : "This project", agent, everywhere: false }));
+    wheres.push({ key: "everywhere", words: "Everywhere", agent: a.key, everywhere: true });
+    // Read when it is asked: a button kept from an earlier drawing must not keep an earlier choice.
+    const to = () => wheres.find((w) => w.key === typed.where) || wheres.find((w) => w.key === a.folder_shown) || wheres[0];
+    const call = (what) => skillCall({ do: what, agent: to().agent, name: (typed.name || "").trim(), says: typed.says || "", everywhere: to().everywhere });
+    if (mode === "review" && pane.plan) {
+      const p = pane.plan, card = h("div", "card"), title = h("h3", "", "Make " + p.name); card.setAttribute("role", "group"); card.setAttribute("aria-label", "The new skill");
+      title.append(tagChip(p.tag)); card.append(title, h("p", "csub", "A new file: " + p.path), diffPart(p.text.replace(/\n$/, "").split("\n").map((l) => ["+", l])));
+      const acts = h("div", "pacts");
+      acts.append(btn("Make it", "pri", () => { const agent = to().agent; call("make").then((x) => {
+        if (x.problem) { said(x.problem); return; }
+        delete fresh[kind]; keepFresh();
+        receipts.unshift({ agent, receipt: x.receipt, made: x.id, words: "Made " + x.name + ". " + kind + " reads it from its " + x.takes_effect + "." });
+        said("Made. Undo takes it away."); openSkill(agent, x.id); read();
+      }); }), btn("Back to editing", "qui", () => { mode = "read"; draw(); }));
+      card.append(factsPart(["When: " + kind + " reads it from its " + p.takes_effect + ".", ...p.notes, "Undo: takes it away, while no one has changed it since."]), acts);
+      return card;
+    }
+    const name = h("input"); name.type = "text"; name.maxLength = 64; name.placeholder = "check-links";
+    const says = h("textarea", "pedit"); says.placeholder = "When to use it, on the first line. Then the steps.";
+    const set = h("fieldset", "seg"); set.keep = "where"; set.append(h("legend", "", "Where"));
+    for (const w of wheres) {
+      const l = h("label", "", ""), r = h("input"); r.type = "radio"; r.name = "where"; r.checked = w === to(); r.dataset.focus = "new-where-" + w.key; l.dataset.id = "where:" + w.key + (w === to());
+      r.addEventListener("change", () => { typed.where = w.key; keepFresh(); draw(); }); l.append(r, h("span", "", w.words)); set.append(l);
+    }
+    const acts = h("div", "pacts");
+    acts.append(btn("Review it", "pri", () => call("make_plan").then((x) => { pane.why = x.problem; if (!x.problem) { pane.plan = x; mode = "review"; } else said(x.problem); draw(); })),
+      btn("Cancel", "qui", () => { delete fresh[kind]; keepFresh(); closeSkill(); }, "Puts the typed text away; nothing is made"));
+    box.append(field("Name", name, typed, "name"), field("What it says", says, typed, "says"), set);
+    if (pane.why) box.append(h("p", "st cant", pane.why));
+    box.append(acts); return box;
+  }
+
   function panePart() {
     readPane();
     const a = state.agents.find((x) => x.key === opened.agent), got = pane.got;
     const box = h("aside", "pane"); box.keep = "pane"; box.tabIndex = -1; box.setAttribute("aria-label", "A skill, open");
     // On a phone the pane is the whole screen: Back says where it goes.
     const back = h("button", "back", "‹ " + (a ? a.name : "Agent") + " · Skills"); back.type = "button"; back.addEventListener("click", closeSkill); box.append(back);
+    if (opened.id === "new") {
+      const head = h("div", "phead"), x = h("button", "x", "×"); x.type = "button"; x.title = "Close"; x.setAttribute("aria-label", "Close the new skill"); x.addEventListener("click", closeSkill);
+      box.setAttribute("aria-label", "A new skill"); head.append(h("h2", "pname", "New skill for " + a.kind_name), x); box.append(head, newPart(a)); return box;
+    }
     if (!got) { box.append(h("p", "none", "Reading.")); return box; }
     if (got.problem) { box.append(h("p", "st cant", got.problem)); return box; }
     const head = h("div", "phead"); head.append(h("h2", "pname", got.name), tagChip(got.tag));

@@ -332,6 +332,7 @@ impl Kind {
         json!({
             "name": self.name,
             "command": self.command,
+            "makes_skills": !crate::skill_files::roots(self.name, std::path::Path::new(""), None).is_empty(),
             "vendor": self.vendor,
             "shape": self.shape,
             "login": self.login,

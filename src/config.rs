@@ -44,8 +44,8 @@
 //! Needs `page`.
 //!
 //! `hub_edits`: with the hub and `page_can_type` on, the hub can edit a
-//! skill's file, copy it to another agent, and turn it off and on, each
-//! with a backup and Undo.
+//! skill's file, copy it to another agent, turn it off and on, and make a
+//! new one, each with Undo.
 //! On with the hub unless set false. Needs `hub`.
 //!
 //! `page_can_act`: true to let that page act on the cards of its Board:

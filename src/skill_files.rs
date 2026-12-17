@@ -398,6 +398,67 @@ pub fn copy(
     done.unwrap_or_else(|problem| json!({ "problem": problem }))
 }
 
+/// Where a new skill would go and its whole text: its name and what it is
+/// for at the head, as every kind reads them, then what it says.
+fn made(
+    at: Seat,
+    name: &str,
+    says: &str,
+    everywhere: bool,
+) -> Result<(PathBuf, &'static str, String), String> {
+    let no = |why: String| Err(format!("{why} Nothing was made."));
+    let says = says.trim();
+    if !a_name(name) {
+        return no("A skill's name is letters, digits, - and _, up to 64 of them.".into());
+    }
+    let Some(first) = says.lines().next() else {
+        return no("Say what the skill is for: its agent picks it by that.".into());
+    };
+    let wanted = if everywhere { EVERYWHERE } else { THIS_PROJECT };
+    let Some((root, tag)) = roots(at.kind, at.folder, at.own).into_iter().find(|(_, t)| *t == wanted) else {
+        return no(format!("Lillignode does not know where {} keeps its skills.", at.kind));
+    };
+    let dir = root.join(name);
+    if dir.exists() || list(at).iter().any(|s| s.tag == tag && s.name.eq_ignore_ascii_case(name)) {
+        return no(format!("{} has a skill named {name} there already.", at.kind));
+    }
+    let about: String =
+        first.trim_start_matches(['#', ' ']).chars().filter(|c| !c.is_control()).take(200).collect();
+    // A string written as JSON reads the same in YAML, whatever is in it.
+    let text = format!("---\nname: {name}\ndescription: {}\n---\n\n{says}\n", json!(about));
+    if text.len() > MOST_EDIT {
+        return no(format!("The hub writes up to {} KB, and this is more.", MOST_EDIT / 1024));
+    }
+    Ok((dir, tag, text))
+}
+
+/// The card for a new skill, or the skill made: one file in a folder of
+/// its own. Nothing is written over.
+pub fn make(at: Seat, name: &str, says: &str, everywhere: bool, only_plan: bool) -> Value {
+    let done = (|| {
+        let (dir, tag, text) = made(at, name, says, everywhere)?;
+        let mut card = json!({ "name": name, "tag": tag, "path": shown(&dir.join("SKILL.md")), "takes_effect": takes_effect(at.kind) });
+        if only_plan {
+            card["text"] = text.into();
+            card["notes"] = match (at.kind, everywhere) {
+                ("Claude Code", _) => {
+                    json!(["Grok Build reads this folder too, so it gets the skill as well."])
+                }
+                ("Grok Build", false) => {
+                    json!(["Grok Build reads a project's skills only once you trust the folder there."])
+                }
+                _ => json!([]),
+            };
+        } else {
+            card["receipt"] =
+                put_new(at, "make", name, &dir, &[("SKILL.md".into(), text.into_bytes())])?.into();
+            card["id"] = id_of(&dir).into();
+        }
+        Ok(card)
+    })();
+    done.unwrap_or_else(|problem: String| json!({ "problem": problem }))
+}
+
 /// Writes a skill's files in a folder of its own, made new, and leaves the
 /// receipt. Where one cannot be written, those that were are taken away.
 fn put_new(
@@ -519,7 +580,7 @@ pub fn undo(at: Seat, receipt: &str) -> Value {
 
 /// Whether an ask only reads, so it needs no leave to write.
 pub fn only_reads(ask: &Value) -> bool {
-    matches!(ask["do"].as_str(), Some("open" | "targets" | "switch_plan"))
+    matches!(ask["do"].as_str(), Some("open" | "targets" | "switch_plan" | "make_plan"))
 }
 
 /// The hub's one door to a skill's file: `ask` names what to do.
@@ -553,6 +614,9 @@ pub fn answer((kind, folder): (&str, &Path), ask: &Value, keeps: Option<&Path>) 
         "copy" => {
             let to_own = home_of(text("to"));
             copy(at, id, (text("to"), to_own.as_deref()), (yes("everywhere"), name_as, yes("agreed")))
+        }
+        "make_plan" | "make" => {
+            make(at, text("name"), text("says"), yes("everywhere"), text("do") == "make_plan")
         }
         "switch_plan" => crate::skill_switch::plan(at, id, yes("on")),
         "switch" => crate::skill_switch::switch(at, id, yes("on"), text("was")),
@@ -680,5 +744,37 @@ mod tests {
         // Not to its own kind, and not under a name that is a path.
         assert!(copy(here, &id, ("Claude Code", None), (false, None, true))["problem"].is_string());
         assert!(copy(here, &id, grok, (false, Some("../x"), true))["problem"].is_string());
+    }
+
+    #[test]
+    fn a_new_skill_is_shown_first_then_made_and_undo_takes_it_away_only_while_unchanged() {
+        for (kind, dir) in [("Claude Code", ".claude"), ("Codex", ".agents"), ("Grok Build", ".grok")] {
+            let (project, own, keeps) = (temp("p"), temp("o"), temp("k"));
+            let here = at(kind, &project, Some(&own), &keeps);
+            let says = "# Check \"links\": before a release\n\nOpen each one.\n";
+            let card = make(here, "links", says, false, true);
+            let text = "---\nname: links\ndescription: \"Check \\\"links\\\": before a release\"\n---\n\n# Check \"links\": before a release\n\nOpen each one.\n";
+            assert_eq!(card["text"], text, "{card}");
+            let file = project.join(dir).join("skills").join("links").join("SKILL.md");
+            assert!(!file.exists(), "a card writes nothing");
+            let made = make(here, "links", says, false, false);
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+            assert_eq!(made["id"], list(here)[0].id.as_str());
+            // A name that is there, in any case, is not written over; one that is a path, or no words, makes nothing.
+            for (name, says) in [("links", "x"), ("Links", "x"), ("../x", "x"), ("", "x"), ("y", " \n")] {
+                assert!(make(here, name, says, false, false)["problem"].is_string(), "{name}");
+            }
+            let receipt = made["receipt"].as_str().unwrap();
+            std::fs::write(&file, "mine now\n").unwrap();
+            assert!(
+                undo(here, receipt)["problem"].as_str().unwrap().contains("left in place") && file.exists()
+            );
+            std::fs::write(&file, text).unwrap();
+            assert_eq!(undo(here, receipt)["undone"], "make");
+            assert!(!file.parent().unwrap().exists(), "its folder goes too");
+            // Everywhere: the kind's own folder.
+            assert_eq!(make(here, "links", says, true, false)["tag"], EVERYWHERE);
+            assert!(own.join("skills").join("links").join("SKILL.md").is_file());
+        }
     }
 }

@@ -2442,6 +2442,30 @@ await test("skillkinds: Codex's and Grok Build's skills are turned off in their 
   }
   await backToPage(); return [out.cx.good && out.gk.good, JSON.stringify(out)];
 });
+// A new skill: typed, reviewed as the whole file, then made; nothing is written before that, and Undo takes it away.
+await test("skillmake: a new skill is typed, reviewed as a whole file and made, here or Everywhere, and Undo takes it away", async () => {
+  const q = "?seat=" + await trKey(), out = {}, here = join(ROOT, "w2", ".claude", "skills", "check-links", "SKILL.md"), every = join(CLAUDE_HOME, "skills", "check-links", "SKILL.md");
+  const says = "Use before a release: check each link.\nOpen every link and note the ones that fail.\n";
+  const start = async () => { await until(`!!document.querySelector('[aria-label="New skill"]')`); await ev(`document.querySelector('[aria-label="New skill"]').click()`); await until(`!!document.querySelector('.fresh textarea')`); };
+  const type = (name) => ev(`(() => { for (const [s, v] of [['.fresh input[type=text]', ${JSON.stringify(name)}], ['.fresh textarea', ${JSON.stringify(says)}]]) { const t = document.querySelector(s); t.focus(); t.value = v; t.dispatchEvent(new Event('input', { bubbles: true })); } })()`);
+  const form = () => ev(`(() => { const n = document.querySelector('.fresh input[type=text]'), t = document.querySelector('.fresh textarea'), c = document.querySelector('.pane .card'); return { name: n && n.value, says: t && t.value, focus: document.activeElement.tagName, where: [...document.querySelectorAll('.seg label')].map((l) => l.textContent + (l.querySelector('input').checked ? '*' : '')), why: (document.querySelector('.fresh .st.cant') || {}).textContent, card: c && c.innerText, tag: c && c.querySelector('.tag').textContent, wide: document.documentElement.scrollWidth > innerWidth }; })()`);
+  await hubAt(1440, q); await start(); out.empty = await form();
+  await type("check links"); await pressFor("Review it", `!!document.querySelector('.fresh .st.cant')`); out.refused = await form();
+  await type("check-links"); await sleep(7000); out.kept = await form(); await picture("skill-new-1440.png");
+  await ev(`location.reload()`); await until(`!!document.querySelector('.fresh textarea')`); out.again = await form();
+  await pressFor("Review it", `!!document.querySelector('.pane .card')`); out.card = await form(); out.untouched = !existsSync(here); await picture("skill-make-1440.png");
+  out.made = await pressFor("Make it", `!!document.querySelector('.pane .ptext')`); out.file = existsSync(here) && readFileSync(here, "utf8"); out.listed = await until(`!!${rowNamed("check-links")}`); await picture("skill-made-1440.png");
+  out.undone = await pressFor("Undo", `!document.querySelector('.pane')`) && !existsSync(here); out.unlisted = await until(`!${rowNamed("check-links")}`);
+  await hubAt(390, q); await start(); await type("check-links"); await ev(`[...document.querySelectorAll('.seg label')].find((l) => l.textContent === 'Everywhere').click()`); await sleep(300); out.phone = await form(); await picture("skill-new-390.png");
+  await pressFor("Review it", `!!document.querySelector('.pane .card')`); out.phoneCard = await form(); await picture("skill-make-390.png");
+  out.phoneMade = await pressFor("Make it", `!!document.querySelector('.pane .ptext')`) && existsSync(every); await pressFor("Undo", `!document.querySelector('.pane')`); out.everyGone = !existsSync(every);
+  await backToPage();
+  const good = out.empty.focus === "INPUT" && JSON.stringify(out.empty.where) === '["This project*","Everywhere"]' && /letters, digits/.test(out.refused.why) && [out.kept, out.again].every((x) => x.name === "check-links" && x.says === says) && out.kept.focus === "TEXTAREA" && !out.kept.why
+    && /Make check-links/.test(out.card.card) && out.card.tag === "This project" && /next turn/.test(out.card.card) && /Grok Build reads this folder too/.test(out.card.card) && out.untouched
+    && out.made && out.file === '---\nname: check-links\ndescription: "Use before a release: check each link."\n---\n\n' + says && out.listed && out.undone && out.unlisted
+    && out.phone.where[1] === "Everywhere*" && out.phoneCard.tag === "Everywhere" && !out.phone.wide && !out.phoneCard.wide && out.phoneMade && out.everyGone;
+  return [good, JSON.stringify(out)];
+});
 // On a phone an open thing is the whole page. Back, its button or the phone's own, returns the head, the tabs and the
 // place in the list. At a desk the head and the tabs stay.
 await test("openphone: on a phone an open thing hides the head and the tabs, and Back returns them and the place in the list", async () => {
