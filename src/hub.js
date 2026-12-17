@@ -145,9 +145,13 @@
   }
 
   // ---------- a tab per agent ----------
-  // One equal tab for each program here, in the order its first seat was added.
+  // One equal tab for each program here, in the order its first seat was added, or as the person moved them.
+  let order = [], drag = null, dropped = false;
   const tabName = (kind) => (kind === "program" ? "Other programs" : kind);
-  const tabKinds = () => [...new Set(state.agents.map((a) => a.kind_name))];
+  function tabKinds() {
+    const here = [...new Set(state.agents.map((a) => a.kind_name))];
+    return [...order.filter((k) => here.includes(k)), ...here.filter((k) => !order.includes(k))];
+  }
   // The tab shown: the open thing's own, else the seat's, else the one picked.
   function tabShown() {
     const kinds = tabKinds(), of = (key) => (state.agents.find((a) => a.key === key) || {}).kind_name;
@@ -157,6 +161,7 @@
   function tabPart(kind, on) {
     const seats = seatsIn(kind), p = planOf(seats[0]), t = h("button", "tab"); t.type = "button"; t.keep = "tab:" + kind; t.dataset.kind = kind;
     t.setAttribute("role", "tab"); t.setAttribute("aria-selected", String(on)); t.setAttribute("aria-controls", "shown"); t.tabIndex = on ? 0 : -1;
+    t.setAttribute("aria-keyshortcuts", "Shift+ArrowLeft Shift+ArrowRight"); t.title = "Drag to move it, or press Shift+Left or Shift+Right";
     const who = h("span", "t1"), signs = h("span", "sct"), left = h("span", "t2");
     // A seat that needs the person is never among those left out.
     const states = seats.map((a) => (a.needs_you ? "need" : stateOf(a))).sort((a, b) => (b === "need") - (a === "need"));
@@ -174,10 +179,42 @@
     const u = new URL(location.href); u.searchParams.set("tab", kind); u.searchParams.delete("seat"); u.searchParams.delete("open");
     history.replaceState(null, "", u); draw(); if (focus) focusTab(kind);
   }
-  // The tab shown stays shown, whatever a seat or an open thing said of it before.
+  // The tab shown stays shown, whatever a seat, an open thing or the order said of it before.
   function keepTab() { tab = tabShown(); if (!tab) return; const u = new URL(location.href); u.searchParams.set("tab", tab); history.replaceState(null, "", u); }
   const tabEls = () => [...$("tabs").children];
   function focusTab(kind) { const t = tabEls().find((x) => x.dataset.kind === kind); if (t) t.focus(); }
+  function moveTab(kind, to) {
+    const kinds = tabKinds(), from = kinds.indexOf(kind);
+    if (to < 0 || to >= kinds.length || to === from) { draw(); return; }
+    keepTab(); kinds.splice(to, 0, kinds.splice(from, 1)[0]);
+    order = [...kinds, ...order.filter((k) => !kinds.includes(k))]; draw();
+    said(tabName(kind) + " moved to place " + (to + 1) + " of " + kinds.length + ".");
+    const notKept = (why) => said("The tabs are moved on this page only. " + why);
+    if (!state.typing) { notKept("This page cannot change anything kept; Lillignode's settings turn this on (\"page_can_type\")."); return; }
+    fetch("tabs", { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: state.typing, order }) })
+      .then((r) => (r.ok ? null : r.text().then(notKept))).catch(() => notKept("Lillignode did not answer."));
+  }
+  function readTabs() { return fetch("tabs", { cache: "no-store" }).then((r) => r.json()).then((got) => { if (!drag) { order = got.order; draw(); } }).catch(() => {}); }
+  // Dragging: the tab follows the pointer and the others make room. A finger holds it first, so a swipe still scrolls.
+  function lift() {
+    const all = tabEls(); drag.all = all; drag.slots = all.map((t) => t.getBoundingClientRect()); drag.from = drag.to = all.indexOf(drag.el); drag.on = true;
+    drag.el.setPointerCapture(drag.id); drag.el.classList.add("lifted"); $("tabs").classList.add("moving");
+  }
+  function dragTo(x, y) {
+    const { slots, from } = drag, mid = (r) => [r.left + r.width / 2, r.top + r.height / 2], [cx, cy] = mid(slots[from]);
+    const far = slots.map((r) => { const [a, b] = mid(r); return Math.hypot(a - cx - x, b - cy - y); });
+    const to = drag.to = far.indexOf(Math.min(...far));
+    drag.all.forEach((t, i) => {
+      const at = i > from && i <= to ? i - 1 : i < from && i >= to ? i + 1 : i;
+      t.style.transform = i === from ? `translate(${x}px, ${y}px)` : `translate(${slots[at].left - slots[i].left}px, ${slots[at].top - slots[i].top}px)`;
+    });
+  }
+  function drop(keepIt) {
+    if (!drag) return; const d = drag; drag = null; clearTimeout(d.hold); if (!d.on) return;
+    d.all.forEach((t) => { t.style.transform = ""; }); d.el.classList.remove("lifted"); $("tabs").classList.remove("moving");
+    dropped = true;
+    moveTab(d.el.dataset.kind, keepIt ? d.to : d.from);
+  }
 
   // ---------- seats ----------
   const missing = (a) => a.state === "not-started" && teams && teams.agents && teams.agents.some((t) => t.name === a.kind_name && t.found === false);
@@ -632,7 +669,8 @@
     return p;
   }
   function draw() {
-    if (!state) return;
+    // A tab being dragged keeps its place under the pointer: the page is drawn again when it is let go.
+    if (!state || (drag && drag.on)) return;
     // The field being typed in keeps its place through a redraw.
     const act = document.activeElement, focusKey = act && act.dataset ? act.dataset.focus : null;
     const caret = focusKey && act.selectionStart;
@@ -695,12 +733,27 @@
   // The phone's own back gesture closes an open thing, as Back does.
   window.addEventListener("popstate", () => { pushedOpen = false; fromAddress(); opened = openedFrom(location.search); mode = "read"; asking = null; draw(); });
   const tabs = $("tabs");
-  tabs.addEventListener("click", (e) => { const t = e.target.closest(".tab"); if (t) pickTab(t.dataset.kind); });
+  tabs.addEventListener("click", (e) => { const t = e.target.closest(".tab"); if (t && !(dropped && e.detail)) pickTab(t.dataset.kind); }); // letting go of a dragged tab is not a press on it
   tabs.addEventListener("keydown", (e) => {
     const t = e.target.closest(".tab"), step = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 }[e.key]; if (!t || (!step && e.key !== "Home" && e.key !== "End")) return;
     const kinds = tabKinds(), at = kinds.indexOf(t.dataset.kind); e.preventDefault();
+    if (e.shiftKey) { if (step) { moveTab(t.dataset.kind, at + step); focusTab(t.dataset.kind); } return; }
     pickTab(kinds[e.key === "Home" ? 0 : e.key === "End" ? kinds.length - 1 : (at + step + kinds.length) % kinds.length], true);
   });
+  tabs.addEventListener("pointerdown", (e) => {
+    dropped = false; const el = e.target.closest(".tab"); if (!el || e.button || drag) return;
+    drag = { el, id: e.pointerId, x: e.clientX, y: e.clientY, on: false, touch: e.pointerType === "touch" };
+    if (drag.touch) drag.hold = setTimeout(lift, 350);
+  });
+  document.addEventListener("pointermove", (e) => {
+    if (!drag || e.pointerId !== drag.id) return; const x = e.clientX - drag.x, y = e.clientY - drag.y;
+    if (!drag.on) { if (Math.hypot(x, y) < 6) return; if (drag.touch) { drop(false); return; } lift(); }
+    dragTo(x, y);
+  });
+  document.addEventListener("pointerup", (e) => { if (drag && e.pointerId === drag.id) drop(true); });
+  document.addEventListener("pointercancel", (e) => { if (drag && e.pointerId === drag.id) drop(false); });
+  tabs.addEventListener("touchmove", (e) => { if (drag && drag.on) e.preventDefault(); }, { passive: false });
+  tabs.addEventListener("contextmenu", (e) => { if (drag) e.preventDefault(); });
   $("find").addEventListener("input", (e) => { find = e.target.value.trim().toLowerCase(); draw(); });
   $("all").addEventListener("click", () => {
     const ids = [...document.querySelectorAll("section.sec")].map((s) => s.dataset.section);
@@ -710,12 +763,13 @@
   $("glance").addEventListener("click", () => { shut.delete("usage"); draw(); document.querySelector('[data-section="usage"]').scrollIntoView({ block: "start", behavior: "smooth" }); });
   $("need").addEventListener("click", () => { const a = state.agents.find((x) => x.needs_you); if (!a) return; pickTab(a.kind_name); shut.delete("seats"); under = { key: a.key, what: "ask" }; draw(); const r = document.querySelector('.seat[data-agent="' + a.key + '"]'); if (r) r.scrollIntoView({ block: "center" }); });
   document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && drag && drag.on) { drop(false); return; }
     if (e.key === "Escape" && noteOpen) { noteOpen = null; draw(); return; }
     if (e.key === "Escape" && opened && !/TEXTAREA/.test(document.activeElement.tagName)) { if (asking) { asking = null; draw(); } else if (mode !== "read") { mode = "read"; draw(); } else closeSkill(); }
     if (e.key === "/" && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); $("find").focus(); }
   });
   // A press anywhere but on a "?" or its note puts the note away.
   document.addEventListener("click", (e) => { if (noteOpen && !e.target.closest(".qwrap")) { noteOpen = null; draw(); } });
-  (function loop() { read().finally(() => setTimeout(loop, 3000)); })();
-  readTeams(); setInterval(readTeams, 30000);
+  readTabs().then(function loop() { read().finally(() => setTimeout(loop, 3000)); });
+  readTeams(); setInterval(() => { readTeams(); readTabs(); }, 30000);
 })();

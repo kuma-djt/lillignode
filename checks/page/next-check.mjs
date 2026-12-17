@@ -2390,6 +2390,58 @@ await test("tabs: one equal tab per program, in the order added, with its seats,
     && JSON.stringify(out.pages["Grok Build"].seats) === '["ask"]' && out.reloaded === "Codex";
   return [good, JSON.stringify(out)];
 });
+// The tabs are put in another order by dragging, with a mouse or a held finger, and by Shift and an arrow. The order is
+// kept in Lillignode's own folder (read back here; a unit test reads it as a new start does), and by every page.
+const tabSpot = (kind) => ev(`(() => { const b = document.querySelector('.tab[data-kind=' + JSON.stringify(${JSON.stringify(kind)}) + ']').getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; })()`);
+const keptTabs = () => { const f = join(STATE, "hub-tabs.json"); return existsSync(f) ? JSON.parse(readFileSync(f, "utf8")) : null; };
+await test("taborder: tabs are dragged, or moved with Shift and an arrow, into an order that is kept and said", async () => {
+  await stageTabs(); await hubAt(1440);
+  const out = { before: await ev(tabsNow) };
+  const mouseTo = (type, at, buttons = 1) => send("Input.dispatchMouseEvent", { type, x: at.x, y: at.y, button: type === "mouseMoved" ? "none" : "left", buttons, clickCount: 1 });
+  const codex = await tabSpot("Codex"), first = await tabSpot("program");
+  await mouseTo("mouseMoved", codex, 0); await mouseTo("mousePressed", codex);
+  for (const t of [0.1, 0.4, 0.7, 1]) { await mouseTo("mouseMoved", { x: codex.x + (first.x - codex.x) * t, y: codex.y + 6 * t }); await sleep(60); }
+  out.lifted = await ev(`({ el: (document.querySelector('.tab.lifted') || { dataset: {} }).dataset.kind, others: [...document.querySelectorAll('.tab:not(.lifted)')].every((t) => /translate\\((?!0px, 0px)/.test(t.style.transform)) })`);
+  // The hub reads Lillignode again while the tab is held: it stays held.
+  await sleep(3500); out.stillLifted = await ev(`!!document.querySelector('.tab.lifted')`);
+  await picture("setup-reorder-1440.png");
+  await mouseTo("mouseReleased", first, 0); await sleep(900);
+  out.dragged = await ev(tabsNow); out.kept = keptTabs();
+  out.shown = await ev(`({ tab: document.querySelector('.tab[aria-selected=true]').dataset.kind, left: document.querySelectorAll('.tab.lifted, .tabs.moving').length, said: document.getElementById('said').textContent })`);
+  // Esc puts a held tab back, and letting go after it picks nothing.
+  const grok = await tabSpot("Grok Build"), at0 = await tabSpot("Codex");
+  await mouseTo("mousePressed", grok); await mouseTo("mouseMoved", at0); await sleep(60); await key("Escape", "Escape", 27); await sleep(200); await mouseTo("mouseReleased", at0, 0); await sleep(300);
+  out.esc = await ev(tabsNow); out.escTab = await ev(`document.querySelector('.tab[aria-selected=true]').dataset.kind`);
+  // By the keyboard: an arrow goes to the next tab; Shift and an arrow moves the one in hand, which keeps the keyboard.
+  const arrow = async (k, modifiers) => { for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key: k, code: k, windowsVirtualKeyCode: k === "ArrowLeft" ? 37 : 39, modifiers }); await sleep(500); };
+  await ev(`document.querySelector('.tab[aria-selected=true]').focus()`);
+  await arrow("ArrowLeft", 0); out.arrow = await ev(`({ tab: document.querySelector('.tab[aria-selected=true]').dataset.kind, focus: document.activeElement.dataset.kind })`);
+  await arrow("ArrowRight", 8); out.keys = await ev(tabsNow); out.keyFocus = await ev(`document.activeElement.dataset.kind`);
+  out.keySaid = await ev(`document.getElementById('said').textContent`); out.live = await ev(`document.getElementById('said').getAttribute('role')`);
+  await arrow("ArrowLeft", 8); await arrow("ArrowLeft", 8); out.edge = await ev(tabsNow);
+  // A new visit, and the phone: the same order. A finger holds a tab before it moves.
+  await hubAt(390); out.phone = await ev(tabsNow);
+  await ev(`document.getElementById('tabs').scrollIntoView({ block: 'start' })`); await sleep(200);
+  await send("Emulation.setTouchEmulationEnabled", { enabled: true });
+  const touch = (type, at) => send("Input.dispatchTouchEvent", { type, touchPoints: at ? [{ x: at.x, y: at.y }] : [] });
+  const a = await tabSpot("Codex"), b = await tabSpot("Claude Code");
+  await touch("touchStart", a); await sleep(500); for (const t of [0.3, 0.7, 1]) { await touch("touchMove", { x: a.x, y: a.y + (b.y - a.y) * t }); await sleep(80); }
+  await picture("setup-reorder-390.png");
+  await touch("touchEnd"); await sleep(900); out.finger = await ev(tabsNow);
+  // A swipe that does not hold first scrolls, and moves nothing.
+  const c = await tabSpot("Codex"); await touch("touchStart", c); await touch("touchMove", { x: c.x, y: c.y - 60 }); await touch("touchMove", { x: c.x, y: c.y - 120 }); await touch("touchEnd"); await sleep(500); out.swipe = await ev(tabsNow);
+  await send("Emulation.setTouchEmulationEnabled", { enabled: false });
+  out.forged = await ev(`fetch('tabs', { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: 'not-the-token', order: ['x'] }) }).then((r) => r.status)`);
+  rmSync(join(STATE, "hub-tabs.json"), { force: true });
+  await ev(`sessionStorage.removeItem('patch')`); await backToPage();
+  const is = (x, ...want) => JSON.stringify(x) === JSON.stringify(want);
+  const good = is(out.before, "program", "Grok Build", "Claude Code", "Codex") && out.lifted.el === "Codex" && out.lifted.others && out.stillLifted
+    && is(out.dragged, "Codex", "program", "Grok Build", "Claude Code") && is(out.kept, ...out.dragged) && out.shown.tab === "program" && !out.shown.left && /^Codex moved to place 1 of 4\.$/.test(out.shown.said)
+    && is(out.esc, ...out.dragged) && out.escTab === "program" && out.arrow.tab === "Codex" && out.arrow.focus === "Codex" && is(out.keys, "program", "Codex", "Grok Build", "Claude Code") && out.keyFocus === "Codex"
+    && /^Codex moved to place 2 of 4\.$/.test(out.keySaid) && out.live === "status" && is(out.edge, ...out.dragged) && is(out.phone, ...out.dragged)
+    && is(out.finger, "program", "Grok Build", "Claude Code", "Codex") && is(out.swipe, ...out.finger) && out.forged === 403;
+  return [good, JSON.stringify(out)];
+});
 // A fourth kind, added to the table and nothing else: Pebble, whose row says spark, small and large, /use live, skills only.
 const PEBBLE = { name: "Pebble", command: "pebble", vendor: null, shape: "spark", state: "screen", questions: true, login: null, banner: false,
   model: { at_start: true, names: ["small", "large"], live: "/use", resumes: false, read_from: null }, windows: null, tokens: null, inventory: [{ id: "skills", command: "/skills" }] };

@@ -866,6 +866,32 @@ pub fn own_home(var: &str, dir: &str) -> PathBuf {
         .unwrap_or_else(|| crate::agent_settings::home().join(dir))
 }
 
+// ---------- The hub's tabs ----------
+
+/// Where the order the person put the hub's tabs in is kept, in
+/// Lillignode's own folder.
+const TABS_FILE: &str = "hub-tabs.json";
+
+/// The programs' names in the order the person put their tabs; empty when
+/// they have not been moved, or the file does not say.
+pub fn tab_order(folder: &Path) -> Vec<String> {
+    let text = std::fs::read_to_string(folder.join(TABS_FILE)).unwrap_or_default();
+    serde_json::from_str(&text).unwrap_or_default()
+}
+
+/// Keeps the order, or says why it was not kept.
+pub fn keep_tab_order(folder: &Path, order: &[String]) -> Result<(), String> {
+    if order.len() > 50
+        || order.iter().any(|n| n.is_empty() || n.len() > 80 || n.chars().any(char::is_control))
+    {
+        return Err("Their order was not one the hub gives, so it was not kept.".into());
+    }
+    let text = serde_json::to_string(order).map_err(|e| e.to_string())?;
+    crate::private::write_whole(folder, TABS_FILE, &text).map_err(|e| {
+        format!("Their order could not be kept ({e}), so the next start has the order from before.")
+    })
+}
+
 // ---------- Inventory ----------
 
 /// Every section of an agent's inventory, in the same order for every
@@ -1507,6 +1533,20 @@ mod tests {
             (Some("none_of_its_own"), Some("This project"))
         );
         let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn the_tabs_order_is_kept_and_one_the_hub_does_not_give_is_not() {
+        let folder = crate::Scratch::new("lillignode-hub-tabs");
+        assert!(tab_order(&folder).is_empty(), "never moved");
+        let order = vec!["Codex".to_string(), "Claude Code".to_string()];
+        keep_tab_order(&folder, &order).unwrap();
+        assert_eq!(tab_order(&folder), order, "read again, as after a restart");
+        assert!(keep_tab_order(&folder, &["a\nb".to_string()]).is_err());
+        assert!(keep_tab_order(&folder, &vec!["x".to_string(); 51]).is_err());
+        assert_eq!(tab_order(&folder), order, "a refused order changes nothing");
+        std::fs::write(folder.join(TABS_FILE), "not json").unwrap();
+        assert!(tab_order(&folder).is_empty(), "a file that does not say is no order");
     }
 
     #[test]
