@@ -842,6 +842,9 @@ pub struct Track {
     said_at: Option<SystemTime>,
     /// What is shown now is from its log (see `from_log`).
     from_log: bool,
+    /// Its own record says its last turn ended with commands it could not start, in its words:
+    /// it waits on the person over a Done or Idle, until it reports anything else.
+    could_not_run: Option<String>,
     /// How many bells this agent may still ring in a row, and when one was
     /// last given back.
     bells: u8,
@@ -861,6 +864,7 @@ impl Track {
             needs_you_since: None,
             said_at: None,
             from_log: false,
+            could_not_run: None,
             bells: BELLS,
             bell_back_since: started,
             bells_held: 0,
@@ -887,6 +891,9 @@ impl Track {
         if matches!(self.shown, AgentStatus::NeedsYou(_)) {
             return self.shown.clone();
         }
+        if self.could_not_run().is_some() {
+            return AgentStatus::NeedsYou(Some(Kind::Permission));
+        }
         match self.waiting_parts().last().map(|p| &p.state) {
             Some(PartState::Waiting(kind)) => AgentStatus::NeedsYou(*kind),
             _ => self.shown.clone(),
@@ -894,7 +901,25 @@ impl Track {
     }
 
     fn needs_you(&self) -> bool {
-        matches!(self.shown, AgentStatus::NeedsYou(_)) || !self.waiting_parts().is_empty()
+        matches!(self.shown, AgentStatus::NeedsYou(_))
+            || self.could_not_run().is_some()
+            || !self.waiting_parts().is_empty()
+    }
+
+    /// Its last turn ended with commands it could not start (its own record says so): why, in its
+    /// words, while it has said nothing since but Done or Idle.
+    pub fn could_not_run(&self) -> Option<&str> {
+        self.could_not_run.as_deref().filter(|_| matches!(self.shown, AgentStatus::Done | AgentStatus::Idle))
+    }
+
+    /// Its own record says its last turn ended with commands it could not start.
+    pub fn commands_not_started(&mut self, why: String, now: SystemTime) {
+        let was = self.needs_you();
+        self.could_not_run = Some(why);
+        if !was && self.needs_you() {
+            self.began_needing_you = true;
+            self.needs_you_since = Some(now);
+        }
     }
 
     /// When the agent began to need the user, while it does: the arrival
@@ -925,6 +950,9 @@ impl Track {
     }
 
     fn show(&mut self, status: AgentStatus) {
+        if !matches!(status, AgentStatus::Done | AgentStatus::Idle) {
+            self.could_not_run = None;
+        }
         self.shown = status;
     }
 
@@ -1731,6 +1759,29 @@ mod tests {
     /// The tracker of a program nothing is known about.
     fn program(started: Instant) -> Track {
         Track::new(started, Box::new(Report::unexpected(Why::NothingSent)))
+    }
+
+    #[test]
+    fn commands_it_could_not_start_need_you_over_done_and_idle_until_it_works_again() {
+        let now = SystemTime::now();
+        let mut t = Track::new(Instant::now(), Box::new(Report::expected(&CODEX)));
+        t.received(b"state=working:app=codex", now);
+        t.commands_not_started("Failed to create unified exec process".into(), now);
+        assert_eq!(t.status(), AgentStatus::Working, "only once its turn is over");
+        t.received(b"state=done:app=codex", now);
+        assert_eq!(t.status(), AgentStatus::NeedsYou(Some(Kind::Permission)));
+        assert!(t.take_began_needing_you());
+        t.received(b"state=idle:app=codex", now);
+        assert_eq!(
+            t.status(),
+            AgentStatus::NeedsYou(Some(Kind::Permission)),
+            "Idle after Done still needs you"
+        );
+        assert!(!t.take_began_needing_you(), "the bell rings once");
+        assert_eq!(t.could_not_run(), Some("Failed to create unified exec process"));
+        t.received(b"state=working:app=codex", now);
+        t.received(b"state=done:app=codex", now);
+        assert_eq!((t.status(), t.could_not_run()), (AgentStatus::Done, None), "a new turn clears it");
     }
 
     #[test]

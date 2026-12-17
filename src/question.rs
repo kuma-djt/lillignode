@@ -31,6 +31,9 @@ pub const TRUST_FOLDER: &str = "trust-folder";
 /// What a question asked in an agent's own words, at the end of its turn, is
 /// about: it is answered with a message, so a message is not held back.
 pub const IN_ITS_WORDS: &str = "in-its-words";
+/// What a card is about when an agent's own record says its turn ended with commands it could not
+/// start: there is nothing on its screen to choose, and it is answered in its own screen.
+pub const COULD_NOT_RUN: &str = "could-not-run";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Choice {
@@ -926,6 +929,22 @@ fn trust_asked(above: &[&str], choices: &[(u32, String, usize)]) -> Option<(usiz
         .or_else(|| above[..at].iter().map(|l| plain(l)).find(path))
         .map(|l| cut(&l));
     Some((at, folder))
+}
+
+/// The card for an agent whose own record says its last turn ended with commands it could not
+/// start: what happened, in plain words, and its own words for why.
+pub fn could_not_run(name: &str, why: &str) -> Question {
+    Question {
+        certain: false,
+        text: format!("{name} could not start the commands it tried. Nothing ran."),
+        context: (!why.is_empty()).then(|| format!("{name} said: {}", cut(why))).into_iter().collect(),
+        choices: Vec::new(),
+        check: String::new(),
+        about: Some(COULD_NOT_RUN),
+        folder: None,
+        by_arrows: false,
+        cursor: None,
+    }
 }
 
 /// Codex 0.175.0's update menu at its start, as its screen showed it.

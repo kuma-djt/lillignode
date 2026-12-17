@@ -2060,6 +2060,7 @@
       const read = q && q.text;
       if (read) card.append(h("div", "quote", [q.text, ...(q.context || [])].join("\n")));
       card.append(h("p", "d", q && q.about === "in-its-words" ? "It asked in its own words. Answer with a message to " + a.name + "."
+        : q && q.about === "could-not-run" ? "Its own record says so. Open its screen to see why and to choose what it may do (/permissions), then ask it again."
         : (a.words && !read ? a.words + ". " : "") + "Lillignode could not read its options with certainty."));
       const acts = h("div", "acts"); const open = btn("Open " + a.name, "pri", () => openToAnswer(a.key)); open.title = "Show " + a.name + "'s pane, ready for you to answer there"; acts.append(open); card.append(acts);
     }
