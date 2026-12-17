@@ -31,6 +31,9 @@ pub const TRUST_FOLDER: &str = "trust-folder";
 /// What a question asked in an agent's own words, at the end of its turn, is
 /// about: it is answered with a message, so a message is not held back.
 pub const IN_ITS_WORDS: &str = "in-its-words";
+/// What a card is about when an agent's own record says its turn ended with commands it could not
+/// start: there is nothing on its screen to choose, and it is answered in its own screen.
+pub const COULD_NOT_RUN: &str = "could-not-run";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Choice {
@@ -123,6 +126,19 @@ pub fn without(screen: &str, typed: &str) -> String {
     screen.lines().map(|l| if shown_back(&l) { "" } else { l }).collect::<Vec<_>>().join("\n")
 }
 
+/// Whether a menu line carries the agent's cursor mark.
+fn cursor_on(l: &str) -> bool {
+    l.trim_start_matches(['│', '|', '┃', ' ']).starts_with(['>', '›', '❯', '→', '▶'])
+}
+
+/// The keys that choose the `i`th option of a menu from its cursor: arrows to it, then Enter.
+fn arrows_then_enter(i: usize, cursor: usize) -> Vec<Vec<u8>> {
+    let arrow: &[u8] = if i > cursor { b"\x1b[B" } else { b"\x1b[A" };
+    let mut typed = vec![arrow.to_vec(); i.abs_diff(cursor)];
+    typed.push(b"\r".to_vec());
+    typed
+}
+
 /// Whether the agent waits on a menu: options keyed by letters under a
 /// question, or numbered options near the bottom of its screen, one of them
 /// marked as the one chosen ("❯ 1. Yes, proceed"), whether or not the
@@ -138,10 +154,9 @@ pub fn asks(screen: &str) -> bool {
     if last_text.saturating_sub(end) > NEAR_BOTTOM {
         return false;
     }
-    let marked = |l: &str| l.trim_start_matches(['│', '|', '┃', ' ']).starts_with(['>', '›', '❯', '→', '▶']);
     let from = end.saturating_sub(MOST_OPTIONS * 2);
     let options: Vec<(u32, bool)> =
-        lines[from..=end].iter().filter_map(|l| option(l).map(|(n, _)| (n, marked(l)))).collect();
+        lines[from..=end].iter().filter_map(|l| option(l).map(|(n, _)| (n, cursor_on(l)))).collect();
     options.len() >= 2
         && options.iter().any(|(n, _)| *n == 1)
         && options.iter().filter(|(_, m)| *m).count() == 1
@@ -283,6 +298,29 @@ fn read_radio_menu(lines: &[&str]) -> Option<Question> {
     })
 }
 
+/// Where the option is that the last lines of `lines` carry on: going up
+/// from the last line, lines with text, each set further in than that
+/// option, and then the option. None when a blank line or a line not set
+/// in comes first.
+fn carried_on(lines: &[&str]) -> Option<usize> {
+    let last = lines.len().checked_sub(1)?;
+    if option(lines[last]).is_some() {
+        return None;
+    }
+    let mut least = usize::MAX;
+    for at in (0..=last).rev() {
+        let line = lines[at];
+        if plain(line).is_empty() {
+            return None;
+        }
+        if option(line).is_some() {
+            return (indent(line) < least).then_some(at);
+        }
+        least = least.min(indent(line));
+    }
+    None
+}
+
 fn indent(line: &str) -> usize {
     line.chars().take_while(|c| *c == ' ' || *c == '│' || *c == '|').count()
 }
@@ -358,13 +396,11 @@ pub fn read(screen: &str) -> Question {
             i -= 1;
             continue;
         }
-        // A line indented further than the option below it carries on the option above it.
-        if !plain(up).is_empty()
-            && i - 1 > 0
-            && lines[..i - 1].iter().rev().take(3).any(|l| option(l).is_some())
-            && indent(up) > indent(lines[i])
-        {
-            i -= 1;
+        // Lines set further in than an option above them carry that option on, however many
+        // lines it takes (a long command in Codex's "don't ask again" option wraps over four).
+        if let Some(at) = carried_on(&lines[..i]) {
+            first = at;
+            i = at;
             continue;
         }
         break;
@@ -414,7 +450,17 @@ pub fn read(screen: &str) -> Question {
     // A folder trust question: its words name trust and the folder, well above its options.
     let trust_from = first.saturating_sub(TRUST_WITHIN);
     let trust = trust_asked(&lines[trust_from..first], &choices);
-    let above = first.saturating_sub(QUESTION_WITHIN);
+    // What it asks about, just over its options, counts as one line however far it wraps (a long
+    // command under Codex's question).
+    let mut gap = first;
+    while gap > 0 && plain(lines[gap - 1]).is_empty() {
+        gap -= 1;
+    }
+    let mut block = gap;
+    while block > 0 && !plain(lines[block - 1]).is_empty() && !plain(lines[block - 1]).ends_with('?') {
+        block -= 1;
+    }
+    let above = block.saturating_sub(QUESTION_WITHIN.saturating_sub(first - gap));
     let q_at = (above..first).rev().find(|i| plain(lines[*i]).ends_with('?'));
     // With no line that asks, the heading over its options is shown as its words (Codex's update
     // menu), but the menu is not read with certainty: nothing in it is chosen for the person.
@@ -440,7 +486,7 @@ pub fn read(screen: &str) -> Question {
         if certain { context_above(lines.as_slice(), q_at) } else { context_of(&lines[q_at + 1..first]) };
     let yes: Vec<usize> =
         choices.iter().enumerate().filter(|(_, c)| is_one_time_yes(&c.1)).map(|(i, _)| i).collect();
-    let choices: Vec<Choice> = choices
+    let mut choices: Vec<Choice> = choices
         .iter()
         .zip(&details)
         .enumerate()
@@ -459,6 +505,32 @@ pub fn read(screen: &str) -> Question {
         .collect();
     let text = cut(&text);
     let folder = trust.as_ref().and_then(|(_, folder)| folder.clone());
+    // A trust menu whose footer says Enter continues (Codex 0.178.0's): its number only moves the
+    // cursor, so it is chosen as a menu with no numbers is, arrows from its cursor then Enter, which
+    // is pressed only once the cursor is seen on it.
+    let marks: Vec<usize> = lines[first..=end]
+        .iter()
+        .filter(|l| option(l).is_some())
+        .enumerate()
+        .filter(|(_, l)| cursor_on(l))
+        .map(|(i, _)| i)
+        .collect();
+    let enter_continues = lines[end + 1..]
+        .iter()
+        .map(|l| plain(l).to_lowercase())
+        .find(|l| !l.is_empty())
+        .is_some_and(|l| l.starts_with("enter continue"));
+    let cursor = match marks.as_slice() {
+        [at] if certain && trust.is_some() && enter_continues => Some(*at),
+        _ => None,
+    };
+    if let Some(cursor) = cursor {
+        choices = choices
+            .into_iter()
+            .enumerate()
+            .map(|(i, c)| Choice { typed: arrows_then_enter(i, cursor), ..c })
+            .collect();
+    }
     let check = if certain { check_of(&context, &text, &choices) } else { String::new() };
     Question {
         certain,
@@ -468,8 +540,8 @@ pub fn read(screen: &str) -> Question {
         check,
         about: trust.is_some().then_some(TRUST_FOLDER),
         folder,
-        by_arrows: false,
-        cursor: None,
+        by_arrows: cursor.is_some(),
+        cursor,
     }
 }
 
@@ -719,18 +791,13 @@ fn read_arrow_menu(lines: &[&str], (first, end, at): (usize, usize, usize)) -> O
     let choices: Vec<Choice> = labels
         .iter()
         .enumerate()
-        .map(|(i, label)| {
-            let arrow: &[u8] = if i > cursor { b"\x1b[B" } else { b"\x1b[A" };
-            let mut typed: Vec<Vec<u8>> = vec![arrow.to_vec(); i.abs_diff(cursor)];
-            typed.push(b"\r".to_vec());
-            Choice {
-                key: (i + 1).to_string(),
-                typed,
-                label: label.clone(),
-                detail: None,
-                marked: yes.len() == 1 && yes[0] == i,
-                stops_asking: stops_asking(label),
-            }
+        .map(|(i, label)| Choice {
+            key: (i + 1).to_string(),
+            typed: arrows_then_enter(i, cursor),
+            label: label.clone(),
+            detail: None,
+            marked: yes.len() == 1 && yes[0] == i,
+            stops_asking: stops_asking(label),
         })
         .collect();
     let text = cut(&text);
@@ -835,9 +902,11 @@ fn read_letter_menu(lines: &[&str], last_text: usize) -> Option<Question> {
 /// and a No. The line it is asked on, counted in `above`, and the folder
 /// they name, when one is written out in full.
 fn trust_asked(above: &[&str], choices: &[(u32, String, usize)]) -> Option<(usize, Option<String>)> {
-    // Its Yes may come first or after its No (Claude Code 2.1.332 puts "No, exit" first).
-    let yes = choices.iter().any(|c| c.1.to_lowercase().starts_with("yes"));
-    let no = choices.iter().any(|c| c.1.to_lowercase().starts_with("no"));
+    // Its Yes may come first or after its No (Claude Code 2.1.332 puts "No, exit" first). Codex
+    // 0.178.0's Yes is "Trust and continue" and its No "Back to Agent Command Center".
+    let starts =
+        |words: &[&str]| choices.iter().any(|c| words.iter().any(|w| c.1.to_lowercase().starts_with(w)));
+    let (yes, no) = (starts(&["yes", "trust"]), starts(&["no", "back"]));
     if !yes || !no || choices.len() > 3 {
         return None;
     }
@@ -864,12 +933,58 @@ fn trust_asked(above: &[&str], choices: &[(u32, String, usize)]) -> Option<(usiz
     Some((at, folder))
 }
 
+/// The card for an agent whose own record says its last turn ended with commands it could not
+/// start: what happened, in plain words, and its own words for why.
+pub fn could_not_run(name: &str, why: &str) -> Question {
+    Question {
+        certain: false,
+        text: format!("{name} could not start the commands it tried. Nothing ran."),
+        context: (!why.is_empty()).then(|| format!("{name} said: {}", cut(why))).into_iter().collect(),
+        choices: Vec::new(),
+        check: String::new(),
+        about: Some(COULD_NOT_RUN),
+        folder: None,
+        by_arrows: false,
+        cursor: None,
+    }
+}
+
 /// Codex 0.175.0's update menu at its start, as its screen showed it.
 #[cfg(test)]
 pub(crate) const CODEX_UPDATE: &str = "\r\n  Update available \u{b7} 0.175.0 \u{2192} 0.177.0\r\n  Release notes: https://github.com/openai/codex/releases/latest\r\n\r\n\u{203a} 1. Update now (runs `powershell -ExecutionPolicy Bypass -c '$env:CODEX_NON_INTERACTIVE=1; irm https://chatgpt.com/codex/install.ps1 | iex'`)\r\n  2. Skip\r\n  3. Skip until next version\r\n\r\n  enter continue \u{b7} esc skip\r\n";
 
 #[cfg(test)]
 mod tests {
+
+    /// Codex 0.177.4's permission question for a command too long for one line, as it showed it
+    /// on Dec 16 at 120 columns: the command wraps over three lines and its second option over four.
+    const CODEX_WRAPPED: &str = "    ▸ Running Set-Content -Path probe-wrap.txt -Value ('entry for the permission card wrapping check in the throwaway pr\n\n\n  Would you like to run the following command?\n\n  Environment: local\n\n  Reason: May I run the exact PowerShell command you provided to write probe-wrap.txt and print its completion marker?\n\n  $ Set-Content -Path probe-wrap.txt -Value ('entry for the permission card wrapping check in the throwaway probe\n  folder, written once ' + (Get-Date -Format o) + ' with a long tail of plain words so that the command is wide enough\n  to wrap over several lines'); Write-Output 'probe-wrap-done'\n\n\n› 1. Yes, proceed (y)\n  2. Yes, and don't ask again for commands that start with `Set-Content -Path probe-wrap.txt -Value ('entry for the\n     permission card wrapping check in the throwaway probe folder, written once ' + (Get-Date -Format o) + ' with a long\n     tail of plain words so that the command is wide enough to wrap over several lines'); Write-Output 'probe-wrap-\n     done'` (p)\n  3. No, and tell Codex what to do differently (esc)\n\n  Press enter to confirm or esc to cancel\n";
+
+    #[test]
+    fn codex_options_are_read_when_its_command_wraps() {
+        let q = read(CODEX_WRAPPED);
+        assert!(q.certain, "{q:?}");
+        let keys: Vec<&str> = q.choices.iter().map(|c| c.key.as_str()).collect();
+        assert_eq!(keys, ["1", "2", "3"]);
+        assert!(q.choices[0].marked, "Yes, proceed is the one-time yes");
+        let again = &q.choices[1];
+        assert!(again
+            .label
+            .starts_with("Yes, and don't ask again for commands that start with `Set-Content"));
+        assert!(
+            again.label.contains("permission card wrapping check"),
+            "its wrapped lines are its own: {again:?}"
+        );
+        assert_eq!(again.stops_asking, Some("session"));
+        assert_eq!(q.choices[2].label, "No, and tell Codex what to do differently (esc)");
+        // Its reason, when Codex words it without a question mark: the question over the
+        // wrapped command is still found.
+        let plain_reason = CODEX_WRAPPED.replace("completion marker?", "completion marker.");
+        let q = read(&plain_reason);
+        assert!(q.certain, "{q:?}");
+        assert_eq!(q.text, "Would you like to run the following command?");
+        assert_eq!(q.choices.len(), 3);
+    }
     use super::*;
 
     /// Grok Build 2.0.15 in a folder it has not seen: its options are keyed
@@ -1117,6 +1232,29 @@ mod tests {
         assert_eq!(read(ask).about, None);
         let far = "Proceed?\n\n\n\n\n\n\n\n\n\n > 1. Yes\n   2. No\n";
         assert!(!read(far).certain);
+    }
+
+    /// Codex 0.178.0's first screen in a folder it has never seen, as the real program drew it:
+    /// its Yes is "Trust and continue" and its No goes back, with no Yes or No in either.
+    const CODEX_TRUST_0_178: &str = "\n  Folder access\n\n  C:\\work\\new-app\n\n  Trust this folder? Codex can read, edit, and run files here, subject to your permission settings. Folder settings can run code automatically, even without a model request. Continue only if\n  you trust these files. Your trust decision will be saved.\n\n\u{203a} 1. Trust and continue\n  2. Back to Agent Command Center\n\n  enter continue \u{b7} esc back \u{b7} ctrl+c quit\n";
+
+    #[test]
+    fn codexs_trust_question_with_no_yes_or_no_is_read_as_a_trust_question() {
+        let q = read(CODEX_TRUST_0_178);
+        assert!(q.certain, "{q:?}");
+        assert_eq!(q.about, Some(TRUST_FOLDER));
+        assert_eq!(q.folder.as_deref(), Some("C:\\work\\new-app"));
+        assert_eq!(
+            q.choices.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(),
+            ["Trust and continue", "Back to Agent Command Center"]
+        );
+        // Its number only moves its cursor: chosen by arrows from the cursor, then Enter.
+        assert!(q.by_arrows && q.cursor == Some(0), "{q:?}");
+        assert_eq!(q.choices[0].typed, [b"\r".to_vec()]);
+        assert_eq!(q.choices[1].typed, [b"\x1b[B".to_vec(), b"\r".to_vec()]);
+        // A menu that only goes back, with nothing to trust, is not one.
+        let other = "  Pick a folder?\n\u{203a} 1. Continue\n  2. Back\n";
+        assert_eq!(read(other).about, None);
     }
 
     /// Claude Code 2.1.332's first screen in a folder it has never seen, as

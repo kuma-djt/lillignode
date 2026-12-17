@@ -138,14 +138,18 @@ fn would_answer(e: &Entry, typed: &str) -> bool {
         screen = crate::question::without(&screen, typed);
     }
     e.is_running()
-        && (question_on(e, &screen).is_some_and(|q| q.about != Some(crate::question::IN_ITS_WORDS))
-            || crate::question::asks(&screen))
+        && (question_on(e, &screen).is_some_and(|q| {
+            !matches!(q.about, Some(crate::question::IN_ITS_WORDS | crate::question::COULD_NOT_RUN))
+        }) || crate::question::asks(&screen))
 }
 
 /// `asking_question`, for this text of its screen.
 fn question_on(e: &Entry, screen: &str) -> Option<crate::question::Question> {
     if !e.is_running() {
         return None;
+    }
+    if let Some(why) = e.track.could_not_run() {
+        return Some(crate::question::could_not_run(e.kind().shown_name(&e.saved.command), why));
     }
     let q = crate::question::read(screen);
     // A folder trust question is a program's own start question: it waits on
@@ -768,6 +772,10 @@ pub struct Engine<B: AgentBackend> {
     log_read: Option<(std::time::Instant, Option<SystemTime>)>,
     /// When each agent wrote the turn last taken from that log.
     log_turns: std::collections::HashMap<AgentKey, String>,
+    /// When Codex's session files were last looked at for commands it could not start, and the
+    /// turn each agent was last found so (see `tend_codex_runs`).
+    codex_read: Option<std::time::Instant>,
+    codex_turns: std::collections::HashMap<AgentKey, String>,
     /// The folder the crew's file is written in, while the connector is on.
     connector: Option<std::path::PathBuf>,
     crew_written: Option<std::time::Instant>,
@@ -878,6 +886,8 @@ impl<B: AgentBackend> Engine<B> {
             enter_due: Vec::new(),
             log_read: None,
             log_turns: std::collections::HashMap::new(),
+            codex_read: None,
+            codex_turns: std::collections::HashMap::new(),
             connector: None,
             crew_written: None,
             crew_text: None,
@@ -1787,6 +1797,44 @@ impl<B: AgentBackend> Engine<B> {
         self.log_read = Some((clock, found.as_ref().map_or(seen, |(at, _)| Some(*at))));
         if let Some((_, log)) = found {
             self.take_log(&log);
+        }
+    }
+
+    /// A Codex agent that says its turn is Done or Idle, but whose own session file says the turn
+    /// ended with a command it could not start (its sandbox did not start), waits on the person:
+    /// it reads Needs you, not Done or Idle, until it reports again. Looked at once every
+    /// `LOG_EVERY`, only while such an agent is alone in its folder (its file is then its own),
+    /// and each turn is found once.
+    fn tend_codex_runs(&mut self, clock: std::time::Instant) {
+        if self.codex_read.is_some_and(|at| clock.duration_since(at) < LOG_EVERY) {
+            return;
+        }
+        self.codex_read = Some(clock);
+        if let Some(home) = crate::abilities::CODEX.home() {
+            self.take_codex_runs(&home);
+        }
+    }
+
+    fn take_codex_runs(&mut self, home: &std::path::Path) {
+        let codex = |e: &Entry| {
+            crate::abilities::read_as(e.kind(), &e.saved.command).name == crate::abilities::CODEX.name
+        };
+        let entries = self.ws.entries();
+        let found: Vec<(AgentKey, String, String)> = entries
+            .iter()
+            .filter(|e| codex(e) && matches!(e.reported(), Some(AgentStatus::Done | AgentStatus::Idle)))
+            .filter(|e| e.track.could_not_run().is_none())
+            .filter(|e| entries.iter().filter(|o| codex(o) && o.saved.folder == e.saved.folder).count() == 1)
+            .filter_map(|e| {
+                let (turn, why) = crate::hub::codex_seat_unstarted(home, &e.saved)?;
+                (self.codex_turns.get(&e.key()) != Some(&turn)).then(|| (e.key(), turn, why))
+            })
+            .collect();
+        for (agent, turn, why) in found {
+            if let Some(e) = self.ws.entries_mut().find(|e| e.key() == agent) {
+                e.track.commands_not_started(why, SystemTime::now());
+            }
+            self.codex_turns.insert(agent, turn);
         }
     }
 
@@ -2814,6 +2862,7 @@ impl<B: AgentBackend> Engine<B> {
         self.read_models();
         self.tend_hub(std::time::Instant::now());
         self.tend_logs(std::time::Instant::now());
+        self.tend_codex_runs(std::time::Instant::now());
         self.tend_enters(std::time::Instant::now());
         self.tend_trust(std::time::Instant::now());
         self.tend_choices(std::time::Instant::now());
@@ -4981,6 +5030,60 @@ mod tests {
             panic!("sent, Enter to follow")
         };
         std::time::Instant::now()
+    }
+
+    /// Codex says its turn is done, but its own session file says the turn's commands never
+    /// started: it needs you, with a card that says so in plain words and offers nothing to press,
+    /// and a message to it is not held back. Its next turn clears it.
+    #[test]
+    fn a_codex_whose_commands_never_started_needs_you_not_done() {
+        let (mut e, _) = codex_and_sent();
+        let a = key(&e, 0);
+        let home = scratch("codex-unstarted");
+        let day = home.join("sessions").join("2026").join("12").join("16");
+        std::fs::create_dir_all(&day).unwrap();
+        let folder = e.ws.entries()[0].saved.folder.display().to_string().replace('\\', "\\\\");
+        let now = crate::lead_gnomes::utc_text(SystemTime::now() + std::time::Duration::from_secs(5));
+        let file = day.join("rollout-2026-12-16T10-00-00-a.jsonl");
+        let turn = |id: &str, command: &str| {
+            format!(
+                "{{\"type\":\"event_msg\",\"payload\":{{\"type\":\"task_started\",\"turn_id\":\"{id}\"}}}}\n\
+                 {{\"type\":\"event_msg\",\"payload\":{{\"type\":\"item_completed\",\"item\":{{\"type\":\"CommandExecution\",{command}}}}}}}\n\
+                 {{\"type\":\"event_msg\",\"payload\":{{\"type\":\"task_complete\",\"turn_id\":\"{id}\"}}}}\n"
+            )
+        };
+        let never = "\"status\":\"failed\",\"aggregated_output\":\"Failed to create unified exec process\",\"exit_code\":-1";
+        let meta = format!("{{\"timestamp\":\"{now}\",\"type\":\"session_meta\",\"payload\":{{\"id\":\"01a2268b-eb9e-7ed1-b3ef-c780ab995a71\",\"cwd\":\"{folder}\"}}}}\n");
+        std::fs::write(&file, meta.clone() + &turn("t1", never)).unwrap();
+        let report = |e: &mut Engine<Fake>, state: &str| {
+            e.ws.handle(AgentEvent::Output(
+                AgentId(1),
+                format!("\x1b]7501;state={state}:app=codex\x1b\\").into_bytes(),
+            ));
+        };
+        report(&mut e, "working");
+        e.take_codex_runs(&home);
+        assert_eq!(e.ws.entries()[0].reported(), Some(AgentStatus::Working), "not while it works");
+        report(&mut e, "done");
+        e.take_codex_runs(&home);
+        report(&mut e, "idle");
+        let copy = e.copy(SystemTime::now());
+        let shown = &copy.agents[0];
+        assert_eq!(shown.status, Some(AgentStatus::NeedsYou(Some(crate::status::Kind::Permission))));
+        let q = shown.question.as_ref().expect("a card");
+        assert_eq!(q.about, Some(crate::question::COULD_NOT_RUN));
+        assert_eq!(q.text, "Codex could not start the commands it tried. Nothing ran.");
+        assert_eq!(q.context, ["Codex said: Failed to create unified exec process"]);
+        assert!(q.choices.is_empty(), "nothing is pressed for the person");
+        assert!(!would_answer(&e.ws.entries()[0], ""), "a message to it is not held back");
+        // Its next turn ran its command: Done again, and no card.
+        let ran = "\"process_id\":\"7\",\"status\":\"completed\",\"exit_code\":0";
+        std::fs::write(&file, meta + &turn("t1", never) + &turn("t2", ran)).unwrap();
+        report(&mut e, "working");
+        report(&mut e, "done");
+        e.take_codex_runs(&home);
+        assert_eq!(e.ws.entries()[0].reported(), Some(AgentStatus::Done));
+        assert!(e.question_of(a).is_none());
     }
 
     #[test]

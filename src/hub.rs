@@ -547,6 +547,40 @@ pub fn codex_session(home: &Path, seat: &SavedAgent) -> Result<(String, PathBuf)
     }
 }
 
+/// Whether a Codex seat's newest turn has ended with a command that never started, by its own
+/// session file: the turn's last command item has no process and exit code -1 (Codex 0.177's
+/// record of a command its sandbox could not start: "Failed to create unified exec process").
+/// A command that ran, even one that failed, has a process. The turn's id, and Codex's own words
+/// for why, cut short.
+pub fn codex_unstarted(text: &str) -> Option<(String, String)> {
+    let lines: Vec<Value> = text.lines().filter_map(|l| serde_json::from_str(l).ok()).collect();
+    let event = |v: &Value, t: &str| v["type"] == "event_msg" && v["payload"]["type"] == t;
+    let began = lines.iter().rposition(|v| event(v, "task_started"))?;
+    let turn = &lines[began..];
+    let ended = turn.iter().find(|v| event(v, "task_complete"))?;
+    let last = turn
+        .iter()
+        .filter(|v| event(v, "item_completed") && v["payload"]["item"]["type"] == "CommandExecution")
+        .map(|v| &v["payload"]["item"])
+        .next_back()?;
+    let never_started = last["process_id"].is_null() && last["exit_code"].as_i64() == Some(-1);
+    let id = ended["payload"]["turn_id"].as_str().unwrap_or_default().to_string();
+    let said: String = last["aggregated_output"]
+        .as_str()
+        .unwrap_or_default()
+        .chars()
+        .map(|c| if c.is_control() { ' ' } else { c })
+        .take(200)
+        .collect();
+    never_started.then(|| (id, said.trim().to_string()))
+}
+
+/// The same, read from a seat's own session file.
+pub fn codex_seat_unstarted(home: &Path, seat: &SavedAgent) -> Option<(String, String)> {
+    let (_, file) = codex_session(home, seat).ok()?;
+    codex_unstarted(&tail(&file)?)
+}
+
 /// The tokens a Codex seat's conversation has run: the
 /// `total_token_usage.total_tokens` of the newest `token_count` line of its
 /// own session file.
@@ -1043,6 +1077,42 @@ mod tests {
         )));
         assert_eq!(v["statusLine"]["type"], "command");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The lines of a Codex turn as Codex 0.177 records them, with only what is read kept.
+    fn codex_turn(commands: &[&str], ended: bool) -> String {
+        let mut lines = vec![
+            r#"{"type":"session_meta","payload":{"id":"01a2","cwd":"C:\\w"}}"#.to_string(),
+            r#"{"type":"event_msg","payload":{"type":"task_started","turn_id":"t1"}}"#.to_string(),
+        ];
+        for c in commands {
+            lines.push(format!(r#"{{"type":"event_msg","payload":{{"type":"item_completed","turn_id":"t1","item":{{"type":"CommandExecution",{c}}}}}}}"#));
+        }
+        if ended {
+            lines.push(r#"{"type":"event_msg","payload":{"type":"task_complete","turn_id":"t1","last_agent_message":"I could not run it."}}"#.into());
+        }
+        lines.join("\n") + "\n"
+    }
+
+    #[test]
+    fn a_codex_turn_that_ended_with_a_command_that_never_started_is_found_in_its_record() {
+        let never = r#""source":"unified_exec_startup","status":"failed","aggregated_output":"Failed to create unified exec process: orchestrator_helper_launch_canceled: ShellExecuteExW failed to launch setup helper: 1223","exit_code":-1"#;
+        let ran = r#""process_id":"46627","source":"unified_exec_startup","status":"failed","aggregated_output":"Access is denied.","exit_code":1"#;
+        let found = codex_unstarted(&codex_turn(&[never, never], true));
+        assert_eq!(found.as_ref().map(|(id, _)| id.as_str()), Some("t1"));
+        assert!(found.unwrap().1.starts_with("Failed to create unified exec process"));
+        // Still working on it: not yet.
+        assert_eq!(codex_unstarted(&codex_turn(&[never], false)), None);
+        // A command that ran, though it failed, is not one that never started.
+        assert_eq!(codex_unstarted(&codex_turn(&[ran], true)), None);
+        // A later command that started: the turn could run commands after all.
+        assert_eq!(codex_unstarted(&codex_turn(&[never, ran], true)), None);
+        // A turn with no command at all.
+        assert_eq!(codex_unstarted(&codex_turn(&[], true)), None);
+        // A newer turn that ran its command: the older one no longer counts.
+        let older = codex_turn(&[never], true);
+        let newer = codex_turn(&[ran], true).replace("t1", "t2");
+        assert_eq!(codex_unstarted(&(older + &newer)), None);
     }
 
     #[test]
