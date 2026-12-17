@@ -49,7 +49,7 @@ for (const f of ["conpty.dll", "OpenConsole.exe"]) if (EXT) {
   }
   copyFileSync(join(BUILT, f), join(ROOT, "bin", f));
 }
-for (const f of ["standin", "claude"]) copyFileSync(STANDIN, join(ROOT, "bin", f + EXT));
+for (const f of ["standin", "claude", "codex", "grok"]) copyFileSync(STANDIN, join(ROOT, "bin", f + EXT));
 const port = await freePort();
 writeFileSync(join(STATE, "config.json"), JSON.stringify({ page: true, page_can_type: true, page_can_start: true, page_settings: true, handoffs: true, connector: true, page_look: "next", hub: true, page_port: port, projects_folder: join(ROOT, "projects"), crew_talk: true }));
 const sb = join(ROOT, "bin", "standin" + EXT);
@@ -74,6 +74,8 @@ writeFileSync(join(STATE, "workspace.json"), JSON.stringify({ version: 1, focuse
   // Codex's update menu, whose heading asks nothing and which reports only "question". Only when check menu is
   // asked for by name: the scene checks count the agents.
   ...(only.includes("menu") ? [{ name: "up", command: sb, kind: "program", args: ["codex-update"], folder: join(ROOT, "w3") }] : []),
+  // A Codex and a Grok Build by name, for the check of their own settings files. Only when check skillkinds is asked for.
+  ...(only.includes("skillkinds") ? [["cx", "codex", "codex"], ["gk", "grok", "program"]].map(([name, program, kind]) => ({ name, command: join(ROOT, "bin", program + EXT), kind, args: ["echo"], folder: join(ROOT, "w3") })) : []),
   // Prints 300 lines, then echoes: far more than its screen holds (check scroll).
   { name: "st", command: sb, kind: "program", args: ["stream", "300"], folder: join(ROOT, "w4") },
 ] }));
@@ -2389,6 +2391,56 @@ await test("tabs: one equal tab per program, in the order added, with its seats,
     && JSON.stringify(out.pages["Claude Code"].seats.sort()) === '["claude-2","tr"]' && JSON.stringify(out.pages["Claude Code"].skills.sort()) === '["claude-2-skills","shared-skills","tr-skills"]'
     && JSON.stringify(out.pages["Grok Build"].seats) === '["ask"]' && out.reloaded === "Codex";
   return [good, JSON.stringify(out)];
+});
+// Turning a skill off and on goes through a card that says the change, when, and what else it touches; Undo puts it
+// back. Claude Code's skill is moved out of its folder; Codex's and Grok Build's is one value in their settings file.
+const agentKey = (name) => ev(`fetch('state', { cache: 'no-store' }).then((r) => r.json()).then((g) => (g.state.agents.find((x) => x.name === ${JSON.stringify(name)}) || {}).key)`);
+const until = async (expression, ms = 12000) => { for (const end = Date.now() + ms; Date.now() < end; await sleep(100)) if (await ev(expression)) return true; return false; };
+const rowNamed = (name) => `[...document.querySelectorAll('#right .itr')].find((r) => r.querySelector('.nm').textContent === ${JSON.stringify(name)})`;
+const switchSeen = (name) => ev(`(() => { const r = ${rowNamed(name)}, c = document.querySelector('.pane .card'), p = document.querySelector('.pane .phead .sw'); return { row: !!r, on: r && r.querySelector('.sw').getAttribute('aria-checked'), word: !!r && !!r.querySelector('.offw'), pane: p && p.getAttribute('aria-checked'),
+  card: c && c.innerText, tag: c && (c.querySelector('.tag') || {}).textContent, add: c && [...c.querySelectorAll('.dl.add')].map((x) => x.innerText), del: c && [...c.querySelectorAll('.dl.del')].map((x) => x.innerText), receipt: (document.querySelector('.pane .rcpt') || {}).innerText || '', wide: document.documentElement.scrollWidth > innerWidth }; })()`);
+const pressSwitch = async (name) => { await until(`!!${rowNamed(name)}`); await ev(`${rowNamed(name)}.querySelector('.sw').click()`); await until(`!!document.querySelector('.pane .card .pacts')`); };
+const pressFor = async (words, then) => { await ev(`[...document.querySelectorAll('.pane button')].find((x) => x.textContent === ${JSON.stringify(words)}).click()`); return until(then); };
+const paneIs = (on) => `(() => { const s = document.querySelector('.pane .phead .sw'); return !!s && s.getAttribute('aria-checked') === '${on}' && !document.querySelector('.pane .card'); })()`;
+await test("skillswitch: a skill is turned off and on behind a card, its folder held while it is off, with Undo", async () => {
+  mkdirSync(dirname(TIDY), { recursive: true }); writeFileSync(TIDY, "Tidy skill.\n");
+  const q = "?seat=" + await trKey(), out = {}, there = () => existsSync(TIDY);
+  await hubAt(1440, q); await pressSwitch("tidy");
+  out.card = await switchSeen("tidy"); out.untouched = there(); await picture("skill-off-1440.png");
+  out.cancelled = await pressFor("Cancel", paneIs(true)) && there();
+  await pressSwitch("tidy"); out.went = await pressFor("Turn off", paneIs(false)); out.off = await switchSeen("tidy"); out.gone = !there();
+  await picture("skill-is-off-1440.png");
+  // The hub's own next readings say the same, and so does a new visit at the same address.
+  await sleep(9000); out.later = await switchSeen("tidy");
+  await ev(`location.reload()`); await until(paneIs(false)); out.again = await switchSeen("tidy");
+  await pressSwitch("tidy"); out.back = await pressFor("Turn on", paneIs(true)); out.on = await switchSeen("tidy"); out.returned = there() && readFileSync(TIDY, "utf8");
+  out.undone = await pressFor("Undo", paneIs(false)) && !there();
+  await pressSwitch("tidy"); await pressFor("Turn on", paneIs(true));
+  await hubAt(390, q); await pressSwitch("tidy"); out.phone = await switchSeen("tidy"); await picture("skill-off-390.png");
+  await backToPage();
+  const good = /Turn off tidy/.test(out.card.card) && /From[\s\S]*tidy[\s\S]*To[\s\S]*held/.test(out.card.card) && /Grok Build reads this folder too/.test(out.card.card) && /next turn/.test(out.card.card) && out.card.tag === "This project" && out.untouched && out.cancelled
+    && out.went && out.gone && [out.off, out.later, out.again].every((x) => x.row && x.on === "false" && x.word && x.pane === "false") && /Turned off tidy/.test(out.off.receipt)
+    && out.back && out.on.on === "true" && !out.on.word && out.returned === "Tidy skill.\n" && out.undone && there() && /Turn off tidy/.test(out.phone.card) && !out.phone.wide;
+  return [good, JSON.stringify(out)];
+});
+await test("skillkinds: Codex's and Grok Build's skills are turned off in their own settings file, one value changed, and back", async () => {
+  if (!only.includes("skillkinds")) return [null, "it needs two more agents: run it by name: node checks/page/next-check.mjs <pictures> skillkinds"];
+  const out = {}, kinds = { cx: [".agents", "not-a-real-codex-home", "enabled = false"], gk: [".grok", "not-a-real-grok-home", 'disabled = ["tidy"]'] };
+  for (const [name, [own, home, line]] of Object.entries(kinds)) {
+    const md = join(ROOT, "w3", own, "skills", "tidy", "SKILL.md"), file = join(ROOT, home, "config.toml"), before = '# mine\nkey = "not-shown"\n';
+    mkdirSync(dirname(md), { recursive: true }); writeFileSync(md, "---\nname: tidy\n---\nTidy skill.\n"); mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, before);
+    const q = "?seat=" + await agentKey(name), o = out[name] = {};
+    await hubAt(1440, q); await pressSwitch("tidy"); o.card = await switchSeen("tidy"); o.untouched = readFileSync(file, "utf8") === before;
+    await picture("skill-off-" + name + "-1440.png");
+    o.went = await pressFor("Turn off", paneIs(false)); o.off = await switchSeen("tidy"); o.file = readFileSync(file, "utf8");
+    await sleep(9000); o.later = await switchSeen("tidy");
+    o.undone = await pressFor("Undo", paneIs(true)) && readFileSync(file, "utf8") === before;
+    await pressSwitch("tidy"); await pressFor("Turn off", paneIs(false)); await pressSwitch("tidy"); o.back = await pressFor("Turn on", paneIs(true)) && !readFileSync(file, "utf8").includes(line);
+    await hubAt(390, q); await pressSwitch("tidy"); o.phone = await switchSeen("tidy"); await picture("skill-off-" + name + "-390.png");
+    o.good = o.card.tag === "Everywhere" && /for every project, not this one alone/.test(o.card.card) && /when it starts/.test(o.card.card) && o.card.add.some((l) => l.includes(line)) && !o.card.del.length && !/not-shown/.test(o.card.card) && o.untouched
+      && o.went && o.file.startsWith(before) && o.file.includes(line) && existsSync(md) && [o.off, o.later].every((x) => x.on === "false" && x.word) && o.undone && o.back && !o.phone.wide;
+  }
+  await backToPage(); return [out.cx.good && out.gk.good, JSON.stringify(out)];
 });
 // On a phone an open thing is the whole page. Back, its button or the phone's own, returns the head, the tabs and the
 // place in the list. At a desk the head and the tabs stay.

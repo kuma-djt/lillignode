@@ -808,17 +808,15 @@ fn main() -> ExitCode {
                 about
             }),
             hub: app.config.hub,
-            // A skill's file: opened from the hub, and edited or copied where the page may send and
+            // A skill's file: opened from the hub, and changed where the page may send and
             // the settings allow, with each change's backup kept beside the saved workspace.
             skills: app.config.hub.then(|| {
-                let (edits, backups) = (app.config.hub_edits, page_folder.as_ref().map(|f| f.join("backups")));
+                let (edits, keeps) = (app.config.hub_edits, page_folder.clone());
                 let door: page::SkillDoor = std::sync::Arc::new(move |kind, folder, ask| {
-                    let writes = ask["do"].as_str() != Some("open") && ask["do"].as_str() != Some("targets");
-                    match (&backups, writes && !edits) {
-                        (_, true) => serde_json::json!({ "problem": "Editing and copying skills is off in Lillignode's settings (\"hub_edits\": false). Nothing was changed." }),
-                        (None, _) if writes => serde_json::json!({ "problem": "Lillignode has no folder of its own to keep a backup in, so nothing was changed." }),
-                        (b, _) => lillignode::skill_files::answer((kind, folder), ask, b.as_deref().unwrap_or(std::path::Path::new(""))),
+                    if !edits && !lillignode::skill_files::only_reads(ask) {
+                        return serde_json::json!({ "problem": "Changing skills from the hub is off in Lillignode's settings (\"hub_edits\": false). Nothing was changed." });
                     }
+                    lillignode::skill_files::answer((kind, folder), ask, keeps.as_deref())
                 });
                 door
             }),

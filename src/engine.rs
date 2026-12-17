@@ -1969,7 +1969,7 @@ impl<B: AgentBackend> Engine<B> {
         }
         let inventories = entries
             .iter()
-            .map(|e| (e.key().number(), crate::hub::inventory(row_of(e), &e.saved.folder)))
+            .map(|e| (e.key().number(), crate::hub::inventory(row_of(e), &e.saved.folder, hub.kit.parent())))
             .collect();
         let read_at = SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         hub.copy = crate::hub::HubCopy { plans, projects: Vec::new(), inventories, read_at };

@@ -245,6 +245,19 @@ button.cmd:hover{background:var(--hover);color:var(--text)}
 button.it{width:100%;text-align:left}
 button.it.opens:hover{background:var(--hover)}
 button.it.on{background:var(--sel)}
+.itr{display:flex;align-items:center;gap:2px}
+.itr .it{flex:1;min-width:0}
+.it.off .nm{color:var(--muted);font-weight:400}
+.it .offw{color:var(--text)}
+
+/* a skill's switch: on is the filled one, and the word Off stands beside it in the list */
+.sw{flex:none;width:40px;height:28px;display:grid;place-items:center;border-radius:var(--r-sm)}
+.sw i{position:relative;width:30px;height:18px;border-radius:9px;box-shadow:inset 0 0 0 1px rgba(var(--rgb),.3)}
+.sw i::after{content:"";position:absolute;left:3px;top:3px;width:12px;height:12px;border-radius:50%;background:var(--muted);transition:transform .15s}
+.sw[aria-checked="true"] i{background:rgba(var(--rgb),.3);box-shadow:none}
+.sw[aria-checked="true"] i::after{transform:translateX(12px);background:var(--text)}
+.sw:hover i{box-shadow:inset 0 0 0 1px rgba(var(--rgb),.55)}
+@media (prefers-reduced-motion:reduce){.sw i::after{transition:none}}
 
 /* a skill, open beside its list; on a phone it is the screen */
 .mas.split{grid-template-columns:minmax(260px,340px) minmax(0,1fr)}
@@ -268,6 +281,9 @@ button.it.on{background:var(--sel)}
 .pedit{width:100%;min-height:50vh;resize:vertical;font:12px/18px var(--mono);color:var(--text);background:var(--faint);border:0;border-radius:var(--r-sm);padding:8px 10px}
 .card{display:flex;flex-direction:column;gap:10px;padding:14px;border-radius:var(--r-md);box-shadow:inset 0 0 0 1px var(--line2)}
 .card h3,.copy h3{font:600 14px/20px var(--ui)}
+.card h3 .tag{vertical-align:1px}
+.moved{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 10px;font:12px/18px var(--mono);overflow-wrap:anywhere}
+.moved dt{font:var(--sm);color:var(--dim)}
 .csub{font:var(--sm);color:var(--muted);overflow-wrap:anywhere}
 .facts{list-style:none;display:flex;flex-direction:column;gap:4px;font:var(--sm);color:var(--muted)}
 .facts li::before{content:"·";margin-right:6px;color:var(--dim)}
@@ -288,6 +304,7 @@ button.it.on{background:var(--sel)}
   .pane{padding:0;border-left:0;position:static;max-height:none;overflow:visible}
   .pane .back{display:inline-flex;align-items:center}
   .phead .x{display:none}
+  .sw{width:44px;height:36px}
   .hdr{padding:0 12px}
   .hdr .bname,.hdr .sl{display:none}
   .gl .lbl{display:none}

@@ -386,6 +386,11 @@
   function itemMatches(i) { return !find || (i.name + " " + i.whose + " " + i.what + " " + (i.tag || "")).toLowerCase().includes(find); }
   // Where a thing lives, on every row: in this project, or in a folder every project uses.
   function tagChip(tag) { const t = h("span", "tag" + (tag === "Everywhere" ? " ev" : ""), tag); t.title = tag === "This project" ? "In this project's folder" : "In a folder every project uses"; return t; }
+  // A skill's switch. It opens the card that says what would change; nothing is changed by pressing it.
+  function onOff(i, press) {
+    const b = h("button", "sw"); b.type = "button"; b.dataset.id = "sw:" + i.id; b.setAttribute("role", "switch"); b.setAttribute("aria-checked", String(!i.off)); b.setAttribute("aria-label", i.name);
+    b.title = "Turn " + i.name + (i.off ? " on" : " off") + ": shows the change first"; b.append(h("i")); b.addEventListener("click", press); return b;
+  }
   // A section's state, each in its own words: can't read, none found, has none of its own, waits for trust.
   function stateLine(kind, head, words) { const p = h("div", "st " + kind); p.dataset.state = kind; p.append(h("b", "", head)); if (words) p.append(document.createTextNode(" " + words)); return p; }
   function inventoryParts(kind) {
@@ -425,8 +430,11 @@
           const w = h("span", "w"); if (who.length < invs.length) w.append(h("span", "who", who.map((x) => x.name).join(", ")));
           if (i.waits_for_trust) { const t = h("span", "tag trust", "Waits for trust"); t.title = "On disk; its program runs it only once you say so there"; w.append(t); }
           if (i.tag) w.append(tagChip(i.tag));
+          if (i.off) { r.classList.add("off"); w.prepend(h("span", "offw", "Off")); }
           r.append(w);
-          if (i.what) r.append(h("span", "d", i.what)); out.push(r);
+          if (i.what) r.append(h("span", "d", i.what));
+          if (!i.id) { out.push(r); continue; }
+          const row = h("div", "itr"); row.keep = "row:" + a.key + ":" + i.id; row.append(r, onOff(i, () => openSkill(a.key, i.id, "switch"))); out.push(row);
         }
         if (shown.length > cap) { const m = h("button", "more"); m.type = "button"; m.append(svg(CHEV), document.createTextNode((shown.length - cap) + " more")); m.addEventListener("click", () => { more.add(id); draw(); }); out.push(m); }
         const waiting = [...things.values()].filter(({ i }) => i.waits_for_trust).length;
@@ -471,7 +479,7 @@
   // What is open lives in the address (?open=<seat>.<id>), so the phone's Back closes it.
   const openedFrom = (q) => { const m = /^(\d+)\.([0-9a-f]{16})$/.exec(new URLSearchParams(q).get("open") || ""); return m ? { agent: Number(m[1]), id: m[2] } : null; };
   let opened = openedFrom(location.search), toPane = !!opened; // opened from the address: shown once it is drawn
-  let mode = "read"; // "read" | "edit" | "review" | "copy"
+  let mode = "read"; // "read" | "edit" | "review" | "copy" | "switch"
   let asking = null; // a copy that asks first: { to, plan, name_as }
   let pane = null; // { agent, id, got } — got is the open answer, or null while it is read
   const receipts = []; // what was done here, newest first, each with its Undo
@@ -490,8 +498,24 @@
     listAt = null;
   }
 
-  function openSkill(agent, id) {
-    const was = opened; if (!was) listAt = scrollY; opened = { agent, id }; mode = "read"; asking = null;
+  // A skill turned off or on goes by another id where its folder moved. The hub's list says so a few seconds later.
+  const flips = [];
+  function flipped() {
+    for (const f of [...flips]) {
+      if (state.hub.read_at > f.at + 6000) { flips.splice(flips.indexOf(f), 1); continue; }
+      for (const inv of state.hub.inventories) for (const s of inv.sections) for (const i of s.items) if (i.id && i.id === f.from) { i.id = f.id; i.off = f.off; }
+    }
+  }
+  function flip(from, id, off) {
+    flips.push({ from, id, off, at: state.hub.read_at }); flipped(); files.clear();
+    if (!opened || opened.id !== from) return;
+    const was = openKey(); opened.id = id; mode = "read";
+    if (drafts.has(was) && id !== from) { drafts.set(openKey(), drafts.get(was)); drafts.delete(was); keepDrafts(); }
+    const u = new URL(location.href); u.searchParams.set("open", openKey()); history.replaceState(null, "", u);
+  }
+
+  function openSkill(agent, id, how) {
+    const was = opened; if (!was) listAt = scrollY; opened = { agent, id }; mode = how || "read"; asking = null; if (pane) pane.plan = null;
     const u = new URL(location.href); u.searchParams.set("open", openKey());
     if (was) history.replaceState(null, "", u); else { history.pushState(null, "", u); pushedOpen = true; }
     draw();
@@ -548,11 +572,45 @@
     if (r.problem) row.append(h("span", "bad", r.problem));
     else if (!r.undone) row.append(btn("Undo", "qui tiny", () => {
       skillCall({ do: "undo", receipt: r.receipt }).then((x) => {
-        if (x.problem) { r.problem = x.problem; said(x.problem); } else { r.undone = true; r.words = "Undone: " + r.words; said("Undone. " + x.path + " is as it was."); }
+        if (x.problem) { r.problem = x.problem; said(x.problem); } else {
+          r.undone = true; r.words = "Undone: " + r.words; said("Undone. " + x.path + " is as it was.");
+          if (r.flip) flip(r.flip.id, x.id || r.flip.id, !r.flip.off);
+        }
         readPane(true); read();
       });
     }, "Puts it back as it was, if no one has changed it since"));
     return row;
+  }
+
+  // The lines a change takes out and puts in, each with its sign.
+  function diffPart(lines) {
+    const diff = h("pre", "diff");
+    for (const [s, l, n] of lines) { const r = h("span", "dl " + (s === "+" ? "add" : s === "-" ? "del" : "same")); r.append(h("i", "", n ? String(n) : ""), h("b", "", s === " " ? " " : s), document.createTextNode(l)); diff.append(r); }
+    return diff;
+  }
+  function factsPart(list) { const facts = h("ul", "facts"); list.forEach((s) => facts.append(h("li", "", s))); return facts; }
+
+  // The card for turning it off or on: the file, the change, when it reaches the agent, and what else it touches.
+  function switchPart(got) {
+    const on = got.off, word = "Turn " + (on ? "on " : "off ") + got.name, done = () => { mode = "read"; pane.plan = null; draw(); };
+    if (!pane.plan) { pane.plan = "reading"; skillCall({ do: "switch_plan", id: opened.id, on }).then((x) => { pane.plan = x; draw(); }); }
+    const p = pane.plan, card = h("div", "card"); card.setAttribute("role", "group"); card.setAttribute("aria-label", word);
+    if (p === "reading") { card.append(h("p", "none", "Reading.")); return card; }
+    if (p.problem) { card.append(h("p", "st cant", p.problem), btn("Close", "qui", done)); return card; }
+    const title = h("h3", "", word); title.append(tagChip(p.tag)); card.append(title);
+    if (p.lines) card.append(h("p", "csub", p.path), diffPart(p.lines));
+    else { const m = h("dl", "moved"); m.append(h("dt", "", "From"), h("dd", "", p.from), h("dt", "", "To"), h("dd", "", p.to)); card.append(h("p", "csub", "Its folder is moved. Nothing in it changes."), m); }
+    const acts = h("div", "pacts"), go = btn(on ? "Turn on" : "Turn off", "pri", () => {
+      const { agent, id } = opened;
+      skillCall({ do: "switch", id, on, was: p.was || "" }).then((x) => {
+        if (x.problem) { said(x.problem); pane.plan = null; draw(); return; }
+        receipts.unshift({ agent, receipt: x.receipt, words: "Turned " + (on ? "on " : "off ") + x.name + ". When: " + x.when, flip: { id: x.id, off: !on } });
+        said(x.name + " is turned " + (on ? "on." : "off.") + " Undo puts it back."); flip(id, x.id, !on); readPane(true); draw(); read();
+      });
+    });
+    acts.append(go, btn("Cancel", "qui", done));
+    card.append(factsPart(["When: " + p.when, ...p.notes, p.lines ? "Undo: takes this one change back, while no one has changed the file since. The file itself is not kept, since it can hold keys." : "Undo: moves the folder back."]), acts);
+    return card;
   }
 
   function panePart() {
@@ -564,8 +622,10 @@
     if (!got) { box.append(h("p", "none", "Reading.")); return box; }
     if (got.problem) { box.append(h("p", "st cant", got.problem)); return box; }
     const head = h("div", "phead"); head.append(h("h2", "pname", got.name), tagChip(got.tag));
+    head.append(onOff({ id: opened.id, name: got.name, off: got.off }, () => { mode = mode === "switch" ? "read" : "switch"; pane.plan = null; draw(); }));
     const x = h("button", "x", "×"); x.type = "button"; x.title = "Close"; x.setAttribute("aria-label", "Close " + got.name); x.addEventListener("click", closeSkill); head.append(x);
     box.append(head, h("div", "ppath", got.path));
+    if (got.off) box.append(h("p", "note-line", "Turned off: " + (a ? a.kind_name : "its program") + " does not read it."));
     const key = openKey(), draft = drafts.has(key) ? drafts.get(key) : null;
     const whom = (a ? a.name : "This agent") + " reads the new text from its " + got.takes_effect + ".";
     if (mode === "read") {
@@ -576,7 +636,7 @@
       if (!got.editable) box.append(h("p", "note-line", "It is over " + got.most_edit_kb + " KB, more than the hub edits. It can be read and copied here."));
       const lines = got.text.replace(/\n$/, "").split("\n"), text = h("pre", "ptext");
       lines.forEach((l, i) => { const r = h("span", "ln"); r.append(h("i", "", String(i + 1)), document.createTextNode(l)); text.append(r); });
-      box.append(text, h("p", "effect", "A change takes effect at its " + got.takes_effect + "."));
+      box.append(text); if (!got.off) box.append(h("p", "effect", "A change takes effect at its " + got.takes_effect + "."));
     } else if (mode === "edit") {
       const ta = h("textarea", "pedit"); ta.dataset.focus = "skill-" + key; ta.spellcheck = false; ta.keep = "edit";
       ta.value = draft != null ? draft : got.text; ta.setAttribute("aria-label", "The text of " + got.name);
@@ -589,10 +649,7 @@
       const t = draft != null ? draft : got.text, d = lineDiff(got.text, t);
       const card = h("div", "card"); card.setAttribute("role", "group"); card.setAttribute("aria-label", "The change");
       card.append(h("h3", "", "Save this change to " + got.name + "?"), h("p", "csub", counted(d) + " in " + got.path));
-      const diff = h("pre", "diff");
-      for (const [s, l, n] of d) { const r = h("span", "dl " + (s === "+" ? "add" : s === "-" ? "del" : "same")); r.append(h("i", "", n ? String(n) : ""), h("b", "", s === " " ? " " : s), document.createTextNode(l)); diff.append(r); }
-      const facts = h("ul", "facts");
-      facts.append(h("li", "", "When: " + whom), h("li", "", "Backup first: the file as it is now is kept in Lillignode's folder before anything is written."), h("li", "", "Undo: puts that backup back, while no one has changed the file since."));
+      const facts = factsPart(["When: " + whom, "Backup first: the file as it is now is kept in Lillignode's folder before anything is written.", "Undo: puts that backup back, while no one has changed the file since."]);
       const acts = h("div", "pacts");
       acts.append(btn("Save it", "pri", () => {
         skillCall({ do: "save", id: opened.id, was: got.sum, text: t }).then((x) => {
@@ -602,8 +659,9 @@
           said("Saved. The old text is kept, and Undo puts it back."); readPane(true); read();
         });
       }), btn("Back to editing", "qui", () => { mode = "edit"; draw(); }));
-      card.append(diff, facts, acts); box.append(card);
+      card.append(diffPart(d), facts, acts); box.append(card);
     } else if (mode === "copy") box.append(copyPart(got, a));
+    else if (mode === "switch") box.append(switchPart(got));
     const mine = receipts.filter((r) => r.agent === opened.agent);
     if (mine.length) { const rs = h("div", "rcpts"); mine.slice(0, 5).forEach((r) => rs.append(receiptRow(r))); box.append(rs); }
     return box;
@@ -640,9 +698,7 @@
     if (asking) {
       const p = asking.plan, card = h("div", "card"); card.setAttribute("role", "group");
       card.append(h("h3", "", "Copy " + got.name + " to " + asking.to + "?"), h("p", "csub", "It would be written to " + p.path + "."));
-      const facts = h("ul", "facts"); p.asks.forEach((s) => facts.append(h("li", "", s)));
-      facts.append(h("li", "", asking.to + " reads it from its " + p.takes_effect + ". Undo takes the copy away."));
-      card.append(facts);
+      card.append(factsPart([...p.asks, asking.to + " reads it from its " + p.takes_effect + ". Undo takes the copy away."]));
       const acts = h("div", "pacts"), everywhere = p.tag === "Everywhere";
       if (p.reads_it) {
         const as = got.name + "-" + asking.to.split(" ")[0].toLowerCase();
@@ -731,7 +787,7 @@
   }
 
   function read(again) {
-    return fetch("state", { cache: "no-store" }).then((r) => r.json()).then((got) => { state = got.state; useKinds(state.kinds); heardAt = Date.now(); draw(); })
+    return fetch("state", { cache: "no-store" }).then((r) => r.json()).then((got) => { state = got.state; useKinds(state.kinds); heardAt = Date.now(); if (state.hub) flipped(); draw(); })
       .catch(() => { if (!state) $("left").replaceChildren(h("p", "none", "No answer from Lillignode. It may have stopped; start it again and reload this page.")); else if (again) said("No answer from Lillignode. Nothing was read again."); });
   }
   function readTeams() { return fetch("teams", { cache: "no-store" }).then((r) => r.json()).then((t) => { teams = t; draw(); }).catch(() => {}); }

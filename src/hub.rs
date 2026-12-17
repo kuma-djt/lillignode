@@ -101,6 +101,8 @@ pub struct Item {
     pub id: Option<String>,
     /// On disk, and its program runs it only once the person says so there.
     pub waits_for_trust: bool,
+    /// Turned off, so its program does not read it.
+    pub off: bool,
 }
 
 /// Where a thing lives, from where it was found: in this project, or in
@@ -117,7 +119,7 @@ pub fn tag_of(whose: &str) -> &'static str {
 
 impl Item {
     fn new(name: String, whose: String, what: String) -> Self {
-        Item { tag: tag_of(&whose), name, whose, what, id: None, waits_for_trust: false }
+        Item { tag: tag_of(&whose), name, whose, what, id: None, waits_for_trust: false, off: false }
     }
 }
 
@@ -897,12 +899,18 @@ pub fn keep_tab_order(folder: &Path, order: &[String]) -> Result<(), String> {
 /// Every section of an agent's inventory, in the same order for every
 /// kind: those its row lists are read from its own files, the others say
 /// Lillignode does not know where it keeps them.
-pub fn inventory(row: &crate::abilities::Kind, folder: &Path) -> Inventory {
-    inventory_in(row, folder, row.home())
+/// `keeps` is Lillignode's own folder, where a skill turned off may be held.
+pub fn inventory(row: &crate::abilities::Kind, folder: &Path, keeps: Option<&Path>) -> Inventory {
+    inventory_in(row, folder, row.home(), keeps)
 }
 
 /// The same, with its own folder given: tests give a throwaway one.
-fn inventory_in(row: &crate::abilities::Kind, folder: &Path, own: Option<PathBuf>) -> Inventory {
+fn inventory_in(
+    row: &crate::abilities::Kind,
+    folder: &Path,
+    own: Option<PathBuf>,
+    keeps: Option<&Path>,
+) -> Inventory {
     use crate::agent_settings as s;
     let kind_name = row.name;
     let named = |list: Vec<s::Named>| {
@@ -918,10 +926,16 @@ fn inventory_in(row: &crate::abilities::Kind, folder: &Path, own: Option<PathBuf
                 .into_iter()
                 .map(|(name, state)| Item::new(name, "its own folder".into(), state.into()))
                 .collect()),
-            ("skills", own) => Ok(crate::skill_files::list(kind_name, folder, own)
-                .into_iter()
-                .map(|k| Item { id: Some(k.id), ..Item::new(k.name, k.whose.into(), String::new()) })
-                .collect()),
+            ("skills", own) => {
+                Ok(crate::skill_files::list(crate::skill_files::Seat { kind: kind_name, folder, own, keeps })
+                    .into_iter()
+                    .map(|k| Item {
+                        id: Some(k.id),
+                        off: k.off,
+                        ..Item::new(k.name, k.whose.into(), String::new())
+                    })
+                    .collect())
+            }
             ("hooks", Some(own)) => Ok(named(s::hooks(kind_name, folder, own))),
             ("tasks", own) => Ok(named(s::tasks(kind_name, folder, own.unwrap_or(Path::new(""))))),
             ("servers", _) => s::own_servers(kind_name, folder)
@@ -994,7 +1008,7 @@ pub fn to_json(hub: &HubCopy) -> Value {
                 "count": s.problem.is_none().then_some(s.items.len()),
                 "items": s.items.iter().map(|i| json!({
                     "name": i.name, "whose": i.whose, "what": i.what, "tag": i.tag,
-                    "id": i.id, "waits_for_trust": i.waits_for_trust,
+                    "id": i.id, "waits_for_trust": i.waits_for_trust, "off": i.off,
                 })).collect::<Vec<_>>(),
             })).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
@@ -1488,7 +1502,7 @@ mod tests {
     fn an_inventory_has_every_section_and_says_what_it_could_not_read() {
         let folder = temp("inventory");
         let own = Some(folder.join("not-its-real-own-folder"));
-        let grok = inventory_in(&crate::abilities::GROK_BUILD, &folder, own.clone());
+        let grok = inventory_in(&crate::abilities::GROK_BUILD, &folder, own.clone(), None);
         let ids: Vec<&str> = grok.iter().map(|s| s.id).collect();
         assert_eq!(ids, ["skills", "plugins", "hooks", "servers", "tasks"]);
         // The four states, each its own: has none of its own, none found, can't read.
@@ -1499,7 +1513,7 @@ mod tests {
         std::fs::write(folder.join(".github").join("workflows").join("ci.yml"), "on: push").unwrap();
         std::fs::create_dir_all(folder.join(".grok").join("skills").join("ship")).unwrap();
         std::fs::write(folder.join(".grok").join("skills").join("ship").join("SKILL.md"), "Ship.").unwrap();
-        let grok = inventory_in(&crate::abilities::GROK_BUILD, &folder, own);
+        let grok = inventory_in(&crate::abilities::GROK_BUILD, &folder, own, None);
         assert_eq!(
             grok[4].items,
             vec![Item::new("ci.yml".into(), "this project".into(), "a GitHub workflow".into())]

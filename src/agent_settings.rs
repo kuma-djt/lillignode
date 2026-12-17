@@ -631,10 +631,19 @@ fn shown_name(n: &str) -> String {
 
 /// Its skills, by folder name: the project's and its own.
 pub fn skills(kind_name: &str, folder: &Path, own: &Path) -> Vec<Named> {
-    crate::skill_files::list(kind_name, folder, Some(own))
-        .into_iter()
-        .map(|s| Named { name: s.name, whose: s.whose, what: String::new() })
-        .collect()
+    crate::skill_files::list(crate::skill_files::Seat {
+        kind: kind_name,
+        folder,
+        own: Some(own),
+        keeps: None,
+    })
+    .into_iter()
+    .map(|s| Named {
+        name: s.name,
+        whose: s.whose,
+        what: if s.off { "turned off".into() } else { String::new() },
+    })
+    .collect()
 }
 
 /// Its hooks, by the event each answers and how many commands it runs. The
