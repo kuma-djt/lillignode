@@ -481,8 +481,17 @@
   let pushedOpen = false; // this page put the open skill in the address, so Back takes it out
   const openKey = () => opened.agent + "." + opened.id;
 
+  // On a phone the open thing is the whole page: the head and the tabs go, and Back returns to the same place in the list.
+  let listAt = null;
+  function backToList(was) {
+    if (!was || opened) return;
+    const row = document.querySelector('[data-id="sk:' + was.agent + ":" + was.id + '"]'); if (row) row.focus({ preventScroll: true });
+    if (listAt != null && matchMedia("(max-width:767px)").matches) scrollTo(0, listAt);
+    listAt = null;
+  }
+
   function openSkill(agent, id) {
-    const was = opened; opened = { agent, id }; mode = "read"; asking = null;
+    const was = opened; if (!was) listAt = scrollY; opened = { agent, id }; mode = "read"; asking = null;
     const u = new URL(location.href); u.searchParams.set("open", openKey());
     if (was) history.replaceState(null, "", u); else { history.pushState(null, "", u); pushedOpen = true; }
     draw();
@@ -490,8 +499,8 @@
   }
   function closeSkill() {
     if (pushedOpen) { pushedOpen = false; history.back(); return; }
-    keepTab(); opened = null; mode = "read"; asking = null;
-    const u = new URL(location.href); u.searchParams.delete("open"); history.replaceState(null, "", u); draw();
+    const was = opened; keepTab(); opened = null; mode = "read"; asking = null;
+    const u = new URL(location.href); u.searchParams.delete("open"); history.replaceState(null, "", u); draw(); backToList(was);
   }
 
   function skillCall(ask) {
@@ -731,7 +740,7 @@
   // Its things are drawn again only when the number of columns that fit changes.
   new ResizeObserver(() => { if (!opened && colsFor($("right")) !== cols) draw(); }).observe($("right"));
   // The phone's own back gesture closes an open thing, as Back does.
-  window.addEventListener("popstate", () => { pushedOpen = false; fromAddress(); opened = openedFrom(location.search); mode = "read"; asking = null; draw(); });
+  window.addEventListener("popstate", () => { const was = opened; pushedOpen = false; fromAddress(); opened = openedFrom(location.search); mode = "read"; asking = null; draw(); backToList(was); });
   const tabs = $("tabs");
   tabs.addEventListener("click", (e) => { const t = e.target.closest(".tab"); if (t && !(dropped && e.detail)) pickTab(t.dataset.kind); }); // letting go of a dragged tab is not a press on it
   tabs.addEventListener("keydown", (e) => {

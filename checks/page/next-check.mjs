@@ -2390,6 +2390,27 @@ await test("tabs: one equal tab per program, in the order added, with its seats,
     && JSON.stringify(out.pages["Grok Build"].seats) === '["ask"]' && out.reloaded === "Codex";
   return [good, JSON.stringify(out)];
 });
+// On a phone an open thing is the whole page. Back, its button or the phone's own, returns the head, the tabs and the
+// place in the list. At a desk the head and the tabs stay.
+await test("openphone: on a phone an open thing hides the head and the tabs, and Back returns them and the place in the list", async () => {
+  if (!existsSync(TIDY)) { mkdirSync(dirname(TIDY), { recursive: true }); writeFileSync(TIDY, "Tidy skill.\n"); }
+  const q = "?tab=Claude%20Code&seat=" + await trKey(), out = {};
+  const seen = `(() => { const on = (s) => { const e = document.querySelector(s); return !!e && e.getClientRects().length > 0; }; return { head: on('.hdr'), find: on('.hhead'), tabs: on('#tabs'), usage: on('#foot'), pane: on('.pane'), at: Math.round(scrollY), focus: (document.activeElement.dataset.id || '').slice(0, 3), tab: (document.querySelector('.tab[aria-selected=true]') || { dataset: {} }).dataset.kind, wide: document.documentElement.scrollWidth > innerWidth }; })()`;
+  await hubAt(390, q);
+  for (const how of ["button", "phone"]) {
+    await ev(`[...document.querySelectorAll('#right button.it.opens')].find((b) => b.querySelector('.nm').textContent === 'tidy').scrollIntoView({ block: 'center' })`); await sleep(200);
+    const from = await ev(seen); await ev(openTidy); const open = await ev(seen);
+    if (how === "button") { await picture("setup-open-390.png"); await ev(`document.querySelector('.pane .back').click()`); } else await ev(`history.back()`);
+    for (let i = 0; i < 40 && await ev(`!!document.querySelector('.pane')`); i++) await sleep(100);
+    await sleep(300); out[how] = { from, open, back: await ev(seen) };
+  }
+  await hubAt(1440, q); await ev(openTidy); out.desk = await ev(seen);
+  await backToPage();
+  const good = ["button", "phone"].every((k) => { const { from, open, back } = out[k];
+    return from.head && from.tabs && from.at > 100 && open.pane && !open.head && !open.find && !open.tabs && !open.usage && !open.wide && back.head && back.find && back.tabs && back.usage && !back.pane && Math.abs(back.at - from.at) <= 1 && back.focus === "sk:" && back.tab === "Claude Code"; })
+    && out.desk.pane && out.desk.head && out.desk.tabs;
+  return [good, JSON.stringify(out)];
+});
 // The tabs are put in another order by dragging, with a mouse or a held finger, and by Shift and an arrow. The order is
 // kept in Lillignode's own folder (read back here; a unit test reads it as a new start does), and by every page.
 const tabSpot = (kind) => ev(`(() => { const b = document.querySelector('.tab[data-kind=' + JSON.stringify(${JSON.stringify(kind)}) + ']').getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; })()`);
