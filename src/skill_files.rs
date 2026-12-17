@@ -625,7 +625,7 @@ pub fn answer((kind, folder): (&str, &Path), ask: &Value, keeps: Option<&Path>) 
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn temp(name: &str) -> crate::Scratch {
@@ -636,7 +636,7 @@ mod tests {
         Seat { kind, folder, own, keeps: Some(keeps) }
     }
 
-    fn skill(root: &Path, name: &str, text: &str) -> PathBuf {
+    pub(crate) fn skill(root: &Path, name: &str, text: &str) -> PathBuf {
         let dir = root.join(name);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("SKILL.md"), text).unwrap();

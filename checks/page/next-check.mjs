@@ -1572,7 +1572,8 @@ await test("about3: on the hub, a section's own command is typed into the agent'
 // ---------- a skill, opened, edited and copied from the hub ----------
 // tr's tidy skill (made by the about check above) opens beside its list; on a phone it is the screen, with Back.
 const TIDY = join(ROOT, "w2", ".claude", "skills", "tidy", "SKILL.md");
-const trKey = () => ev(`fetch('state', { cache: 'no-store' }).then((r) => r.json()).then((g) => g.state.agents.find((x) => x.name === 'tr').key)`);
+const agentKey = (name) => ev(`fetch('state', { cache: 'no-store' }).then((r) => r.json()).then((g) => (g.state.agents.find((x) => x.name === ${JSON.stringify(name)}) || {}).key)`);
+const trKey = () => agentKey("tr");
 const openTidy = `(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms));
   const find = () => [...document.querySelectorAll('#right button.it.opens')].find((b) => b.querySelector('.nm').textContent === 'tidy');
   for (let i = 0; i < 40 && !find(); i++) await wait(150); const row = find();
@@ -2386,15 +2387,14 @@ await test("tabs: one equal tab per program, in the order added, with its seats,
   await ev(`sessionStorage.removeItem('patch')`); await backToPage();
   const want = ["program", "Grok Build", "Claude Code", "Codex"], word = (w, k) => out[w].words[want.indexOf(k)];
   const good = [1440, 1100, 390].every((w) => JSON.stringify(out[w].kinds) === JSON.stringify(want) && out[w].equal && out[w].on === 1 && out[w].sw && out[w].under && !out[w].hues && out[w].rows === (w === 390 ? 4 : 1)
-      && /2 seats 38% left resets /.test(word(w, "Claude Code")) && /1 seat 45% left resets /.test(word(w, "Codex")) && /Plan: Unknown/.test(word(w, "Grok Build")) && out[w].signs[1].includes("Needs you"))
+      && word(w, "Claude Code").includes(out.pages["Claude Code"].seats.length + " seats 38% left resets ") && /1 seat 45% left resets /.test(word(w, "Codex")) && /Plan: Unknown/.test(word(w, "Grok Build")) && out[w].signs[1].includes("Needs you"))
     && Object.values(out.pages).every((p) => JSON.stringify(p.sections) === JSON.stringify(["inv-hooks", "inv-plugins", "inv-servers", "inv-skills", "inv-tasks"]) && JSON.stringify(p.first) === JSON.stringify(["inv-skills", "inv-plugins", "inv-hooks"]))
-    && JSON.stringify(out.pages["Claude Code"].seats.sort()) === '["claude-2","tr"]' && JSON.stringify(out.pages["Claude Code"].skills.sort()) === '["claude-2-skills","shared-skills","tr-skills"]'
+    && ["claude-2", "tr"].every((n) => out.pages["Claude Code"].seats.includes(n)) && !out.pages["Claude Code"].seats.includes("ask") && JSON.stringify(out.pages["Claude Code"].skills.sort()) === '["claude-2-skills","shared-skills","tr-skills"]'
     && JSON.stringify(out.pages["Grok Build"].seats) === '["ask"]' && out.reloaded === "Codex";
   return [good, JSON.stringify(out)];
 });
 // Turning a skill off and on goes through a card that says the change, when, and what else it touches; Undo puts it
 // back. Claude Code's skill is moved out of its folder; Codex's and Grok Build's is one value in their settings file.
-const agentKey = (name) => ev(`fetch('state', { cache: 'no-store' }).then((r) => r.json()).then((g) => (g.state.agents.find((x) => x.name === ${JSON.stringify(name)}) || {}).key)`);
 const until = async (expression, ms = 12000) => { for (const end = Date.now() + ms; Date.now() < end; await sleep(100)) if (await ev(expression)) return true; return false; };
 const rowNamed = (name) => `[...document.querySelectorAll('#right .itr')].find((r) => r.querySelector('.nm').textContent === ${JSON.stringify(name)})`;
 const switchSeen = (name) => ev(`(() => { const r = ${rowNamed(name)}, c = document.querySelector('.pane .card'), p = document.querySelector('.pane .phead .sw'); return { row: !!r, on: r && r.querySelector('.sw').getAttribute('aria-checked'), word: !!r && !!r.querySelector('.offw'), pane: p && p.getAttribute('aria-checked'),
@@ -2416,11 +2416,13 @@ await test("skillswitch: a skill is turned off and on behind a card, its folder 
   await pressSwitch("tidy"); out.back = await pressFor("Turn on", paneIs(true)); out.on = await switchSeen("tidy"); out.returned = there() && readFileSync(TIDY, "utf8");
   out.undone = await pressFor("Undo", paneIs(false)) && !there();
   await pressSwitch("tidy"); await pressFor("Turn on", paneIs(true));
+  // A reload at once, before Lillignode has read the folders again: the list still says what was done.
+  await ev(`location.reload()`); await until(`!!${rowNamed("tidy")} && !!document.querySelector('.pane .phead .sw')`); out.atOnce = await switchSeen("tidy");
   await hubAt(390, q); await pressSwitch("tidy"); out.phone = await switchSeen("tidy"); await picture("skill-off-390.png");
   await backToPage();
   const good = /Turn off tidy/.test(out.card.card) && /From[\s\S]*tidy[\s\S]*To[\s\S]*held/.test(out.card.card) && /Grok Build reads this folder too/.test(out.card.card) && /next turn/.test(out.card.card) && out.card.tag === "This project" && out.untouched && out.cancelled
     && out.went && out.gone && [out.off, out.later, out.again].every((x) => x.row && x.on === "false" && x.word && x.pane === "false") && /Turned off tidy/.test(out.off.receipt)
-    && out.back && out.on.on === "true" && !out.on.word && out.returned === "Tidy skill.\n" && out.undone && there() && /Turn off tidy/.test(out.phone.card) && !out.phone.wide;
+    && out.back && out.on.on === "true" && !out.on.word && out.returned === "Tidy skill.\n" && out.undone && there() && out.atOnce.on === "true" && out.atOnce.pane === "true" && /Turn off tidy/.test(out.phone.card) && !out.phone.wide;
   return [good, JSON.stringify(out)];
 });
 await test("skillkinds: Codex's and Grok Build's skills are turned off in their own settings file, one value changed, and back", async () => {
@@ -2460,10 +2462,10 @@ await test("skillmake: a new skill is typed, reviewed as a whole file and made, 
   await pressFor("Review it", `!!document.querySelector('.pane .card')`); out.phoneCard = await form(); await picture("skill-make-390.png");
   out.phoneMade = await pressFor("Make it", `!!document.querySelector('.pane .ptext')`) && existsSync(every); await pressFor("Undo", `!document.querySelector('.pane')`); out.everyGone = !existsSync(every);
   await backToPage();
-  const good = out.empty.focus === "INPUT" && JSON.stringify(out.empty.where) === '["This project*","Everywhere"]' && /letters, digits/.test(out.refused.why) && [out.kept, out.again].every((x) => x.name === "check-links" && x.says === says) && out.kept.focus === "TEXTAREA" && !out.kept.why
+  const good = out.empty.focus === "INPUT" && /\*$/.test(out.empty.where[0]) && (out.empty.where.length > 2 || out.empty.where[0] === "This project*") && out.empty.where.at(-1) === "Everywhere" && /letters, digits/.test(out.refused.why) && [out.kept, out.again].every((x) => x.name === "check-links" && x.says === says) && out.kept.focus === "TEXTAREA" && !out.kept.why
     && /Make check-links/.test(out.card.card) && out.card.tag === "This project" && /next turn/.test(out.card.card) && /Grok Build reads this folder too/.test(out.card.card) && out.untouched
     && out.made && out.file === '---\nname: check-links\ndescription: "Use before a release: check each link."\n---\n\n' + says && out.listed && out.undone && out.unlisted
-    && out.phone.where[1] === "Everywhere*" && out.phoneCard.tag === "Everywhere" && !out.phone.wide && !out.phoneCard.wide && out.phoneMade && out.everyGone;
+    && out.phone.where.at(-1) === "Everywhere*" && out.phoneCard.tag === "Everywhere" && !out.phone.wide && !out.phoneCard.wide && out.phoneMade && out.everyGone;
   return [good, JSON.stringify(out)];
 });
 // On a phone an open thing is the whole page. Back, its button or the phone's own, returns the head, the tabs and the

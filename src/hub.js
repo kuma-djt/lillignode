@@ -502,7 +502,8 @@
   }
 
   // A skill turned off or on goes by another id where its folder moved. The hub's list says so a few seconds later.
-  const flips = [];
+  // Kept through a reload, which can come before that.
+  const flips = JSON.parse(sessionStorage.getItem("skill-flips") || "[]");
   function flipped() {
     for (const f of [...flips]) {
       if (state.hub.read_at > f.at + 6000) { flips.splice(flips.indexOf(f), 1); continue; }
@@ -510,7 +511,7 @@
     }
   }
   function flip(from, id, off) {
-    flips.push({ from, id, off, at: state.hub.read_at }); flipped(); files.clear();
+    flips.push({ from, id, off, at: state.hub.read_at }); sessionStorage.setItem("skill-flips", JSON.stringify(flips)); flipped(); files.clear();
     if (!opened || opened.id !== from) return;
     const was = openKey(); opened.id = id; mode = "read";
     if (drafts.has(was) && id !== from) { drafts.set(openKey(), drafts.get(was)); drafts.delete(was); keepDrafts(); }
@@ -650,7 +651,7 @@
     const says = h("textarea", "pedit"); says.placeholder = "When to use it, on the first line. Then the steps.";
     const set = h("fieldset", "seg"); set.keep = "where"; set.append(h("legend", "", "Where"));
     for (const w of wheres) {
-      const l = h("label", "", ""), r = h("input"); r.type = "radio"; r.name = "where"; r.checked = w === to(); r.dataset.focus = "new-where-" + w.key; l.dataset.id = "where:" + w.key + (w === to());
+      const l = h("label"), r = h("input"); r.type = "radio"; r.name = "where"; r.checked = w === to(); r.dataset.focus = "new-where-" + w.key; l.dataset.id = "where:" + w.key + (w === to());
       r.addEventListener("change", () => { typed.where = w.key; keepFresh(); draw(); }); l.append(r, h("span", "", w.words)); set.append(l);
     }
     const acts = h("div", "pacts");
@@ -661,6 +662,8 @@
     box.append(acts); return box;
   }
 
+  function closeX(what) { const x = h("button", "x", "×"); x.type = "button"; x.title = "Close"; x.setAttribute("aria-label", "Close " + what); x.addEventListener("click", closeSkill); return x; }
+
   function panePart() {
     readPane();
     const a = state.agents.find((x) => x.key === opened.agent), got = pane.got;
@@ -668,14 +671,14 @@
     // On a phone the pane is the whole screen: Back says where it goes.
     const back = h("button", "back", "‹ " + (a ? a.name : "Agent") + " · Skills"); back.type = "button"; back.addEventListener("click", closeSkill); box.append(back);
     if (opened.id === "new") {
-      const head = h("div", "phead"), x = h("button", "x", "×"); x.type = "button"; x.title = "Close"; x.setAttribute("aria-label", "Close the new skill"); x.addEventListener("click", closeSkill);
-      box.setAttribute("aria-label", "A new skill"); head.append(h("h2", "pname", "New skill for " + a.kind_name), x); box.append(head, newPart(a)); return box;
+      const head = h("div", "phead"); head.append(h("h2", "pname", "New skill for " + a.kind_name), closeX("the new skill"));
+      box.setAttribute("aria-label", "A new skill"); box.append(head, newPart(a)); return box;
     }
     if (!got) { box.append(h("p", "none", "Reading.")); return box; }
     if (got.problem) { box.append(h("p", "st cant", got.problem)); return box; }
     const head = h("div", "phead"); head.append(h("h2", "pname", got.name), tagChip(got.tag));
     head.append(onOff({ id: opened.id, name: got.name, off: got.off }, () => { mode = mode === "switch" ? "read" : "switch"; pane.plan = null; draw(); }));
-    const x = h("button", "x", "×"); x.type = "button"; x.title = "Close"; x.setAttribute("aria-label", "Close " + got.name); x.addEventListener("click", closeSkill); head.append(x);
+    head.append(closeX(got.name));
     box.append(head, h("div", "ppath", got.path));
     if (got.off) box.append(h("p", "note-line", "Turned off: " + (a ? a.kind_name : "its program") + " does not read it."));
     const key = openKey(), draft = drafts.has(key) ? drafts.get(key) : null;

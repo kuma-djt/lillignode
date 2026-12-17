@@ -62,10 +62,18 @@ fn hold(at: Seat, from: &Path) -> Result<PathBuf, String> {
         .and_then(|()| std::fs::write(kept_in.join(HELD_FILE), text))
         .map_err(|e| none(format!("{} could not be made: {e}.", shown(&kept_in))))?;
     let to = kept_in.join(name);
-    carry(from, &to).inspect_err(|_| {
-        let _ = std::fs::remove_dir_all(&kept_in);
-    })?;
+    carry(from, &to).inspect_err(|_| forget(&kept_in))?;
     Ok(to)
+}
+
+/// Takes away the box a skill was held in, and only an empty one: where a
+/// move left the skill in it, it stays, and the hub still lists it.
+fn forget(kept_in: &Path) {
+    let still =
+        std::fs::read_dir(kept_in).into_iter().flatten().flatten().any(|e| e.file_name() != HELD_FILE);
+    if !still {
+        let _ = std::fs::remove_dir_all(kept_in);
+    }
 }
 
 /// Moves a held skill back to where it was.
@@ -80,10 +88,7 @@ fn bring_back(dir: &Path, from: &Path) -> Result<(), String> {
     std::fs::create_dir_all(from.parent().unwrap_or(from))
         .map_err(|e| format!("{} could not be made: {e}. Nothing was moved.", shown(from)))?;
     carry(dir, from)?;
-    if let Some(kept_in) = dir.parent() {
-        let _ = std::fs::remove_file(kept_in.join(HELD_FILE));
-        let _ = std::fs::remove_dir(kept_in);
-    }
+    dir.parent().into_iter().for_each(forget);
     Ok(())
 }
 
@@ -514,17 +519,10 @@ pub(crate) fn undo(at: Seat, kept: &Kept) -> Result<Value, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::skill_files::{list, undo as undo_receipt};
+    use crate::skill_files::{list, tests::skill, undo as undo_receipt};
 
     fn temp(name: &str) -> crate::Scratch {
         crate::Scratch::new(&format!("lillignode-switch-{name}"))
-    }
-
-    fn skill(root: &Path, name: &str, text: &str) -> PathBuf {
-        let dir = root.join(name);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("SKILL.md"), text).unwrap();
-        dir
     }
 
     /// Off then on again, over a file that holds other things.
@@ -665,5 +663,12 @@ mod tests {
         let to = b.join("ship");
         carry_across(&dir, &to).unwrap();
         assert!(!dir.exists() && to.join("SKILL.md").is_file() && to.join("more").join("x").is_file());
+        // A box with a skill left in it is not taken away; an empty one is.
+        std::fs::write(b.join(HELD_FILE), "\"x\"").unwrap();
+        forget(&b);
+        assert!(to.join("SKILL.md").is_file() && b.join(HELD_FILE).is_file());
+        std::fs::remove_dir_all(&to).unwrap();
+        forget(&b);
+        assert!(!b.exists());
     }
 }
