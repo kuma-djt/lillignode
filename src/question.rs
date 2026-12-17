@@ -126,6 +126,19 @@ pub fn without(screen: &str, typed: &str) -> String {
     screen.lines().map(|l| if shown_back(&l) { "" } else { l }).collect::<Vec<_>>().join("\n")
 }
 
+/// Whether a menu line carries the agent's cursor mark.
+fn cursor_on(l: &str) -> bool {
+    l.trim_start_matches(['│', '|', '┃', ' ']).starts_with(['>', '›', '❯', '→', '▶'])
+}
+
+/// The keys that choose the `i`th option of a menu from its cursor: arrows to it, then Enter.
+fn arrows_then_enter(i: usize, cursor: usize) -> Vec<Vec<u8>> {
+    let arrow: &[u8] = if i > cursor { b"\x1b[B" } else { b"\x1b[A" };
+    let mut typed = vec![arrow.to_vec(); i.abs_diff(cursor)];
+    typed.push(b"\r".to_vec());
+    typed
+}
+
 /// Whether the agent waits on a menu: options keyed by letters under a
 /// question, or numbered options near the bottom of its screen, one of them
 /// marked as the one chosen ("❯ 1. Yes, proceed"), whether or not the
@@ -141,10 +154,9 @@ pub fn asks(screen: &str) -> bool {
     if last_text.saturating_sub(end) > NEAR_BOTTOM {
         return false;
     }
-    let marked = |l: &str| l.trim_start_matches(['│', '|', '┃', ' ']).starts_with(['>', '›', '❯', '→', '▶']);
     let from = end.saturating_sub(MOST_OPTIONS * 2);
     let options: Vec<(u32, bool)> =
-        lines[from..=end].iter().filter_map(|l| option(l).map(|(n, _)| (n, marked(l)))).collect();
+        lines[from..=end].iter().filter_map(|l| option(l).map(|(n, _)| (n, cursor_on(l)))).collect();
     options.len() >= 2
         && options.iter().any(|(n, _)| *n == 1)
         && options.iter().filter(|(_, m)| *m).count() == 1
@@ -500,7 +512,7 @@ pub fn read(screen: &str) -> Question {
         .iter()
         .filter(|l| option(l).is_some())
         .enumerate()
-        .filter(|(_, l)| l.trim_start_matches(['│', '|', '┃', ' ']).starts_with(['>', '›', '❯', '→', '▶']))
+        .filter(|(_, l)| cursor_on(l))
         .map(|(i, _)| i)
         .collect();
     let enter_continues = lines[end + 1..]
@@ -516,12 +528,7 @@ pub fn read(screen: &str) -> Question {
         choices = choices
             .into_iter()
             .enumerate()
-            .map(|(i, c)| {
-                let arrow: &[u8] = if i > cursor { b"\x1b[B" } else { b"\x1b[A" };
-                let mut typed = vec![arrow.to_vec(); i.abs_diff(cursor)];
-                typed.push(b"\r".to_vec());
-                Choice { typed, ..c }
-            })
+            .map(|(i, c)| Choice { typed: arrows_then_enter(i, cursor), ..c })
             .collect();
     }
     let check = if certain { check_of(&context, &text, &choices) } else { String::new() };
@@ -784,18 +791,13 @@ fn read_arrow_menu(lines: &[&str], (first, end, at): (usize, usize, usize)) -> O
     let choices: Vec<Choice> = labels
         .iter()
         .enumerate()
-        .map(|(i, label)| {
-            let arrow: &[u8] = if i > cursor { b"\x1b[B" } else { b"\x1b[A" };
-            let mut typed: Vec<Vec<u8>> = vec![arrow.to_vec(); i.abs_diff(cursor)];
-            typed.push(b"\r".to_vec());
-            Choice {
-                key: (i + 1).to_string(),
-                typed,
-                label: label.clone(),
-                detail: None,
-                marked: yes.len() == 1 && yes[0] == i,
-                stops_asking: stops_asking(label),
-            }
+        .map(|(i, label)| Choice {
+            key: (i + 1).to_string(),
+            typed: arrows_then_enter(i, cursor),
+            label: label.clone(),
+            detail: None,
+            marked: yes.len() == 1 && yes[0] == i,
+            stops_asking: stops_asking(label),
         })
         .collect();
     let text = cut(&text);
