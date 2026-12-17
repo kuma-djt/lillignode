@@ -5084,6 +5084,7 @@ mod tests {
         e.take_codex_runs(&home);
         assert_eq!(e.ws.entries()[0].reported(), Some(AgentStatus::Done));
         assert!(e.question_of(a).is_none());
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
