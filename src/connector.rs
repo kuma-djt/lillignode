@@ -622,10 +622,11 @@ fn crew_brief(crew: &Value, seat: Option<&str>) -> Option<String> {
 }
 
 /// What an agent is started with so its own MCP client starts the
-/// connector, for this run only. Claude Code is given a file in
-/// Lillignode's own kit folder; Codex its command-line settings; Grok
-/// Build, which has no per-run flag, a project file in its own working
-/// folder. Nothing goes into the person's own agent settings.
+/// connector. Claude Code is given a file in Lillignode's own kit folder,
+/// for this run only; Codex and Grok Build a project file in their own
+/// working folder (Codex reads it once the folder is trusted; a `-c` option
+/// would start Codex without its shared background server). Nothing goes
+/// into the person's own agent settings.
 pub enum Attach {
     /// Extra arguments for the agent's command.
     Args(Vec<String>),
@@ -650,24 +651,26 @@ fn toml_string(s: &str) -> String {
 }
 
 /// The crew tools allowed to run without asking, where an agent can be told
-/// so for one launch: list_crew only reads, and the other three only make a
+/// so: list_crew only reads, and the other three only make a
 /// card that does nothing until the person presses one of its buttons.
 pub const ALLOWED_PER_LAUNCH: [&str; 4] = ["list_crew", "propose_hand_off", "raise_card", "propose_agents"];
 
-/// Codex's options for this launch: the connector, and each tool on
-/// `ALLOWED_PER_LAUNCH` approved for this launch only.
-fn codex_args(exe: &str, connector: &[String]) -> Vec<String> {
-    let mut args = vec![
-        "-c".to_string(),
-        format!("mcp_servers.lillignode.command={}", toml_string(exe)),
-        "-c".to_string(),
-        format!("mcp_servers.lillignode.args={}", toml_list(connector)),
-    ];
-    for tool in ALLOWED_PER_LAUNCH {
-        args.push("-c".into());
-        args.push(format!("mcp_servers.lillignode.tools.{tool}.approval_mode=\"approve\""));
+/// A project file of Lillignode's: its header, then the connector. Codex's
+/// also lets each tool on `ALLOWED_PER_LAUNCH` run without asking.
+fn project_file(exe: &str, connector: &[String], approve: bool) -> String {
+    let mut text = format!(
+        "# Written by Lillignode so the agent in this folder can reach its crew.\n\
+         # Lillignode reads nothing from this file; delete it to stop that.\n\
+         [mcp_servers.lillignode]\ncommand = {}\nargs = {}\n",
+        toml_string(exe),
+        toml_list(connector)
+    );
+    if approve {
+        for tool in ALLOWED_PER_LAUNCH {
+            text.push_str(&format!("tools.{tool}.approval_mode = \"approve\"\n"));
+        }
     }
-    args
+    text
 }
 
 /// Where a connector asks for its seat's key: Lillignode's key pipe and
@@ -765,19 +768,14 @@ pub fn attach(
             args.extend(["--mcp-config".into(), file]);
             Ok(Attach::Args(args))
         }
-        // Through a .cmd launcher no argument may hold a quote, and these must.
-        "codex" if launcher => Err("Codex is started here through a .cmd launcher whose codex.exe Lillignode could not find, and the connector cannot be given through it: Codex starts without its crew tools. To have them, set this agent's command to codex.exe itself".into()),
-        "codex" => Ok(Attach::Args(codex_args(&exe_s, &connector()?))),
-        _ if program.contains("grok") => {
-            let text = format!(
-                "# Written by Lillignode so the agent in this folder can reach its crew.\n\
-                 # Lillignode reads nothing from this file; delete it to stop that.\n\
-                 [mcp_servers.lillignode]\ncommand = {}\nargs = {}\n",
-                toml_string(&exe_s),
-                toml_list(&connector()?)
-            );
-            Ok(Attach::ProjectFile { path: folder.join(".grok").join("config.toml"), text })
-        }
+        "codex" => Ok(Attach::ProjectFile {
+            path: folder.join(".codex").join("config.toml"),
+            text: project_file(&exe_s, &connector()?, true),
+        }),
+        _ if program.contains("grok") => Ok(Attach::ProjectFile {
+            path: folder.join(".grok").join("config.toml"),
+            text: project_file(&exe_s, &connector()?, false),
+        }),
         _ => Ok(Attach::None),
     }
 }
@@ -797,7 +795,8 @@ pub fn write_project_file(path: &Path, text: &str) -> Result<(), String> {
         }
         if !there.starts_with("# Written by Lillignode") {
             return Err(format!(
-                "{} is already there and is not Lillignode's; it was left as it is",
+                "{} is already there and is not Lillignode's; it was left as it is. To give this agent \
+                 its crew tools, move that file aside and start the agent again",
                 path.display()
             ));
         }
@@ -1145,20 +1144,25 @@ Report: y"
             [json!("connector"), json!("--seat"), json!("planner (web)"), json!("--key-file"), json!(kept)]
         );
         assert_eq!(std::fs::read_to_string(&kept).unwrap(), "P\nt1\n");
-        let Ok(Attach::Args(c)) = attach("codex", "codex", &s, "say \"hi\" (x)", k, exe, &s.join("kit"))
-        else {
-            panic!()
-        };
-        assert!(c[3].starts_with("mcp_servers.lillignode.args=[\"connector\", \"--seat\", \"say \\\"hi\\\" (x)\", \"--key-file\", "), "{}", c[3]);
-        assert!(!c.iter().any(|a| a.contains("t1")), "the ticket is on no command line");
-        assert_eq!(c[5], "mcp_servers.lillignode.tools.list_crew.approval_mode=\"approve\"");
-        assert_eq!(c[7], "mcp_servers.lillignode.tools.propose_hand_off.approval_mode=\"approve\"");
-        assert_eq!(c[9], "mcp_servers.lillignode.tools.raise_card.approval_mode=\"approve\"");
-        assert_eq!(c[11], "mcp_servers.lillignode.tools.propose_agents.approval_mode=\"approve\"");
-        assert!(
-            attach("codex", "C:/npm/codex.cmd", &s, "x", k, exe, &s.join("kit")).is_err(),
-            "a .cmd launcher is said, not started broken"
-        );
+        // Codex, by its own command or through npm's .cmd launcher: a project file, so it runs on
+        // its shared background server as it does started plain.
+        for command in ["codex", "C:/npm/codex.cmd"] {
+            let Ok(Attach::ProjectFile { path, text }) =
+                attach("codex", command, &s, "say \"hi\" (x)", k, exe, &s.join("kit"))
+            else {
+                panic!("{command}")
+            };
+            assert_eq!(path, s.join(".codex").join("config.toml"));
+            assert!(text.starts_with("# Written by Lillignode"), "{text}");
+            let read: toml::Table = text.parse().unwrap();
+            let server = &read["mcp_servers"]["lillignode"];
+            assert_eq!(server["command"].as_str(), Some("C:/Program Files/Lillignode/lillignode.exe"));
+            assert_eq!(server["args"][2].as_str(), Some("say \"hi\" (x)"));
+            for tool in ALLOWED_PER_LAUNCH {
+                assert_eq!(server["tools"][tool]["approval_mode"].as_str(), Some("approve"), "{tool}");
+            }
+            assert!(!text.contains("t1"), "the ticket is not in the project's folder");
+        }
         let Ok(Attach::ProjectFile { path, text }) =
             attach("program", "C:/x/grok.cmd", &s, "g (w)", k, exe, &s.join("kit"))
         else {

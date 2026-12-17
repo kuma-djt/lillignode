@@ -471,7 +471,7 @@ pub fn read(screen: &str) -> Question {
         if certain { context_above(lines.as_slice(), q_at) } else { context_of(&lines[q_at + 1..first]) };
     let yes: Vec<usize> =
         choices.iter().enumerate().filter(|(_, c)| is_one_time_yes(&c.1)).map(|(i, _)| i).collect();
-    let choices: Vec<Choice> = choices
+    let mut choices: Vec<Choice> = choices
         .iter()
         .zip(&details)
         .enumerate()
@@ -490,6 +490,37 @@ pub fn read(screen: &str) -> Question {
         .collect();
     let text = cut(&text);
     let folder = trust.as_ref().and_then(|(_, folder)| folder.clone());
+    // A trust menu whose footer says Enter continues (Codex 0.178.0's): its number only moves the
+    // cursor, so it is chosen as a menu with no numbers is, arrows from its cursor then Enter, which
+    // is pressed only once the cursor is seen on it.
+    let marks: Vec<usize> = lines[first..=end]
+        .iter()
+        .filter(|l| option(l).is_some())
+        .enumerate()
+        .filter(|(_, l)| l.trim_start_matches(['│', '|', '┃', ' ']).starts_with(['>', '›', '❯', '→', '▶']))
+        .map(|(i, _)| i)
+        .collect();
+    let enter_continues = lines[end + 1..]
+        .iter()
+        .map(|l| plain(l).to_lowercase())
+        .find(|l| !l.is_empty())
+        .is_some_and(|l| l.starts_with("enter continue"));
+    let cursor = match marks.as_slice() {
+        [at] if certain && trust.is_some() && enter_continues => Some(*at),
+        _ => None,
+    };
+    if let Some(cursor) = cursor {
+        choices = choices
+            .into_iter()
+            .enumerate()
+            .map(|(i, c)| {
+                let arrow: &[u8] = if i > cursor { b"\x1b[B" } else { b"\x1b[A" };
+                let mut typed = vec![arrow.to_vec(); i.abs_diff(cursor)];
+                typed.push(b"\r".to_vec());
+                Choice { typed, ..c }
+            })
+            .collect();
+    }
     let check = if certain { check_of(&context, &text, &choices) } else { String::new() };
     Question {
         certain,
@@ -499,8 +530,8 @@ pub fn read(screen: &str) -> Question {
         check,
         about: trust.is_some().then_some(TRUST_FOLDER),
         folder,
-        by_arrows: false,
-        cursor: None,
+        by_arrows: cursor.is_some(),
+        cursor,
     }
 }
 
@@ -866,9 +897,11 @@ fn read_letter_menu(lines: &[&str], last_text: usize) -> Option<Question> {
 /// and a No. The line it is asked on, counted in `above`, and the folder
 /// they name, when one is written out in full.
 fn trust_asked(above: &[&str], choices: &[(u32, String, usize)]) -> Option<(usize, Option<String>)> {
-    // Its Yes may come first or after its No (Claude Code 2.1.332 puts "No, exit" first).
-    let yes = choices.iter().any(|c| c.1.to_lowercase().starts_with("yes"));
-    let no = choices.iter().any(|c| c.1.to_lowercase().starts_with("no"));
+    // Its Yes may come first or after its No (Claude Code 2.1.332 puts "No, exit" first). Codex
+    // 0.178.0's Yes is "Trust and continue" and its No "Back to Agent Command Center".
+    let starts =
+        |words: &[&str]| choices.iter().any(|c| words.iter().any(|w| c.1.to_lowercase().starts_with(w)));
+    let (yes, no) = (starts(&["yes", "trust"]), starts(&["no", "back"]));
     if !yes || !no || choices.len() > 3 {
         return None;
     }
@@ -1178,6 +1211,29 @@ mod tests {
         assert_eq!(read(ask).about, None);
         let far = "Proceed?\n\n\n\n\n\n\n\n\n\n > 1. Yes\n   2. No\n";
         assert!(!read(far).certain);
+    }
+
+    /// Codex 0.178.0's first screen in a folder it has never seen, as the real program drew it:
+    /// its Yes is "Trust and continue" and its No goes back, with no Yes or No in either.
+    const CODEX_TRUST_0_178: &str = "\n  Folder access\n\n  C:\\work\\new-app\n\n  Trust this folder? Codex can read, edit, and run files here, subject to your permission settings. Folder settings can run code automatically, even without a model request. Continue only if\n  you trust these files. Your trust decision will be saved.\n\n\u{203a} 1. Trust and continue\n  2. Back to Agent Command Center\n\n  enter continue \u{b7} esc back \u{b7} ctrl+c quit\n";
+
+    #[test]
+    fn codexs_trust_question_with_no_yes_or_no_is_read_as_a_trust_question() {
+        let q = read(CODEX_TRUST_0_178);
+        assert!(q.certain, "{q:?}");
+        assert_eq!(q.about, Some(TRUST_FOLDER));
+        assert_eq!(q.folder.as_deref(), Some("C:\\work\\new-app"));
+        assert_eq!(
+            q.choices.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(),
+            ["Trust and continue", "Back to Agent Command Center"]
+        );
+        // Its number only moves its cursor: chosen by arrows from the cursor, then Enter.
+        assert!(q.by_arrows && q.cursor == Some(0), "{q:?}");
+        assert_eq!(q.choices[0].typed, [b"\r".to_vec()]);
+        assert_eq!(q.choices[1].typed, [b"\x1b[B".to_vec(), b"\r".to_vec()]);
+        // A menu that only goes back, with nothing to trust, is not one.
+        let other = "  Pick a folder?\n\u{203a} 1. Continue\n  2. Back\n";
+        assert_eq!(read(other).about, None);
     }
 
     /// Claude Code 2.1.332's first screen in a folder it has never seen, as

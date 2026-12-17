@@ -2033,7 +2033,7 @@
     card.append(ti, who);
     if (q && q.certain) {
       // What it asks about, then the question: both as the agent shows them. A trust question: the folder it names.
-      if (trust) { const f = h("div", "quote mono", q.folder || proj(a)); card.append(f, h("p", "d", "It asks before it reads, edits or runs anything in this folder. Its answer is kept by " + (a.kind_name || a.name) + ", not by Lillignode.")); }
+      if (trust) { const f = h("div", "quote mono", q.folder || proj(a)); card.append(f, h("p", "d", "It asks before it reads, edits or runs anything in this folder. Its answer is kept by " + (a.kind_name || a.name) + ", not by Lillignode." + (a.kind_name === "Codex" ? " Codex loads its crew tools, from .codex\\config.toml in this folder, only once you trust it." : ""))); }
       else if (q.about === "its-screen") {
         // A notice with its own buttons: its words and its buttons as it shows them. Lillignode chooses nothing in it.
         card.append(h("div", "quote", [q.text, ...(q.context || [])].join("\n")));
@@ -2059,7 +2059,8 @@
       // Its words are shown where they are read, though its options are not certain enough to offer.
       const read = q && q.text;
       if (read) card.append(h("div", "quote", [q.text, ...(q.context || [])].join("\n")));
-      card.append(h("p", "d", q && q.about === "in-its-words" ? "It asked in its own words. Answer with a message to " + a.name + "." : (a.words && !read ? a.words + ". " : "") + "Lillignode could not read its options with certainty."));
+      card.append(h("p", "d", q && q.about === "in-its-words" ? "It asked in its own words. Answer with a message to " + a.name + "."
+        : (a.words && !read ? a.words + ". " : "") + "Lillignode could not read its options with certainty."));
       const acts = h("div", "acts"); const open = btn("Open " + a.name, "pri", () => openToAnswer(a.key)); open.title = "Show " + a.name + "'s pane, ready for you to answer there"; acts.append(open); card.append(acts);
     }
     return card;
