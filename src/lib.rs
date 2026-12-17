@@ -34,6 +34,7 @@ pub mod remote;
 pub mod seat_key;
 pub mod setup;
 pub mod skill_files;
+pub mod skill_switch;
 pub mod snapshot;
 pub mod state;
 pub mod status;

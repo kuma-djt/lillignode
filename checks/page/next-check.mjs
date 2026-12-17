@@ -49,7 +49,7 @@ for (const f of ["conpty.dll", "OpenConsole.exe"]) if (EXT) {
   }
   copyFileSync(join(BUILT, f), join(ROOT, "bin", f));
 }
-for (const f of ["standin", "claude"]) copyFileSync(STANDIN, join(ROOT, "bin", f + EXT));
+for (const f of ["standin", "claude", "codex", "grok"]) copyFileSync(STANDIN, join(ROOT, "bin", f + EXT));
 const port = await freePort();
 writeFileSync(join(STATE, "config.json"), JSON.stringify({ page: true, page_can_type: true, page_can_start: true, page_settings: true, handoffs: true, connector: true, page_look: "next", hub: true, page_port: port, projects_folder: join(ROOT, "projects"), crew_talk: true }));
 const sb = join(ROOT, "bin", "standin" + EXT);
@@ -74,6 +74,8 @@ writeFileSync(join(STATE, "workspace.json"), JSON.stringify({ version: 1, focuse
   // Codex's update menu, whose heading asks nothing and which reports only "question". Only when check menu is
   // asked for by name: the scene checks count the agents.
   ...(only.includes("menu") ? [{ name: "up", command: sb, kind: "program", args: ["codex-update"], folder: join(ROOT, "w3") }] : []),
+  // A Codex and a Grok Build by name, for the check of their own settings files. Only when check skillkinds is asked for.
+  ...(only.includes("skillkinds") ? [["cx", "codex", "codex"], ["gk", "grok", "program"]].map(([name, program, kind]) => ({ name, command: join(ROOT, "bin", program + EXT), kind, args: ["echo"], folder: join(ROOT, "w3") })) : []),
   // Prints 300 lines, then echoes: far more than its screen holds (check scroll).
   { name: "st", command: sb, kind: "program", args: ["stream", "300"], folder: join(ROOT, "w4") },
 ] }));
@@ -210,6 +212,7 @@ const hubAt = async (width, query = "") => {
   await send("Page.navigate", { url: url + "hub" + query }); await sleep(3500);
 };
 const backToPage = async () => { await send("Emulation.setDeviceMetricsOverride", { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false }); await send("Page.navigate", { url }); await sleep(3500); await ev(LEAVE); };
+const pickTab = (kind) => ev(`(async () => { const t = document.querySelector('.tab[data-kind=' + JSON.stringify(${JSON.stringify(kind)}) + ']'); if (t) t.click(); await new Promise((d) => setTimeout(d, 400)); return !!t; })()`);
 // Visible words: what a person reads on the hub as it opens, at 1400 wide.
 const hubWords = () => ev(`(document.body.innerText.match(/\\S+/g) || []).filter((w) => /[\\p{L}\\p{N}]/u.test(w)).length`);
 await ev(LEAVE);
@@ -1569,7 +1572,8 @@ await test("about3: on the hub, a section's own command is typed into the agent'
 // ---------- a skill, opened, edited and copied from the hub ----------
 // tr's tidy skill (made by the about check above) opens beside its list; on a phone it is the screen, with Back.
 const TIDY = join(ROOT, "w2", ".claude", "skills", "tidy", "SKILL.md");
-const trKey = () => ev(`fetch('state', { cache: 'no-store' }).then((r) => r.json()).then((g) => g.state.agents.find((x) => x.name === 'tr').key)`);
+const agentKey = (name) => ev(`fetch('state', { cache: 'no-store' }).then((r) => r.json()).then((g) => (g.state.agents.find((x) => x.name === ${JSON.stringify(name)}) || {}).key)`);
+const trKey = () => agentKey("tr");
 const openTidy = `(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms));
   const find = () => [...document.querySelectorAll('#right button.it.opens')].find((b) => b.querySelector('.nm').textContent === 'tidy');
   for (let i = 0; i < 40 && !find(); i++) await wait(150); const row = find();
@@ -2332,21 +2336,211 @@ const HUB_STAGE = {
 for (const w of [1400, 520, 320]) {
   await test("hubstage" + w + ": the hub drawn on readings at " + w + " wide, no sideways scroll, orange and teal only where they mean", async () => {
     await ev(`sessionStorage.setItem('patch', ${JSON.stringify(JSON.stringify(HUB_STAGE))})`);
-    await hubAt(w);
+    await hubAt(w, "?tab=Claude%20Code");
     await ev(`(() => { const r = [...document.querySelectorAll('.seat')].find((x) => x.querySelector('.nm').textContent === 'tr'); r.querySelector('.pickme').click(); })()`); await sleep(200);
     await ev(`(() => { const r = [...document.querySelectorAll('.seat')].find((x) => x.querySelector('.nm').textContent === 'tr'); r.querySelector('button.mchip').click(); })()`); await sleep(300);
     const sw = await ev(`[...document.querySelectorAll('.under .btn')].some((b) => b.textContent === 'Switch now')`);
     await picture("hubpick-" + w + ".png", { captureBeyondViewport: true });
+    const next = await ev(`!!document.querySelector('.mchip .nx')`), hooks = await ev(`document.querySelector('[data-section=inv-hooks] .n').textContent.includes('?')`);
+    const hued = [await ev(HUE_CHECK)];
+    await pickTab("Codex"); const setup = await ev(`!!document.querySelector('.seat.missing')`); hued.push(await ev(HUE_CHECK));
+    await pickTab("Grok Build");
     await ev(`[...document.querySelectorAll('.seat .btn')].find((b) => b.textContent === 'Answer').click()`); await sleep(300);
     const r = await ev(`(() => { try { return ({ sw: document.documentElement.scrollWidth, iw: window.innerWidth, old: !!document.querySelector('.ub.old .refresh'), pace: document.querySelectorAll('.tr u').length,
-      next: !!document.querySelector('.mchip .nx'), switch: ${sw},
-      own: document.querySelectorAll('.ownbtn').length, setup: !!document.querySelector('.seat.missing'), unknownHooks: document.querySelector('[data-section=inv-hooks] .n').textContent.includes('?') }); } catch (e) { return { err: String(e), left: document.getElementById('left').innerText.slice(0, 300) }; } })()`);
-    const hues = await ev(HUE_CHECK);
+      next: ${next}, switch: ${sw}, own: document.querySelectorAll('.ownbtn').length, setup: ${setup}, unknownHooks: ${hooks} }); } catch (e) { return { err: String(e), left: document.getElementById('left').innerText.slice(0, 300) }; } })()`);
+    hued.push(await ev(HUE_CHECK)); const hues = hued.filter(Boolean).join(" ");
     await picture("hubstage-" + w + ".png", { captureBeyondViewport: true });
     await ev(`sessionStorage.removeItem('patch')`); await backToPage();
     return [r.sw <= r.iw && r.old && r.pace >= 3 && r.next && r.switch && r.own === 2 && r.setup && r.unknownHooks && !hues, JSON.stringify(r) + (hues ? " hues: " + hues : "")];
   });
 }
+// One equal tab for each program, in the order its first seat was added: its seats' signs, its plan's left and
+// when that resets, or Unknown. The tab picked shows that program's seats and things alone, its sections in one order.
+const tabsNow = `[...document.querySelectorAll('#tabs .tab')].map((t) => t.dataset.kind)`;
+const TABS_STAGE = { ...HUB_STAGE, hub: { ...HUB_STAGE.hub, plans: HUB_STAGE.hub.plans.map((p) => (p.kind_name === "Grok Build" ? { vendor: "xAI", kind_name: "Grok Build", known: false, why: "It writes it nowhere Lillignode reads", windows: [] } : p)),
+  inventories: ["tr", "claude-2", "ask", "st"].map((agent) => ({ agent, sections: ["skills", "plugins", "hooks", "servers", "tasks"].map((id) => ({ id, title: { skills: "Skills", plugins: "Plugins", hooks: "Hooks", servers: "Tool servers", tasks: "Scheduled tasks" }[id], read_from: "its files", problem: null, count: 2, state: "read",
+    items: [{ name: "shared-" + id, whose: "its own folder", what: "", tag: "Everywhere" }, { name: agent + "-" + id, whose: "this project", what: "", tag: "This project" }] })) })) } };
+const stageTabs = () => ev(`localStorage.removeItem('hub-shut'); sessionStorage.setItem('patch', ${JSON.stringify(JSON.stringify(TABS_STAGE))})`);
+await test("tabs: one equal tab per program, in the order added, with its seats, its plan left and its reset; each opens the same five kinds", async () => {
+  await stageTabs();
+  const out = {};
+  for (const w of [1440, 1100, 390]) {
+    await hubAt(w);
+    out[w] = await ev(`(() => { const tabs = [...document.querySelectorAll('#tabs .tab')], box = tabs.map((t) => t.getBoundingClientRect());
+      return { kinds: ${tabsNow}, words: tabs.map((t) => t.innerText.replace(/\\s+/g, ' ')), signs: tabs.map((t) => [...t.querySelectorAll('.sg')].map((s) => s.title)),
+        equal: new Set(box.map((b) => Math.round(b.width) + 'x' + Math.round(b.height))).size === 1, rows: new Set(box.map((b) => Math.round(b.top))).size,
+        on: tabs.filter((t) => t.getAttribute('aria-selected') === 'true').length, sw: document.documentElement.scrollWidth <= innerWidth,
+        under: document.querySelector('.hhead').getBoundingClientRect().bottom <= box[0].top && box[box.length - 1].bottom <= document.querySelector('#shown').getBoundingClientRect().top }; })()`);
+    out[w].hues = await ev(HUE_CHECK);
+    await picture("setup-tabs-" + w + ".png", { captureBeyondViewport: true });
+  }
+  await hubAt(1440); out.pages = {};
+  for (const kind of ["Claude Code", "Grok Build", "Codex"]) {
+    await pickTab(kind);
+    out.pages[kind] = await ev(`({ sections: [...document.querySelectorAll('#right section.sec')].filter((s) => s.dataset.section !== 'files').map((s) => s.dataset.section).sort(),
+      first: [...document.querySelectorAll('#right .mcol')].map((c) => c.querySelector('section').dataset.section), seats: [...document.querySelectorAll('.seat .nm')].map((x) => x.textContent),
+      skills: [...document.querySelectorAll('[data-section=inv-skills] .it .nm')].map((x) => x.textContent), href: location.search })`);
+    if (kind !== "Claude Code") await picture("setup-tab-" + kind.split(" ")[0].toLowerCase() + "-1440.png");
+  }
+  await ev("location.reload()"); await sleep(3500);
+  out.reloaded = await ev(`document.querySelector('.tab[aria-selected=true]').dataset.kind`);
+  await ev(`sessionStorage.removeItem('patch')`); await backToPage();
+  const want = ["program", "Grok Build", "Claude Code", "Codex"], word = (w, k) => out[w].words[want.indexOf(k)];
+  const good = [1440, 1100, 390].every((w) => JSON.stringify(out[w].kinds) === JSON.stringify(want) && out[w].equal && out[w].on === 1 && out[w].sw && out[w].under && !out[w].hues && out[w].rows === (w === 390 ? 4 : 1)
+      && word(w, "Claude Code").includes(out.pages["Claude Code"].seats.length + " seats 38% left resets ") && /1 seat 45% left resets /.test(word(w, "Codex")) && /Plan: Unknown/.test(word(w, "Grok Build")) && out[w].signs[1].includes("Needs you"))
+    && Object.values(out.pages).every((p) => JSON.stringify(p.sections) === JSON.stringify(["inv-hooks", "inv-plugins", "inv-servers", "inv-skills", "inv-tasks"]) && JSON.stringify(p.first) === JSON.stringify(["inv-skills", "inv-plugins", "inv-hooks"]))
+    && ["claude-2", "tr"].every((n) => out.pages["Claude Code"].seats.includes(n)) && !out.pages["Claude Code"].seats.includes("ask") && JSON.stringify(out.pages["Claude Code"].skills.sort()) === '["claude-2-skills","shared-skills","tr-skills"]'
+    && JSON.stringify(out.pages["Grok Build"].seats) === '["ask"]' && out.reloaded === "Codex";
+  return [good, JSON.stringify(out)];
+});
+// Turning a skill off and on goes through a card that says the change, when, and what else it touches; Undo puts it
+// back. Claude Code's skill is moved out of its folder; Codex's and Grok Build's is one value in their settings file.
+const until = async (expression, ms = 12000) => { for (const end = Date.now() + ms; Date.now() < end; await sleep(100)) if (await ev(expression)) return true; return false; };
+const rowNamed = (name) => `[...document.querySelectorAll('#right .itr')].find((r) => r.querySelector('.nm').textContent === ${JSON.stringify(name)})`;
+const switchSeen = (name) => ev(`(() => { const r = ${rowNamed(name)}, c = document.querySelector('.pane .card'), p = document.querySelector('.pane .phead .sw'); return { row: !!r, on: r && r.querySelector('.sw').getAttribute('aria-checked'), word: !!r && !!r.querySelector('.offw'), pane: p && p.getAttribute('aria-checked'),
+  card: c && c.innerText, tag: c && (c.querySelector('.tag') || {}).textContent, add: c && [...c.querySelectorAll('.dl.add')].map((x) => x.innerText), del: c && [...c.querySelectorAll('.dl.del')].map((x) => x.innerText), receipt: (document.querySelector('.pane .rcpt') || {}).innerText || '', wide: document.documentElement.scrollWidth > innerWidth }; })()`);
+const pressSwitch = async (name) => { await until(`!!${rowNamed(name)}`); await ev(`${rowNamed(name)}.querySelector('.sw').click()`); await until(`!!document.querySelector('.pane .card .pacts')`); };
+const pressFor = async (words, then) => { await ev(`[...document.querySelectorAll('.pane button')].find((x) => x.textContent === ${JSON.stringify(words)}).click()`); return until(then); };
+const paneIs = (on) => `(() => { const s = document.querySelector('.pane .phead .sw'); return !!s && s.getAttribute('aria-checked') === '${on}' && !document.querySelector('.pane .card'); })()`;
+await test("skillswitch: a skill is turned off and on behind a card, its folder held while it is off, with Undo", async () => {
+  mkdirSync(dirname(TIDY), { recursive: true }); writeFileSync(TIDY, "Tidy skill.\n");
+  const q = "?seat=" + await trKey(), out = {}, there = () => existsSync(TIDY);
+  await hubAt(1440, q); await pressSwitch("tidy");
+  out.card = await switchSeen("tidy"); out.untouched = there(); await picture("skill-off-1440.png");
+  out.cancelled = await pressFor("Cancel", paneIs(true)) && there();
+  await pressSwitch("tidy"); out.went = await pressFor("Turn off", paneIs(false)); out.off = await switchSeen("tidy"); out.gone = !there();
+  await picture("skill-is-off-1440.png");
+  // The hub's own next readings say the same, and so does a new visit at the same address.
+  await sleep(9000); out.later = await switchSeen("tidy");
+  await ev(`location.reload()`); await until(paneIs(false)); out.again = await switchSeen("tidy");
+  await pressSwitch("tidy"); out.back = await pressFor("Turn on", paneIs(true)); out.on = await switchSeen("tidy"); out.returned = there() && readFileSync(TIDY, "utf8");
+  out.undone = await pressFor("Undo", paneIs(false)) && !there();
+  await pressSwitch("tidy"); await pressFor("Turn on", paneIs(true));
+  // A reload at once, before Lillignode has read the folders again: the list still says what was done.
+  await ev(`location.reload()`); await until(`!!${rowNamed("tidy")} && !!document.querySelector('.pane .phead .sw')`); out.atOnce = await switchSeen("tidy");
+  await hubAt(390, q); await pressSwitch("tidy"); out.phone = await switchSeen("tidy"); await picture("skill-off-390.png");
+  await backToPage();
+  const good = /Turn off tidy/.test(out.card.card) && /From[\s\S]*tidy[\s\S]*To[\s\S]*held/.test(out.card.card) && /Grok Build reads this folder too/.test(out.card.card) && /next turn/.test(out.card.card) && out.card.tag === "This project" && out.untouched && out.cancelled
+    && out.went && out.gone && [out.off, out.later, out.again].every((x) => x.row && x.on === "false" && x.word && x.pane === "false") && /Turned off tidy/.test(out.off.receipt)
+    && out.back && out.on.on === "true" && !out.on.word && out.returned === "Tidy skill.\n" && out.undone && there() && out.atOnce.on === "true" && out.atOnce.pane === "true" && /Turn off tidy/.test(out.phone.card) && !out.phone.wide;
+  return [good, JSON.stringify(out)];
+});
+await test("skillkinds: Codex's and Grok Build's skills are turned off in their own settings file, one value changed, and back", async () => {
+  if (!only.includes("skillkinds")) return [null, "it needs two more agents: run it by name: node checks/page/next-check.mjs <pictures> skillkinds"];
+  const out = {}, kinds = { cx: [".agents", "not-a-real-codex-home", "enabled = false"], gk: [".grok", "not-a-real-grok-home", 'disabled = ["tidy"]'] };
+  for (const [name, [own, home, line]] of Object.entries(kinds)) {
+    const md = join(ROOT, "w3", own, "skills", "tidy", "SKILL.md"), file = join(ROOT, home, "config.toml"), before = '# mine\nkey = "not-shown"\n';
+    mkdirSync(dirname(md), { recursive: true }); writeFileSync(md, "---\nname: tidy\n---\nTidy skill.\n"); mkdirSync(dirname(file), { recursive: true }); writeFileSync(file, before);
+    const q = "?seat=" + await agentKey(name), o = out[name] = {};
+    await hubAt(1440, q); await pressSwitch("tidy"); o.card = await switchSeen("tidy"); o.untouched = readFileSync(file, "utf8") === before;
+    await picture("skill-off-" + name + "-1440.png");
+    o.went = await pressFor("Turn off", paneIs(false)); o.off = await switchSeen("tidy"); o.file = readFileSync(file, "utf8");
+    await sleep(9000); o.later = await switchSeen("tidy");
+    o.undone = await pressFor("Undo", paneIs(true)) && readFileSync(file, "utf8") === before;
+    await pressSwitch("tidy"); await pressFor("Turn off", paneIs(false)); await pressSwitch("tidy"); o.back = await pressFor("Turn on", paneIs(true)) && !readFileSync(file, "utf8").includes(line);
+    await hubAt(390, q); await pressSwitch("tidy"); o.phone = await switchSeen("tidy"); await picture("skill-off-" + name + "-390.png");
+    o.good = o.card.tag === "Everywhere" && /for every project, not this one alone/.test(o.card.card) && /when it starts/.test(o.card.card) && o.card.add.some((l) => l.includes(line)) && !o.card.del.length && !/not-shown/.test(o.card.card) && o.untouched
+      && o.went && o.file.startsWith(before) && o.file.includes(line) && existsSync(md) && [o.off, o.later].every((x) => x.on === "false" && x.word) && o.undone && o.back && !o.phone.wide;
+  }
+  await backToPage(); return [out.cx.good && out.gk.good, JSON.stringify(out)];
+});
+// A new skill: typed, reviewed as the whole file, then made; nothing is written before that, and Undo takes it away.
+await test("skillmake: a new skill is typed, reviewed as a whole file and made, here or Everywhere, and Undo takes it away", async () => {
+  const q = "?seat=" + await trKey(), out = {}, here = join(ROOT, "w2", ".claude", "skills", "check-links", "SKILL.md"), every = join(CLAUDE_HOME, "skills", "check-links", "SKILL.md");
+  const says = "Use before a release: check each link.\nOpen every link and note the ones that fail.\n";
+  const start = async () => { await until(`!!document.querySelector('[aria-label="New skill"]')`); await ev(`document.querySelector('[aria-label="New skill"]').click()`); await until(`!!document.querySelector('.fresh textarea')`); };
+  const type = (name) => ev(`(() => { for (const [s, v] of [['.fresh input[type=text]', ${JSON.stringify(name)}], ['.fresh textarea', ${JSON.stringify(says)}]]) { const t = document.querySelector(s); t.focus(); t.value = v; t.dispatchEvent(new Event('input', { bubbles: true })); } })()`);
+  const form = () => ev(`(() => { const n = document.querySelector('.fresh input[type=text]'), t = document.querySelector('.fresh textarea'), c = document.querySelector('.pane .card'); return { name: n && n.value, says: t && t.value, focus: document.activeElement.tagName, where: [...document.querySelectorAll('.seg label')].map((l) => l.textContent + (l.querySelector('input').checked ? '*' : '')), why: (document.querySelector('.fresh .st.cant') || {}).textContent, card: c && c.innerText, tag: c && c.querySelector('.tag').textContent, wide: document.documentElement.scrollWidth > innerWidth }; })()`);
+  await hubAt(1440, q); await start(); out.empty = await form();
+  await type("check links"); await pressFor("Review it", `!!document.querySelector('.fresh .st.cant')`); out.refused = await form();
+  await type("check-links"); await sleep(7000); out.kept = await form(); await picture("skill-new-1440.png");
+  await ev(`location.reload()`); await until(`!!document.querySelector('.fresh textarea')`); out.again = await form();
+  await pressFor("Review it", `!!document.querySelector('.pane .card')`); out.card = await form(); out.untouched = !existsSync(here); await picture("skill-make-1440.png");
+  out.made = await pressFor("Make it", `!!document.querySelector('.pane .ptext')`); out.file = existsSync(here) && readFileSync(here, "utf8"); out.listed = await until(`!!${rowNamed("check-links")}`); await picture("skill-made-1440.png");
+  out.undone = await pressFor("Undo", `!document.querySelector('.pane')`) && !existsSync(here); out.unlisted = await until(`!${rowNamed("check-links")}`);
+  await hubAt(390, q); await start(); await type("check-links"); await ev(`[...document.querySelectorAll('.seg label')].find((l) => l.textContent === 'Everywhere').click()`); await sleep(300); out.phone = await form(); await picture("skill-new-390.png");
+  await pressFor("Review it", `!!document.querySelector('.pane .card')`); out.phoneCard = await form(); await picture("skill-make-390.png");
+  out.phoneMade = await pressFor("Make it", `!!document.querySelector('.pane .ptext')`) && existsSync(every); await pressFor("Undo", `!document.querySelector('.pane')`); out.everyGone = !existsSync(every);
+  await backToPage();
+  const good = out.empty.focus === "INPUT" && /\*$/.test(out.empty.where[0]) && (out.empty.where.length > 2 || out.empty.where[0] === "This project*") && out.empty.where.at(-1) === "Everywhere" && /letters, digits/.test(out.refused.why) && [out.kept, out.again].every((x) => x.name === "check-links" && x.says === says) && out.kept.focus === "TEXTAREA" && !out.kept.why
+    && /Make check-links/.test(out.card.card) && out.card.tag === "This project" && /next turn/.test(out.card.card) && /Grok Build reads this folder too/.test(out.card.card) && out.untouched
+    && out.made && out.file === '---\nname: check-links\ndescription: "Use before a release: check each link."\n---\n\n' + says && out.listed && out.undone && out.unlisted
+    && out.phone.where.at(-1) === "Everywhere*" && out.phoneCard.tag === "Everywhere" && !out.phone.wide && !out.phoneCard.wide && out.phoneMade && out.everyGone;
+  return [good, JSON.stringify(out)];
+});
+// On a phone an open thing is the whole page. Back, its button or the phone's own, returns the head, the tabs and the
+// place in the list. At a desk the head and the tabs stay.
+await test("openphone: on a phone an open thing hides the head and the tabs, and Back returns them and the place in the list", async () => {
+  if (!existsSync(TIDY)) { mkdirSync(dirname(TIDY), { recursive: true }); writeFileSync(TIDY, "Tidy skill.\n"); }
+  const q = "?tab=Claude%20Code&seat=" + await trKey(), out = {};
+  const seen = `(() => { const on = (s) => { const e = document.querySelector(s); return !!e && e.getClientRects().length > 0; }; return { head: on('.hdr'), find: on('.hhead'), tabs: on('#tabs'), usage: on('#foot'), pane: on('.pane'), at: Math.round(scrollY), focus: (document.activeElement.dataset.id || '').slice(0, 3), tab: (document.querySelector('.tab[aria-selected=true]') || { dataset: {} }).dataset.kind, wide: document.documentElement.scrollWidth > innerWidth }; })()`;
+  await hubAt(390, q);
+  for (const how of ["button", "phone"]) {
+    await ev(`[...document.querySelectorAll('#right button.it.opens')].find((b) => b.querySelector('.nm').textContent === 'tidy').scrollIntoView({ block: 'center' })`); await sleep(200);
+    const from = await ev(seen); await ev(openTidy); const open = await ev(seen);
+    if (how === "button") { await picture("setup-open-390.png"); await ev(`document.querySelector('.pane .back').click()`); } else await ev(`history.back()`);
+    for (let i = 0; i < 40 && await ev(`!!document.querySelector('.pane')`); i++) await sleep(100);
+    await sleep(300); out[how] = { from, open, back: await ev(seen) };
+  }
+  await hubAt(1440, q); await ev(openTidy); out.desk = await ev(seen);
+  await backToPage();
+  const good = ["button", "phone"].every((k) => { const { from, open, back } = out[k];
+    return from.head && from.tabs && from.at > 100 && open.pane && !open.head && !open.find && !open.tabs && !open.usage && !open.wide && back.head && back.find && back.tabs && back.usage && !back.pane && Math.abs(back.at - from.at) <= 1 && back.focus === "sk:" && back.tab === "Claude Code"; })
+    && out.desk.pane && out.desk.head && out.desk.tabs;
+  return [good, JSON.stringify(out)];
+});
+// The tabs are put in another order by dragging, with a mouse or a held finger, and by Shift and an arrow. The order is
+// kept in Lillignode's own folder (read back here; a unit test reads it as a new start does), and by every page.
+const tabSpot = (kind) => ev(`(() => { const b = document.querySelector('.tab[data-kind=' + JSON.stringify(${JSON.stringify(kind)}) + ']').getBoundingClientRect(); return { x: b.x + b.width / 2, y: b.y + b.height / 2 }; })()`);
+const keptTabs = () => { const f = join(STATE, "hub-tabs.json"); return existsSync(f) ? JSON.parse(readFileSync(f, "utf8")) : null; };
+await test("taborder: tabs are dragged, or moved with Shift and an arrow, into an order that is kept and said", async () => {
+  await stageTabs(); await hubAt(1440);
+  const out = { before: await ev(tabsNow) };
+  const mouseTo = (type, at, buttons = 1) => send("Input.dispatchMouseEvent", { type, x: at.x, y: at.y, button: type === "mouseMoved" ? "none" : "left", buttons, clickCount: 1 });
+  const codex = await tabSpot("Codex"), first = await tabSpot("program");
+  await mouseTo("mouseMoved", codex, 0); await mouseTo("mousePressed", codex);
+  for (const t of [0.1, 0.4, 0.7, 1]) { await mouseTo("mouseMoved", { x: codex.x + (first.x - codex.x) * t, y: codex.y + 6 * t }); await sleep(60); }
+  out.lifted = await ev(`({ el: (document.querySelector('.tab.lifted') || { dataset: {} }).dataset.kind, others: [...document.querySelectorAll('.tab:not(.lifted)')].every((t) => /translate\\((?!0px, 0px)/.test(t.style.transform)) })`);
+  // The hub reads Lillignode again while the tab is held: it stays held.
+  await sleep(3500); out.stillLifted = await ev(`!!document.querySelector('.tab.lifted')`);
+  await picture("setup-reorder-1440.png");
+  await mouseTo("mouseReleased", first, 0); await sleep(900);
+  out.dragged = await ev(tabsNow); out.kept = keptTabs();
+  out.shown = await ev(`({ tab: document.querySelector('.tab[aria-selected=true]').dataset.kind, left: document.querySelectorAll('.tab.lifted, .tabs.moving').length, said: document.getElementById('said').textContent })`);
+  // Esc puts a held tab back, and letting go after it picks nothing.
+  const grok = await tabSpot("Grok Build"), at0 = await tabSpot("Codex");
+  await mouseTo("mousePressed", grok); await mouseTo("mouseMoved", at0); await sleep(60); await key("Escape", "Escape", 27); await sleep(200); await mouseTo("mouseReleased", at0, 0); await sleep(300);
+  out.esc = await ev(tabsNow); out.escTab = await ev(`document.querySelector('.tab[aria-selected=true]').dataset.kind`);
+  // By the keyboard: an arrow goes to the next tab; Shift and an arrow moves the one in hand, which keeps the keyboard.
+  const arrow = async (k, modifiers) => { for (const type of ["keyDown", "keyUp"]) await send("Input.dispatchKeyEvent", { type, key: k, code: k, windowsVirtualKeyCode: k === "ArrowLeft" ? 37 : 39, modifiers }); await sleep(500); };
+  await ev(`document.querySelector('.tab[aria-selected=true]').focus()`);
+  await arrow("ArrowLeft", 0); out.arrow = await ev(`({ tab: document.querySelector('.tab[aria-selected=true]').dataset.kind, focus: document.activeElement.dataset.kind })`);
+  await arrow("ArrowRight", 8); out.keys = await ev(tabsNow); out.keyFocus = await ev(`document.activeElement.dataset.kind`);
+  out.keySaid = await ev(`document.getElementById('said').textContent`); out.live = await ev(`document.getElementById('said').getAttribute('role')`);
+  await arrow("ArrowLeft", 8); await arrow("ArrowLeft", 8); out.edge = await ev(tabsNow);
+  // A new visit, and the phone: the same order. A finger holds a tab before it moves.
+  await hubAt(390); out.phone = await ev(tabsNow);
+  await ev(`document.getElementById('tabs').scrollIntoView({ block: 'start' })`); await sleep(200);
+  await send("Emulation.setTouchEmulationEnabled", { enabled: true });
+  const touch = (type, at) => send("Input.dispatchTouchEvent", { type, touchPoints: at ? [{ x: at.x, y: at.y }] : [] });
+  const a = await tabSpot("Codex"), b = await tabSpot("Claude Code");
+  await touch("touchStart", a); await sleep(500); for (const t of [0.3, 0.7, 1]) { await touch("touchMove", { x: a.x, y: a.y + (b.y - a.y) * t }); await sleep(80); }
+  await picture("setup-reorder-390.png");
+  await touch("touchEnd"); await sleep(900); out.finger = await ev(tabsNow);
+  // A swipe that does not hold first scrolls, and moves nothing.
+  const c = await tabSpot("Codex"); await touch("touchStart", c); await touch("touchMove", { x: c.x, y: c.y - 60 }); await touch("touchMove", { x: c.x, y: c.y - 120 }); await touch("touchEnd"); await sleep(500); out.swipe = await ev(tabsNow);
+  await send("Emulation.setTouchEmulationEnabled", { enabled: false });
+  out.forged = await ev(`fetch('tabs', { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: 'not-the-token', order: ['x'] }) }).then((r) => r.status)`);
+  rmSync(join(STATE, "hub-tabs.json"), { force: true });
+  await ev(`sessionStorage.removeItem('patch')`); await backToPage();
+  const is = (x, ...want) => JSON.stringify(x) === JSON.stringify(want);
+  const good = is(out.before, "program", "Grok Build", "Claude Code", "Codex") && out.lifted.el === "Codex" && out.lifted.others && out.stillLifted
+    && is(out.dragged, "Codex", "program", "Grok Build", "Claude Code") && is(out.kept, ...out.dragged) && out.shown.tab === "program" && !out.shown.left && /^Codex moved to place 1 of 4\.$/.test(out.shown.said)
+    && is(out.esc, ...out.dragged) && out.escTab === "program" && out.arrow.tab === "Codex" && out.arrow.focus === "Codex" && is(out.keys, "program", "Codex", "Grok Build", "Claude Code") && out.keyFocus === "Codex"
+    && /^Codex moved to place 2 of 4\.$/.test(out.keySaid) && out.live === "status" && is(out.edge, ...out.dragged) && is(out.phone, ...out.dragged)
+    && is(out.finger, "program", "Grok Build", "Claude Code", "Codex") && is(out.swipe, ...out.finger) && out.forged === 403;
+  return [good, JSON.stringify(out)];
+});
 // A fourth kind, added to the table and nothing else: Pebble, whose row says spark, small and large, /use live, skills only.
 const PEBBLE = { name: "Pebble", command: "pebble", vendor: null, shape: "spark", state: "screen", questions: true, login: null, banner: false,
   model: { at_start: true, names: ["small", "large"], live: "/use", resumes: false, read_from: null }, windows: null, tokens: null, inventory: [{ id: "skills", command: "/skills" }] };
@@ -2354,7 +2548,7 @@ await test("pebble: a fourth kind added as a row is drawn and offered what its r
   const stage = { table: [PEBBLE], agents: { b: { kind_name: "Pebble", model: "large", model_name: "large" } },
     hub: { cost_on: true, plans: [], projects: [], inventories: [{ agent: "b", sections: [{ id: "skills", title: "Skills", read_from: "its skills folders", problem: null, count: 1, items: [{ name: "tidy", whose: "this project", what: "" }] }] }] } };
   await ev(`sessionStorage.setItem('patch', ${JSON.stringify(JSON.stringify(stage))})`);
-  await hubAt(1400);
+  await hubAt(1400, "?tab=Pebble");
   const r = await ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); const out = {}; try {
     const seat = () => [...document.querySelectorAll('.seat')].find((x) => x.querySelector('.nm').textContent === 'b');
     const t = document.createElement('template'); t.innerHTML = window.LG_SIGNS.PROG.spark.trim(); out.shape = seat().querySelector('.ico svg').outerHTML === t.content.firstChild.outerHTML;
@@ -2384,7 +2578,7 @@ await test("skillstates: rows keep their tags, and can't read, none found, none 
       { id: "servers", title: "Tool servers", read_from: "", problem: null, count: 1, state: "waits_for_trust", items: [{ name: "docs", whose: "this project", what: "waits for your approval", tag: "This project", waits_for_trust: true }] },
       { id: "tasks", title: "Scheduled tasks", read_from: "", problem: "Its tasks file could not be read.", count: null, items: [], state: "cant_read" }] }] } };
   await ev(`sessionStorage.setItem('patch', ${JSON.stringify(JSON.stringify(stage))})`);
-  await hubAt(1440);
+  await hubAt(1440, "?tab=Grok%20Build");
   const r = await ev(`(() => { const part = (id) => document.querySelector('[data-section=inv-' + id + ']');
     const st = (id) => [...(part(id) || document).querySelectorAll('[data-state]')].map((x) => x.dataset.state + ':' + x.innerText.replace(/\\s+/g, ' ').trim());
     return { tags: [...document.querySelectorAll('#right .it .tag')].map((t) => t.textContent), plugins: st('plugins'), hooks: st('hooks'), servers: st('servers'), tasks: st('tasks') }; })()`);
@@ -2409,7 +2603,7 @@ await test("onestate: a section one seat cannot read shows Can't read alone, wit
   await ev(`sessionStorage.setItem('patch', ${JSON.stringify(JSON.stringify(stage))})`);
   const seen = {};
   for (const w of [1440, 420]) {
-    await hubAt(w);
+    await hubAt(w, "?tab=Grok%20Build");
     seen[w] = await ev(`(() => { const part = (id) => document.querySelector('[data-section=inv-' + id + ']');
       const over = (x, y) => { const p = x.getBoundingClientRect(), q = y.getBoundingClientRect(); return p.width > 0 && q.width > 0 && p.left < q.right && q.left < p.right && p.top < q.bottom && q.top < p.bottom; };
       const one = (id) => { const s = part(id); if (!s) return null; const st = [...s.querySelectorAll('[data-state]')].map((x) => x.dataset.state);
@@ -2470,7 +2664,7 @@ for (const w of [1400, 520, 320]) {
 for (const w of [1100, 1440, 2560]) {
   await test("hubB" + w + ": the layout at " + w + " wide: cards with a word each, plans side by side, tokens and no Cost, things in columns", async () => {
     await ev(`sessionStorage.setItem('patch', ${JSON.stringify(JSON.stringify(HUB_STAGE))})`);
-    await hubAt(w);
+    await hubAt(w, "?tab=Claude%20Code");
     const r = await ev(`(() => { const out = { sw: document.documentElement.scrollWidth, iw: window.innerWidth }; try {
       out.main = Math.round(document.querySelector('main.hub').getBoundingClientRect().width);
       const cards = [...document.querySelectorAll('.seats > .seat')];
@@ -2580,7 +2774,7 @@ await test("oneuse: Usage has one view, with no Glance and Detail switch", async
 // when another section closes or opens.
 await test("colkeep: a section keeps its column when another closes or opens", async () => {
   await ev(`localStorage.removeItem('hub-shut'); sessionStorage.setItem('patch', ${JSON.stringify(JSON.stringify(HUB_STAGE))})`);
-  await hubAt(1440);
+  await hubAt(1440, "?tab=Claude%20Code");
   const r = await ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); const out = {}; try {
     const where = () => Object.fromEntries([...document.querySelectorAll('#right section.sec')].map((s) => [s.dataset.section, Math.round(s.getBoundingClientRect().left)]));
     const flip = async (id) => { document.querySelector('[data-section="' + id + '"] .tg').click(); await wait(300); };
@@ -2601,7 +2795,7 @@ await test("colkeep: a section keeps its column when another closes or opens", a
 // that: its text, its selection and the keyboard. b is given Codex's row, so its model is typed.
 await test("hubtext: a hub text box keeps its text, its selection and the keyboard across the hub's readings", async () => {
   await ev(`localStorage.removeItem('hub-shut'); sessionStorage.setItem('patch', ${JSON.stringify(JSON.stringify({ agents: { b: { kind_name: "Codex" } } }))})`);
-  await hubAt(1400);
+  await hubAt(1400, "?tab=Codex");
   try {
     const opened = await ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms));
       const seat = [...document.querySelectorAll('.seat')].find((x) => (x.querySelector('.nm') || {}).textContent === 'b');

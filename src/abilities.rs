@@ -233,11 +233,11 @@ pub fn none_of_its_own(kind_name: &str, section: &str) -> Option<&'static str> {
 
 /// Every section an inventory shows, in order, read or not.
 pub const SECTIONS: &[(&str, &str, &str)] = &[
-    ("plugins", "Plugins", "its settings and installed plugins"),
     ("skills", "Skills", "its skills folders"),
+    ("plugins", "Plugins", "its settings and installed plugins"),
     ("hooks", "Hooks", "its settings files"),
-    ("tasks", "Scheduled tasks", "its scheduled-tasks folder and this project's workflows"),
     ("servers", "Tool servers", "its settings files"),
+    ("tasks", "Scheduled tasks", "its scheduled-tasks folder and this project's workflows"),
 ];
 
 /// A program's file name, without folder or extension, in lower case:
@@ -332,6 +332,7 @@ impl Kind {
         json!({
             "name": self.name,
             "command": self.command,
+            "makes_skills": !crate::skill_files::roots(self.name, std::path::Path::new(""), None).is_empty(),
             "vendor": self.vendor,
             "shape": self.shape,
             "login": self.login,

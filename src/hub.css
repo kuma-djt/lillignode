@@ -14,6 +14,7 @@
   --xs:400 11px/16px var(--ui); --sm:400 12px/18px var(--ui);
 }
 *{box-sizing:border-box;margin:0;padding:0}
+html{scrollbar-gutter:stable}
 body{background:var(--ground);color:var(--text);font:400 13px/20px var(--ui);-webkit-font-smoothing:antialiased;font-variant-numeric:tabular-nums;overflow-x:hidden}
 button,input{font:inherit;color:inherit;background:none;border:0}
 button{cursor:pointer}
@@ -91,6 +92,27 @@ a{color:inherit}
 .scope button{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:50%;color:var(--muted)}
 .said{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);max-width:min(560px,calc(100vw - 24px));padding:8px 12px;border-radius:var(--r-md);background:#1A1B1E;box-shadow:inset 0 0 0 1px var(--line2);font:var(--sm);color:var(--text)}
 .said:empty{display:none}
+
+/* a tab for each agent, all one size; a lifted one follows the pointer and the others make room */
+.tabs{display:grid;grid-template-columns:repeat(var(--n,1),minmax(0,480px));gap:8px}
+.tabs:empty{display:none}
+.tab{display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 10px;align-items:center;text-align:left;padding:10px 12px;border-radius:var(--r-md);box-shadow:inset 0 0 0 1px var(--line);min-width:0;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+.tab:hover{background:var(--hover)}
+.tab[aria-selected="true"]{background:var(--sel);box-shadow:inset 0 0 0 1px var(--line2)}
+.tabs.moving .tab{cursor:grabbing}
+.tabs.moving .tab:not(.lifted){transition:transform .15s var(--ease)}
+.tab.lifted{z-index:5;background:#1F2023;box-shadow:inset 0 0 0 1px var(--line2),0 8px 24px rgba(0,0,0,.45)}
+.tab .ki{grid-row:1/3;display:grid;place-items:center;width:32px;height:32px;border-radius:8px;background:rgba(var(--rgb),.05)}
+.tab .ki .ico{background:none}
+.tab .ki svg{width:18px;height:18px}
+.tab .t1,.tab .t2{display:flex;align-items:center;gap:8px;min-width:0;white-space:nowrap}
+.tab .t1 b{font:600 14px/20px var(--ui);overflow:hidden;text-overflow:ellipsis}
+.tab .sct{display:inline-flex;align-items:center;gap:3px;margin-left:auto;font:var(--xs);color:var(--muted);flex:none}
+.tab .t2{font:var(--xs);color:var(--muted)}
+.tab .t2 b{color:var(--text);font-weight:600}
+.tab .t2 .rs{overflow:hidden;text-overflow:ellipsis}
+.shown{display:flex;flex-direction:column;gap:16px;min-width:0}
+@media (prefers-reduced-motion:reduce){.tabs.moving .tab:not(.lifted){transition:none}}
 
 /* folding sections */
 .sec{border-top:1px solid var(--line)}
@@ -223,6 +245,19 @@ button.cmd:hover{background:var(--hover);color:var(--text)}
 button.it{width:100%;text-align:left}
 button.it.opens:hover{background:var(--hover)}
 button.it.on{background:var(--sel)}
+.itr{display:flex;align-items:center;gap:2px}
+.itr .it{flex:1;min-width:0}
+.it.off .nm{color:var(--muted);font-weight:400}
+.it .offw{color:var(--text)}
+
+/* a skill's switch: on is the filled one, and the word Off stands beside it in the list */
+.sw{flex:none;width:40px;height:28px;display:grid;place-items:center;border-radius:var(--r-sm)}
+.sw i{position:relative;width:30px;height:18px;border-radius:9px;box-shadow:inset 0 0 0 1px rgba(var(--rgb),.3)}
+.sw i::after{content:"";position:absolute;left:3px;top:3px;width:12px;height:12px;border-radius:50%;background:var(--muted);transition:transform .15s}
+.sw[aria-checked="true"] i{background:rgba(var(--rgb),.3);box-shadow:none}
+.sw[aria-checked="true"] i::after{transform:translateX(12px);background:var(--text)}
+.sw:hover i{box-shadow:inset 0 0 0 1px rgba(var(--rgb),.55)}
+@media (prefers-reduced-motion:reduce){.sw i::after{transition:none}}
 
 /* a skill, open beside its list; on a phone it is the screen */
 .mas.split{grid-template-columns:minmax(260px,340px) minmax(0,1fr)}
@@ -244,8 +279,23 @@ button.it.on{background:var(--sel)}
 .diff .del{color:var(--muted);text-decoration:line-through;text-decoration-color:rgba(var(--rgb),.35)}
 .effect,.note-line{font:var(--sm);color:var(--muted)}
 .pedit{width:100%;min-height:50vh;resize:vertical;font:12px/18px var(--mono);color:var(--text);background:var(--faint);border:0;border-radius:var(--r-sm);padding:8px 10px}
+.fresh{display:flex;flex-direction:column;gap:12px}
+.field{display:flex;flex-direction:column;gap:4px}
+.field>span,.seg legend{font:var(--sm);color:var(--muted)}
+.field input{height:34px;padding:0 10px;border-radius:var(--r-sm);background:var(--faint);font:13px var(--mono);min-width:0}
+.field .pedit{min-height:180px}
+.seg{border:0;display:flex;flex-wrap:wrap;gap:6px;min-width:0}
+.seg legend{padding:0 0 4px}
+.seg label{position:relative;display:inline-flex;align-items:center;min-height:30px;padding:4px 12px;border-radius:var(--r-sm);box-shadow:inset 0 0 0 1px var(--line2);color:var(--muted);overflow-wrap:anywhere;cursor:pointer}
+.seg label:hover{background:var(--hover)}
+.seg input{position:absolute;inset:0;opacity:0;margin:0;cursor:pointer}
+.seg label:has(:checked){background:var(--sel);color:var(--text);box-shadow:inset 0 0 0 1px rgba(var(--rgb),.45)}
+.seg label:has(:focus-visible){outline:2px solid var(--focus);outline-offset:2px}
 .card{display:flex;flex-direction:column;gap:10px;padding:14px;border-radius:var(--r-md);box-shadow:inset 0 0 0 1px var(--line2)}
 .card h3,.copy h3{font:600 14px/20px var(--ui)}
+.card h3 .tag{vertical-align:1px}
+.moved{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 10px;font:12px/18px var(--mono);overflow-wrap:anywhere}
+.moved dt{font:var(--sm);color:var(--dim)}
 .csub{font:var(--sm);color:var(--muted);overflow-wrap:anywhere}
 .facts{list-style:none;display:flex;flex-direction:column;gap:4px;font:var(--sm);color:var(--muted)}
 .facts li::before{content:"·";margin-right:6px;color:var(--dim)}
@@ -258,13 +308,15 @@ button.it.on{background:var(--sel)}
 .rcpt.undone{color:var(--dim)}
 
 /* narrower */
+@media (max-width:899px){.tabs{grid-template-columns:minmax(0,1fr)}}
 @media (max-width:767px){
   .hub{padding:12px 12px 24px}
-  body.opened .hhead,body.opened #left,body.opened .mcol{display:none}
+  body.opened :is(.hdr,.hhead,.tabs,#left,#foot,.mcol){display:none}
   .mas.split{grid-template-columns:minmax(0,1fr)}
   .pane{padding:0;border-left:0;position:static;max-height:none;overflow:visible}
   .pane .back{display:inline-flex;align-items:center}
   .phead .x{display:none}
+  .sw{width:44px;height:36px}
   .hdr{padding:0 12px}
   .hdr .bname,.hdr .sl{display:none}
   .gl .lbl{display:none}

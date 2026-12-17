@@ -1,5 +1,6 @@
 //! A skill's own file, for the hub: listed with where it lives, opened to
-//! read, edited and copied to another agent.
+//! read, edited, copied to another agent, made new, and turned off and on
+//! (`skill_switch`).
 //!
 //! A skill is a folder holding `SKILL.md`, in a skills folder its program
 //! reads. Only those folders are listed, and a skill is found again only
@@ -37,6 +38,27 @@ pub struct Skill {
     pub dir: PathBuf,
     /// How the page names it again: a check of its file's path.
     pub id: String,
+    /// Turned off, so its program does not read it.
+    pub off: bool,
+}
+
+/// The seat a skill is shown under: its kind, its folder, its kind's own
+/// folder, and Lillignode's, where backups and held skills are kept.
+#[derive(Clone, Copy)]
+pub struct Seat<'a> {
+    pub kind: &'a str,
+    pub folder: &'a Path,
+    pub own: Option<&'a Path>,
+    pub keeps: Option<&'a Path>,
+}
+
+impl Seat<'_> {
+    /// Where each change's backup and receipt go.
+    pub fn backups(&self) -> Result<PathBuf, String> {
+        self.keeps.map(|k| k.join("backups")).ok_or_else(|| {
+            "Lillignode has no folder of its own to keep a backup in, so nothing was changed.".to_string()
+        })
+    }
 }
 
 /// The skills folders a kind reads for a seat in `folder`, with where each
@@ -66,21 +88,29 @@ fn shown_name(n: &str) -> String {
     n.chars().filter(|c| !c.is_control()).take(80).collect()
 }
 
-/// Every skill a kind reads for a seat in `folder`, project first.
-pub fn list(kind_name: &str, folder: &Path, own: Option<&Path>) -> Vec<Skill> {
+/// Every skill a seat has, project first, those turned off among them.
+pub fn list(at: Seat) -> Vec<Skill> {
     let mut found = Vec::new();
-    for (root, tag) in roots(kind_name, folder, own) {
+    let held = crate::skill_switch::held(at);
+    for (root, tag) in roots(at.kind, at.folder, at.own) {
         let mut dirs: Vec<PathBuf> = std::fs::read_dir(&root)
             .map(|d| d.flatten().map(|e| e.path()).filter(|p| p.join("SKILL.md").is_file()).collect())
             .unwrap_or_default();
-        dirs.sort();
+        dirs.extend(
+            held.iter()
+                .filter(|h| h.from.parent().is_some_and(|p| crate::engine::same_folder(p, &root)))
+                .map(|h| h.dir.clone()),
+        );
+        dirs.sort_by_key(|d| d.file_name().map(|n| n.to_os_string()));
         for dir in dirs {
             let name = dir.file_name().map(|n| shown_name(&n.to_string_lossy())).unwrap_or_default();
             let whose = if tag == THIS_PROJECT { "this project" } else { "its own folder" };
-            found.push(Skill { name, tag, whose, id: id_of(&dir), dir });
+            let off = held.iter().any(|h| h.dir == dir);
+            found.push(Skill { name, tag, whose, id: id_of(&dir), dir, off });
         }
     }
     found.truncate(MOST_SKILLS);
+    crate::skill_switch::mark_off(at, &mut found);
     found
 }
 
@@ -93,15 +123,15 @@ pub fn takes_effect(kind_name: &str) -> &'static str {
     }
 }
 
-fn sum(of: impl std::hash::Hash) -> String {
+pub(crate) fn sum(of: impl std::hash::Hash) -> String {
     use std::hash::Hasher;
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     of.hash(&mut hasher);
     format!("{:016x}", hasher.finish())
 }
 
-fn find(kind_name: &str, folder: &Path, own: Option<&Path>, id: &str) -> Result<Skill, String> {
-    list(kind_name, folder, own).into_iter().find(|s| s.id == id).ok_or_else(|| {
+pub(crate) fn find(at: Seat, id: &str) -> Result<Skill, String> {
+    list(at).into_iter().find(|s| s.id == id).ok_or_else(|| {
         "That skill is no longer where the list said. Nothing was read or written; the list is read again \
          in a moment."
             .to_string()
@@ -121,20 +151,20 @@ fn read_text(path: &Path) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|_| format!("{} is not text the hub can show.", shown(path)))
 }
 
-fn shown(path: &Path) -> String {
+pub(crate) fn shown(path: &Path) -> String {
     crate::agent_settings::shown_path(path)
 }
 
 /// A skill opened: its text and where it is.
-pub fn open(kind_name: &str, folder: &Path, own: Option<&Path>, id: &str) -> Value {
-    let found = find(kind_name, folder, own, id).and_then(|s| {
+pub fn open(at: Seat, id: &str) -> Value {
+    let found = find(at, id).and_then(|s| {
         let file = s.dir.join("SKILL.md");
         read_text(&file).map(|text| (s, file, text))
     });
     match found {
         Ok((s, file, text)) => json!({
             "name": s.name, "tag": s.tag, "path": shown(&file), "text": text,
-            "sum": sum(text.as_bytes()), "takes_effect": takes_effect(kind_name),
+            "sum": sum(text.as_bytes()), "takes_effect": takes_effect(at.kind), "off": s.off,
             "editable": text.len() <= MOST_EDIT, "most_edit_kb": MOST_EDIT / 1024,
         }),
         Err(problem) => json!({ "problem": problem }),
@@ -143,22 +173,25 @@ pub fn open(kind_name: &str, folder: &Path, own: Option<&Path>, id: &str) -> Val
 
 /// What a receipt keeps, beside the copy of what was there before.
 #[derive(serde::Serialize, serde::Deserialize)]
-struct Kept {
-    /// "edit" or "copy".
-    what: String,
-    name: String,
-    /// The file edited, or the folder a copy made.
-    path: PathBuf,
+pub(crate) struct Kept {
+    /// "edit", "copy", "make", or a switch's "settings", "held" or "back".
+    pub what: String,
+    pub name: String,
+    /// The file edited, the folder a copy made, or the folder a skill has when it is on.
+    pub path: PathBuf,
     /// Each file written, and the check of what was written to it.
-    wrote: Vec<(PathBuf, String)>,
+    pub wrote: Vec<(PathBuf, String)>,
+    /// The one change made in a settings file. The file itself is not kept: it can hold keys.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change: Option<crate::skill_switch::Change>,
 }
 
-fn now_ms() -> u128 {
+pub(crate) fn now_ms() -> u128 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis())
 }
 
 /// A new folder for one change's receipt, under `backups`.
-fn receipt_dir(backups: &Path, name: &str) -> Result<(String, PathBuf), String> {
+pub(crate) fn receipt_dir(backups: &Path, name: &str) -> Result<(String, PathBuf), String> {
     let safe: String =
         name.chars().map(|c| if c.is_ascii_alphanumeric() || c == '-' { c } else { '_' }).take(40).collect();
     for n in 0..100 {
@@ -171,7 +204,7 @@ fn receipt_dir(backups: &Path, name: &str) -> Result<(String, PathBuf), String> 
     Err(format!("No backup could be made in {}, so nothing was written.", shown(backups)))
 }
 
-fn keep(dir: &Path, kept: &Kept) -> Result<(), String> {
+pub(crate) fn keep(dir: &Path, kept: &Kept) -> Result<(), String> {
     let text = serde_json::to_string_pretty(kept).map_err(|e| e.to_string())?;
     std::fs::write(dir.join("receipt.json"), text).map_err(|e| format!("The receipt could not be kept: {e}."))
 }
@@ -188,15 +221,7 @@ fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 
 /// Saves a skill's new text. `was` is the check of the text the person
 /// edited: if the file has changed since, nothing is written.
-pub fn save(
-    kind_name: &str,
-    folder: &Path,
-    own: Option<&Path>,
-    id: &str,
-    was: &str,
-    text: &str,
-    backups: &Path,
-) -> Value {
+pub fn save(at: Seat, id: &str, was: &str, text: &str) -> Value {
     let done = (|| {
         if text.len() > MOST_EDIT {
             return Err(format!(
@@ -204,7 +229,7 @@ pub fn save(
                 MOST_EDIT / 1024
             ));
         }
-        let s = find(kind_name, folder, own, id)?;
+        let s = find(at, id)?;
         let file = s.dir.join("SKILL.md");
         let before = read_text(&file)?;
         if sum(before.as_bytes()) != was {
@@ -216,7 +241,7 @@ pub fn save(
         if before == text {
             return Err("Nothing has changed, so nothing was written.".to_string());
         }
-        let (receipt, dir) = receipt_dir(backups, &s.name)?;
+        let (receipt, dir) = receipt_dir(&at.backups()?, &s.name)?;
         std::fs::write(dir.join("SKILL.md"), &before)
             .map_err(|e| format!("No backup could be made ({e}), so nothing was written."))?;
         keep(
@@ -226,13 +251,14 @@ pub fn save(
                 name: s.name.clone(),
                 path: file.clone(),
                 wrote: vec![(file.clone(), sum(text.as_bytes()))],
+                change: None,
             },
         )?;
         write_whole(&file, text.as_bytes())
             .map_err(|e| format!("{} could not be written: {e}. It is as it was.", shown(&file)))?;
         Ok(json!({
             "receipt": receipt, "name": s.name, "path": shown(&file), "backup": shown(&dir),
-            "sum": sum(text.as_bytes()), "takes_effect": takes_effect(kind_name),
+            "sum": sum(text.as_bytes()), "takes_effect": takes_effect(at.kind),
         }))
     })();
     done.unwrap_or_else(|problem| json!({ "problem": problem }))
@@ -254,7 +280,7 @@ pub struct CopyPlan {
     pub files: usize,
 }
 
-fn files_in(dir: &Path) -> Result<Vec<PathBuf>, String> {
+pub(crate) fn files_in(dir: &Path) -> Result<Vec<PathBuf>, String> {
     let (mut out, mut stack, mut bytes) = (Vec::new(), vec![dir.to_path_buf()], 0u64);
     while let Some(d) = stack.pop() {
         let entries = std::fs::read_dir(&d).map_err(|e| format!("{} could not be read: {e}.", shown(&d)))?;
@@ -278,6 +304,13 @@ fn files_in(dir: &Path) -> Result<Vec<PathBuf>, String> {
     Ok(out)
 }
 
+/// Whether a folder can be made of it, the same on every system.
+fn a_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 64
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+}
+
 /// The folder of a kind's own, which every project uses, if it is known.
 fn home_of(kind_name: &str) -> Option<PathBuf> {
     crate::abilities::KINDS.iter().find(|k| k.name == kind_name).and_then(|k| k.home())
@@ -286,39 +319,31 @@ fn home_of(kind_name: &str) -> Option<PathBuf> {
 /// The plan for copying skill `id` to `to_kind`: into this project, or
 /// into that kind's own folder that every project uses.
 pub fn plan(
-    kind_name: &str,
-    folder: &Path,
-    own: Option<&Path>,
+    at: Seat,
     id: &str,
     to: (&str, Option<&Path>),
     everywhere: bool,
     name_as: Option<&str>,
 ) -> Result<(Skill, CopyPlan), String> {
-    let s = find(kind_name, folder, own, id)?;
+    let s = find(at, id)?;
     let (to_kind, to_own) = to;
-    let to_kind = crate::abilities::KINDS
-        .iter()
-        .map(|k| k.name)
-        .find(|k| *k == to_kind && *k != kind_name)
-        .ok_or_else(|| {
-        "The hub copies a skill to another agent kind it knows. Nothing was copied.".to_string()
-    })?;
+    let to_kind =
+        crate::abilities::KINDS.iter().map(|k| k.name).find(|k| *k == to_kind && *k != at.kind).ok_or_else(
+            || "The hub copies a skill to another agent kind it knows. Nothing was copied.".to_string(),
+        )?;
     let name = name_as.unwrap_or(&s.name);
-    if name.is_empty()
-        || name.len() > 64
-        || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-    {
+    if !a_name(name) {
         return Err("A skill's name is letters, digits, - and _. Nothing was copied.".to_string());
     }
     let wanted = if everywhere { EVERYWHERE } else { THIS_PROJECT };
-    let (root, tag) = roots(to_kind, folder, to_own)
+    let (root, tag) = roots(to_kind, at.folder, to_own)
         .into_iter()
         .find(|(_, t)| *t == wanted)
         .ok_or_else(|| format!("Lillignode does not know {to_kind}'s own folder. Nothing was copied."))?;
     let dir = root.join(name);
     let taken = dir.exists();
     // Grok Build reads Claude Code's skills folders as they are.
-    let reads_it = to_kind == "Grok Build" && kind_name == "Claude Code" && name_as.is_none();
+    let reads_it = to_kind == "Grok Build" && at.kind == "Claude Code" && !s.off && name_as.is_none();
     let files = files_in(&s.dir)?.len();
     let mut asks = Vec::new();
     if everywhere {
@@ -343,16 +368,13 @@ pub fn plan_json(p: &CopyPlan) -> Value {
 /// Copies a skill. `agreed` is the person's yes to a plan that asks first;
 /// a name already taken is never written over.
 pub fn copy(
-    kind_name: &str,
-    folder: &Path,
-    own: Option<&Path>,
+    at: Seat,
     id: &str,
     to: (&str, Option<&Path>),
     (everywhere, name_as, agreed): (bool, Option<&str>, bool),
-    backups: &Path,
 ) -> Value {
     let done = (|| {
-        let (s, p) = plan(kind_name, folder, own, id, to, everywhere, name_as)?;
+        let (s, p) = plan(at, id, to, everywhere, name_as)?;
         if p.taken {
             return Err(format!(
                 "{} is there already, and the hub does not write over it. Nothing was copied.",
@@ -362,43 +384,117 @@ pub fn copy(
         if !p.asks.is_empty() && !agreed {
             return Ok(json!({ "asks": plan_json(&p) }));
         }
-        let files = files_in(&s.dir)?;
-        let (receipt, keep_dir) = receipt_dir(backups, &s.name)?;
-        let mut wrote = Vec::new();
-        let mut kept =
-            Kept { what: "copy".into(), name: s.name.clone(), path: p.dir.clone(), wrote: Vec::new() };
-        std::fs::create_dir_all(p.dir.parent().unwrap_or(&p.dir))
-            .map_err(|e| format!("{} could not be made: {e}. Nothing was copied.", shown(&p.dir)))?;
-        std::fs::create_dir(&p.dir)
-            .map_err(|e| format!("{} could not be made: {e}. Nothing was copied.", shown(&p.dir)))?;
-        for from in &files {
-            let to = p.dir.join(from.strip_prefix(&s.dir).unwrap_or(from));
-            let bytes = std::fs::read(from).map_err(|e| e.to_string());
-            let written = bytes.and_then(|b| {
-                std::fs::create_dir_all(to.parent().unwrap_or(&p.dir)).map_err(|e| e.to_string())?;
-                std::fs::write(&to, &b).map_err(|e| e.to_string())?;
-                Ok(sum(&b))
-            });
-            match written {
-                Ok(check) => wrote.push((to, check)),
-                Err(e) => {
-                    kept.wrote = wrote;
-                    let _ = take_away(&kept);
-                    let _ = std::fs::remove_dir_all(&keep_dir);
-                    return Err(format!(
-                        "{} could not be copied ({e}). What was copied was taken away again.",
-                        shown(from)
-                    ));
-                }
-            }
+        let mut files = Vec::new();
+        for from in files_in(&s.dir)? {
+            let bytes = std::fs::read(&from)
+                .map_err(|e| format!("{} could not be read ({e}). Nothing was copied.", shown(&from)))?;
+            files.push((from.strip_prefix(&s.dir).unwrap_or(&from).to_path_buf(), bytes));
         }
-        kept.wrote = wrote;
-        keep(&keep_dir, &kept)?;
+        let receipt = put_new(at, "copy", &s.name, &p.dir, &files)?;
         Ok(json!({
             "receipt": receipt, "name": s.name, "copied": plan_json(&p), "path": shown(&p.dir.join("SKILL.md")),
         }))
     })();
     done.unwrap_or_else(|problem| json!({ "problem": problem }))
+}
+
+/// Where a new skill would go and its whole text: its name and what it is
+/// for at the head, as every kind reads them, then what it says.
+fn made(
+    at: Seat,
+    name: &str,
+    says: &str,
+    everywhere: bool,
+) -> Result<(PathBuf, &'static str, String), String> {
+    let no = |why: String| Err(format!("{why} Nothing was made."));
+    let says = says.trim();
+    if !a_name(name) {
+        return no("A skill's name is letters, digits, - and _, up to 64 of them.".into());
+    }
+    let Some(first) = says.lines().next() else {
+        return no("Say what the skill is for: its agent picks it by that.".into());
+    };
+    let wanted = if everywhere { EVERYWHERE } else { THIS_PROJECT };
+    let Some((root, tag)) = roots(at.kind, at.folder, at.own).into_iter().find(|(_, t)| *t == wanted) else {
+        return no(format!("Lillignode does not know where {} keeps its skills.", at.kind));
+    };
+    let dir = root.join(name);
+    if dir.exists() || list(at).iter().any(|s| s.tag == tag && s.name.eq_ignore_ascii_case(name)) {
+        return no(format!("{} has a skill named {name} there already.", at.kind));
+    }
+    let about: String =
+        first.trim_start_matches(['#', ' ']).chars().filter(|c| !c.is_control()).take(200).collect();
+    // A string written as JSON reads the same in YAML, whatever is in it.
+    let text = format!("---\nname: {name}\ndescription: {}\n---\n\n{says}\n", json!(about));
+    if text.len() > MOST_EDIT {
+        return no(format!("The hub writes up to {} KB, and this is more.", MOST_EDIT / 1024));
+    }
+    Ok((dir, tag, text))
+}
+
+/// The card for a new skill, or the skill made: one file in a folder of
+/// its own. Nothing is written over.
+pub fn make(at: Seat, name: &str, says: &str, everywhere: bool, only_plan: bool) -> Value {
+    let done = (|| {
+        let (dir, tag, text) = made(at, name, says, everywhere)?;
+        let mut card = json!({ "name": name, "tag": tag, "path": shown(&dir.join("SKILL.md")), "takes_effect": takes_effect(at.kind) });
+        if only_plan {
+            card["text"] = text.into();
+            card["notes"] = match (at.kind, everywhere) {
+                ("Claude Code", _) => {
+                    json!(["Grok Build reads this folder too, so it gets the skill as well."])
+                }
+                ("Grok Build", false) => {
+                    json!(["Grok Build reads a project's skills only once you trust the folder there."])
+                }
+                _ => json!([]),
+            };
+        } else {
+            card["receipt"] =
+                put_new(at, "make", name, &dir, &[("SKILL.md".into(), text.into_bytes())])?.into();
+            card["id"] = id_of(&dir).into();
+        }
+        Ok(card)
+    })();
+    done.unwrap_or_else(|problem: String| json!({ "problem": problem }))
+}
+
+/// Writes a skill's files in a folder of its own, made new, and leaves the
+/// receipt. Where one cannot be written, those that were are taken away.
+fn put_new(
+    at: Seat,
+    what: &str,
+    name: &str,
+    dir: &Path,
+    files: &[(PathBuf, Vec<u8>)],
+) -> Result<String, String> {
+    let (receipt, keep_dir) = receipt_dir(&at.backups()?, name)?;
+    let mut kept =
+        Kept { what: what.into(), name: name.into(), path: dir.into(), wrote: Vec::new(), change: None };
+    let put = (|| {
+        let could_not = |e| format!("{} could not be made: {e}. Nothing was written.", shown(dir));
+        std::fs::create_dir_all(dir.parent().unwrap_or(dir)).map_err(could_not)?;
+        std::fs::create_dir(dir).map_err(could_not)?;
+        for (file, bytes) in files {
+            let to = dir.join(file);
+            std::fs::create_dir_all(to.parent().unwrap_or(dir))
+                .and_then(|()| std::fs::write(&to, bytes))
+                .map_err(|e| {
+                    format!(
+                        "{} could not be written ({e}). What was written was taken away again.",
+                        shown(&to)
+                    )
+                })?;
+            kept.wrote.push((to, sum(bytes)));
+        }
+        keep(&keep_dir, &kept)
+    })();
+    if let Err(why) = put {
+        let _ = take_away(&kept);
+        let _ = std::fs::remove_dir_all(&keep_dir);
+        return Err(why);
+    }
+    Ok(receipt)
 }
 
 /// Takes a copy's files away, each only if it is still what was written,
@@ -429,8 +525,10 @@ fn take_away(kept: &Kept) -> Vec<PathBuf> {
 
 /// Undoes the change a receipt names: an edit is put back, a copy taken
 /// away, each only while what was written is still there unchanged.
-pub fn undo(receipt: &str, backups: &Path) -> Value {
+pub fn undo(at: Seat, receipt: &str) -> Value {
+    let backups = at.backups().unwrap_or_default();
     let done = (|| {
+        at.backups()?;
         if receipt.is_empty() || !receipt.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
             return Err("There is no such change to undo.".to_string());
         }
@@ -457,19 +555,19 @@ pub fn undo(receipt: &str, backups: &Path) -> Value {
                     .map_err(|e| format!("{} could not be written: {e}. Nothing was undone.", shown(file)))?;
                 Ok(json!({ "undone": "edit", "name": kept.name, "path": shown(file), "sum": sum(&before) }))
             }
-            "copy" => {
+            what @ ("copy" | "make") => {
                 let left = take_away(&kept);
                 if !left.is_empty() {
                     return Err(format!(
-                        "{} changed since the copy, so {} left in place: {}.",
+                        "{} changed since it was written, so {} left in place: {}.",
                         shown(&kept.path),
                         if left.len() == 1 { "one file was" } else { "some files were" },
                         left.iter().map(|f| shown(f)).collect::<Vec<_>>().join(", ")
                     ));
                 }
-                Ok(json!({ "undone": "copy", "name": kept.name, "path": shown(&kept.path) }))
+                Ok(json!({ "undone": what, "name": kept.name, "path": shown(&kept.path) }))
             }
-            _ => Err("There is no such change to undo.".to_string()),
+            _ => crate::skill_switch::undo(at, &kept),
         }
     })();
     let answer = done.unwrap_or_else(|problem| json!({ "problem": problem }));
@@ -480,27 +578,32 @@ pub fn undo(receipt: &str, backups: &Path) -> Value {
     answer
 }
 
+/// Whether an ask only reads, so it needs no leave to write.
+pub fn only_reads(ask: &Value) -> bool {
+    matches!(ask["do"].as_str(), Some("open" | "targets" | "switch_plan" | "make_plan"))
+}
+
 /// The hub's one door to a skill's file: `ask` names what to do.
-/// `seat` is the kind and folder of the agent the page shows it under.
-pub fn answer(seat: (&str, &Path), ask: &Value, backups: &Path) -> Value {
-    let (kind_name, folder) = seat;
-    let own = home_of(kind_name);
-    let own = own.as_deref();
+/// `seat` is the kind and folder of the agent the page shows it under, and
+/// `keeps` Lillignode's own folder.
+pub fn answer((kind, folder): (&str, &Path), ask: &Value, keeps: Option<&Path>) -> Value {
+    let own = home_of(kind);
+    let at = Seat { kind, folder, own: own.as_deref(), keeps };
     let text = |k: &str| ask.get(k).and_then(Value::as_str).unwrap_or("");
+    let yes = |k: &str| ask.get(k).and_then(Value::as_bool).unwrap_or(false);
     let id = text("id");
     let name_as = Some(text("name_as")).filter(|n| !n.is_empty());
-    let everywhere = ask.get("everywhere").and_then(Value::as_bool).unwrap_or(false);
     match text("do") {
-        "open" => open(kind_name, folder, own, id),
-        "save" => save(kind_name, folder, own, id, text("was"), text("text"), backups),
-        "undo" => undo(text("receipt"), backups),
+        "open" => open(at, id),
+        "save" => save(at, id, text("was"), text("text")),
+        "undo" => undo(at, text("receipt")),
         "targets" => {
             let others: Vec<Value> = crate::abilities::KINDS
                 .iter()
-                .filter(|k| k.name != kind_name && !roots(k.name, folder, None).is_empty())
+                .filter(|k| k.name != kind && !roots(k.name, folder, None).is_empty())
                 .map(|k| {
                     let to_own = k.home();
-                    match plan(kind_name, folder, own, id, (k.name, to_own.as_deref()), false, None) {
+                    match plan(at, id, (k.name, to_own.as_deref()), false, None) {
                         Ok((_, p)) => json!({ "kind": k.name, "plan": plan_json(&p), "everywhere": to_own.as_deref().map(|o| shown(&o.join("skills"))) }),
                         Err(problem) => json!({ "kind": k.name, "problem": problem }),
                     }
@@ -509,31 +612,31 @@ pub fn answer(seat: (&str, &Path), ask: &Value, backups: &Path) -> Value {
             json!({ "targets": others })
         }
         "copy" => {
-            let to_kind = text("to");
-            let to_own = home_of(to_kind);
-            copy(
-                kind_name,
-                folder,
-                own,
-                id,
-                (to_kind, to_own.as_deref()),
-                (everywhere, name_as, ask.get("agreed").and_then(Value::as_bool).unwrap_or(false)),
-                backups,
-            )
+            let to_own = home_of(text("to"));
+            copy(at, id, (text("to"), to_own.as_deref()), (yes("everywhere"), name_as, yes("agreed")))
         }
+        "make_plan" | "make" => {
+            make(at, text("name"), text("says"), yes("everywhere"), text("do") == "make_plan")
+        }
+        "switch_plan" => crate::skill_switch::plan(at, id, yes("on")),
+        "switch" => crate::skill_switch::switch(at, id, yes("on"), text("was")),
         _ => json!({ "problem": "The hub asked for something Lillignode does not do. Nothing was changed." }),
     }
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn temp(name: &str) -> crate::Scratch {
         crate::Scratch::new(&format!("lillignode-skills-{name}"))
     }
 
-    fn skill(root: &Path, name: &str, text: &str) -> PathBuf {
+    fn at<'a>(kind: &'a str, folder: &'a Path, own: Option<&'a Path>, keeps: &'a Path) -> Seat<'a> {
+        Seat { kind, folder, own, keeps: Some(keeps) }
+    }
+
+    pub(crate) fn skill(root: &Path, name: &str, text: &str) -> PathBuf {
         let dir = root.join(name);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("SKILL.md"), text).unwrap();
@@ -542,113 +645,136 @@ mod tests {
 
     #[test]
     fn skills_are_listed_with_where_they_live_and_found_again_by_their_id_only() {
-        let (project, own) = (temp("p"), temp("o"));
+        let (project, own, keeps) = (temp("p"), temp("o"), temp("k"));
         skill(&project.join(".claude").join("skills"), "ship", "Ship it.\n");
         skill(&own.join("skills"), "tidy", "Tidy.\n");
         // A folder without SKILL.md is not a skill.
         std::fs::create_dir_all(project.join(".claude").join("skills").join("empty")).unwrap();
-        let found = list("Claude Code", &project, Some(&own));
+        let found = list(at("Claude Code", &project, Some(&own), &keeps));
         let shown: Vec<_> = found.iter().map(|s| (s.name.as_str(), s.tag)).collect();
         assert_eq!(shown, [("ship", THIS_PROJECT), ("tidy", EVERYWHERE)]);
         // Codex reads .agents and .codex in the project; Grok Build its .grok.
         skill(&project.join(".agents").join("skills"), "a", "A");
         skill(&project.join(".codex").join("skills"), "c", "C");
         skill(&project.join(".grok").join("skills"), "g", "G");
-        let names = |k| list(k, &project, None).into_iter().map(|s| s.name).collect::<Vec<_>>();
+        let names = |k| list(at(k, &project, None, &keeps)).into_iter().map(|s| s.name).collect::<Vec<_>>();
         assert_eq!(names("Codex"), ["a", "c"]);
         assert_eq!(names("Grok Build"), ["g"]);
         assert!(names("program").is_empty());
-        let opened = open("Claude Code", &project, Some(&own), &found[0].id);
+        let opened = open(at("Claude Code", &project, Some(&own), &keeps), &found[0].id);
         assert_eq!(opened["text"], "Ship it.\n");
         assert_eq!(opened["tag"], THIS_PROJECT);
         assert_eq!(opened["takes_effect"], "next turn");
         // An id the list did not give reads nothing.
-        assert!(open("Claude Code", &project, Some(&own), "0000000000000000")["problem"].is_string());
+        assert!(
+            open(at("Claude Code", &project, Some(&own), &keeps), "0000000000000000")["problem"].is_string()
+        );
     }
 
     #[test]
     fn an_edit_keeps_a_backup_first_and_undo_puts_it_back_only_while_unchanged() {
-        let (project, backups) = (temp("p"), temp("b"));
+        let (project, keeps) = (temp("p"), temp("k"));
         let dir = skill(&project.join(".claude").join("skills"), "ship", "one\n");
         let id = id_of(&dir);
-        let was = open("Claude Code", &project, None, &id)["sum"].as_str().unwrap().to_string();
+        let here = at("Claude Code", &project, None, &keeps);
+        let was = open(here, &id)["sum"].as_str().unwrap().to_string();
         // A stale check writes nothing.
-        assert!(save("Claude Code", &project, None, &id, "stale", "two\n", &backups)["problem"].is_string());
+        assert!(save(here, &id, "stale", "two\n")["problem"].is_string());
         assert_eq!(std::fs::read_to_string(dir.join("SKILL.md")).unwrap(), "one\n");
-        let saved = save("Claude Code", &project, None, &id, &was, "two\n", &backups);
+        let saved = save(here, &id, &was, "two\n");
         let receipt = saved["receipt"].as_str().expect("saved").to_string();
         assert_eq!(std::fs::read_to_string(dir.join("SKILL.md")).unwrap(), "two\n");
-        assert_eq!(std::fs::read_to_string(backups.join(&receipt).join("SKILL.md")).unwrap(), "one\n");
+        assert_eq!(
+            std::fs::read_to_string(keeps.join("backups").join(&receipt).join("SKILL.md")).unwrap(),
+            "one\n"
+        );
         assert!(!dir.join("SKILL.lillignode-new").exists(), "nothing left beside it");
         // Changed since: not put back, and the old text is still kept.
         std::fs::write(dir.join("SKILL.md"), "three\n").unwrap();
-        assert!(undo(&receipt, &backups)["problem"].as_str().unwrap().contains("has changed"));
+        assert!(undo(here, &receipt)["problem"].as_str().unwrap().contains("has changed"));
         std::fs::write(dir.join("SKILL.md"), "two\n").unwrap();
-        assert_eq!(undo(&receipt, &backups)["undone"], "edit");
+        assert_eq!(undo(here, &receipt)["undone"], "edit");
         assert_eq!(std::fs::read_to_string(dir.join("SKILL.md")).unwrap(), "one\n");
         // Undone once only, and a receipt is never a path.
-        assert!(undo(&receipt, &backups)["problem"].is_string());
-        assert!(undo("../x", &backups)["problem"].is_string());
+        assert!(undo(here, &receipt)["problem"].is_string());
+        assert!(undo(here, "../x")["problem"].is_string());
     }
 
     #[test]
     fn a_plain_copy_is_one_press_and_undo_takes_it_away() {
-        let (project, other_own, backups) = (temp("p"), temp("o"), temp("b"));
+        let (project, other_own, keeps) = (temp("p"), temp("o"), temp("k"));
         let dir = skill(&project.join(".claude").join("skills"), "ship", "Ship.\n");
         std::fs::create_dir_all(dir.join("scripts")).unwrap();
         std::fs::write(dir.join("scripts").join("run.sh"), "echo\n").unwrap();
         let id = id_of(&dir);
+        let here = at("Claude Code", &project, None, &keeps);
         let to = ("Codex", Some(other_own.as_path()));
-        let done = copy("Claude Code", &project, None, &id, to, (false, None, false), &backups);
+        let done = copy(here, &id, to, (false, None, false));
         let receipt = done["receipt"].as_str().expect("copied in one press").to_string();
         let copied = project.join(".agents").join("skills").join("ship");
         assert_eq!(std::fs::read_to_string(copied.join("SKILL.md")).unwrap(), "Ship.\n");
         assert!(copied.join("scripts").join("run.sh").is_file());
         // The same again: never written over.
-        assert!(copy("Claude Code", &project, None, &id, to, (false, None, true), &backups)["problem"]
-            .is_string());
-        assert_eq!(undo(&receipt, &backups)["undone"], "copy");
+        assert!(copy(here, &id, to, (false, None, true))["problem"].is_string());
+        assert_eq!(undo(here, &receipt)["undone"], "copy");
         assert!(!copied.exists(), "the copy is taken away whole");
         assert!(dir.join("SKILL.md").is_file(), "the first is untouched");
     }
 
     #[test]
     fn a_copy_into_a_folder_every_project_uses_or_one_already_read_asks_first() {
-        let (project, other_own, backups) = (temp("p"), temp("o"), temp("b"));
+        let (project, other_own, keeps) = (temp("p"), temp("o"), temp("k"));
         let dir = skill(&project.join(".claude").join("skills"), "ship", "Ship.\n");
         let id = id_of(&dir);
+        let here = at("Claude Code", &project, None, &keeps);
         // Everywhere: asked first, nothing written until agreed.
         let to = ("Codex", Some(other_own.as_path()));
-        let asked = copy("Claude Code", &project, None, &id, to, (true, None, false), &backups);
+        let asked = copy(here, &id, to, (true, None, false));
         assert!(asked["asks"]["asks"][0].as_str().unwrap().contains("every project"), "{asked}");
         assert!(!other_own.join("skills").join("ship").exists());
-        let done = copy("Claude Code", &project, None, &id, to, (true, None, true), &backups);
+        let done = copy(here, &id, to, (true, None, true));
         assert!(done["receipt"].is_string(), "{done}");
         assert!(other_own.join("skills").join("ship").join("SKILL.md").is_file());
         // Grok Build reads Claude Code's folder already: asked, and offered under another name as a plain copy.
         let grok = ("Grok Build", None);
-        assert!(
-            copy("Claude Code", &project, None, &id, grok, (false, None, false), &backups)["asks"]
-                ["reads_it"]
-                == true
-        );
-        let renamed =
-            copy("Claude Code", &project, None, &id, grok, (false, Some("ship-grok"), false), &backups);
+        assert!(copy(here, &id, grok, (false, None, false))["asks"]["reads_it"] == true);
+        let renamed = copy(here, &id, grok, (false, Some("ship-grok"), false));
         assert!(renamed["receipt"].is_string(), "{renamed}");
         assert!(project.join(".grok").join("skills").join("ship-grok").join("SKILL.md").is_file());
         // Not to its own kind, and not under a name that is a path.
-        assert!(copy(
-            "Claude Code",
-            &project,
-            None,
-            &id,
-            ("Claude Code", None),
-            (false, None, true),
-            &backups
-        )["problem"]
-            .is_string());
-        assert!(copy("Claude Code", &project, None, &id, grok, (false, Some("../x"), true), &backups)
-            ["problem"]
-            .is_string());
+        assert!(copy(here, &id, ("Claude Code", None), (false, None, true))["problem"].is_string());
+        assert!(copy(here, &id, grok, (false, Some("../x"), true))["problem"].is_string());
+    }
+
+    #[test]
+    fn a_new_skill_is_shown_first_then_made_and_undo_takes_it_away_only_while_unchanged() {
+        for (kind, dir) in [("Claude Code", ".claude"), ("Codex", ".agents"), ("Grok Build", ".grok")] {
+            let (project, own, keeps) = (temp("p"), temp("o"), temp("k"));
+            let here = at(kind, &project, Some(&own), &keeps);
+            let says = "# Check \"links\": before a release\n\nOpen each one.\n";
+            let card = make(here, "links", says, false, true);
+            let text = "---\nname: links\ndescription: \"Check \\\"links\\\": before a release\"\n---\n\n# Check \"links\": before a release\n\nOpen each one.\n";
+            assert_eq!(card["text"], text, "{card}");
+            let file = project.join(dir).join("skills").join("links").join("SKILL.md");
+            assert!(!file.exists(), "a card writes nothing");
+            let made = make(here, "links", says, false, false);
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+            assert_eq!(made["id"], list(here)[0].id.as_str());
+            // A name that is there, in any case, is not written over; one that is a path, or no words, makes nothing.
+            for (name, says) in [("links", "x"), ("Links", "x"), ("../x", "x"), ("", "x"), ("y", " \n")] {
+                assert!(make(here, name, says, false, false)["problem"].is_string(), "{name}");
+            }
+            let receipt = made["receipt"].as_str().unwrap();
+            std::fs::write(&file, "mine now\n").unwrap();
+            assert!(
+                undo(here, receipt)["problem"].as_str().unwrap().contains("left in place") && file.exists()
+            );
+            std::fs::write(&file, text).unwrap();
+            assert_eq!(undo(here, receipt)["undone"], "make");
+            assert!(!file.parent().unwrap().exists(), "its folder goes too");
+            // Everywhere: the kind's own folder.
+            assert_eq!(make(here, "links", says, true, false)["tag"], EVERYWHERE);
+            assert!(own.join("skills").join("links").join("SKILL.md").is_file());
+        }
     }
 }

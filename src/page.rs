@@ -1090,6 +1090,9 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
         if let (Some(token), Some("skill"), Some(door)) = (token, rest, &serving.skills) {
             return take_skill(stream, &request.body, &serving.reader, door, token);
         }
+        if let (Some(token), Some("tabs"), true, Some(folder)) = (token, rest, serving.hub, &serving.folder) {
+            return take_tabs(stream, &request.body, folder, token);
+        }
         return match (token, rest, &serving.typing, &serving.acting) {
             (Some(token), Some("send"), Some(typing), _) => take_typed(stream, &request.body, typing, token),
             (Some(token), Some("act"), _, Some(acting)) => take_acted(stream, &request.body, acting, token),
@@ -1204,6 +1207,11 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
                 })
                 .map(|at| (at as usize, check));
             send(stream, "200 OK", "application/json", &about(kind, &folder, file).to_string())
+        }
+        // The order the person put the hub's tabs in.
+        "tabs" if serving.hub => {
+            let order = serving.folder.as_deref().map(crate::hub::tab_order).unwrap_or_default();
+            send(stream, "200 OK", "application/json", &json!({ "order": order }).to_string())
         }
         // One of an agent's skills, opened to read: by the id the hub's list gave it.
         "skill" => {
@@ -1731,6 +1739,25 @@ fn take_skill(
             send(stream, "200 OK", "application/json", &door(kind, &folder, &ask).to_string())
         }
         None => refuse(stream, "404 Not Found", "There is no such agent. Nothing was changed."),
+    }
+}
+
+/// The hub's tabs, put in a new order by the person.
+fn take_tabs(stream: &TcpStream, body: &[u8], folder: &Path, token: &str) -> std::io::Result<()> {
+    #[derive(serde::Deserialize)]
+    struct Tabs {
+        token: String,
+        order: Vec<String>,
+    }
+    let Ok(asked) = serde_json::from_slice::<Tabs>(body) else {
+        return refuse(stream, "400 Bad Request", "The request could not be read.");
+    };
+    if !same(&asked.token, token) {
+        return refuse(stream, "403 Forbidden", STALE);
+    }
+    match crate::hub::keep_tab_order(folder, &asked.order) {
+        Ok(()) => send(stream, "200 OK", "application/json", "{}"),
+        Err(why) => refuse(stream, "409 Conflict", &why),
     }
 }
 
@@ -2507,6 +2534,36 @@ mod tests {
             .to_string()
     }
 
+    /// The hub's tabs: their order is kept beside the workspace, on the
+    /// page's own token only, and there is nothing of it with the hub off.
+    #[test]
+    fn the_hubs_tabs_are_put_in_order_only_with_the_pages_token() {
+        let folder = crate::Scratch::new("lillignode-page-tabs");
+        let at_with = |hub: bool| {
+            let (_p, reader) = channel();
+            let typing: Typing = Arc::new(|_| true);
+            let ways = Ways { hub, typing: Some(typing), ..Ways::default() };
+            let served = serve(reader, 0, Some(&folder), ways).unwrap();
+            let word: &'static str = Box::leak(word_now(&served.word).into_boxed_str());
+            let token = served.token.as_ref().unwrap().lock().unwrap().clone();
+            (At { address: served.address, word }, token, served)
+        };
+        let (at, token, _on) = at_with(true);
+        let put = |at: At, token: &str| {
+            let body = json!({ "token": token, "order": ["Codex", "Claude Code"] }).to_string();
+            post_to(at, &format!("/{}/tabs", at.word), &own(at), &body)
+        };
+        assert!(get(at, "/tabs").ends_with(r#"{"order":[]}"#));
+        assert!(put(at, "not-it").starts_with("HTTP/1.1 403"));
+        assert!(crate::hub::tab_order(&folder).is_empty());
+        assert!(put(at, &token).starts_with("HTTP/1.1 200"));
+        assert!(get(at, "/tabs").ends_with(r#"{"order":["Codex","Claude Code"]}"#));
+        let (off, token, _off) = at_with(false);
+        assert!(
+            put(off, &token).starts_with("HTTP/1.1 404") && get(off, "/tabs").starts_with("HTTP/1.1 404")
+        );
+    }
+
     #[test]
     fn a_page_that_is_read_only_takes_nothing_and_is_given_no_token() {
         let (publisher, at) = served();
@@ -2747,7 +2804,7 @@ mod tests {
         assert!(answer.starts_with("HTTP/1.1 404") && answer.contains("\"hub\": true"), "{answer}");
         let (_on, on) = at_with(true);
         let answer = get(on, "/hub");
-        assert!(answer.starts_with("HTTP/1.1 200") && answer.contains("<h1>Agents</h1>"), "{answer}");
+        assert!(answer.starts_with("HTTP/1.1 200") && answer.contains("<h1>Your setup</h1>"), "{answer}");
         // Its script is a file of its own: the page's policy refuses a script written in the page.
         assert!(!answer.contains("<script>") && answer.contains("<script src=\"hub.js\">"), "{answer}");
         assert!(get(on, "/hub.js").contains("function seatRow"));

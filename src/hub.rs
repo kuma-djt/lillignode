@@ -101,6 +101,8 @@ pub struct Item {
     pub id: Option<String>,
     /// On disk, and its program runs it only once the person says so there.
     pub waits_for_trust: bool,
+    /// Turned off, so its program does not read it.
+    pub off: bool,
 }
 
 /// Where a thing lives, from where it was found: in this project, or in
@@ -117,14 +119,14 @@ pub fn tag_of(whose: &str) -> &'static str {
 
 impl Item {
     fn new(name: String, whose: String, what: String) -> Self {
-        Item { tag: tag_of(&whose), name, whose, what, id: None, waits_for_trust: false }
+        Item { tag: tag_of(&whose), name, whose, what, id: None, waits_for_trust: false, off: false }
     }
 }
 
 /// One section of an agent's inventory.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Section {
-    /// "plugins", "skills", "hooks", "tasks", "servers": stable, for the page.
+    /// "skills", "plugins", "hooks", "servers", "tasks": stable, for the page.
     pub id: &'static str,
     pub title: &'static str,
     pub items: Vec<Item>,
@@ -866,17 +868,49 @@ pub fn own_home(var: &str, dir: &str) -> PathBuf {
         .unwrap_or_else(|| crate::agent_settings::home().join(dir))
 }
 
+// ---------- The hub's tabs ----------
+
+/// Where the order the person put the hub's tabs in is kept, in
+/// Lillignode's own folder.
+const TABS_FILE: &str = "hub-tabs.json";
+
+/// The programs' names in the order the person put their tabs; empty when
+/// they have not been moved, or the file does not say.
+pub fn tab_order(folder: &Path) -> Vec<String> {
+    let text = std::fs::read_to_string(folder.join(TABS_FILE)).unwrap_or_default();
+    serde_json::from_str(&text).unwrap_or_default()
+}
+
+/// Keeps the order, or says why it was not kept.
+pub fn keep_tab_order(folder: &Path, order: &[String]) -> Result<(), String> {
+    if order.len() > 50
+        || order.iter().any(|n| n.is_empty() || n.len() > 80 || n.chars().any(char::is_control))
+    {
+        return Err("Their order was not one the hub gives, so it was not kept.".into());
+    }
+    let text = serde_json::to_string(order).map_err(|e| e.to_string())?;
+    crate::private::write_whole(folder, TABS_FILE, &text).map_err(|e| {
+        format!("Their order could not be kept ({e}), so the next start has the order from before.")
+    })
+}
+
 // ---------- Inventory ----------
 
 /// Every section of an agent's inventory, in the same order for every
 /// kind: those its row lists are read from its own files, the others say
 /// Lillignode does not know where it keeps them.
-pub fn inventory(row: &crate::abilities::Kind, folder: &Path) -> Inventory {
-    inventory_in(row, folder, row.home())
+/// `keeps` is Lillignode's own folder, where a skill turned off may be held.
+pub fn inventory(row: &crate::abilities::Kind, folder: &Path, keeps: Option<&Path>) -> Inventory {
+    inventory_in(row, folder, row.home(), keeps)
 }
 
 /// The same, with its own folder given: tests give a throwaway one.
-fn inventory_in(row: &crate::abilities::Kind, folder: &Path, own: Option<PathBuf>) -> Inventory {
+fn inventory_in(
+    row: &crate::abilities::Kind,
+    folder: &Path,
+    own: Option<PathBuf>,
+    keeps: Option<&Path>,
+) -> Inventory {
     use crate::agent_settings as s;
     let kind_name = row.name;
     let named = |list: Vec<s::Named>| {
@@ -892,10 +926,16 @@ fn inventory_in(row: &crate::abilities::Kind, folder: &Path, own: Option<PathBuf
                 .into_iter()
                 .map(|(name, state)| Item::new(name, "its own folder".into(), state.into()))
                 .collect()),
-            ("skills", own) => Ok(crate::skill_files::list(kind_name, folder, own)
-                .into_iter()
-                .map(|k| Item { id: Some(k.id), ..Item::new(k.name, k.whose.into(), String::new()) })
-                .collect()),
+            ("skills", own) => {
+                Ok(crate::skill_files::list(crate::skill_files::Seat { kind: kind_name, folder, own, keeps })
+                    .into_iter()
+                    .map(|k| Item {
+                        id: Some(k.id),
+                        off: k.off,
+                        ..Item::new(k.name, k.whose.into(), String::new())
+                    })
+                    .collect())
+            }
             ("hooks", Some(own)) => Ok(named(s::hooks(kind_name, folder, own))),
             ("tasks", own) => Ok(named(s::tasks(kind_name, folder, own.unwrap_or(Path::new(""))))),
             ("servers", _) => s::own_servers(kind_name, folder)
@@ -968,7 +1008,7 @@ pub fn to_json(hub: &HubCopy) -> Value {
                 "count": s.problem.is_none().then_some(s.items.len()),
                 "items": s.items.iter().map(|i| json!({
                     "name": i.name, "whose": i.whose, "what": i.what, "tag": i.tag,
-                    "id": i.id, "waits_for_trust": i.waits_for_trust,
+                    "id": i.id, "waits_for_trust": i.waits_for_trust, "off": i.off,
                 })).collect::<Vec<_>>(),
             })).collect::<Vec<_>>(),
         })).collect::<Vec<_>>(),
@@ -1462,26 +1502,26 @@ mod tests {
     fn an_inventory_has_every_section_and_says_what_it_could_not_read() {
         let folder = temp("inventory");
         let own = Some(folder.join("not-its-real-own-folder"));
-        let grok = inventory_in(&crate::abilities::GROK_BUILD, &folder, own.clone());
+        let grok = inventory_in(&crate::abilities::GROK_BUILD, &folder, own.clone(), None);
         let ids: Vec<&str> = grok.iter().map(|s| s.id).collect();
-        assert_eq!(ids, ["plugins", "skills", "hooks", "tasks", "servers"]);
+        assert_eq!(ids, ["skills", "plugins", "hooks", "servers", "tasks"]);
         // The four states, each its own: has none of its own, none found, can't read.
         let states: Vec<&str> = grok.iter().map(Section::state).collect();
         // Its hooks are read from its own hooks folder and the project's .grok\hooks: none there, none found.
-        assert_eq!(states, ["none_of_its_own", "none_found", "none_found", "none_found", "cant_read"]);
+        assert_eq!(states, ["none_found", "none_of_its_own", "none_found", "cant_read", "none_found"]);
         std::fs::create_dir_all(folder.join(".github").join("workflows")).unwrap();
         std::fs::write(folder.join(".github").join("workflows").join("ci.yml"), "on: push").unwrap();
         std::fs::create_dir_all(folder.join(".grok").join("skills").join("ship")).unwrap();
         std::fs::write(folder.join(".grok").join("skills").join("ship").join("SKILL.md"), "Ship.").unwrap();
-        let grok = inventory_in(&crate::abilities::GROK_BUILD, &folder, own);
+        let grok = inventory_in(&crate::abilities::GROK_BUILD, &folder, own, None);
         assert_eq!(
-            grok[3].items,
+            grok[4].items,
             vec![Item::new("ci.yml".into(), "this project".into(), "a GitHub workflow".into())]
         );
-        assert_eq!(grok[3].items[0].tag, "This project");
+        assert_eq!(grok[4].items[0].tag, "This project");
         // A skill carries the id the page opens it by.
         assert_eq!(
-            grok[1].items[0].id.as_deref(),
+            grok[0].items[0].id.as_deref(),
             Some(crate::skill_files::id_of(&folder.join(".grok").join("skills").join("ship")).as_str())
         );
         // A section whose every thing waits for trust says so.
@@ -1490,7 +1530,7 @@ mod tests {
                 waits_for_trust: true,
                 ..Item::new("db".into(), "project".into(), String::new())
             }],
-            ..grok[4].clone()
+            ..grok[3].clone()
         };
         assert_eq!(Section { problem: None, ..waiting }.state(), "waits_for_trust");
         assert_eq!(
@@ -1500,13 +1540,27 @@ mod tests {
         let shown = to_json(&HubCopy { inventories: vec![(3, grok)], ..HubCopy::default() });
         let sections = &shown["inventories"][0]["sections"];
         assert_eq!(shown["inventories"][0]["agent"], 3);
-        assert_eq!(sections[4]["count"], Value::Null, "a section not read has no count");
-        assert_eq!(sections[3]["count"], 1);
+        assert_eq!(sections[3]["count"], Value::Null, "a section not read has no count");
+        assert_eq!(sections[4]["count"], 1);
         assert_eq!(
-            (sections[0]["state"].as_str(), sections[3]["items"][0]["tag"].as_str()),
+            (sections[1]["state"].as_str(), sections[4]["items"][0]["tag"].as_str()),
             (Some("none_of_its_own"), Some("This project"))
         );
         let _ = std::fs::remove_dir_all(&folder);
+    }
+
+    #[test]
+    fn the_tabs_order_is_kept_and_one_the_hub_does_not_give_is_not() {
+        let folder = crate::Scratch::new("lillignode-hub-tabs");
+        assert!(tab_order(&folder).is_empty(), "never moved");
+        let order = vec!["Codex".to_string(), "Claude Code".to_string()];
+        keep_tab_order(&folder, &order).unwrap();
+        assert_eq!(tab_order(&folder), order, "read again, as after a restart");
+        assert!(keep_tab_order(&folder, &["a\nb".to_string()]).is_err());
+        assert!(keep_tab_order(&folder, &vec!["x".to_string(); 51]).is_err());
+        assert_eq!(tab_order(&folder), order, "a refused order changes nothing");
+        std::fs::write(folder.join(TABS_FILE), "not json").unwrap();
+        assert!(tab_order(&folder).is_empty(), "a file that does not say is no order");
     }
 
     #[test]

@@ -9,7 +9,7 @@
 <body>
 <header class="hdr">
   <a class="brand" href="./" title="Back to the page"><span id="mark"></span><span class="bname">Lillignode</span></a>
-  <span class="sl">/</span><h1>Agents</h1>
+  <span class="sl">/</span><h1>Your setup</h1>
   <span class="grow"></span>
   <button type="button" id="glance" class="gl" title="Usage"></button>
   <button type="button" id="need" class="need" hidden></button>
@@ -19,8 +19,12 @@
     <div class="find"><span id="scope"></span><input id="find" type="search" placeholder="Find a seat, skill, server or hook" aria-label="Find a seat, skill, server or hook" autocomplete="off"><kbd>/</kbd></div>
     <button type="button" id="all" class="btn qui tiny">Close all</button>
   </div>
-  <div class="col" id="left"></div>
-  <div class="mas" id="right"></div>
+  <div class="tabs" id="tabs" role="tablist" aria-label="Agents"></div>
+  <div class="shown" id="shown" role="tabpanel">
+    <div class="col" id="left"></div>
+    <div class="mas" id="right"></div>
+  </div>
+  <div class="col" id="foot"></div>
 </main>
 <p id="said" class="said" role="status"></p>
 <script src="signs.js"></script>

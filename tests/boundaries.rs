@@ -40,6 +40,7 @@ const ENGINE: &[&str] = &[
     "seat_key",
     "setup",
     "skill_files",
+    "skill_switch",
     "snapshot",
     "state",
     "status",
