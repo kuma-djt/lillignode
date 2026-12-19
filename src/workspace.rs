@@ -668,10 +668,7 @@ impl<B: AgentBackend> Workspace<B> {
     /// refused is to be said.
     pub fn take_key_asks(&mut self) {
         let mut asks = self.backend.key_asks();
-        if let Some(desk) = &self.key_desk {
-            asks.extend(desk.take_asked().into_iter().map(|s| (s, false)));
-            asks.extend(desk.take_refused().into_iter().map(|s| (s, true)));
-        }
+        asks.extend(self.key_desk.iter().flat_map(|d| d.take_asks()));
         for (seat, refused) in asks {
             self.key_waits.remove(&seat);
             if refused {

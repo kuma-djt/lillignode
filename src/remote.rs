@@ -911,7 +911,7 @@ mod tests {
             std::thread::sleep(Duration::from_millis(100));
             said.extend(w.key_asks());
         }
-        // Asked, then refused: each told once.
+        // Its helper's own connector asked and was given; this test's ask was refused.
         assert_eq!(said, [(SEAT.to_string(), false), (SEAT.to_string(), true)]);
         let _ = w.say(json!({ "stop": "all" }));
         host.join().unwrap();

@@ -342,17 +342,15 @@ pub fn serve(state: &Path, withheld: Vec<String>, given: Vec<(String, String)>) 
         if window.is_none() {
             held.values_mut().for_each(|h| h.claimed = false);
         }
-        // A connector refused its key: told to the window, or kept for the next one.
-        // One that asked at all is told to the window only: a later window
-        // finds its agents given back running, and does not wait on them.
+        // A connector that asked for its key is told to the window. One refused
+        // is kept for the next window when none is attached; one given is not:
+        // a later window finds its agent given back running and waits on nothing.
         if let Ok(desk) = &ties.desk {
-            for seat in desk.take_asked() {
-                say(&mut window, json!({ "asked_key": seat }));
-            }
-            for seat in desk.take_refused() {
+            for (seat, refused) in desk.take_asks() {
                 if window.is_some() {
-                    say(&mut window, json!({ "refused_key": seat }));
-                } else if !ties.refused.contains(&seat) {
+                    let said = if refused { "refused_key" } else { "asked_key" };
+                    say(&mut window, json!({ said: seat }));
+                } else if refused && !ties.refused.contains(&seat) {
                     ties.refused.push(seat);
                     let over = ties.refused.len().saturating_sub(REPORTS);
                     ties.refused.drain(..over);

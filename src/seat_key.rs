@@ -58,20 +58,18 @@ struct Ticket {
     agent: Option<(u32, u64)>,
 }
 
-/// The desk's book: each ticket, the seats whose connector asked with a
-/// known ticket and was refused, and those whose connector asked at all,
-/// not yet taken.
+/// The desk's book: each ticket, and the seats whose connector asked with
+/// a known ticket, each with whether it was refused, not yet taken.
 #[derive(Default)]
 struct Book {
     tickets: HashMap<String, Ticket>,
-    refused: Vec<String>,
-    asked: Vec<String>,
+    asks: Vec<(String, bool)>,
 }
 
 type Tickets = Arc<Mutex<Book>>;
 
-/// At most this many refusals wait to be taken; older ones are let go.
-const MOST_REFUSED: usize = 16;
+/// At most this many asks wait to be taken; older ones are let go.
+const MOST_ASKS: usize = 16;
 
 /// The run's private pipe and the tickets it answers.
 pub struct KeyDesk {
@@ -105,17 +103,11 @@ impl KeyDesk {
         ticket
     }
 
-    /// Seats whose connector asked with its ticket and was refused (it did
-    /// not run inside its agent, or the agent's process was not known),
-    /// each once, since this was last asked.
-    pub fn take_refused(&self) -> Vec<String> {
-        std::mem::take(&mut self.tickets.lock().unwrap().refused)
-    }
-
-    /// Seats whose connector asked with its ticket, given or refused: their
-    /// program started it. Each once, since this was last asked.
-    pub fn take_asked(&self) -> Vec<String> {
-        std::mem::take(&mut self.tickets.lock().unwrap().asked)
+    /// Seats whose connector asked with its ticket, so their program started
+    /// it, each once since this was last asked, with whether it was refused
+    /// (it did not run inside its agent, or the agent's process was not known).
+    pub fn take_asks(&self) -> Vec<(String, bool)> {
+        std::mem::take(&mut self.tickets.lock().unwrap().asks)
     }
 
     /// The agent's process for a ticket. A process whose start cannot be
@@ -143,29 +135,25 @@ impl Drop for KeyDesk {
 /// The key for `ticket`, for the process `asker` (its id and start, read
 /// when it connected): Some only when that process is the agent's own or
 /// was started from inside it.
-/// A known ticket that is refused has its seat noted, so the refusal is
-/// said where the person looks, not only in the agent's own log.
+/// Each ask with a known ticket has its seat noted, given or refused: a
+/// refusal is said where the person looks, not only in the agent's own
+/// log, and a seat whose connector asked waits on it no longer.
 fn answer(tickets: &Tickets, ticket: &str, asker: Option<(u32, u64)>) -> Option<String> {
     let (seat, key, agent) = {
-        let mut book = tickets.lock().unwrap();
+        let book = tickets.lock().unwrap();
         let t = book.tickets.get(ticket)?;
-        let (seat, key, agent) = (t.seat.clone(), t.key.clone(), t.agent);
-        if !book.asked.contains(&seat) {
-            book.asked.push(seat.clone());
-        }
-        (seat, key, agent)
+        (t.seat.clone(), t.key.clone(), t.agent)
     };
     let given = asker.zip(agent).is_some_and(|(asker, (agent, agent_start))| {
         within(asker, agent, agent_start, imp::started, imp::parent)
     });
-    if !given {
-        let mut book = tickets.lock().unwrap();
-        if !book.refused.contains(&seat) {
-            book.refused.push(seat);
-        }
-        let over = book.refused.len().saturating_sub(MOST_REFUSED);
-        book.refused.drain(..over);
+    let mut book = tickets.lock().unwrap();
+    let ask = (seat, !given);
+    if !book.asks.contains(&ask) {
+        book.asks.push(ask);
     }
+    let over = book.asks.len().saturating_sub(MOST_ASKS);
+    book.asks.drain(..over);
     given.then_some(key)
 }
 
@@ -827,12 +815,11 @@ mod tests {
 
         desk.forget(&mine);
         assert!(fetch(desk.name(), &mine).is_err(), "a forgotten ticket answers no one");
-        // Each known ticket refused is noted once by its seat; an unknown one names no seat.
-        assert_eq!(desk.take_refused(), vec!["unbound".to_string(), "theirs".to_string()]);
-        assert!(desk.take_refused().is_empty(), "taken once");
-        // Every seat whose connector asked, given or not, is noted once.
-        assert_eq!(desk.take_asked(), ["mine", "unbound", "theirs"]);
-        assert!(desk.take_asked().is_empty(), "taken once");
+        // Each known ticket asked with is noted once by its seat, with whether it
+        // was refused; an unknown one names no seat.
+        let asks = |list: &[(&str, bool)]| list.iter().map(|(s, r)| (s.to_string(), *r)).collect::<Vec<_>>();
+        assert_eq!(desk.take_asks(), asks(&[("mine", false), ("unbound", true), ("theirs", true)]));
+        assert!(desk.take_asks().is_empty(), "taken once");
     }
 
     pub(crate) fn sleeper() -> std::process::Child {
