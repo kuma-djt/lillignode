@@ -36,10 +36,7 @@ fn main() {
         launchers: root.join("bin"),
         root,
     };
-    let none = |name: &str| sb.root.join(name).display().to_string();
-    let (codex, grok) = (none("not-a-real-codex-home"), none("not-a-real-grok-home"));
-    let env = [("CODEX_HOME", codex.as_str()), ("GROK_HOME", grok.as_str())];
-    let mut s = Session::start_sized(&sb, &sb.state, &env, 220, 44);
+    let mut s = Session::start_sized(&sb, &sb.state, &[], 220, 44);
     s.expect("the page's address is on screen", START);
     s.settle();
     let flat = s.flat();
