@@ -168,8 +168,9 @@ pub trait AgentBackend {
         false
     }
 
-    /// Seats whose connector asked for its key and was refused, since asked last.
-    fn refused_keys(&mut self) -> Vec<String> {
+    /// Seats whose connector asked for its key since asked last, each with
+    /// whether it was refused.
+    fn key_asks(&mut self) -> Vec<(String, bool)> {
         Vec::new()
     }
 }

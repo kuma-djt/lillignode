@@ -55,8 +55,9 @@ pub struct RemoteAgents {
     /// Agents given back running whose connector holds no key their seat's
     /// ticket stands for.
     untied_back: HashSet<AgentId>,
-    /// Seats whose connector the host's desk refused, not yet taken.
-    refused: Arc<Mutex<Vec<String>>>,
+    /// Seats whose connector asked the host's desk for its key, each with
+    /// whether it was refused, not yet taken.
+    key_asks: Arc<Mutex<Vec<(String, bool)>>>,
     /// Held to for output as for an agent of the window's own. One thread
     /// reads every agent and every answer, so it must not wait for room
     /// while an answer, or an agent's end, is waited for.
@@ -167,8 +168,8 @@ impl RemoteAgents {
             }
             None => Err(None),
         };
-        let refused = Arc::new(Mutex::new(Vec::new()));
-        let refused_seen = refused.clone();
+        let key_asks = Arc::new(Mutex::new(Vec::new()));
+        let asks_seen = key_asks.clone();
         let (reply_tx, replies) = mpsc::channel();
         let gone = Arc::new(Mutex::new(HashSet::new()));
         let gone_seen = gone.clone();
@@ -197,8 +198,12 @@ impl RemoteAgents {
                     gone_seen.lock().unwrap_or_else(|p| p.into_inner()).insert(id);
                     let code = v["code"].as_u64().and_then(|c| u32::try_from(c).ok()).unwrap_or(u32::MAX);
                     let _ = events.send(AgentEvent::Exited(id, Exit { code }).into());
-                } else if let Some(seat) = v["refused_key"].as_str() {
-                    refused_seen.lock().unwrap_or_else(|p| p.into_inner()).push(seat.to_string());
+                } else if let Some((seat, refused)) = v["refused_key"]
+                    .as_str()
+                    .map(|s| (s, true))
+                    .or_else(|| v["asked_key"].as_str().map(|s| (s, false)))
+                {
+                    asks_seen.lock().unwrap_or_else(|p| p.into_inner()).push((seat.to_string(), refused));
                 } else if reply_tx.send(v).is_err() {
                     break;
                 }
@@ -226,7 +231,7 @@ impl RemoteAgents {
             ties,
             seat_next: None,
             untied_back: HashSet::new(),
-            refused,
+            key_asks,
             room,
         })
     }
@@ -423,8 +428,8 @@ impl AgentBackend for RemoteAgents {
         self.untied_back.contains(&id)
     }
 
-    fn refused_keys(&mut self) -> Vec<String> {
-        std::mem::take(&mut *self.refused.lock().unwrap_or_else(|p| p.into_inner()))
+    fn key_asks(&mut self) -> Vec<(String, bool)> {
+        std::mem::take(&mut *self.key_asks.lock().unwrap_or_else(|p| p.into_inner()))
     }
 }
 
@@ -520,10 +525,10 @@ impl<E: From<AgentEvent> + Send + 'static> AgentBackend for Agents<E> {
             Agents::Host(a) => a.back_untied(id),
         }
     }
-    fn refused_keys(&mut self) -> Vec<String> {
+    fn key_asks(&mut self) -> Vec<(String, bool)> {
         match self {
-            Agents::Here(a) => a.refused_keys(),
-            Agents::Host(a) => a.refused_keys(),
+            Agents::Here(a) => a.key_asks(),
+            Agents::Host(a) => a.key_asks(),
         }
     }
 }
@@ -902,11 +907,12 @@ mod tests {
         assert!(crate::seat_key::fetch(&pipe, &ticket).is_err(), "this test is not inside the agent");
         let until = Instant::now() + Duration::from_secs(5);
         let mut said = Vec::new();
-        while said.is_empty() && Instant::now() < until {
+        while said.len() < 2 && Instant::now() < until {
             std::thread::sleep(Duration::from_millis(100));
-            said = w.refused_keys();
+            said.extend(w.key_asks());
         }
-        assert_eq!(said, vec![SEAT.to_string()]);
+        // Asked, then refused: each told once.
+        assert_eq!(said, [(SEAT.to_string(), false), (SEAT.to_string(), true)]);
         let _ = w.say(json!({ "stop": "all" }));
         host.join().unwrap();
     }

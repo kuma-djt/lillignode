@@ -49,7 +49,7 @@
 //!               args: what it was started with)
 //!           {"refused":7,"kind":"folder","why":"..."}
 //!           {"proven":8,"mark":"<launch mark>"}   {"proven":8,"mark":null,"why":"seen"}
-//!           {"refused_key":"cc (w)"}
+//!           {"refused_key":"cc (w)"}   {"asked_key":"cc (w)"}   (its connector asked: its program started it)
 //!           {"out":3,"b":"<base64>"}   {"exited":3,"code":0}
 //!           {"busy":"another window is attached"}
 
@@ -343,7 +343,12 @@ pub fn serve(state: &Path, withheld: Vec<String>, given: Vec<(String, String)>) 
             held.values_mut().for_each(|h| h.claimed = false);
         }
         // A connector refused its key: told to the window, or kept for the next one.
+        // One that asked at all is told to the window only: a later window
+        // finds its agents given back running, and does not wait on them.
         if let Ok(desk) = &ties.desk {
+            for seat in desk.take_asked() {
+                say(&mut window, json!({ "asked_key": seat }));
+            }
             for seat in desk.take_refused() {
                 if window.is_some() {
                     say(&mut window, json!({ "refused_key": seat }));

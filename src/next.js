@@ -2119,6 +2119,11 @@
       if (!a) continue;
       said("Lillignode did not press Enter for " + a.name + ": its screen never showed that option chosen. Its question is still on its card.", null, projKey(a));
     }
+    // A Codex seat whose program never started Lillignode's connector: said on its project's line, with what to press.
+    for (const ev of events.filter((e) => e.what === "no-crew-tools")) {
+      const a = state ? state.agents.find((x) => x.key === ev.agent || x.label === ev.label) : null;
+      if (a) said(a.name + " has no crew tools: Codex did not start Lillignode's connector for it. It can still work. To give it its crew tools, close it and start it again.", null, projKey(a));
+    }
     // A project's first words: sent once its lead was ready, or put back in its box with why.
     for (const ev of events.filter((e) => e.what === "first-message-sent" || e.what === "first-message-not-sent")) {
       const a = state ? state.agents.find((x) => x.key === ev.agent || x.label === ev.label) : null;

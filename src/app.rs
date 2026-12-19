@@ -978,6 +978,9 @@ impl<B: AgentBackend> App<B> {
                     "Your words were not sent to {label}: {why}. They were: {}",
                     crate::fit::clip(&words, 120)
                 ),
+                Event::NoCrewTools { label, .. } => format!(
+                    "{label} has no crew tools: Codex did not start Lillignode's connector for it. It can still work. To give it its crew tools, close it and start it again."
+                ),
                 Event::TypedFromPage { label, entered: false, why, .. } => {
                     let why = why.as_deref().unwrap_or("the agent stopped just then");
                     format!("The page typed to {label}. Enter was not sent after it: {why}.")
@@ -3934,7 +3937,6 @@ impl<B: AgentBackend> App<B> {
         for (seat, why) in std::mem::take(&mut self.engine.ws.kit_problems) {
             self.say_first(format!("{seat} was started without the connector: {why}."));
         }
-        self.engine.ws.take_refused();
         for (seat, why) in std::mem::take(&mut self.engine.ws.untied) {
             self.say_first(untied_words(&seat, &why));
         }

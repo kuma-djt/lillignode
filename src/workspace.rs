@@ -567,6 +567,9 @@ pub struct Workspace<B: AgentBackend> {
     /// The ticket of the launch being started here, bound to its process
     /// once the agent runs.
     starting_ticket: Option<String>,
+    /// Seats given a ticket in this window whose connector has not asked
+    /// for its key yet, with when the ticket was given.
+    key_waits: std::collections::HashMap<String, Instant>,
     /// The seat being started under the background host with a ticket.
     starting_seat: Option<String>,
 }
@@ -615,6 +618,7 @@ impl<B: AgentBackend> Workspace<B> {
             seat_tickets: std::collections::HashMap::new(),
             starting_ticket: None,
             starting_seat: None,
+            key_waits: std::collections::HashMap::new(),
         }
     }
 
@@ -659,12 +663,41 @@ impl<B: AgentBackend> Workspace<B> {
         }
     }
 
-    /// Seats whose connector asked for its key and was refused, since last
-    /// asked, wherever the desk is, each to be said.
-    pub fn take_refused(&mut self) {
-        let mut seats = self.backend.refused_keys();
-        seats.extend(self.key_desk.iter().flat_map(|d| d.take_refused()));
-        self.untied.extend(seats.into_iter().map(|s| (s, Untied::Refused)));
+    /// Seats whose connector asked for its key, since last asked, wherever
+    /// the desk is: none waits on its connector any longer, and each one
+    /// refused is to be said.
+    pub fn take_key_asks(&mut self) {
+        let mut asks = self.backend.key_asks();
+        if let Some(desk) = &self.key_desk {
+            asks.extend(desk.take_asked().into_iter().map(|s| (s, false)));
+            asks.extend(desk.take_refused().into_iter().map(|s| (s, true)));
+        }
+        for (seat, refused) in asks {
+            self.key_waits.remove(&seat);
+            if refused {
+                self.untied.push((seat, Untied::Refused));
+            }
+        }
+    }
+
+    /// Codex seats whose connector has not asked for its key `within` after
+    /// its ticket was given, now that Codex is Idle at its prompt: Codex did
+    /// not start it, so the seat has no crew tools. Each once a launch.
+    pub fn without_connector(&mut self, within: Duration) -> Vec<(AgentKey, String)> {
+        let mut late = Vec::new();
+        self.key_waits.retain(|seat, given| {
+            let Some(e) = self.entries.iter().find(|e| seat_of(&e.saved) == *seat) else { return false };
+            if !e.is_running() || e.kind() != AgentKind::Codex {
+                return false;
+            }
+            let due = given.elapsed() >= within
+                && matches!(e.own_status(), Some(AgentStatus::Idle | AgentStatus::Done));
+            if due {
+                late.push((e.key(), e.label()));
+            }
+            !due
+        });
+        late
     }
 
     /// Hands a program to the backend, and keeps what its start says.
@@ -822,6 +855,9 @@ impl<B: AgentBackend> Workspace<B> {
             } else {
                 None
             };
+            if key_from.is_some() {
+                self.key_waits.insert(seat.clone(), Instant::now());
+            }
             let key_from = key_from.as_ref().map(|(pipe, ticket)| crate::connector::KeyFrom { pipe, ticket });
             match crate::connector::attach(
                 kind_of(saved).saved_word(),
@@ -3074,6 +3110,31 @@ mod tests {
         let mut ws = Workspace::new(Fake::default(), SIZE);
         ws.start_placed("claude", vec![], AgentKind::Codex, root("web"), true).unwrap();
         assert!(started_at(&ws.to_saved().agents[0]).is_some());
+    }
+
+    /// A Codex seat whose connector never asked for its key is said once,
+    /// after the wait and only at its prompt; one whose connector asked,
+    /// even refused, is not.
+    #[test]
+    fn a_codex_seat_whose_connector_never_asked_for_its_key_is_said_once_at_its_prompt() {
+        let mut ws = Workspace::new(Fake::default(), SIZE);
+        ws.restore(saved(vec![codex_agent("web"), codex_agent("api")], Some(0)));
+        let desk = std::sync::Arc::new(crate::seat_key::KeyDesk::open().unwrap());
+        ws.use_key_desk(desk.clone());
+        for seat in ["Codex (web)", "Codex (api)"] {
+            ws.key_waits.insert(seat.into(), Instant::now());
+        }
+        let web = ws.entries[0].key();
+        assert!(ws.without_connector(Duration::ZERO).is_empty(), "still starting: not at its prompt");
+        codex_says(&mut ws, 1, "state=idle:app=codex");
+        codex_says(&mut ws, 2, "state=idle:app=codex");
+        assert!(ws.without_connector(Duration::from_secs(60)).is_empty(), "within the wait");
+        let ticket = desk.issue("Codex (api)", "key");
+        assert!(crate::seat_key::fetch(desk.name(), &ticket).is_err(), "this test is not inside the agent");
+        ws.take_key_asks();
+        assert_eq!(ws.without_connector(Duration::ZERO), [(web, "Codex (web)".to_string())]);
+        assert!(ws.without_connector(Duration::ZERO).is_empty(), "said once");
+        assert_eq!(ws.untied, [("Codex (api)".to_string(), Untied::Refused)], "its refusal is still said");
     }
 
     #[test]

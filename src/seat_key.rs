@@ -58,12 +58,14 @@ struct Ticket {
     agent: Option<(u32, u64)>,
 }
 
-/// The desk's book: each ticket, and the seats whose connector asked with a
-/// known ticket and was refused, not yet taken.
+/// The desk's book: each ticket, the seats whose connector asked with a
+/// known ticket and was refused, and those whose connector asked at all,
+/// not yet taken.
 #[derive(Default)]
 struct Book {
     tickets: HashMap<String, Ticket>,
     refused: Vec<String>,
+    asked: Vec<String>,
 }
 
 type Tickets = Arc<Mutex<Book>>;
@@ -110,6 +112,12 @@ impl KeyDesk {
         std::mem::take(&mut self.tickets.lock().unwrap().refused)
     }
 
+    /// Seats whose connector asked with its ticket, given or refused: their
+    /// program started it. Each once, since this was last asked.
+    pub fn take_asked(&self) -> Vec<String> {
+        std::mem::take(&mut self.tickets.lock().unwrap().asked)
+    }
+
     /// The agent's process for a ticket. A process whose start cannot be
     /// read is not bound, and its ticket then answers no one.
     pub fn bind(&self, ticket: &str, pid: u32) {
@@ -139,9 +147,13 @@ impl Drop for KeyDesk {
 /// said where the person looks, not only in the agent's own log.
 fn answer(tickets: &Tickets, ticket: &str, asker: Option<(u32, u64)>) -> Option<String> {
     let (seat, key, agent) = {
-        let book = tickets.lock().unwrap();
+        let mut book = tickets.lock().unwrap();
         let t = book.tickets.get(ticket)?;
-        (t.seat.clone(), t.key.clone(), t.agent)
+        let (seat, key, agent) = (t.seat.clone(), t.key.clone(), t.agent);
+        if !book.asked.contains(&seat) {
+            book.asked.push(seat.clone());
+        }
+        (seat, key, agent)
     };
     let given = asker.zip(agent).is_some_and(|(asker, (agent, agent_start))| {
         within(asker, agent, agent_start, imp::started, imp::parent)
@@ -818,6 +830,9 @@ mod tests {
         // Each known ticket refused is noted once by its seat; an unknown one names no seat.
         assert_eq!(desk.take_refused(), vec!["unbound".to_string(), "theirs".to_string()]);
         assert!(desk.take_refused().is_empty(), "taken once");
+        // Every seat whose connector asked, given or not, is noted once.
+        assert_eq!(desk.take_asked(), ["mine", "unbound", "theirs"]);
+        assert!(desk.take_asked().is_empty(), "taken once");
     }
 
     pub(crate) fn sleeper() -> std::process::Child {

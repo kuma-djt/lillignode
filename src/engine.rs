@@ -114,6 +114,10 @@ pub enum Event {
     FirstMessageSent { agent: AgentKey, label: String },
     /// They were not: why. The words are kept in the event for the page.
     FirstMessageNotSent { agent: AgentKey, label: String, why: String, words: String },
+    /// This Codex seat sits at its prompt and its program never started
+    /// Lillignode's connector, so it has no crew tools
+    /// (`Workspace::without_connector`).
+    NoCrewTools { agent: AgentKey, label: String },
 }
 
 /// The question an agent waits on: read from its screen when it says it
@@ -261,6 +265,7 @@ impl Event {
             Event::FirstMessageNotSent { agent, label, .. } => {
                 ("first-message-not-sent", Some(*agent), Some(label))
             }
+            Event::NoCrewTools { agent, label } => ("no-crew-tools", Some(*agent), Some(label)),
         };
         EventCopy { number, what, agent, label: label.cloned() }
     }
@@ -631,6 +636,9 @@ const TRUST_MOVE_TRIES: u32 = 5;
 const FIRST_SEND_WITHIN: std::time::Duration = std::time::Duration::from_secs(180);
 /// With no status report, how long its screen must have been still.
 const STILL_FOR: std::time::Duration = std::time::Duration::from_secs(3);
+/// How long a connector has, from its ticket, to ask for its key before a
+/// Codex seat at its prompt is said to have no crew tools.
+const CONNECTOR_WITHIN: std::time::Duration = std::time::Duration::from_secs(30);
 /// An option chosen on a card, in a menu chosen with the arrows: its
 /// cursor is being moved there, and Enter waits until the screen shows it.
 struct ChoiceMove {
@@ -2869,6 +2877,10 @@ impl<B: AgentBackend> Engine<B> {
         self.tend_keys(std::time::Instant::now());
         self.tend_instructions();
         self.tend_first_sends(std::time::Instant::now());
+        self.ws.take_key_asks();
+        for (agent, label) in self.ws.without_connector(CONNECTOR_WITHIN) {
+            self.say(Event::NoCrewTools { agent, label });
+        }
         self.write_crew(std::time::Instant::now());
         // At most once a second; and at the quit (see main).
         let clock = std::time::Instant::now();
