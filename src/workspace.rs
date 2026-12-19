@@ -631,13 +631,6 @@ impl<B: AgentBackend> Workspace<B> {
         mark.is_some_and(|m| self.seat_marks.get(seat).is_some_and(|mine| mine == m))
     }
 
-    /// A seat's key held here, its mark the same word: for tests.
-    #[cfg(test)]
-    pub(crate) fn give_seat_key(&mut self, seat: &str, key: &str) {
-        self.seat_keys.insert(seat.to_string(), key.to_string());
-        self.seat_marks.insert(seat.to_string(), key.to_string());
-    }
-
     pub fn attach_kit(&mut self, exe: PathBuf, kit: PathBuf) {
         self.kit = Some((exe, kit));
     }
@@ -1137,12 +1130,6 @@ impl<B: AgentBackend> Workspace<B> {
 
     pub fn focused(&self) -> Option<&Entry> {
         self.entries.get(self.focused)
-    }
-
-    /// For a test of something else: an agent to change directly.
-    #[cfg(test)]
-    pub(crate) fn entry_mut_for_test(&mut self, index: usize) -> &mut Entry {
-        &mut self.entries[index]
     }
 
     pub fn focused_mut(&mut self) -> Option<&mut Entry> {
@@ -1879,6 +1866,21 @@ pub fn closing_line(stopped: &[String], ended: &[String]) -> String {
         line += &format!(" Already ended, so not stopped now: {}.", ended.join(", "));
     }
     line
+}
+
+/// For tests of other parts.
+#[cfg(test)]
+impl<B: AgentBackend> Workspace<B> {
+    /// A seat's key held here, its mark the same word.
+    pub(crate) fn give_seat_key(&mut self, seat: &str, key: &str) {
+        self.seat_keys.insert(seat.to_string(), key.to_string());
+        self.seat_marks.insert(seat.to_string(), key.to_string());
+    }
+
+    /// An agent to change directly.
+    pub(crate) fn entry_mut_for_test(&mut self, index: usize) -> &mut Entry {
+        &mut self.entries[index]
+    }
 }
 
 #[cfg(test)]
