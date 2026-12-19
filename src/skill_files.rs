@@ -96,11 +96,7 @@ const CODEX_KEEPS: [&str; 2] = ["built into Codex", "a Codex plugin"];
 /// that plugin it keeps. Codex writes these itself and puts them back when it
 /// updates: the hub reads them and does not edit them.
 fn codex_reads(own: &Path) -> Vec<(PathBuf, &'static str)> {
-    let dirs = |d: &Path| -> Vec<PathBuf> {
-        std::fs::read_dir(d)
-            .map(|r| r.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect())
-            .unwrap_or_default()
-    };
+    let dirs = crate::agent_settings::folders_in;
     let mut found = vec![(own.join("skills").join(".system"), CODEX_KEEPS[0])];
     // plugins\cache\<where it came from>\<plugin>\<version>\skills
     for plugin in dirs(&own.join("plugins").join("cache")).iter().flat_map(|from| dirs(from)) {

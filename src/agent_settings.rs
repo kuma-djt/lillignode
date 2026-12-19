@@ -246,18 +246,6 @@ pub fn with_model(
             "Lillignode does not know how {kind_name} takes a model at its start. Nothing was changed."
         ));
     };
-    let plain = !model.is_empty()
-        && model.len() <= 60
-        && !model.starts_with('-')
-        && model.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'));
-    // A kind with short names of its own takes those, or a full id that
-    // begins with its program's name ("claude-opus-5-5").
-    let named_ok = row.model_names.is_empty()
-        || row.model_names.contains(&model)
-        || model.starts_with(&format!("{}-", row.command));
-    if !plain || !named_ok {
-        return Err(format!("\"{model}\" is not a model name {kind_name} takes. Nothing was changed."));
-    }
     let model = match listed {
         Some(list) => list
             .iter()
@@ -271,6 +259,18 @@ pub fn with_model(
             })?,
         None => model,
     };
+    let plain = !model.is_empty()
+        && model.len() <= 60
+        && !model.starts_with('-')
+        && model.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'));
+    // A kind with short names of its own takes those, or a full id that
+    // begins with its program's name ("claude-opus-5-5").
+    let named_ok = row.model_names.is_empty()
+        || row.model_names.contains(&model)
+        || model.starts_with(&format!("{}-", row.command));
+    if !plain || !named_ok {
+        return Err(format!("\"{model}\" is not a model name {kind_name} takes. Nothing was changed."));
+    }
     let mut out = Vec::new();
     let mut it = args.iter().peekable();
     while let Some(a) = it.next() {
@@ -538,7 +538,7 @@ fn files_in(dir: &Path, ext: &str) -> Vec<PathBuf> {
     all
 }
 
-fn folders_in(dir: &Path) -> Vec<PathBuf> {
+pub(crate) fn folders_in(dir: &Path) -> Vec<PathBuf> {
     let mut all: Vec<PathBuf> = std::fs::read_dir(dir)
         .map(|d| d.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect())
         .unwrap_or_default();
@@ -1714,6 +1714,12 @@ mod tests {
         assert_eq!(
             pairs(&models_in("Grok Build", grok).unwrap()),
             ["grok-4.7|Grok 4.7", "grok-4.5|grok-4.5"]
+        );
+        // A shown name with a space is taken as its id, the list read first.
+        let grok_listed = models_in("Grok Build", grok).unwrap();
+        assert_eq!(
+            with_model("Grok Build", &[], "Grok 4.7", Some(&grok_listed)).unwrap(),
+            ["--model", "grok-4.7"]
         );
         assert_eq!(models_in("Codex", "{ not json"), None);
         assert_eq!(models_in("Codex", r#"{"models":[]}"#), None, "an empty list is no list");
