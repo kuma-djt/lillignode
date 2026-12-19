@@ -820,7 +820,9 @@ pub fn codex_screen_model(screen: &str, folder: &Path) -> Option<String> {
         }
         let mut parts = l.split(" \u{b7} ");
         let (left, right) = (parts.next()?, parts.next()?);
-        left.split_whitespace().next().filter(|_| is_folder(right)).and_then(model)
+        // Its footer's left part is the model, its effort and its speed: at most three words.
+        let words: Vec<&str> = left.split_whitespace().collect();
+        words.first().filter(|_| words.len() <= 3 && is_folder(right)).and_then(|m| model(m))
     })
 }
 
@@ -1473,6 +1475,9 @@ mod tests {
         // Codex 0.179.0's own screen after its /model, its last line covered by a menu: the line it wrote.
         let changed = "\u{2022} Model changed to gpt-6-luna medium\n\n  Skills\n  Choose an action\n";
         assert_eq!(codex_screen_model(changed, deep).as_deref(), Some("gpt-6-luna"));
+        // A line of its answer that ends in the folder is not its footer.
+        let answer = "  the tests in this folder passed \u{b7} C:\\code\\lg-hub-16\\work\\test-run\n";
+        assert_eq!(codex_screen_model(answer, deep), None);
         // A reply of its that begins the same way is not its notice.
         let replied = "\u{2022} Model changed to the one you asked for, as planned.\n\n  Skills\n";
         assert_eq!(codex_screen_model(replied, deep), None);
