@@ -43,7 +43,8 @@
 //!           {"send":3,"b":"<base64>"}   {"resize":3,"rows":40,"cols":120}   {"close":3}
 //!           {"stop":"all"}
 //!   host:   {"welcome":1,"running":2,"ties":1}   (or "ties":0 and "ties_why")
-//!           {"ticket":6,"pipe":"...","is":"<ticket>","mark":"<launch mark>"}
+//!           {"ticket":6,"pipe":"...","is":"<ticket>","mark":"<launch mark>","asks":true}   (asks: it tells
+//!               the window each connector that asked for its key)
 //!           {"ticket":6,"running":true}   {"ticket":6,"no":"why"}
 //!           {"started":7,"id":3,"back":true,"mark":"<launch mark>","args":[]}   (mark null: not tied;
 //!               args: what it was started with)
@@ -421,7 +422,7 @@ fn handle(
                 Some(h) if !h.claimed && h.spec.command == command && h.spec.folder == folder => {
                     return say(
                         window,
-                        json!({ "ticket": req, "pipe": desk.name(), "is": row.ticket, "mark": row.mark }),
+                        json!({ "ticket": req, "pipe": desk.name(), "is": row.ticket, "mark": row.mark, "asks": true }),
                     );
                 }
                 // A seat still running gets no second key: claiming it means closing it first.
@@ -433,7 +434,10 @@ fn handle(
         let Ok(desk) = &ties.desk else { return };
         let key = new_key();
         let row = SeatRow { ticket: desk.issue(&seat, &key), key, mark: new_key(), id: None };
-        say(window, json!({ "ticket": req, "pipe": desk.name(), "is": row.ticket, "mark": row.mark }));
+        say(
+            window,
+            json!({ "ticket": req, "pipe": desk.name(), "is": row.ticket, "mark": row.mark, "asks": true }),
+        );
         ties.seats.insert(seat, row);
         return;
     }

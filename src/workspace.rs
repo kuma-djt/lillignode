@@ -818,13 +818,16 @@ impl<B: AgentBackend> Workspace<B> {
             self.seat_keys.remove(&seat);
             self.seat_marks.remove(&seat);
             let supervised = self.supervisor.is_some() && kind_of(saved) == AgentKind::ClaudeCode;
+            // Whether its connector's ask for its key will be told here.
+            let mut asks_told = true;
             let key_from: Option<(String, String)> = if supervised {
                 self.untied.push((seat.clone(), Untied::Supervised));
                 None
             } else if self.backend.keeps_running() {
                 use crate::seat_key::HostTicket;
                 match self.backend.ticket(&seat, &saved.command, &saved.folder) {
-                    HostTicket::Given { pipe, ticket, mark } => {
+                    HostTicket::Given { pipe, ticket, mark, asks } => {
+                        asks_told = asks;
                         self.seat_marks.insert(seat.clone(), mark);
                         self.starting_seat = Some(seat.clone());
                         Some((pipe, ticket))
@@ -875,7 +878,7 @@ impl<B: AgentBackend> Workspace<B> {
                 }
             };
             // Only a connector it was given, that can ask for its key, is waited on.
-            if attached && key_from.is_some() {
+            if attached && key_from.is_some() && asks_told {
                 self.key_waits.insert(seat, None);
             }
         }

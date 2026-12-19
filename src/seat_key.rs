@@ -29,8 +29,10 @@ const MOST_STEPS: usize = 64;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HostTicket {
     /// The pipe, the ticket and the launch mark. For a seat already running
-    /// and free, its own: the start then gives that agent back.
-    Given { pipe: String, ticket: String, mark: String },
+    /// and free, its own: the start then gives that agent back. `asks`: the
+    /// host tells the window when the seat's connector asks for its key (a
+    /// host from before that does not).
+    Given { pipe: String, ticket: String, mark: String, asks: bool },
     /// The host gives no keys: one from an older Lillignode (None), or its
     /// desk could not open (why).
     NoTies(Option<String>),

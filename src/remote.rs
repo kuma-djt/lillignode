@@ -404,7 +404,12 @@ impl AgentBackend for RemoteAgents {
         match (v["pipe"].as_str(), v["is"].as_str(), v["mark"].as_str()) {
             (Some(pipe), Some(ticket), Some(mark)) => {
                 self.seat_next = Some(seat.to_string());
-                HostTicket::Given { pipe: pipe.into(), ticket: ticket.into(), mark: mark.into() }
+                HostTicket::Given {
+                    pipe: pipe.into(),
+                    ticket: ticket.into(),
+                    mark: mark.into(),
+                    asks: v["asks"] == true,
+                }
             }
             _ => HostTicket::NoTies(Some(
                 v["no"].as_str().unwrap_or("the background host gave no ticket").into(),
@@ -645,7 +650,7 @@ mod tests {
 
     /// The ticket's pipe and ticket, where the helper reads them.
     fn hand_over(dir: &Path, t: &HostTicket) -> String {
-        let HostTicket::Given { pipe, ticket, mark } = t else { panic!("no ticket was given: {t:?}") };
+        let HostTicket::Given { pipe, ticket, mark, .. } = t else { panic!("no ticket was given: {t:?}") };
         std::fs::write(dir.join("ticket"), format!("{pipe}\n{ticket}")).unwrap();
         mark.clone()
     }
@@ -903,7 +908,8 @@ mod tests {
         hand_over(&dir, &t);
         w.start(&spec, SIZE).unwrap();
         proofs(&dir);
-        let HostTicket::Given { pipe, ticket, .. } = t else { unreachable!() };
+        let HostTicket::Given { pipe, ticket, asks, .. } = t else { unreachable!() };
+        assert!(asks, "this host tells the window each connector that asks");
         assert!(crate::seat_key::fetch(&pipe, &ticket).is_err(), "this test is not inside the agent");
         let until = Instant::now() + Duration::from_secs(5);
         let mut said = Vec::new();
