@@ -2807,7 +2807,7 @@ impl<B: AgentBackend> App<B> {
             name: name.to_string(),
             command: known.command.to_string(),
             kind: Some(kind.to_string()),
-            args: self.launch_args(0, known.command)?,
+            args: self.launch_args(0, known.name)?,
             folder: folder.clone(),
         };
         let done = self.engine.start_crew(std::slice::from_ref(&one));
@@ -2832,21 +2832,17 @@ impl<B: AgentBackend> App<B> {
         ))
     }
 
-    /// The model picked for the `i`th member of this launch, as Claude
-    /// Code's own `--model`: only a name Claude Code itself lists, and
-    /// nothing for its default or for any other program.
-    fn launch_args(&self, i: usize, command: &str) -> Result<Vec<String>, String> {
+    /// The model picked for the `i`th member of this launch, as its
+    /// program's own `--model` (see `with_model`: where the program lists the
+    /// models its sign-in can use, one of those); nothing for its default.
+    fn launch_args(&self, i: usize, kind_name: &str) -> Result<Vec<String>, String> {
         let picked = self.launch_models.get(i).map(|m| m.trim()).unwrap_or_default();
-        if picked.is_empty() || command != "claude" {
+        if picked.is_empty() {
             return Ok(Vec::new());
         }
-        if !crate::agent_settings::CLAUDE_MODELS.contains(&picked) {
-            return Err(format!(
-                "\"{}\" is not a model name Claude Code knows. Nothing was started.",
-                crate::fit::clip(picked, 40)
-            ));
-        }
-        Ok(vec!["--model".to_string(), picked.to_string()])
+        let listed = crate::agent_settings::listed_models(kind_name);
+        crate::agent_settings::with_model(kind_name, &[], picked, listed.as_deref())
+            .map_err(|why| why.replace("Nothing was changed.", "Nothing was started."))
     }
 
     /// Starts a new crew: each member an agent Lillignode knows, by the
@@ -2896,7 +2892,7 @@ impl<B: AgentBackend> App<B> {
                 "codex" => "codex",
                 _ => "program",
             };
-            let args = self.launch_args(agents.len(), known.command)?;
+            let args = self.launch_args(agents.len(), known.name)?;
             agents.push(crate::teams::TeamAgent {
                 name: name.to_string(),
                 command: known.command.to_string(),
@@ -5562,8 +5558,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// A model picked on the page goes to that launch as `--model`, for
-    /// Claude Code only and only by a name it knows; nothing else keeps it.
+    /// A model picked on the page goes to that launch as its program's own
+    /// `--model`, Codex's as well as Claude Code's (New project once dropped
+    /// it), only by a name its program takes; nothing else keeps it.
     #[test]
     fn a_model_chosen_for_a_launch_goes_to_that_launch_only() {
         let base = std::env::temp_dir().join(format!("lillignode-app-model-{}", std::process::id()));
@@ -5581,12 +5578,16 @@ mod tests {
             ("Claude Code".to_string(), "plain".to_string()),
             ("Codex".to_string(), "other".to_string()),
         ];
-        app.launch_models = vec!["opus".into(), String::new(), "opus".into()];
+        app.launch_models = vec!["opus".into(), String::new(), "gpt-6-luna".into()];
         let (o, w) = app.start_new_crew_from_page(&run, &work.display().to_string(), &members, false);
         assert_eq!(o, TypedOutcome::Sent, "{w}");
         assert_eq!(args_of(&app, "picked"), Some(vec!["--model".to_string(), "opus".to_string()]));
         assert_eq!(args_of(&app, "plain"), Some(vec![]), "its default: nothing passed");
-        assert_eq!(args_of(&app, "other"), Some(vec![]), "only Claude Code takes these names");
+        assert_eq!(
+            args_of(&app, "other"),
+            Some(vec!["--model".to_string(), "gpt-6-luna".to_string()]),
+            "Codex's own --model, as New project picked it"
+        );
         // A name it does not know is refused, and nothing starts.
         app.launch_models = vec!["opus; rm".into()];
         let one = vec![("Claude Code".to_string(), "odd".to_string())];

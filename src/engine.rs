@@ -2990,6 +2990,12 @@ impl<B: AgentBackend> Engine<B> {
         if let Some(model) = live {
             return Some((model, "its status line"));
         }
+        // What Codex shows it runs now, hub or no hub: a model picked in its own /model is not in its options.
+        if crate::abilities::read_as(e.kind(), &e.saved.command).model_runs == Some(Reader::CodexSessions) {
+            if let Some(m) = crate::hub::codex_screen_model(&e.term.screen().contents(), &e.saved.folder) {
+                return Some((m, "its own screen"));
+            }
+        }
         if let Some(m) = self.hub.as_ref().and_then(|h| h.models.get(&e.key())) {
             return Some(m.clone());
         }
@@ -4411,7 +4417,10 @@ impl<B: AgentBackend> Engine<B> {
             entry.kind().shown_name(&entry.saved.command),
             &entry.saved.command,
         );
-        entry.saved.args = crate::agent_settings::with_model(kind, &entry.saved.args, model)?;
+        let listed = crate::agent_settings::listed_models(kind);
+        entry.saved.args =
+            crate::agent_settings::with_model(kind, &entry.saved.args, model, listed.as_deref())?;
+        let model = crate::agent_settings::model_in_args(&entry.saved.args).unwrap_or_default();
         Ok(format!("{} starts on {model} next time.", entry.label()))
     }
 
@@ -5019,6 +5028,37 @@ mod tests {
 
     fn enters(sent: &Sent) -> usize {
         got(sent).iter().filter(|(_, s)| s == "\r").count()
+    }
+
+    /// A Codex started on one model and switched in its own /model: the
+    /// head says what its own screen says it runs now, with the hub off too,
+    /// not the model in its options. Its screens are Codex 0.179.0's.
+    #[test]
+    fn a_codex_seats_model_follows_a_switch_made_in_its_own_screen() {
+        let fake = Fake::default();
+        let mut ws = Workspace::new(fake, Size { rows: 24, cols: 120 });
+        let folder = std::env::temp_dir().join("work");
+        let args = vec!["--model".to_string(), "gpt-6.3-astra".to_string()];
+        ws.start_new("codex", args, AgentKind::Codex, folder.clone()).unwrap();
+        let mut e = Engine::new(ws);
+        e.settle();
+        let model = |e: &Engine<Fake>| e.copy(SystemTime::now()).agents[0].model.clone();
+        assert_eq!(model(&e), Some(("gpt-6.3-astra".into(), "its options")), "nothing on its screen yet");
+        let footer = |m: &str| {
+            format!(
+                "\x1b[2J\x1b[H\u{203a} Ask Codex to do anything\r\n  {m} medium \u{b7} {}\r\n",
+                folder.display()
+            )
+        };
+        e.ws.handle(AgentEvent::Output(AgentId(1), footer("GPT-6-Luna").into_bytes()));
+        assert_eq!(model(&e), Some(("GPT-6-Luna".into(), "its own screen")));
+        let changed = "\x1b[2J\x1b[H\u{2022} Model changed to gpt-5.6-luna medium\r\n\r\n  Skills\r\n";
+        e.ws.handle(AgentEvent::Output(AgentId(1), changed.as_bytes().to_vec()));
+        assert_eq!(
+            model(&e),
+            Some(("gpt-5.6-luna".into(), "its own screen")),
+            "its own words for the switch"
+        );
     }
 
     /// Text to the Codex agent from the page, and the moment just after.

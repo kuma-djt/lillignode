@@ -329,6 +329,14 @@ impl Kind {
 
     /// The row as the page reads it: what to offer, never how.
     pub fn to_json(&self) -> Value {
+        // A program's own list of the models its sign-in can use, where one is read, over the row's names.
+        let listed = crate::agent_settings::listed_models(self.name);
+        let names: Vec<&str> = match &listed {
+            Some(list) => list.iter().map(|(id, _)| id.as_str()).collect(),
+            None => self.model_names.to_vec(),
+        };
+        let shown: serde_json::Map<String, Value> =
+            listed.iter().flatten().map(|(id, name)| (id.clone(), json!(name))).collect();
         json!({
             "name": self.name,
             "command": self.command,
@@ -340,7 +348,9 @@ impl Kind {
             "questions": self.questions,
             "model": {
                 "at_start": self.model_at_start.is_some(),
-                "names": self.model_names,
+                "names": names,
+                "shown": shown,
+                "listed": listed.is_some(),
                 "live": self.model_live,
                 "resumes": !matches!(self.resume, Resume::Never),
                 "read_from": self.model_runs.map(Reader::said),

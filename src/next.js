@@ -3048,13 +3048,14 @@
   }
 
   // ---------- + Add (pass 11): an agent, or a helper for the lead, in this project ----------
-  // A model for this launch only, by the short names its kind's row lists, or its default.
+  // A model for this launch only, by the names its kind's row lists (for Codex and Grok Build, the models
+  // their own list says their sign-in can use, by the names they show), or its default.
   // Nothing is written into the agent's own settings.
   function modelPick(kind, value, set) {
-    const names = kindNamed(kind).model.names || [];
+    const { names = [], shown = {} } = kindNamed(kind).model;
     if (!names.length) return null;
     const sel = h("select", "field"); sel.setAttribute("aria-label", "Model, for this start only");
-    for (const m of ["", ...names]) { const o = h("option", "", m || "its default"); o.value = m; o.selected = m === (value || ""); sel.append(o); }
+    for (const m of ["", ...names]) { const o = h("option", "", m ? shown[m] || m : "its default"); o.value = m; o.selected = m === (value || ""); sel.append(o); }
     sel.addEventListener("change", () => set(sel.value));
     return sel;
   }

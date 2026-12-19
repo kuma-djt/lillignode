@@ -793,25 +793,29 @@ pub fn grok2_status(log: &str, id: &str, since: u64) -> Option<(String, AgentSta
 }
 
 /// The model Codex shows on its own last lines for `folder`:
-/// "GPT-6.2-Sol default \u{b7} C:\\work", its reasoning effort dropped. The
-/// folder may be written from the home folder (`~`), and more may follow it.
+/// "GPT-6.2-Sol default \u{b7} C:\\work", the words after the model (its
+/// reasoning effort, a speed) dropped. The folder may be written from the
+/// home folder (`~`) or shortened around "\u{2026}", and more may follow it.
+/// With no such line, the newest "Model changed to gpt-6-luna medium" it
+/// writes when the person picks another model in its own /model.
 pub fn codex_screen_model(screen: &str, folder: &Path) -> Option<String> {
     let want = [folder.display().to_string(), crate::agent_settings::shown_path(folder)].map(|f| folded(&f));
+    let is_folder = |shown: &str| {
+        let shown = folded(shown);
+        want.iter().any(|w| match shown.split_once('\u{2026}') {
+            Some((head, tail)) => w.len() > shown.len() && w.starts_with(head) && w.ends_with(tail),
+            None => *w == shown,
+        })
+    };
+    let model = |w: &str| (w.len() <= 60).then(|| w.to_string());
     screen.lines().rev().find_map(|l| {
-        let mut parts = l.trim().split(" \u{b7} ");
+        let l = l.trim();
+        if let Some(rest) = l.strip_prefix("\u{2022} Model changed to ") {
+            return rest.split_whitespace().next().and_then(model);
+        }
+        let mut parts = l.split(" \u{b7} ");
         let (left, right) = (parts.next()?, parts.next()?);
-        if !want.contains(&folded(right)) {
-            return None;
-        }
-        let mut words: Vec<&str> = left.split_whitespace().collect();
-        if words.len() > 1
-            && words.last().is_some_and(|w| {
-                ["default", "none", "minimal", "low", "medium", "high", "xhigh", "max"].contains(w)
-            })
-        {
-            words.pop();
-        }
-        (words.len() == 1 && words[0].len() <= 60).then(|| words[0].to_string())
+        left.split_whitespace().next().filter(|_| is_folder(right)).and_then(model)
     })
 }
 
@@ -1456,6 +1460,14 @@ mod tests {
         let sep = std::path::MAIN_SEPARATOR;
         let short = format!("  gpt-6.2-sol high \u{b7} ~{sep}one\n");
         assert_eq!(codex_screen_model(&short, &folder).as_deref(), Some("gpt-6.2-sol"));
+        // Words after the model besides its effort, and a folder shortened in the middle.
+        let fast = "  gpt-5.6-luna medium fast \u{b7} C:\\code\\\u{2026}\\work\\test-run \u{b7} Reply ok\n";
+        let deep = Path::new(r"C:\code\lg-hub-16\work\test-run");
+        assert_eq!(codex_screen_model(fast, deep).as_deref(), Some("gpt-5.6-luna"));
+        assert_eq!(codex_screen_model(fast, Path::new(r"C:\code\other\test-run")), None);
+        // Codex 0.179.0's own screen after its /model, its last line covered by a menu: the line it wrote.
+        let changed = "\u{2022} Model changed to gpt-6-luna medium\n\n  Skills\n  Choose an action\n";
+        assert_eq!(codex_screen_model(changed, deep).as_deref(), Some("gpt-6-luna"));
     }
 
     #[test]
