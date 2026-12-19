@@ -810,8 +810,13 @@ pub fn codex_screen_model(screen: &str, folder: &Path) -> Option<String> {
     let model = |w: &str| (w.len() <= 60).then(|| w.to_string());
     screen.lines().rev().find_map(|l| {
         let l = l.trim();
+        // Codex's own notice is the model and its effort word, no more; a reply
+        // of its that begins the same way says more, and is not read.
         if let Some(rest) = l.strip_prefix("\u{2022} Model changed to ") {
-            return rest.split_whitespace().next().and_then(model);
+            return match rest.split_whitespace().collect::<Vec<_>>()[..] {
+                [m] | [m, "minimal" | "low" | "medium" | "high" | "xhigh"] => model(m),
+                _ => None,
+            };
         }
         let mut parts = l.split(" \u{b7} ");
         let (left, right) = (parts.next()?, parts.next()?);
@@ -1468,6 +1473,9 @@ mod tests {
         // Codex 0.179.0's own screen after its /model, its last line covered by a menu: the line it wrote.
         let changed = "\u{2022} Model changed to gpt-6-luna medium\n\n  Skills\n  Choose an action\n";
         assert_eq!(codex_screen_model(changed, deep).as_deref(), Some("gpt-6-luna"));
+        // A reply of its that begins the same way is not its notice.
+        let replied = "\u{2022} Model changed to the one you asked for, as planned.\n\n  Skills\n";
+        assert_eq!(codex_screen_model(replied, deep), None);
     }
 
     #[test]
