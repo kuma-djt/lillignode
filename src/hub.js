@@ -698,7 +698,7 @@
       if (got.editable) acts.append(btn(draft != null && draft !== got.text ? "Go on editing" : "Edit", "sec", () => { mode = "edit"; draw(); }));
       acts.append(btn("Copy to…", "sec", () => { mode = "copy"; asking = null; pane.targets = null; draw(); }));
       box.append(acts);
-      if (!got.editable) box.append(h("p", "note-line", "It is over " + got.most_edit_kb + " KB, more than the hub edits. It can be read and copied here."));
+      if (!got.editable) box.append(h("p", "note-line", got.kept_by ? "It is " + got.kept_by + ": Codex puts it back as it was when it updates, so the hub does not edit it. It can be read, turned off and copied here." : "It is over " + got.most_edit_kb + " KB, more than the hub edits. It can be read and copied here."));
       const lines = got.text.replace(/\n$/, "").split("\n"), text = h("pre", "ptext");
       lines.forEach((l, i) => { const r = h("span", "ln"); r.append(h("i", "", String(i + 1)), document.createTextNode(l)); text.append(r); });
       box.append(text); if (!got.off) box.append(h("p", "effect", "A change takes effect at its " + got.takes_effect + "."));
