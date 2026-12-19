@@ -895,13 +895,13 @@ await test("trust: an agent's folder trust question is a card with its own optio
     for (let i = 0; i < 40 && !document.getElementById('start').hidden; i++) await wait(250);
     let card = null; for (let i = 0; i < 30 && !card; i++) { await wait(300); card = [...document.querySelectorAll('#board .qcard')].find((x) => /trust/i.test(x.textContent)); }
     const yes = card ? [...card.querySelectorAll('.opts button')].find((b) => /^Yes/.test(b.textContent.trim())) : null; if (yes) yes.click(); await wait(1500);
-    return { lineTrusts: /Trusts/.test(said), card: !!card, pressed: !!yes, after: !![...document.querySelectorAll('#board .qcard')].find((x) => /trust/i.test(x.textContent)) }; })()`);
+    return { lineTrusts: /Trusts/.test(said), card: !!card, waits: !!card && /Your task is waiting: it goes to [^.]+ once you answer/.test(card.textContent), pressed: !!yes, after: !![...document.querySelectorAll('#board .qcard')].find((x) => /trust/i.test(x.textContent)) }; })()`);
   // Back on, as it ships.
   await ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); document.getElementById('qbtn').click(); await wait(400); const sw = document.querySelector('#help [aria-label="Trust new empty folders for Claude Code"]'); if (sw && sw.getAttribute('aria-checked') === 'false') sw.click(); await wait(600); document.getElementById('help').hidden = true; })()`);
   const c = out.card || { text: "", buttons: [] };
   const good = /Claude Code asks: trust this folder\?/.test(c.text) && c.buttons.join("|") === "No, exit|Yes, I trust this folder" && (c.primary || []).join("|") === "Yes, I trust this folder" && !/could not read/.test(c.text)
     && out.off && out.off.was === "true" && out.off.now === "false" && out.kept === false
-    && out.started && !out.started.lineTrusts && out.started.card && out.started.pressed && !out.started.after;
+    && out.started && !out.started.lineTrusts && out.started.card && out.started.waits && out.started.pressed && !out.started.after;
   return [good, JSON.stringify(out)];
 });
 

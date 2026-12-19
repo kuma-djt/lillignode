@@ -3067,6 +3067,7 @@ impl<B: AgentBackend> Engine<B> {
                 from_home: crate::agent_settings::is_home_folder(&e.saved.folder),
                 folder_shown: crate::agent_settings::shown_path(&e.saved.folder),
                 asked: self.sent_from_page.get(&e.key()).cloned().unwrap_or_default(),
+                task_waiting: self.first_waiting(e.key()),
                 held: self.notes.as_ref().map_or_else(Vec::new, |n| {
                     n.held
                         .iter()
@@ -4229,6 +4230,9 @@ impl<B: AgentBackend> Engine<B> {
         for (agent, words, until) in std::mem::take(&mut self.first_sends) {
             let Some(e) = self.ws.by_key(agent) else { continue };
             let label = e.label();
+            // Time it waits on the person, at its trust question say, is not counted.
+            let until =
+                if asking_question(e).is_some() { until.max(clock + FIRST_SEND_WITHIN) } else { until };
             if !e.is_running() {
                 let why = "it stopped before it was ready".to_string();
                 self.say(Event::FirstMessageNotSent { agent, label, why, words });
@@ -6342,6 +6346,7 @@ mod tests {
         e.settle();
         assert!(got(&sent).is_empty(), "never typed into its question");
         assert!(e.first_waiting(a));
+        assert!(e.copy(SystemTime::now()).agents[0].task_waiting, "the page is told its task waits");
         // Its question gone and Idle by its own report: sent once, as a message with Enter.
         e.ws.handle(AgentEvent::Output(AgentId(1), b"\x1b]7501;state=idle\x1b\\\x1b[2J\x1b[H> ".to_vec()));
         e.settle();
@@ -6355,11 +6360,16 @@ mod tests {
         let n = got(&sent).len();
         e.settle();
         assert_eq!(got(&sent).len(), n, "once");
-        // Never ready in time: said, with the words, never dropped silently.
+        // Past its time while it still asks: time waiting on the person is not counted.
         let (mut e, sent) = trusting_332_in(&base);
         let a = key(&e, 0);
         e.send_when_ready(a, "later".into());
-        e.tend_first_sends(std::time::Instant::now() + FIRST_SEND_WITHIN + std::time::Duration::from_secs(1));
+        let late = std::time::Instant::now() + FIRST_SEND_WITHIN + std::time::Duration::from_secs(1);
+        e.tend_first_sends(late);
+        assert!(e.first_waiting(a), "{:?}", said(&e));
+        // Answered, then never ready in time: said, with the words, never dropped silently.
+        e.ws.handle(AgentEvent::Output(AgentId(1), b"\x1b]7501;state=working\x1b\\\x1b[2J\x1b[H".to_vec()));
+        e.tend_first_sends(late + FIRST_SEND_WITHIN + std::time::Duration::from_secs(1));
         assert!(got(&sent).is_empty());
         assert!(said(&e).contains(&"first-message-not-sent"), "{:?}", said(&e));
         let _ = std::fs::remove_dir_all(base);

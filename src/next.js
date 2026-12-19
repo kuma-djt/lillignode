@@ -2033,7 +2033,7 @@
     card.append(ti, who);
     if (q && q.certain) {
       // What it asks about, then the question: both as the agent shows them. A trust question: the folder it names.
-      if (trust) { const f = h("div", "quote mono", q.folder || proj(a)); card.append(f, h("p", "d", "It asks before it reads, edits or runs anything in this folder. Its answer is kept by " + (a.kind_name || a.name) + ", not by Lillignode." + (a.kind_name === "Codex" ? " Codex loads its crew tools, from .codex\\config.toml in this folder, only once you trust it." : ""))); }
+      if (trust) { const f = h("div", "quote mono", q.folder || proj(a)); card.append(f, h("p", "d", "It asks before it reads, edits or runs anything in this folder. Its answer is kept by " + (a.kind_name || a.name) + ", not by Lillignode." + (a.kind_name === "Codex" ? " Codex loads its crew tools, from .codex\\config.toml in this folder, only once you trust it." : "") + (a.task_waiting ? " Your task is waiting: it goes to " + a.name + " once you answer and " + a.name + " is at its prompt." : ""))); }
       else if (q.about === "its-screen") {
         // A notice with its own buttons: its words and its buttons as it shows them. Lillignode chooses nothing in it.
         card.append(h("div", "quote", [q.text, ...(q.context || [])].join("\n")));
