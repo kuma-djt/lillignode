@@ -567,9 +567,10 @@ pub struct Workspace<B: AgentBackend> {
     /// The ticket of the launch being started here, bound to its process
     /// once the agent runs.
     starting_ticket: Option<String>,
-    /// Seats given a ticket in this window whose connector has not asked
-    /// for its key yet, with when the ticket was given.
-    key_waits: std::collections::HashMap<String, Instant>,
+    /// Seats given a connector that asks for its key in this window, whose
+    /// connector has not asked yet, with when the seat was first seen Idle
+    /// at its prompt (its folder trusted, its start done).
+    key_waits: std::collections::HashMap<String, Option<Instant>>,
     /// The seat being started under the background host with a ticket.
     starting_seat: Option<String>,
 }
@@ -671,17 +672,20 @@ impl<B: AgentBackend> Workspace<B> {
     }
 
     /// Codex seats whose connector has not asked for its key `within` after
-    /// its ticket was given, now that Codex is Idle at its prompt: Codex did
-    /// not start it, so the seat has no crew tools. Each once a launch.
+    /// Codex was first Idle or Done at its prompt (it starts its connector
+    /// once its folder is trusted): Codex did not start it, so the seat has
+    /// no crew tools. Each once a launch.
     pub fn without_connector(&mut self, within: Duration) -> Vec<(AgentKey, String)> {
         let mut late = Vec::new();
-        self.key_waits.retain(|seat, given| {
+        self.key_waits.retain(|seat, ready| {
             let Some(e) = self.entries.iter().find(|e| seat_of(&e.saved) == *seat) else { return false };
             if !e.is_running() || e.kind() != AgentKind::Codex {
                 return false;
             }
-            let due = given.elapsed() >= within
-                && matches!(e.own_status(), Some(AgentStatus::Idle | AgentStatus::Done));
+            if matches!(e.own_status(), Some(AgentStatus::Idle | AgentStatus::Done)) {
+                ready.get_or_insert_with(Instant::now);
+            }
+            let due = ready.is_some_and(|at| at.elapsed() >= within);
             if due {
                 late.push((e.key(), e.label()));
             }
@@ -845,11 +849,8 @@ impl<B: AgentBackend> Workspace<B> {
             } else {
                 None
             };
-            if key_from.is_some() {
-                self.key_waits.insert(seat.clone(), Instant::now());
-            }
             let key_from = key_from.as_ref().map(|(pipe, ticket)| crate::connector::KeyFrom { pipe, ticket });
-            match crate::connector::attach(
+            let attached = match crate::connector::attach(
                 kind_of(saved).saved_word(),
                 &saved.command,
                 &saved.folder,
@@ -858,14 +859,24 @@ impl<B: AgentBackend> Workspace<B> {
                 &exe,
                 &kit,
             ) {
-                Ok(crate::connector::Attach::Args(more)) => plain.args.extend(more),
-                Ok(crate::connector::Attach::ProjectFile { path, text }) => {
-                    if let Err(why) = crate::connector::write_project_file(&path, &text) {
-                        self.kit_problems.push((seat, why));
-                    }
+                Ok(crate::connector::Attach::Args(more)) => {
+                    plain.args.extend(more);
+                    true
                 }
-                Ok(crate::connector::Attach::None) => {}
-                Err(why) => self.kit_problems.push((seat, why)),
+                Ok(crate::connector::Attach::ProjectFile { path, text }) => {
+                    crate::connector::write_project_file(&path, &text)
+                        .map_err(|why| self.kit_problems.push((seat.clone(), why)))
+                        .is_ok()
+                }
+                Ok(crate::connector::Attach::None) => false,
+                Err(why) => {
+                    self.kit_problems.push((seat.clone(), why));
+                    false
+                }
+            };
+            // Only a connector it was given, that can ask for its key, is waited on.
+            if attached && key_from.is_some() {
+                self.key_waits.insert(seat, None);
             }
         }
         let Some(supervisor) = self.supervisor.clone().filter(|_| kind_of(saved) == AgentKind::ClaudeCode)
@@ -3121,7 +3132,7 @@ mod tests {
         let desk = std::sync::Arc::new(crate::seat_key::KeyDesk::open().unwrap());
         ws.use_key_desk(desk.clone());
         for seat in ["Codex (web)", "Codex (api)"] {
-            ws.key_waits.insert(seat.into(), Instant::now());
+            ws.key_waits.insert(seat.into(), None);
         }
         let web = ws.entries[0].key();
         assert!(ws.without_connector(Duration::ZERO).is_empty(), "still starting: not at its prompt");
@@ -3134,6 +3145,27 @@ mod tests {
         assert_eq!(ws.without_connector(Duration::ZERO), [(web, "Codex (web)".to_string())]);
         assert!(ws.without_connector(Duration::ZERO).is_empty(), "said once");
         assert_eq!(ws.untied, [("Codex (api)".to_string(), Untied::Refused)], "its refusal is still said");
+    }
+
+    /// Only a seat given its connector is waited on: one whose folder holds
+    /// the person's own `.codex/config.toml` was not given it, and is told so
+    /// once, as a connector problem, not later as Codex's.
+    #[test]
+    fn a_codex_seat_is_waited_on_only_when_its_connector_was_given() {
+        let dir =
+            std::env::temp_dir().join(format!("lillignode-key-waits-{}", uuid::Uuid::new_v4().simple()));
+        let (own, fresh) = (dir.join("own"), dir.join("fresh"));
+        std::fs::create_dir_all(own.join(".codex")).unwrap();
+        std::fs::write(own.join(".codex").join("config.toml"), "model = \"mine\"\n").unwrap();
+        std::fs::create_dir_all(&fresh).unwrap();
+        let mut ws = Workspace::new(Fake::default(), SIZE);
+        ws.use_key_desk(std::sync::Arc::new(crate::seat_key::KeyDesk::open().unwrap()));
+        ws.attach_kit(dir.join("lillignode.exe"), dir.join("kit"));
+        let codex = |folder: &Path| SavedAgent { folder: folder.to_path_buf(), ..codex_agent("web") };
+        ws.restore(saved(vec![codex(&own), codex(&fresh)], Some(0)));
+        assert_eq!(ws.kit_problems.len(), 1, "{:?}", ws.kit_problems);
+        assert_eq!(ws.key_waits.keys().collect::<Vec<_>>(), ["Codex (fresh)"], "{:?}", ws.kit_problems);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

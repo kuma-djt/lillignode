@@ -636,8 +636,9 @@ const TRUST_MOVE_TRIES: u32 = 5;
 const FIRST_SEND_WITHIN: std::time::Duration = std::time::Duration::from_secs(180);
 /// With no status report, how long its screen must have been still.
 const STILL_FOR: std::time::Duration = std::time::Duration::from_secs(3);
-/// How long a connector has, from its ticket, to ask for its key before a
-/// Codex seat at its prompt is said to have no crew tools.
+/// How long a connector has, from when its Codex seat is first Idle or Done
+/// at its prompt, to ask for its key before the seat is said to have no
+/// crew tools.
 const CONNECTOR_WITHIN: std::time::Duration = std::time::Duration::from_secs(30);
 /// An option chosen on a card, in a menu chosen with the arrows: its
 /// cursor is being moved there, and Enter waits until the screen shows it.
