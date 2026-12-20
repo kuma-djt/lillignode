@@ -1914,18 +1914,31 @@ const WATCH_MOTION = `window.__watchMotion = async (el, ms, during, scope) => {
   // Anything added to or taken off the page outside the motion meanwhile: a move after it is that change's, not the motion's.
   const outside = new Set(), ob = new MutationObserver((recs) => { for (const r of recs) if (r.type === 'childList' && !mine(r.target) && !r.target.closest('#term') && [...r.addedNodes, ...r.removedNodes].some((n) => n.nodeType === 1)) outside.add(r.target.tagName.toLowerCase() + (r.target.id ? '#' + r.target.id : '.' + r.target.className)); });
   ob.observe(scope || document.body, { childList: true, subtree: true });
-  const out = { names: {}, colours: new Set(), shadow: new Set(), lowest: 0, started: new Set(), moved: new Set(), others: list.length };
+  const out = { names: {}, colours: new Set(), shadow: new Set(), lowest: 0, started: new Set(), moved: new Set(), others: list.length, flow: new Set(), flowBad: new Set() };
+  // The page's own continuity (a row or card going from where it was to where it goes, a part shown or
+  // gone) is not another motion, but it is held to the same rules: only opacity and a transform of its
+  // own, and only for one of the named lengths.
+  const root = getComputedStyle(document.documentElement);
+  // What the change slid from where it was to where it goes: its move is that continuity's, checked below.
+  const sliding = [];
+  const lengths = ['--d-quick', '--d-leave', '--d-swap', '--d-enter', '--d-move', '--m-swap'].map((n) => parseFloat(root.getPropertyValue(n)));
   const box = () => { const r = el.getBoundingClientRect(); return [r.width, r.height].map(Math.round).join(); };
   // What inside it changed size, if it did: the reason anything after it moved.
   const parts = () => new Map([...el.querySelectorAll('*')].map((e) => { const r = e.getBoundingClientRect(); return [e, Math.round(r.width) + 'x' + Math.round(r.height)]; }));
   const parts0 = parts(); out.size = [box()];
-  const look = () => { if (!el.getClientRects().length) return; out.size.push(box()); if (out.size[0] !== box()) out.inside = [...parts()].filter(([e, v]) => parts0.get(e) !== v).map(([e, v]) => e.tagName.toLowerCase() + '.' + e.className + ' ' + (parts0.get(e) || 'new') + ' to ' + v).slice(0, 6); for (const [e, r] of where()) if (first.get(e) !== r) out.moved.add(e.tagName.toLowerCase() + '.' + e.className + ' ' + first.get(e) + ' to ' + r + ' at ' + Math.round(performance.now() - t0)); };
+  const look = () => { if (!el.getClientRects().length) return; out.size.push(box()); if (out.size[0] !== box()) out.inside = [...parts()].filter(([e, v]) => parts0.get(e) !== v).map(([e, v]) => e.tagName.toLowerCase() + '.' + e.className + ' ' + (parts0.get(e) || 'new') + ' to ' + v).slice(0, 6); for (const [e, r] of where()) if (first.get(e) !== r && !sliding.some((f) => f.contains(e))) out.moved.add(e.tagName.toLowerCase() + '.' + e.className + ' ' + first.get(e) + ' to ' + r + ' at ' + Math.round(performance.now() - t0)); };
   const t0 = performance.now(); let looked = false;
   for (let n = 0; performance.now() - t0 < ms; n++) {
     for (const a of document.getAnimations()) {
       const t = a.effect && a.effect.target; if (!t) continue;
+      if (a.id === 'flow-move' && !sliding.includes(t)) sliding.push(t); // begun with the change, maybe a frame before the watch
       if (mine(t)) { const k = a.effect.getKeyframes(); out.names[a.animationName || a.transitionProperty] = { ms: Number(a.effect.getTiming().duration), easing: (k[0] && k[0].easing) || a.effect.getTiming().easing,
         props: [...new Set(k.flatMap((f) => Object.keys(f)).filter((x) => !['offset', 'computedOffset', 'easing', 'composite'].includes(x)))] }; }
+      else if (!before.has(a) && /^flow-/.test(a.id || '')) { const k = a.effect.getKeyframes(), d = Number(a.effect.getTiming().duration);
+        const props = [...new Set(k.flatMap((f) => Object.keys(f)).filter((x) => !['offset', 'computedOffset', 'easing', 'composite'].includes(x)))];
+        out.flow.add(a.id + ' on ' + t.tagName.toLowerCase() + '.' + t.className);
+        if (!lengths.includes(d)) out.flowBad.add(a.id + ' is ' + d + ' ms, not a named length');
+        if (props.some((x) => !/^(opacity|transform)$/.test(x))) out.flowBad.add(a.id + ' animates ' + props.join(', ')); }
       else if (!before.has(a) && a.effect.getTiming().iterations !== Infinity) out.started.add((a.animationName || a.transitionProperty) + ' on ' + t.tagName.toLowerCase() + '.' + t.className);
     }
     const cs = getComputedStyle(el);
@@ -1937,7 +1950,7 @@ const WATCH_MOTION = `window.__watchMotion = async (el, ms, during, scope) => {
   }
   look(); ob.disconnect();
   out.pageChanged = [...outside].slice(0, 4);
-  return { ...out, colours: [...out.colours], shadow: [...out.shadow], started: [...out.started], moved: [...out.moved].slice(0, 8) };
+  return { ...out, colours: [...out.colours], shadow: [...out.shadow], started: [...out.started], moved: [...out.moved].slice(0, 8), flow: [...out.flow].slice(0, 8), flowBad: [...out.flowBad] };
 }`;
 // The named lengths and the curve, as the page's style sheet holds them.
 const TOKENS = () => ev(`(() => { const cs = getComputedStyle(document.documentElement); const out = {};
@@ -1965,6 +1978,7 @@ const OWN_LOOK = (m, want, tokens) => {
   if (m.shadow.length > 1) bad.push("shadow or filter changed: " + m.shadow.join(" / "));
   if (m.lowest < 0) bad.push("moved " + m.lowest + " px past its place");
   if (m.started.length) bad.push("started elsewhere: " + m.started.join(", "));
+  for (const f of m.flowBad || []) bad.push("continuity: " + f);
   // Moves are the motion's only while nothing else on the page was added or taken off meanwhile.
   if (m.moved.length && !m.pageChanged.length) bad.push("moved elsewhere: " + m.moved.join(", "));
   return bad;
@@ -2125,6 +2139,55 @@ await test("swap: another agent's name fades in, the Working arc is kept, typing
 });
 // A part kept by a redraw stays where it is: when the part before it is drawn anew (the header's age,
 // "now" then "2m"), the Working arc after it is not moved, so its turn is not started again.
+// Nothing jumps: in a list kept across redraws, a part that goes fades out where it was, a part that
+// comes fades in, and a part the change puts elsewhere slides there from where it was; a sheet over the
+// page rises in and fades out; a part of the page that comes into view fades in. Each plays only opacity
+// and a transform, for one of the named lengths, and a part that goes is unreachable at once. Under reduced
+// motion nothing plays and a part that goes is gone at once. It waits for each motion to end, never a set time.
+await test("flow: parts that come, go and move between redraws slide and fade by the tokens, and not at all under reduced motion", async () => {
+  const run = () => ev(`(async () => { const { keep, flow } = window.LG_SIGNS, out = {};
+    const root = getComputedStyle(document.documentElement), len = (n) => parseFloat(root.getPropertyValue(n));
+    const seen = (a) => ({ id: a.id, ms: Number(a.effect.getTiming().duration), props: [...new Set(a.effect.getKeyframes().flatMap((f) => Object.keys(f)).filter((x) => !['offset', 'computedOffset', 'easing', 'composite'].includes(x)))] });
+    const box = document.createElement('div'); box.style.cssText = 'position:fixed;left:0;top:0;width:200px'; document.body.append(box);
+    const row = (id) => { const d = document.createElement('div'); d.dataset.id = id; d.textContent = id; d.style.height = '20px'; return d; };
+    box.flow = { gone: true, enter: true, move: true };
+    keep(box, ['a', 'b', 'c'].map(row));
+    const b = box.querySelector('[data-id="b"]');
+    keep(box, ['c', 'a', 'd'].map(row));
+    const all = (e) => e.getAnimations().map(seen);
+    out.leave = all(b); out.leaveReachable = !!box.querySelector('[data-id="b"]') || (b.isConnected && !b.inert);
+    out.move = all(box.querySelector('[data-id="c"]')); out.enter = all(box.querySelector('[data-id="d"]'));
+    await Promise.all(box.getAnimations({ subtree: true }).map((a) => a.finished.catch(() => {})));
+    out.goneAfter = !b.isConnected; out.order = [...box.children].map((e) => e.dataset.id || '?').join('');
+    box.remove();
+    // A sheet over the page: the help sheet shown, then put away.
+    const help = document.getElementById('help');
+    help.hidden = false; await new Promise((d) => requestAnimationFrame(d));
+    out.over = [...help.getAnimations(), ...help.querySelectorAll('.sheet')].flatMap((e) => (e.getAnimations ? e.getAnimations() : [e])).map(seen);
+    await Promise.all(help.getAnimations({ subtree: true }).map((a) => a.finished.catch(() => {})));
+    help.hidden = true; await new Promise((d) => requestAnimationFrame(d));
+    const copy = [...document.body.children].find((e) => e.classList.contains('flow-gone') && e.classList.contains('help'));
+    out.out = copy ? copy.getAnimations().map(seen) : [];
+    out.copyReachable = !!copy && !copy.inert;
+    if (copy) await Promise.all(copy.getAnimations().map((a) => a.finished.catch(() => {})));
+    // Taken away as its fade ends: within a few frames of it.
+    for (let i = 0; i < 10 && copy && copy.isConnected; i++) await new Promise((d) => requestAnimationFrame(d));
+    out.copyGone = !copy || !copy.isConnected;
+    out.lengths = ['--d-quick', '--d-leave', '--d-swap', '--d-enter', '--d-move'].map(len);
+    return out; })()`);
+  const fine = (list) => list.every((a) => /^flow-/.test(a.id) && a.props.every((p) => p === "opacity" || p === "transform"));
+  await motion("no-preference");
+  const on = await run();
+  await motion("reduce");
+  const off = await run();
+  await motion("no-preference");
+  const named = (list, len) => list.length > 0 && list.every((a) => a.ms === len);
+  const [quick, leave, swap, enter, move] = on.lengths;
+  const good = named(on.leave, leave) && named(on.move, move) && named(on.enter, enter) && named(on.over, enter) && named(on.out, leave)
+    && fine([...on.leave, ...on.move, ...on.enter, ...on.over, ...on.out]) && !on.leaveReachable && !on.copyReachable && on.goneAfter && on.copyGone && on.order === "cad"
+    && off.leave.length + off.move.length + off.enter.length + off.over.length + off.out.length === 0 && off.goneAfter && off.order === "cad";
+  return [good, JSON.stringify({ on, off, quick, swap })];
+});
 await test("keepplace: a kept part is not moved when the part before it is new, so the Working arc keeps turning", async () => {
   const r = await ev(`(async () => { const keep = window.LG_SIGNS.keep, box = document.createElement('span'); document.body.append(box);
     const part = (cls, html) => { const e = document.createElement('span'); e.className = cls; e.innerHTML = html; return e; };
