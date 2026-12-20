@@ -44,7 +44,8 @@
 //!           {"stop":"all"}
 //!   host:   {"welcome":1,"running":2,"ties":1}   (or "ties":0 and "ties_why")
 //!           {"ticket":6,"pipe":"...","is":"<ticket>","mark":"<launch mark>","asks":true}   (asks: it tells
-//!               the window each connector that asked for its key)
+//!               the window when this seat's connector asks for its key; false for a seat given
+//!               back running, whose connector asked when it started)
 //!           {"ticket":6,"running":true}   {"ticket":6,"no":"why"}
 //!           {"started":7,"id":3,"back":true,"mark":"<launch mark>","args":[]}   (mark null: not tied;
 //!               args: what it was started with)
@@ -345,7 +346,8 @@ pub fn serve(state: &Path, withheld: Vec<String>, given: Vec<(String, String)>) 
         }
         // A connector that asked for its key is told to the window. One refused
         // is kept for the next window when none is attached; one given is not:
-        // a later window finds its agent given back running and waits on nothing.
+        // a later window finds its agent given back running, and its ticket
+        // (`asks: false`) says to wait on nothing.
         if let Ok(desk) = &ties.desk {
             for (seat, refused) in desk.take_asks() {
                 if window.is_some() {
@@ -418,11 +420,13 @@ fn handle(
         if let Some(row) = ties.seats.get(&seat) {
             match row.id.and_then(|id| held.get(&id)) {
                 // Running, free, the same program in the same folder: its own ticket, so its start
-                // gives it back with arguments the same as its connector's.
+                // gives it back with arguments the same as its connector's. Its connector asked for
+                // its key once, when it started, and that ask is not told again: the window is told
+                // not to wait on it.
                 Some(h) if !h.claimed && h.spec.command == command && h.spec.folder == folder => {
                     return say(
                         window,
-                        json!({ "ticket": req, "pipe": desk.name(), "is": row.ticket, "mark": row.mark, "asks": true }),
+                        json!({ "ticket": req, "pipe": desk.name(), "is": row.ticket, "mark": row.mark, "asks": false }),
                     );
                 }
                 // A seat still running gets no second key: claiming it means closing it first.

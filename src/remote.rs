@@ -709,10 +709,18 @@ mod tests {
                 Err(why) => panic!("a second window could not attach: {}", words(&why)),
             }
         };
+        // Its own ticket and mark, and nothing to wait on: its connector asked for its key when it
+        // started, under the first window, and that ask is not told again.
+        let given_back = match t1.clone() {
+            HostTicket::Given { pipe, ticket, mark, asks: true } => {
+                HostTicket::Given { pipe, ticket, mark, asks: false }
+            }
+            other => panic!("the first window's ticket tells asks: {other:?}"),
+        };
         assert_eq!(
             second.ticket(SEAT, &spec.command, &spec.folder),
-            t1,
-            "the running seat's own ticket and mark"
+            given_back,
+            "the running seat's own ticket and mark, its key ask not waited on"
         );
         let back = second.start(&spec, SIZE).unwrap();
         assert_eq!(back, id, "the same agent given back");
