@@ -188,7 +188,7 @@ pub const GROK_BUILD: Kind = Kind {
     tokens: Some(Reader::GrokSessions),
     per_use: &[],
     home: Some(("GROK_HOME", ".grok")),
-    inventory: &[("skills", None), ("hooks", None), ("tasks", None)],
+    inventory: &[("skills", None), ("plugins", Some("/plugins")), ("hooks", None), ("tasks", None)],
     // An Enter that comes while several pasted lines are still arriving is lost.
     settles_before_enter: true,
     login: None,
@@ -224,8 +224,7 @@ pub const KINDS: &[Kind] = &[CLAUDE_CODE, CODEX, GROK_BUILD];
 
 /// A kind of thing a program has none of its own of, and why: drawn as
 /// that, never as a gap in what Lillignode reads.
-const NONE_OF_ITS_OWN: &[(&str, &str, &str)] =
-    &[("Grok Build", "plugins", "Grok Build has no plugins of its own: it loads Claude Code's.")];
+const NONE_OF_ITS_OWN: &[(&str, &str, &str)] = &[];
 
 /// Why `kind_name` has no `section` of its own, where it has none.
 pub fn none_of_its_own(kind_name: &str, section: &str) -> Option<&'static str> {

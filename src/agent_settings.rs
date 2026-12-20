@@ -663,6 +663,70 @@ pub fn codex_plugins(own: &Path) -> Vec<(String, &'static str)> {
     found
 }
 
+/// Grok Build's plugins, by name: those its settings turn on or off
+/// (`[plugins] enabled` and `disabled`), the folders in its own `plugins`
+/// and `installed-plugins` folders, and this project's `.grok/plugins`,
+/// which it loads only once it trusts the folder. Names only; nothing is run.
+pub fn grok_plugins(folder: &Path, own: &Path) -> Vec<Named> {
+    let settings = codex_table(&own.join("config.toml"));
+    let list = |key: &str| -> Vec<String> {
+        settings
+            .as_ref()
+            .and_then(|t| t.get("plugins"))
+            .and_then(|p| p.get(key))
+            .and_then(|v| v.as_array())
+            .map(|a| a.iter().filter_map(|v| v.as_str()).map(shown_name).collect())
+            .unwrap_or_default()
+    };
+    let (on, off) = (list("enabled"), list("disabled"));
+    // An entry is a plain name or a full id ending in it.
+    let named = |list: &[String], name: &str| list.iter().any(|e| e == name || e.ends_with(&format!("/{name}")));
+    let state = |name: &str| {
+        if named(&off, name) {
+            "turned off"
+        } else if named(&on, name) {
+            "turned on"
+        } else {
+            "on disk, not turned on"
+        }
+    };
+    let mut found: Vec<Named> = Vec::new();
+    let waits = !grok_trusts(own, folder);
+    let mut places = vec![("its own folder", own.join("plugins"), false), ("its own folder", own.join("installed-plugins"), false)];
+    if !is_home_folder(folder) {
+        places.push(("this project", folder.join(".grok").join("plugins"), waits));
+    }
+    for (whose, dir, waits_for_trust) in places {
+        for plugin in folders_in(&dir) {
+            let name = plugin.file_name().map(|n| shown_name(&n.to_string_lossy())).unwrap_or_default();
+            found.push(Named { what: state(&name).to_string(), name, whose, waits_for_trust });
+        }
+    }
+    // Turned on or off by name, with no folder Lillignode reads: installed elsewhere.
+    for (list, what) in [(&on, "turned on"), (&off, "turned off")] {
+        for entry in list {
+            let name = entry.rsplit('/').next().unwrap_or(entry).to_string();
+            if !found.iter().any(|n| n.name == name) {
+                found.push(Named { name, whose: "its own folder", what: what.to_string(), ..Named::default() });
+            }
+        }
+    }
+    found.truncate(MOST_FILES);
+    found
+}
+
+/// Whether Grok Build trusts `folder` or a folder above it, as its
+/// `trusted_folders.toml` says (`[folders.'<folder>'] trusted = true`).
+fn grok_trusts(own: &Path, folder: &Path) -> bool {
+    let Some(toml::Value::Table(folders)) = codex_table(&own.join("trusted_folders.toml")).and_then(|mut t| t.remove("folders"))
+    else {
+        return false;
+    };
+    folders.iter().any(|(key, f)| {
+        f.get("trusted").and_then(|v| v.as_bool()) == Some(true) && folder.ancestors().any(|dir| same_folder(key, dir))
+    })
+}
+
 /// An agent's tool servers as its own files list them; Err says why not.
 pub fn own_servers(kind_name: &str, folder: &Path) -> Result<Vec<Server>, String> {
     match kind_name {
@@ -700,6 +764,7 @@ pub fn about(kind_name: &str, folder: &Path) -> Value {
         "plugins": match (kind_name, &own) {
             ("Claude Code", Some(own)) => claude_plugins(own).iter().map(|(n, s)| serde_json::json!({ "name": n, "state": s })).collect::<Vec<_>>(),
             ("Codex", Some(own)) => codex_plugins(own).iter().map(|(n, s)| serde_json::json!({ "name": n, "state": s })).collect::<Vec<_>>(),
+            ("Grok Build", Some(own)) => grok_plugins(folder, own).iter().map(|n| serde_json::json!({ "name": n.name, "state": n.what })).collect::<Vec<_>>(),
             _ => Vec::new(),
         },
         "skills": own.as_deref().map(|o| named_json(&skills(kind_name, folder, o))),
@@ -1486,6 +1551,44 @@ mod tests {
             ]
         );
         let _ = std::fs::remove_dir_all(own);
+    }
+
+    #[test]
+    fn grok_plugins_are_its_own_and_a_projects_wait_for_its_trust() {
+        let root = std::env::temp_dir().join(format!("lillignode-gk-plugins-{}", uuid::Uuid::new_v4().simple()));
+        let (own, project) = (root.join("own"), root.join("project"));
+        assert!(grok_plugins(&project, &own).is_empty(), "no folders: none, not an error");
+        std::fs::create_dir_all(own.join("plugins").join("deploy-tools")).unwrap();
+        std::fs::create_dir_all(own.join("plugins").join("copied-in")).unwrap();
+        std::fs::create_dir_all(project.join(".grok").join("plugins").join("team-tools")).unwrap();
+        std::fs::write(
+            own.join("config.toml"),
+            "[plugins]\nenabled = [\"deploy-tools\", \"project/9f8e/team-tools\", \"elsewhere\"]\ndisabled = [\"user/a1b2/noisy\"]\n",
+        )
+        .unwrap();
+        let shown = |l: Vec<Named>| {
+            l.into_iter()
+                .map(|n| format!("{}|{}|{}|{}", n.name, n.whose, n.what, n.waits_for_trust))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            shown(grok_plugins(&project, &own)),
+            [
+                "copied-in|its own folder|on disk, not turned on|false",
+                "deploy-tools|its own folder|turned on|false",
+                "team-tools|this project|turned on|true",
+                "elsewhere|its own folder|turned on|false",
+                "noisy|its own folder|turned off|false"
+            ]
+        );
+        // Once Grok Build trusts the project (or a folder above it), its plugins no longer wait.
+        std::fs::write(
+            own.join("trusted_folders.toml"),
+            format!("[folders.'{}']\ntrusted = true\n", root.display().to_string().replace('\\', "/")),
+        )
+        .unwrap();
+        assert!(grok_plugins(&project, &own).iter().all(|n| !n.waits_for_trust));
+        let _ = std::fs::remove_dir_all(root);
     }
 
     #[test]

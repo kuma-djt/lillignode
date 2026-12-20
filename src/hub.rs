@@ -935,6 +935,7 @@ fn inventory_in(
             return Err(not_known());
         }
         match (id, own.as_deref()) {
+            ("plugins", Some(own)) if kind_name == "Grok Build" => Ok(named(s::grok_plugins(folder, own))),
             ("plugins", Some(own)) => Ok(match kind_name {
                 "Codex" => s::codex_plugins(own),
                 _ => s::claude_plugins(own),
@@ -1535,10 +1536,10 @@ mod tests {
         let grok = inventory_in(&crate::abilities::GROK_BUILD, &folder, own.clone(), None);
         let ids: Vec<&str> = grok.iter().map(|s| s.id).collect();
         assert_eq!(ids, ["skills", "plugins", "hooks", "servers", "tasks"]);
-        // The four states, each its own: has none of its own, none found, can't read.
+        // The states, each its own: none found, can't read.
         let states: Vec<&str> = grok.iter().map(Section::state).collect();
-        // Its hooks are read from its own hooks folder and the project's .grok\hooks: none there, none found.
-        assert_eq!(states, ["none_found", "none_of_its_own", "none_found", "cant_read", "none_found"]);
+        // Its plugins and hooks are read from its own folder and the project's .grok folder: none there, none found.
+        assert_eq!(states, ["none_found", "none_found", "none_found", "cant_read", "none_found"]);
         // Codex's plugins are read from its own folder like Claude Code's: none there, none found.
         let codex = inventory_in(&crate::abilities::CODEX, &folder, own.clone(), None);
         assert_eq!(codex[1].state(), "none_found", "{:?}", codex[1].problem);
@@ -1577,7 +1578,7 @@ mod tests {
         assert_eq!(sections[4]["count"], 1);
         assert_eq!(
             (sections[1]["state"].as_str(), sections[4]["items"][0]["tag"].as_str()),
-            (Some("none_of_its_own"), Some("This project"))
+            (Some("none_found"), Some("This project"))
         );
         let _ = std::fs::remove_dir_all(&folder);
     }
