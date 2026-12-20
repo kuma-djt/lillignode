@@ -925,7 +925,9 @@ fn inventory_in(
     use crate::agent_settings as s;
     let kind_name = row.name;
     let named = |list: Vec<s::Named>| {
-        list.into_iter().map(|n| Item::new(n.name, n.whose.to_string(), n.what)).collect()
+        list.into_iter()
+            .map(|n| Item { waits_for_trust: n.waits_for_trust, ..Item::new(n.name, n.whose.to_string(), n.what) })
+            .collect()
     };
     let read = |id: &str| -> Result<Vec<Item>, Option<String>> {
         let not_known = || Some(format!("Lillignode does not know where {kind_name} keeps its {id}"));

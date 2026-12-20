@@ -686,11 +686,13 @@ pub fn about(kind_name: &str, folder: &Path) -> Value {
 
 /// One thing an agent has that the About page lists by name: a skill, a
 /// hook or a scheduled task, with where it was found.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct Named {
     pub name: String,
     pub whose: &'static str,
     pub what: String,
+    /// On disk in a project its program does not trust yet, so it is not run.
+    pub waits_for_trust: bool,
 }
 
 fn shown_name(n: &str) -> String {
@@ -710,6 +712,7 @@ pub fn skills(kind_name: &str, folder: &Path, own: &Path) -> Vec<Named> {
         name: s.name,
         whose: s.whose,
         what: if s.off { "turned off".into() } else { String::new() },
+        ..Named::default()
     })
     .collect()
 }
@@ -718,33 +721,19 @@ pub fn skills(kind_name: &str, folder: &Path, own: &Path) -> Vec<Named> {
 /// commands themselves are not shown.
 pub fn hooks(kind_name: &str, folder: &Path, own: &Path) -> Vec<Named> {
     let mut found = Vec::new();
-    // Each event in a file's "hooks", Claude Code's shape, which Grok Build reads too.
-    let mut read = |whose: &'static str, file: &Path| {
-        let Some(Value::Object(events)) = std::fs::read_to_string(file)
-            .ok()
-            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-            .and_then(|s| s.get("hooks").cloned())
-        else {
-            return;
-        };
-        for (event, groups) in events {
-            let n: usize = groups
-                .as_array()
-                .map(|g| g.iter().map(|m| m["hooks"].as_array().map_or(0, |h| h.len())).sum())
-                .unwrap_or(0);
-            let what = match n {
-                1 => "runs 1 command".to_string(),
-                n => format!("runs {n} commands"),
-            };
-            found.push(Named { name: shown_name(&event), whose, what });
-        }
+    let json = |file: &Path| -> Option<Value> {
+        serde_json::from_str::<Value>(&std::fs::read_to_string(file).ok()?).ok()?.get("hooks").cloned()
     };
     match kind_name {
         "Claude Code" => {
             let claude = folder.join(".claude");
-            read("its own folder", &own.join("settings.json"));
-            read("this project", &claude.join("settings.json"));
-            read("this project, this machine only", &claude.join("settings.local.json"));
+            for (whose, file) in [
+                ("its own folder", own.join("settings.json")),
+                ("this project", claude.join("settings.json")),
+                ("this project, this machine only", claude.join("settings.local.json")),
+            ] {
+                hook_events(&mut found, whose, false, json(&file));
+            }
         }
         // Every .json file in its own hooks folder and in the project's .grok\hooks folder.
         "Grok Build" => {
@@ -761,27 +750,70 @@ pub fn hooks(kind_name: &str, folder: &Path, own: &Path) -> Vec<Named> {
                     .unwrap_or_default();
                 files.sort();
                 for file in files.iter().take(MOST_FILES) {
-                    read(whose, file);
+                    hook_events(&mut found, whose, false, json(file));
                 }
             }
         }
+        // Its hooks.json and the [hooks] tables of its config.toml, in its own
+        // folder and in the project's .codex folder; a project's run only
+        // once Codex trusts that project.
         "Codex" => {
-            let has_notify = std::fs::read_to_string(own.join("config.toml"))
-                .ok()
-                .and_then(|t| toml::from_str::<toml::Table>(&t).ok())
-                .is_some_and(|t| t.contains_key("notify"));
-            if has_notify {
+            let settings = codex_table(&own.join("config.toml"));
+            if settings.as_ref().is_some_and(|t| t.contains_key("notify")) {
                 found.push(Named {
                     name: "notify".to_string(),
                     whose: "its own folder",
                     what: "runs a program when a turn ends".to_string(),
+                    ..Named::default()
                 });
+            }
+            let waits = !codex_trusts(settings.as_ref(), folder);
+            let mut layers = vec![("its own folder", own.to_path_buf(), false)];
+            if !is_home_folder(folder) {
+                layers.push(("this project", folder.join(".codex"), waits));
+            }
+            for (whose, dir, waits) in layers {
+                hook_events(&mut found, whose, waits, json(&dir.join("hooks.json")));
+                let inline = codex_table(&dir.join("config.toml")).and_then(|mut t| t.remove("hooks"));
+                hook_events(&mut found, whose, waits, inline.and_then(|h| serde_json::to_value(h).ok()));
             }
         }
         _ => {}
     }
     found.truncate(MOST_FILES);
     found
+}
+
+/// Each event in a set of hooks, as Claude Code, Codex and Grok Build all
+/// shape them: an event, its matcher groups, and the commands in each.
+fn hook_events(found: &mut Vec<Named>, whose: &'static str, waits_for_trust: bool, hooks: Option<Value>) {
+    let Some(Value::Object(events)) = hooks else { return };
+    for (event, groups) in events {
+        let n: usize = groups
+            .as_array()
+            .map(|g| g.iter().map(|m| m["hooks"].as_array().map_or(0, |h| h.len())).sum())
+            .unwrap_or(0);
+        let what = match n {
+            1 => "runs 1 command".to_string(),
+            n => format!("runs {n} commands"),
+        };
+        found.push(Named { name: shown_name(&event), whose, what, waits_for_trust });
+    }
+}
+
+/// A Codex settings file as a table, where it is one.
+fn codex_table(file: &Path) -> Option<toml::Table> {
+    toml::from_str(&std::fs::read_to_string(file).ok()?).ok()
+}
+
+/// Whether Codex's settings trust `folder` or a folder above it, as its
+/// `[projects.'<folder>'] trust_level = "trusted"` says.
+fn codex_trusts(settings: Option<&toml::Table>, folder: &Path) -> bool {
+    let Some(toml::Value::Table(projects)) = settings.and_then(|t| t.get("projects")) else { return false };
+    projects.iter().any(|(key, p)| {
+        p.get("trust_level").and_then(|v| v.as_str()) == Some("trusted")
+            && folder.ancestors().any(|dir| same_folder(key, dir))
+    })
 }
 
 /// Its scheduled or automated tasks: Claude Code's own scheduled tasks, and
@@ -791,13 +823,13 @@ pub fn tasks(kind_name: &str, folder: &Path, own: &Path) -> Vec<Named> {
     if kind_name == "Claude Code" {
         for task in folders_in(&own.join("scheduled-tasks")) {
             let name = task.file_name().map(|n| shown_name(&n.to_string_lossy())).unwrap_or_default();
-            found.push(Named { name, whose: "its own folder", what: "a scheduled task".to_string() });
+            found.push(Named { name, whose: "its own folder", what: "a scheduled task".to_string(), ..Named::default() });
         }
     }
     let flows = folder.join(".github").join("workflows");
     for f in files_in(&flows, "yml").into_iter().chain(files_in(&flows, "yaml")) {
         let name = f.file_name().map(|n| shown_name(&n.to_string_lossy())).unwrap_or_default();
-        found.push(Named { name, whose: "this project", what: "a GitHub workflow".to_string() });
+        found.push(Named { name, whose: "this project", what: "a GitHub workflow".to_string(), ..Named::default() });
     }
     found.truncate(MOST_FILES);
     found
@@ -1352,6 +1384,36 @@ mod tests {
             names(hooks("Codex", &project, &codex_own)),
             ["notify|its own folder|runs a program when a turn ends"]
         );
+        // Codex's hooks.json and [hooks] tables, its own and the project's.
+        std::fs::write(
+            codex_own.join("hooks.json"),
+            r#"{"hooks":{"PermissionRequest":[{"hooks":[{"type":"command","command":"secret-path"}]}]}}"#,
+        )
+        .unwrap();
+        std::fs::create_dir_all(project.join(".codex")).unwrap();
+        std::fs::write(
+            project.join(".codex").join("config.toml"),
+            "[[hooks.Stop]]\n[[hooks.Stop.hooks]]\ntype = \"command\"\ncommand = \"a\"\n[[hooks.Stop.hooks]]\ntype = \"command\"\ncommand = \"b\"\n",
+        )
+        .unwrap();
+        let codex_hooks = hooks("Codex", &project, &codex_own);
+        assert_eq!(
+            names(codex_hooks.clone()),
+            [
+                "notify|its own folder|runs a program when a turn ends",
+                "PermissionRequest|its own folder|runs 1 command",
+                "Stop|this project|runs 2 commands"
+            ]
+        );
+        assert!(!format!("{codex_hooks:?}").contains("secret-path"));
+        // A project Codex does not trust has its hooks on disk, not run; once trusted (here or above), they run.
+        assert_eq!(codex_hooks.iter().map(|h| h.waits_for_trust).collect::<Vec<_>>(), [false, false, true]);
+        let trusted = format!(
+            "notify = [\"x\"]\n[projects.'{}']\ntrust_level = \"trusted\"\n",
+            root.display().to_string().replace('\\', "/")
+        );
+        std::fs::write(codex_own.join("config.toml"), trusted).unwrap();
+        assert!(hooks("Codex", &project, &codex_own).iter().all(|h| !h.waits_for_trust));
         // Grok Build: every .json file in its own hooks folder and the project's .grok\hooks folder.
         assert!(hooks("Grok Build", &project, &own).is_empty(), "none there: an empty list");
         std::fs::create_dir_all(own.join("hooks")).unwrap();
