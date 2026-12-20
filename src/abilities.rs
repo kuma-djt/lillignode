@@ -189,9 +189,9 @@ pub const GROK_BUILD: Kind = Kind {
     per_use: &[],
     home: Some(("GROK_HOME", ".grok")),
     inventory: &[
-        ("skills", None),
+        ("skills", Some("/skills")),
         ("plugins", Some("/plugins")),
-        ("hooks", None),
+        ("hooks", Some("/hooks")),
         ("tasks", None),
         ("servers", Some("/mcps")),
     ],
@@ -434,6 +434,10 @@ pub mod tests {
         // Without its row it is a plain program, offered nothing.
         assert_eq!(row_in(KINDS, AgentKind::Program, "pebble").name, "program");
         assert_eq!(PROGRAM.to_json()["model"]["at_start"], false);
+        // Each program's own screen for each part of its setup, where it has one.
+        let commands = |k: &Kind| k.inventory.iter().filter_map(|(id, cmd)| cmd.map(|c| format!("{id} {c}"))).collect::<Vec<_>>();
+        assert_eq!(commands(&GROK_BUILD), ["skills /skills", "plugins /plugins", "hooks /hooks", "servers /mcps"]);
+        assert_eq!(commands(&CODEX), ["plugins /plugins", "skills /skills", "hooks /hooks", "servers /mcp"]);
         // What the page offers Claude Code comes from its row too.
         let cc = CLAUDE_CODE.to_json();
         assert_eq!(
