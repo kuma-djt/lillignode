@@ -732,10 +732,10 @@ pub fn own_servers(kind_name: &str, folder: &Path) -> Result<Vec<Server>, String
     match kind_name {
         "Claude Code" => claude(&claude_file(), folder).map(|(s, _)| s),
         "Codex" => codex(&codex_file(), folder).map(|(s, _)| s),
-        "Grok Build" => {
-            Err("Grok Build says its servers only through its own list command, which is not run from here"
-                .to_string())
-        }
+        "Grok Build" => match crate::abilities::GROK_BUILD.home() {
+            Some(own) => grok(&own, folder),
+            None => Err("Lillignode does not know where Grok Build keeps its settings".to_string()),
+        },
         _ => Err("Lillignode does not know where this program keeps its servers".to_string()),
     }
 }
@@ -747,6 +747,7 @@ pub fn about(kind_name: &str, folder: &Path) -> Value {
     let read_from = match kind_name {
         "Claude Code" => "its settings file and this project's .mcp.json",
         "Codex" => "its settings file",
+        "Grok Build" => "its settings file and this project's .grok/config.toml",
         _ => "",
     };
     let servers = own_servers(kind_name, folder);
@@ -1141,6 +1142,53 @@ pub fn codex(file: &Path, folder: &Path) -> Result<(Vec<Server>, Vec<String>), S
         }
     }
     Ok((found, notes))
+}
+
+/// Grok Build's servers: `[mcp_servers.<name>]` in its own config.toml and
+/// in this folder's `.grok/config.toml`, which it uses only once it trusts
+/// the folder. A server it lists in `disabled_mcp_servers`, or with
+/// `enabled = false`, is off. The servers it also loads from Claude Code's
+/// and Cursor's files are not listed here: their own tabs show them.
+pub fn grok(own: &Path, folder: &Path) -> Result<Vec<Server>, String> {
+    let read = |path: &Path| -> Result<Option<toml::Table>, String> {
+        match std::fs::read_to_string(path) {
+            Ok(text) => {
+                toml::from_str(&text).map(Some).map_err(|_| "it is not TOML Lillignode can read".to_string())
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(format!("it could not be opened ({})", e.kind())),
+        }
+    };
+    let user = read(&own.join("config.toml")).map_err(|why| format!("Could not read Grok Build's settings file: {why}"))?;
+    let off: Vec<String> = user
+        .as_ref()
+        .and_then(|t| t.get("disabled_mcp_servers"))
+        .and_then(|v| v.as_array())
+        .map(|a| a.iter().filter_map(|v| v.as_str()).map(str::to_string).collect())
+        .unwrap_or_default();
+    // The file Lillignode writes for its own runs of Grok Build is Lillignode's, not the person's.
+    let project = if is_home_folder(folder) || lillignode_wrote_grok_file(folder) {
+        None
+    } else {
+        read(&folder.join(".grok").join("config.toml")).unwrap_or(None)
+    };
+    let trusted = grok_trusts(own, folder);
+    let mut found = Vec::new();
+    for (scope, table) in [("user", user), ("project", project)] {
+        let Some(toml::Value::Table(servers)) = table.and_then(|mut t| t.remove("mcp_servers")) else { continue };
+        for (name, entry) in servers {
+            let entry = serde_json::to_value(&entry).unwrap_or(Value::Null);
+            let state = if off.contains(&name) || entry["enabled"].as_bool() == Some(false) {
+                "off"
+            } else if scope == "project" && !trusted {
+                "waits for your approval"
+            } else {
+                "on"
+            };
+            found.push(server(&name, scope, state, &entry));
+        }
+    }
+    Ok(found)
 }
 
 /// Where Claude Code keeps its settings file.
@@ -1773,6 +1821,40 @@ mod tests {
             .unwrap_err()
             .starts_with("Could not read Codex's settings file"));
         assert_eq!(codex(&dir.join("none.toml"), &dir).unwrap(), (vec![], vec![]));
+    }
+
+    #[test]
+    fn grok_servers_are_read_from_its_files_and_a_projects_wait_for_its_trust() {
+        let dir = scratch("grok");
+        let (own, project) = (dir.join("own"), dir.join("project"));
+        std::fs::create_dir_all(project.join(".grok")).unwrap();
+        std::fs::create_dir_all(&own).unwrap();
+        assert_eq!(grok(&own, &project).unwrap(), vec![], "no files: none, not an error");
+        std::fs::write(
+            own.join("config.toml"),
+            "disabled_mcp_servers = [\"quiet\"]\n[mcp_servers.linear]\nurl = \"https://mcp.linear.app/mcp?t=sk-SECRET1\"\n[mcp_servers.quiet]\ncommand = \"npx\"\nargs = [\"sk-SECRET2\"]\n",
+        )
+        .unwrap();
+        std::fs::write(project.join(".grok").join("config.toml"), "[mcp_servers.db]\ncommand = \"pg-mcp\"\n").unwrap();
+        let found = grok(&own, &project).unwrap();
+        assert!(!format!("{found:?}").contains("SECRET"));
+        let rows: Vec<String> =
+            found.iter().map(|s| format!("{}|{}|{}|{}", s.name, s.scope, s.state, s.program)).collect();
+        assert_eq!(
+            rows,
+            ["linear|user|on|mcp.linear.app", "quiet|user|off|npx", "db|project|waits for your approval|pg-mcp"]
+        );
+        std::fs::write(
+            own.join("trusted_folders.toml"),
+            format!("[folders.'{}']\ntrusted = true\n", project.display().to_string().replace('\\', "/")),
+        )
+        .unwrap();
+        assert_eq!(grok(&own, &project).unwrap()[2].state, "on", "trusted: its project's servers run");
+        // The file Lillignode writes for its own runs is not the person's.
+        std::fs::write(project.join(".grok").join("config.toml"), "# Written by Lillignode\n[mcp_servers.lillignode]\ncommand = \"x\"\n").unwrap();
+        assert_eq!(grok(&own, &project).unwrap().len(), 2);
+        std::fs::write(own.join("config.toml"), "not = [toml").unwrap();
+        assert!(grok(&own, &project).unwrap_err().starts_with("Could not read Grok Build's settings file"));
     }
 
     #[test]

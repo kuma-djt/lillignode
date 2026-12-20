@@ -955,8 +955,12 @@ fn inventory_in(
             }
             ("hooks", Some(own)) => Ok(named(s::hooks(kind_name, folder, own))),
             ("tasks", own) => Ok(named(s::tasks(kind_name, folder, own.unwrap_or(Path::new(""))))),
-            ("servers", _) => s::own_servers(kind_name, folder)
-                .map(|list| {
+            ("servers", own) => match (kind_name, own) {
+                // Read from the own folder given, as the other sections are.
+                ("Grok Build", Some(own)) => s::grok(own, folder),
+                _ => s::own_servers(kind_name, folder),
+            }
+            .map(|list| {
                     list.into_iter()
                         .map(|v| Item {
                             waits_for_trust: v.state == "waits for your approval",
@@ -1539,7 +1543,7 @@ mod tests {
         // The states, each its own: none found, can't read.
         let states: Vec<&str> = grok.iter().map(Section::state).collect();
         // Its plugins and hooks are read from its own folder and the project's .grok folder: none there, none found.
-        assert_eq!(states, ["none_found", "none_found", "none_found", "cant_read", "none_found"]);
+        assert_eq!(states, ["none_found", "none_found", "none_found", "none_found", "none_found"]);
         // Codex's plugins are read from its own folder like Claude Code's: none there, none found.
         let codex = inventory_in(&crate::abilities::CODEX, &folder, own.clone(), None);
         assert_eq!(codex[1].state(), "none_found", "{:?}", codex[1].problem);
@@ -1574,7 +1578,7 @@ mod tests {
         let shown = to_json(&HubCopy { inventories: vec![(3, grok)], ..HubCopy::default() });
         let sections = &shown["inventories"][0]["sections"];
         assert_eq!(shown["inventories"][0]["agent"], 3);
-        assert_eq!(sections[3]["count"], Value::Null, "a section not read has no count");
+        assert_eq!(sections[3]["count"], 0, "read, and none there");
         assert_eq!(sections[4]["count"], 1);
         assert_eq!(
             (sections[1]["state"].as_str(), sections[4]["items"][0]["tag"].as_str()),
