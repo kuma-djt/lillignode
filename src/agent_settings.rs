@@ -1178,10 +1178,17 @@ pub fn codex(file: &Path, folder: &Path) -> Result<(Vec<Server>, Vec<String>), S
         ));
         None
     });
+    let trusted = codex_trusts(codex_table(file).as_ref(), folder);
     for (scope, servers) in [("user", user), ("project", project)] {
         for (name, entry) in servers.map(|s| s.mcp_servers).unwrap_or_default() {
             let entry = serde_json::to_value(&entry).unwrap_or(Value::Null);
-            let state = if entry["enabled"].as_bool() == Some(false) { "off" } else { "on" };
+            let state = if entry["enabled"].as_bool() == Some(false) {
+                "off"
+            } else if scope == "project" && !trusted {
+                "waits for your approval"
+            } else {
+                "on"
+            };
             found.push(server(&name, scope, state, &entry));
         }
     }
@@ -1925,6 +1932,37 @@ mod tests {
             .unwrap_err()
             .starts_with("Could not read Codex's settings file"));
         assert_eq!(codex(&dir.join("none.toml"), &dir).unwrap(), (vec![], vec![]));
+    }
+
+    #[test]
+    fn a_projects_codex_servers_wait_until_codex_trusts_that_folder() {
+        let dir = scratch("codex-trust");
+        let (own, project, sibling) =
+            (dir.join("own"), dir.join("work").join("shop"), dir.join("work").join("shopping"));
+        for d in [&own, &project.join(".codex"), &sibling] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(project.join(".codex").join("config.toml"), "[mcp_servers.local]\ncommand = \"x\"\n")
+            .unwrap();
+        let state = |own_settings: &str| {
+            std::fs::write(own.join("config.toml"), own_settings).unwrap();
+            let (found, _) = codex(&own.join("config.toml"), &project).unwrap();
+            found.iter().map(|s| format!("{}|{}", s.scope, s.state)).collect::<Vec<_>>()
+        };
+        let trust = |folder: &Path| {
+            format!(
+                "[projects.'{}']\ntrust_level = \"trusted\"\n",
+                folder.display().to_string().replace('\\', "/")
+            )
+        };
+        assert_eq!(state(""), ["project|waits for your approval"], "not trusted: on disk, not run");
+        assert_eq!(
+            state(&trust(&sibling)),
+            ["project|waits for your approval"],
+            "a sibling's trust is not this folder's"
+        );
+        assert_eq!(state(&trust(&project)), ["project|on"], "trusted by its own path");
+        assert_eq!(state(&trust(&dir.join("work"))), ["project|on"], "trusted from a folder above");
     }
 
     #[test]
