@@ -828,11 +828,14 @@ pub fn hooks(kind_name: &str, folder: &Path, own: &Path) -> Vec<Named> {
                 hook_events(&mut found, whose, false, json(&file));
             }
         }
-        // Every .json file in its own hooks folder and in the project's .grok\hooks folder.
+        // Every .json file in its own hooks folder and in the project's
+        // .grok\hooks folder; a project's run only once Grok Build trusts it.
         "Grok Build" => {
-            for (whose, dir) in
-                [("its own folder", own.join("hooks")), ("this project", folder.join(".grok").join("hooks"))]
-            {
+            let waits = !grok_trusts(own, folder);
+            for (whose, dir, waits) in [
+                ("its own folder", own.join("hooks"), false),
+                ("this project", folder.join(".grok").join("hooks"), waits),
+            ] {
                 let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
                     .map(|d| {
                         d.flatten()
@@ -843,7 +846,7 @@ pub fn hooks(kind_name: &str, folder: &Path, own: &Path) -> Vec<Named> {
                     .unwrap_or_default();
                 files.sort();
                 for file in files.iter().take(MOST_FILES) {
-                    hook_events(&mut found, whose, false, json(file));
+                    hook_events(&mut found, whose, waits, json(file));
                 }
             }
         }
@@ -1574,6 +1577,15 @@ mod tests {
             ["PreToolUse|its own folder|runs 1 command", "Notification|this project|runs 2 commands"]
         );
         assert!(!format!("{:?}", hooks("Grok Build", &project, &own)).contains("secret-path"));
+        // A project Grok Build does not trust has its hooks on disk, not run.
+        let waiting = |l: Vec<Named>| l.iter().map(|h| h.waits_for_trust).collect::<Vec<_>>();
+        assert_eq!(waiting(hooks("Grok Build", &project, &own)), [false, true]);
+        std::fs::write(
+            own.join("trusted_folders.toml"),
+            format!("[folders.'{}']\ntrusted = true\n", project.display().to_string().replace('\\', "/")),
+        )
+        .unwrap();
+        assert_eq!(waiting(hooks("Grok Build", &project, &own)), [false, false]);
         // Grok Build's own folder is read like the others; a program Lillignode does not know: nothing guessed.
         assert_eq!(names(skills("Grok Build", &project, &own)), ["tidy|its own folder|"]);
         assert!(skills("program", &project, &own).is_empty());
