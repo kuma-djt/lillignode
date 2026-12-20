@@ -31,6 +31,14 @@ const shown = (path) => (path.toLowerCase().startsWith(homedir().toLowerCase()) 
 const pictures = resolve(process.argv[2] || join(here, "next-out"));
 const only = (process.argv[3] || "").split(",").filter(Boolean);
 mkdirSync(pictures, { recursive: true });
+// A failing check leaves its whole story in <pictures>/failed: <name>.log holds what it said, the page's
+// console and errors, and what Lillignode printed while it ran, so a check that fails only sometimes can be
+// read after the run (CI keeps the folder). failures.txt lists the failing checks' names.
+const FAILED = join(pictures, "failed");
+rmSync(FAILED, { recursive: true, force: true });
+let heard = null; // the lines heard while a check runs, or null between checks
+const say = console.log;
+console.log = (...parts) => { if (heard) heard.push(parts.join(" ")); say(...parts); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const freePort = () => new Promise((done) => { const s = createServer(); s.listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => done(port)); }); });
 
@@ -120,7 +128,7 @@ for (let i = 0; i < 300 && !target; i++) { try { target = (await (await fetch(`h
 ws = new WebSocket(target.webSocketDebuggerUrl);
 await new Promise((d, f) => ((ws.onopen = d), (ws.onerror = f)));
 // An error the page throws is printed as it happens: a check that fails for it then says why.
-ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.method === "Runtime.exceptionThrown") { const d = m.params.exceptionDetails; console.log("  PAGE ERROR  " + ((d.exception && d.exception.description) || d.text).split("\n").slice(0, 3).join(" | ") + " at " + d.lineNumber + ":" + d.columnNumber); } if (m.id && pending.has(m.id)) { const p = pending.get(m.id); pending.delete(m.id); m.error ? p.f(new Error(JSON.stringify(m.error))) : p.d(m.result); } };
+ws.onmessage = (e) => { const m = JSON.parse(e.data); if (heard && m.method === "Runtime.consoleAPICalled") heard.push("  PAGE " + m.params.type + "  " + m.params.args.map((a) => a.value !== undefined ? String(a.value) : a.description || a.type).join(" ")); if (m.method === "Runtime.exceptionThrown") { const d = m.params.exceptionDetails; console.log("  PAGE ERROR  " + ((d.exception && d.exception.description) || d.text).split("\n").slice(0, 3).join(" | ") + " at " + d.lineNumber + ":" + d.columnNumber); } if (m.id && pending.has(m.id)) { const p = pending.get(m.id); pending.delete(m.id); m.error ? p.f(new Error(JSON.stringify(m.error))) : p.d(m.result); } };
 await send("Page.enable"); await send("Runtime.enable");
 await send("Emulation.setDeviceMetricsOverride", { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false });
 // Motion on, whatever this machine is set to: GitHub's Windows machines have animations off.
@@ -164,13 +172,24 @@ const away = async () => { if (await ev(`document.getElementById('term').classLi
 const results = [];
 const test = async (name, fn) => {
   if (only.length && !only.some((o) => name.startsWith(o))) return;
+  heard = [];
+  const printed = said.length, began = Date.now();
   try {
     // A check returns [true | false, detail], or [null, why] when this machine cannot give it what it checks: not run, said why.
     const [ok, detail] = await fn(); results.push([ok, name, detail]); console.log((ok === null ? "  NOT RUN " : ok ? "  ok    " : "  FAIL  ") + name + (detail ? "  (" + detail + ")" : ""));
     await picture(name.split(":")[0] + ".png");
   }
-  catch (e) { results.push([false, name, String(e)]); console.log("  FAIL  " + name + "  (" + e + ")"); }
+  catch (e) { results.push([false, name, String(e)]); console.log("  FAIL  " + name + "  (" + (e && e.stack || e) + ")"); }
+  if (results.at(-1)[0] === false) keepFailure(name, heard, said.slice(printed), Date.now() - began);
+  heard = null;
 };
+// Writes one failing check's log to FAILED and adds its name to failures.txt.
+function keepFailure(name, lines, printed, ms) {
+  mkdirSync(FAILED, { recursive: true });
+  const file = name.split(":")[0].replace(/[^\w.-]+/g, "-") + ".log";
+  writeFileSync(join(FAILED, file), [name, "took " + ms + " ms", "", "-- what the check said and the page's console --", ...lines, "", "-- what Lillignode printed meanwhile --", printed].join("\n"));
+  writeFileSync(join(FAILED, "failures.txt"), name + "\n", { flag: "a" });
+}
 
 // The first start's sheet ("What Lillignode is using") is read once and put away with Got it, as a person
 // does, before anything else is checked.
@@ -1895,18 +1914,31 @@ const WATCH_MOTION = `window.__watchMotion = async (el, ms, during, scope) => {
   // Anything added to or taken off the page outside the motion meanwhile: a move after it is that change's, not the motion's.
   const outside = new Set(), ob = new MutationObserver((recs) => { for (const r of recs) if (r.type === 'childList' && !mine(r.target) && !r.target.closest('#term') && [...r.addedNodes, ...r.removedNodes].some((n) => n.nodeType === 1)) outside.add(r.target.tagName.toLowerCase() + (r.target.id ? '#' + r.target.id : '.' + r.target.className)); });
   ob.observe(scope || document.body, { childList: true, subtree: true });
-  const out = { names: {}, colours: new Set(), shadow: new Set(), lowest: 0, started: new Set(), moved: new Set(), others: list.length };
+  const out = { names: {}, colours: new Set(), shadow: new Set(), lowest: 0, started: new Set(), moved: new Set(), others: list.length, flow: new Set(), flowBad: new Set() };
+  // The page's own continuity (a row or card going from where it was to where it goes, a part shown or
+  // gone) is not another motion, but it is held to the same rules: only opacity and a transform of its
+  // own, and only for one of the named lengths.
+  const root = getComputedStyle(document.documentElement);
+  // What the change slid from where it was to where it goes: its move is that continuity's, checked below.
+  const sliding = [];
+  const lengths = ['--d-quick', '--d-leave', '--d-swap', '--d-enter', '--d-move', '--m-swap'].map((n) => parseFloat(root.getPropertyValue(n)));
   const box = () => { const r = el.getBoundingClientRect(); return [r.width, r.height].map(Math.round).join(); };
   // What inside it changed size, if it did: the reason anything after it moved.
   const parts = () => new Map([...el.querySelectorAll('*')].map((e) => { const r = e.getBoundingClientRect(); return [e, Math.round(r.width) + 'x' + Math.round(r.height)]; }));
   const parts0 = parts(); out.size = [box()];
-  const look = () => { if (!el.getClientRects().length) return; out.size.push(box()); if (out.size[0] !== box()) out.inside = [...parts()].filter(([e, v]) => parts0.get(e) !== v).map(([e, v]) => e.tagName.toLowerCase() + '.' + e.className + ' ' + (parts0.get(e) || 'new') + ' to ' + v).slice(0, 6); for (const [e, r] of where()) if (first.get(e) !== r) out.moved.add(e.tagName.toLowerCase() + '.' + e.className + ' ' + first.get(e) + ' to ' + r + ' at ' + Math.round(performance.now() - t0)); };
+  const look = () => { if (!el.getClientRects().length) return; out.size.push(box()); if (out.size[0] !== box()) out.inside = [...parts()].filter(([e, v]) => parts0.get(e) !== v).map(([e, v]) => e.tagName.toLowerCase() + '.' + e.className + ' ' + (parts0.get(e) || 'new') + ' to ' + v).slice(0, 6); for (const [e, r] of where()) if (first.get(e) !== r && !sliding.some((f) => f.contains(e))) out.moved.add(e.tagName.toLowerCase() + '.' + e.className + ' ' + first.get(e) + ' to ' + r + ' at ' + Math.round(performance.now() - t0)); };
   const t0 = performance.now(); let looked = false;
   for (let n = 0; performance.now() - t0 < ms; n++) {
     for (const a of document.getAnimations()) {
       const t = a.effect && a.effect.target; if (!t) continue;
+      if (a.id === 'flow-move' && !sliding.includes(t)) sliding.push(t); // begun with the change, maybe a frame before the watch
       if (mine(t)) { const k = a.effect.getKeyframes(); out.names[a.animationName || a.transitionProperty] = { ms: Number(a.effect.getTiming().duration), easing: (k[0] && k[0].easing) || a.effect.getTiming().easing,
         props: [...new Set(k.flatMap((f) => Object.keys(f)).filter((x) => !['offset', 'computedOffset', 'easing', 'composite'].includes(x)))] }; }
+      else if (!before.has(a) && /^flow-/.test(a.id || '')) { const k = a.effect.getKeyframes(), d = Number(a.effect.getTiming().duration);
+        const props = [...new Set(k.flatMap((f) => Object.keys(f)).filter((x) => !['offset', 'computedOffset', 'easing', 'composite'].includes(x)))];
+        out.flow.add(a.id + ' on ' + t.tagName.toLowerCase() + '.' + t.className);
+        if (!lengths.includes(d)) out.flowBad.add(a.id + ' is ' + d + ' ms, not a named length');
+        if (props.some((x) => !/^(opacity|transform)$/.test(x))) out.flowBad.add(a.id + ' animates ' + props.join(', ')); }
       else if (!before.has(a) && a.effect.getTiming().iterations !== Infinity) out.started.add((a.animationName || a.transitionProperty) + ' on ' + t.tagName.toLowerCase() + '.' + t.className);
     }
     const cs = getComputedStyle(el);
@@ -1918,7 +1950,7 @@ const WATCH_MOTION = `window.__watchMotion = async (el, ms, during, scope) => {
   }
   look(); ob.disconnect();
   out.pageChanged = [...outside].slice(0, 4);
-  return { ...out, colours: [...out.colours], shadow: [...out.shadow], started: [...out.started], moved: [...out.moved].slice(0, 8) };
+  return { ...out, colours: [...out.colours], shadow: [...out.shadow], started: [...out.started], moved: [...out.moved].slice(0, 8), flow: [...out.flow].slice(0, 8), flowBad: [...out.flowBad] };
 }`;
 // The named lengths and the curve, as the page's style sheet holds them.
 const TOKENS = () => ev(`(() => { const cs = getComputedStyle(document.documentElement); const out = {};
@@ -1946,6 +1978,7 @@ const OWN_LOOK = (m, want, tokens) => {
   if (m.shadow.length > 1) bad.push("shadow or filter changed: " + m.shadow.join(" / "));
   if (m.lowest < 0) bad.push("moved " + m.lowest + " px past its place");
   if (m.started.length) bad.push("started elsewhere: " + m.started.join(", "));
+  for (const f of m.flowBad || []) bad.push("continuity: " + f);
   // Moves are the motion's only while nothing else on the page was added or taken off meanwhile.
   if (m.moved.length && !m.pageChanged.length) bad.push("moved elsewhere: " + m.moved.join(", "));
   return bad;
@@ -2106,6 +2139,67 @@ await test("swap: another agent's name fades in, the Working arc is kept, typing
 });
 // A part kept by a redraw stays where it is: when the part before it is drawn anew (the header's age,
 // "now" then "2m"), the Working arc after it is not moved, so its turn is not started again.
+// Nothing jumps: in a list kept across redraws, a part that goes fades out where it was, a part that
+// comes fades in, and a part the change puts elsewhere slides there from where it was; a sheet over the
+// page rises in and fades out; a part of the page that comes into view fades in. Each plays only opacity
+// and a transform, for one of the named lengths, and a part that goes is unreachable at once. Under reduced
+// motion nothing plays and a part that goes is gone at once. It waits for each motion to end, never a set time.
+await test("flow: parts that come, go and move between redraws slide and fade by the tokens, and not at all under reduced motion", async () => {
+  const run = () => ev(`(async () => { const { keep, flow } = window.LG_SIGNS, out = {};
+    const root = getComputedStyle(document.documentElement), len = (n) => parseFloat(root.getPropertyValue(n));
+    const seen = (a) => ({ id: a.id, ms: Number(a.effect.getTiming().duration), wait: Number(a.effect.getTiming().delay), props: [...new Set(a.effect.getKeyframes().flatMap((f) => Object.keys(f)).filter((x) => !['offset', 'computedOffset', 'easing', 'composite'].includes(x)))] });
+    const box = document.createElement('div'); box.style.cssText = 'position:fixed;left:0;top:0;width:200px'; document.body.append(box);
+    const row = (id) => { const d = document.createElement('div'); d.dataset.id = id; d.textContent = id; d.style.height = '20px'; return d; };
+    box.flow = { gone: true, enter: true, move: true };
+    keep(box, ['a', 'b', 'c'].map(row));
+    const b = box.querySelector('[data-id="b"]');
+    // b goes, c moves before a, d is new: b fades out, then c and a slide, then d comes in.
+    keep(box, ['c', 'a', 'd'].map(row));
+    const all = (e) => e.getAnimations().map(seen);
+    out.leave = all(b); out.leaveReachable = !!box.querySelector('[data-id="b"]') || (b.isConnected && !b.inert);
+    out.move = all(box.querySelector('[data-id="c"]')); out.enter = all(box.querySelector('[data-id="d"]'));
+    await Promise.all(box.getAnimations({ subtree: true }).map((a) => a.finished.catch(() => {})));
+    out.goneAfter = !b.isConnected; out.order = [...box.children].map((e) => e.dataset.id || '?').join('');
+    box.remove();
+    // A sheet over the page: the help sheet shown, then put away.
+    const help = document.getElementById('help');
+    help.hidden = false; await new Promise((d) => requestAnimationFrame(d));
+    out.over = [...help.getAnimations(), ...help.querySelectorAll('.sheet')].flatMap((e) => (e.getAnimations ? e.getAnimations() : [e])).map(seen);
+    await Promise.all(help.getAnimations({ subtree: true }).map((a) => a.finished.catch(() => {})));
+    help.hidden = true; await new Promise((d) => requestAnimationFrame(d));
+    const copy = [...document.body.children].find((e) => e.classList.contains('flow-gone') && e.classList.contains('help'));
+    out.out = copy ? copy.getAnimations().map(seen) : [];
+    out.copyReachable = !!copy && !copy.inert;
+    if (copy) await Promise.all(copy.getAnimations().map((a) => a.finished.catch(() => {})));
+    // Taken away as its fade ends: within a few frames of it.
+    for (let i = 0; i < 10 && copy && copy.isConnected; i++) await new Promise((d) => requestAnimationFrame(d));
+    out.copyGone = !copy || !copy.isConnected;
+    out.lengths = ['--d-quick', '--d-leave', '--d-swap', '--d-enter', '--d-move'].map(len);
+    return out; })()`);
+  const fine = (list) => list.every((a) => /^flow-/.test(a.id) && a.props.every((p) => p === "opacity" || p === "transform"));
+  await motion("no-preference");
+  const on = await run();
+  await motion("reduce");
+  const off = await run();
+  await motion("no-preference");
+  const named = (list, len) => list.length > 0 && list.every((a) => a.ms === len);
+  const [quick, leave, swap, enter, move] = on.lengths;
+  const good = named(on.leave, leave) && named(on.move, move) && named(on.enter, enter) && named(on.over, enter) && named(on.out, leave)
+    && fine([...on.leave, ...on.move, ...on.enter, ...on.over, ...on.out])
+    // In turn, so nothing is drawn over anything else: the slide waits for the fade out, the new part for both.
+    && on.leave[0].wait === 0 && on.move.every((a) => a.wait === leave) && on.enter.every((a) => a.wait === leave + move / 2) && !on.leaveReachable && !on.copyReachable && on.goneAfter && on.copyGone && on.order === "cad"
+    && off.leave.length + off.move.length + off.enter.length + off.over.length + off.out.length === 0 && off.goneAfter && off.order === "cad";
+  return [good, JSON.stringify({ on, off, quick, swap })];
+});
+// The Starting sign sits in its line, in the list and in the help sheet's legend: Home's own style, also
+// named "start", is not on it (it pinned the sign to the corner of the page).
+await test("startsign: the Starting sign is drawn in its line, not pinned over the page", async () => {
+  const r = await ev(`(async () => { const h = document.getElementById('help'); document.getElementById('qbtn').click();
+    for (let i = 0; i < 40 && !h.querySelector('.sg.start'); i++) await new Promise((d) => requestAnimationFrame(d));
+    const signs = [...h.querySelectorAll('.sg.start')], out = signs.map((e) => getComputedStyle(e).position);
+    h.hidden = true; return { n: signs.length, positions: out }; })()`);
+  return [r.n > 0 && r.positions.every((p) => p !== "fixed"), JSON.stringify(r)];
+});
 await test("keepplace: a kept part is not moved when the part before it is new, so the Working arc keeps turning", async () => {
   const r = await ev(`(async () => { const keep = window.LG_SIGNS.keep, box = document.createElement('span'); document.body.append(box);
     const part = (cls, html) => { const e = document.createElement('span'); e.className = cls; e.innerHTML = html; return e; };
@@ -3074,6 +3168,7 @@ await test("seat: Edit on an agent renames it, keeps its instructions and remove
 
 const failed = results.filter((r) => r[0] === false).length, notRun = results.filter((r) => r[0] === null), ran = results.length - notRun.length;
 console.log((failed ? `${failed} of ${ran} failed.` : `All ${ran} passed.`) + (notRun.length ? ` ${notRun.length} not run: ${notRun.map((r) => r[1].split(":")[0]).join(", ")}.` : ""));
+if (failed) console.log(`Failed: ${results.filter((r) => r[0] === false).map((r) => r[1].split(":")[0]).join(", ")}. Each one's log is in ${FAILED}.`);
 await finish(failed || !ran ? 1 : 0);
 
 // Closes what this run opened. The browser is asked to close, so its helper processes go with it.

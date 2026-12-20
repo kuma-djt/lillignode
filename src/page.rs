@@ -389,6 +389,8 @@ const HUB_HTML: &str = include_str!("hub.html");
 const HUB_JS: &str = include_str!("hub.js");
 const HUB_CSS: &str = include_str!("hub.css");
 const NEXT_CSS: &str = include_str!("next.css");
+// The lengths, curves, depths, type sizes and colours the next look and the hub share.
+const TOKENS_CSS: &str = include_str!("tokens.css");
 const NEXT_JS: &str = include_str!("next.js");
 const SIGNS_JS: &str = include_str!("signs.js");
 /// The pixel gnome: a plain text sprite file (format `lillignode-sprite 2`; its size is in it),
@@ -1114,6 +1116,9 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
         }
         "next.js" if serving.look == Some("next") => {
             send(stream, "200 OK", "text/javascript; charset=utf-8", NEXT_JS)
+        }
+        "tokens.css" if serving.look == Some("next") || serving.hub => {
+            send(stream, "200 OK", "text/css; charset=utf-8", TOKENS_CSS)
         }
         // The signs and shapes both the next look and the hub draw with.
         "signs.js" if serving.look == Some("next") || serving.hub => {
@@ -2815,6 +2820,37 @@ mod tests {
         // The signs it shares with the next look come with it.
         assert!(answer.contains("<script src=\"signs.js\">") && get(on, "/signs.js").contains("LG_SIGNS"));
         assert!(get(off, "/signs.js").starts_with("HTTP/1.1 404"));
+        // And the tokens both draw with, loaded before its own style sheet.
+        assert!(
+            matches!((answer.find("href=\"tokens.css\""), answer.find("href=\"hub.css\"")), (Some(t), Some(h)) if t < h),
+            "{answer}"
+        );
+        assert!(get(on, "/tokens.css").contains("--d-enter:"));
+        assert!(get(off, "/tokens.css").starts_with("HTTP/1.1 404"));
+    }
+
+    /// Every time the page and the hub move by is a named token in tokens.css, so a length written by
+    /// hand in a transition or an animation would drift from the rest. Zero is allowed: it means "at once".
+    #[test]
+    fn the_page_and_the_hub_move_only_by_the_shared_tokens() {
+        for (file, css) in [("next.css", NEXT_CSS), ("hub.css", HUB_CSS)] {
+            for (at, _) in css.match_indices("transition").chain(css.match_indices("animation")) {
+                let rest = &css[at..];
+                let Some(colon) = rest.find(':') else { continue };
+                // Only a declaration: "transition:..." or "animation-delay:..."; not "@keyframes" names.
+                if rest[..colon].contains(|c: char| !(c.is_ascii_alphanumeric() || c == '-')) {
+                    continue;
+                }
+                let end = rest.find([';', '}']).unwrap_or(rest.len());
+                let value = &rest[colon + 1..end];
+                for word in value.split(|c: char| !(c.is_ascii_alphanumeric() || c == '.' || c == '-')) {
+                    let number = word.strip_suffix("ms").or_else(|| word.strip_suffix('s'));
+                    if let Some(Ok(n)) = number.map(str::parse::<f64>) {
+                        assert!(n == 0.0, "{file} writes a time by hand: {}", &rest[..end]);
+                    }
+                }
+            }
+        }
     }
 
     #[test]
@@ -2839,6 +2875,12 @@ mod tests {
         assert!(get(new, "/next.js").starts_with("HTTP/1.1 200"));
         assert!(page.contains("signs.js") && get(new, "/signs.js").starts_with("HTTP/1.1 200"));
         assert!(get(new, "/next.css").starts_with("HTTP/1.1 200"));
+        assert!(
+            matches!((page.find("href=\"tokens.css\""), page.find("href=\"next.css\"")), (Some(t), Some(n)) if t < n),
+            "{page}"
+        );
+        assert!(get(new, "/tokens.css").contains("--d-enter:"));
+        assert!(get(old, "/tokens.css").starts_with("HTTP/1.1 404"));
         // The teams answer names the agents found, with nothing run.
         let teams = get(new, "/teams");
         assert!(teams.contains("\"agents\""), "{teams}");

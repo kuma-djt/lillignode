@@ -6,7 +6,7 @@
   const $ = (id) => document.getElementById(id);
   const h = (tag, cls, words) => { const e = document.createElement(tag); if (cls) e.className = cls; if (words != null) e.textContent = words; return e; };
   const svg = (html) => { const t = document.createElement("template"); t.innerHTML = html.trim(); return t.content.firstChild; };
-  const { SIGN, WORD, PROG, HAT, MARK, progOf, progOfName, stateOf, useKinds, kindOf, modelWord, keep } = window.LG_SIGNS;
+  const { SIGN, WORD, PROG, HAT, MARK, progOf, progOfName, stateOf, useKinds, kindOf, modelWord, keep, flow } = window.LG_SIGNS;
   const CHEV = '<svg class="chev" viewBox="0 0 10 10" fill="none" aria-hidden="true"><path d="M3.5 2 6.5 5 3.5 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const CLOCK = '<svg viewBox="0 0 12 12" fill="none" aria-hidden="true"><circle cx="6" cy="6" r="4.6" stroke="currentColor" stroke-width="1.2"/><path d="M6 3.4V6l1.8 1.2" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>';
 
@@ -29,12 +29,14 @@
   function sign(s) { const e = h("span", "sg" + (s === "work" ? " work" : s === "start" ? " start" : "")); e.title = WORD[s]; e.append(svg(SIGN[s])); return e; }
   function ico(prog, lead) { const e = h("span", "ico"); e.append(svg(PROG[prog])); if (lead) e.append(svg(HAT(10))); return e; }
   // A "?" and, while it is open, its note: over the page just under the "?", so nothing on the page moves.
+  // The "?" is kept across a redraw, not replaced, so the click that opened it is still inside its "?" when
+  // it reaches the page (which closes a note on any click outside one) and its keyboard stays on it.
   function qmark(id, label, words) {
-    const w = h("span", "qwrap"), q = h("button", "qmark", "?"); q.type = "button";
+    const w = h("span", "qwrap"), q = h("button", "qmark", "?"); q.type = "button"; q.keep = "q"; w.keep = "q:" + id; w.flow = { enter: true, gone: true };
     q.setAttribute("aria-label", label); q.setAttribute("aria-expanded", String(noteOpen === id));
     q.addEventListener("click", () => { noteOpen = noteOpen === id ? null : id; draw(); });
     w.append(q);
-    if (noteOpen === id) { const n = h("p", "help note", words); n.setAttribute("role", "note"); w.append(n); }
+    if (noteOpen === id) { const n = h("p", "help note", words); n.keep = "note"; n.setAttribute("role", "note"); w.append(n); }
     return w;
   }
   function btn(words, cls, act, title) { const b = h("button", "btn " + cls, words); b.type = "button"; if (title) b.title = title; b.addEventListener("click", act); return b; }
@@ -132,7 +134,8 @@
 
   // ---------- sections ----------
   function section(id, title, n, src, body, extra) {
-    const s = h("section", "sec"); s.dataset.section = id; s.keep = id;
+    // Opened or closed, its body fades in or out where it is; the sections under it slide (see the columns).
+    const s = h("section", "sec"); s.dataset.section = id; s.keep = id; s.flow = { enter: true, gone: true };
     const head = h("div", "sh"), tg = h("button", "tg"); tg.type = "button"; head.keep = "head";
     const open = find ? true : !shut.has(id);
     tg.setAttribute("aria-expanded", String(open));
@@ -803,6 +806,7 @@
     for (const k of others) p.append(btn(tabName(k), "sec tiny", () => pickTab(k)));
     return p;
   }
+  let shownView = null, shownKind; // what was shown last: the view, and the tab
   function draw() {
     // A tab being dragged keeps its place under the pointer: the page is drawn again when it is let go.
     if (!state || (drag && drag.on)) return;
@@ -828,19 +832,24 @@
     const all = seatsIn(kind), seats = all.filter(seatMatches);
     const seatsSec = section("seats", "Seats", all.length, "", () => {
       const box = h("div", "seats" + (seats.length === 1 ? " one" : "")); box.keep = "seats";
+      // Within one tab seats come, go and move; another tab's seats fade in whole with the rest of it.
+      box.flow = kind === shownKind ? { enter: true, gone: true, move: true } : null;
       for (const a of seats) { box.append(seatRow(a)); if (under && under.key === a.key) box.append(underPart(a)); }
       if (!seats.length) box.append(h("p", "none", all.length ? "No seat matches." : "No agents yet."));
       return box;
     }, { help: "Each " + (kind === "program" ? "agent here" : tabName(kind) + " agent here") + ", its model, and what is left on its plan. Every seat has the same two model buttons; the \"?\" beside them says how Switch now works for that agent. Pick a seat to see its own things." });
     const useSec = section("usage", "Usage", "", "", usageBody, {
       help: "Each plan as its program reports it, with as many windows as it reports. The mark on a bar is how far through the window it is; hatching is use ahead of that pace. A report older than 15 minutes is faded: Ask again reads it again. Tokens are each agent's conversation as its own program counts them; programs count differently, so they are never added up. A cost in dollars shows only for a seat billed per use. Unknown is not reported, never zero." });
+    // What sits under the seats and the sections, where it is now: when a section opens or closes above
+    // it, it waits while what closed fades out, then slides to its new place.
+    const below = [$("right"), $("foot")].map((e) => [e, { at: e.getBoundingClientRect() }]);
     keep(left, [seatsSec]); keep($("foot"), [useSec]);
     // Its things in fixed columns, as many as fit. A section's column is its place in the list, so one opening
     // or closing never moves another.
     // A thing open: its list in one column, and the thing beside it; on a phone the thing alone.
     document.body.classList.toggle("opened", !!opened);
     cols = opened ? 1 : colsFor(right);
-    const boxes = Array.from({ length: cols }, (_, i) => { const b = h("div", "mcol"); b.keep = "col" + i; return b; });
+    const boxes = Array.from({ length: cols }, (_, i) => { const b = h("div", "mcol"); b.keep = "col" + i; b.flow = { move: true }; return b; });
     const parts = kind ? inventoryParts(kind) : [];
     parts.forEach((p, i) => { if (p) boxes[i % cols].append(p); });
     if (find && !parts.some(Boolean)) boxes[0].append(elsewhere(kind));
@@ -848,6 +857,11 @@
     right.classList.toggle("split", !!opened);
     keep(right, opened ? [...boxes, panePart()] : boxes);
     $("all").textContent = shut.size ? "Open all" : "Close all";
+    // Another tab, or a thing opened or put away: what is shown fades in in place of what was.
+    const view = JSON.stringify([kind, opened && [opened.agent, opened.id]]);
+    if (shownView !== null && view !== shownView) for (const part of [$("shown"), $("foot")]) flow.enter(part, false, "--d-swap");
+    else for (const [e, was] of below) flow.move(e, was, flow.ms("--d-leave"));
+    shownView = view; shownKind = kind;
     const shownPane = toPane && document.querySelector(".pane .phead"); if (shownPane) { toPane = false; $("right").scrollIntoView({ block: "start" }); }
     // An open note near the left edge is moved right until it is all on screen.
     const note = document.querySelector(".note"), nb = note && note.getBoundingClientRect();
