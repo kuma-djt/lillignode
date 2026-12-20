@@ -2380,7 +2380,8 @@ await test("tabs: one equal tab per program, in the order added, with its seats,
     out.pages[kind] = await ev(`({ sections: [...document.querySelectorAll('#right section.sec')].filter((s) => s.dataset.section !== 'files').map((s) => s.dataset.section).sort(),
       first: [...document.querySelectorAll('#right .mcol')].map((c) => c.querySelector('section').dataset.section), seats: [...document.querySelectorAll('.seat .nm')].map((x) => x.textContent),
       skills: [...document.querySelectorAll('[data-section=inv-skills] .it .nm')].map((x) => x.textContent), href: location.search,
-      looked: [...document.querySelectorAll('.ub .looked')].map((x) => x.textContent), usage: [...document.querySelectorAll('.ub')].map((x) => x.innerText).join(' ') })`);
+      looked: [...new Set([...document.querySelectorAll('.ub')].filter((b) => b.querySelector('.looked')).map((b) => b.querySelector('.uh b').textContent))],
+      lookedWords: [...document.querySelectorAll('.ub .looked')].map((x) => x.textContent) })`);
     if (kind !== "Claude Code") await picture("setup-tab-" + kind.split(" ")[0].toLowerCase() + "-1440.png");
   }
   await ev("location.reload()"); await sleep(3500);
@@ -2393,7 +2394,7 @@ await test("tabs: one equal tab per program, in the order added, with its seats,
     && ["claude-2", "tr"].every((n) => out.pages["Claude Code"].seats.includes(n)) && !out.pages["Claude Code"].seats.includes("ask") && JSON.stringify(out.pages["Claude Code"].skills.sort()) === '["claude-2-skills","shared-skills","tr-skills"]'
     && JSON.stringify(out.pages["Grok Build"].seats) === '["ask"]' && out.reloaded === "Codex"
     // Grok Build's plan is Unknown, and still says when Lillignode last looked; a plan Lillignode read says "as of" instead.
-    && out.pages["Grok Build"].looked.length > 0 && out.pages["Grok Build"].looked.every((t) => /^looked \d/.test(t)) && out.pages["Codex"].looked.length === 0;
+    && Object.values(out.pages).every((p) => JSON.stringify(p.looked) === '["Grok Build"]' && p.lookedWords.every((t) => /^looked \d/.test(t)));
   return [good, JSON.stringify(out)];
 });
 // Turning a skill off and on goes through a card that says the change, when, and what else it touches; Undo puts it
@@ -2632,6 +2633,39 @@ await test("keptunread: a section with things read and things kept unread lists 
   await ev(`sessionStorage.removeItem('patch')`); await backToPage();
   const good = JSON.stringify(r.rows) === '["ci.yml"]' && r.n === "1+?" && r.st.length === 1 && /^cant:Can't read all of them\..*Ctrl\+G/.test(r.st[0]);
   return [good, JSON.stringify(r)];
+});
+// Each program's tab, as its readers fill it: Claude Code's, Codex's and Grok Build's sections in one order, each
+// in one of the hub's states, at desktop and phone width. Codex's plugins are read; its command line has no scheduled
+// tasks of its own; Grok Build keeps its scheduled tasks unread, and its plan says when Lillignode last looked.
+await test("equaltabs: each program's tab shows the same five sections, in one order, at desktop and phone width", async () => {
+  const it = (name, whose, what, more = {}) => ({ name, whose, what, tag: whose === "this project" ? "This project" : "Everywhere", ...more });
+  const sec = (id, title, items, more = {}) => ({ id, title, read_from: "its own files", problem: null, count: items.length, state: items.length ? "read" : "none_found", items, ...more });
+  const five = (s) => [sec("skills", "Skills", s.skills), sec("plugins", "Plugins", s.plugins), sec("hooks", "Hooks", s.hooks), sec("servers", "Tool servers", s.servers), sec("tasks", "Scheduled tasks", s.tasks, s.tasksMore || {})];
+  const stage = { ...HUB_STAGE, hub: { cost_on: true, read_at: Date.now(), projects: [], plans: [
+      { vendor: "Anthropic", kind_name: "Claude Code", known: true, tier: "Max", as_of: -60000, read_from: "its status line", windows: [{ name: "5 hours", used_percent: 30, left_percent: 70, resets_at: 120 * 60000 }] },
+      { vendor: "OpenAI", kind_name: "Codex", known: true, tier: "plus", as_of: -60000, read_from: "its session record", windows: [{ name: "5 hours", used_percent: 20, left_percent: 80, resets_at: 200 * 60000 }] },
+      { vendor: "xAI", kind_name: "Grok Build", known: false, why: "Grok Build 2 does not write its plan's use where Lillignode can read it: /usage in its pane shows it", windows: [] }],
+    inventories: [
+      ...["tr", "claude-2"].map((agent) => ({ agent, sections: five({ skills: [it("review-pr", "its own folder", "")], plugins: [it("github@claude-plugins", "its own folder", "switched on")], hooks: [it("Stop", "its own folder", "runs 1 command")], servers: [it("files", "user", "on \u00b7 npx")], tasks: [it("nightly", "its own folder", "a scheduled task")] }) })),
+      { agent: "st", sections: five({ skills: [it("tidy", "its own folder", "")], plugins: [it("github@curated", "its own folder", "installed"), it("pages@curated", "its own folder", "installed, switched off")], hooks: [it("PermissionRequest", "its own folder", "runs 1 command"), it("Stop", "this project", "runs 2 commands", { waits_for_trust: true })], servers: [it("files", "user", "on \u00b7 npx")], tasks: [],
+        tasksMore: { state: "none_of_its_own", count: null, none_of_its_own: "Codex's command line has no scheduled tasks of its own: the ChatGPT app runs them." } }) },
+      { agent: "ask", sections: five({ skills: [it("tidy", "its own folder", "")], plugins: [it("deploy-tools", "its own folder", "turned on"), it("team-tools", "this project", "turned on", { waits_for_trust: true })], hooks: [it("PreToolUse", "its own folder", "runs 1 command")], servers: [it("search", "project", "waits for your approval \u00b7 uvx", { waits_for_trust: true })], tasks: [it("ci.yml", "this project", "a GitHub workflow")],
+        tasksMore: { kept_unread: "Grok Build keeps its own scheduled tasks (/loop) inside its background service, in no file Lillignode reads: Ctrl+G in its pane lists them." } }) }] } };
+  await ev(`localStorage.removeItem('hub-shut'); sessionStorage.setItem('patch', ${JSON.stringify(JSON.stringify(stage))})`);
+  const out = {};
+  for (const w of [1440, 390]) for (const kind of ["Claude Code", "Codex", "Grok Build"]) {
+    await hubAt(w, "?tab=" + encodeURIComponent(kind));
+    out[w + " " + kind] = await ev(`(() => { const secs = [...document.querySelectorAll('#right section.sec')].filter((s) => s.dataset.section.startsWith('inv-'));
+      return { order: secs.map((s) => s.dataset.section).sort(), states: Object.fromEntries(secs.map((s) => [s.dataset.section, [...s.querySelectorAll('[data-state]')].map((x) => x.dataset.state).join('+')])),
+        wide: document.documentElement.scrollWidth > innerWidth, looked: [...new Set([...document.querySelectorAll('.ub')].filter((b) => b.querySelector('.looked')).map((b) => b.querySelector('.uh b').textContent))] }; })()`);
+    await picture("equal-" + kind.split(" ")[0].toLowerCase() + "-" + w + ".png", { captureBeyondViewport: true });
+  }
+  await ev(`sessionStorage.removeItem('patch')`); await backToPage();
+  const order = JSON.stringify(out["1440 Claude Code"].order);
+  const good = Object.values(out).every((r) => JSON.stringify(r.order) === order && r.order.length === 5 && !r.wide)
+    && ["1440", "390"].every((w) => out[w + " Codex"].states["inv-tasks"] === "ownless" && out[w + " Grok Build"].states["inv-tasks"] === "cant"
+      && out[w + " Codex"].states["inv-plugins"] === "" && out[w + " Grok Build"].states["inv-plugins"] === "trust") && Object.values(out).every((r) => JSON.stringify(r.looked) === '["Grok Build"]');
+  return [good, JSON.stringify(out)];
 });
 // Two seats of one kind, one whose hooks and tool servers read none and one whose cannot be read: each
 // section shows one state, Can't read, and its words and Unknown do not overlap, narrow or wide.
