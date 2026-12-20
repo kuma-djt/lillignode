@@ -222,7 +222,8 @@
   const canChoose = (a) => kindOf(a).model.at_start;
   const live = (a) => (a.running ? kindOf(a).model.live : null);
   // The model a seat runs, by one of its kind's short names: "claude-opus-5-5" is opus.
-  function sameModel(a, runs, asked) { if (!runs) return false; const r = String(runs).replace(/\[1m\]$/, "").toLowerCase(); return r === asked || r.startsWith((kindOf(a).command || "") + "-" + asked + "-"); }
+  // A program that lists its own models: by its id or the name it shows ("GPT-6-Luna" is gpt-6-luna).
+  function sameModel(a, runs, asked) { if (!runs) return false; const r = String(runs).replace(/\[1m\]$/, "").toLowerCase(), k = kindOf(a); return r === asked || r === String(k.model.shown?.[asked] || "").toLowerCase() || r.startsWith((k.command || "") + "-" + asked + "-"); }
   function seatMatches(a) { return !find || [a.name, a.kind_name, a.model, a.model_name, a.folder_shown].join(" ").toLowerCase().includes(find); }
   function seatRow(a) {
     const st = stateOf(a), row = h("div", "seat"); row.dataset.agent = a.key; row.keep = "seat:" + a.key;
@@ -283,22 +284,31 @@
     if (p) { const pl = h("div", "plan"); pl.append(planBlock(p)); box.append(pl); }
     const runs = a.model_name || a.model;
     let pick;
-    const k = kindOf(a), names = k.model.names || [];
-    if (names.length) {
+    const k = kindOf(a), names = k.model.names || [], shown = (m) => k.model.shown?.[m] || m;
+    if (names.length > 12) {
+      // A long list (Grok Build's is fifty and more) is one menu, not a page of buttons.
+      pick = chosen.get(a.key) || names.find((m) => sameModel(a, a.next_model || a.model, m)) || names[0];
+      const sel = h("select", "field"); sel.setAttribute("aria-label", "Model for " + a.name);
+      for (const m of names) { const o = h("option", "", shown(m) + (sameModel(a, a.model, m) ? " (now)" : "")); o.value = m; o.selected = m === pick; sel.append(o); }
+      sel.addEventListener("change", () => { chosen.set(a.key, sel.value); draw(); });
+      box.append(sel);
+    } else if (names.length) {
       pick = chosen.get(a.key) || names.find((m) => sameModel(a, a.next_model || a.model, m)) || names[0];
       const list = h("div"); list.setAttribute("role", "radiogroup"); list.setAttribute("aria-label", "Model for " + a.name);
       for (const m of names) {
         const o = h("button", "opt"); o.type = "button"; o.setAttribute("role", "radio"); o.setAttribute("aria-checked", String(m === pick));
         const dd = h("span", "d"); if (sameModel(a, a.model, m)) dd.append(h("b", "", "now"));
-        o.append(h("span", "r"), h("span", "n", m), dd);
+        o.append(h("span", "r"), h("span", "n", shown(m)), dd);
         o.addEventListener("click", () => { chosen.set(a.key, m); draw(); });
         list.append(o);
       }
       box.append(list);
     } else {
+      // No list was read: the name is typed. It starts empty, not as the name the agent shows, which its
+      // program may not take ("GPT-6.3-Astra" is not a model Codex takes; "gpt-6.3-astra" is).
       const f = h("label", "typed"), inp = h("input"); inp.dataset.focus = "model-" + a.key; inp.setAttribute("aria-label", "Model for " + a.name);
-      inp.value = chosen.has(a.key) ? chosen.get(a.key) : a.next_model || a.model || "";
-      inp.placeholder = "its model's name"; inp.spellcheck = false;
+      inp.value = chosen.has(a.key) ? chosen.get(a.key) : a.next_model || "";
+      inp.placeholder = "a model's name, as its own /model lists it"; inp.spellcheck = false;
       inp.addEventListener("input", () => chosen.set(a.key, inp.value.trim()));
       f.append(inp); box.append(f); pick = inp.value.trim();
     }
@@ -688,7 +698,7 @@
       if (got.editable) acts.append(btn(draft != null && draft !== got.text ? "Go on editing" : "Edit", "sec", () => { mode = "edit"; draw(); }));
       acts.append(btn("Copy to…", "sec", () => { mode = "copy"; asking = null; pane.targets = null; draw(); }));
       box.append(acts);
-      if (!got.editable) box.append(h("p", "note-line", "It is over " + got.most_edit_kb + " KB, more than the hub edits. It can be read and copied here."));
+      if (!got.editable) box.append(h("p", "note-line", got.kept_by ? "It is " + got.kept_by + ": Codex puts it back as it was when it updates, so the hub does not edit it. It can be read, turned off and copied here." : "It is over " + got.most_edit_kb + " KB, more than the hub edits. It can be read and copied here."));
       const lines = got.text.replace(/\n$/, "").split("\n"), text = h("pre", "ptext");
       lines.forEach((l, i) => { const r = h("span", "ln"); r.append(h("i", "", String(i + 1)), document.createTextNode(l)); text.append(r); });
       box.append(text); if (!got.off) box.append(h("p", "effect", "A change takes effect at its " + got.takes_effect + "."));

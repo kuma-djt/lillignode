@@ -114,6 +114,10 @@ pub enum Event {
     FirstMessageSent { agent: AgentKey, label: String },
     /// They were not: why. The words are kept in the event for the page.
     FirstMessageNotSent { agent: AgentKey, label: String, why: String, words: String },
+    /// This Codex seat sits at its prompt and its program never started
+    /// Lillignode's connector, so it has no crew tools
+    /// (`Workspace::without_connector`).
+    NoCrewTools { agent: AgentKey, label: String },
 }
 
 /// The question an agent waits on: read from its screen when it says it
@@ -261,6 +265,7 @@ impl Event {
             Event::FirstMessageNotSent { agent, label, .. } => {
                 ("first-message-not-sent", Some(*agent), Some(label))
             }
+            Event::NoCrewTools { agent, label } => ("no-crew-tools", Some(*agent), Some(label)),
         };
         EventCopy { number, what, agent, label: label.cloned() }
     }
@@ -631,6 +636,10 @@ const TRUST_MOVE_TRIES: u32 = 5;
 const FIRST_SEND_WITHIN: std::time::Duration = std::time::Duration::from_secs(180);
 /// With no status report, how long its screen must have been still.
 const STILL_FOR: std::time::Duration = std::time::Duration::from_secs(3);
+/// How long a connector has, from when its Codex seat is first Idle or Done
+/// at its prompt, to ask for its key before the seat is said to have no
+/// crew tools.
+const CONNECTOR_WITHIN: std::time::Duration = std::time::Duration::from_secs(30);
 /// An option chosen on a card, in a menu chosen with the arrows: its
 /// cursor is being moved there, and Enter waits until the screen shows it.
 struct ChoiceMove {
@@ -776,6 +785,10 @@ pub struct Engine<B: AgentBackend> {
     /// turn each agent was last found so (see `tend_codex_runs`).
     codex_read: Option<std::time::Instant>,
     codex_turns: std::collections::HashMap<AgentKey, String>,
+    /// The model each Codex agent's screen shows it runs now, and when the screens were last read
+    /// for it (see `tend_codex_screens`).
+    codex_shown: std::collections::HashMap<AgentKey, String>,
+    codex_shown_read: Option<std::time::Instant>,
     /// The folder the crew's file is written in, while the connector is on.
     connector: Option<std::path::PathBuf>,
     crew_written: Option<std::time::Instant>,
@@ -887,6 +900,8 @@ impl<B: AgentBackend> Engine<B> {
             log_read: None,
             log_turns: std::collections::HashMap::new(),
             codex_read: None,
+            codex_shown: std::collections::HashMap::new(),
+            codex_shown_read: None,
             codex_turns: std::collections::HashMap::new(),
             connector: None,
             crew_written: None,
@@ -1813,6 +1828,30 @@ impl<B: AgentBackend> Engine<B> {
         if let Some(home) = crate::abilities::CODEX.home() {
             self.take_codex_runs(&home);
         }
+    }
+
+    /// Reads what each Codex agent's screen shows it runs now, hub or no hub (a model picked in its
+    /// own /model is not in its options), at most once every `LOG_EVERY`: a copy of state is made
+    /// far more often than that, and reading a whole screen is the costly part.
+    fn tend_codex_screens(&mut self, clock: std::time::Instant) {
+        if self.codex_shown_read.is_some_and(|at| clock.duration_since(at) < LOG_EVERY) {
+            return;
+        }
+        self.codex_shown_read = Some(clock);
+        self.codex_shown = self
+            .ws
+            .entries()
+            .iter()
+            .filter(|e| e.is_running())
+            .filter(|e| {
+                crate::abilities::read_as(e.kind(), &e.saved.command).model_runs
+                    == Some(Reader::CodexSessions)
+            })
+            .filter_map(|e| {
+                crate::hub::codex_screen_model(&e.term.screen().contents(), &e.saved.folder)
+                    .map(|m| (e.key(), m))
+            })
+            .collect();
     }
 
     fn take_codex_runs(&mut self, home: &std::path::Path) {
@@ -2863,12 +2902,17 @@ impl<B: AgentBackend> Engine<B> {
         self.tend_hub(std::time::Instant::now());
         self.tend_logs(std::time::Instant::now());
         self.tend_codex_runs(std::time::Instant::now());
+        self.tend_codex_screens(std::time::Instant::now());
         self.tend_enters(std::time::Instant::now());
         self.tend_trust(std::time::Instant::now());
         self.tend_choices(std::time::Instant::now());
         self.tend_keys(std::time::Instant::now());
         self.tend_instructions();
         self.tend_first_sends(std::time::Instant::now());
+        self.ws.take_key_asks();
+        for (agent, label) in self.ws.without_connector(CONNECTOR_WITHIN) {
+            self.say(Event::NoCrewTools { agent, label });
+        }
         self.write_crew(std::time::Instant::now());
         // At most once a second; and at the quit (see main).
         let clock = std::time::Instant::now();
@@ -2990,6 +3034,10 @@ impl<B: AgentBackend> Engine<B> {
         if let Some(model) = live {
             return Some((model, "its status line"));
         }
+        // What Codex shows it runs now, as read last (`tend_codex_screens`).
+        if let Some(m) = self.codex_shown.get(&e.key()) {
+            return Some((m.clone(), "its own screen"));
+        }
         if let Some(m) = self.hub.as_ref().and_then(|h| h.models.get(&e.key())) {
             return Some(m.clone());
         }
@@ -3049,6 +3097,7 @@ impl<B: AgentBackend> Engine<B> {
                 from_home: crate::agent_settings::is_home_folder(&e.saved.folder),
                 folder_shown: crate::agent_settings::shown_path(&e.saved.folder),
                 asked: self.sent_from_page.get(&e.key()).cloned().unwrap_or_default(),
+                task_waiting: self.first_waiting(e.key()),
                 held: self.notes.as_ref().map_or_else(Vec::new, |n| {
                     n.held
                         .iter()
@@ -4211,6 +4260,9 @@ impl<B: AgentBackend> Engine<B> {
         for (agent, words, until) in std::mem::take(&mut self.first_sends) {
             let Some(e) = self.ws.by_key(agent) else { continue };
             let label = e.label();
+            // Time it waits on the person, at its trust question say, is not counted.
+            let until =
+                if asking_question(e).is_some() { until.max(clock + FIRST_SEND_WITHIN) } else { until };
             if !e.is_running() {
                 let why = "it stopped before it was ready".to_string();
                 self.say(Event::FirstMessageNotSent { agent, label, why, words });
@@ -4411,7 +4463,10 @@ impl<B: AgentBackend> Engine<B> {
             entry.kind().shown_name(&entry.saved.command),
             &entry.saved.command,
         );
-        entry.saved.args = crate::agent_settings::with_model(kind, &entry.saved.args, model)?;
+        let listed = crate::agent_settings::listed_models(kind);
+        entry.saved.args =
+            crate::agent_settings::with_model(kind, &entry.saved.args, model, listed.as_deref())?;
+        let model = crate::agent_settings::model_in_args(&entry.saved.args).unwrap_or_default();
         Ok(format!("{} starts on {model} next time.", entry.label()))
     }
 
@@ -5019,6 +5074,47 @@ mod tests {
 
     fn enters(sent: &Sent) -> usize {
         got(sent).iter().filter(|(_, s)| s == "\r").count()
+    }
+
+    /// A Codex started on one model and switched in its own /model: the
+    /// head says what its own screen says it runs now, with the hub off too,
+    /// not the model in its options. Its screens are Codex 0.179.0's.
+    #[test]
+    fn a_codex_seats_model_follows_a_switch_made_in_its_own_screen() {
+        let fake = Fake::default();
+        let mut ws = Workspace::new(fake, Size { rows: 24, cols: 120 });
+        let folder = std::env::temp_dir().join("work");
+        let args = vec!["--model".to_string(), "gpt-6.3-astra".to_string()];
+        ws.start_new("codex", args, AgentKind::Codex, folder.clone()).unwrap();
+        let mut e = Engine::new(ws);
+        e.settle();
+        let model = |e: &Engine<Fake>| e.copy(SystemTime::now()).agents[0].model.clone();
+        assert_eq!(model(&e), Some(("gpt-6.3-astra".into(), "its options")), "nothing on its screen yet");
+        let footer = |m: &str| {
+            format!(
+                "\x1b[2J\x1b[H\u{203a} Ask Codex to do anything\r\n  {m} medium \u{b7} {}\r\n",
+                folder.display()
+            )
+        };
+        e.ws.handle(AgentEvent::Output(AgentId(1), footer("GPT-6-Luna").into_bytes()));
+        // Its screen is read at most once a second, not on every copy.
+        let start = std::time::Instant::now() + LOG_EVERY;
+        e.tend_codex_screens(start);
+        assert_eq!(model(&e), Some(("GPT-6-Luna".into(), "its own screen")));
+        let changed = "\x1b[2J\x1b[H\u{2022} Model changed to gpt-5.6-luna medium\r\n\r\n  Skills\r\n";
+        e.ws.handle(AgentEvent::Output(AgentId(1), changed.as_bytes().to_vec()));
+        e.tend_codex_screens(start + Duration::from_millis(500));
+        assert_eq!(
+            model(&e),
+            Some(("GPT-6-Luna".into(), "its own screen")),
+            "not read again within a second"
+        );
+        e.tend_codex_screens(start + LOG_EVERY);
+        assert_eq!(
+            model(&e),
+            Some(("gpt-5.6-luna".into(), "its own screen")),
+            "its own words for the switch"
+        );
     }
 
     /// Text to the Codex agent from the page, and the moment just after.
@@ -6290,6 +6386,7 @@ mod tests {
         e.settle();
         assert!(got(&sent).is_empty(), "never typed into its question");
         assert!(e.first_waiting(a));
+        assert!(e.copy(SystemTime::now()).agents[0].task_waiting, "the page is told its task waits");
         // Its question gone and Idle by its own report: sent once, as a message with Enter.
         e.ws.handle(AgentEvent::Output(AgentId(1), b"\x1b]7501;state=idle\x1b\\\x1b[2J\x1b[H> ".to_vec()));
         e.settle();
@@ -6303,11 +6400,16 @@ mod tests {
         let n = got(&sent).len();
         e.settle();
         assert_eq!(got(&sent).len(), n, "once");
-        // Never ready in time: said, with the words, never dropped silently.
+        // Past its time while it still asks: time waiting on the person is not counted.
         let (mut e, sent) = trusting_332_in(&base);
         let a = key(&e, 0);
         e.send_when_ready(a, "later".into());
-        e.tend_first_sends(std::time::Instant::now() + FIRST_SEND_WITHIN + std::time::Duration::from_secs(1));
+        let late = std::time::Instant::now() + FIRST_SEND_WITHIN + std::time::Duration::from_secs(1);
+        e.tend_first_sends(late);
+        assert!(e.first_waiting(a), "{:?}", said(&e));
+        // Answered, then never ready in time: said, with the words, never dropped silently.
+        e.ws.handle(AgentEvent::Output(AgentId(1), b"\x1b]7501;state=working\x1b\\\x1b[2J\x1b[H".to_vec()));
+        e.tend_first_sends(late + FIRST_SEND_WITHIN + std::time::Duration::from_secs(1));
         assert!(got(&sent).is_empty());
         assert!(said(&e).contains(&"first-message-not-sent"), "{:?}", said(&e));
         let _ = std::fs::remove_dir_all(base);

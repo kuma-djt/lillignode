@@ -895,13 +895,13 @@ await test("trust: an agent's folder trust question is a card with its own optio
     for (let i = 0; i < 40 && !document.getElementById('start').hidden; i++) await wait(250);
     let card = null; for (let i = 0; i < 30 && !card; i++) { await wait(300); card = [...document.querySelectorAll('#board .qcard')].find((x) => /trust/i.test(x.textContent)); }
     const yes = card ? [...card.querySelectorAll('.opts button')].find((b) => /^Yes/.test(b.textContent.trim())) : null; if (yes) yes.click(); await wait(1500);
-    return { lineTrusts: /Trusts/.test(said), card: !!card, pressed: !!yes, after: !![...document.querySelectorAll('#board .qcard')].find((x) => /trust/i.test(x.textContent)) }; })()`);
+    return { lineTrusts: /Trusts/.test(said), card: !!card, waits: !!card && /Your task is waiting: it goes to [^.]+ once you answer/.test(card.textContent), pressed: !!yes, after: !![...document.querySelectorAll('#board .qcard')].find((x) => /trust/i.test(x.textContent)) }; })()`);
   // Back on, as it ships.
   await ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); document.getElementById('qbtn').click(); await wait(400); const sw = document.querySelector('#help [aria-label="Trust new empty folders for Claude Code"]'); if (sw && sw.getAttribute('aria-checked') === 'false') sw.click(); await wait(600); document.getElementById('help').hidden = true; })()`);
   const c = out.card || { text: "", buttons: [] };
   const good = /Claude Code asks: trust this folder\?/.test(c.text) && c.buttons.join("|") === "No, exit|Yes, I trust this folder" && (c.primary || []).join("|") === "Yes, I trust this folder" && !/could not read/.test(c.text)
     && out.off && out.off.was === "true" && out.off.now === "false" && out.kept === false
-    && out.started && !out.started.lineTrusts && out.started.card && out.started.pressed && !out.started.after;
+    && out.started && !out.started.lineTrusts && out.started.card && out.started.waits && out.started.pressed && !out.started.after;
   return [good, JSON.stringify(out)];
 });
 
@@ -2567,6 +2567,31 @@ await test("pebble: a fourth kind added as a row is drawn and offered what its r
     && r.buttons.includes("Switch now") && r.buttons.includes("At its next start") && /types \/use and the model/.test(r.help)
     && r.sections.includes("inv-skills") && !r.sections.some((x) => /inv-(servers|hooks|plugins)/.test(x)) && (r.cmds.length === 0 || JSON.stringify(r.cmds) === '["/skills"]');
   return [good, JSON.stringify(r)];
+});
+// Codex lists the models its sign-in can use: the hub offers those by the names Codex shows, marks the one it runs
+// by that name, and picks it by its id. With no list read, the typed name starts empty: the name an agent shows
+// ("GPT-6.3-Astra") is not one Codex takes, and once filled in, it was sent as is.
+const LISTED = { ...PEBBLE, name: "Codex", command: "codex", shape: "hex", model: { at_start: true, names: ["gpt-6.3-astra", "gpt-6-luna"],
+  shown: { "gpt-6.3-astra": "GPT-6.3-Astra", "gpt-6-luna": "GPT-6-Luna" }, listed: true, live: null, resumes: true, read_from: null } };
+await test("listed: Codex offers the models its own list names, by the names it shows, and a typed model starts empty", async () => {
+  const look = async (table) => {
+    await ev(`sessionStorage.setItem('patch', ${JSON.stringify(JSON.stringify({ table, agents: { b: { kind_name: "Codex", model: "GPT-6-Luna", model_name: "GPT-6-Luna" } }, hub: { cost_on: true, plans: [], projects: [], inventories: [] } }))})`);
+    await hubAt(1400, "?tab=Codex");
+    return ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); const out = {}; try {
+      const seat = [...document.querySelectorAll('.seat')].find((x) => x.querySelector('.nm').textContent === 'b');
+      seat.querySelector('button.mchip').click(); await wait(300);
+      out.names = [...document.querySelectorAll('.under .opt .n')].map((x) => x.textContent);
+      out.now = [...document.querySelectorAll('.under .opt')].filter((o) => o.querySelector('.d b')).map((o) => o.querySelector('.n').textContent);
+      out.picked = [...document.querySelectorAll('.under .opt')].filter((o) => o.getAttribute('aria-checked') === 'true').map((o) => o.querySelector('.n').textContent);
+      const typed = document.querySelector('.under .typed input'); out.typed = typed ? typed.value : null;
+      } catch (e) { out.error = String(e); } return out; })()`);
+  };
+  const listed = await look([LISTED]);
+  const unread = await look([{ ...LISTED, model: { ...LISTED.model, names: [], shown: {}, listed: false } }]);
+  await ev(`sessionStorage.removeItem('patch')`); await backToPage();
+  const good = !listed.error && JSON.stringify(listed.names) === '["GPT-6.3-Astra","GPT-6-Luna"]' && JSON.stringify(listed.now) === '["GPT-6-Luna"]'
+    && JSON.stringify(listed.picked) === '["GPT-6-Luna"]' && listed.typed === null && !unread.error && unread.typed === "" && unread.names.length === 0;
+  return [good, JSON.stringify({ listed, unread })];
 });
 // Every row keeps its tag, and a section's four states read apart: can't read, none found, has none of its own, waits for trust.
 await test("skillstates: rows keep their tags, and can't read, none found, none of its own and waits for trust are worded apart", async () => {

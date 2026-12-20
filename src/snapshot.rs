@@ -65,6 +65,8 @@ pub struct AgentCopy {
     /// Lines Lillignode holds for it, for its information, oldest first:
     /// they go with the next message typed to it and are never typed alone.
     pub held: Vec<String>,
+    /// A first message waits to be sent to it once it is at its prompt.
+    pub task_waiting: bool,
     /// While it needs you: its question and its own options, as read from its screen.
     pub question: Option<crate::question::Question>,
     /// What the re-entry gnome says it needs now, when the lead gnomes are on.

@@ -2033,7 +2033,7 @@
     card.append(ti, who);
     if (q && q.certain) {
       // What it asks about, then the question: both as the agent shows them. A trust question: the folder it names.
-      if (trust) { const f = h("div", "quote mono", q.folder || proj(a)); card.append(f, h("p", "d", "It asks before it reads, edits or runs anything in this folder. Its answer is kept by " + (a.kind_name || a.name) + ", not by Lillignode." + (a.kind_name === "Codex" ? " Codex loads its crew tools, from .codex\\config.toml in this folder, only once you trust it." : ""))); }
+      if (trust) { const f = h("div", "quote mono", q.folder || proj(a)); card.append(f, h("p", "d", "It asks before it reads, edits or runs anything in this folder. Its answer is kept by " + (a.kind_name || a.name) + ", not by Lillignode." + (a.kind_name === "Codex" ? " Codex loads its crew tools, from .codex\\config.toml in this folder, only once you trust it." : "") + (a.task_waiting ? " Your task is waiting: it goes to " + a.name + " once you answer and " + a.name + " is at its prompt." : ""))); }
       else if (q.about === "its-screen") {
         // A notice with its own buttons: its words and its buttons as it shows them. Lillignode chooses nothing in it.
         card.append(h("div", "quote", [q.text, ...(q.context || [])].join("\n")));
@@ -2118,6 +2118,11 @@
       const a = state ? state.agents.find((x) => x.key === ev.agent || x.label === ev.label) : null;
       if (!a) continue;
       said("Lillignode did not press Enter for " + a.name + ": its screen never showed that option chosen. Its question is still on its card.", null, projKey(a));
+    }
+    // A Codex seat whose program never started Lillignode's connector: said on its project's line, with what to press.
+    for (const ev of events.filter((e) => e.what === "no-crew-tools")) {
+      const a = state ? state.agents.find((x) => x.key === ev.agent || x.label === ev.label) : null;
+      if (a) said(a.name + " has no crew tools: Codex did not start Lillignode's connector for it. It can still work. To give it its crew tools, close it and start it again.", null, projKey(a));
     }
     // A project's first words: sent once its lead was ready, or put back in its box with why.
     for (const ev of events.filter((e) => e.what === "first-message-sent" || e.what === "first-message-not-sent")) {
@@ -3048,13 +3053,14 @@
   }
 
   // ---------- + Add (pass 11): an agent, or a helper for the lead, in this project ----------
-  // A model for this launch only, by the short names its kind's row lists, or its default.
+  // A model for this launch only, by the names its kind's row lists (for Codex and Grok Build, the models
+  // their own list says their sign-in can use, by the names they show), or its default.
   // Nothing is written into the agent's own settings.
   function modelPick(kind, value, set) {
-    const names = kindNamed(kind).model.names || [];
+    const { names = [], shown = {} } = kindNamed(kind).model;
     if (!names.length) return null;
     const sel = h("select", "field"); sel.setAttribute("aria-label", "Model, for this start only");
-    for (const m of ["", ...names]) { const o = h("option", "", m || "its default"); o.value = m; o.selected = m === (value || ""); sel.append(o); }
+    for (const m of ["", ...names]) { const o = h("option", "", m ? shown[m] || m : "its default"); o.value = m; o.selected = m === (value || ""); sel.append(o); }
     sel.addEventListener("change", () => set(sel.value));
     return sel;
   }

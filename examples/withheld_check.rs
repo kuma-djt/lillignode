@@ -47,8 +47,7 @@ fn main() {
         "board_adapter": { "command": standin, "args": ["echo"], "env": [KEY] },
     });
     std::fs::write(sb.state.join("config.json"), config.to_string()).unwrap();
-    let codex = sb.root.join("not-a-real-codex-home").display().to_string();
-    let mut s = Session::start_with(&sb, &sb.state, &[(KEY, "a-made-up-value"), ("CODEX_HOME", &codex)]);
+    let mut s = Session::start_with(&sb, &sb.state, &[(KEY, "a-made-up-value")]);
     s.expect("the page is on", &format!("http://127.0.0.1:{port}/"));
 
     // The page is asked for the tool servers, which runs the last of them.

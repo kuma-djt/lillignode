@@ -43,13 +43,15 @@
 //!           {"send":3,"b":"<base64>"}   {"resize":3,"rows":40,"cols":120}   {"close":3}
 //!           {"stop":"all"}
 //!   host:   {"welcome":1,"running":2,"ties":1}   (or "ties":0 and "ties_why")
-//!           {"ticket":6,"pipe":"...","is":"<ticket>","mark":"<launch mark>"}
+//!           {"ticket":6,"pipe":"...","is":"<ticket>","mark":"<launch mark>","asks":true}   (asks: it tells
+//!               the window when this seat's connector asks for its key; false for a seat given
+//!               back running, whose connector asked when it started)
 //!           {"ticket":6,"running":true}   {"ticket":6,"no":"why"}
 //!           {"started":7,"id":3,"back":true,"mark":"<launch mark>","args":[]}   (mark null: not tied;
 //!               args: what it was started with)
 //!           {"refused":7,"kind":"folder","why":"..."}
 //!           {"proven":8,"mark":"<launch mark>"}   {"proven":8,"mark":null,"why":"seen"}
-//!           {"refused_key":"cc (w)"}
+//!           {"refused_key":"cc (w)"}   {"asked_key":"cc (w)"}   (its connector asked: its program started it)
 //!           {"out":3,"b":"<base64>"}   {"exited":3,"code":0}
 //!           {"busy":"another window is attached"}
 
@@ -342,12 +344,16 @@ pub fn serve(state: &Path, withheld: Vec<String>, given: Vec<(String, String)>) 
         if window.is_none() {
             held.values_mut().for_each(|h| h.claimed = false);
         }
-        // A connector refused its key: told to the window, or kept for the next one.
+        // A connector that asked for its key is told to the window. One refused
+        // is kept for the next window when none is attached; one given is not:
+        // a later window finds its agent given back running, and its ticket
+        // (`asks: false`) says to wait on nothing.
         if let Ok(desk) = &ties.desk {
-            for seat in desk.take_refused() {
+            for (seat, refused) in desk.take_asks() {
                 if window.is_some() {
-                    say(&mut window, json!({ "refused_key": seat }));
-                } else if !ties.refused.contains(&seat) {
+                    let said = if refused { "refused_key" } else { "asked_key" };
+                    say(&mut window, json!({ said: seat }));
+                } else if refused && !ties.refused.contains(&seat) {
                     ties.refused.push(seat);
                     let over = ties.refused.len().saturating_sub(REPORTS);
                     ties.refused.drain(..over);
@@ -414,11 +420,13 @@ fn handle(
         if let Some(row) = ties.seats.get(&seat) {
             match row.id.and_then(|id| held.get(&id)) {
                 // Running, free, the same program in the same folder: its own ticket, so its start
-                // gives it back with arguments the same as its connector's.
+                // gives it back with arguments the same as its connector's. Its connector asked for
+                // its key once, when it started, and that ask is not told again: the window is told
+                // not to wait on it.
                 Some(h) if !h.claimed && h.spec.command == command && h.spec.folder == folder => {
                     return say(
                         window,
-                        json!({ "ticket": req, "pipe": desk.name(), "is": row.ticket, "mark": row.mark }),
+                        json!({ "ticket": req, "pipe": desk.name(), "is": row.ticket, "mark": row.mark, "asks": false }),
                     );
                 }
                 // A seat still running gets no second key: claiming it means closing it first.
@@ -430,7 +438,10 @@ fn handle(
         let Ok(desk) = &ties.desk else { return };
         let key = new_key();
         let row = SeatRow { ticket: desk.issue(&seat, &key), key, mark: new_key(), id: None };
-        say(window, json!({ "ticket": req, "pipe": desk.name(), "is": row.ticket, "mark": row.mark }));
+        say(
+            window,
+            json!({ "ticket": req, "pipe": desk.name(), "is": row.ticket, "mark": row.mark, "asks": true }),
+        );
         ties.seats.insert(seat, row);
         return;
     }

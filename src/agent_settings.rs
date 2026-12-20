@@ -230,13 +230,34 @@ pub fn same_model(runs: &str, asked: &str) -> bool {
 /// `-c model=x`) taken out, then `--model <model>`, which Claude Code,
 /// Codex and Grok Build each take. Refused for another kind, and for a
 /// name its program would not take as one: Claude Code's are its own short
-/// names or a full id; any other is letters, digits, `.`, `-` and `_`.
-pub fn with_model(kind_name: &str, args: &[String], model: &str) -> Result<Vec<String>, String> {
+/// names or a full id; any other is letters, digits, `.`, `-` and `_`. Where
+/// the program lists the models its sign-in can use (`listed_models`), only
+/// one of those, by the id it takes: its shown name ("GPT-6.3-Astra") is
+/// taken as that id ("gpt-6.3-astra").
+pub fn with_model(
+    kind_name: &str,
+    args: &[String],
+    model: &str,
+    listed: Option<&[(String, String)]>,
+) -> Result<Vec<String>, String> {
     let row = crate::abilities::named(kind_name);
     let Some(flag) = row.model_at_start else {
         return Err(format!(
             "Lillignode does not know how {kind_name} takes a model at its start. Nothing was changed."
         ));
+    };
+    let model = match listed {
+        Some(list) => list
+            .iter()
+            .find(|(id, name)| id.eq_ignore_ascii_case(model) || name.eq_ignore_ascii_case(model))
+            .map(|(id, _)| id.as_str())
+            .ok_or_else(|| {
+                format!(
+                    "{kind_name}'s own list of the models its sign-in can use has no \"{model}\". Pick one it \
+                     lists. Nothing was changed."
+                )
+            })?,
+        None => model,
     };
     let plain = !model.is_empty()
         && model.len() <= 60
@@ -268,6 +289,53 @@ pub fn with_model(kind_name: &str, args: &[String], model: &str) -> Result<Vec<S
     }
     out.extend([flag.to_string(), model.to_string()]);
     Ok(out)
+}
+
+/// The models a program lists for its own sign-in, as (the id it takes, the
+/// name it shows), from the file it keeps them in: Codex's
+/// `models_cache.json` (those it lists, not those it hides) and Grok Build's
+/// `agent-host/models_cache.json` (but "default"). None where no list is read:
+/// another program, no file, or a file of another shape. Read again only
+/// when the file changes. Tests read no program's own folder.
+pub fn listed_models(kind_name: &str) -> Option<Vec<(String, String)>> {
+    type Seen = std::collections::HashMap<PathBuf, (std::time::SystemTime, Option<Vec<(String, String)>>)>;
+    static SEEN: std::sync::Mutex<Option<Seen>> = std::sync::Mutex::new(None);
+    let file = match kind_name {
+        "Codex" | "Grok Build" if !cfg!(test) => crate::abilities::named(kind_name).home()?,
+        _ => return None,
+    }
+    .join(if kind_name == "Codex" { "models_cache.json" } else { "agent-host/models_cache.json" });
+    let changed = std::fs::metadata(&file).and_then(|m| m.modified()).ok()?;
+    let mut seen = SEEN.lock().ok()?;
+    let seen = seen.get_or_insert_with(Default::default);
+    if let Some((_, list)) = seen.get(&file).filter(|(at, _)| *at == changed) {
+        return list.clone();
+    }
+    let list = std::fs::read_to_string(&file).ok().and_then(|t| models_in(kind_name, &t));
+    seen.insert(file, (changed, list.clone()));
+    list
+}
+
+/// The models a program's own model file lists (see `listed_models`).
+fn models_in(kind_name: &str, text: &str) -> Option<Vec<(String, String)>> {
+    let v: Value = serde_json::from_str(text).ok()?;
+    let rows: Vec<&Value> = match &v["models"] {
+        Value::Array(rows) => rows.iter().collect(),
+        Value::Object(rows) => rows.values().collect(),
+        _ => return None,
+    };
+    let (id, name) =
+        if kind_name == "Codex" { ("slug", "display_name") } else { ("name", "clientDisplayName") };
+    let list: Vec<(String, String)> = rows
+        .into_iter()
+        .filter(|m| m["visibility"].as_str().is_none_or(|v| v == "list") && m[id] != "default")
+        .filter_map(|m| {
+            let id = clean_model(m[id].as_str()?)?;
+            let name = m[name].as_str().and_then(clean_model).unwrap_or_else(|| id.clone());
+            Some((id, name))
+        })
+        .collect();
+    (!list.is_empty()).then_some(list)
 }
 
 /// The company that makes an agent of this kind, where it is known.
@@ -470,7 +538,7 @@ fn files_in(dir: &Path, ext: &str) -> Vec<PathBuf> {
     all
 }
 
-fn folders_in(dir: &Path) -> Vec<PathBuf> {
+pub(crate) fn folders_in(dir: &Path) -> Vec<PathBuf> {
     let mut all: Vec<PathBuf> = std::fs::read_dir(dir)
         .map(|d| d.flatten().map(|e| e.path()).filter(|p| p.is_dir()).collect())
         .unwrap_or_default();
@@ -1623,24 +1691,75 @@ mod tests {
             .contains("not the list expected"));
     }
 
+    /// Codex's and Grok Build's own model files, in the shapes Codex 0.179.0
+    /// and Grok Build 2.0.25 write them: the models each lists for its
+    /// sign-in, by id and shown name; Codex's hidden ones and Grok's "default"
+    /// left out. A model is taken by its id, or by the name the program shows
+    /// for it, and passed as the id: "GPT-6.3-Astra" as `--model` is what
+    /// Codex refused on a ChatGPT sign-in, and `gpt-6.3-astra` is its id.
+    /// One the list does not have is refused with nothing changed.
+    #[test]
+    fn a_model_is_one_its_program_lists_for_its_sign_in_and_passed_by_its_id() {
+        let codex = r#"{"fetched_at":"x","models":[
+            {"slug":"gpt-6.3-astra","display_name":"GPT-6.3-Astra","visibility":"list"},
+            {"slug":"gpt-reserve","display_name":"GPT-Reserve","visibility":"hide"},
+            {"slug":"gpt-6-luna","display_name":"GPT-6-Luna","visibility":"list"}]}"#;
+        let listed = models_in("Codex", codex).unwrap();
+        let pairs = |l: &[(String, String)]| l.iter().map(|(a, b)| format!("{a}|{b}")).collect::<Vec<_>>();
+        assert_eq!(pairs(&listed), ["gpt-6.3-astra|GPT-6.3-Astra", "gpt-6-luna|GPT-6-Luna"]);
+        let grok = r#"{"grok_version":"2.0.25","models":{
+            "0000":{"name":"default","clientDisplayName":"Auto"},
+            "0001":{"name":"grok-4.7","clientDisplayName":"Grok 4.7"},
+            "0002":{"name":"grok-4.5"}}}"#;
+        assert_eq!(
+            pairs(&models_in("Grok Build", grok).unwrap()),
+            ["grok-4.7|Grok 4.7", "grok-4.5|grok-4.5"]
+        );
+        // A shown name with a space is taken as its id, the list read first.
+        let grok_listed = models_in("Grok Build", grok).unwrap();
+        assert_eq!(
+            with_model("Grok Build", &[], "Grok 4.7", Some(&grok_listed)).unwrap(),
+            ["--model", "grok-4.7"]
+        );
+        assert_eq!(models_in("Codex", "{ not json"), None);
+        assert_eq!(models_in("Codex", r#"{"models":[]}"#), None, "an empty list is no list");
+        let o = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            with_model("Codex", &o(&[]), "GPT-6.3-Astra", Some(&listed)).unwrap(),
+            o(&["--model", "gpt-6.3-astra"])
+        );
+        assert_eq!(
+            with_model("Codex", &o(&[]), "gpt-6-luna", Some(&listed)).unwrap(),
+            o(&["--model", "gpt-6-luna"])
+        );
+        let why =
+            with_model("Codex", &o(&["--model", "gpt-6-luna"]), "gpt-reserve", Some(&listed)).unwrap_err();
+        assert!(why.contains("has no \"gpt-reserve\"") && why.ends_with("Nothing was changed."), "{why}");
+    }
+
     /// At its next start: Lillignode's own record of the agent names the
     /// model, in the one option every program here takes; any model named
     /// before is taken out, the rest of its options kept as they were.
     #[test]
     fn the_next_start_model_replaces_any_model_in_its_options() {
         let o = |a: &[&str]| a.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        assert_eq!(with_model("Claude Code", &o(&[]), "opus").unwrap(), o(&["--model", "opus"]));
+        assert_eq!(with_model("Claude Code", &o(&[]), "opus", None).unwrap(), o(&["--model", "opus"]));
         assert_eq!(
-            with_model("Claude Code", &o(&["--model", "haiku", "--verbose"]), "opus").unwrap(),
+            with_model("Claude Code", &o(&["--model", "haiku", "--verbose"]), "opus", None).unwrap(),
             o(&["--verbose", "--model", "opus"])
         );
         assert_eq!(
-            with_model("Codex", &o(&["-m", "a", "-c", "model=b", "--model=c", "-c", "x=1"]), "gpt-6.2-sol")
-                .unwrap(),
+            with_model(
+                "Codex",
+                &o(&["-m", "a", "-c", "model=b", "--model=c", "-c", "x=1"]),
+                "gpt-6.2-sol",
+                None
+            )
+            .unwrap(),
             o(&["-c", "x=1", "--model", "gpt-6.2-sol"])
         );
         assert_eq!(
-            with_model("Grok Build", &o(&["-c"]), "grok-4.7").unwrap(),
+            with_model("Grok Build", &o(&["-c"]), "grok-4.7", None).unwrap(),
             o(&["-c", "--model", "grok-4.7"])
         );
         for (kind, bad) in [
@@ -1650,10 +1769,10 @@ mod tests {
             ("Grok Build", ""),
             ("Codex", "a;b"),
         ] {
-            let why = with_model(kind, &o(&["-m", "x"]), bad).unwrap_err();
+            let why = with_model(kind, &o(&["-m", "x"]), bad, None).unwrap_err();
             assert!(why.ends_with("Nothing was changed."), "{kind} {bad}: {why}");
         }
-        assert!(with_model("Gemini CLI", &o(&[]), "pro").unwrap_err().contains("does not know how"));
+        assert!(with_model("Gemini CLI", &o(&[]), "pro", None).unwrap_err().contains("does not know how"));
         assert_eq!(model_in_args(&o(&["--x", "--model", "opus"])), Some("opus".to_string()));
         assert!(
             same_model("claude-opus-5-5", "opus")

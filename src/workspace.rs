@@ -567,6 +567,10 @@ pub struct Workspace<B: AgentBackend> {
     /// The ticket of the launch being started here, bound to its process
     /// once the agent runs.
     starting_ticket: Option<String>,
+    /// Seats given a connector that asks for its key in this window, whose
+    /// connector has not asked yet, with when the seat was first seen Idle
+    /// at its prompt (its folder trusted, its start done).
+    key_waits: std::collections::HashMap<String, Option<Instant>>,
     /// The seat being started under the background host with a ticket.
     starting_seat: Option<String>,
 }
@@ -615,6 +619,7 @@ impl<B: AgentBackend> Workspace<B> {
             seat_tickets: std::collections::HashMap::new(),
             starting_ticket: None,
             starting_seat: None,
+            key_waits: std::collections::HashMap::new(),
         }
     }
 
@@ -625,13 +630,6 @@ impl<B: AgentBackend> Workspace<B> {
     /// launch: only then is it known to have come through that seat.
     pub fn seat_tied(&self, seat: &str, mark: Option<&str>) -> bool {
         mark.is_some_and(|m| self.seat_marks.get(seat).is_some_and(|mine| mine == m))
-    }
-
-    /// A seat's key held here, its mark the same word: for tests.
-    #[cfg(test)]
-    pub(crate) fn give_seat_key(&mut self, seat: &str, key: &str) {
-        self.seat_keys.insert(seat.to_string(), key.to_string());
-        self.seat_marks.insert(seat.to_string(), key.to_string());
     }
 
     pub fn attach_kit(&mut self, exe: PathBuf, kit: PathBuf) {
@@ -659,12 +657,41 @@ impl<B: AgentBackend> Workspace<B> {
         }
     }
 
-    /// Seats whose connector asked for its key and was refused, since last
-    /// asked, wherever the desk is, each to be said.
-    pub fn take_refused(&mut self) {
-        let mut seats = self.backend.refused_keys();
-        seats.extend(self.key_desk.iter().flat_map(|d| d.take_refused()));
-        self.untied.extend(seats.into_iter().map(|s| (s, Untied::Refused)));
+    /// Seats whose connector asked for its key, since last asked, wherever
+    /// the desk is: none waits on its connector any longer, and each one
+    /// refused is to be said.
+    pub fn take_key_asks(&mut self) {
+        let mut asks = self.backend.key_asks();
+        asks.extend(self.key_desk.iter().flat_map(|d| d.take_asks()));
+        for (seat, refused) in asks {
+            self.key_waits.remove(&seat);
+            if refused {
+                self.untied.push((seat, Untied::Refused));
+            }
+        }
+    }
+
+    /// Codex seats whose connector has not asked for its key `within` after
+    /// Codex was first Idle or Done at its prompt (it starts its connector
+    /// once its folder is trusted): Codex did not start it, so the seat has
+    /// no crew tools. Each once a launch.
+    pub fn without_connector(&mut self, within: Duration) -> Vec<(AgentKey, String)> {
+        let mut late = Vec::new();
+        self.key_waits.retain(|seat, ready| {
+            let Some(e) = self.entries.iter().find(|e| seat_of(&e.saved) == *seat) else { return false };
+            if !e.is_running() || e.kind() != AgentKind::Codex {
+                return false;
+            }
+            if matches!(e.own_status(), Some(AgentStatus::Idle | AgentStatus::Done)) {
+                ready.get_or_insert_with(Instant::now);
+            }
+            let due = ready.is_some_and(|at| at.elapsed() >= within);
+            if due {
+                late.push((e.key(), e.label()));
+            }
+            !due
+        });
+        late
     }
 
     /// Hands a program to the backend, and keeps what its start says.
@@ -791,13 +818,16 @@ impl<B: AgentBackend> Workspace<B> {
             self.seat_keys.remove(&seat);
             self.seat_marks.remove(&seat);
             let supervised = self.supervisor.is_some() && kind_of(saved) == AgentKind::ClaudeCode;
+            // Whether its connector's ask for its key will be told here.
+            let mut asks_told = true;
             let key_from: Option<(String, String)> = if supervised {
                 self.untied.push((seat.clone(), Untied::Supervised));
                 None
             } else if self.backend.keeps_running() {
                 use crate::seat_key::HostTicket;
                 match self.backend.ticket(&seat, &saved.command, &saved.folder) {
-                    HostTicket::Given { pipe, ticket, mark } => {
+                    HostTicket::Given { pipe, ticket, mark, asks } => {
+                        asks_told = asks;
                         self.seat_marks.insert(seat.clone(), mark);
                         self.starting_seat = Some(seat.clone());
                         Some((pipe, ticket))
@@ -823,7 +853,7 @@ impl<B: AgentBackend> Workspace<B> {
                 None
             };
             let key_from = key_from.as_ref().map(|(pipe, ticket)| crate::connector::KeyFrom { pipe, ticket });
-            match crate::connector::attach(
+            let attached = match crate::connector::attach(
                 kind_of(saved).saved_word(),
                 &saved.command,
                 &saved.folder,
@@ -832,14 +862,24 @@ impl<B: AgentBackend> Workspace<B> {
                 &exe,
                 &kit,
             ) {
-                Ok(crate::connector::Attach::Args(more)) => plain.args.extend(more),
-                Ok(crate::connector::Attach::ProjectFile { path, text }) => {
-                    if let Err(why) = crate::connector::write_project_file(&path, &text) {
-                        self.kit_problems.push((seat, why));
-                    }
+                Ok(crate::connector::Attach::Args(more)) => {
+                    plain.args.extend(more);
+                    true
                 }
-                Ok(crate::connector::Attach::None) => {}
-                Err(why) => self.kit_problems.push((seat, why)),
+                Ok(crate::connector::Attach::ProjectFile { path, text }) => {
+                    crate::connector::write_project_file(&path, &text)
+                        .map_err(|why| self.kit_problems.push((seat.clone(), why)))
+                        .is_ok()
+                }
+                Ok(crate::connector::Attach::None) => false,
+                Err(why) => {
+                    self.kit_problems.push((seat.clone(), why));
+                    false
+                }
+            };
+            // Only a connector it was given, that can ask for its key, is waited on.
+            if attached && key_from.is_some() && asks_told {
+                self.key_waits.insert(seat, None);
             }
         }
         let Some(supervisor) = self.supervisor.clone().filter(|_| kind_of(saved) == AgentKind::ClaudeCode)
@@ -1104,12 +1144,6 @@ impl<B: AgentBackend> Workspace<B> {
 
     pub fn focused(&self) -> Option<&Entry> {
         self.entries.get(self.focused)
-    }
-
-    /// For a test of something else: an agent to change directly.
-    #[cfg(test)]
-    pub(crate) fn entry_mut_for_test(&mut self, index: usize) -> &mut Entry {
-        &mut self.entries[index]
     }
 
     pub fn focused_mut(&mut self) -> Option<&mut Entry> {
@@ -1846,6 +1880,21 @@ pub fn closing_line(stopped: &[String], ended: &[String]) -> String {
         line += &format!(" Already ended, so not stopped now: {}.", ended.join(", "));
     }
     line
+}
+
+/// For tests of other parts.
+#[cfg(test)]
+impl<B: AgentBackend> Workspace<B> {
+    /// A seat's key held here, its mark the same word.
+    pub(crate) fn give_seat_key(&mut self, seat: &str, key: &str) {
+        self.seat_keys.insert(seat.to_string(), key.to_string());
+        self.seat_marks.insert(seat.to_string(), key.to_string());
+    }
+
+    /// An agent to change directly.
+    pub(crate) fn entry_mut_for_test(&mut self, index: usize) -> &mut Entry {
+        &mut self.entries[index]
+    }
 }
 
 #[cfg(test)]
@@ -3074,6 +3123,52 @@ mod tests {
         let mut ws = Workspace::new(Fake::default(), SIZE);
         ws.start_placed("claude", vec![], AgentKind::Codex, root("web"), true).unwrap();
         assert!(started_at(&ws.to_saved().agents[0]).is_some());
+    }
+
+    /// A Codex seat whose connector never asked for its key is said once,
+    /// after the wait and only at its prompt; one whose connector asked,
+    /// even refused, is not.
+    #[test]
+    fn a_codex_seat_whose_connector_never_asked_for_its_key_is_said_once_at_its_prompt() {
+        let mut ws = Workspace::new(Fake::default(), SIZE);
+        ws.restore(saved(vec![codex_agent("web"), codex_agent("api")], Some(0)));
+        let desk = std::sync::Arc::new(crate::seat_key::KeyDesk::open().unwrap());
+        ws.use_key_desk(desk.clone());
+        for seat in ["Codex (web)", "Codex (api)"] {
+            ws.key_waits.insert(seat.into(), None);
+        }
+        let web = ws.entries[0].key();
+        assert!(ws.without_connector(Duration::ZERO).is_empty(), "still starting: not at its prompt");
+        codex_says(&mut ws, 1, "state=idle:app=codex");
+        codex_says(&mut ws, 2, "state=idle:app=codex");
+        assert!(ws.without_connector(Duration::from_secs(60)).is_empty(), "within the wait");
+        let ticket = desk.issue("Codex (api)", "key");
+        assert!(crate::seat_key::fetch(desk.name(), &ticket).is_err(), "this test is not inside the agent");
+        ws.take_key_asks();
+        assert_eq!(ws.without_connector(Duration::ZERO), [(web, "Codex (web)".to_string())]);
+        assert!(ws.without_connector(Duration::ZERO).is_empty(), "said once");
+        assert_eq!(ws.untied, [("Codex (api)".to_string(), Untied::Refused)], "its refusal is still said");
+    }
+
+    /// Only a seat given its connector is waited on: one whose folder holds
+    /// the person's own `.codex/config.toml` was not given it, and is told so
+    /// once, as a connector problem, not later as Codex's.
+    #[test]
+    fn a_codex_seat_is_waited_on_only_when_its_connector_was_given() {
+        let dir =
+            std::env::temp_dir().join(format!("lillignode-key-waits-{}", uuid::Uuid::new_v4().simple()));
+        let (own, fresh) = (dir.join("own"), dir.join("fresh"));
+        std::fs::create_dir_all(own.join(".codex")).unwrap();
+        std::fs::write(own.join(".codex").join("config.toml"), "model = \"mine\"\n").unwrap();
+        std::fs::create_dir_all(&fresh).unwrap();
+        let mut ws = Workspace::new(Fake::default(), SIZE);
+        ws.use_key_desk(std::sync::Arc::new(crate::seat_key::KeyDesk::open().unwrap()));
+        ws.attach_kit(dir.join("lillignode.exe"), dir.join("kit"));
+        let codex = |folder: &Path| SavedAgent { folder: folder.to_path_buf(), ..codex_agent("web") };
+        ws.restore(saved(vec![codex(&own), codex(&fresh)], Some(0)));
+        assert_eq!(ws.kit_problems.len(), 1, "{:?}", ws.kit_problems);
+        assert_eq!(ws.key_waits.keys().collect::<Vec<_>>(), ["Codex (fresh)"], "{:?}", ws.kit_problems);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

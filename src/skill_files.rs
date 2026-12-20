@@ -88,11 +88,33 @@ fn shown_name(n: &str) -> String {
     n.chars().filter(|c| !c.is_control()).take(80).collect()
 }
 
+/// Where Codex's own skills come from, said beside each.
+const CODEX_KEEPS: [&str; 2] = ["built into Codex", "a Codex plugin"];
+
+/// Where Codex keeps skills of its own, as Codex 0.179.0 lists them in its
+/// /skills: those built into it, and each plugin's, in the newest copy of
+/// that plugin it keeps. Codex writes these itself and puts them back when it
+/// updates: the hub reads them and does not edit them.
+fn codex_reads(own: &Path) -> Vec<(PathBuf, &'static str)> {
+    let dirs = crate::agent_settings::folders_in;
+    let mut found = vec![(own.join("skills").join(".system"), CODEX_KEEPS[0])];
+    // plugins\cache\<where it came from>\<plugin>\<version>\skills
+    for plugin in dirs(&own.join("plugins").join("cache")).iter().flat_map(|from| dirs(from)) {
+        let newest = dirs(&plugin).into_iter().max_by_key(|v| v.metadata().and_then(|m| m.modified()).ok());
+        found.extend(newest.map(|v| (v.join("skills"), CODEX_KEEPS[1])));
+    }
+    found
+}
+
 /// Every skill a seat has, project first, those turned off among them.
 pub fn list(at: Seat) -> Vec<Skill> {
     let mut found = Vec::new();
     let held = crate::skill_switch::held(at);
-    for (root, tag) in roots(at.kind, at.folder, at.own) {
+    let tagged = roots(at.kind, at.folder, at.own)
+        .into_iter()
+        .map(|(root, tag)| (root, tag, if tag == THIS_PROJECT { "this project" } else { "its own folder" }));
+    let codex = at.own.filter(|_| at.kind == "Codex").map(codex_reads).unwrap_or_default();
+    for (root, tag, whose) in tagged.chain(codex.into_iter().map(|(root, whose)| (root, EVERYWHERE, whose))) {
         let mut dirs: Vec<PathBuf> = std::fs::read_dir(&root)
             .map(|d| d.flatten().map(|e| e.path()).filter(|p| p.join("SKILL.md").is_file()).collect())
             .unwrap_or_default();
@@ -104,7 +126,6 @@ pub fn list(at: Seat) -> Vec<Skill> {
         dirs.sort_by_key(|d| d.file_name().map(|n| n.to_os_string()));
         for dir in dirs {
             let name = dir.file_name().map(|n| shown_name(&n.to_string_lossy())).unwrap_or_default();
-            let whose = if tag == THIS_PROJECT { "this project" } else { "its own folder" };
             let off = held.iter().any(|h| h.dir == dir);
             found.push(Skill { name, tag, whose, id: id_of(&dir), dir, off });
         }
@@ -165,7 +186,8 @@ pub fn open(at: Seat, id: &str) -> Value {
         Ok((s, file, text)) => json!({
             "name": s.name, "tag": s.tag, "path": shown(&file), "text": text,
             "sum": sum(text.as_bytes()), "takes_effect": takes_effect(at.kind), "off": s.off,
-            "editable": text.len() <= MOST_EDIT, "most_edit_kb": MOST_EDIT / 1024,
+            "editable": text.len() <= MOST_EDIT && !CODEX_KEEPS.contains(&s.whose), "most_edit_kb": MOST_EDIT / 1024,
+            "kept_by": CODEX_KEEPS.contains(&s.whose).then_some(s.whose),
         }),
         Err(problem) => json!({ "problem": problem }),
     }
@@ -230,6 +252,13 @@ pub fn save(at: Seat, id: &str, was: &str, text: &str) -> Value {
             ));
         }
         let s = find(at, id)?;
+        if CODEX_KEEPS.contains(&s.whose) {
+            return Err(format!(
+                "{} is {}: Codex puts it back as it was when it updates, so the hub does not edit it. Copy it to \
+                 make one of your own. Nothing was written.",
+                s.name, s.whose
+            ));
+        }
         let file = s.dir.join("SKILL.md");
         let before = read_text(&file)?;
         if sum(before.as_bytes()) != was {
@@ -641,6 +670,53 @@ pub(crate) mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("SKILL.md"), text).unwrap();
         dir
+    }
+
+    /// Codex's own skills, where Codex 0.179.0 keeps those its /skills
+    /// lists: built in (`skills\.system`, seven there, skill-creator one of
+    /// them) and its plugins' (`plugins\cache\<from>\<plugin>\<version>\skills`,
+    /// 33 there), each plugin's newest copy only. Listed for every project,
+    /// with where they come from; opened and turned off like the rest, but
+    /// not edited, since Codex puts them back.
+    #[test]
+    fn codexs_own_skills_are_listed_from_where_codex_keeps_them_and_not_edited() {
+        let (project, own, keeps) = (temp("cp"), temp("co"), temp("ck"));
+        skill(
+            &own.join("skills").join(".system"),
+            "skill-creator",
+            "---\nname: skill-creator\n---\nMake one.\n",
+        );
+        let pages = own.join("plugins").join("cache").join("openai-curated-remote").join("pages");
+        skill(&pages.join("0.1.49").join("skills"), "gone-since", "Old.\n");
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        skill(&pages.join("0.1.50").join("skills"), "write-page", "Write a page.\n");
+        skill(&project.join(".agents").join("skills"), "mine", "Mine.\n");
+        let seat = at("Codex", &project, Some(&own), &keeps);
+        let found = list(seat);
+        let shown: Vec<_> = found.iter().map(|s| (s.name.as_str(), s.tag, s.whose)).collect();
+        assert_eq!(
+            shown,
+            [
+                ("mine", THIS_PROJECT, "this project"),
+                ("skill-creator", EVERYWHERE, "built into Codex"),
+                ("write-page", EVERYWHERE, "a Codex plugin")
+            ]
+        );
+        let built_in = &found[1];
+        let opened = open(seat, &built_in.id);
+        assert_eq!(
+            (opened["editable"].as_bool(), opened["kept_by"].as_str()),
+            (Some(false), Some("built into Codex"))
+        );
+        let refused =
+            save(seat, &built_in.id, &sum(opened["text"].as_str().unwrap().as_bytes()), "Changed.\n");
+        assert!(refused["problem"].as_str().unwrap().ends_with("Nothing was written."), "{refused}");
+        assert_eq!(
+            std::fs::read_to_string(built_in.dir.join("SKILL.md")).unwrap(),
+            "---\nname: skill-creator\n---\nMake one.\n"
+        );
+        // Another kind reads none of Codex's own.
+        assert!(list(at("Claude Code", &project, Some(&own), &keeps)).is_empty());
     }
 
     #[test]
