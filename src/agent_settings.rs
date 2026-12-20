@@ -667,7 +667,9 @@ pub fn claude_plugins(own: &Path) -> Vec<(String, &'static str)> {
 pub fn codex_plugins(own: &Path) -> Vec<(String, &'static str)> {
     let shown = |n: &str| n.chars().filter(|c| !c.is_control()).take(80).collect::<String>();
     let mut found: Vec<(String, &'static str)> = Vec::new();
-    if let Some(toml::Value::Table(set)) = codex_table(&own.join("config.toml")).and_then(|mut t| t.remove("plugins")) {
+    if let Some(toml::Value::Table(set)) =
+        codex_table(&own.join("config.toml")).and_then(|mut t| t.remove("plugins"))
+    {
         for (name, v) in set {
             let on = v.get("enabled").and_then(|e| e.as_bool()) != Some(false);
             found.push((shown(&name), if on { "switched on" } else { "installed, switched off" }));
@@ -704,7 +706,8 @@ pub fn grok_plugins(folder: &Path, own: &Path) -> Vec<Named> {
     };
     let (on, off) = (list("enabled"), list("disabled"));
     // An entry is a plain name or a full id ending in it.
-    let named = |list: &[String], name: &str| list.iter().any(|e| e == name || e.ends_with(&format!("/{name}")));
+    let named =
+        |list: &[String], name: &str| list.iter().any(|e| e == name || e.ends_with(&format!("/{name}")));
     let state = |name: &str| {
         if named(&off, name) {
             "turned off"
@@ -716,7 +719,10 @@ pub fn grok_plugins(folder: &Path, own: &Path) -> Vec<Named> {
     };
     let mut found: Vec<Named> = Vec::new();
     let waits = !grok_trusts(own, folder);
-    let mut places = vec![("its own folder", own.join("plugins"), false), ("its own folder", own.join("installed-plugins"), false)];
+    let mut places = vec![
+        ("its own folder", own.join("plugins"), false),
+        ("its own folder", own.join("installed-plugins"), false),
+    ];
     if !is_home_folder(folder) {
         places.push(("this project", folder.join(".grok").join("plugins"), waits));
     }
@@ -731,7 +737,12 @@ pub fn grok_plugins(folder: &Path, own: &Path) -> Vec<Named> {
         for entry in list {
             let name = entry.rsplit('/').next().unwrap_or(entry).to_string();
             if !found.iter().any(|n| n.name == name) {
-                found.push(Named { name, whose: "its own folder", what: what.to_string(), ..Named::default() });
+                found.push(Named {
+                    name,
+                    whose: "its own folder",
+                    what: what.to_string(),
+                    ..Named::default()
+                });
             }
         }
     }
@@ -742,12 +753,14 @@ pub fn grok_plugins(folder: &Path, own: &Path) -> Vec<Named> {
 /// Whether Grok Build trusts `folder` or a folder above it, as its
 /// `trusted_folders.toml` says (`[folders.'<folder>'] trusted = true`).
 fn grok_trusts(own: &Path, folder: &Path) -> bool {
-    let Some(toml::Value::Table(folders)) = codex_table(&own.join("trusted_folders.toml")).and_then(|mut t| t.remove("folders"))
+    let Some(toml::Value::Table(folders)) =
+        codex_table(&own.join("trusted_folders.toml")).and_then(|mut t| t.remove("folders"))
     else {
         return false;
     };
     folders.iter().any(|(key, f)| {
-        f.get("trusted").and_then(|v| v.as_bool()) == Some(true) && folder.ancestors().any(|dir| same_folder(key, dir))
+        f.get("trusted").and_then(|v| v.as_bool()) == Some(true)
+            && folder.ancestors().any(|dir| same_folder(key, dir))
     })
 }
 
@@ -943,13 +956,23 @@ pub fn tasks(kind_name: &str, folder: &Path, own: &Path) -> Vec<Named> {
     if kind_name == "Claude Code" {
         for task in folders_in(&own.join("scheduled-tasks")) {
             let name = task.file_name().map(|n| shown_name(&n.to_string_lossy())).unwrap_or_default();
-            found.push(Named { name, whose: "its own folder", what: "a scheduled task".to_string(), ..Named::default() });
+            found.push(Named {
+                name,
+                whose: "its own folder",
+                what: "a scheduled task".to_string(),
+                ..Named::default()
+            });
         }
     }
     let flows = folder.join(".github").join("workflows");
     for f in files_in(&flows, "yml").into_iter().chain(files_in(&flows, "yaml")) {
         let name = f.file_name().map(|n| shown_name(&n.to_string_lossy())).unwrap_or_default();
-        found.push(Named { name, whose: "this project", what: "a GitHub workflow".to_string(), ..Named::default() });
+        found.push(Named {
+            name,
+            whose: "this project",
+            what: "a GitHub workflow".to_string(),
+            ..Named::default()
+        });
     }
     found.truncate(MOST_FILES);
     found
@@ -1176,7 +1199,8 @@ pub fn grok(own: &Path, folder: &Path) -> Result<Vec<Server>, String> {
             Err(e) => Err(format!("it could not be opened ({})", e.kind())),
         }
     };
-    let user = read(&own.join("config.toml")).map_err(|why| format!("Could not read Grok Build's settings file: {why}"))?;
+    let user = read(&own.join("config.toml"))
+        .map_err(|why| format!("Could not read Grok Build's settings file: {why}"))?;
     let off: Vec<String> = user
         .as_ref()
         .and_then(|t| t.get("disabled_mcp_servers"))
@@ -1192,7 +1216,9 @@ pub fn grok(own: &Path, folder: &Path) -> Result<Vec<Server>, String> {
     let trusted = grok_trusts(own, folder);
     let mut found = Vec::new();
     for (scope, table) in [("user", user), ("project", project)] {
-        let Some(toml::Value::Table(servers)) = table.and_then(|mut t| t.remove("mcp_servers")) else { continue };
+        let Some(toml::Value::Table(servers)) = table.and_then(|mut t| t.remove("mcp_servers")) else {
+            continue;
+        };
         for (name, entry) in servers {
             let entry = serde_json::to_value(&entry).unwrap_or(Value::Null);
             let state = if off.contains(&name) || entry["enabled"].as_bool() == Some(false) {
@@ -1629,7 +1655,8 @@ mod tests {
 
     #[test]
     fn grok_plugins_are_its_own_and_a_projects_wait_for_its_trust() {
-        let root = std::env::temp_dir().join(format!("lillignode-gk-plugins-{}", uuid::Uuid::new_v4().simple()));
+        let root =
+            std::env::temp_dir().join(format!("lillignode-gk-plugins-{}", uuid::Uuid::new_v4().simple()));
         let (own, project) = (root.join("own"), root.join("project"));
         assert!(grok_plugins(&project, &own).is_empty(), "no folders: none, not an error");
         std::fs::create_dir_all(own.join("plugins").join("deploy-tools")).unwrap();
@@ -1667,7 +1694,8 @@ mod tests {
 
     #[test]
     fn codex_plugins_are_read_from_its_settings_and_its_plugin_cache() {
-        let own = std::env::temp_dir().join(format!("lillignode-cx-plugins-{}", uuid::Uuid::new_v4().simple()));
+        let own =
+            std::env::temp_dir().join(format!("lillignode-cx-plugins-{}", uuid::Uuid::new_v4().simple()));
         assert!(codex_plugins(&own).is_empty(), "no folder: none, not an error");
         let cache = own.join("plugins").join("cache").join("curated");
         std::fs::create_dir_all(cache.join("github").join("0.1.13")).unwrap();
@@ -1757,7 +1785,8 @@ mod tests {
 
     #[test]
     fn grok_builds_files_are_its_rule_files_and_skills() {
-        let root = std::env::temp_dir().join(format!("lillignode-gk-files-{}", uuid::Uuid::new_v4().simple()));
+        let root =
+            std::env::temp_dir().join(format!("lillignode-gk-files-{}", uuid::Uuid::new_v4().simple()));
         let (folder, own) = (root.join("work").join("shop"), root.join("own"));
         let write = |p: PathBuf, t: &str| {
             std::fs::create_dir_all(p.parent().unwrap()).unwrap();
@@ -1771,7 +1800,13 @@ mod tests {
         write(own.join("auth.json"), "never listed");
         let found: Vec<(&str, &str, String)> = grok_files(&folder, &own)
             .iter()
-            .map(|f| (f.group, f.whose, f.path.strip_prefix(&root).unwrap().display().to_string().replace('\\', "/")))
+            .map(|f| {
+                (
+                    f.group,
+                    f.whose,
+                    f.path.strip_prefix(&root).unwrap().display().to_string().replace('\\', "/"),
+                )
+            })
             .collect();
         assert_eq!(
             found,
@@ -1893,14 +1928,19 @@ mod tests {
             "disabled_mcp_servers = [\"quiet\"]\n[mcp_servers.linear]\nurl = \"https://mcp.linear.app/mcp?t=sk-SECRET1\"\n[mcp_servers.quiet]\ncommand = \"npx\"\nargs = [\"sk-SECRET2\"]\n",
         )
         .unwrap();
-        std::fs::write(project.join(".grok").join("config.toml"), "[mcp_servers.db]\ncommand = \"pg-mcp\"\n").unwrap();
+        std::fs::write(project.join(".grok").join("config.toml"), "[mcp_servers.db]\ncommand = \"pg-mcp\"\n")
+            .unwrap();
         let found = grok(&own, &project).unwrap();
         assert!(!format!("{found:?}").contains("SECRET"));
         let rows: Vec<String> =
             found.iter().map(|s| format!("{}|{}|{}|{}", s.name, s.scope, s.state, s.program)).collect();
         assert_eq!(
             rows,
-            ["linear|user|on|mcp.linear.app", "quiet|user|off|npx", "db|project|waits for your approval|pg-mcp"]
+            [
+                "linear|user|on|mcp.linear.app",
+                "quiet|user|off|npx",
+                "db|project|waits for your approval|pg-mcp"
+            ]
         );
         std::fs::write(
             own.join("trusted_folders.toml"),
@@ -1909,7 +1949,11 @@ mod tests {
         .unwrap();
         assert_eq!(grok(&own, &project).unwrap()[2].state, "on", "trusted: its project's servers run");
         // The file Lillignode writes for its own runs is not the person's.
-        std::fs::write(project.join(".grok").join("config.toml"), "# Written by Lillignode\n[mcp_servers.lillignode]\ncommand = \"x\"\n").unwrap();
+        std::fs::write(
+            project.join(".grok").join("config.toml"),
+            "# Written by Lillignode\n[mcp_servers.lillignode]\ncommand = \"x\"\n",
+        )
+        .unwrap();
         assert_eq!(grok(&own, &project).unwrap().len(), 2);
         std::fs::write(own.join("config.toml"), "not = [toml").unwrap();
         assert!(grok(&own, &project).unwrap_err().starts_with("Could not read Grok Build's settings file"));

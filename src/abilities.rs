@@ -456,8 +456,13 @@ pub mod tests {
         assert_eq!(row_in(KINDS, AgentKind::Program, "pebble").name, "program");
         assert_eq!(PROGRAM.to_json()["model"]["at_start"], false);
         // Each program's own screen for each part of its setup, where it has one.
-        let commands = |k: &Kind| k.inventory.iter().filter_map(|(id, cmd)| cmd.map(|c| format!("{id} {c}"))).collect::<Vec<_>>();
-        assert_eq!(commands(&GROK_BUILD), ["skills /skills", "plugins /plugins", "hooks /hooks", "servers /mcps"]);
+        let commands = |k: &Kind| {
+            k.inventory.iter().filter_map(|(id, cmd)| cmd.map(|c| format!("{id} {c}"))).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            commands(&GROK_BUILD),
+            ["skills /skills", "plugins /plugins", "hooks /hooks", "servers /mcps"]
+        );
         assert_eq!(commands(&CODEX), ["plugins /plugins", "skills /skills", "hooks /hooks", "servers /mcp"]);
         // What the page offers Claude Code comes from its row too.
         let cc = CLAUDE_CODE.to_json();

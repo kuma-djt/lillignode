@@ -929,7 +929,10 @@ fn inventory_in(
     let kind_name = row.name;
     let named = |list: Vec<s::Named>| {
         list.into_iter()
-            .map(|n| Item { waits_for_trust: n.waits_for_trust, ..Item::new(n.name, n.whose.to_string(), n.what) })
+            .map(|n| Item {
+                waits_for_trust: n.waits_for_trust,
+                ..Item::new(n.name, n.whose.to_string(), n.what)
+            })
             .collect()
     };
     let read = |id: &str| -> Result<Vec<Item>, Option<String>> {
@@ -944,8 +947,8 @@ fn inventory_in(
                 _ => s::claude_plugins(own),
             }
             .into_iter()
-                .map(|(name, state)| Item::new(name, "its own folder".into(), state.into()))
-                .collect()),
+            .map(|(name, state)| Item::new(name, "its own folder".into(), state.into()))
+            .collect()),
             ("skills", own) => {
                 Ok(crate::skill_files::list(crate::skill_files::Seat { kind: kind_name, folder, own, keeps })
                     .into_iter()
@@ -964,14 +967,14 @@ fn inventory_in(
                 _ => s::own_servers(kind_name, folder),
             }
             .map(|list| {
-                    list.into_iter()
-                        .map(|v| Item {
-                            waits_for_trust: v.state == "waits for your approval",
-                            ..Item::new(v.name, v.scope, format!("{} \u{b7} {}", v.state, v.program))
-                        })
-                        .collect()
-                })
-                .map_err(Some),
+                list.into_iter()
+                    .map(|v| Item {
+                        waits_for_trust: v.state == "waits for your approval",
+                        ..Item::new(v.name, v.scope, format!("{} \u{b7} {}", v.state, v.program))
+                    })
+                    .collect()
+            })
+            .map_err(Some),
             _ => Err(not_known()),
         }
     };
