@@ -847,22 +847,25 @@ pub fn hooks(kind_name: &str, folder: &Path, own: &Path) -> Vec<Named> {
     match kind_name {
         "Claude Code" => {
             let claude = folder.join(".claude");
-            for (whose, file) in [
-                ("its own folder", own.join("settings.json")),
-                ("this project", claude.join("settings.json")),
-                ("this project, this machine only", claude.join("settings.local.json")),
-            ] {
-                hook_events(&mut found, whose, false, json(&file));
+            hook_events(&mut found, "its own folder", false, json(&own.join("settings.json")));
+            if !same_dir(&claude, own) {
+                for (whose, file) in [
+                    ("this project", claude.join("settings.json")),
+                    ("this project, this machine only", claude.join("settings.local.json")),
+                ] {
+                    hook_events(&mut found, whose, false, json(&file));
+                }
             }
         }
         // Every .json file in its own hooks folder and in the project's
         // .grok\hooks folder; a project's run only once Grok Build trusts it.
         "Grok Build" => {
             let waits = !grok_trusts(own, folder);
-            for (whose, dir, waits) in [
-                ("its own folder", own.join("hooks"), false),
-                ("this project", folder.join(".grok").join("hooks"), waits),
-            ] {
+            let mut layers = vec![("its own folder", own.join("hooks"), false)];
+            if !same_dir(&folder.join(".grok"), own) {
+                layers.push(("this project", folder.join(".grok").join("hooks"), waits));
+            }
+            for (whose, dir, waits) in layers {
                 let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
                     .map(|d| {
                         d.flatten()
@@ -1312,6 +1315,13 @@ fn entries(v: &Value) -> Vec<(&str, &Value)> {
 }
 
 /// Claude Code names a folder with either slash; Windows ignores case.
+/// Whether two paths name one folder, as `same_folder` compares them. A
+/// project started from a home folder has its own agent folder as its
+/// project folder, and is read once, as its own.
+fn same_dir(a: &Path, b: &Path) -> bool {
+    same_folder(&a.to_string_lossy(), b)
+}
+
 fn same_folder(key: &str, folder: &Path) -> bool {
     let norm = |s: &str| {
         let s = s.replace('\\', "/");
@@ -1915,6 +1925,23 @@ mod tests {
             .unwrap_err()
             .starts_with("Could not read Codex's settings file"));
         assert_eq!(codex(&dir.join("none.toml"), &dir).unwrap(), (vec![], vec![]));
+    }
+
+    #[test]
+    fn a_project_started_from_the_home_folder_lists_its_hooks_once() {
+        // Started from a home folder, a project's .claude and .grok are the agents' own folders.
+        let home = scratch("home-hooks");
+        let (claude, grok_own) = (home.join(".claude"), home.join(".grok"));
+        std::fs::create_dir_all(grok_own.join("hooks")).unwrap();
+        std::fs::create_dir_all(&claude).unwrap();
+        let one = r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"a"}]}]}}"#;
+        std::fs::write(claude.join("settings.json"), one).unwrap();
+        std::fs::write(grok_own.join("hooks").join("log.json"), one).unwrap();
+        for (kind, own) in [("Claude Code", &claude), ("Grok Build", &grok_own)] {
+            let found = hooks(kind, &home, own);
+            assert_eq!(found.len(), 1, "{kind}: {found:?}");
+            assert_eq!((found[0].whose, found[0].waits_for_trust), ("its own folder", false), "{kind}");
+        }
     }
 
     #[test]
