@@ -108,7 +108,7 @@ body.away .cols{opacity:.55}
 /* buttons */
 .btn{height:30px;padding:0 12px;border-radius:var(--r-sm);font-weight:600;font-size:13px;display:inline-flex;align-items:center;gap:6px;white-space:nowrap;transition:background var(--d-quick) var(--ease),filter var(--d-quick) var(--ease),transform var(--d-quick) var(--ease)}
 .btn:active{transform:scale(.97);transition-duration:var(--d-press)}
-.btn.pri{background:var(--copper);color:#111214}
+.btn.pri{background:var(--copper);color:var(--ground)}
 .btn.pri:hover{filter:brightness(1.08)}
 .btn.sec{box-shadow:inset 0 0 0 1px rgba(var(--rgb),.2)}
 .btn.sec:hover{background:var(--hover)}
@@ -210,8 +210,9 @@ textarea.quote{width:100%;min-height:96px;resize:vertical;border-top:0;border-ri
 @keyframes arrive{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 /* Finished work lands: it rises into its place, its ground and edge lighter at first, then settles to the
    card's own. Only the card moves; nothing is pushed while it plays. */
-/* Above the cards it puts elsewhere while they slide out from under it, so it is what a press there finds. */
-.card.loud.land{position:relative;z-index:1;animation:land var(--m-land) var(--m-curve),settle var(--m-settle) var(--m-curve)}
+/* Above the cards it puts elsewhere, so it is what a press there finds. When its arrival slides other parts
+   of the Board, it lands once they are out of its way (--wait, set by the page), so it plays alone. */
+.card.loud.land{position:relative;z-index:1;animation:land var(--m-land) var(--m-curve) var(--wait,0ms) both,settle var(--m-settle) var(--m-curve) var(--wait,0ms) both}
 @keyframes land{from{opacity:0;transform:translateY(12px)}}
 @keyframes settle{from{background-color:rgba(var(--rgb),.12);border-color:rgba(var(--rgb),.5)}}
 /* Accept, once Lillignode has it: a tick draws in over the button's word, in the button's own colour, and
@@ -244,7 +245,7 @@ textarea.quote{width:100%;min-height:96px;resize:vertical;border-top:0;border-ri
 .sw{width:28px;height:16px;border-radius:8px;background:rgba(var(--rgb),.14);position:relative;flex:none;margin-left:auto}
 .sw::after{content:"";position:absolute;left:2px;top:2px;width:12px;height:12px;border-radius:50%;background:var(--muted);transition:left var(--d-quick) var(--ease)}
 .sw[aria-checked="true"]{background:var(--text)}
-.sw[aria-checked="true"]::after{left:14px;background:#111214}
+.sw[aria-checked="true"]::after{left:14px;background:var(--ground)}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:var(--s5)}
 .rule{padding:6px 0;border-top:1px solid var(--line)}
 .rule:first-of-type{border-top:0}
@@ -287,7 +288,8 @@ dl.parts dd{margin:0}
 .stepper .n{min-width:20px;text-align:center;font-weight:600;font-variant-numeric:tabular-nums}
 
 /* the start page */
-.start{position:fixed;inset:48px 0 0 0;z-index:20;background:var(--ground);display:flex;flex-direction:column;overflow:auto}
+/* Home, over the page. Not the Starting sign, which is also "start". */
+.start:not(.sg){position:fixed;inset:48px 0 0 0;z-index:20;background:var(--ground);display:flex;flex-direction:column;overflow:auto}
 .start .top{height:48px;flex:none;display:flex;align-items:center;gap:var(--s3);padding:0 var(--s4)}
 .mid{flex:1;display:flex;flex-direction:column;align-items:center;padding:72px var(--s4) var(--s6)}
 h1{font-size:30px;line-height:38px;font-weight:600;letter-spacing:-.02em;margin-bottom:var(--s5)}
@@ -295,7 +297,7 @@ h1{font-size:30px;line-height:38px;font-weight:600;letter-spacing:-.02em;margin-
 .inp:focus-within{box-shadow:inset 0 0 0 1.5px var(--focus)}
 .inp input{flex:1;min-width:0;height:40px;padding:0 2px;font-size:15px;color:var(--text)}
 .inp input::placeholder{color:var(--dim)}
-.inp .go{width:40px;height:40px;border-radius:8px;background:var(--copper);color:#111214;display:grid;place-items:center;font-size:18px;font-weight:700}
+.inp .go{width:40px;height:40px;border-radius:8px;background:var(--copper);color:var(--ground);display:grid;place-items:center;font-size:18px;font-weight:700}
 .inp .go:hover{filter:brightness(1.08)}
 .inp .go[disabled]{opacity:.25;cursor:default}
 .crew{display:flex;align-items:center;gap:2px;flex-wrap:wrap}
@@ -434,7 +436,7 @@ h1{font-size:30px;line-height:38px;font-weight:600;letter-spacing:-.02em;margin-
 .planpop > .d{margin-top:var(--s2);font-size:12px}
 .planpop .why{margin:0 0 var(--s2);font-size:12px}
 .planpop .li.tok{padding-left:var(--s4);font-size:12px}
-.ico .n{position:absolute;right:-5px;bottom:-5px;min-width:14px;height:14px;padding:0 3px;border-radius:7px;background:var(--panel,#1b1b1b);box-shadow:0 0 0 1px var(--line,rgba(255,255,255,.18));color:var(--text);font:600 10px/14px var(--mono);text-align:center}
+.ico .n{position:absolute;right:-5px;bottom:-5px;min-width:14px;height:14px;padding:0 3px;border-radius:7px;background:var(--surface-float);box-shadow:0 0 0 1px var(--line2);color:var(--text);font:600 10px/14px var(--mono);text-align:center}
 .work .lives{display:flex;align-items:center;gap:var(--s2);padding:var(--s2) 0;color:var(--muted)}
 /* The review: what the person must know above; everything else under Details, closed. */
 .sheet details.more{margin-top:var(--s3);border-top:1px solid var(--line);padding-top:var(--s2)}
@@ -648,9 +650,9 @@ body.home .cols,body.home .fbar,body.home .tabs{visibility:hidden}
 .stopbar>span:not(.sg){flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .agent-setup .su-grid{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:14px;align-items:start;margin:8px 0}
 @media (max-width:720px){.agent-setup .su-grid{grid-template-columns:1fr}}
-.agent-setup .su-win{border:1px solid var(--line,#3a3a3a);border-radius:8px;overflow:hidden;background:var(--bg-sunk,#161616)}
-.agent-setup .su-bar{display:flex;gap:8px;align-items:center;padding:6px 10px;font-size:12px;color:var(--muted);border-bottom:1px solid var(--line,#3a3a3a)}
-.agent-setup .su-stat[data-state=running]{color:var(--work,#6aa9ff)}
+.agent-setup .su-win{border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--surface-sunk)}
+.agent-setup .su-bar{display:flex;gap:8px;align-items:center;padding:6px 10px;font-size:12px;color:var(--muted);border-bottom:1px solid var(--line)}
+.agent-setup .su-stat[data-state=running]{color:var(--text)}
 .agent-setup .su-scr{margin:0;padding:10px;max-height:220px;overflow:auto;white-space:pre-wrap;word-break:break-word;font-size:12.5px}
 .agent-setup .su-scr .dm{opacity:.6}
 .agent-setup .su-scr .cmdl{font-weight:600}

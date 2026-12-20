@@ -806,7 +806,7 @@
     for (const k of others) p.append(btn(tabName(k), "sec tiny", () => pickTab(k)));
     return p;
   }
-  let shownView = null;
+  let shownView = null, shownKind; // what was shown last: the view, and the tab
   function draw() {
     // A tab being dragged keeps its place under the pointer: the page is drawn again when it is let go.
     if (!state || (drag && drag.on)) return;
@@ -831,7 +831,9 @@
     $("shown").setAttribute("aria-label", kind ? tabName(kind) : "No agents yet");
     const all = seatsIn(kind), seats = all.filter(seatMatches);
     const seatsSec = section("seats", "Seats", all.length, "", () => {
-      const box = h("div", "seats" + (seats.length === 1 ? " one" : "")); box.keep = "seats"; box.flow = { enter: true, gone: true, move: true };
+      const box = h("div", "seats" + (seats.length === 1 ? " one" : "")); box.keep = "seats";
+      // Within one tab seats come, go and move; another tab's seats fade in whole with the rest of it.
+      box.flow = kind === shownKind ? { enter: true, gone: true, move: true } : null;
       for (const a of seats) { box.append(seatRow(a)); if (under && under.key === a.key) box.append(underPart(a)); }
       if (!seats.length) box.append(h("p", "none", all.length ? "No seat matches." : "No agents yet."));
       return box;
@@ -855,7 +857,7 @@
     // Another tab, or a thing opened or put away: what is shown fades in in place of what was.
     const view = JSON.stringify([kind, opened && [opened.agent, opened.id]]);
     if (shownView !== null && view !== shownView) for (const part of [$("shown"), $("foot")]) flow.enter(part, false, "--d-swap");
-    shownView = view;
+    shownView = view; shownKind = kind;
     const shownPane = toPane && document.querySelector(".pane .phead"); if (shownPane) { toPane = false; $("right").scrollIntoView({ block: "start" }); }
     // An open note near the left edge is moved right until it is all on screen.
     const note = document.querySelector(".note"), nb = note && note.getBoundingClientRect();

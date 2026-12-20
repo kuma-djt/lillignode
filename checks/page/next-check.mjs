@@ -2188,6 +2188,15 @@ await test("flow: parts that come, go and move between redraws slide and fade by
     && off.leave.length + off.move.length + off.enter.length + off.over.length + off.out.length === 0 && off.goneAfter && off.order === "cad";
   return [good, JSON.stringify({ on, off, quick, swap })];
 });
+// The Starting sign sits in its line, in the list and in the help sheet's legend: Home's own style, also
+// named "start", is not on it (it pinned the sign to the corner of the page).
+await test("startsign: the Starting sign is drawn in its line, not pinned over the page", async () => {
+  const r = await ev(`(async () => { const h = document.getElementById('help'); document.getElementById('qbtn').click();
+    for (let i = 0; i < 40 && !h.querySelector('.sg.start'); i++) await new Promise((d) => requestAnimationFrame(d));
+    const signs = [...h.querySelectorAll('.sg.start')], out = signs.map((e) => getComputedStyle(e).position);
+    h.hidden = true; return { n: signs.length, positions: out }; })()`);
+  return [r.n > 0 && r.positions.every((p) => p !== "fixed"), JSON.stringify(r)];
+});
 await test("keepplace: a kept part is not moved when the part before it is new, so the Working arc keeps turning", async () => {
   const r = await ev(`(async () => { const keep = window.LG_SIGNS.keep, box = document.createElement('span'); document.body.append(box);
     const part = (cls, html) => { const e = document.createElement('span'); e.className = cls; e.innerHTML = html; return e; };

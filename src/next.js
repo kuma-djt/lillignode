@@ -1930,7 +1930,13 @@
       for (const el of boardEl.querySelectorAll(".card[data-id]")) {
         const id = el.dataset.id, isLoud = el.classList.contains("loud");
         if (!known.has(id)) { known.add(id); if (boardSeeded && !isLoud) playOnce(el, "arrive"); }
-        if (isLoud && !landed.has(id)) { landed.add(id); if (boardSeeded) playOnce(el, "land"); }
+        if (isLoud && !landed.has(id)) {
+          landed.add(id);
+          // Finished work lands alone: after anything its arrival slid on the Board has reached its place.
+          const sliding = boardEl.getAnimations({ subtree: true }).some((a) => a.id === "flow-move");
+          el.style.setProperty("--wait", sliding ? "var(--d-move)" : "0ms");
+          if (boardSeeded) playOnce(el, "land");
+        }
       }
       // The first look at the Board (and the hand-offs) is what was already there: nothing arrives then.
       if (board && state) boardSeeded = true;

@@ -93,10 +93,11 @@ window.LG_SIGNS = (() => {
       for (const e of [el, ...el.querySelectorAll("[id],[data-id]")]) { e.removeAttribute("id"); e.removeAttribute("data-id"); }
       el.inert = true; el.setAttribute("aria-hidden", "true"); el.classList.add("flow-gone");
     };
-    const api = { on };
-    // A part shown: it fades in, rising by --rise unless `rise` is false, for the length token `len`.
-    api.enter = (el, rise = true, len = "--d-enter") =>
-      play(el, [{ opacity: 0, transform: rise ? "translateY(" + ms("--rise") + "px)" : "none" }, { opacity: 1, transform: "none" }], len, "--ease", "flow-enter");
+    const api = { on, ms };
+    // A part shown: it fades in, rising by --rise unless `rise` is false, for the length token `len`,
+    // after `wait` ms (hidden meanwhile).
+    api.enter = (el, rise = true, len = "--d-enter", wait = 0) =>
+      play(el, [{ opacity: 0, transform: rise ? "translateY(" + ms("--rise") + "px)" : "none" }, { opacity: 1, transform: "none" }], len, "--ease", "flow-enter", { delay: wait, fill: "backwards" });
     // Where each part of `box` is now, to leave in place or to slide from after a change.
     api.places = (box) => {
       // Places are read against the box itself, so a part left behind is put back exactly there.
@@ -114,14 +115,15 @@ window.LG_SIGNS = (() => {
       a.onfinish = a.oncancel = () => el.remove();
       return true;
     };
-    // A part the change moved: it slides from where it was, added to any motion of its own. Its box's
-    // drawn size over its laid-out size is the page's zoom, which the slide is measured in.
-    api.move = (el, was) => {
+    // A part the change moved: it slides from where it was, added to any motion of its own, after `wait`
+    // ms held where it was. Its box's drawn size over its laid-out size is the page's zoom, which the
+    // slide is measured in.
+    api.move = (el, was, wait = 0) => {
       if (!was) return null;
       const box = el.parentElement, scale = box.offsetHeight ? box.getBoundingClientRect().height / box.offsetHeight : 1;
       const now = el.getBoundingClientRect(), dx = (was.at.left - now.left) / scale, dy = (was.at.top - now.top) / scale;
       if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return null;
-      return play(el, [{ transform: "translate(" + dx + "px," + dy + "px)" }, { transform: "none" }], "--d-move", "--ease-move", "flow-move", { composite: "add" });
+      return play(el, [{ transform: "translate(" + dx + "px," + dy + "px)" }, { transform: "none" }], "--d-move", "--ease-move", "flow-move", { composite: "add", delay: wait, fill: "backwards" });
     };
     // Something over the page (a sheet, a record): its ground fades in and the sheet rises into place; when
     // it is put away it is gone at once for the keyboard and the page, and a copy of it fades out.
@@ -216,12 +218,12 @@ window.LG_SIGNS = (() => {
     }
     out.forEach((n, i) => { if (box.childNodes[i] !== n) box.insertBefore(n, box.childNodes[i] || null); });
     if (!fl) return;
-    for (const g of ghosts) flow.leave(g, box, was.get(g));
-    for (const n of out) {
-      if (n.nodeType !== 1) continue;
-      if (was.has(n)) { if (fl.move) flow.move(n, was.get(n)); }
-      else if (fl.enter && before.size && named(n.kept.key) && !before.has(n.kept.key)) flow.enter(n);
-    }
+    // In turn, so nothing is drawn over anything else: what goes fades out where it was, then what stays
+    // slides into the room it left, then what is new fades in where the slides have made room.
+    const left = ghosts.filter((g) => flow.leave(g, box, was.get(g))).length;
+    const moved = fl.move ? out.filter((n) => was.has(n) && flow.move(n, was.get(n), left ? flow.ms("--d-leave") : 0)).length : 0;
+    const wait = (left ? flow.ms("--d-leave") : 0) + (moved ? flow.ms("--d-move") / 2 : 0);
+    if (fl.enter && before.size) for (const n of out) if (n.nodeType === 1 && !was.has(n) && named(n.kept.key) && !before.has(n.kept.key)) flow.enter(n, true, "--d-enter", wait);
   }
   return { C, SIGN, WORD, PROG, HAT, MARK, progOf, progOfRuns, progOfName, stateOf, useKinds, kindOf, kindNamed, kindList, runsOf, modelWord, keep, flow };
 })();

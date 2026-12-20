@@ -47,7 +47,7 @@ a{color:inherit}
 
 /* buttons */
 .btn{height:30px;padding:0 12px;border-radius:var(--r-sm);font-weight:600;font-size:13px;display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
-.btn.pri{background:var(--copper);color:#111214}
+.btn.pri{background:var(--copper);color:var(--ground)}
 .btn.pri:hover{filter:brightness(1.08)}
 .btn.sec{box-shadow:inset 0 0 0 1px rgba(var(--rgb),.2)}
 .btn.sec:hover,.btn.qui:hover{background:var(--hover)}
