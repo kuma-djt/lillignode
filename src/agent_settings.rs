@@ -637,13 +637,12 @@ pub fn claude_plugins(own: &Path) -> Vec<(String, &'static str)> {
         serde_json::from_str(&text).ok()
     };
     let mut found: Vec<(String, &'static str)> = Vec::new();
-    let shown = |n: &str| n.chars().filter(|c| !c.is_control()).take(80).collect::<String>();
     if let Some(Value::Object(on)) =
         read(own.join("settings.json")).and_then(|s| s.get("enabledPlugins").cloned())
     {
         for (name, v) in on {
             found.push((
-                shown(&name),
+                shown_name(&name),
                 if v.as_bool() == Some(false) { "installed, switched off" } else { "switched on" },
             ));
         }
@@ -653,7 +652,7 @@ pub fn claude_plugins(own: &Path) -> Vec<(String, &'static str)> {
     {
         for name in all.keys() {
             if !found.iter().any(|(n, _)| n == name) {
-                found.push((shown(name), "installed"));
+                found.push((shown_name(name), "installed"));
             }
         }
     }
@@ -665,20 +664,19 @@ pub fn claude_plugins(own: &Path) -> Vec<(String, &'static str)> {
 /// (`[plugins."<name>@<marketplace>"] enabled`), and those installed in its
 /// plugin cache. Names only; nothing is run.
 pub fn codex_plugins(own: &Path) -> Vec<(String, &'static str)> {
-    let shown = |n: &str| n.chars().filter(|c| !c.is_control()).take(80).collect::<String>();
     let mut found: Vec<(String, &'static str)> = Vec::new();
     if let Some(toml::Value::Table(set)) =
         codex_table(&own.join("config.toml")).and_then(|mut t| t.remove("plugins"))
     {
         for (name, v) in set {
             let on = v.get("enabled").and_then(|e| e.as_bool()) != Some(false);
-            found.push((shown(&name), if on { "switched on" } else { "installed, switched off" }));
+            found.push((shown_name(&name), if on { "switched on" } else { "installed, switched off" }));
         }
     }
     for market in folders_in(&own.join("plugins").join("cache")) {
         for plugin in folders_in(&market) {
             let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-            let full = shown(&format!("{}@{}", name(&plugin), name(&market)));
+            let full = shown_name(&format!("{}@{}", name(&plugin), name(&market)));
             if !found.iter().any(|(n, _)| *n == full) {
                 found.push((full, "installed"));
             }
@@ -753,15 +751,7 @@ pub fn grok_plugins(folder: &Path, own: &Path) -> Vec<Named> {
 /// Whether Grok Build trusts `folder` or a folder above it, as its
 /// `trusted_folders.toml` says (`[folders.'<folder>'] trusted = true`).
 fn grok_trusts(own: &Path, folder: &Path) -> bool {
-    let Some(toml::Value::Table(folders)) =
-        codex_table(&own.join("trusted_folders.toml")).and_then(|mut t| t.remove("folders"))
-    else {
-        return false;
-    };
-    folders.iter().any(|(key, f)| {
-        f.get("trusted").and_then(|v| v.as_bool()) == Some(true)
-            && folder.ancestors().any(|dir| same_folder(key, dir))
-    })
+    trusts(codex_table(&own.join("trusted_folders.toml")).as_ref(), "folders", "trusted", true.into(), folder)
 }
 
 /// An agent's tool servers as its own files list them; Err says why not.
@@ -942,10 +932,21 @@ fn codex_table(file: &Path) -> Option<toml::Table> {
 /// Whether Codex's settings trust `folder` or a folder above it, as its
 /// `[projects.'<folder>'] trust_level = "trusted"` says.
 fn codex_trusts(settings: Option<&toml::Table>, folder: &Path) -> bool {
-    let Some(toml::Value::Table(projects)) = settings.and_then(|t| t.get("projects")) else { return false };
-    projects.iter().any(|(key, p)| {
-        p.get("trust_level").and_then(|v| v.as_str()) == Some("trusted")
-            && folder.ancestors().any(|dir| same_folder(key, dir))
+    trusts(settings, "projects", "trust_level", "trusted".into(), folder)
+}
+
+/// Whether a settings table's `[<section>.'<folder>'] <key> = <want>` names
+/// `folder` or a folder above it.
+fn trusts(
+    settings: Option<&toml::Table>,
+    section: &str,
+    key: &str,
+    want: toml::Value,
+    folder: &Path,
+) -> bool {
+    let Some(toml::Value::Table(listed)) = settings.and_then(|t| t.get(section)) else { return false };
+    listed.iter().any(|(path, entry)| {
+        entry.get(key) == Some(&want) && folder.ancestors().any(|dir| same_folder(path, dir))
     })
 }
 
