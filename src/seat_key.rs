@@ -30,8 +30,10 @@ const MOST_STEPS: usize = 64;
 pub enum HostTicket {
     /// The pipe, the ticket and the launch mark. For a seat already running
     /// and free, its own: the start then gives that agent back. `asks`: the
-    /// host tells the window when the seat's connector asks for its key (a
-    /// host from before that does not).
+    /// host will tell the window when the seat's connector asks for its key,
+    /// so the window may wait on that ask. It is false for an agent given
+    /// back, whose connector asked when it first started, and from a host
+    /// older than the tell.
     Given { pipe: String, ticket: String, mark: String, asks: bool },
     /// The host gives no keys: one from an older Lillignode (None), or its
     /// desk could not open (why).
