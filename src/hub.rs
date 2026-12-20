@@ -1469,14 +1469,14 @@ mod tests {
         assert_eq!(codex_screen_model(&short, &folder).as_deref(), Some("gpt-6.2-sol"));
         // Words after the model besides its effort, and a folder shortened in the middle.
         let fast = "  gpt-5.6-luna medium fast \u{b7} C:\\code\\\u{2026}\\work\\test-run \u{b7} Reply ok\n";
-        let deep = Path::new(r"C:\code\lg-hub-16\work\test-run");
+        let deep = Path::new(r"C:\code\some-app\work\test-run");
         assert_eq!(codex_screen_model(fast, deep).as_deref(), Some("gpt-5.6-luna"));
         assert_eq!(codex_screen_model(fast, Path::new(r"C:\code\other\test-run")), None);
         // Codex 0.179.0's own screen after its /model, its last line covered by a menu: the line it wrote.
         let changed = "\u{2022} Model changed to gpt-6-luna medium\n\n  Skills\n  Choose an action\n";
         assert_eq!(codex_screen_model(changed, deep).as_deref(), Some("gpt-6-luna"));
         // A line of its answer that ends in the folder is not its footer.
-        let answer = "  the tests in this folder passed \u{b7} C:\\code\\lg-hub-16\\work\\test-run\n";
+        let answer = "  the tests in this folder passed \u{b7} C:\\code\\some-app\\work\\test-run\n";
         assert_eq!(codex_screen_model(answer, deep), None);
         // A reply of its that begins the same way is not its notice.
         let replied = "\u{2022} Model changed to the one you asked for, as planned.\n\n  Skills\n";
