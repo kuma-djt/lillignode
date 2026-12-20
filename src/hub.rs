@@ -935,8 +935,11 @@ fn inventory_in(
             return Err(not_known());
         }
         match (id, own.as_deref()) {
-            ("plugins", Some(own)) => Ok(s::claude_plugins(own)
-                .into_iter()
+            ("plugins", Some(own)) => Ok(match kind_name {
+                "Codex" => s::codex_plugins(own),
+                _ => s::claude_plugins(own),
+            }
+            .into_iter()
                 .map(|(name, state)| Item::new(name, "its own folder".into(), state.into()))
                 .collect()),
             ("skills", own) => {
@@ -1536,6 +1539,9 @@ mod tests {
         let states: Vec<&str> = grok.iter().map(Section::state).collect();
         // Its hooks are read from its own hooks folder and the project's .grok\hooks: none there, none found.
         assert_eq!(states, ["none_found", "none_of_its_own", "none_found", "cant_read", "none_found"]);
+        // Codex's plugins are read from its own folder like Claude Code's: none there, none found.
+        let codex = inventory_in(&crate::abilities::CODEX, &folder, own.clone(), None);
+        assert_eq!(codex[1].state(), "none_found", "{:?}", codex[1].problem);
         std::fs::create_dir_all(folder.join(".github").join("workflows")).unwrap();
         std::fs::write(folder.join(".github").join("workflows").join("ci.yml"), "on: push").unwrap();
         std::fs::create_dir_all(folder.join(".grok").join("skills").join("ship")).unwrap();

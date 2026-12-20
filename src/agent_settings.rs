@@ -637,6 +637,32 @@ pub fn claude_plugins(own: &Path) -> Vec<(String, &'static str)> {
     found.truncate(MOST_FILES);
     found
 }
+/// Codex's plugins, by name: those its settings switch on or off
+/// (`[plugins."<name>@<marketplace>"] enabled`), and those installed in its
+/// plugin cache. Names only; nothing is run.
+pub fn codex_plugins(own: &Path) -> Vec<(String, &'static str)> {
+    let shown = |n: &str| n.chars().filter(|c| !c.is_control()).take(80).collect::<String>();
+    let mut found: Vec<(String, &'static str)> = Vec::new();
+    if let Some(toml::Value::Table(set)) = codex_table(&own.join("config.toml")).and_then(|mut t| t.remove("plugins")) {
+        for (name, v) in set {
+            let on = v.get("enabled").and_then(|e| e.as_bool()) != Some(false);
+            found.push((shown(&name), if on { "switched on" } else { "installed, switched off" }));
+        }
+    }
+    for market in folders_in(&own.join("plugins").join("cache")) {
+        for plugin in folders_in(&market) {
+            let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            let full = shown(&format!("{}@{}", name(&plugin), name(&market)));
+            if !found.iter().any(|(n, _)| *n == full) {
+                found.push((full, "installed"));
+            }
+        }
+    }
+    found.sort();
+    found.truncate(MOST_FILES);
+    found
+}
+
 /// An agent's tool servers as its own files list them; Err says why not.
 pub fn own_servers(kind_name: &str, folder: &Path) -> Result<Vec<Server>, String> {
     match kind_name {
@@ -673,6 +699,7 @@ pub fn about(kind_name: &str, folder: &Path) -> Value {
         "servers_problem": problem,
         "plugins": match (kind_name, &own) {
             ("Claude Code", Some(own)) => claude_plugins(own).iter().map(|(n, s)| serde_json::json!({ "name": n, "state": s })).collect::<Vec<_>>(),
+            ("Codex", Some(own)) => codex_plugins(own).iter().map(|(n, s)| serde_json::json!({ "name": n, "state": s })).collect::<Vec<_>>(),
             _ => Vec::new(),
         },
         "skills": own.as_deref().map(|o| named_json(&skills(kind_name, folder, o))),
@@ -1456,6 +1483,29 @@ mod tests {
                 ("a@m".to_string(), "switched on"),
                 ("b@m".to_string(), "installed, switched off"),
                 ("c@m".to_string(), "installed")
+            ]
+        );
+        let _ = std::fs::remove_dir_all(own);
+    }
+
+    #[test]
+    fn codex_plugins_are_read_from_its_settings_and_its_plugin_cache() {
+        let own = std::env::temp_dir().join(format!("lillignode-cx-plugins-{}", uuid::Uuid::new_v4().simple()));
+        assert!(codex_plugins(&own).is_empty(), "no folder: none, not an error");
+        let cache = own.join("plugins").join("cache").join("curated");
+        std::fs::create_dir_all(cache.join("github").join("0.1.13")).unwrap();
+        std::fs::create_dir_all(cache.join("pages")).unwrap();
+        std::fs::write(
+            own.join("config.toml"),
+            "[plugins.\"pages@curated\"]\nenabled = false\n[plugins.\"local@mine\"]\nenabled = true\n",
+        )
+        .unwrap();
+        assert_eq!(
+            codex_plugins(&own),
+            [
+                ("github@curated".to_string(), "installed"),
+                ("local@mine".to_string(), "switched on"),
+                ("pages@curated".to_string(), "installed, switched off")
             ]
         );
         let _ = std::fs::remove_dir_all(own);

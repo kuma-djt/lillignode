@@ -157,6 +157,7 @@ pub const CODEX: Kind = Kind {
     per_use: &[],
     home: Some(("CODEX_HOME", ".codex")),
     inventory: &[
+        ("plugins", Some("/plugins")),
         ("skills", Some("/skills")),
         ("hooks", Some("/hooks")),
         ("tasks", None),
