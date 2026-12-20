@@ -136,6 +136,9 @@ pub struct Section {
     pub problem: Option<String>,
     /// Why the program has none of this kind of its own, where that is known.
     pub none_of_its_own: Option<&'static str>,
+    /// Why some of what the program has here is kept where Lillignode cannot
+    /// read it, beside the items that are read.
+    pub kept_unread: Option<&'static str>,
 }
 
 impl Section {
@@ -925,7 +928,12 @@ fn inventory_in(
     use crate::agent_settings as s;
     let kind_name = row.name;
     let named = |list: Vec<s::Named>| {
-        list.into_iter().map(|n| Item::new(n.name, n.whose.to_string(), n.what)).collect()
+        list.into_iter()
+            .map(|n| Item {
+                waits_for_trust: n.waits_for_trust,
+                ..Item::new(n.name, n.whose.to_string(), n.what)
+            })
+            .collect()
     };
     let read = |id: &str| -> Result<Vec<Item>, Option<String>> {
         let not_known = || Some(format!("Lillignode does not know where {kind_name} keeps its {id}"));
@@ -933,10 +941,14 @@ fn inventory_in(
             return Err(not_known());
         }
         match (id, own.as_deref()) {
-            ("plugins", Some(own)) => Ok(s::claude_plugins(own)
-                .into_iter()
-                .map(|(name, state)| Item::new(name, "its own folder".into(), state.into()))
-                .collect()),
+            ("plugins", Some(own)) if kind_name == "Grok Build" => Ok(named(s::grok_plugins(folder, own))),
+            ("plugins", Some(own)) => Ok(match kind_name {
+                "Codex" => s::codex_plugins(own),
+                _ => s::claude_plugins(own),
+            }
+            .into_iter()
+            .map(|(name, state)| Item::new(name, "its own folder".into(), state.into()))
+            .collect()),
             ("skills", own) => {
                 Ok(crate::skill_files::list(crate::skill_files::Seat { kind: kind_name, folder, own, keeps })
                     .into_iter()
@@ -949,16 +961,20 @@ fn inventory_in(
             }
             ("hooks", Some(own)) => Ok(named(s::hooks(kind_name, folder, own))),
             ("tasks", own) => Ok(named(s::tasks(kind_name, folder, own.unwrap_or(Path::new(""))))),
-            ("servers", _) => s::own_servers(kind_name, folder)
-                .map(|list| {
-                    list.into_iter()
-                        .map(|v| Item {
-                            waits_for_trust: v.state == "waits for your approval",
-                            ..Item::new(v.name, v.scope, format!("{} \u{b7} {}", v.state, v.program))
-                        })
-                        .collect()
-                })
-                .map_err(Some),
+            ("servers", own) => match (kind_name, own) {
+                // Read from the own folder given, as the other sections are.
+                ("Grok Build", Some(own)) => s::grok(own, folder),
+                _ => s::own_servers(kind_name, folder),
+            }
+            .map(|list| {
+                list.into_iter()
+                    .map(|v| Item {
+                        waits_for_trust: v.state == "waits for your approval",
+                        ..Item::new(v.name, v.scope, format!("{} \u{b7} {}", v.state, v.program))
+                    })
+                    .collect()
+            })
+            .map_err(Some),
             _ => Err(not_known()),
         }
     };
@@ -966,14 +982,14 @@ fn inventory_in(
         .iter()
         .map(|&(id, title, read_from)| {
             let none_of_its_own = crate::abilities::none_of_its_own(kind_name, id);
-            match read(id) {
-                Ok(items) => Section { id, title, items, read_from, problem: None, none_of_its_own },
+            let kept_unread = crate::abilities::kept_unread(kind_name, id);
+            let (items, problem) = match read(id) {
+                Ok(items) => (items, None),
                 // A kind it has none of is not a gap in what Lillignode reads.
-                Err(_) if none_of_its_own.is_some() => {
-                    Section { id, title, items: Vec::new(), read_from, problem: None, none_of_its_own }
-                }
-                Err(problem) => Section { id, title, items: Vec::new(), read_from, problem, none_of_its_own },
-            }
+                Err(_) if none_of_its_own.is_some() => (Vec::new(), None),
+                Err(problem) => (Vec::new(), problem),
+            };
+            Section { id, title, items, read_from, problem, none_of_its_own, kept_unread }
         })
         .collect()
 }
@@ -1015,7 +1031,7 @@ pub fn to_json(hub: &HubCopy) -> Value {
             "agent": agent,
             "sections": inv.iter().map(|s| json!({
                 "id": s.id, "title": s.title, "read_from": s.read_from, "problem": s.problem,
-                "state": s.state(), "none_of_its_own": s.none_of_its_own,
+                "state": s.state(), "none_of_its_own": s.none_of_its_own, "kept_unread": s.kept_unread,
                 "count": s.problem.is_none().then_some(s.items.len()),
                 "items": s.items.iter().map(|i| json!({
                     "name": i.name, "whose": i.whose, "what": i.what, "tag": i.tag,
@@ -1530,10 +1546,18 @@ mod tests {
         let grok = inventory_in(&crate::abilities::GROK_BUILD, &folder, own.clone(), None);
         let ids: Vec<&str> = grok.iter().map(|s| s.id).collect();
         assert_eq!(ids, ["skills", "plugins", "hooks", "servers", "tasks"]);
-        // The four states, each its own: has none of its own, none found, can't read.
+        // The states, each its own: none found, can't read.
         let states: Vec<&str> = grok.iter().map(Section::state).collect();
-        // Its hooks are read from its own hooks folder and the project's .grok\hooks: none there, none found.
-        assert_eq!(states, ["none_found", "none_of_its_own", "none_found", "cant_read", "none_found"]);
+        // Its plugins and hooks are read from its own folder and the project's .grok folder: none there, none found.
+        assert_eq!(states, ["none_found", "none_found", "none_found", "none_found", "none_found"]);
+        // Codex's plugins are read from its own folder like Claude Code's: none there, none found.
+        let codex = inventory_in(&crate::abilities::CODEX, &folder, own.clone(), None);
+        assert_eq!(codex[1].state(), "none_found", "{:?}", codex[1].problem);
+        // A program's own words for what it has none of, and for what it keeps where Lillignode cannot read.
+        assert_eq!(codex[4].state(), "none_of_its_own");
+        assert!(codex[4].none_of_its_own.unwrap().contains("ChatGPT app"));
+        assert!(grok[4].kept_unread.unwrap().contains("Ctrl+G"), "said beside what is read");
+        assert_eq!(grok[4].state(), "none_found", "its workflows are still read");
         std::fs::create_dir_all(folder.join(".github").join("workflows")).unwrap();
         std::fs::write(folder.join(".github").join("workflows").join("ci.yml"), "on: push").unwrap();
         std::fs::create_dir_all(folder.join(".grok").join("skills").join("ship")).unwrap();
@@ -1565,11 +1589,11 @@ mod tests {
         let shown = to_json(&HubCopy { inventories: vec![(3, grok)], ..HubCopy::default() });
         let sections = &shown["inventories"][0]["sections"];
         assert_eq!(shown["inventories"][0]["agent"], 3);
-        assert_eq!(sections[3]["count"], Value::Null, "a section not read has no count");
+        assert_eq!(sections[3]["count"], 0, "read, and none there");
         assert_eq!(sections[4]["count"], 1);
         assert_eq!(
             (sections[1]["state"].as_str(), sections[4]["items"][0]["tag"].as_str()),
-            (Some("none_of_its_own"), Some("This project"))
+            (Some("none_found"), Some("This project"))
         );
         let _ = std::fs::remove_dir_all(&folder);
     }

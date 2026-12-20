@@ -453,12 +453,36 @@ pub fn agent_files(kind_name: &str, folder: &Path) -> Vec<AgentFile> {
             let own = env_dir("CODEX_HOME").unwrap_or_else(|| home().join(".codex"));
             codex_files(folder, &own)
         }
+        "Grok Build" => match own_folder(kind_name) {
+            Some(own) => grok_files(folder, &own),
+            None => Vec::new(),
+        },
         _ => {
             let mut found = Vec::new();
             up_from(folder, &["AGENTS.md"], &mut found);
             found
         }
     }
+}
+
+/// Grok Build's: its rule files here and above (AGENTS.md, AGENT.md and
+/// Claude Code's CLAUDE.md), this project's .claude/CLAUDE.md, the rules in
+/// this project's .grok/rules, and its skills in both places.
+pub fn grok_files(folder: &Path, own: &Path) -> Vec<AgentFile> {
+    let mut found = Vec::new();
+    up_from(folder, &["AGENTS.md", "AGENT.md", "CLAUDE.md", "CLAUDE.local.md"], &mut found);
+    add(&mut found, "Instructions", "this project", folder.join(".claude").join("CLAUDE.md"));
+    add(&mut found, "Instructions", "this project", folder.join(".claude").join("CLAUDE.local.md"));
+    for f in files_in(&folder.join(".grok").join("rules"), "md") {
+        add(&mut found, "Instructions", "this project", f);
+    }
+    for (whose, base) in [("this project", folder.join(".grok")), ("its own folder", own.to_path_buf())] {
+        for skill in folders_in(&base.join("skills")) {
+            add(&mut found, "Skills", whose, skill.join("SKILL.md"));
+        }
+    }
+    found.truncate(MOST_FILES);
+    found
 }
 
 /// Claude Code's: CLAUDE.md here and above, its own CLAUDE.md, this project's
@@ -613,13 +637,12 @@ pub fn claude_plugins(own: &Path) -> Vec<(String, &'static str)> {
         serde_json::from_str(&text).ok()
     };
     let mut found: Vec<(String, &'static str)> = Vec::new();
-    let shown = |n: &str| n.chars().filter(|c| !c.is_control()).take(80).collect::<String>();
     if let Some(Value::Object(on)) =
         read(own.join("settings.json")).and_then(|s| s.get("enabledPlugins").cloned())
     {
         for (name, v) in on {
             found.push((
-                shown(&name),
+                shown_name(&name),
                 if v.as_bool() == Some(false) { "installed, switched off" } else { "switched on" },
             ));
         }
@@ -629,7 +652,7 @@ pub fn claude_plugins(own: &Path) -> Vec<(String, &'static str)> {
     {
         for name in all.keys() {
             if !found.iter().any(|(n, _)| n == name) {
-                found.push((shown(name), "installed"));
+                found.push((shown_name(name), "installed"));
             }
         }
     }
@@ -637,15 +660,109 @@ pub fn claude_plugins(own: &Path) -> Vec<(String, &'static str)> {
     found.truncate(MOST_FILES);
     found
 }
+/// Codex's plugins, by name: those its settings switch on or off
+/// (`[plugins."<name>@<marketplace>"] enabled`), and those installed in its
+/// plugin cache. Names only; nothing is run.
+pub fn codex_plugins(own: &Path) -> Vec<(String, &'static str)> {
+    let mut found: Vec<(String, &'static str)> = Vec::new();
+    if let Some(toml::Value::Table(set)) =
+        codex_table(&own.join("config.toml")).and_then(|mut t| t.remove("plugins"))
+    {
+        for (name, v) in set {
+            let on = v.get("enabled").and_then(|e| e.as_bool()) != Some(false);
+            found.push((shown_name(&name), if on { "switched on" } else { "installed, switched off" }));
+        }
+    }
+    for market in folders_in(&own.join("plugins").join("cache")) {
+        for plugin in folders_in(&market) {
+            let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+            let full = shown_name(&format!("{}@{}", name(&plugin), name(&market)));
+            if !found.iter().any(|(n, _)| *n == full) {
+                found.push((full, "installed"));
+            }
+        }
+    }
+    found.sort();
+    found.truncate(MOST_FILES);
+    found
+}
+
+/// Grok Build's plugins, by name: those its settings turn on or off
+/// (`[plugins] enabled` and `disabled`), the folders in its own `plugins`
+/// and `installed-plugins` folders, and this project's `.grok/plugins`,
+/// which it loads only once it trusts the folder. Names only; nothing is run.
+pub fn grok_plugins(folder: &Path, own: &Path) -> Vec<Named> {
+    let settings = codex_table(&own.join("config.toml"));
+    let list = |key: &str| -> Vec<String> {
+        settings
+            .as_ref()
+            .and_then(|t| t.get("plugins"))
+            .and_then(|p| p.get(key))
+            .and_then(|v| v.as_array())
+            .map(|a| a.iter().filter_map(|v| v.as_str()).map(shown_name).collect())
+            .unwrap_or_default()
+    };
+    let (on, off) = (list("enabled"), list("disabled"));
+    // An entry is a plain name or a full id ending in it.
+    let named =
+        |list: &[String], name: &str| list.iter().any(|e| e == name || e.ends_with(&format!("/{name}")));
+    let state = |name: &str| {
+        if named(&off, name) {
+            "turned off"
+        } else if named(&on, name) {
+            "turned on"
+        } else {
+            "on disk, not turned on"
+        }
+    };
+    let mut found: Vec<Named> = Vec::new();
+    let waits = !grok_trusts(own, folder);
+    let mut places = vec![
+        ("its own folder", own.join("plugins"), false),
+        ("its own folder", own.join("installed-plugins"), false),
+    ];
+    if !is_home_folder(folder) {
+        places.push(("this project", folder.join(".grok").join("plugins"), waits));
+    }
+    for (whose, dir, waits_for_trust) in places {
+        for plugin in folders_in(&dir) {
+            let name = plugin.file_name().map(|n| shown_name(&n.to_string_lossy())).unwrap_or_default();
+            found.push(Named { what: state(&name).to_string(), name, whose, waits_for_trust });
+        }
+    }
+    // Turned on or off by name, with no folder Lillignode reads: installed elsewhere.
+    for (list, what) in [(&on, "turned on"), (&off, "turned off")] {
+        for entry in list {
+            let name = entry.rsplit('/').next().unwrap_or(entry).to_string();
+            if !found.iter().any(|n| n.name == name) {
+                found.push(Named {
+                    name,
+                    whose: "its own folder",
+                    what: what.to_string(),
+                    ..Named::default()
+                });
+            }
+        }
+    }
+    found.truncate(MOST_FILES);
+    found
+}
+
+/// Whether Grok Build trusts `folder` or a folder above it, as its
+/// `trusted_folders.toml` says (`[folders.'<folder>'] trusted = true`).
+fn grok_trusts(own: &Path, folder: &Path) -> bool {
+    trusts(codex_table(&own.join("trusted_folders.toml")).as_ref(), "folders", "trusted", true.into(), folder)
+}
+
 /// An agent's tool servers as its own files list them; Err says why not.
 pub fn own_servers(kind_name: &str, folder: &Path) -> Result<Vec<Server>, String> {
     match kind_name {
         "Claude Code" => claude(&claude_file(), folder).map(|(s, _)| s),
         "Codex" => codex(&codex_file(), folder).map(|(s, _)| s),
-        "Grok Build" => {
-            Err("Grok Build says its servers only through its own list command, which is not run from here"
-                .to_string())
-        }
+        "Grok Build" => match crate::abilities::GROK_BUILD.home() {
+            Some(own) => grok(&own, folder),
+            None => Err("Lillignode does not know where Grok Build keeps its settings".to_string()),
+        },
         _ => Err("Lillignode does not know where this program keeps its servers".to_string()),
     }
 }
@@ -657,6 +774,7 @@ pub fn about(kind_name: &str, folder: &Path) -> Value {
     let read_from = match kind_name {
         "Claude Code" => "its settings file and this project's .mcp.json",
         "Codex" => "its settings file",
+        "Grok Build" => "its settings file and this project's .grok/config.toml",
         _ => "",
     };
     let servers = own_servers(kind_name, folder);
@@ -673,6 +791,8 @@ pub fn about(kind_name: &str, folder: &Path) -> Value {
         "servers_problem": problem,
         "plugins": match (kind_name, &own) {
             ("Claude Code", Some(own)) => claude_plugins(own).iter().map(|(n, s)| serde_json::json!({ "name": n, "state": s })).collect::<Vec<_>>(),
+            ("Codex", Some(own)) => codex_plugins(own).iter().map(|(n, s)| serde_json::json!({ "name": n, "state": s })).collect::<Vec<_>>(),
+            ("Grok Build", Some(own)) => grok_plugins(folder, own).iter().map(|n| serde_json::json!({ "name": n.name, "state": n.what })).collect::<Vec<_>>(),
             _ => Vec::new(),
         },
         "skills": own.as_deref().map(|o| named_json(&skills(kind_name, folder, o))),
@@ -686,11 +806,13 @@ pub fn about(kind_name: &str, folder: &Path) -> Value {
 
 /// One thing an agent has that the About page lists by name: a skill, a
 /// hook or a scheduled task, with where it was found.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct Named {
     pub name: String,
     pub whose: &'static str,
     pub what: String,
+    /// On disk in a project its program does not trust yet, so it is not run.
+    pub waits_for_trust: bool,
 }
 
 fn shown_name(n: &str) -> String {
@@ -710,6 +832,7 @@ pub fn skills(kind_name: &str, folder: &Path, own: &Path) -> Vec<Named> {
         name: s.name,
         whose: s.whose,
         what: if s.off { "turned off".into() } else { String::new() },
+        ..Named::default()
     })
     .collect()
 }
@@ -718,39 +841,31 @@ pub fn skills(kind_name: &str, folder: &Path, own: &Path) -> Vec<Named> {
 /// commands themselves are not shown.
 pub fn hooks(kind_name: &str, folder: &Path, own: &Path) -> Vec<Named> {
     let mut found = Vec::new();
-    // Each event in a file's "hooks", Claude Code's shape, which Grok Build reads too.
-    let mut read = |whose: &'static str, file: &Path| {
-        let Some(Value::Object(events)) = std::fs::read_to_string(file)
-            .ok()
-            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-            .and_then(|s| s.get("hooks").cloned())
-        else {
-            return;
-        };
-        for (event, groups) in events {
-            let n: usize = groups
-                .as_array()
-                .map(|g| g.iter().map(|m| m["hooks"].as_array().map_or(0, |h| h.len())).sum())
-                .unwrap_or(0);
-            let what = match n {
-                1 => "runs 1 command".to_string(),
-                n => format!("runs {n} commands"),
-            };
-            found.push(Named { name: shown_name(&event), whose, what });
-        }
+    let json = |file: &Path| -> Option<Value> {
+        serde_json::from_str::<Value>(&std::fs::read_to_string(file).ok()?).ok()?.get("hooks").cloned()
     };
     match kind_name {
         "Claude Code" => {
             let claude = folder.join(".claude");
-            read("its own folder", &own.join("settings.json"));
-            read("this project", &claude.join("settings.json"));
-            read("this project, this machine only", &claude.join("settings.local.json"));
+            hook_events(&mut found, "its own folder", false, json(&own.join("settings.json")));
+            if !same_dir(&claude, own) {
+                for (whose, file) in [
+                    ("this project", claude.join("settings.json")),
+                    ("this project, this machine only", claude.join("settings.local.json")),
+                ] {
+                    hook_events(&mut found, whose, false, json(&file));
+                }
+            }
         }
-        // Every .json file in its own hooks folder and in the project's .grok\hooks folder.
+        // Every .json file in its own hooks folder and in the project's
+        // .grok\hooks folder; a project's run only once Grok Build trusts it.
         "Grok Build" => {
-            for (whose, dir) in
-                [("its own folder", own.join("hooks")), ("this project", folder.join(".grok").join("hooks"))]
-            {
+            let waits = !grok_trusts(own, folder);
+            let mut layers = vec![("its own folder", own.join("hooks"), false)];
+            if !same_dir(&folder.join(".grok"), own) {
+                layers.push(("this project", folder.join(".grok").join("hooks"), waits));
+            }
+            for (whose, dir, waits) in layers {
                 let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
                     .map(|d| {
                         d.flatten()
@@ -761,27 +876,81 @@ pub fn hooks(kind_name: &str, folder: &Path, own: &Path) -> Vec<Named> {
                     .unwrap_or_default();
                 files.sort();
                 for file in files.iter().take(MOST_FILES) {
-                    read(whose, file);
+                    hook_events(&mut found, whose, waits, json(file));
                 }
             }
         }
+        // Its hooks.json and the [hooks] tables of its config.toml, in its own
+        // folder and in the project's .codex folder; a project's run only
+        // once Codex trusts that project.
         "Codex" => {
-            let has_notify = std::fs::read_to_string(own.join("config.toml"))
-                .ok()
-                .and_then(|t| toml::from_str::<toml::Table>(&t).ok())
-                .is_some_and(|t| t.contains_key("notify"));
-            if has_notify {
+            let settings = codex_table(&own.join("config.toml"));
+            if settings.as_ref().is_some_and(|t| t.contains_key("notify")) {
                 found.push(Named {
                     name: "notify".to_string(),
                     whose: "its own folder",
                     what: "runs a program when a turn ends".to_string(),
+                    ..Named::default()
                 });
+            }
+            let waits = !codex_trusts(settings.as_ref(), folder);
+            let mut layers = vec![("its own folder", own.to_path_buf(), false)];
+            if !is_home_folder(folder) {
+                layers.push(("this project", folder.join(".codex"), waits));
+            }
+            for (whose, dir, waits) in layers {
+                hook_events(&mut found, whose, waits, json(&dir.join("hooks.json")));
+                let inline = codex_table(&dir.join("config.toml")).and_then(|mut t| t.remove("hooks"));
+                hook_events(&mut found, whose, waits, inline.and_then(|h| serde_json::to_value(h).ok()));
             }
         }
         _ => {}
     }
     found.truncate(MOST_FILES);
     found
+}
+
+/// Each event in a set of hooks, as Claude Code, Codex and Grok Build all
+/// shape them: an event, its matcher groups, and the commands in each.
+fn hook_events(found: &mut Vec<Named>, whose: &'static str, waits_for_trust: bool, hooks: Option<Value>) {
+    let Some(Value::Object(events)) = hooks else { return };
+    for (event, groups) in events {
+        let n: usize = groups
+            .as_array()
+            .map(|g| g.iter().map(|m| m["hooks"].as_array().map_or(0, |h| h.len())).sum())
+            .unwrap_or(0);
+        let what = match n {
+            1 => "runs 1 command".to_string(),
+            n => format!("runs {n} commands"),
+        };
+        found.push(Named { name: shown_name(&event), whose, what, waits_for_trust });
+    }
+}
+
+/// A Codex settings file as a table, where it is one.
+fn codex_table(file: &Path) -> Option<toml::Table> {
+    toml::from_str(&std::fs::read_to_string(file).ok()?).ok()
+}
+
+/// Whether Codex's settings trust `folder` or a folder above it, as its
+/// `[projects.'<folder>'] trust_level = "trusted"` says.
+fn codex_trusts(settings: Option<&toml::Table>, folder: &Path) -> bool {
+    trusts(settings, "projects", "trust_level", "trusted".into(), folder)
+}
+
+/// Whether a settings table's `[<section>.'<folder>'] <key> = <want>` names
+/// `folder` or a folder above it.
+fn trusts(
+    settings: Option<&toml::Table>,
+    section: &str,
+    key: &str,
+    want: toml::Value,
+    folder: &Path,
+) -> bool {
+    let Some(toml::Value::Table(listed)) = settings.and_then(|t| t.get(section)) else { return false };
+    listed.iter().any(|(path, entry)| {
+        entry.get(key) == Some(&want) && folder.ancestors().any(|dir| same_folder(path, dir))
+    })
 }
 
 /// Its scheduled or automated tasks: Claude Code's own scheduled tasks, and
@@ -791,31 +960,31 @@ pub fn tasks(kind_name: &str, folder: &Path, own: &Path) -> Vec<Named> {
     if kind_name == "Claude Code" {
         for task in folders_in(&own.join("scheduled-tasks")) {
             let name = task.file_name().map(|n| shown_name(&n.to_string_lossy())).unwrap_or_default();
-            found.push(Named { name, whose: "its own folder", what: "a scheduled task".to_string() });
+            found.push(Named {
+                name,
+                whose: "its own folder",
+                what: "a scheduled task".to_string(),
+                ..Named::default()
+            });
         }
     }
     let flows = folder.join(".github").join("workflows");
     for f in files_in(&flows, "yml").into_iter().chain(files_in(&flows, "yaml")) {
         let name = f.file_name().map(|n| shown_name(&n.to_string_lossy())).unwrap_or_default();
-        found.push(Named { name, whose: "this project", what: "a GitHub workflow".to_string() });
+        found.push(Named {
+            name,
+            whose: "this project",
+            what: "a GitHub workflow".to_string(),
+            ..Named::default()
+        });
     }
     found.truncate(MOST_FILES);
     found
 }
 
-/// Its own folder: CLAUDE_CONFIG_DIR or ~/.claude; CODEX_HOME or ~/.codex.
+/// Its own folder, as its row in the table of kinds names it.
 fn own_folder(kind_name: &str) -> Option<PathBuf> {
-    let (var, dir) = match kind_name {
-        "Claude Code" => ("CLAUDE_CONFIG_DIR", ".claude"),
-        "Codex" => ("CODEX_HOME", ".codex"),
-        _ => return None,
-    };
-    Some(
-        std::env::var_os(var)
-            .filter(|d| !d.is_empty())
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home().join(dir)),
-    )
+    crate::abilities::KINDS.iter().find(|k| k.name == kind_name)?.home()
 }
 
 fn named_json(list: &[Named]) -> Value {
@@ -1009,14 +1178,71 @@ pub fn codex(file: &Path, folder: &Path) -> Result<(Vec<Server>, Vec<String>), S
         ));
         None
     });
+    let trusted = codex_trusts(codex_table(file).as_ref(), folder);
     for (scope, servers) in [("user", user), ("project", project)] {
         for (name, entry) in servers.map(|s| s.mcp_servers).unwrap_or_default() {
             let entry = serde_json::to_value(&entry).unwrap_or(Value::Null);
-            let state = if entry["enabled"].as_bool() == Some(false) { "off" } else { "on" };
+            let state = if entry["enabled"].as_bool() == Some(false) {
+                "off"
+            } else if scope == "project" && !trusted {
+                "waits for your approval"
+            } else {
+                "on"
+            };
             found.push(server(&name, scope, state, &entry));
         }
     }
     Ok((found, notes))
+}
+
+/// Grok Build's servers: `[mcp_servers.<name>]` in its own config.toml and
+/// in this folder's `.grok/config.toml`, which it uses only once it trusts
+/// the folder. A server it lists in `disabled_mcp_servers`, or with
+/// `enabled = false`, is off. The servers it also loads from Claude Code's
+/// and Cursor's files are not listed here: their own tabs show them.
+pub fn grok(own: &Path, folder: &Path) -> Result<Vec<Server>, String> {
+    let read = |path: &Path| -> Result<Option<toml::Table>, String> {
+        match std::fs::read_to_string(path) {
+            Ok(text) => {
+                toml::from_str(&text).map(Some).map_err(|_| "it is not TOML Lillignode can read".to_string())
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(format!("it could not be opened ({})", e.kind())),
+        }
+    };
+    let user = read(&own.join("config.toml"))
+        .map_err(|why| format!("Could not read Grok Build's settings file: {why}"))?;
+    let off: Vec<String> = user
+        .as_ref()
+        .and_then(|t| t.get("disabled_mcp_servers"))
+        .and_then(|v| v.as_array())
+        .map(|a| a.iter().filter_map(|v| v.as_str()).map(str::to_string).collect())
+        .unwrap_or_default();
+    // The file Lillignode writes for its own runs of Grok Build is Lillignode's, not the person's.
+    let project = if is_home_folder(folder) || lillignode_wrote_grok_file(folder) {
+        None
+    } else {
+        read(&folder.join(".grok").join("config.toml")).unwrap_or(None)
+    };
+    let trusted = grok_trusts(own, folder);
+    let mut found = Vec::new();
+    for (scope, table) in [("user", user), ("project", project)] {
+        let Some(toml::Value::Table(servers)) = table.and_then(|mut t| t.remove("mcp_servers")) else {
+            continue;
+        };
+        for (name, entry) in servers {
+            let entry = serde_json::to_value(&entry).unwrap_or(Value::Null);
+            let state = if off.contains(&name) || entry["enabled"].as_bool() == Some(false) {
+                "off"
+            } else if scope == "project" && !trusted {
+                "waits for your approval"
+            } else {
+                "on"
+            };
+            found.push(server(&name, scope, state, &entry));
+        }
+    }
+    Ok(found)
 }
 
 /// Where Claude Code keeps its settings file.
@@ -1096,6 +1322,13 @@ fn entries(v: &Value) -> Vec<(&str, &Value)> {
 }
 
 /// Claude Code names a folder with either slash; Windows ignores case.
+/// Whether two paths name one folder, as `same_folder` compares them. A
+/// project started from a home folder has its own agent folder as its
+/// project folder, and is read once, as its own.
+fn same_dir(a: &Path, b: &Path) -> bool {
+    same_folder(&a.to_string_lossy(), b)
+}
+
 fn same_folder(key: &str, folder: &Path) -> bool {
     let norm = |s: &str| {
         let s = s.replace('\\', "/");
@@ -1352,6 +1585,36 @@ mod tests {
             names(hooks("Codex", &project, &codex_own)),
             ["notify|its own folder|runs a program when a turn ends"]
         );
+        // Codex's hooks.json and [hooks] tables, its own and the project's.
+        std::fs::write(
+            codex_own.join("hooks.json"),
+            r#"{"hooks":{"PermissionRequest":[{"hooks":[{"type":"command","command":"secret-path"}]}]}}"#,
+        )
+        .unwrap();
+        std::fs::create_dir_all(project.join(".codex")).unwrap();
+        std::fs::write(
+            project.join(".codex").join("config.toml"),
+            "[[hooks.Stop]]\n[[hooks.Stop.hooks]]\ntype = \"command\"\ncommand = \"a\"\n[[hooks.Stop.hooks]]\ntype = \"command\"\ncommand = \"b\"\n",
+        )
+        .unwrap();
+        let codex_hooks = hooks("Codex", &project, &codex_own);
+        assert_eq!(
+            names(codex_hooks.clone()),
+            [
+                "notify|its own folder|runs a program when a turn ends",
+                "PermissionRequest|its own folder|runs 1 command",
+                "Stop|this project|runs 2 commands"
+            ]
+        );
+        assert!(!format!("{codex_hooks:?}").contains("secret-path"));
+        // A project Codex does not trust has its hooks on disk, not run; once trusted (here or above), they run.
+        assert_eq!(codex_hooks.iter().map(|h| h.waits_for_trust).collect::<Vec<_>>(), [false, false, true]);
+        let trusted = format!(
+            "notify = [\"x\"]\n[projects.'{}']\ntrust_level = \"trusted\"\n",
+            root.display().to_string().replace('\\', "/")
+        );
+        std::fs::write(codex_own.join("config.toml"), trusted).unwrap();
+        assert!(hooks("Codex", &project, &codex_own).iter().all(|h| !h.waits_for_trust));
         // Grok Build: every .json file in its own hooks folder and the project's .grok\hooks folder.
         assert!(hooks("Grok Build", &project, &own).is_empty(), "none there: an empty list");
         std::fs::create_dir_all(own.join("hooks")).unwrap();
@@ -1372,6 +1635,15 @@ mod tests {
             ["PreToolUse|its own folder|runs 1 command", "Notification|this project|runs 2 commands"]
         );
         assert!(!format!("{:?}", hooks("Grok Build", &project, &own)).contains("secret-path"));
+        // A project Grok Build does not trust has its hooks on disk, not run.
+        let waiting = |l: Vec<Named>| l.iter().map(|h| h.waits_for_trust).collect::<Vec<_>>();
+        assert_eq!(waiting(hooks("Grok Build", &project, &own)), [false, true]);
+        std::fs::write(
+            own.join("trusted_folders.toml"),
+            format!("[folders.'{}']\ntrusted = true\n", project.display().to_string().replace('\\', "/")),
+        )
+        .unwrap();
+        assert_eq!(waiting(hooks("Grok Build", &project, &own)), [false, false]);
         // Grok Build's own folder is read like the others; a program Lillignode does not know: nothing guessed.
         assert_eq!(names(skills("Grok Build", &project, &own)), ["tidy|its own folder|"]);
         assert!(skills("program", &project, &own).is_empty());
@@ -1394,6 +1666,69 @@ mod tests {
                 ("a@m".to_string(), "switched on"),
                 ("b@m".to_string(), "installed, switched off"),
                 ("c@m".to_string(), "installed")
+            ]
+        );
+        let _ = std::fs::remove_dir_all(own);
+    }
+
+    #[test]
+    fn grok_plugins_are_its_own_and_a_projects_wait_for_its_trust() {
+        let root =
+            std::env::temp_dir().join(format!("lillignode-gk-plugins-{}", uuid::Uuid::new_v4().simple()));
+        let (own, project) = (root.join("own"), root.join("project"));
+        assert!(grok_plugins(&project, &own).is_empty(), "no folders: none, not an error");
+        std::fs::create_dir_all(own.join("plugins").join("deploy-tools")).unwrap();
+        std::fs::create_dir_all(own.join("plugins").join("copied-in")).unwrap();
+        std::fs::create_dir_all(project.join(".grok").join("plugins").join("team-tools")).unwrap();
+        std::fs::write(
+            own.join("config.toml"),
+            "[plugins]\nenabled = [\"deploy-tools\", \"project/9f8e/team-tools\", \"elsewhere\"]\ndisabled = [\"user/a1b2/noisy\"]\n",
+        )
+        .unwrap();
+        let shown = |l: Vec<Named>| {
+            l.into_iter()
+                .map(|n| format!("{}|{}|{}|{}", n.name, n.whose, n.what, n.waits_for_trust))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            shown(grok_plugins(&project, &own)),
+            [
+                "copied-in|its own folder|on disk, not turned on|false",
+                "deploy-tools|its own folder|turned on|false",
+                "team-tools|this project|turned on|true",
+                "elsewhere|its own folder|turned on|false",
+                "noisy|its own folder|turned off|false"
+            ]
+        );
+        // Once Grok Build trusts the project (or a folder above it), its plugins no longer wait.
+        std::fs::write(
+            own.join("trusted_folders.toml"),
+            format!("[folders.'{}']\ntrusted = true\n", root.display().to_string().replace('\\', "/")),
+        )
+        .unwrap();
+        assert!(grok_plugins(&project, &own).iter().all(|n| !n.waits_for_trust));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn codex_plugins_are_read_from_its_settings_and_its_plugin_cache() {
+        let own =
+            std::env::temp_dir().join(format!("lillignode-cx-plugins-{}", uuid::Uuid::new_v4().simple()));
+        assert!(codex_plugins(&own).is_empty(), "no folder: none, not an error");
+        let cache = own.join("plugins").join("cache").join("curated");
+        std::fs::create_dir_all(cache.join("github").join("0.1.13")).unwrap();
+        std::fs::create_dir_all(cache.join("pages")).unwrap();
+        std::fs::write(
+            own.join("config.toml"),
+            "[plugins.\"pages@curated\"]\nenabled = false\n[plugins.\"local@mine\"]\nenabled = true\n",
+        )
+        .unwrap();
+        assert_eq!(
+            codex_plugins(&own),
+            [
+                ("github@curated".to_string(), "installed"),
+                ("local@mine".to_string(), "switched on"),
+                ("pages@curated".to_string(), "installed, switched off")
             ]
         );
         let _ = std::fs::remove_dir_all(own);
@@ -1463,6 +1798,45 @@ mod tests {
         };
         assert_eq!(read(0, &check).as_deref(), Some("be brief"));
         assert_eq!(read(1, &check), None, "another place with the first one's check reads nothing");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn grok_builds_files_are_its_rule_files_and_skills() {
+        let root =
+            std::env::temp_dir().join(format!("lillignode-gk-files-{}", uuid::Uuid::new_v4().simple()));
+        let (folder, own) = (root.join("work").join("shop"), root.join("own"));
+        let write = |p: PathBuf, t: &str| {
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, t).unwrap();
+        };
+        write(folder.join("AGENTS.md"), "a");
+        write(root.join("work").join("CLAUDE.md"), "b");
+        write(folder.join(".grok").join("rules").join("style.md"), "c");
+        write(folder.join(".grok").join("rules").join("notes.txt"), "not a rule");
+        write(own.join("skills").join("tidy").join("SKILL.md"), "d");
+        write(own.join("auth.json"), "never listed");
+        let found: Vec<(&str, &str, String)> = grok_files(&folder, &own)
+            .iter()
+            .map(|f| {
+                (
+                    f.group,
+                    f.whose,
+                    f.path.strip_prefix(&root).unwrap().display().to_string().replace('\\', "/"),
+                )
+            })
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("Instructions", "this project", "work/shop/AGENTS.md".to_string()),
+                ("Instructions", "a folder above it", "work/CLAUDE.md".to_string()),
+                ("Instructions", "this project", "work/shop/.grok/rules/style.md".to_string()),
+                ("Skills", "its own folder", "own/skills/tidy/SKILL.md".to_string()),
+            ]
+        );
+        // Its own folder is known, as Claude Code's and Codex's are.
+        assert!(own_folder("Grok Build").is_some() && own_folder("program").is_none());
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -1558,6 +1932,97 @@ mod tests {
             .unwrap_err()
             .starts_with("Could not read Codex's settings file"));
         assert_eq!(codex(&dir.join("none.toml"), &dir).unwrap(), (vec![], vec![]));
+    }
+
+    #[test]
+    fn a_projects_codex_servers_wait_until_codex_trusts_that_folder() {
+        let dir = scratch("codex-trust");
+        let (own, project, sibling) =
+            (dir.join("own"), dir.join("work").join("shop"), dir.join("work").join("shopping"));
+        for d in [&own, &project.join(".codex"), &sibling] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        std::fs::write(project.join(".codex").join("config.toml"), "[mcp_servers.local]\ncommand = \"x\"\n")
+            .unwrap();
+        let state = |own_settings: &str| {
+            std::fs::write(own.join("config.toml"), own_settings).unwrap();
+            let (found, _) = codex(&own.join("config.toml"), &project).unwrap();
+            found.iter().map(|s| format!("{}|{}", s.scope, s.state)).collect::<Vec<_>>()
+        };
+        let trust = |folder: &Path| {
+            format!(
+                "[projects.'{}']\ntrust_level = \"trusted\"\n",
+                folder.display().to_string().replace('\\', "/")
+            )
+        };
+        assert_eq!(state(""), ["project|waits for your approval"], "not trusted: on disk, not run");
+        assert_eq!(
+            state(&trust(&sibling)),
+            ["project|waits for your approval"],
+            "a sibling's trust is not this folder's"
+        );
+        assert_eq!(state(&trust(&project)), ["project|on"], "trusted by its own path");
+        assert_eq!(state(&trust(&dir.join("work"))), ["project|on"], "trusted from a folder above");
+    }
+
+    #[test]
+    fn a_project_started_from_the_home_folder_lists_its_hooks_once() {
+        // Started from a home folder, a project's .claude and .grok are the agents' own folders.
+        let home = scratch("home-hooks");
+        let (claude, grok_own) = (home.join(".claude"), home.join(".grok"));
+        std::fs::create_dir_all(grok_own.join("hooks")).unwrap();
+        std::fs::create_dir_all(&claude).unwrap();
+        let one = r#"{"hooks":{"Stop":[{"hooks":[{"type":"command","command":"a"}]}]}}"#;
+        std::fs::write(claude.join("settings.json"), one).unwrap();
+        std::fs::write(grok_own.join("hooks").join("log.json"), one).unwrap();
+        for (kind, own) in [("Claude Code", &claude), ("Grok Build", &grok_own)] {
+            let found = hooks(kind, &home, own);
+            assert_eq!(found.len(), 1, "{kind}: {found:?}");
+            assert_eq!((found[0].whose, found[0].waits_for_trust), ("its own folder", false), "{kind}");
+        }
+    }
+
+    #[test]
+    fn grok_servers_are_read_from_its_files_and_a_projects_wait_for_its_trust() {
+        let dir = scratch("grok");
+        let (own, project) = (dir.join("own"), dir.join("project"));
+        std::fs::create_dir_all(project.join(".grok")).unwrap();
+        std::fs::create_dir_all(&own).unwrap();
+        assert_eq!(grok(&own, &project).unwrap(), vec![], "no files: none, not an error");
+        std::fs::write(
+            own.join("config.toml"),
+            "disabled_mcp_servers = [\"quiet\"]\n[mcp_servers.linear]\nurl = \"https://mcp.linear.app/mcp?t=sk-SECRET1\"\n[mcp_servers.quiet]\ncommand = \"npx\"\nargs = [\"sk-SECRET2\"]\n",
+        )
+        .unwrap();
+        std::fs::write(project.join(".grok").join("config.toml"), "[mcp_servers.db]\ncommand = \"pg-mcp\"\n")
+            .unwrap();
+        let found = grok(&own, &project).unwrap();
+        assert!(!format!("{found:?}").contains("SECRET"));
+        let rows: Vec<String> =
+            found.iter().map(|s| format!("{}|{}|{}|{}", s.name, s.scope, s.state, s.program)).collect();
+        assert_eq!(
+            rows,
+            [
+                "linear|user|on|mcp.linear.app",
+                "quiet|user|off|npx",
+                "db|project|waits for your approval|pg-mcp"
+            ]
+        );
+        std::fs::write(
+            own.join("trusted_folders.toml"),
+            format!("[folders.'{}']\ntrusted = true\n", project.display().to_string().replace('\\', "/")),
+        )
+        .unwrap();
+        assert_eq!(grok(&own, &project).unwrap()[2].state, "on", "trusted: its project's servers run");
+        // The file Lillignode writes for its own runs is not the person's.
+        std::fs::write(
+            project.join(".grok").join("config.toml"),
+            "# Written by Lillignode\n[mcp_servers.lillignode]\ncommand = \"x\"\n",
+        )
+        .unwrap();
+        assert_eq!(grok(&own, &project).unwrap().len(), 2);
+        std::fs::write(own.join("config.toml"), "not = [toml").unwrap();
+        assert!(grok(&own, &project).unwrap_err().starts_with("Could not read Grok Build's settings file"));
     }
 
     #[test]

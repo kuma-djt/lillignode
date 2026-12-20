@@ -157,6 +157,7 @@ pub const CODEX: Kind = Kind {
     per_use: &[],
     home: Some(("CODEX_HOME", ".codex")),
     inventory: &[
+        ("plugins", Some("/plugins")),
         ("skills", Some("/skills")),
         ("hooks", Some("/hooks")),
         ("tasks", None),
@@ -187,7 +188,13 @@ pub const GROK_BUILD: Kind = Kind {
     tokens: Some(Reader::GrokSessions),
     per_use: &[],
     home: Some(("GROK_HOME", ".grok")),
-    inventory: &[("skills", None), ("hooks", None), ("tasks", None)],
+    inventory: &[
+        ("skills", Some("/skills")),
+        ("plugins", Some("/plugins")),
+        ("hooks", Some("/hooks")),
+        ("tasks", None),
+        ("servers", Some("/mcps")),
+    ],
     // An Enter that comes while several pasted lines are still arriving is lost.
     settles_before_enter: true,
     login: None,
@@ -223,12 +230,33 @@ pub const KINDS: &[Kind] = &[CLAUDE_CODE, CODEX, GROK_BUILD];
 
 /// A kind of thing a program has none of its own of, and why: drawn as
 /// that, never as a gap in what Lillignode reads.
-const NONE_OF_ITS_OWN: &[(&str, &str, &str)] =
-    &[("Grok Build", "plugins", "Grok Build has no plugins of its own: it loads Claude Code's.")];
+const NONE_OF_ITS_OWN: &[(&str, &str, &str)] = &[(
+    "Codex",
+    "tasks",
+    "Codex's command line has no scheduled tasks of its own: the ChatGPT app runs them.",
+)];
+
+/// A kind of thing a program has, kept where Lillignode cannot read it, and
+/// why: drawn beside what is read, so a list is never taken as all of them.
+const KEPT_UNREAD: &[(&str, &str, &str)] = &[(
+    "Grok Build",
+    "tasks",
+    "Grok Build keeps its own scheduled tasks (/loop) inside its background service, in no file Lillignode reads: Ctrl+G in its pane lists them.",
+)];
+
+/// The words a table of notes holds for one program's section, if any.
+fn note(table: &[(&str, &str, &'static str)], kind_name: &str, section: &str) -> Option<&'static str> {
+    table.iter().find(|(k, s, _)| *k == kind_name && *s == section).map(|(_, _, why)| *why)
+}
 
 /// Why `kind_name` has no `section` of its own, where it has none.
 pub fn none_of_its_own(kind_name: &str, section: &str) -> Option<&'static str> {
-    NONE_OF_ITS_OWN.iter().find(|(k, s, _)| *k == kind_name && *s == section).map(|(_, _, why)| *why)
+    note(NONE_OF_ITS_OWN, kind_name, section)
+}
+
+/// Why some of `kind_name`'s `section` cannot be read, where that is known.
+pub fn kept_unread(kind_name: &str, section: &str) -> Option<&'static str> {
+    note(KEPT_UNREAD, kind_name, section)
 }
 
 /// Every section an inventory shows, in order, read or not.
@@ -428,6 +456,15 @@ pub mod tests {
         // Without its row it is a plain program, offered nothing.
         assert_eq!(row_in(KINDS, AgentKind::Program, "pebble").name, "program");
         assert_eq!(PROGRAM.to_json()["model"]["at_start"], false);
+        // Each program's own screen for each part of its setup, where it has one.
+        let commands = |k: &Kind| {
+            k.inventory.iter().filter_map(|(id, cmd)| cmd.map(|c| format!("{id} {c}"))).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            commands(&GROK_BUILD),
+            ["skills /skills", "plugins /plugins", "hooks /hooks", "servers /mcps"]
+        );
+        assert_eq!(commands(&CODEX), ["plugins /plugins", "skills /skills", "hooks /hooks", "servers /mcp"]);
         // What the page offers Claude Code comes from its row too.
         let cc = CLAUDE_CODE.to_json();
         assert_eq!(
