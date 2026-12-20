@@ -785,6 +785,10 @@ pub struct Engine<B: AgentBackend> {
     /// turn each agent was last found so (see `tend_codex_runs`).
     codex_read: Option<std::time::Instant>,
     codex_turns: std::collections::HashMap<AgentKey, String>,
+    /// The model each Codex agent's screen shows it runs now, and when the screens were last read
+    /// for it (see `tend_codex_screens`).
+    codex_shown: std::collections::HashMap<AgentKey, String>,
+    codex_shown_read: Option<std::time::Instant>,
     /// The folder the crew's file is written in, while the connector is on.
     connector: Option<std::path::PathBuf>,
     crew_written: Option<std::time::Instant>,
@@ -896,6 +900,8 @@ impl<B: AgentBackend> Engine<B> {
             log_read: None,
             log_turns: std::collections::HashMap::new(),
             codex_read: None,
+            codex_shown: std::collections::HashMap::new(),
+            codex_shown_read: None,
             codex_turns: std::collections::HashMap::new(),
             connector: None,
             crew_written: None,
@@ -1822,6 +1828,30 @@ impl<B: AgentBackend> Engine<B> {
         if let Some(home) = crate::abilities::CODEX.home() {
             self.take_codex_runs(&home);
         }
+    }
+
+    /// Reads what each Codex agent's screen shows it runs now, hub or no hub (a model picked in its
+    /// own /model is not in its options), at most once every `LOG_EVERY`: a copy of state is made
+    /// far more often than that, and reading a whole screen is the costly part.
+    fn tend_codex_screens(&mut self, clock: std::time::Instant) {
+        if self.codex_shown_read.is_some_and(|at| clock.duration_since(at) < LOG_EVERY) {
+            return;
+        }
+        self.codex_shown_read = Some(clock);
+        self.codex_shown = self
+            .ws
+            .entries()
+            .iter()
+            .filter(|e| e.is_running())
+            .filter(|e| {
+                crate::abilities::read_as(e.kind(), &e.saved.command).model_runs
+                    == Some(Reader::CodexSessions)
+            })
+            .filter_map(|e| {
+                crate::hub::codex_screen_model(&e.term.screen().contents(), &e.saved.folder)
+                    .map(|m| (e.key(), m))
+            })
+            .collect();
     }
 
     fn take_codex_runs(&mut self, home: &std::path::Path) {
@@ -2872,6 +2902,7 @@ impl<B: AgentBackend> Engine<B> {
         self.tend_hub(std::time::Instant::now());
         self.tend_logs(std::time::Instant::now());
         self.tend_codex_runs(std::time::Instant::now());
+        self.tend_codex_screens(std::time::Instant::now());
         self.tend_enters(std::time::Instant::now());
         self.tend_trust(std::time::Instant::now());
         self.tend_choices(std::time::Instant::now());
@@ -3003,11 +3034,9 @@ impl<B: AgentBackend> Engine<B> {
         if let Some(model) = live {
             return Some((model, "its status line"));
         }
-        // What Codex shows it runs now, hub or no hub: a model picked in its own /model is not in its options.
-        if crate::abilities::read_as(e.kind(), &e.saved.command).model_runs == Some(Reader::CodexSessions) {
-            if let Some(m) = crate::hub::codex_screen_model(&e.term.screen().contents(), &e.saved.folder) {
-                return Some((m, "its own screen"));
-            }
+        // What Codex shows it runs now, as read last (`tend_codex_screens`).
+        if let Some(m) = self.codex_shown.get(&e.key()) {
+            return Some((m.clone(), "its own screen"));
         }
         if let Some(m) = self.hub.as_ref().and_then(|h| h.models.get(&e.key())) {
             return Some(m.clone());
@@ -5068,9 +5097,19 @@ mod tests {
             )
         };
         e.ws.handle(AgentEvent::Output(AgentId(1), footer("GPT-6-Luna").into_bytes()));
+        // Its screen is read at most once a second, not on every copy.
+        let start = std::time::Instant::now() + LOG_EVERY;
+        e.tend_codex_screens(start);
         assert_eq!(model(&e), Some(("GPT-6-Luna".into(), "its own screen")));
         let changed = "\x1b[2J\x1b[H\u{2022} Model changed to gpt-5.6-luna medium\r\n\r\n  Skills\r\n";
         e.ws.handle(AgentEvent::Output(AgentId(1), changed.as_bytes().to_vec()));
+        e.tend_codex_screens(start + Duration::from_millis(500));
+        assert_eq!(
+            model(&e),
+            Some(("GPT-6-Luna".into(), "its own screen")),
+            "not read again within a second"
+        );
+        e.tend_codex_screens(start + LOG_EVERY);
         assert_eq!(
             model(&e),
             Some(("gpt-5.6-luna".into(), "its own screen")),
