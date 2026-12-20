@@ -1,0 +1,58 @@
+/* Lillignode's shared tokens: the page and the hub both load this file first, and neither names a
+   colour, length, curve, depth or type size of its own that is here. One meaning per colour: copper for
+   the mark and the one primary action, orange only for Needs you, teal only for Working and the keyboard's
+   outline. Everything else is cream at an opacity. */
+:root{
+  color-scheme:dark;
+  /* colour */
+  --ground:#111214; --deep:#0C0D0E; --rgb:236,236,238; --text:#ECECEE;
+  --copper:#C17B3E; --orange:#E39A55; --teal:#4FB3A5; --focus:var(--teal);
+  --line:rgba(var(--rgb),.08); --line2:rgba(var(--rgb),.14); --hover:rgba(var(--rgb),.04); --sel:rgba(var(--rgb),.075);
+  --faint:rgba(var(--rgb),.06); --muted:rgba(var(--rgb),.6); --dim:rgba(var(--rgb),.4);
+
+  /* depth: the page in layers. The sunk layer holds lists and screens, the ground holds the page,
+     raised surfaces hold what can be acted on, and what floats over the page sits highest. A surface is
+     cream at an opacity over the ground, so no new colour comes in. */
+  --surface-sunk:var(--deep);
+  --surface-0:var(--ground);
+  --surface-1:rgba(var(--rgb),.025);
+  --surface-2:rgba(var(--rgb),.045);
+  --surface-float:#17181B;
+  /* Each depth is a top edge that catches the light and a soft shadow under it, offset down. */
+  --depth-1:inset 0 1px 0 rgba(var(--rgb),.05),0 1px 2px rgba(0,0,0,.32),0 4px 12px rgba(0,0,0,.16);
+  --depth-2:inset 0 1px 0 rgba(var(--rgb),.06),0 2px 6px rgba(0,0,0,.36),0 12px 32px rgba(0,0,0,.36);
+  --depth-3:inset 0 1px 0 rgba(var(--rgb),.07),0 4px 12px rgba(0,0,0,.4),0 24px 64px rgba(0,0,0,.55);
+  --scrim:rgba(0,0,0,.5);
+
+  /* space and shape */
+  --s1:4px; --s2:8px; --s3:12px; --s4:16px; --s5:24px; --s6:32px; --r-sm:6px; --r-md:8px; --r-lg:12px;
+
+  /* type: one family for words, one for an agent's screen; five sizes */
+  --ui:"Segoe UI Variable Text","Segoe UI Variable","Segoe UI",system-ui,sans-serif;
+  --mono:"Cascadia Mono","Cascadia Code",Consolas,monospace;
+  --t-xs:11px; --t-sm:12px; --t-md:13px; --t-lg:14px; --t-xl:20px;
+  --lh-xs:16px; --lh-sm:18px; --lh-md:20px; --lh-xl:28px;
+  --xs:400 var(--t-xs)/var(--lh-xs) var(--ui); --sm:400 var(--t-sm)/var(--lh-sm) var(--ui);
+
+  /* motion. Every length and curve the page and the hub move by, named once; the page's script reads
+     them here too. The curves ease out and never overshoot. Reduced motion turns every one off. */
+  --ease:cubic-bezier(.2,.8,.2,1);          /* arriving: quick, then settling */
+  --ease-move:cubic-bezier(.3,.7,.25,1);    /* moving from one place to another */
+  --ease-out:cubic-bezier(.4,0,1,1);        /* leaving: gathers speed as it goes */
+  --d-press:80ms;     /* a press felt under the finger */
+  --d-quick:120ms;    /* a hover, a switch, a colour */
+  --d-leave:140ms;    /* what goes: always quicker than what comes */
+  --d-swap:180ms;     /* one view in place of another */
+  --d-enter:220ms;    /* a part shown: a sheet, a section, a row */
+  --d-move:260ms;     /* a card or row going from where it was to where it goes */
+  --d-land:320ms;     /* finished work landing: the page's one signature motion */
+  --d-settle:1600ms;  /* ... and settling to the card's own look */
+  --rise:6px;         /* how far a part shown rises into place */
+  /* The Board's named motions, kept by these names for the page's checks and script. */
+  --m-curve:var(--ease);
+  --m-land:var(--d-land); --m-settle:var(--d-settle); --m-tick:260ms; --m-swap:var(--d-swap);
+  --m-flash:900ms; --m-spin:1.2s;
+}
+@media (prefers-reduced-motion:reduce){
+  *:not(.bar){animation:none!important;transition:none!important}
+}
