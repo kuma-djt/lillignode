@@ -244,6 +244,7 @@ const KEPT_UNREAD: &[(&str, &str, &str)] = &[(
     "Grok Build keeps its own scheduled tasks (/loop) inside its background service, in no file Lillignode reads: Ctrl+G in its pane lists them.",
 )];
 
+/// The words a table of notes holds for one program's section, if any.
 fn note(table: &[(&str, &str, &'static str)], kind_name: &str, section: &str) -> Option<&'static str> {
     table.iter().find(|(k, s, _)| *k == kind_name && *s == section).map(|(_, _, why)| *why)
 }
