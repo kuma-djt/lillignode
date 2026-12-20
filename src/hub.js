@@ -412,7 +412,8 @@
     return ids.map(({ id, title }) => {
       const parts = invs.map((inv) => ({ agent: state.agents.find((a) => a.key === inv.agent), s: inv.sections.find((x) => x.id === id) })).filter((x) => x.s);
       const known = parts.filter((x) => !x.s.problem), unknown = parts.length - known.length;
-      const ownless = known.filter((x) => x.s.state === "none_of_its_own");
+      // A note per kind, said even beside what is read: what its program has none of, and what it keeps unread.
+      const ownless = known.filter((x) => x.s.none_of_its_own), unread = known.filter((x) => x.s.kept_unread);
       // A thing two seats both have is one row.
       const things = new Map();
       for (const { agent: a, s } of known) for (const i of s.items) {
@@ -421,7 +422,7 @@
       }
       const shown = [...things.values()].filter(({ i }) => itemMatches(i)), total = things.size;
       if (find && !shown.length) return null;
-      const n = find ? shown.length + " of " + total : unknown && !total ? "?" : ownless.length === parts.length ? "none" : total + (unknown ? "+?" : "");
+      const n = find ? shown.length + " of " + total : unknown && !total ? "?" : ownless.length === parts.length && !total ? "none" : total + (unknown || unread.length ? "+?" : "");
       const src = [...new Set(parts.map((x) => x.s.read_from).filter(Boolean))].join(" · ");
       const cmd = one && ((kindOf(one).inventory || []).find((x) => x.id === id) || {}).command, acts = [];
       if (cmd && one.running && state.typing) { const b = h("button", "cmd", cmd); b.type = "button"; b.title = "Types " + cmd + " into " + one.name + "'s pane"; b.addEventListener("click", () => sendTo(one, { text: cmd }, "Typing " + cmd + " into " + one.name + "'s pane.", "type " + cmd)); acts.push(b); }
@@ -454,8 +455,9 @@
         if (waiting) out.push(stateLine("trust", "Waits for trust:", waiting + (waiting === 1 ? " is" : " are") + " on disk, and " + (waiting === 1 ? "its" : "their") + " program runs " + (waiting === 1 ? "it" : "them") + " only once you say so in that program."));
         // One kind, so one reason for every seat here.
         if (ownless.length) out.push(stateLine("ownless", "Has none of its own.", ownless[0].s.none_of_its_own));
+        if (unread.length) { const r = h("div", "st cant"); r.dataset.state = "cant"; r.append(h("b", "", "Can't read all of them."), unknownWord(unread[0].s.kept_unread)); out.push(r); }
         // One state for what is not listed: a seat that cannot be read leaves "none found" untrue.
-        if (!unknown && !shown.length && !find && known.length > ownless.length && !total) out.push(stateLine("none", "None found.", ""));
+        if (!unknown && !unread.length && !shown.length && !find && known.length > ownless.length && !total) out.push(stateLine("none", "None found.", ""));
         if (unknown) { const r = h("div", "st cant"); r.dataset.state = "cant"; r.append(h("b", "", "Can't read."), unknownWord(help)); out.push(r); }
         return out;
       }, { acts, help });

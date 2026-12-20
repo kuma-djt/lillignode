@@ -136,6 +136,9 @@ pub struct Section {
     pub problem: Option<String>,
     /// Why the program has none of this kind of its own, where that is known.
     pub none_of_its_own: Option<&'static str>,
+    /// Why some of what the program has here is kept where Lillignode cannot
+    /// read it, beside the items that are read.
+    pub kept_unread: Option<&'static str>,
 }
 
 impl Section {
@@ -976,14 +979,14 @@ fn inventory_in(
         .iter()
         .map(|&(id, title, read_from)| {
             let none_of_its_own = crate::abilities::none_of_its_own(kind_name, id);
-            match read(id) {
-                Ok(items) => Section { id, title, items, read_from, problem: None, none_of_its_own },
+            let kept_unread = crate::abilities::kept_unread(kind_name, id);
+            let (items, problem) = match read(id) {
+                Ok(items) => (items, None),
                 // A kind it has none of is not a gap in what Lillignode reads.
-                Err(_) if none_of_its_own.is_some() => {
-                    Section { id, title, items: Vec::new(), read_from, problem: None, none_of_its_own }
-                }
-                Err(problem) => Section { id, title, items: Vec::new(), read_from, problem, none_of_its_own },
-            }
+                Err(_) if none_of_its_own.is_some() => (Vec::new(), None),
+                Err(problem) => (Vec::new(), problem),
+            };
+            Section { id, title, items, read_from, problem, none_of_its_own, kept_unread }
         })
         .collect()
 }
@@ -1025,7 +1028,7 @@ pub fn to_json(hub: &HubCopy) -> Value {
             "agent": agent,
             "sections": inv.iter().map(|s| json!({
                 "id": s.id, "title": s.title, "read_from": s.read_from, "problem": s.problem,
-                "state": s.state(), "none_of_its_own": s.none_of_its_own,
+                "state": s.state(), "none_of_its_own": s.none_of_its_own, "kept_unread": s.kept_unread,
                 "count": s.problem.is_none().then_some(s.items.len()),
                 "items": s.items.iter().map(|i| json!({
                     "name": i.name, "whose": i.whose, "what": i.what, "tag": i.tag,
@@ -1547,6 +1550,11 @@ mod tests {
         // Codex's plugins are read from its own folder like Claude Code's: none there, none found.
         let codex = inventory_in(&crate::abilities::CODEX, &folder, own.clone(), None);
         assert_eq!(codex[1].state(), "none_found", "{:?}", codex[1].problem);
+        // A program's own words for what it has none of, and for what it keeps where Lillignode cannot read.
+        assert_eq!(codex[4].state(), "none_of_its_own");
+        assert!(codex[4].none_of_its_own.unwrap().contains("ChatGPT app"));
+        assert!(grok[4].kept_unread.unwrap().contains("Ctrl+G"), "said beside what is read");
+        assert_eq!(grok[4].state(), "none_found", "its workflows are still read");
         std::fs::create_dir_all(folder.join(".github").join("workflows")).unwrap();
         std::fs::write(folder.join(".github").join("workflows").join("ci.yml"), "on: push").unwrap();
         std::fs::create_dir_all(folder.join(".grok").join("skills").join("ship")).unwrap();

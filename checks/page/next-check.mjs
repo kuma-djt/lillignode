@@ -2595,24 +2595,39 @@ await test("listed: Codex offers the models its own list names, by the names it 
 });
 // Every row keeps its tag, and a section's four states read apart: can't read, none found, has none of its own, waits for trust.
 await test("skillstates: rows keep their tags, and can't read, none found, none of its own and waits for trust are worded apart", async () => {
-  const stage = { agents: { b: { kind_name: "Grok Build" } },
+  const stage = { agents: { b: { kind_name: "Codex" } },
     hub: { cost_on: true, plans: [], projects: [], inventories: [{ agent: "b", sections: [
-      { id: "plugins", title: "Plugins", read_from: "", problem: null, count: 0, items: [], state: "none_of_its_own", none_of_its_own: "Grok Build has no plugins of its own: it loads Claude Code's." },
+      { id: "plugins", title: "Plugins", read_from: "", problem: "Its settings file could not be read.", count: null, items: [], state: "cant_read" },
       { id: "skills", title: "Skills", read_from: "its skills folders", problem: null, count: 2, state: "read", items: [{ name: "tidy", whose: "this project", what: "", tag: "This project" }, { name: "wide", whose: "its own folder", what: "", tag: "Everywhere" }] },
       { id: "hooks", title: "Hooks", read_from: "", problem: null, count: 0, items: [], state: "none_found" },
       { id: "servers", title: "Tool servers", read_from: "", problem: null, count: 1, state: "waits_for_trust", items: [{ name: "docs", whose: "this project", what: "waits for your approval", tag: "This project", waits_for_trust: true }] },
-      { id: "tasks", title: "Scheduled tasks", read_from: "", problem: "Its tasks file could not be read.", count: null, items: [], state: "cant_read" }] }] } };
+      { id: "tasks", title: "Scheduled tasks", read_from: "", problem: null, count: 0, items: [], state: "none_of_its_own", none_of_its_own: "Codex's command line has no scheduled tasks of its own: the ChatGPT app runs them." }] }] } };
   await ev(`sessionStorage.setItem('patch', ${JSON.stringify(JSON.stringify(stage))})`);
-  await hubAt(1440, "?tab=Grok%20Build");
+  await hubAt(1440, "?tab=Codex");
   const r = await ev(`(() => { const part = (id) => document.querySelector('[data-section=inv-' + id + ']');
     const st = (id) => [...(part(id) || document).querySelectorAll('[data-state]')].map((x) => x.dataset.state + ':' + x.innerText.replace(/\\s+/g, ' ').trim());
     return { tags: [...document.querySelectorAll('#right .it .tag')].map((t) => t.textContent), plugins: st('plugins'), hooks: st('hooks'), servers: st('servers'), tasks: st('tasks') }; })()`);
   await picture("skill-states-1440.png");
   await ev(`sessionStorage.removeItem('patch')`); await backToPage();
   const good = JSON.stringify([...r.tags].sort()) === '["Everywhere","This project","This project","Waits for trust"]'
-    && r.plugins.length === 1 && /^ownless:Has none of its own\. .*no plugins of its own/.test(r.plugins[0])
+    && r.tasks.length === 1 && /^ownless:Has none of its own\. .*no scheduled tasks of its own/.test(r.tasks[0])
     && JSON.stringify(r.hooks) === '["none:None found."]' && r.servers.length === 1 && /^trust:Waits for trust:/.test(r.servers[0])
-    && r.tasks.length === 1 && /^cant:Can't read\./.test(r.tasks[0]) && !/from \./.test(r.tasks[0]);
+    && r.plugins.length === 1 && /^cant:Can't read\./.test(r.plugins[0]) && !/from \./.test(r.plugins[0]);
+  return [good, JSON.stringify(r)];
+});
+// What a program keeps where Lillignode cannot read it is said beside what is read, so a list is never taken as all.
+await test("keptunread: a section with things read and things kept unread lists the first and says Can't read all of them", async () => {
+  const stage = { agents: { b: { kind_name: "Grok Build" } },
+    hub: { cost_on: true, plans: [], projects: [], inventories: [{ agent: "b", sections: [
+      { id: "tasks", title: "Scheduled tasks", read_from: "", problem: null, count: 1, state: "read", kept_unread: "Grok Build keeps its own scheduled tasks (/loop) inside its background service, in no file Lillignode reads: Ctrl+G in its pane lists them.",
+        items: [{ name: "ci.yml", whose: "this project", what: "a GitHub workflow", tag: "This project" }] }] }] } };
+  await ev(`sessionStorage.setItem('patch', ${JSON.stringify(JSON.stringify(stage))})`);
+  await hubAt(1440, "?tab=Grok%20Build");
+  const r = await ev(`(() => { const part = document.querySelector('[data-section=inv-tasks]');
+    return { rows: [...part.querySelectorAll('.it .nm')].map((x) => x.textContent), n: (part.querySelector('.sh .n') || {}).textContent,
+      st: [...part.querySelectorAll('[data-state]')].map((x) => x.dataset.state + ':' + x.innerText.replace(/\\s+/g, ' ').trim()) }; })()`);
+  await ev(`sessionStorage.removeItem('patch')`); await backToPage();
+  const good = JSON.stringify(r.rows) === '["ci.yml"]' && r.n === "1+?" && r.st.length === 1 && /^cant:Can't read all of them\..*Ctrl\+G/.test(r.st[0]);
   return [good, JSON.stringify(r)];
 });
 // Two seats of one kind, one whose hooks and tool servers read none and one whose cannot be read: each

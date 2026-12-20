@@ -230,11 +230,32 @@ pub const KINDS: &[Kind] = &[CLAUDE_CODE, CODEX, GROK_BUILD];
 
 /// A kind of thing a program has none of its own of, and why: drawn as
 /// that, never as a gap in what Lillignode reads.
-const NONE_OF_ITS_OWN: &[(&str, &str, &str)] = &[];
+const NONE_OF_ITS_OWN: &[(&str, &str, &str)] = &[(
+    "Codex",
+    "tasks",
+    "Codex's command line has no scheduled tasks of its own: the ChatGPT app runs them.",
+)];
+
+/// A kind of thing a program has, kept where Lillignode cannot read it, and
+/// why: drawn beside what is read, so a list is never taken as all of them.
+const KEPT_UNREAD: &[(&str, &str, &str)] = &[(
+    "Grok Build",
+    "tasks",
+    "Grok Build keeps its own scheduled tasks (/loop) inside its background service, in no file Lillignode reads: Ctrl+G in its pane lists them.",
+)];
+
+fn note(table: &[(&str, &str, &'static str)], kind_name: &str, section: &str) -> Option<&'static str> {
+    table.iter().find(|(k, s, _)| *k == kind_name && *s == section).map(|(_, _, why)| *why)
+}
 
 /// Why `kind_name` has no `section` of its own, where it has none.
 pub fn none_of_its_own(kind_name: &str, section: &str) -> Option<&'static str> {
-    NONE_OF_ITS_OWN.iter().find(|(k, s, _)| *k == kind_name && *s == section).map(|(_, _, why)| *why)
+    note(NONE_OF_ITS_OWN, kind_name, section)
+}
+
+/// Why some of `kind_name`'s `section` cannot be read, where that is known.
+pub fn kept_unread(kind_name: &str, section: &str) -> Option<&'static str> {
+    note(KEPT_UNREAD, kind_name, section)
 }
 
 /// Every section an inventory shows, in order, read or not.
