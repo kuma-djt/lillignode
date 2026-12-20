@@ -2379,7 +2379,8 @@ await test("tabs: one equal tab per program, in the order added, with its seats,
     await pickTab(kind);
     out.pages[kind] = await ev(`({ sections: [...document.querySelectorAll('#right section.sec')].filter((s) => s.dataset.section !== 'files').map((s) => s.dataset.section).sort(),
       first: [...document.querySelectorAll('#right .mcol')].map((c) => c.querySelector('section').dataset.section), seats: [...document.querySelectorAll('.seat .nm')].map((x) => x.textContent),
-      skills: [...document.querySelectorAll('[data-section=inv-skills] .it .nm')].map((x) => x.textContent), href: location.search })`);
+      skills: [...document.querySelectorAll('[data-section=inv-skills] .it .nm')].map((x) => x.textContent), href: location.search,
+      looked: [...document.querySelectorAll('.ub .looked')].map((x) => x.textContent), usage: [...document.querySelectorAll('.ub')].map((x) => x.innerText).join(' ') })`);
     if (kind !== "Claude Code") await picture("setup-tab-" + kind.split(" ")[0].toLowerCase() + "-1440.png");
   }
   await ev("location.reload()"); await sleep(3500);
@@ -2390,7 +2391,9 @@ await test("tabs: one equal tab per program, in the order added, with its seats,
       && word(w, "Claude Code").includes(out.pages["Claude Code"].seats.length + " seats 38% left resets ") && /1 seat 45% left resets /.test(word(w, "Codex")) && /Plan: Unknown/.test(word(w, "Grok Build")) && out[w].signs[1].includes("Needs you"))
     && Object.values(out.pages).every((p) => JSON.stringify(p.sections) === JSON.stringify(["inv-hooks", "inv-plugins", "inv-servers", "inv-skills", "inv-tasks"]) && JSON.stringify(p.first) === JSON.stringify(["inv-skills", "inv-plugins", "inv-hooks"]))
     && ["claude-2", "tr"].every((n) => out.pages["Claude Code"].seats.includes(n)) && !out.pages["Claude Code"].seats.includes("ask") && JSON.stringify(out.pages["Claude Code"].skills.sort()) === '["claude-2-skills","shared-skills","tr-skills"]'
-    && JSON.stringify(out.pages["Grok Build"].seats) === '["ask"]' && out.reloaded === "Codex";
+    && JSON.stringify(out.pages["Grok Build"].seats) === '["ask"]' && out.reloaded === "Codex"
+    // Grok Build's plan is Unknown, and still says when Lillignode last looked; a plan Lillignode read says "as of" instead.
+    && out.pages["Grok Build"].looked.length > 0 && out.pages["Grok Build"].looked.every((t) => /^looked \d/.test(t)) && out.pages["Codex"].looked.length === 0;
   return [good, JSON.stringify(out)];
 });
 // Turning a skill off and on goes through a card that says the change, when, and what else it touches; Undo puts it

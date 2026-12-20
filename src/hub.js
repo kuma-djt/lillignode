@@ -94,6 +94,9 @@
     if (p.known) {
       const asof = h("span", "ago" + (isOld(p) ? " old" : "")); asof.append(svg(CLOCK), document.createTextNode("as of " + clock(p.as_of) + " · " + short(now() - p.as_of))); asof.title = "Read from " + p.read_from; head.append(asof);
       if (isOld(p)) { const re = h("button", "refresh", "Ask again"); re.type = "button"; re.addEventListener("click", () => askAgain(p)); head.append(re); }
+    } else if (state.hub && state.hub.read_at) {
+      // A plan with no report Lillignode can read still says when Lillignode last looked for one.
+      const look = h("span", "ago looked"); look.append(svg(CLOCK), document.createTextNode("looked " + clock(state.hub.read_at))); look.title = "When Lillignode last looked for " + p.kind_name + "'s plan"; head.append(look);
     }
     return head;
   }
