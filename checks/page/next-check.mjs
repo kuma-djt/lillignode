@@ -31,6 +31,14 @@ const shown = (path) => (path.toLowerCase().startsWith(homedir().toLowerCase()) 
 const pictures = resolve(process.argv[2] || join(here, "next-out"));
 const only = (process.argv[3] || "").split(",").filter(Boolean);
 mkdirSync(pictures, { recursive: true });
+// A failing check leaves its whole story in <pictures>/failed: <name>.log holds what it said, the page's
+// console and errors, and what Lillignode printed while it ran, so a check that fails only sometimes can be
+// read after the run (CI keeps the folder). failures.txt lists the failing checks' names.
+const FAILED = join(pictures, "failed");
+rmSync(FAILED, { recursive: true, force: true });
+let heard = null; // the lines heard while a check runs, or null between checks
+const say = console.log;
+console.log = (...parts) => { if (heard) heard.push(parts.join(" ")); say(...parts); };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const freePort = () => new Promise((done) => { const s = createServer(); s.listen(0, "127.0.0.1", () => { const { port } = s.address(); s.close(() => done(port)); }); });
 
@@ -120,7 +128,7 @@ for (let i = 0; i < 300 && !target; i++) { try { target = (await (await fetch(`h
 ws = new WebSocket(target.webSocketDebuggerUrl);
 await new Promise((d, f) => ((ws.onopen = d), (ws.onerror = f)));
 // An error the page throws is printed as it happens: a check that fails for it then says why.
-ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.method === "Runtime.exceptionThrown") { const d = m.params.exceptionDetails; console.log("  PAGE ERROR  " + ((d.exception && d.exception.description) || d.text).split("\n").slice(0, 3).join(" | ") + " at " + d.lineNumber + ":" + d.columnNumber); } if (m.id && pending.has(m.id)) { const p = pending.get(m.id); pending.delete(m.id); m.error ? p.f(new Error(JSON.stringify(m.error))) : p.d(m.result); } };
+ws.onmessage = (e) => { const m = JSON.parse(e.data); if (heard && m.method === "Runtime.consoleAPICalled") heard.push("  PAGE " + m.params.type + "  " + m.params.args.map((a) => a.value !== undefined ? String(a.value) : a.description || a.type).join(" ")); if (m.method === "Runtime.exceptionThrown") { const d = m.params.exceptionDetails; console.log("  PAGE ERROR  " + ((d.exception && d.exception.description) || d.text).split("\n").slice(0, 3).join(" | ") + " at " + d.lineNumber + ":" + d.columnNumber); } if (m.id && pending.has(m.id)) { const p = pending.get(m.id); pending.delete(m.id); m.error ? p.f(new Error(JSON.stringify(m.error))) : p.d(m.result); } };
 await send("Page.enable"); await send("Runtime.enable");
 await send("Emulation.setDeviceMetricsOverride", { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false });
 // Motion on, whatever this machine is set to: GitHub's Windows machines have animations off.
@@ -164,13 +172,24 @@ const away = async () => { if (await ev(`document.getElementById('term').classLi
 const results = [];
 const test = async (name, fn) => {
   if (only.length && !only.some((o) => name.startsWith(o))) return;
+  heard = [];
+  const printed = said.length, began = Date.now();
   try {
     // A check returns [true | false, detail], or [null, why] when this machine cannot give it what it checks: not run, said why.
     const [ok, detail] = await fn(); results.push([ok, name, detail]); console.log((ok === null ? "  NOT RUN " : ok ? "  ok    " : "  FAIL  ") + name + (detail ? "  (" + detail + ")" : ""));
     await picture(name.split(":")[0] + ".png");
   }
-  catch (e) { results.push([false, name, String(e)]); console.log("  FAIL  " + name + "  (" + e + ")"); }
+  catch (e) { results.push([false, name, String(e)]); console.log("  FAIL  " + name + "  (" + (e && e.stack || e) + ")"); }
+  if (results.at(-1)[0] === false) keepFailure(name, heard, said.slice(printed), Date.now() - began);
+  heard = null;
 };
+// Writes one failing check's log to FAILED and adds its name to failures.txt.
+function keepFailure(name, lines, printed, ms) {
+  mkdirSync(FAILED, { recursive: true });
+  const file = name.split(":")[0].replace(/[^\w.-]+/g, "-") + ".log";
+  writeFileSync(join(FAILED, file), [name, "took " + ms + " ms", "", "-- what the check said and the page's console --", ...lines, "", "-- what Lillignode printed meanwhile --", printed].join("\n"));
+  writeFileSync(join(FAILED, "failures.txt"), name + "\n", { flag: "a" });
+}
 
 // The first start's sheet ("What Lillignode is using") is read once and put away with Got it, as a person
 // does, before anything else is checked.
@@ -3074,6 +3093,7 @@ await test("seat: Edit on an agent renames it, keeps its instructions and remove
 
 const failed = results.filter((r) => r[0] === false).length, notRun = results.filter((r) => r[0] === null), ran = results.length - notRun.length;
 console.log((failed ? `${failed} of ${ran} failed.` : `All ${ran} passed.`) + (notRun.length ? ` ${notRun.length} not run: ${notRun.map((r) => r[1].split(":")[0]).join(", ")}.` : ""));
+if (failed) console.log(`Failed: ${results.filter((r) => r[0] === false).map((r) => r[1].split(":")[0]).join(", ")}. Each one's log is in ${FAILED}.`);
 await finish(failed || !ran ? 1 : 0);
 
 // Closes what this run opened. The browser is asked to close, so its helper processes go with it.
