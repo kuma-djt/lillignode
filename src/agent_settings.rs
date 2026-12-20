@@ -453,12 +453,36 @@ pub fn agent_files(kind_name: &str, folder: &Path) -> Vec<AgentFile> {
             let own = env_dir("CODEX_HOME").unwrap_or_else(|| home().join(".codex"));
             codex_files(folder, &own)
         }
+        "Grok Build" => match own_folder(kind_name) {
+            Some(own) => grok_files(folder, &own),
+            None => Vec::new(),
+        },
         _ => {
             let mut found = Vec::new();
             up_from(folder, &["AGENTS.md"], &mut found);
             found
         }
     }
+}
+
+/// Grok Build's: its rule files here and above (AGENTS.md, AGENT.md and
+/// Claude Code's CLAUDE.md), this project's .claude/CLAUDE.md, the rules in
+/// this project's .grok/rules, and its skills in both places.
+pub fn grok_files(folder: &Path, own: &Path) -> Vec<AgentFile> {
+    let mut found = Vec::new();
+    up_from(folder, &["AGENTS.md", "AGENT.md", "CLAUDE.md", "CLAUDE.local.md"], &mut found);
+    add(&mut found, "Instructions", "this project", folder.join(".claude").join("CLAUDE.md"));
+    add(&mut found, "Instructions", "this project", folder.join(".claude").join("CLAUDE.local.md"));
+    for f in files_in(&folder.join(".grok").join("rules"), "md") {
+        add(&mut found, "Instructions", "this project", f);
+    }
+    for (whose, base) in [("this project", folder.join(".grok")), ("its own folder", own.to_path_buf())] {
+        for skill in folders_in(&base.join("skills")) {
+            add(&mut found, "Skills", whose, skill.join("SKILL.md"));
+        }
+    }
+    found.truncate(MOST_FILES);
+    found
 }
 
 /// Claude Code's: CLAUDE.md here and above, its own CLAUDE.md, this project's
@@ -931,19 +955,9 @@ pub fn tasks(kind_name: &str, folder: &Path, own: &Path) -> Vec<Named> {
     found
 }
 
-/// Its own folder: CLAUDE_CONFIG_DIR or ~/.claude; CODEX_HOME or ~/.codex.
+/// Its own folder, as its row in the table of kinds names it.
 fn own_folder(kind_name: &str) -> Option<PathBuf> {
-    let (var, dir) = match kind_name {
-        "Claude Code" => ("CLAUDE_CONFIG_DIR", ".claude"),
-        "Codex" => ("CODEX_HOME", ".codex"),
-        _ => return None,
-    };
-    Some(
-        std::env::var_os(var)
-            .filter(|d| !d.is_empty())
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home().join(dir)),
-    )
+    crate::abilities::KINDS.iter().find(|k| k.name == kind_name)?.home()
 }
 
 fn named_json(list: &[Named]) -> Value {
@@ -1738,6 +1752,38 @@ mod tests {
         };
         assert_eq!(read(0, &check).as_deref(), Some("be brief"));
         assert_eq!(read(1, &check), None, "another place with the first one's check reads nothing");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn grok_builds_files_are_its_rule_files_and_skills() {
+        let root = std::env::temp_dir().join(format!("lillignode-gk-files-{}", uuid::Uuid::new_v4().simple()));
+        let (folder, own) = (root.join("work").join("shop"), root.join("own"));
+        let write = |p: PathBuf, t: &str| {
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(p, t).unwrap();
+        };
+        write(folder.join("AGENTS.md"), "a");
+        write(root.join("work").join("CLAUDE.md"), "b");
+        write(folder.join(".grok").join("rules").join("style.md"), "c");
+        write(folder.join(".grok").join("rules").join("notes.txt"), "not a rule");
+        write(own.join("skills").join("tidy").join("SKILL.md"), "d");
+        write(own.join("auth.json"), "never listed");
+        let found: Vec<(&str, &str, String)> = grok_files(&folder, &own)
+            .iter()
+            .map(|f| (f.group, f.whose, f.path.strip_prefix(&root).unwrap().display().to_string().replace('\\', "/")))
+            .collect();
+        assert_eq!(
+            found,
+            [
+                ("Instructions", "this project", "work/shop/AGENTS.md".to_string()),
+                ("Instructions", "a folder above it", "work/CLAUDE.md".to_string()),
+                ("Instructions", "this project", "work/shop/.grok/rules/style.md".to_string()),
+                ("Skills", "its own folder", "own/skills/tidy/SKILL.md".to_string()),
+            ]
+        );
+        // Its own folder is known, as Claude Code's and Codex's are.
+        assert!(own_folder("Grok Build").is_some() && own_folder("program").is_none());
         let _ = std::fs::remove_dir_all(&root);
     }
 
