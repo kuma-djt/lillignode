@@ -206,7 +206,7 @@ textarea.quote{width:100%;min-height:96px;resize:vertical;border-top:0;border-ri
 .note .btn.qui{height:24px;padding:0 6px;margin-left:auto}
 .board{padding-top:var(--s2)}
 .board .empty{color:var(--muted);padding:var(--s3) 0}
-.card.arrive{animation:arrive var(--d-enter) var(--ease)}
+.card.arrive{animation:arrive var(--d-enter) var(--ease) var(--wait,0ms) both}
 @keyframes arrive{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
 /* Finished work lands: it rises into its place, its ground and edge lighter at first, then settles to the
    card's own. Only the card moves; nothing is pushed while it plays. */

@@ -2147,12 +2147,13 @@ await test("swap: another agent's name fades in, the Working arc is kept, typing
 await test("flow: parts that come, go and move between redraws slide and fade by the tokens, and not at all under reduced motion", async () => {
   const run = () => ev(`(async () => { const { keep, flow } = window.LG_SIGNS, out = {};
     const root = getComputedStyle(document.documentElement), len = (n) => parseFloat(root.getPropertyValue(n));
-    const seen = (a) => ({ id: a.id, ms: Number(a.effect.getTiming().duration), props: [...new Set(a.effect.getKeyframes().flatMap((f) => Object.keys(f)).filter((x) => !['offset', 'computedOffset', 'easing', 'composite'].includes(x)))] });
+    const seen = (a) => ({ id: a.id, ms: Number(a.effect.getTiming().duration), wait: Number(a.effect.getTiming().delay), props: [...new Set(a.effect.getKeyframes().flatMap((f) => Object.keys(f)).filter((x) => !['offset', 'computedOffset', 'easing', 'composite'].includes(x)))] });
     const box = document.createElement('div'); box.style.cssText = 'position:fixed;left:0;top:0;width:200px'; document.body.append(box);
     const row = (id) => { const d = document.createElement('div'); d.dataset.id = id; d.textContent = id; d.style.height = '20px'; return d; };
     box.flow = { gone: true, enter: true, move: true };
     keep(box, ['a', 'b', 'c'].map(row));
     const b = box.querySelector('[data-id="b"]');
+    // b goes, c moves before a, d is new: b fades out, then c and a slide, then d comes in.
     keep(box, ['c', 'a', 'd'].map(row));
     const all = (e) => e.getAnimations().map(seen);
     out.leave = all(b); out.leaveReachable = !!box.querySelector('[data-id="b"]') || (b.isConnected && !b.inert);
@@ -2184,7 +2185,9 @@ await test("flow: parts that come, go and move between redraws slide and fade by
   const named = (list, len) => list.length > 0 && list.every((a) => a.ms === len);
   const [quick, leave, swap, enter, move] = on.lengths;
   const good = named(on.leave, leave) && named(on.move, move) && named(on.enter, enter) && named(on.over, enter) && named(on.out, leave)
-    && fine([...on.leave, ...on.move, ...on.enter, ...on.over, ...on.out]) && !on.leaveReachable && !on.copyReachable && on.goneAfter && on.copyGone && on.order === "cad"
+    && fine([...on.leave, ...on.move, ...on.enter, ...on.over, ...on.out])
+    // In turn, so nothing is drawn over anything else: the slide waits for the fade out, the new part for both.
+    && on.leave[0].wait === 0 && on.move.every((a) => a.wait === leave) && on.enter.every((a) => a.wait === leave + move / 2) && !on.leaveReachable && !on.copyReachable && on.goneAfter && on.copyGone && on.order === "cad"
     && off.leave.length + off.move.length + off.enter.length + off.over.length + off.out.length === 0 && off.goneAfter && off.order === "cad";
   return [good, JSON.stringify({ on, off, quick, swap })];
 });

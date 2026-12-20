@@ -1921,19 +1921,21 @@
     const view = JSON.stringify([here, rightTab, workFor, setupFor]), swapped = boardView !== null && view !== boardView;
     boardView = view;
     boardEl.flow = swapped ? null : { gone: true, move: true };
+    const emptyWas = boardEl.querySelector(":scope > p.empty");
     keepEls(boardEl, out, (n) => { if (n.nodeType === 1) for (const e of [n, ...n.querySelectorAll(".lg")]) if (e.forget) e.forget(); });
     if (main) {
       const ids = [...boardEl.querySelectorAll("[data-id]")].map((e) => e.dataset.id).join(",");
       if (ids !== cardIds) { cardIds = ids; cardsChangedAt = Date.now(); }
       // A card that is new since the last look arrives (and a gnome may pat it). Finished work lands
       // instead, the first time it is drawn loud, also when a hand-off already on the Board finishes.
+      // A card arrives, and finished work lands, alone: after anything its coming slid on the Board has
+      // reached its place, so it is never drawn over a card still on its way.
+      const sliding = boardEl.getAnimations({ subtree: true }).some((a) => a.id === "flow-move");
       for (const el of boardEl.querySelectorAll(".card[data-id]")) {
         const id = el.dataset.id, isLoud = el.classList.contains("loud");
-        if (!known.has(id)) { known.add(id); if (boardSeeded && !isLoud) playOnce(el, "arrive"); }
+        if (!known.has(id)) { known.add(id); if (boardSeeded && !isLoud) { el.style.setProperty("--wait", sliding ? "var(--d-move)" : "0ms"); playOnce(el, "arrive"); } }
         if (isLoud && !landed.has(id)) {
           landed.add(id);
-          // Finished work lands alone: after anything its arrival slid on the Board has reached its place.
-          const sliding = boardEl.getAnimations({ subtree: true }).some((a) => a.id === "flow-move");
           el.style.setProperty("--wait", sliding ? "var(--d-move)" : "0ms");
           if (boardSeeded) playOnce(el, "land");
         }
@@ -1942,6 +1944,10 @@
       if (board && state) boardSeeded = true;
     }
     if (swapped) for (const part of boardEl.children) if (!part.classList.contains("rtabs")) flow.enter(part, false, "--d-swap");
+    // "Nothing on the Board" comes in only once what left has gone and the rest has settled, so a moment
+    // between one card going and the next coming does not flash it.
+    const empty = boardEl.querySelector(":scope > p.empty");
+    if (!swapped && empty && empty !== emptyWas) flow.enter(empty, false, "--d-enter", flow.ms("--d-leave") + flow.ms("--d-move"));
     // The keyboard's card was made anew: the keyboard goes back to the same button in it, or to the card.
     if (focusId && !boardEl.contains(document.activeElement)) {
       const back = boardEl.querySelector(`[data-id="${CSS.escape(focusId)}"]`);

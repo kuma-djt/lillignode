@@ -840,6 +840,9 @@
     }, { help: "Each " + (kind === "program" ? "agent here" : tabName(kind) + " agent here") + ", its model, and what is left on its plan. Every seat has the same two model buttons; the \"?\" beside them says how Switch now works for that agent. Pick a seat to see its own things." });
     const useSec = section("usage", "Usage", "", "", usageBody, {
       help: "Each plan as its program reports it, with as many windows as it reports. The mark on a bar is how far through the window it is; hatching is use ahead of that pace. A report older than 15 minutes is faded: Ask again reads it again. Tokens are each agent's conversation as its own program counts them; programs count differently, so they are never added up. A cost in dollars shows only for a seat billed per use. Unknown is not reported, never zero." });
+    // What sits under the seats and the sections, where it is now: when a section opens or closes above
+    // it, it waits while what closed fades out, then slides to its new place.
+    const below = [$("right"), $("foot")].map((e) => [e, { at: e.getBoundingClientRect() }]);
     keep(left, [seatsSec]); keep($("foot"), [useSec]);
     // Its things in fixed columns, as many as fit. A section's column is its place in the list, so one opening
     // or closing never moves another.
@@ -857,6 +860,7 @@
     // Another tab, or a thing opened or put away: what is shown fades in in place of what was.
     const view = JSON.stringify([kind, opened && [opened.agent, opened.id]]);
     if (shownView !== null && view !== shownView) for (const part of [$("shown"), $("foot")]) flow.enter(part, false, "--d-swap");
+    else for (const [e, was] of below) flow.move(e, was, flow.ms("--d-leave"));
     shownView = view; shownKind = kind;
     const shownPane = toPane && document.querySelector(".pane .phead"); if (shownPane) { toPane = false; $("right").scrollIntoView({ block: "start" }); }
     // An open note near the left edge is moved right until it is all on screen.
