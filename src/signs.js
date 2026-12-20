@@ -57,6 +57,110 @@ window.LG_SIGNS = (() => {
     return "model not read" + (withWhy !== false && a.model_why ? ": " + a.model_why : "");
   }
 
+  // ---------- motion: from where it was to where it goes ----------
+  // The page and the hub move by one set of lengths and curves, named in tokens.css and read here.
+  // A part shown fades in and rises a little into its place. A part taken off fades out where it was,
+  // quicker than anything comes, and nothing in it can be pressed. A part the change moved slides from
+  // where it was. Only opacity and a transform play, so nothing else is pushed while they do. Under
+  // reduced motion nothing plays and every change happens at once.
+  //
+  //   flow.on()                     whether motion plays here and now
+  //   flow.enter(el, rise, length)  fade `el` in, rising unless `rise` is false
+  //   flow.places(box)              where each child of `box` is, before a change
+  //   flow.leave(el, box, was)      fade out a child taken off `box`, where `places` saw it
+  //   flow.move(el, was)            slide `el` from where `places` saw it to where it is now
+  //   flow.over(el)                 fade a sheet in and out as its `hidden` changes
+  //   flow.views(parts, watch)      fade in whichever of `parts` comes into view
+  //
+  // Each motion is a Web Animation whose id starts with "flow-", so a check can tell them from the rest.
+  const flow = (() => {
+    const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+    const root = () => getComputedStyle(document.documentElement);
+    // A length or curve token's value: "220ms" as 220, a curve as written.
+    const ms = (name) => parseFloat(root().getPropertyValue(name)) || 0;
+    const curve = (name) => root().getPropertyValue(name).trim() || "ease";
+    const on = () => !reduced.matches && typeof Element.prototype.animate === "function";
+    // Plays `frames` on `el` for the length token `len` on the curve token `ease`, or nothing when motion is off.
+    const play = (el, frames, len, ease, id, more) => {
+      if (!on() || !el.isConnected) return null;
+      const a = el.animate(frames, Object.assign({ duration: ms(len), easing: curve(ease) }, more || {}));
+      a.id = id;
+      return a;
+    };
+    // An element made a ghost: no one finds it, presses it or reads it while it fades.
+    const unname = (el) => {
+      delete el.kept;
+      for (const e of [el, ...el.querySelectorAll("[id],[data-id]")]) { e.removeAttribute("id"); e.removeAttribute("data-id"); }
+      el.inert = true; el.setAttribute("aria-hidden", "true"); el.classList.add("flow-gone");
+    };
+    const api = { on };
+    // A part shown: it fades in, rising by --rise unless `rise` is false, for the length token `len`.
+    api.enter = (el, rise = true, len = "--d-enter") =>
+      play(el, [{ opacity: 0, transform: rise ? "translateY(" + ms("--rise") + "px)" : "none" }, { opacity: 1, transform: "none" }], len, "--ease", "flow-enter");
+    // Where each part of `box` is now, to leave in place or to slide from after a change.
+    api.places = (box) => {
+      // Places are read against the box itself, so a part left behind is put back exactly there.
+      if (getComputedStyle(box).position === "static") box.style.position = "relative";
+      return new Map([...box.children].map((c) => [c, { top: c.offsetTop, left: c.offsetLeft, width: c.offsetWidth, height: c.offsetHeight, at: c.getBoundingClientRect() }]));
+    };
+    // A part taken off `box`, faded out where it was (from `places`), then gone.
+    api.leave = (el, box, was) => {
+      if (!on() || !was || !was.height) return false;
+      unname(el);
+      Object.assign(el.style, { position: "absolute", top: was.top + "px", left: was.left + "px", width: was.width + "px", height: was.height + "px", margin: "0", pointerEvents: "none", zIndex: "0" });
+      box.append(el);
+      const a = play(el, [{ opacity: 1 }, { opacity: 0, transform: "translateY(" + -ms("--rise") / 2 + "px)" }], "--d-leave", "--ease-out", "flow-leave", { fill: "forwards" });
+      if (!a) { el.remove(); return false; }
+      a.onfinish = a.oncancel = () => el.remove();
+      return true;
+    };
+    // A part the change moved: it slides from where it was, added to any motion of its own. Its box's
+    // drawn size over its laid-out size is the page's zoom, which the slide is measured in.
+    api.move = (el, was) => {
+      if (!was) return null;
+      const box = el.parentElement, scale = box.offsetHeight ? box.getBoundingClientRect().height / box.offsetHeight : 1;
+      const now = el.getBoundingClientRect(), dx = (was.at.left - now.left) / scale, dy = (was.at.top - now.top) / scale;
+      if (Math.abs(dx) < 1 && Math.abs(dy) < 1) return null;
+      return play(el, [{ transform: "translate(" + dx + "px," + dy + "px)" }, { transform: "none" }], "--d-move", "--ease-move", "flow-move", { composite: "add" });
+    };
+    // Something over the page (a sheet, a record): its ground fades in and the sheet rises into place; when
+    // it is put away it is gone at once for the keyboard and the page, and a copy of it fades out.
+    api.over = (el, sheet = ".sheet") => {
+      let shown = !el.hidden;
+      new MutationObserver(() => {
+        if (el.hidden === !shown) return;
+        shown = !el.hidden;
+        if (shown) {
+          play(el, [{ opacity: 0 }, { opacity: 1 }], "--d-enter", "--ease", "flow-over");
+          const s = el.querySelector(sheet);
+          if (s) play(s, [{ opacity: 0, transform: "translateY(" + ms("--rise") * 2 + "px) scale(.985)" }, { opacity: 1, transform: "none" }], "--d-enter", "--ease", "flow-over");
+        } else if (on()) {
+          const copy = el.cloneNode(true);
+          copy.hidden = false; unname(copy); copy.style.pointerEvents = "none";
+          document.body.append(copy);
+          const a = play(copy, [{ opacity: 1 }, { opacity: 0 }], "--d-leave", "--ease-out", "flow-over-out", { fill: "forwards" });
+          if (a) a.onfinish = a.oncancel = () => copy.remove(); else copy.remove();
+        }
+      }).observe(el, { attributes: true, attributeFilter: ["hidden"] });
+    };
+    // Parts of a page that take each other's place (Home and a project; on a phone the list, an agent and
+    // the Board): the one that comes into view fades in. `parts` are read after every change of what shows.
+    api.views = (parts, watch) => {
+      const seen = new Set(parts().filter((e) => e.getClientRects().length));
+      const look = () => {
+        for (const e of parts()) {
+          const showing = !!e.getClientRects().length;
+          if (showing && !seen.has(e)) { seen.add(e); api.enter(e, false, "--d-swap"); }
+          else if (!showing) seen.delete(e);
+        }
+      };
+      const ob = new MutationObserver(look);
+      for (const w of watch) ob.observe(w, { attributes: true, attributeFilter: ["class", "hidden"] });
+      matchMedia("(max-width: 767px)").addEventListener("change", look);
+    };
+    return api;
+  })();
+
   // ---------- keeping elements across a redraw ----------
   // The agent list's way, for any part of either page: a redraw makes its elements as before, then
   // keep() puts them in `box`, and where one would be drawn as the element already there is drawn, the
@@ -65,12 +169,19 @@ window.LG_SIGNS = (() => {
   // that differs is not replaced: it takes the new one's attributes, and its insides are kept the same
   // way. Anything else that differs is replaced whole, so a button never keeps another button's action.
   // `el.keepData` is added to how an element is drawn: the data its buttons act on. `dropped` hears of
-  // every element taken off the page or not used.
+  // every element taken off the page or not used. A box with `flow` set moves as flow() says: `gone`, a
+  // part with a name of its own that no longer is drawn fades out where it was; `enter`, a part with a new
+  // name fades in; `move`, a part kept that the change put elsewhere slides there. Parts drawn alike but
+  // with other words (an age, a count) change in place, with no motion.
   const drawnAs = (n) => (n.nodeType === 1 ? n.outerHTML + (n.keepData || "") : "#" + n.nodeType + n.data);
   const typedIn = (n) => (n.nodeType !== 1 ? "" : [...(n.matches("input,textarea,select") ? [n] : []), ...n.querySelectorAll("input,textarea,select")]
     .map((x) => (x.type === "checkbox" || x.type === "radio" ? String(x.checked) : x.value)).join("\u0001"));
   const keyOf = (n) => (n.nodeType !== 1 ? null : n.keep != null ? "k:" + n.keep : n.dataset && n.dataset.id ? "i:" + n.dataset.id : null);
   function keep(box, kids, dropped) {
+    const fl = box.flow && flow.on() ? box.flow : null;
+    const named = (k) => k && !k.startsWith("h:");
+    const was = fl ? flow.places(box) : null;
+    const before = new Set(fl ? [...box.children].filter((c) => c.kept).map((c) => c.kept.key) : []);
     const old = new Map();
     for (const c of box.childNodes) if (c.kept) old.set(c.kept.key, c);
     const used = new Set(), count = new Map();
@@ -85,6 +196,7 @@ window.LG_SIGNS = (() => {
         if (n.keep != null && o.nodeName === n.nodeName) {
           for (const at of [...o.attributes]) if (!n.hasAttribute(at.name)) o.removeAttribute(at.name);
           for (const at of [...n.attributes]) if (o.getAttribute(at.name) !== at.value) o.setAttribute(at.name, at.value);
+          if (n.flow) o.flow = n.flow;
           keep(o, [...n.childNodes], dropped);
           o.kept = { key, drawn }; o.keepData = n.keepData; used.add(o); return o;
         }
@@ -95,9 +207,21 @@ window.LG_SIGNS = (() => {
       return n;
     });
     // What is not kept goes first, so a kept part is never moved: moving it would start its motion again.
-    const stays = new Set(out);
-    for (const gone of [...box.childNodes]) if (!stays.has(gone)) { gone.remove(); if (dropped) dropped(gone); }
+    const stays = new Set(out), after = new Set(out.map((n) => n.kept && n.kept.key));
+    const ghosts = [];
+    for (const gone of [...box.childNodes]) if (!stays.has(gone)) {
+      const k = gone.kept && gone.kept.key;
+      if (fl && fl.gone && gone.nodeType === 1 && named(k) && !after.has(k) && !gone.classList.contains("flow-gone")) ghosts.push(gone);
+      gone.remove(); if (dropped) dropped(gone);
+    }
     out.forEach((n, i) => { if (box.childNodes[i] !== n) box.insertBefore(n, box.childNodes[i] || null); });
+    if (!fl) return;
+    for (const g of ghosts) flow.leave(g, box, was.get(g));
+    for (const n of out) {
+      if (n.nodeType !== 1) continue;
+      if (was.has(n)) { if (fl.move) flow.move(n, was.get(n)); }
+      else if (fl.enter && before.size && named(n.kept.key) && !before.has(n.kept.key)) flow.enter(n);
+    }
   }
-  return { C, SIGN, WORD, PROG, HAT, MARK, progOf, progOfRuns, progOfName, stateOf, useKinds, kindOf, kindNamed, kindList, runsOf, modelWord, keep };
+  return { C, SIGN, WORD, PROG, HAT, MARK, progOf, progOfRuns, progOfName, stateOf, useKinds, kindOf, kindNamed, kindList, runsOf, modelWord, keep, flow };
 })();

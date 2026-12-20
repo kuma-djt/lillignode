@@ -20,7 +20,7 @@
     const done = () => { if (!el.getAnimations().some((a) => a.playState === "running")) { el.classList.remove(cls); el.removeEventListener("animationend", done); } };
     el.addEventListener("animationend", done);
   };
-  const { C, SIGN, WORD, PROG, HAT, MARK, progOf, progOfRuns, progOfName, stateOf, useKinds, kindOf: rowOf, kindNamed, kindList, runsOf, modelWord, keep: keepEls } = window.LG_SIGNS;
+  const { C, SIGN, WORD, PROG, HAT, MARK, progOf, progOfRuns, progOfName, stateOf, useKinds, kindOf: rowOf, kindNamed, kindList, runsOf, modelWord, keep: keepEls, flow } = window.LG_SIGNS;
 
   function sign(s) { const e = h("span", "sg" + (s === "work" ? " work" : s === "start" ? " start" : "")); e.title = WORD[s]; e.append(svg(SIGN[s])); return e; }
   // A project is its full folder path, never its last name: two folders called "work" are two projects.
@@ -621,6 +621,8 @@
     }
     const shown = shownKey();
     const keep = new Set(list.map((a) => a.key));
+    // Where each row is before the change: a row the change moves slides from there, a new row fades in.
+    const was = rowsBox.children.length ? flow.places(rowsBox) : null;
     for (const [k, e] of rowEls) if (!keep.has(k)) { e.row.remove(); rowEls.delete(k); }
     list.forEach((a, i) => {
       const s = stateOf(a);
@@ -660,11 +662,16 @@
         row.title = a.label + (a.helper_of ? ", helper of " + a.helper_of : "") + ": " + (a.words || WORD[s]) + " · " + modelLine(a);
       }
       const before = prevState.get(a.key);
-      if (before && before !== s) { row.classList.remove("flash"); void row.offsetWidth; row.classList.add("flash"); }
+      if (before && before !== s) {
+        row.classList.remove("flash"); void row.offsetWidth; row.classList.add("flash");
+        // The new sign and word come in where the old ones were.
+        for (const part of row.querySelectorAll(".sg, .stw")) flow.enter(part, false, "--d-quick");
+      }
       prevState.set(a.key, s);
       // In order; a row already in its place is not moved.
       if (rowsBox.children[i] !== row) rowsBox.insertBefore(row, rowsBox.children[i] || null);
     });
+    if (was) for (const row of rowsBox.children) if (was.has(row)) flow.move(row, was.get(row)); else flow.enter(row);
     addBtn.hidden = !here;
   }
   // + Add, at the foot of the list: an agent, or a helper for the lead, in this project's folder.
@@ -916,9 +923,9 @@
       mdl, ...(pw ? [pl] : []), h("span", "grow"), st, ...(a.from_home ? [h("span", "dim home", "runs in a home folder")] : []), ...headBtns]);
     // Another agent shown: its name fades in where the last one's was. Only the name; the rest of the
     // header, the arc in it and the keys are not held. (Browsers do not play a motion on a text box's
-    // placeholder, so "Message <agent>" changes at once.)
+    // placeholder, so "Message <agent>" changes at once.) Its screen fades in with it, by the same length.
     const shownNm = chead.querySelector(".nm");
-    if (key !== swapFrom && swapFrom !== null && shownNm) playOnce(shownNm, "swap");
+    if (key !== swapFrom && swapFrom !== null && shownNm) { playOnce(shownNm, "swap"); flow.enter($("term"), false, "--m-swap"); }
     swapFrom = key;
     // A header that took two rows while the agent ran keeps them once it stops: the pane does not move.
     // (Its tallest while running, as its state words come and go.)
@@ -1886,6 +1893,7 @@
     box.append(acts, why);
     return box;
   }
+  let boardView = null;
   function drawBoard() {
     // Text being written in a card is not redrawn under the reader.
     if (boardEl.contains(document.activeElement) && /^(TEXTAREA|INPUT)$/.test(document.activeElement.tagName)) return;
@@ -1907,6 +1915,12 @@
     const out = [];
     const add = (el, data) => { if (data !== undefined) el.keepData = JSON.stringify(data); out.push(el); };
     const main = drawCards(add, scope, asking, lead, signedOut);
+    // Another view of the Board (its Done, a lead's work, a setup, another project): it fades in in place
+    // of the last, tabs kept. Within one view, a card that goes fades out where it was and the cards the
+    // change moved slide to their places.
+    const view = JSON.stringify([here, rightTab, workFor, setupFor]), swapped = boardView !== null && view !== boardView;
+    boardView = view;
+    boardEl.flow = swapped ? null : { gone: true, move: true };
     keepEls(boardEl, out, (n) => { if (n.nodeType === 1) for (const e of [n, ...n.querySelectorAll(".lg")]) if (e.forget) e.forget(); });
     if (main) {
       const ids = [...boardEl.querySelectorAll("[data-id]")].map((e) => e.dataset.id).join(",");
@@ -1921,6 +1935,7 @@
       // The first look at the Board (and the hand-offs) is what was already there: nothing arrives then.
       if (board && state) boardSeeded = true;
     }
+    if (swapped) for (const part of boardEl.children) if (!part.classList.contains("rtabs")) flow.enter(part, false, "--d-swap");
     // The keyboard's card was made anew: the keyboard goes back to the same button in it, or to the card.
     if (focusId && !boardEl.contains(document.activeElement)) {
       const back = boardEl.querySelector(`[data-id="${CSS.escape(focusId)}"]`);
@@ -3793,6 +3808,11 @@
     if ($("announce").textContent !== words) $("announce").textContent = words;
   }
   function draw() { drawHeader(); drawSide(); drawConversation(); drawTiles(); drawBoard(); drawTabs(); say(); }
+
+  // Over the page: a record and the "?" sheet come in and go out. Home and a project, and on a phone the
+  // list, an agent and the Board, fade in as each takes the other's place.
+  flow.over($("review")); flow.over($("help"));
+  flow.views(() => [start, $("cols"), side, $("pane").parentElement, boardEl], [document.body, start]);
 
   listen();
   setInterval(draw, 1000);
