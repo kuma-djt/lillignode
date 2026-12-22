@@ -24,6 +24,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
+          # The whole history, to tell which checks this change touched.
+          fetch-depth: 0
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
@@ -63,6 +65,19 @@ jobs:
         run: node checks/page/next-check.mjs out/next
       - name: The current page, with an agent at its update menu, and a Codex and a Grok Build by name
         run: node checks/page/next-check.mjs out/next-menu menu,skillkinds
+      # A check that passes once may fail the next time, so a new or changed one is run four times more.
+      - name: The checks this change added or changed, four more times
+        shell: bash
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          base=$(git merge-base HEAD origin/next-0.5)
+          if [ "$base" = "$(git rev-parse HEAD)" ]; then base=$BEFORE; fi
+          names=$(node checks/gate.mjs changed "$base")
+          echo "changed: ${names:-none}"
+          if [ -n "$names" ]; then
+            for i in 1 2 3 4; do node checks/page/next-check.mjs "out/again-$i" "$names"; done
+          fi
       - name: Keep the pictures
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -70,6 +85,25 @@ jobs:
           name: page-${{ matrix.os }}
           path: out
           retention-days: 14
+
+  # A check that cannot fail proves nothing: each one listed is run with its fix taken out, and must fail.
+  breaks:
+    name: Each listed check fails with its fix taken out
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Use the current stable Rust
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+      - name: Break each fix in turn
+        run: node checks/gate.mjs breaks
 
   window:
     name: The terminal in a real Windows Terminal window

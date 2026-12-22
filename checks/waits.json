@@ -1,0 +1,23 @@
+{
+  "checks/page/background-check.mjs": 11,
+  "checks/page/design-check.mjs": 19,
+  "checks/page/faces-check.mjs": 8,
+  "checks/page/first-run-check.mjs": 6,
+  "checks/page/guess-check.mjs": 9,
+  "checks/page/handoff-check.mjs": 9,
+  "checks/page/looks-check.mjs": 11,
+  "checks/page/next-check.mjs": 222,
+  "checks/page/notify-check.mjs": 16,
+  "checks/page/phone-check.mjs": 21,
+  "checks/page/teams-check.mjs": 14,
+  "checks/page/usage-check.mjs": 11,
+  "examples/adapter_standin.rs": 1,
+  "examples/bg_standin.rs": 1,
+  "examples/close_check.rs": 2,
+  "examples/handoff_check.rs": 2,
+  "examples/helper_standin.rs": 1,
+  "examples/keep_check.rs": 8,
+  "examples/page_check.rs": 7,
+  "examples/probe.rs": 1,
+  "examples/standin.rs": 5
+}

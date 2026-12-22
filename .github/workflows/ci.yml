@@ -55,6 +55,9 @@ jobs:
         run: cargo test --locked
       - name: The tape player's own tests
         run: cargo test --locked --example standin
+      # A fixed wait is a guess at the machine's speed; their count may fall, never rise.
+      - name: No check has gained a fixed wait
+        run: node checks/gate.mjs waits
       - name: Lint
         run: cargo clippy --all-targets --locked -- -D warnings
       - name: Format

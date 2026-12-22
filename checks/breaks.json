@@ -1,0 +1,34 @@
+[
+  {
+    "proves": "close_check",
+    "file": "src/main.rs",
+    "find": "lillignode::sign_in::close_with_the_window(started.clone());",
+    "with": "let _ = &started;",
+    "build": "cargo build --release --all-targets --locked",
+    "run": "cargo run --release --locked --example close_check"
+  },
+  {
+    "proves": "cancel_ends_the_agents_own_programs_and_not_the_browser",
+    "file": "src/sign_in.rs",
+    "find": "exe == command || LAUNCHERS.contains(&exe)",
+    "with": "exe == command",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib cancel_ends_the_agents_own_programs_and_not_the_browser"
+  },
+  {
+    "proves": "signhere",
+    "file": "src/signs.js",
+    "find": "const kept = held && held.keep === box.keep && held.words;",
+    "with": "const kept = null;",
+    "build": "cargo build --release --locked",
+    "run": "node checks/page/next-check.mjs target/break signhere"
+  },
+  {
+    "proves": "planname",
+    "file": "src/page.rs",
+    "find": "let plan = said.as_deref().and_then(crate::guide::plan_named);",
+    "with": "let plan: Option<&str> = None;",
+    "build": "cargo build --release --locked",
+    "run": "node checks/page/next-check.mjs target/break planname"
+  }
+]
