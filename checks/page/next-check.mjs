@@ -3167,6 +3167,32 @@ await test("su: New project's not-found agents have a Set up that opens the wind
   await ev("history.replaceState(null, '', location.pathname)"); await send("Page.reload"); await sleep(3500); await ev(LEAVE);
   const fine = !r.error && r.start && r.panel && /codex|irm|npm/.test(r.window || "") && r.runHere && !r.dead && r.setupButtons >= 1 && r.hash === "";
   return [fine, JSON.stringify(r)];
+// An agent's name is never cut short by its status: whole at desktop and phone width with every status word, and
+// the word stays in view beside its sign. A very long name ends in an ellipsis and is whole in the row's title.
+await test("names: an agent's name shows whole in the list with every status word, at desktop and phone width", async () => {
+  const LONG = "a-very-long-name-for-an-agent-32";
+  const out = {};
+  for (const [w, high] of [[1400, 900], [375, 812]]) {
+    await send("Emulation.setDeviceMetricsOverride", { width: w, height: high, deviceScaleFactor: 1, mobile: w < 768 });
+    await ev(LEAVE); await ev(`document.body.classList.remove('view-agent', 'view-board')`); await sleep(600);
+    out[w] = await ev(`(() => { const res = { words: [], cut: [] };
+      const rows = [...document.querySelectorAll('#side .arow')], row = rows[0]; if (!row) return { error: 'no rows' };
+      const nm = row.querySelector('.nm'), stw = row.querySelector('.stw'), age = row.querySelector('.age'), was = [nm.textContent, stw.textContent, age.textContent];
+      age.textContent = '59m';
+      for (const word of Object.values(window.LG_SIGNS.WORD)) for (const name of ['codex-2', 'grok-2', 'claude-code-2']) {
+        nm.textContent = name; stw.textContent = word; const at = row.getBoundingClientRect();
+        if (nm.scrollWidth > nm.clientWidth || stw.getBoundingClientRect().right > at.right || age.getBoundingClientRect().right > at.right || stw.getBoundingClientRect().width < 10) res.cut.push(name + ' / ' + word);
+        res.words.push(word); }
+      nm.textContent = ${JSON.stringify(LONG)}; stw.textContent = 'No report'; res.long = { inRow: nm.getBoundingClientRect().right <= row.getBoundingClientRect().right, word: stw.getBoundingClientRect().right <= row.getBoundingClientRect().right };
+      [nm.textContent, stw.textContent, age.textContent] = was;
+      res.high = Math.round(row.getBoundingClientRect().height); res.titles = rows.every((r) => r.title.startsWith(r.querySelector('.nm').textContent)); return res; })()`);
+    await picture("names-" + w + ".png");
+  }
+  await send("Emulation.setDeviceMetricsOverride", { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false }); await ev(LEAVE);
+  const good = Object.values(out).every((r) => !r.error && r.words.length === 24 && !r.cut.length && r.long.inRow && r.long.word && r.titles);
+  return [good, JSON.stringify(out)];
+});
+
 });
 
 // An agent is edited from one place on it: the Edit button in its header opens its name, its standing

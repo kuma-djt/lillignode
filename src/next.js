@@ -657,10 +657,13 @@
         row.classList.toggle("gone", s === "exit");
         row.classList.toggle("new", !!fresh);
         row.classList.toggle("helper", !!a.helper_of && list.some((y) => y.name === a.helper_of && sameProj(y, a)));
-        // The sign right after the name; the age at the end. Its project is the one open, so no folder.
-        const nm = h("span", "nm", a.name);
+        // The name has a line to itself, so no status word can cut it short; its sign, its word and its
+        // age are under it. Its project is the one open, so no folder.
+        const who = h("span", "seatl"), how = h("span", "how");
+        how.append(sign(s), h("span", "stw", WORD[s]), h("span", "grow"), h("span", "age", age));
+        who.append(h("span", "nm", a.name), how);
         // Only the row's insides change: the row itself, and the keyboard on it, stay.
-        row.replaceChildren(ico(progOf(a), a.lead), nm, sign(s), h("span", "stw", WORD[s]), h("span", "grow"), h("span", "age", age));
+        row.replaceChildren(ico(progOf(a), a.lead), who);
         row.title = a.label + (a.helper_of ? ", helper of " + a.helper_of : "") + ": " + (a.words || WORD[s]) + " · " + modelLine(a);
       }
       const before = prevState.get(a.key);
