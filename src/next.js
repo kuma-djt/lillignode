@@ -2048,7 +2048,7 @@
       const acts = h("div", "acts");
       acts.append(btn("Sign in", "pri", () => { send(a.key, login, false); choose(a.key); }, state && state.typing ? "" : "This page cannot type to your agents."));
       card.append(acts);
-    } else card.append(h("p", "d", a.kind_name + " has no account to work with. Sign in to it in a terminal, then reload this page."));
+    } else card.append(h("p", "d", a.kind_name + " has no account to work with. Sign in to it in a terminal; this card goes by itself once you have."));
     return card;
   }
   function questionCard(a) {
@@ -2500,6 +2500,22 @@
   function readTeams() {
     return fetch("teams", { cache: "no-store", signal: AbortSignal.timeout(5000) }).then((a) => (a.ok ? a.json() : null)).then((t) => { teams = t; }).catch(() => { teams = null; });
   }
+  // While an agent says it is not signed in, it is asked again, and at once when the person comes back to the
+  // page: signing in elsewhere turns Start on by itself. Nothing typed is redrawn.
+  const signIns = () => JSON.stringify(((teams && teams.agents) || []).map((k) => [k.name, k.sign_in]));
+  function seekSignIn() {
+    if (document.hidden || !state || lostAt !== null || !((teams && teams.agents) || []).some((k) => k.sign_in === "not signed in")) return;
+    const before = teams, was = signIns();
+    readTeams().then(() => {
+      if (!teams) { teams = before; return; }
+      if (signIns() === was) return;
+      draw(); drawGoLine();
+      if (np && !np.typing) refreshForm();
+      const adder = $("adder"); if (adder && adder.check) adder.check();
+    });
+  }
+  setInterval(seekSignIn, 4000);
+  addEventListener("focus", seekSignIn);
   // Home. With a setup's name, it opens at that setup's row, marked and focused.
   function openStart(setupName) { np = null; showHome(setupName); }
   function showHome(setupName) {
@@ -2812,7 +2828,7 @@
     for (const m of np.members) {
       const k = known.find((x) => x.name === m.kind);
       if (!k || !k.found) return m.kind + " was not found on this machine. Pick another agent under More.";
-      if (k.sign_in === "not signed in") return m.kind + " is not signed in. Sign in to it in a terminal (" + (shortOf(m.kind) || m.kind) + "), then reload this page.";
+      if (k.sign_in === "not signed in") return m.kind + " is not signed in. Sign in to it in a terminal (" + (shortOf(m.kind) || m.kind) + "); this turns on by itself once you have.";
     }
     const seen = new Set(), open = openNames();
     for (const m of np.members) {
@@ -3144,13 +3160,13 @@
         if (!teams || !teams.starting) return "This page may not start agents: \"page_can_start\" is off in Lillignode's settings.";
         if (!form.kind) return "No agent was found on this machine.";
         const k = (teams.agents || []).find((x) => x.name === form.kind);
-        if (k && k.sign_in === "not signed in") return form.kind + " is not signed in. Sign in to it in a terminal, then reload this page.";
+        if (k && k.sign_in === "not signed in") return form.kind + " is not signed in. Sign in to it in a terminal; this turns on by itself once you have.";
         const n = form.name.trim();
         if (!NAME_OK.test(n)) return "A name starts with a letter or digit, then letters, digits, spaces, - _ or . (32 at most).";
         if (openNames().has(n.toLowerCase())) return "An agent named \"" + n + "\" is already open.";
         return "";
       };
-      const check = () => { const pr = problem(); add.disabled = !!pr; add.title = pr; why.textContent = form.name ? pr : ""; };
+      const check = pop.check = () => { const pr = problem(); add.disabled = !!pr; add.title = pr; why.textContent = form.name ? pr : ""; };
       check();
       setTimeout(() => { name.focus(); name.select(); }, 0);
     };

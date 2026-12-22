@@ -259,9 +259,8 @@ pub struct Ways {
     /// Setting an agent up: run its maker's install line where it can be
     /// watched, stop it, and check the result. Needs starting to be allowed.
     pub setup: Option<SettingUp>,
-    /// What each agent's own sign-in status command said, by agent name, as
-    /// Lillignode words it (no account names); filled in once, after start.
-    pub sign_in: std::sync::Arc<std::sync::Mutex<Vec<(&'static str, String)>>>,
+    /// What each agent's own sign-in status command says.
+    pub sign_in: SignIns,
     /// Reads the tool servers each agent of the person's has, where the
     /// settings allow it. Runs list commands: asked only when the panel
     /// asks, and at most once in a few seconds.
@@ -315,6 +314,79 @@ pub struct KnownAgent {
 pub type SettingUp = Arc<dyn Fn(&str, &str) -> Result<serde_json::Value, String> + Send + Sync>;
 
 pub type FindAgents = Arc<dyn Fn(bool) -> Vec<KnownAgent> + Send + Sync>;
+
+/// How long after one look at the sign-ins the next may begin.
+const SIGN_IN_EVERY: Duration = Duration::from_secs(3);
+
+/// What each agent's own sign-in status command said, by agent name, as
+/// Lillignode words it (no account names). Read in the background, once at
+/// the start; an agent that said it is not signed in is asked again while the
+/// page keeps asking, so signing in is seen without a restart.
+#[derive(Clone, Default)]
+pub struct SignIns(Option<Arc<SignInsRead>>);
+
+/// Runs one agent's sign-in status command, by the agent's name.
+type AskSignIn = Box<dyn Fn(&str) -> Option<String> + Send + Sync>;
+
+struct SignInsRead {
+    names: Vec<&'static str>,
+    ask: AskSignIn,
+    said: Mutex<Vec<(&'static str, String)>>,
+    /// Whether a look is under way, and when the last one ended.
+    looking: Mutex<(bool, Option<Instant>)>,
+}
+
+impl SignIns {
+    /// `ask` runs one agent's command and gives its answer in Lillignode's
+    /// words. The first look begins at once.
+    pub fn new(
+        names: Vec<&'static str>,
+        ask: impl Fn(&str) -> Option<String> + Send + Sync + 'static,
+    ) -> Self {
+        let read =
+            SignInsRead { names, ask: Box::new(ask), said: Mutex::default(), looking: Mutex::default() };
+        let signs = SignIns(Some(Arc::new(read)));
+        signs.look(true);
+        signs
+    }
+
+    fn said(&self, name: &str) -> Option<String> {
+        let said = self.0.as_ref()?.said.lock().ok()?;
+        said.iter().find(|(n, _)| *n == name).map(|(_, words)| words.clone())
+    }
+
+    /// Asks again, in the background: every agent, or only those that said
+    /// they are not signed in. One look at a time, `SIGN_IN_EVERY` apart.
+    fn look(&self, all: bool) {
+        let Some(read) = self.0.clone() else { return };
+        let names: Vec<&'static str> = read
+            .names
+            .iter()
+            .copied()
+            .filter(|n| all || self.said(n).as_deref() == Some(crate::guide::NOT_SIGNED_IN))
+            .collect();
+        {
+            let Ok(mut looking) = read.looking.lock() else { return };
+            if names.is_empty() || looking.0 || looking.1.is_some_and(|at| at.elapsed() < SIGN_IN_EVERY) {
+                return;
+            }
+            looking.0 = true;
+        }
+        std::thread::spawn(move || {
+            for name in names {
+                // A command that gave no answer says nothing new: what was said last stands.
+                let Some(words) = (read.ask)(name) else { continue };
+                if let Ok(mut said) = read.said.lock() {
+                    said.retain(|(n, _)| *n != name);
+                    said.push((name, words));
+                }
+            }
+            if let Ok(mut looking) = read.looking.lock() {
+                *looking = (false, Some(Instant::now()));
+            }
+        });
+    }
+}
 
 /// Opens the system's folder dialog: the folder chosen, None when closed
 /// without one, or why there is no dialog.
@@ -582,7 +654,7 @@ struct Serving {
     seating: Option<Handing>,
     agents: Option<FindAgents>,
     setup: Option<SettingUp>,
-    sign_in: Arc<Mutex<Vec<(&'static str, String)>>>,
+    sign_in: SignIns,
     /// The agents' tool servers, and the last answer with when it was read.
     settings: Option<(Settings, Mutex<LastRead>)>,
     connector: bool,
@@ -1299,14 +1371,11 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
             // again) reads PATH again first, as a new terminal would get it.
             let again = request.query.split('&').any(|pair| pair == "again=1");
             let known = serving.agents.as_ref().map(|find| find(again)).unwrap_or_default();
+            serving.sign_in.look(again);
             shown["agents"] = json!(known
                 .iter()
                 .map(|a| {
-                    let said = serving
-                        .sign_in
-                        .lock()
-                        .ok()
-                        .and_then(|s| s.iter().find(|(n, _)| *n == a.name).map(|(_, w)| w.clone()));
+                    let said = serving.sign_in.said(a.name);
                     json!({ "name": a.name, "found": a.found, "sign_in": said,
                         "what": a.what, "install": a.install, "docs": a.docs })
                 })
@@ -2924,6 +2993,51 @@ mod tests {
         installed.store(true, Ordering::SeqCst);
         assert_eq!(agents("/teams?again=1")["found"], json!(true));
         assert_eq!(read_again.load(Ordering::SeqCst), 1);
+    }
+
+    /// Signing in outside Lillignode is seen by a page that asks again: the
+    /// answer read at the start is not kept for good. An agent that is signed
+    /// in is not asked over and over.
+    #[test]
+    fn a_sign_in_after_the_start_is_seen_without_a_restart() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+        let (signed_in, asked_claude) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicUsize::new(0)));
+        let (s, c, failed_once) = (signed_in.clone(), asked_claude.clone(), AtomicBool::new(false));
+        let signs = SignIns::new(vec!["Claude Code", "Codex", "Grok Build"], move |name| match name {
+            "Claude Code" => {
+                c.fetch_add(1, Ordering::SeqCst);
+                Some("signed in with claude.ai".into())
+            }
+            "Codex" if s.load(Ordering::SeqCst) => {
+                // The first time it is asked after that, its command gives no answer.
+                failed_once.swap(true, Ordering::SeqCst).then(|| "signed in using ChatGPT".into())
+            }
+            "Codex" => Some("not signed in".into()),
+            _ => None,
+        });
+        let find: FindAgents =
+            Arc::new(|_| vec![KnownAgent { name: "Codex", found: true, what: "", install: &[], docs: "" }]);
+        let (_p, reader) = channel();
+        let served =
+            serve(reader, 0, None, Ways { agents: Some(find), sign_in: signs, ..Ways::default() }).unwrap();
+        let word: &'static str = Box::leak(word_now(&served.word).into_boxed_str());
+        let at = At { address: served.address, word };
+        let until = |words: &str| {
+            let end = Instant::now() + Duration::from_secs(20);
+            loop {
+                let body = get(at, "/teams");
+                let v: Value = serde_json::from_str(body.split("\r\n\r\n").nth(1).unwrap_or("")).unwrap();
+                if v["agents"][0]["sign_in"] == json!(words) {
+                    return;
+                }
+                assert!(Instant::now() < end, "never said {words:?}: {body}");
+                std::thread::sleep(Duration::from_millis(100));
+            }
+        };
+        until("not signed in");
+        signed_in.store(true, Ordering::SeqCst);
+        until("signed in using ChatGPT");
+        assert_eq!(asked_claude.load(Ordering::SeqCst), 1, "signed in already: asked once");
     }
 
     /// Browse opens the folder dialog only for a page that may start crews,

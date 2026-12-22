@@ -2243,6 +2243,34 @@ await test("signin: a signed-out agent's card says so, and its one button sends 
   return [(r.buttons || []).length === 1 && sent.text === "/login" && !sent.enter && sent.agent === r.trKey && r.shown === "tr", JSON.stringify(r)];
 });
 
+// Signing in elsewhere turns Start on by itself, on the page as it stands: no reload, no restart. The stand-in
+// codex says what the file beside it says, as Codex's own status command would.
+await test("signedin: Start is off while an agent is not signed in, and turns on by itself once it is", async () => {
+  const file = join(ROOT, "bin", "codex.sign-in");
+  const word = () => ev(`fetch('teams?again=1', { cache: 'no-store' }).then((r) => r.json()).then((t) => (t.agents.find((k) => k.name === 'Codex') || {}).sign_in)`);
+  const form = () => ev(`(() => { const st = document.getElementById('start'), b = [...st.querySelectorAll('.f-acts button')].find((x) => /^Start/.test(x.textContent.trim()));
+    return { off: b ? b.disabled : null, says: /Codex is not signed in/.test(st.innerText), itself: /turns on by itself/.test(st.innerText), name: (document.getElementById('np-name') || {}).value, mark: window.__mark || 0 }; })()`);
+  const out = {};
+  try {
+    writeFileSync(file, "Not logged in");
+    for (let i = 0; i < 60 && (out.word = await word()) !== "not signed in"; i++) await sleep(250);
+    await ev(`(() => { localStorage.setItem('lillignode.last-crew', '["Codex"]'); })()`);
+    await patched({});
+    await ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)), st = document.getElementById('start'); window.__mark = 1;
+      document.getElementById('brand').click(); await wait(900);
+      const box = document.getElementById('start-input'); box.value = 'Tidy the notes'; box.dispatchEvent(new Event('input')); await wait(900);
+      [...st.querySelectorAll('.goline button')].find((b) => b.textContent.trim() === 'More').click(); await wait(900); })()`);
+    out.before = await form();
+    writeFileSync(file, "Logged in using ChatGPT");
+    for (let i = 0; i < 60 && ((out.after = await form()).off || out.after.says); i++) await sleep(250);
+  } finally {
+    rmSync(file, { force: true });
+    await ev(`(() => { localStorage.removeItem('lillignode.last-crew'); const b = [...document.querySelectorAll('#start button')].find((x) => /Projects$/.test(x.textContent.trim())); if (b) b.click(); window.__leaveHome(); })()`);
+  }
+  const { before: b, after: a } = out;
+  return [out.word === "not signed in" && b.off === true && b.says && b.itself && a.off === false && !a.says && a.name === b.name && a.mark === 1, JSON.stringify(out)];
+});
+
 // Lines held for an agent go only with its next message: opening it types nothing; the page shows them under the message box.
 await test("held: opening an agent types nothing, and its held lines show under the message box", async () => {
   await patched({ agents: { tr: { held: ["c (work) joined the crew (Claude Code)."] } } });

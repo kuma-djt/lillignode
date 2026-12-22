@@ -722,22 +722,12 @@ fn main() -> ExitCode {
                 let set: page::SettingUp = std::sync::Arc::new(move |agent: &str, action: &str| setups.handle(agent, action));
                 Some(set)
             },
-            // Each agent's own sign-in status command, run once, in the background: its
+            // Each agent's own sign-in status command, run in the background: its
             // answer as Lillignode words it, never an account name.
             sign_in: {
-                let said = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-                let fill = said.clone();
                 let withheld = app.config.withheld_from_agents();
-                std::thread::spawn(move || {
-                    for a in lillignode::guide::AGENTS {
-                        if let Some(words) = lillignode::agent_settings::sign_in(a.name, &withheld) {
-                            if let Ok(mut s) = fill.lock() {
-                                s.push((a.name, words));
-                            }
-                        }
-                    }
-                });
-                said
+                let names = lillignode::guide::AGENTS.iter().map(|a| a.name).collect();
+                page::SignIns::new(names, move |name| lillignode::agent_settings::sign_in(name, &withheld))
             },
             // The folder Lillignode was started in decides each agent's
             // project servers.
