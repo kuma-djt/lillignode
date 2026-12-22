@@ -2794,9 +2794,15 @@ await test("toolcard: a section's card lists everything, finds in place through 
     q.value = 'Lighthouse'; q.dispatchEvent(new Event('input', { bubbles: true })); await wait(3800);
     out.found = [...card.querySelectorAll('.it .nm')].map((x) => x.textContent); out.count = card.querySelector('.field .n').textContent; out.kept = document.activeElement === q && q.value === 'Lighthouse';
     q.value = 'zzz'; q.dispatchEvent(new Event('input', { bubbles: true })); await wait(100); out.nothing = card.querySelector('.clist').innerText.trim();
+    await esc(); await open('/plugins'); const q2 = card.querySelector('input'); out.again = q2.value + '|' + card.querySelectorAll('.it').length + '|' + card.querySelector('.field .n').textContent;
     await esc(); out.closed = card.hidden && !document.querySelector('.hub').inert; out.back = document.activeElement.textContent;
     await open('/skills'); out.cant = states(); out.cantOwn = own(); await esc();
-    await open('/hooks'); out.none = states(); await esc();
+    await open('/hooks'); out.none = states();
+    // Opened after others, its button types its own command, once, and a refusal is said in the card.
+    const real = window.fetch, sent = []; window.fetch = (u, o) => (u === 'send' ? (sent.push(JSON.parse(o.body).text), wait(300).then(() => new Response(JSON.stringify({ outcome: 'refused', words: 'Refused for this check.' })))) : real(u, o));
+    const press = () => [...card.querySelectorAll('button')].find((x) => x.textContent === 'Open in its own screen').click(), why = card.querySelector('.own .why');
+    press(); press(); await wait(900); window.fetch = real;
+    out.typed = sent; out.refused = why.isConnected && why.textContent; out.live = own(); await esc();
     await open('/mcp'); out.ownless = states(); await esc();
   } catch (e) { out.error = String(e); } return out; })()`;
   const wide = await ev(look);
@@ -2804,7 +2810,8 @@ await test("toolcard: a section's card lists everything, finds in place through 
   await hubAt(375, "?tab=Codex&seat=" + key); const thin = await ev(look);
   await ev(`[...document.querySelectorAll('button.cmd')].find((x) => x.textContent === '/plugins').click()`); await sleep(500); await picture("tool-card-375.png");
   await ev(`sessionStorage.removeItem('patch')`); await backToPage();
-  const fine = (r) => !r.error && r.rows === 40 && r.focus && r.behind && r.wide <= 0 && r.inView && JSON.stringify(r.found) === '["plug-33"]' && r.count === "1 of 40" && r.kept
+  const fine = (r) => !r.error && r.rows === 40 && r.focus && r.behind && r.wide <= 0 && r.inView && JSON.stringify(r.found) === '["plug-33"]' && r.count === "1 of 40" && r.kept && r.again === "|40|40"
+    && JSON.stringify(r.typed) === '["/hooks"]' && r.refused === "Refused for this check." && r.live
     && /Nothing here matches/.test(r.nothing) && r.closed && r.back === "/plugins" && r.cant.length === 1 && /^cant:Can't read\..*could not be read/.test(r.cant[0]) && r.cantOwn
     && JSON.stringify(r.none) === '["none:None found."]' && r.ownless.length === 1 && /^ownless:Has none of its own\./.test(r.ownless[0]);
   return [fine(wide) && fine(thin), JSON.stringify({ wide, thin })];
@@ -3172,39 +3179,60 @@ await test("mk: Done rows carry their mark, in the text's colour, and the header
 await test("names: an agent's name shows whole in the list with every status word, at desktop and phone width", async () => {
   const LONG = "a-very-long-name-for-an-agent-32";
   const out = {};
+  await patched({ agents: { b: { name: LONG, label: LONG + " (w2)" } } }); await openProj(keyOf("w2"));
   for (const [w, high] of [[1400, 900], [375, 812]]) {
     await send("Emulation.setDeviceMetricsOverride", { width: w, height: high, deviceScaleFactor: 1, mobile: w < 768 });
     await ev(LEAVE); await ev(`document.body.classList.remove('view-agent', 'view-board')`); await sleep(600);
     out[w] = await ev(`(() => { const res = { words: [], cut: [] };
-      const rows = [...document.querySelectorAll('#side .arow')], row = rows[0]; if (!row) return { error: 'no rows' };
+      const rows = [...document.querySelectorAll('#side .arow')], long = rows.find((r) => r.querySelector('.nm').textContent === ${JSON.stringify(LONG)}), row = rows.find((r) => r !== long); if (!row || !long) return { error: 'no rows' };
+      const ln = long.querySelector('.nm'); res.long = { cut: ln.scrollWidth > ln.clientWidth, title: long.title, word: long.querySelector('.stw').getBoundingClientRect().right <= long.getBoundingClientRect().right };
       const nm = row.querySelector('.nm'), stw = row.querySelector('.stw'), age = row.querySelector('.age'), was = [nm.textContent, stw.textContent, age.textContent];
       age.textContent = '59m';
       for (const word of Object.values(window.LG_SIGNS.WORD)) for (const name of ['codex-2', 'grok-2', 'claude-code-2']) {
         nm.textContent = name; stw.textContent = word; const at = row.getBoundingClientRect();
         if (nm.scrollWidth > nm.clientWidth || stw.getBoundingClientRect().right > at.right || age.getBoundingClientRect().right > at.right || stw.getBoundingClientRect().width < 10) res.cut.push(name + ' / ' + word);
         res.words.push(word); }
-      nm.textContent = ${JSON.stringify(LONG)}; stw.textContent = 'No report'; res.long = { inRow: nm.getBoundingClientRect().right <= row.getBoundingClientRect().right, word: stw.getBoundingClientRect().right <= row.getBoundingClientRect().right };
       [nm.textContent, stw.textContent, age.textContent] = was;
-      res.high = Math.round(row.getBoundingClientRect().height); res.titles = rows.every((r) => r.title.startsWith(r.querySelector('.nm').textContent)); return res; })()`);
+      res.high = Math.round(row.getBoundingClientRect().height); return res; })()`);
     await picture("names-" + w + ".png");
   }
-  await send("Emulation.setDeviceMetricsOverride", { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false }); await ev(LEAVE);
-  const good = Object.values(out).every((r) => !r.error && r.words.length === 24 && !r.cut.length && r.long.inRow && r.long.word && r.titles);
+  await send("Emulation.setDeviceMetricsOverride", { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false });
+  await ev(`sessionStorage.removeItem('patch')`); await send("Page.reload"); await sleep(3500); await ev(LEAVE);
+  const good = Object.values(out).every((r) => !r.error && r.words.length === 24 && !r.cut.length && r.long.word && r.long.title.startsWith(LONG)) && out[1400].long.cut;
   return [good, JSON.stringify(out)];
 });
 
 // An approved hand-off goes at once: its card counts nothing down, and says it was sent. Only one that waits for
 // a line the person has not finished offers Undo.
 await test("handnow: an approved hand-off shows no countdown, waits only for an unfinished line, with Undo, and says it was sent", async () => {
-  const card = (id, words, more) => ({ id, to: "b", to_label: "b (w2)", from: "a", words, made_at: -60000, check: "x", ...more });
+  const card = (id, words, more) => ({ id, to: "b", to_label: "b (w2)", from: "tr", words, made_at: -60000, check: "x", ...more });
   await patched({ handoffs: { cards: [card("h-go", "Going", { state: "held" }), card("h-wait", "Waiting", { state: "held", waiting_for: "b (w2)" }), card("h-sent", "Sent", { state: "sent", sent_to: "b (w2)", sent_at: -1000 })] } });
-  const r = await ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); window.__leaveHome(); document.body.classList.remove('view-agent'); document.body.classList.add('view-board'); await wait(500);
+  await openProj(keyOf("w2"));
+  const r = await ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); document.body.classList.remove('view-agent'); document.body.classList.add('view-board'); await wait(500);
     const rows = [...document.querySelectorAll('#board .note, #board .receipt')], of = (re) => { const x = rows.find((y) => re.test(y.textContent)); return x ? { text: x.querySelector('.grow').textContent, buttons: [...x.querySelectorAll('button')].map((b) => b.textContent) } : null; };
     return { going: of(/Sending to/), waiting: of(/unfinished line/), sent: of(/→/), bars: document.querySelectorAll('#board .receipt .bar').length }; })()`);
   await ev(`sessionStorage.removeItem('patch')`); await send("Page.reload"); await sleep(3500); await ev(LEAVE);
   const good = r.going && r.going.text === "Sending to b (w2)" && !r.going.buttons.length && r.waiting && r.waiting.text === "Waiting: you have an unfinished line in b (w2)" && JSON.stringify(r.waiting.buttons) === '["Undo"]'
-    && r.sent && r.sent.text === "a → b (w2) · sent" && r.bars === 0;
+    && r.sent && r.sent.text === "tr → b (w2) · sent" && r.bars === 0;
   return [good, JSON.stringify(r)];
+});
+
+// The paper crosses from the sender's gnome to the receiver's as an approved hand-off goes, and is gone after.
+await test("handpass: in the Agents view, a hand-off that goes sends its paper across once", async () => {
+  const card = (state) => ({ handoffs: { cards: [{ id: "h-pass", to: "b", to_label: "b (w2)", from: "tr", words: "Passed", made_at: -60000, check: "x", state, sent_to: "b (w2)", sent_at: -1000 }] } });
+  await patched(card("waiting")); await openProj(keyOf("w2"));
+  await ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms));
+    if (document.querySelector('#side .sidehead').hidden) { document.getElementById('qbtn').click(); await wait(300); document.querySelector('#help .sw[aria-label="Agents view"]').click(); await wait(200); document.getElementById('help').hidden = true; }
+    [...document.querySelectorAll('#side .sidehead button')].find((b) => b.textContent === 'Agents').click(); await wait(800);
+    window.__papers = 0; new MutationObserver((l) => { for (const m of l) for (const n of m.addedNodes) if (n.nodeName === 'CANVAS') window.__papers++; }).observe(document.body, { childList: true });
+    sessionStorage.setItem('patch', ${JSON.stringify(JSON.stringify(card("sent")))}); })()`);
+  // Something new in the state, so the page reads it again.
+  execFileSync(PROGRAM, ["handoff", "--to", "b", "--from", "tr", "--text", "handpass check"], { env: { ...process.env, LILLIGNODE_STATE_DIR: STATE }, stdio: "ignore" });
+  await sleep(5000);
+  const r = await ev(`({ tiles: document.querySelectorAll('#tiles .gtile').length, papers: window.__papers, left: document.querySelectorAll('body > canvas').length })`);
+  await ev(`(() => { const b = [...document.querySelectorAll('#side .sidehead button')].find((x) => x.textContent === 'List'); if (b) b.click(); sessionStorage.removeItem('patch'); })()`);
+  await send("Page.reload"); await sleep(3500); await ev(LEAVE);
+  return [r.tiles >= 2 && r.papers === 1 && r.left === 0, JSON.stringify(r)];
 });
 
 // The status word in a seat row is plain text: no pill or knob behind it, with the Agents view
