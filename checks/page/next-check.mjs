@@ -3167,6 +3167,46 @@ await test("mk: Done rows carry their mark, in the text's colour, and the header
   return [good, JSON.stringify(r)];
 });
 
+// An agent's name is never cut short by its status: whole at desktop and phone width with every status word, and
+// the word stays in view beside its sign. A very long name ends in an ellipsis and is whole in the row's title.
+await test("names: an agent's name shows whole in the list with every status word, at desktop and phone width", async () => {
+  const LONG = "a-very-long-name-for-an-agent-32";
+  const out = {};
+  for (const [w, high] of [[1400, 900], [375, 812]]) {
+    await send("Emulation.setDeviceMetricsOverride", { width: w, height: high, deviceScaleFactor: 1, mobile: w < 768 });
+    await ev(LEAVE); await ev(`document.body.classList.remove('view-agent', 'view-board')`); await sleep(600);
+    out[w] = await ev(`(() => { const res = { words: [], cut: [] };
+      const rows = [...document.querySelectorAll('#side .arow')], row = rows[0]; if (!row) return { error: 'no rows' };
+      const nm = row.querySelector('.nm'), stw = row.querySelector('.stw'), age = row.querySelector('.age'), was = [nm.textContent, stw.textContent, age.textContent];
+      age.textContent = '59m';
+      for (const word of Object.values(window.LG_SIGNS.WORD)) for (const name of ['codex-2', 'grok-2', 'claude-code-2']) {
+        nm.textContent = name; stw.textContent = word; const at = row.getBoundingClientRect();
+        if (nm.scrollWidth > nm.clientWidth || stw.getBoundingClientRect().right > at.right || age.getBoundingClientRect().right > at.right || stw.getBoundingClientRect().width < 10) res.cut.push(name + ' / ' + word);
+        res.words.push(word); }
+      nm.textContent = ${JSON.stringify(LONG)}; stw.textContent = 'No report'; res.long = { inRow: nm.getBoundingClientRect().right <= row.getBoundingClientRect().right, word: stw.getBoundingClientRect().right <= row.getBoundingClientRect().right };
+      [nm.textContent, stw.textContent, age.textContent] = was;
+      res.high = Math.round(row.getBoundingClientRect().height); res.titles = rows.every((r) => r.title.startsWith(r.querySelector('.nm').textContent)); return res; })()`);
+    await picture("names-" + w + ".png");
+  }
+  await send("Emulation.setDeviceMetricsOverride", { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false }); await ev(LEAVE);
+  const good = Object.values(out).every((r) => !r.error && r.words.length === 24 && !r.cut.length && r.long.inRow && r.long.word && r.titles);
+  return [good, JSON.stringify(out)];
+});
+
+// An approved hand-off goes at once: its card counts nothing down, and says it was sent. Only one that waits for
+// a line the person has not finished offers Undo.
+await test("handnow: an approved hand-off shows no countdown, waits only for an unfinished line, with Undo, and says it was sent", async () => {
+  const card = (id, words, more) => ({ id, to: "b", to_label: "b (w2)", from: "a", words, made_at: -60000, check: "x", ...more });
+  await patched({ handoffs: { cards: [card("h-go", "Going", { state: "held" }), card("h-wait", "Waiting", { state: "held", waiting_for: "b (w2)" }), card("h-sent", "Sent", { state: "sent", sent_to: "b (w2)", sent_at: -1000 })] } });
+  const r = await ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); window.__leaveHome(); document.body.classList.remove('view-agent'); document.body.classList.add('view-board'); await wait(500);
+    const rows = [...document.querySelectorAll('#board .note, #board .receipt')], of = (re) => { const x = rows.find((y) => re.test(y.textContent)); return x ? { text: x.querySelector('.grow').textContent, buttons: [...x.querySelectorAll('button')].map((b) => b.textContent) } : null; };
+    return { going: of(/Sending to/), waiting: of(/unfinished line/), sent: of(/→/), bars: document.querySelectorAll('#board .receipt .bar').length }; })()`);
+  await ev(`sessionStorage.removeItem('patch')`); await send("Page.reload"); await sleep(3500); await ev(LEAVE);
+  const good = r.going && r.going.text === "Sending to b (w2)" && !r.going.buttons.length && r.waiting && r.waiting.text === "Waiting: you have an unfinished line in b (w2)" && JSON.stringify(r.waiting.buttons) === '["Undo"]'
+    && r.sent && r.sent.text === "a → b (w2) · sent" && r.bars === 0;
+  return [good, JSON.stringify(r)];
+});
+
 // The status word in a seat row is plain text: no pill or knob behind it, with the Agents view
 // switched on and off again. (The word once shared the settings switch's class.)
 await test("pill: a seat row's status word has no pill behind it, before and after the Agents view switch", async () => {

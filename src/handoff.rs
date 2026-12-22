@@ -3,9 +3,9 @@
 //!
 //! A hand-off is a card: who it says it is from, who it is to, and the
 //! exact words that will be typed into the receiving agent. Nothing is
-//! typed until the person approves the card on the page; then it waits
-//! `UNDO_FOR`, and Lillignode types the words, as the page's message box
-//! does. An agent proposes one by running `lillignode handoff`, which
+//! typed until the person approves the card on the page; then Lillignode
+//! types the words at once, as the page's message box does, or, where the
+//! person has an unfinished line in that agent, once that line is done. An agent proposes one by running `lillignode handoff`, which
 //! writes one file into `handoffs/` beside the workspace and ends;
 //! Lillignode reads that folder and takes each file in as a card.
 //!
@@ -57,11 +57,8 @@ const MOST_FILE: u64 = 4 * MOST_WORDS as u64 + 2048;
 /// No more proposal files than this are read at one look.
 const MOST_AT_ONCE: usize = 25;
 
-/// How long an approved hand-off waits before it is typed, for an Undo.
 /// At most this many cards raised for the person wait at once.
 pub const MOST_FOR_YOU: usize = 5;
-
-pub const UNDO_FOR: Duration = Duration::from_secs(10);
 
 /// How many cards that are finished with are kept, to say what became of
 /// them.
@@ -72,9 +69,10 @@ const KEEP_DONE: usize = 20;
 pub enum CardState {
     /// Waiting for the person.
     Waiting,
-    /// Approved: typed at `due` into the agent whose key it was when the
-    /// person approved, unless undone first. Not looked up again by name.
-    Held { due: SystemTime, agent: u64 },
+    /// Approved: typed at the next look into the agent whose key it was
+    /// when the person approved, not looked up again by name. It stays held,
+    /// and can be undone, while the person has an unfinished line there.
+    Held { agent: u64 },
     /// Its words are in the receiving agent; its Enter waits until the
     /// agent has taken them in.
     Sending { to_label: String },

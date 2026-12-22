@@ -1,6 +1,6 @@
 // In a real browser with no window: the lead and hand-offs on the page.
 // The real Lillignode with three stand-in agents; a hand-off proposed with
-// the command an agent runs; approved, undone, approved, sent; one proposed
+// the command an agent runs; approved, and sent at once; one proposed
 // on the page and dismissed. No real agent.
 //
 //   node checks/page/handoff-check.mjs [folder for pictures]
@@ -190,19 +190,10 @@ try {
   const filmed = film(26000);
   await sleep(2500);
 
-  console.log("C. Approve, Undo, Approve: sent");
+  console.log("C. Approve: sent at once");
   await press("Write the tests", "approve");
-  const held = await until(card("Write the tests"), (t) => (t || "").includes("Sending in"), 5000);
-  check("approved: it counts down, with Undo", (held || "").includes("Sending in") && (held || "").includes("Undo"), held);
-  await picture("02-desktop-held");
-  await sleep(2000);
-  await press("Write the tests", "undo");
-  const undone = await until(card("Write the tests"), (t) => (t || "").includes("Waiting for you"), 5000);
-  check("undone: waiting again, nothing typed", (undone || "").includes("Nothing has been typed"), undone);
-  await sleep(1500);
-  await press("Write the tests", "approve");
-  const sent = await until(card("Write the tests"), (t) => (t || "").includes("Typed into"), 20000);
-  check("ten seconds later: typed into the agent it named", (sent || "").includes("Typed into whole (work)"), sent);
+  const sent = await until(card("Write the tests"), (t) => (t || "").includes("Typed into"), 6000);
+  check("at once, with no countdown: typed into the agent it named", (sent || "").includes("Typed into whole (work)"), sent);
   await picture("03-desktop-sent");
   await filmed;
 

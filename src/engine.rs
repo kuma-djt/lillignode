@@ -1248,7 +1248,7 @@ impl<B: AgentBackend> Engine<B> {
                 talk.passed(&from, &to, newest);
                 talk.line(id, &from, &to, &card.words, now, false);
                 if let Some(c) = self.handoffs.as_mut().and_then(|(c, _)| c.get_mut(id)) {
-                    c.state = CardState::Held { due: now, agent };
+                    c.state = CardState::Held { agent };
                 }
             }
             Some(held) => {
@@ -1329,7 +1329,7 @@ impl<B: AgentBackend> Engine<B> {
                         l.held = false;
                     }
                     if let Some(c) = self.handoffs.as_mut().and_then(|(c, _)| c.get_mut(id)) {
-                        c.state = CardState::Held { due: now, agent };
+                        c.state = CardState::Held { agent };
                     }
                 }
                 Some(held) => {
@@ -2245,8 +2245,8 @@ impl<B: AgentBackend> Engine<B> {
             .or_else(|| self.ws.renamed_from(to).map(|(k, _)| k))
     }
 
-    /// How many hand-offs wait for the person: not yet approved, held in
-    /// their ten seconds, or not sent.
+    /// How many hand-offs wait for the person: not yet approved, held for
+    /// a line the person has not finished, or not sent.
     pub fn handoffs_waiting(&self) -> usize {
         self.handoffs.as_ref().map_or(0, |(cards, _)| cards.waiting())
     }
@@ -2564,6 +2564,8 @@ impl<B: AgentBackend> Engine<B> {
             }
         }
         let action = if project_wide { "approve" } else { action };
+        // It waits for the person's unfinished line in that agent, and says so.
+        let line_there = target.is_some_and(|k| self.ws.has_draft(k));
         let Some((cards, _)) = &mut self.handoffs else { return Err("hand-offs are off".into()) };
         let card = cards.get_mut(id).ok_or("there is no such hand-off")?;
         let said = match (action, &card.state) {
@@ -2578,16 +2580,20 @@ impl<B: AgentBackend> Engine<B> {
                 let Some(agent) = target else {
                     return Err(format!("no agent is named {}: nothing was sent", card.to));
                 };
-                card.state = CardState::Held { due: now + crate::handoff::UNDO_FOR, agent: agent.number() };
+                card.state = CardState::Held { agent: agent.number() };
+                let when = if line_there {
+                    format!("It goes to {} once the line you are typing there is finished.", card.to)
+                } else {
+                    format!("Sending to {}.", card.to)
+                };
                 if project_wide {
                     format!(
-                        "Sending to {} in ten seconds, unless you undo it. From now on, hand-offs between this \
+                        "{when} From now on, hand-offs between this \
                          project's agents pass without asking, within the crew talk bounds; money, pushing, \
-                         publishing, production and common delete words still ask, but not every case is caught.",
-                        card.to
+                         publishing, production and common delete words still ask, but not every case is caught."
                     )
                 } else {
-                    format!("Sending to {} in ten seconds, unless you undo it.", card.to)
+                    when
                 }
             }
             ("undo", CardState::Held { .. }) => {
@@ -2646,7 +2652,8 @@ impl<B: AgentBackend> Engine<B> {
             return Ok(said);
         }
         let told = match action {
-            "approve" => Some(format!("The person approved your hand-off to {to}. It is typed to {to} in ten seconds, unless they undo it.")),
+            "approve" if line_there => Some(format!("The person approved your hand-off to {to}. It is typed to {to} once they finish a line they are typing there.")),
+            "approve" => Some(format!("The person approved your hand-off to {to}. It is being typed to {to} now.")),
             "undo" => Some(format!("The person undid your hand-off to {to}. Nothing was sent to {to}.")),
             "hold" => Some(format!("The person put your hand-off to {to} on hold. Nothing was sent to {to} yet.")),
             "revise" => Some(format!("The person revised the words of your hand-off to {to}; a new card with their words replaces it. Nothing was sent yet.")),
@@ -2728,7 +2735,8 @@ impl<B: AgentBackend> Engine<B> {
     }
 
     /// Takes in proposals from the folder, at most once a second, and
-    /// types each approved hand-off whose ten seconds are up.
+    /// types each approved hand-off, unless the person has an unfinished line
+    /// in that agent.
     fn tend_handoffs(&mut self, now: SystemTime, clock: std::time::Instant) {
         use crate::handoff::CardState;
         let Some((_, state)) = &self.handoffs else { return };
@@ -2795,12 +2803,12 @@ impl<B: AgentBackend> Engine<B> {
                 }
             }
         }
-        let due: Vec<(String, String, String, Option<String>, u64)> = match &self.handoffs {
+        let approved: Vec<(String, String, String, Option<String>, u64)> = match &self.handoffs {
             Some((cards, _)) => cards
                 .cards
                 .iter()
                 .filter_map(|c| match c.state {
-                    CardState::Held { due, agent } if due <= now => {
+                    CardState::Held { agent } => {
                         Some((c.id.clone(), c.to.clone(), c.words.clone(), c.from.clone(), agent))
                     }
                     _ => None,
@@ -2808,7 +2816,7 @@ impl<B: AgentBackend> Engine<B> {
                 .collect(),
             None => Vec::new(),
         };
-        for (id, to, words, from, agent) in due {
+        for (id, to, words, from, agent) in approved {
             // The person has an unfinished line in that agent: the card waits for it.
             let key = self.ws.entries().iter().find(|e| e.key().number() == agent).map(Entry::key);
             if let Some(key) = key.filter(|k| self.ws.has_draft(*k)) {
@@ -5435,7 +5443,7 @@ mod tests {
         let check = card_of(&e, &id).check();
         let now = SystemTime::now();
         e.handoff_act(&id, &check, "approve", now).unwrap();
-        e.tend_handoffs(now + Duration::from_secs(11), std::time::Instant::now());
+        e.tend_handoffs(now, std::time::Instant::now());
         (e, sent, id, folder)
     }
 
@@ -5934,6 +5942,20 @@ mod tests {
     }
 
     #[test]
+    fn an_approved_hand_off_is_typed_at_once() {
+        use crate::handoff::CardState;
+        let front = engine_and_sent(&["state=idle", "state=idle"]).0.ws.focused().unwrap().name();
+        let (mut e, sent, id, folder) = with_a_card(&front);
+        let now = SystemTime::now();
+        let said = e.handoff_act(&id, &card_of(&e, &id).check(), "approve", now).unwrap();
+        assert_eq!(said, format!("Sending to {front}."));
+        e.tend_handoffs(now, std::time::Instant::now());
+        assert!(matches!(card_of(&e, &id).state, CardState::Sent { .. }), "{:?}", card_of(&e, &id).state);
+        assert!(!got(&sent).is_empty(), "typed with no wait");
+        let _ = std::fs::remove_dir_all(folder);
+    }
+
+    #[test]
     fn an_approved_hand_off_waits_while_the_person_has_an_unfinished_line_in_that_agent() {
         use crate::handoff::CardState;
         // The card is for the agent in front, which the person is typing into.
@@ -5941,19 +5963,25 @@ mod tests {
         let (mut e, sent, id, folder) = with_a_card(&front);
         let check = card_of(&e, &id).check();
         let now = SystemTime::now();
-        e.handoff_act(&id, &check, "approve", now).unwrap();
         // The person has typed into it and has not pressed Enter.
         e.ws.send_to_focused(b"half a thou");
         sent.borrow_mut().clear();
-        e.tend_handoffs(now + Duration::from_secs(11), std::time::Instant::now());
+        let said = e.handoff_act(&id, &check, "approve", now).unwrap();
+        assert!(said.contains("once the line you are typing there is finished"), "{said}");
+        e.tend_handoffs(now, std::time::Instant::now());
         assert!(matches!(card_of(&e, &id).state, CardState::Held { .. }), "{:?}", card_of(&e, &id).state);
         assert!(got(&sent).is_empty(), "nothing typed into the person's line");
         let copy = e.copy(now);
         let shown = copy.handoffs.as_ref().unwrap().iter().find(|h| h.card.id == id).unwrap();
         assert_eq!(shown.waiting_for.as_deref(), Some(format!("{front} (work)").as_str()));
+        // While it waits, it can be undone: it is back to be approved, and nothing goes.
+        assert_eq!(e.handoff_act(&id, &check, "undo", now).unwrap(), "Undone: nothing was sent.");
+        e.tend_handoffs(now, std::time::Instant::now());
+        assert!(matches!(card_of(&e, &id).state, CardState::Waiting) && got(&sent).is_empty());
+        e.handoff_act(&id, &check, "approve", now).unwrap();
         // The line is sent: the card goes.
         e.ws.send_to_focused(b"ght\r");
-        e.tend_handoffs(now + Duration::from_secs(12), std::time::Instant::now());
+        e.tend_handoffs(now, std::time::Instant::now());
         assert!(matches!(card_of(&e, &id).state, CardState::Sent { .. }), "{:?}", card_of(&e, &id).state);
         let _ = std::fs::remove_dir_all(folder);
     }
@@ -6033,7 +6061,7 @@ mod tests {
         let check = card(&e).check();
         let now = SystemTime::now();
         e.handoff_act(&id, &check, "approve", now).unwrap();
-        e.tend_handoffs(now + Duration::from_secs(11), std::time::Instant::now());
+        e.tend_handoffs(now, std::time::Instant::now());
         let t0 = std::time::Instant::now();
         assert!(matches!(card(&e).state, CardState::Sending { .. }), "{command}: {:?}", card(&e).state);
         assert_eq!(enters(&sent), 0);
@@ -6228,7 +6256,7 @@ mod tests {
         let check = card_of(&e, &id).check();
         let now = SystemTime::now();
         e.handoff_act(&id, &check, "approve", now).unwrap();
-        e.tend_handoffs(now + Duration::from_secs(11), std::time::Instant::now());
+        e.tend_handoffs(now, std::time::Instant::now());
         assert!(got(&sent).is_empty(), "{:?}", got(&sent));
         let CardState::NotSent(why) = card_of(&e, &id).state else { panic!("{:?}", card_of(&e, &id).state) };
         assert!(why.contains("is asking something on its screen"), "{why}");

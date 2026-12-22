@@ -346,13 +346,10 @@
     const drawn = new Map([...list.children].filter((li) => li.dataset.id).map((li) => [li.dataset.id, li]));
     [...list.children].filter((li) => !li.dataset.id).forEach((li) => li.remove());
     cards.forEach((c) => {
-      const sign = c.state + "|" + c.check + "|" + (c.to_label || "") + "|" + (c.why || "");
+      const sign = c.state + "|" + c.check + "|" + (c.to_label || "") + "|" + (c.why || "") + "|" + (c.waiting_for || "");
       const old = drawn.get(c.id);
       drawn.delete(c.id);
-      if (old && old.dataset.sign === sign) {
-        if (c.state === "held") old.querySelector(".handoff-state").textContent = "Sending in " + Math.max(0, Math.ceil((c.due - Date.now()) / 1000)) + " s.";
-        return;
-      }
+      if (old && old.dataset.sign === sign) return;
       const li = cardItem(c);
       li.dataset.sign = sign;
       if (old) old.replaceWith(li);
@@ -369,10 +366,7 @@
       li.append(text("p", "handoff-words", shownWords(c.words)));
       const st = text("p", "handoff-state", "");
       if (c.state === "waiting") st.textContent = forYou ? "For you to read." : "Waiting for you. Nothing has been typed.";
-      if (c.state === "held") {
-        const left = Math.max(0, Math.ceil((c.due - Date.now()) / 1000));
-        st.textContent = c.waiting_for ? "Waiting: you have an unfinished line in " + c.waiting_for + "." : "Sending in " + left + " s.";
-      }
+      if (c.state === "held") st.textContent = c.waiting_for ? "Waiting: you have an unfinished line in " + c.waiting_for + "." : "Sending.";
       if (c.state === "sending") st.textContent = "Typed into " + c.sent_to + ". Enter follows once it has taken the words in.";
       if (c.state === "sent") st.textContent = "Typed into " + c.sent_to + " at " + new Date(c.sent_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" }) + ".";
       if (c.state === "not-sent") st.textContent = "Not sent: " + c.why + ".";
@@ -387,7 +381,7 @@
         li.append(button(c.state === "waiting" ? "Approve: type it into " + to : "Approve again", "approve", act("approve")));
         li.append(button("Dismiss", "dismiss", act("dismiss")));
       }
-      if (c.state === "held") li.append(button("Undo", "undo", act("undo")));
+      if (c.state === "held" && c.waiting_for) li.append(button("Undo", "undo", act("undo")));
       return li;
     }
     if (!cards.length) list.replaceChildren(text("li", "quiet", "No hand-offs. An agent proposes one with lillignode handoff; or propose one below."));

@@ -1537,7 +1537,12 @@
   }
   function handoffCard(c) {
     const to = agentByLabel(c.to_label), from = state.agents.find((a) => a.label === c.from || a.name === c.from);
-    if (c.state === "held") return receipt(c.waiting_for ? "Waiting: you have an unfinished line in " + c.waiting_for : "Sending to " + (c.to_label || c.to), (c.due || Date.now()) - UNDO_MS, () => hand({ action: "undo", id: c.id, check: c.check }, true));
+    // Approved, it goes at once; it waits only for a line the person has not finished in that agent.
+    if (c.state === "held") {
+      const n = h("div", "note"); n.append(h("span", "dot"), h("span", "grow", c.waiting_for ? "Waiting: you have an unfinished line in " + c.waiting_for : "Sending to " + (c.to_label || c.to)));
+      if (c.waiting_for) n.append(btn("Undo", "sec", () => hand({ action: "undo", id: c.id, check: c.check }, true)));
+      return n;
+    }
     // A card an agent raised for the person: a decide card to read; Got it puts it away.
     if (String(c.to).trim().toLowerCase() === "you" && c.state === "waiting" && c.extra && c.extra.crew_talk) return talkCard(c);
     if (String(c.to).trim().toLowerCase() === "you" && (c.state === "waiting" || c.state === "not-sent")) {
@@ -1581,7 +1586,7 @@
       return n;
     }
     if (c.state === "sent" || c.state === "dismissed") {
-      const n = h("div", "note"); n.append(h("span", "dot"), h("span", "grow", (c.from || "?") + " → " + (c.sent_to || c.to_label || c.to) + " · " + (c.state === "sent" ? "passed" : "dismissed")), h("span", "age", short(since(c.sent_at || c.made_at))));
+      const n = h("div", "note"); n.append(h("span", "dot"), h("span", "grow", (c.from || "?") + " → " + (c.sent_to || c.to_label || c.to) + " · " + (c.state === "sent" ? "sent" : "dismissed")), h("span", "age", short(since(c.sent_at || c.made_at))));
       return n;
     }
     if (heldHere.has(c.id)) {
