@@ -232,8 +232,9 @@ fn connector_command(state_dir: &Result<std::path::PathBuf, String>) -> ExitCode
     // The seat's key, asked for through Lillignode's key pipe and held in
     // memory only. Without it the connector still reads the crew and
     // proposes; its proposals are not tied to its seat.
-    let key = given("--key-file").and_then(|file| {
-        lillignode::connector::key_by(std::path::Path::new(file))
+    let key_file = given("--key-file").map(std::path::PathBuf::from);
+    let key = key_file.as_deref().and_then(|file| {
+        lillignode::connector::key_by(file)
             .map_err(|why| {
                 eprintln!(
                     "{why}. Proposals from here are not tied to this seat; they still wait for the person."
@@ -248,6 +249,12 @@ fn connector_command(state_dir: &Result<std::path::PathBuf, String>) -> ExitCode
         eprintln!("Lillignode has no workspace folder, so the connector has nothing to read.");
         return ExitCode::FAILURE;
     };
+    if let Some(file) = key_file.filter(|f| f.is_file()) {
+        std::thread::spawn(move || {
+            lillignode::connector::wait_for_the_end(&file, std::time::Duration::from_secs(2));
+            std::process::exit(0);
+        });
+    }
     lillignode::connector::serve(dir, seat, key);
     ExitCode::SUCCESS
 }

@@ -224,6 +224,13 @@ pub fn fetch(name: &str, ticket: &str) -> Result<String, String> {
     }
 }
 
+/// Whether the desk that answered on `name` has ended: its pipe is no longer
+/// there. A pipe that is only busy has not.
+pub fn ended(name: &str) -> bool {
+    use std::io::ErrorKind::{ConnectionRefused, NotFound};
+    imp::connect(name).is_err_and(|e| matches!(e.kind(), NotFound | ConnectionRefused))
+}
+
 // The proof a proposal carries: HMAC-SHA256 with the seat's key.
 
 /// The proof, as hex, of `text` made with `key`.

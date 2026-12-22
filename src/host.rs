@@ -81,6 +81,9 @@ const REPORTS: usize = 16;
 /// ends itself.
 pub const IDLE: Duration = Duration::from_secs(10);
 
+/// How often the host looks whether its file is still there.
+const LOOK_EVERY: Duration = Duration::from_secs(2);
+
 /// A line from a window longer than this ends the connection.
 const LINE_MAX: usize = 4 * 1024 * 1024;
 
@@ -269,6 +272,7 @@ pub fn serve(state: &Path, withheld: Vec<String>, given: Vec<(String, String)>) 
     let mut window: Option<Conn> = None;
     let mut window_number = 0u64;
     let mut alone_since = Some(Instant::now());
+    let mut looked = Instant::now();
     let result = loop {
         let msg = rx.recv_timeout(Duration::from_millis(500));
         match msg {
@@ -362,6 +366,14 @@ pub fn serve(state: &Path, withheld: Vec<String>, given: Vec<(String, String)>) 
         }
         if time_to_end(window.as_ref(), held.is_empty(), &mut alone_since, IDLE) {
             break Ok(());
+        }
+        // Without its file no window finds it, to join it or to turn it off:
+        // one that was removed is written again.
+        if looked.elapsed() >= LOOK_EVERY {
+            looked = Instant::now();
+            if state.is_dir() && !state.join(FILE).exists() {
+                let _ = address.write(state);
+            }
         }
     };
     // Only this host's own file is removed: another may have replaced it.

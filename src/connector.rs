@@ -704,6 +704,21 @@ pub fn key_by(file: &Path) -> Result<String, String> {
     crate::seat_key::fetch(pipe, ticket)
 }
 
+/// Waits until the Lillignode that runs this seat's agent has ended. Its MCP
+/// client cannot be relied on to say so: Codex's connectors belong to a
+/// background program of Codex's, which outlives the agent and keeps their
+/// standard input open. The desk is looked for `every` so often, and has ended
+/// once it is not there three times in a row.
+pub fn wait_for_the_end(file: &Path, every: std::time::Duration) {
+    let Ok(text) = std::fs::read_to_string(file) else { return };
+    let pipe = text.lines().next().unwrap_or_default();
+    let mut missed = 0;
+    while missed < 3 {
+        std::thread::sleep(every);
+        missed = if crate::seat_key::ended(pipe) { missed + 1 } else { 0 };
+    }
+}
+
 /// The connector's own arguments for a launch.
 fn connector_args(seat: &str, key_file: Option<&Path>, state: &str) -> Vec<String> {
     let mut args: Vec<String> = vec!["connector".into(), "--seat".into(), seat.into()];
@@ -809,6 +824,48 @@ pub fn write_project_file(path: &Path, text: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    /// Codex's background program keeps a connector's standard input open after
+    /// its agent has ended: the connector ends by the desk's end, not before.
+    #[test]
+    fn a_connector_sees_that_the_lillignode_that_started_it_has_ended() {
+        use std::io::{BufRead, BufReader};
+        use std::time::{Duration, Instant};
+        // A desk of a program of its own: this test program, run again.
+        if std::env::var_os("LILLIGNODE_TEST_DESK").is_some() {
+            let desk = crate::seat_key::KeyDesk::open().unwrap();
+            println!("\ndesk {}", desk.name());
+            let _ = std::io::stdin().read_line(&mut String::new());
+            return;
+        }
+        let me = "connector::tests::a_connector_sees_that_the_lillignode_that_started_it_has_ended";
+        let mut owner = std::process::Command::new(std::env::current_exe().unwrap())
+            .args([me, "--exact", "--nocapture"])
+            .env("LILLIGNODE_TEST_DESK", "1")
+            .stdin(std::process::Stdio::piped())
+            .stdout(std::process::Stdio::piped())
+            .spawn()
+            .unwrap();
+        let pipe = BufReader::new(owner.stdout.take().unwrap())
+            .lines()
+            .map_while(Result::ok)
+            .find_map(|l| l.strip_prefix("desk ").map(String::from))
+            .expect("the desk opened");
+        let file = std::env::temp_dir().join(format!("lillignode-desk-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::write(&file, format!("{pipe}\nticket\n")).unwrap();
+        let (tell, ended) = std::sync::mpsc::channel();
+        let watched = file.clone();
+        std::thread::spawn(move || {
+            super::wait_for_the_end(&watched, Duration::from_millis(30));
+            let _ = tell.send(());
+        });
+        assert!(ended.recv_timeout(Duration::from_millis(600)).is_err(), "it still runs");
+        owner.kill().unwrap();
+        owner.wait().unwrap();
+        let began = Instant::now();
+        assert!(ended.recv_timeout(Duration::from_secs(10)).is_ok(), "{:?}", began.elapsed());
+        let _ = std::fs::remove_file(file);
+    }
+
     use super::*;
 
     #[test]
