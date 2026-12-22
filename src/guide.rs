@@ -7,7 +7,9 @@
 //! own settings. The check runs only the agent's own version and status
 //! commands, which ask for nothing and send nothing of Lillignode's.
 //!
-//! The commands are those in each vendor's own docs on 2026-12-07.
+//! The commands are those in each vendor's own docs on 2026-12-07; the
+//! sign-in commands, those in each program's own help on 2026-12-22 (Claude
+//! Code 2.1.355, Codex 0.179.0, Grok Build 2.0.25).
 
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -27,6 +29,9 @@ pub struct GuideAgent {
     pub install_unix: &'static [&'static str],
     /// How the person signs in: in the agent's own program.
     pub sign_in: &'static [&'static str],
+    /// What its command is given to sign in through the browser, as the page's
+    /// Sign in button runs it (`sign_in.rs`).
+    pub sign_in_args: &'static [&'static str],
     /// What it needs: an account or a plan.
     pub account: &'static str,
     /// The commands Lillignode runs to check it: one that says it is
@@ -34,6 +39,10 @@ pub struct GuideAgent {
     pub check_installed: &'static [&'static str],
     pub check_signed_in: Option<&'static [&'static str]>,
 }
+
+/// How Grok Build's `models` begins when it is signed out. It has no status
+/// command of its own, and `models` ends as a success either way.
+pub const GROK_SIGNED_OUT: &str = "You are not authenticated.";
 
 /// What Lillignode says of an agent whose own status command says it is not
 /// signed in.
@@ -51,6 +60,7 @@ pub const AGENTS: &[GuideAgent] = &[
             "Type claude in a terminal and follow the browser: sign in with your Claude account, or with an",
             "Anthropic Console account (billed by use: claude auth login --console). It stays with Claude Code.",
         ],
+        sign_in_args: &["auth", "login"],
         account: "a Claude plan that includes Claude Code (Pro, Max, Team or Enterprise; not the free plan) or an                   Anthropic Console account",
         check_installed: &["--version"],
         check_signed_in: Some(&["auth", "status", "--text"]),
@@ -66,6 +76,7 @@ pub const AGENTS: &[GuideAgent] = &[
             "Type codex login in a terminal. It opens your browser to sign in with ChatGPT; an API key",
             "can be used instead in Codex's own way (codex login --with-api-key).",
         ],
+        sign_in_args: &["login"],
         account: "a ChatGPT plan that includes Codex, or an OpenAI API key used in Codex's own login",
         check_installed: &["--version"],
         check_signed_in: Some(&["login", "status"]),
@@ -81,9 +92,10 @@ pub const AGENTS: &[GuideAgent] = &[
             "Type grok in a terminal. The first start opens your browser to sign in (grok login does it",
             "again). An xAI API key can be used instead, set in Grok's own way (XAI_API_KEY).",
         ],
+        sign_in_args: &["login", "--oauth"],
         account: "an xAI account to sign in with, or an xAI API key",
         check_installed: &["version"],
-        check_signed_in: None,
+        check_signed_in: Some(&["models"]),
     },
 ];
 
@@ -162,9 +174,8 @@ pub fn check(agent: &GuideAgent, resolve: impl Fn(&str) -> Option<PathBuf>, with
     };
     let signed_in = match (&installed, agent.check_signed_in) {
         (Ok(_), Some(args)) => Some(match run(&program, args, withheld) {
-            Ok((true, _)) => Ok(()),
-            Ok((false, said)) => Err(said),
-            Err(why) => Err(why),
+            Ok((true, said)) if said != GROK_SIGNED_OUT => Ok(()),
+            Ok((_, said)) | Err(said) => Err(said),
         }),
         _ => None,
     };

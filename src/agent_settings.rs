@@ -97,6 +97,7 @@ pub fn sign_in(kind_name: &str, withheld: &[String]) -> Option<String> {
     let (command, args): (&str, &[&str]) = match kind_name {
         "Claude Code" => ("claude", &["auth", "status", "--json"]),
         "Codex" => ("codex", &["login", "status"]),
+        "Grok Build" => ("grok", &["models"]),
         _ => return None,
     };
     let (program, _) = crate::local::resolve_program(command)?;
@@ -161,6 +162,19 @@ fn read_sign_in(kind_name: &str, text: &str) -> Option<String> {
             let how: String =
                 how.chars().filter(|c| c.is_ascii_alphanumeric() || *c == ' ').take(24).collect();
             (!how.trim().is_empty()).then(|| format!("signed in using {}", how.trim()))
+        }
+        "Grok Build" => {
+            let line = text.lines().map(str::trim).find(|l| !l.is_empty())?;
+            if line == crate::guide::GROK_SIGNED_OUT {
+                return Some(crate::guide::NOT_SIGNED_IN.into());
+            }
+            // The site it signed in at, never who.
+            if let Some(site) = line.strip_prefix("You are logged in with ") {
+                let site = word(&Value::from(site.trim_end_matches('.')))?;
+                return Some(format!("signed in with {site}"));
+            }
+            let key = line == "You are using XAI_API_KEY." || line.ends_with(" is using its own API key.");
+            key.then(|| "signed in using an API key".into())
         }
         _ => None,
     }
@@ -2080,6 +2094,11 @@ mod tests {
         assert_eq!(read_sign_in("Codex", "Not logged in\n").as_deref(), Some("not signed in"));
         assert_eq!(read_sign_in("Codex", "Logged in as someone@example.com"), None);
         assert_eq!(read_sign_in("Grok Build", "anything"), None);
+        // Grok Build says it on the first line of its list of models.
+        let grok = |first: &str| read_sign_in("Grok Build", &format!("{first}\n\nDefault model: default\n"));
+        assert_eq!(grok("You are not authenticated.").as_deref(), Some("not signed in"));
+        assert_eq!(grok("You are logged in with grok.com.").as_deref(), Some("signed in with grok.com"));
+        assert_eq!(grok("You are using XAI_API_KEY.").as_deref(), Some("signed in using an API key"));
     }
 
     #[test]
