@@ -2474,7 +2474,8 @@ await test("model: Model in the header sends the agent's own model command; + Ad
 // Where new projects go, set on the page, sets that and nothing else; Home asks it while it is not set.
 await test("projhome: while where projects go is not set, Home asks it; setting it on the page sets it and starts nothing", async () => {
   await patched({ projects: { chosen: false } });
-  await ev(`document.getElementById('brand').click()`); await sleep(1000);
+  // Home is waited for, not given a second: on a busy machine it is drawn later than that.
+  for (let i = 0; i < 40 && !(await ev(`!!document.getElementById('start-input') && document.body.classList.contains('home')`)); i++) { await ev(`document.getElementById('brand').click()`); await sleep(250); }
   const folder = join(ROOT, "projects-two");
   const r = await ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); const out = { posts: [] };
     const st = document.getElementById('start'); out.asks = /Where do new projects go\\?/.test(st.innerText);
