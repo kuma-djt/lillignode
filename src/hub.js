@@ -483,10 +483,11 @@
   // What a section's button opens: all of one seat's list, over the page, with its own Find. The
   // program's own screen for it is the second way, from inside the card.
   const cardEl = $("card"), behind = [document.querySelector(".hdr"), document.querySelector(".hub")];
-  let card = null; // { agent, id, find, said }
+  let card = null; // { agent, id, find, said, sending }
   function openCard(agent, id) {
-    card = { agent, id, find: "", said: "" };
-    drawCard(); cardEl.hidden = false; for (const e of behind) e.inert = true;
+    card = { agent, id, find: "", said: "", sending: false };
+    // Drawn from nothing: what the last card left has its words in Find, and its command on the button.
+    cardEl.replaceChildren(); drawCard(); cardEl.hidden = false; for (const e of behind) e.inert = true;
     (cardEl.querySelector("input") || cardEl.querySelector(".sheet")).focus({ preventScroll: true });
   }
   function closeCard() {
@@ -496,16 +497,16 @@
   }
   // Its own command is typed into its pane, and the page opens on that pane.
   function ownScreen(a, cmd) {
-    const mine = card;
+    const mine = card; mine.sending = true; drawCard();
     sendTo(a, { text: cmd }, "Typing " + cmd + " into " + a.name + "'s pane.", "type " + cmd).then((heard) => {
       if (heard && heard.outcome === "sent") { location.href = "./#seat=" + a.key; return; }
-      if (card === mine && card) { card.said = $("said").textContent; drawCard(); }
+      if (card === mine) { card.sending = false; card.said = $("said").textContent; drawCard(); }
     });
   }
   function drawCard() {
     if (!card) return;
     const a = state.agents.find((x) => x.key === card.agent), sec = a && sectionsOf([a]).find((x) => x.id === card.id);
-    if (!sec) { closeCard(); return; }
+    if (!sec) { closeCard(); said("That list closed: its agent is no longer here."); return; }
     const words = card.find.trim().toLowerCase(), shown = sec.things.filter(({ i }) => itemMatches(i, words)), total = sec.things.length;
     const sheet = h("div", "sheet"); sheet.keep = "sheet"; sheet.tabIndex = -1;
     const top = h("div", "top"), name = h("h2", "", sec.title), x = h("button", "x", "×"); top.keep = "top"; name.id = "card-name";
@@ -523,8 +524,10 @@
     if (cmd) {
       const own = h("div", "own"); own.keep = "own";
       const cannot = !a.running ? a.name + " is not running, so it has no screen to open." : !state.typing ? "This page cannot type to your agents, so it cannot open it. Lillignode's settings turn this on." : "";
-      const b = btn("Open in its own screen", "sec", () => ownScreen(a, cmd)); b.disabled = !!cannot;
-      own.append(b, h("span", "why", card.said || cannot || "Types " + cmd + " into " + a.name + "'s pane and goes there.")); own.lastChild.setAttribute("role", "status"); sheet.append(own);
+      const b = btn("Open in its own screen", "sec", () => ownScreen(a, cmd)); b.disabled = !!cannot || card.sending;
+      // One element through every redraw, so a screen reader hears its words change.
+      const why = h("span", "why", card.said || cannot || "Types " + cmd + " into " + a.name + "'s pane and goes there."); why.keep = "why"; why.setAttribute("role", "status");
+      own.append(b, why); sheet.append(own);
     }
     keep(cardEl, [sheet]);
   }
@@ -573,7 +576,8 @@
   let listAt = null;
   function backToList(was) {
     if (!was || opened) return;
-    const row = document.querySelector('[data-id="sk:' + was.agent + ":" + was.id + '"]'); if (row) row.focus({ preventScroll: true });
+    // A skill opened from the card may be past the rows shown here: then the section's own button.
+    const row = document.querySelector('.hub [data-id="sk:' + was.agent + ":" + was.id + '"]') || document.querySelector('.hub [data-id="cmd:skills"]'); if (row) row.focus({ preventScroll: true });
     if (listAt != null && matchMedia("(max-width:767px)").matches) scrollTo(0, listAt);
     listAt = null;
   }
@@ -981,7 +985,10 @@
   });
   // A press anywhere but on a "?" or its note puts the note away.
   document.addEventListener("click", (e) => { if (noteOpen && !e.target.closest(".qwrap")) { noteOpen = null; draw(); } });
-  flow.over(cardEl); cardEl.addEventListener("click", (e) => { if (e.target === cardEl) closeCard(); });
+  // A press on the page behind closes the card; one that began inside it, such as selecting text, does not.
+  let pressed = null;
+  flow.over(cardEl); cardEl.addEventListener("pointerdown", (e) => { pressed = e.target; });
+  cardEl.addEventListener("click", (e) => { if (e.target === cardEl && pressed === cardEl) closeCard(); });
   readTabs().then(function loop() { read().finally(() => setTimeout(loop, 3000)); });
   readTeams(); setInterval(() => { readTeams(); readTabs(); }, 30000);
 })();
