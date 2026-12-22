@@ -108,7 +108,7 @@
     heardAt = Date.now(); lostAt = null; turnedOff = false;
     if (message.state) {
       const next = message.state;
-      if (run !== null && next.run !== run) { lastEvent = 0; chosen = null; }
+      if (run !== null && next.run !== run) { lastEvent = 0; chosen = null; lastScreens.clear(); hists.clear(); }
       run = next.run;
       const events = next.events || [];
       for (const ev of events) lastEvent = Math.max(lastEvent, ev.n);
@@ -730,10 +730,11 @@
     const g = 8 + (i - 232) * 10; return "#" + hex(g) + hex(g) + hex(g);
   }
   const colour = (c) => (c == null ? null : typeof c === "number" ? indexed(c) : "#" + hex(c[0]) + hex(c[1]) + hex(c[2]));
-  let drawn = null;
+  let drawn = null, waitSaid = null;
+  const lastScreens = new Map(), hists = new Map(); // by agent: its screen, and its history as drawn
   const term = $("term"), chead = $("chead");
   // What scrolled off the agent's screen, kept above it: rebuilt only when it changes.
-  const hist = { key: null, n: null, el: null };
+  let hist = { key: null, n: null, el: null };
   // Scrolled back from the newest line: a way straight back to it.
   const latest = h("button", "btn sec latest", "Jump to latest ↓"); latest.type = "button"; latest.hidden = true;
   latest.title = "Back to the agent's newest lines (End)";
@@ -927,16 +928,23 @@
     // header, the arc in it and the keys are not held. (Browsers do not play a motion on a text box's
     // placeholder, so "Message <agent>" changes at once.) Its screen fades in with it, by the same length.
     const shownNm = chead.querySelector(".nm");
-    if (key !== swapFrom && swapFrom !== null && shownNm) { playOnce(shownNm, "swap"); flow.enter($("term"), false, "--m-swap"); }
+    const swapped = key !== swapFrom && swapFrom !== null;
+    if (swapped && shownNm) playOnce(shownNm, "swap");
     swapFrom = key;
     // A header that took two rows while the agent ran keeps them once it stops: the pane does not move.
     // (Its tallest while running, as its state words come and go.)
     chead.style.minHeight = "";
     if (a.running) headTall.set(key, Math.max(headTall.get(key) || 0, parseFloat(getComputedStyle(chead).height))); else if (headTall.has(key)) chead.style.minHeight = headTall.get(key) + "px";
     seen.set(a.key, a.text_changed_at || 0);
-    const screen = state.screen && state.screen.key === key ? state.screen : null;
-    if (!screen) { if (drawn !== "none") { term.replaceChildren(h("span", "note", a.program_note || "Waiting for its screen.")); drawn = "none"; } }
-    else {
+    if (state.screen) lastScreens.set(state.screen.key, state.screen);
+    // Its screen as last seen, until the one asked for comes: nothing blinks. Never seen, the pane is empty
+    // that long, and says it waits only if it waits.
+    const screen = lastScreens.get(key);
+    if (swapped && screen || drawn === "none" && screen) flow.enter(term, false, "--m-swap");
+    if (!screen) {
+      if (drawn !== "none") { term.replaceChildren(); drawn = "none"; clearTimeout(waitSaid); waitSaid = setTimeout(() => { if (drawn === "none") term.replaceChildren(h("span", "note", "Waiting for its screen.")); }, 500); }
+      if (a.program_note) { clearTimeout(waitSaid); term.replaceChildren(h("span", "note", a.program_note)); }
+    } else {
       const text = JSON.stringify(screen);
       if (drawn !== text) {
         drawn = text;
@@ -959,7 +967,7 @@
           return line;
         };
         // The history is drawn again only when it changed, or for another agent.
-        if (hist.key !== key) { hist.key = key; hist.n = null; hist.el = null; }
+        if (hist.key !== key) { hist = hists.get(key) || { key, n: null, el: null }; hists.set(key, hist); }
         if (screen.history && screen.history_n !== hist.n) {
           hist.n = screen.history_n;
           hist.el = h("span", "hist");

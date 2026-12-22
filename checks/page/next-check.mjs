@@ -2137,6 +2137,17 @@ await test("swap: another agent's name fades in, the Working arc is kept, typing
     && still.m && Object.keys(still.m.names).length === 0 && still.shown === "d" && (!wide.m.pageChanged.length || !narrow.m.pageChanged.length);
   return [!!good, JSON.stringify(r)];
 });
+// An agent seen before shows its last screen from the click's first frame, never a blank or "Waiting" pane first.
+await test("noblink: switching back to an agent shows its screen at once", async () => {
+  await openProj(keyOf("w3"));
+  const r = await ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)), term = document.getElementById('term');
+    const pick = (name) => [...document.querySelectorAll('#side .arow')].find((b) => b.querySelector('.nm') && b.querySelector('.nm').firstChild.textContent === name).click();
+    const settled = async () => { for (let i = 0; i < 40 && (!term.textContent.trim() || term.querySelector('.note')); i++) await wait(100); await wait(300); return term.textContent.trim().length; };
+    pick('g'); await settled(); pick('d'); const d = await settled(); pick('g'); await settled();
+    const least = []; pick('d'); for (let i = 0; i < 20; i++) { least.push(term.querySelector('.note') ? 0 : term.textContent.trim().length); await new Promise((n) => requestAnimationFrame(n)); }
+    return { d, least: Math.min(...least) }; })()`);
+  return [r.d > 0 && r.least > 0, JSON.stringify(r)];
+});
 // A part kept by a redraw stays where it is: when the part before it is drawn anew (the header's age,
 // "now" then "2m"), the Working arc after it is not moved, so its turn is not started again.
 // Nothing jumps: in a list kept across redraws, a part that goes fades out where it was, a part that
@@ -2988,6 +2999,15 @@ await test("oneuse: Usage has one view, with no Glance and Detail switch", async
 });
 // A section keeps its column, and its place,
 // when another section closes or opens.
+await test("opensnow: what sits under a section goes down as soon as the section opens, and waits only while one closes", async () => {
+  await stageTabs(); await hubAt(1440, "?tab=Claude%20Code");
+  const r = await ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)), out = {};
+    const press = async (what) => { [...document.querySelectorAll('button.tg')].find((b) => b.textContent.startsWith('Seats')).click();
+      out[what] = document.getElementById('right').getAnimations().filter((a) => a.id === 'flow-move').map((a) => Number(a.effect.getTiming().delay)); await wait(900); };
+    await press('close'); await press('open'); return out; })()`);
+  await ev(`sessionStorage.removeItem('patch')`); await backToPage();
+  return [r.close.length === 1 && r.close[0] > 0 && r.open.length === 1 && r.open[0] === 0, JSON.stringify(r)];
+});
 await test("colkeep: a section keeps its column when another closes or opens", async () => {
   await ev(`localStorage.removeItem('hub-shut'); sessionStorage.setItem('patch', ${JSON.stringify(JSON.stringify(HUB_STAGE))})`);
   await hubAt(1440, "?tab=Claude%20Code");
