@@ -76,7 +76,7 @@
   }
 
   // ---------- state, as the page beside this one hears it ----------
-  let state = null, heardAt = 0, run = null, lastEvent = 0, stream = null, lostAt = null, movedOn = false, retry = null;
+  let state = null, heardAt = 0, run = null, lastEvent = 0, stream = null, lostAt = null, movedOn = false, turnedOff = false, helpFrom = null, retry = null;
   let chosen = null, asked = undefined, filterNeed = false, findWords = "";
   // The Agents view (pass 8's agent tiles): shown or not, and each tile kept by agent.
   let showTiles = false;
@@ -105,7 +105,7 @@
     mine.onerror = () => { if (stream === mine) lost(); };
   }
   function heard(message) {
-    heardAt = Date.now(); lostAt = null;
+    heardAt = Date.now(); lostAt = null; turnedOff = false;
     if (message.state) {
       const next = message.state;
       if (run !== null && next.run !== run) { lastEvent = 0; chosen = null; }
@@ -313,8 +313,10 @@
     const fresh = $("fresh"), k = newCount();
     fresh.hidden = !k;
     if (k) { keepEls(fresh, [h("span", "dot"), h("b", "", String(k)), newPill()]); fresh.title = k + " finished, not yet seen"; fresh.setAttribute("aria-label", fresh.title); }
+    $("offbtn").hidden = !(teams && teams.turning_off) || turnedOff;
     const lostBar = $("lost");
-    if (movedOn) { lostBar.hidden = false; lostBar.textContent = "This page's address has changed. Open the new one from Lillignode."; }
+    if (turnedOff && lostAt !== null) { lostBar.hidden = false; lostBar.textContent = "Lillignode is off. To start it again, run lillignode in a terminal."; }
+    else if (movedOn) { lostBar.hidden = false; lostBar.textContent = "This page's address has changed. Open the new one from Lillignode."; }
     else if (lostAt !== null) { lostBar.hidden = false; lostBar.textContent = "Lost contact " + short(Date.now() - lostAt).replace("now", "just now") + ". What you see is from then."; }
     else lostBar.hidden = true;
     document.body.classList.toggle("away", lostAt !== null || movedOn);
@@ -2167,7 +2169,7 @@
 
   // ---------- the "?" panel: what the signs mean, the Gnomes switch ----------
   function openHelp() {
-    const help = $("help");
+    const help = $("help"); help.setAttribute("aria-label", "What the signs mean"); helpFrom = $("qbtn");
     const sheet = h("div", "sheet");
     const top = h("div", "top"); top.append(h("h2", "", "What the signs mean"), h("span", "grow"), btn("×", "qui", closeHelp));
     sheet.append(top);
@@ -2238,7 +2240,35 @@
     help.onclick = (e) => { if (e.target === help) closeHelp(); };
     sw.focus();
   }
-  function closeHelp() { $("help").hidden = true; $("qbtn").focus(); }
+  function closeHelp() { $("help").hidden = true; helpFrom.focus(); }
+
+  // ---------- turning Lillignode off ----------
+  function openOff() {
+    helpFrom = $("offbtn");
+    const running = state ? state.agents.filter((a) => a.running) : [];
+    const busy = running.filter((a) => { const s = stateOf(a); return s === "work" || s === "need"; });
+    const sheet = h("div", "sheet offsheet");
+    const top = h("div", "top"); top.append(h("h2", "", "Turn off Lillignode?"), h("span", "grow"), btn("×", "qui", closeHelp));
+    const n = running.length;
+    const g = h("div", "grp");
+    g.append(h("p", "", (n ? (n === 1 ? "Its 1 agent stops" : "All " + n + " agents stop") + ", in every project, and nothing of Lillignode is left running." : "Nothing of Lillignode is left running.") + " Your projects and their files stay as they are."));
+    if (busy.length) g.append(h("p", "off-busy", "Still at work or waiting for you: " + busy.map((a) => a.name).join(", ") + "."));
+    g.append(h("p", "d", "To start it again, run lillignode in a terminal. Your agents reopen then."));
+    const why = h("p", "off-why"); why.setAttribute("role", "status"); why.hidden = true; g.append(why);
+    const acts = h("div", "acts");
+    const yes = btn("Turn off", "pri", () => {
+      yes.disabled = true; why.hidden = true;
+      post("off", { token: teams.turning_off, run: String(state ? state.run : "") }).then((heard) => {
+        if (heard.outcome === "sent") { turnedOff = true; closeHelp(); if (stream) stream.close(); lost(); return; }
+        yes.disabled = false; why.textContent = heard.words; why.hidden = false;
+      });
+    });
+    const no = btn("Keep it running", "sec", closeHelp);
+    acts.append(yes, no); g.append(acts);
+    sheet.append(top, g);
+    const help = $("help"); help.setAttribute("aria-label", "Turn off Lillignode"); help.replaceChildren(sheet); help.hidden = false; no.focus();
+  }
+  $("offbtn").addEventListener("click", openOff);
   // A press on the shade closes the sheet and also reaches what the person pressed under it, so a
   // control never seems to do nothing because a sheet was over it.
   $("help").addEventListener("click", (e) => {

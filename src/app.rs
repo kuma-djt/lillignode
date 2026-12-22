@@ -288,6 +288,11 @@ pub enum Confirm {
     /// Start the saved team named in `team_asked`; `s` saves over it with
     /// the agents open now.
     StartTeam,
+    /// Quit while agents would go on in the background: leave them running,
+    /// or turn everything off. The face's own question: neither is a
+    /// surprise the engine must guard, and `Quit` still asks before
+    /// stopping an agent at work.
+    Leave,
     /// Give the page a new address: the one it has stops working at once.
     /// The face's own question: the engine holds nothing of the page.
     NewAddress,
@@ -1540,6 +1545,24 @@ impl<B: AgentBackend> App<B> {
         (TypedOutcome::Sent, words)
     }
 
+    /// The page's button that turns Lillignode off: every agent is stopped
+    /// and Lillignode closes, its background part with it. The page has
+    /// asked, and named the agents at work.
+    pub fn turn_off_from_page(&mut self, run: &str) -> (TypedOutcome, String) {
+        if !self.config.page_can_turn_off {
+            return (TypedOutcome::Refused, "This page cannot turn Lillignode off.".to_string());
+        }
+        if run != self.engine.run().to_string() {
+            return (
+                TypedOutcome::Refused,
+                "Lillignode was started again since this page last heard from it. Nothing was stopped."
+                    .to_string(),
+            );
+        }
+        self.engine.turn_off();
+        (TypedOutcome::Sent, "Lillignode is off.".to_string())
+    }
+
     /// The "?" page's switch: whether Claude Code's trust question for a
     /// folder Lillignode made empty in the same start is answered yes for
     /// the person. Kept in the settings file.
@@ -2072,6 +2095,17 @@ impl<B: AgentBackend> App<B> {
                             ),
                         });
                     }
+                    Confirm::Leave => match key.code {
+                        KeyCode::Char('q') => {
+                            let outcome = self.engine.quit();
+                            self.quitting(outcome);
+                        }
+                        KeyCode::Char('o') => {
+                            let outcome = self.engine.quit_and_stop();
+                            self.quitting(outcome);
+                        }
+                        _ => {}
+                    },
                     Confirm::NewAddress if yes => self.new_page_address(),
                     Confirm::NewAddress => {
                         self.notice = Some("The page's address was left as it was.".to_string());
@@ -2228,12 +2262,11 @@ impl<B: AgentBackend> App<B> {
             KeyCode::Char('v') if self.engine.ws.pair().is_some() => self.act(Action::ShowOne),
             KeyCode::Char('v') => self.act(Action::ShowTwo),
             KeyCode::Char('q') => self.act(Action::Quit),
-            // Quit, and stop the agents the background host would keep.
-            KeyCode::Char('Q') if self.engine.any_kept_on_quit() => match self.engine.quit_and_stop() {
-                Ok(Outcome::Asked(q)) => self.mode = Mode::Confirm(Confirm::Quit(q.id)),
-                Ok(Outcome::Done) => {}
-                Err(why) => self.refuse(self.refusal(why, "")),
-            },
+            // Quit, and stop the agents the background host would keep, if there are any.
+            KeyCode::Char('Q') => {
+                let outcome = self.engine.quit_and_stop();
+                self.quitting(outcome);
+            }
             // A teams' file that cannot be read is said before a name is
             // asked for, not after.
             KeyCode::Char('t') => match crate::teams::read(self.board_folder.as_deref()) {
@@ -3005,11 +3038,20 @@ impl<B: AgentBackend> App<B> {
                 self.view_outcome(outcome);
             }
             // The engine decides whether to ask; the face shows its question.
-            Action::Quit => match self.engine.quit() {
-                Ok(Outcome::Asked(q)) => self.mode = Mode::Confirm(Confirm::Quit(q.id)),
-                Ok(Outcome::Done) => {}
-                Err(why) => self.refuse(self.refusal(why, "")),
-            },
+            Action::Quit if self.engine.any_kept_on_quit() => self.mode = Mode::Confirm(Confirm::Leave),
+            Action::Quit => {
+                let outcome = self.engine.quit();
+                self.quitting(outcome);
+            }
+        }
+    }
+
+    /// What became of a quit: closing, or the engine's question to answer.
+    fn quitting(&mut self, outcome: Result<Outcome, Refused>) {
+        match outcome {
+            Ok(Outcome::Asked(q)) => self.mode = Mode::Confirm(Confirm::Quit(q.id)),
+            Ok(Outcome::Done) => {}
+            Err(why) => self.refuse(self.refusal(why, "")),
         }
     }
 
@@ -3750,6 +3792,14 @@ impl<B: AgentBackend> App<B> {
                 // The face shows the engine's question, never one of its own.
                 debug_assert_eq!(self.engine.question().map(|q| q.id), Some(*id));
                 self.quit_question()
+            }
+            Mode::Confirm(Confirm::Leave) => {
+                let n = plural(self.engine.kept_on_quit(), "agent", "agents");
+                self.fitted(&[
+                    format!("Quit?   q quit, and leave {n} running in the background   o turn everything off   Esc go back"),
+                    format!("Quit?   q leave {n} running   o turn everything off   Esc go back"),
+                    "q leave running   o turn all off   Esc back".to_string(),
+                ])
             }
             Mode::Confirm(Confirm::SaveTeam) => {
                 let name = &self.team_asked;
@@ -6198,6 +6248,34 @@ mod tests {
         app.on_paste("y".into());
         assert!(!app.engine.closing());
         assert!(matches!(app.mode, Mode::Confirm(Confirm::Quit(_))));
+    }
+
+    /// The page's button: everything stops and Lillignode closes with nothing
+    /// more asked, whatever question is open in the terminal; not for a page
+    /// of an earlier run, and not where the setting is off.
+    #[test]
+    fn the_page_turns_lillignode_off() {
+        let (mut app, _sent) = app_with_agent();
+        let run = app.engine.run().to_string();
+        let (o, w) = app.turn_off_from_page("another run");
+        assert!(
+            o == TypedOutcome::Refused && w.contains("Nothing was stopped") && !app.engine.closing(),
+            "{w}"
+        );
+        app.config.page_can_turn_off = false;
+        assert_eq!(app.turn_off_from_page(&run).0, TypedOutcome::Refused);
+        assert!(!app.engine.closing());
+        app.config.page_can_turn_off = true;
+        // Shift+Q asks too where no agent would go on by itself, since one is at work.
+        app.on_key(press(KeyCode::F(12)));
+        app.on_key(press(KeyCode::Char('Q')));
+        assert!(matches!(app.mode, Mode::Confirm(Confirm::Quit(_))));
+        app.on_key(press(KeyCode::Char('n')));
+        app.on_key(press(KeyCode::F(12)));
+        app.on_key(press(KeyCode::Char('q')));
+        assert!(matches!(app.mode, Mode::Confirm(Confirm::Quit(_))));
+        assert_eq!(app.turn_off_from_page(&run).0, TypedOutcome::Sent);
+        assert!(app.engine.closing() && app.engine.stops_everything_on_quit());
     }
 
     #[test]

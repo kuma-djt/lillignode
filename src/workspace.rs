@@ -1807,6 +1807,9 @@ impl<B: AgentBackend> Workspace<B> {
         }
         let ids: Vec<AgentId> = closed.iter().map(|(id, _)| *id).collect();
         let left = self.backend.not_ended(&ids);
+        if stop {
+            self.backend.turn_off();
+        }
         closed.into_iter().filter(|(id, _)| left.contains(id)).map(|(_, label)| label).collect()
     }
 

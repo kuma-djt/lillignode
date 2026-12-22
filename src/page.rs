@@ -210,6 +210,17 @@ pub struct Started {
 /// left to pass it to.
 pub type Starting = Arc<dyn Fn(Started) -> bool + Send + Sync>;
 
+/// The page's button that turns Lillignode off, pressed and said yes to there.
+pub struct TurnOff {
+    /// The run of Lillignode the page showed: another run is not turned off.
+    pub run: String,
+    pub asked: Instant,
+    pub answer: mpsc::Sender<TypedAnswer>,
+}
+
+/// Where the page passes that on. False: there was nowhere left to pass it to.
+pub type TurningOff = Arc<dyn Fn(TurnOff) -> bool + Send + Sync>;
+
 /// Something done to a hand-off on the page: approve, undo or dismiss a
 /// card, or propose a new one. The page decides nothing about it.
 pub struct Handed {
@@ -240,6 +251,8 @@ pub struct Ways {
     pub acting: Option<Acting>,
     /// Starting a saved team, where the settings allow it.
     pub starting: Option<Starting>,
+    /// Turning Lillignode off, where the settings allow it.
+    pub turning_off: Option<TurningOff>,
     /// Where the Board comes from when an adapter keeps it; otherwise the
     /// Board's file.
     pub adapter: Option<crate::adapter::Link>,
@@ -417,6 +430,7 @@ impl From<Option<Typing>> for Ways {
             acting: None,
             adapter: None,
             starting: None,
+            turning_off: None,
             look: None,
             notify: false,
             handing: None,
@@ -648,6 +662,7 @@ struct Serving {
     /// The Board's adapter, where one keeps the Board.
     adapter: Option<crate::adapter::Link>,
     starting: Option<Starting>,
+    turning_off: Option<TurningOff>,
     look: Option<&'static str>,
     notify: bool,
     handing: Option<Handing>,
@@ -770,6 +785,7 @@ pub fn serve(
         acting,
         adapter,
         starting,
+        turning_off,
         look,
         notify,
         handing,
@@ -788,7 +804,11 @@ pub fn serve(
         hub,
         skills,
     } = ways.into();
-    let sends = typing.is_some() || acting.is_some() || starting.is_some() || handing.is_some();
+    let sends = typing.is_some()
+        || acting.is_some()
+        || starting.is_some()
+        || turning_off.is_some()
+        || handing.is_some();
     let listener = listen_alone(port).map_err(|e| e.to_string())?;
     let address = listener.local_addr().map_err(|e| e.to_string())?;
     let (word, word_not_kept) = if sends { (new_word(), None) } else { kept_word(folder) };
@@ -816,6 +836,7 @@ pub fn serve(
         folder: folder.map(Path::to_path_buf),
         adapter,
         starting,
+        turning_off,
         look,
         notify,
         handing,
@@ -1137,6 +1158,9 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
     let token = serving.token();
     let token = token.as_deref();
     if request.method == Method::Post {
+        if let (Some(token), Some("off"), Some(turning_off)) = (token, rest, &serving.turning_off) {
+            return take_turn_off(stream, &request.body, turning_off, token);
+        }
         if let (Some(token), Some("start"), Some(starting)) = (token, rest, &serving.starting) {
             return take_started(stream, &request.body, starting, token);
         }
@@ -1342,6 +1366,7 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
             };
             let mut shown = shown;
             shown["starting"] = json!(serving.starting.as_ref().and(token));
+            shown["turning_off"] = json!(serving.turning_off.as_ref().and(token));
             shown["connector"] = json!(serving.connector);
             // Lillignode's own connector tools, listed once on the ? page.
             shown["connector_tools"] = if serving.connector {
@@ -1692,6 +1717,28 @@ fn take_started(stream: &TcpStream, body: &[u8], starting: &Starting, token: &st
     };
     if !starting(started) {
         return refuse(stream, "503 Service Unavailable", "Lillignode is closing. Nothing was started.");
+    }
+    said_back(stream, &heard)
+}
+
+/// What the page sends to turn Lillignode off, and nothing else.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OffBody {
+    token: String,
+    run: String,
+}
+
+fn take_turn_off(stream: &TcpStream, body: &[u8], turn: &TurningOff, token: &str) -> std::io::Result<()> {
+    let Ok(sent) = serde_json::from_slice::<OffBody>(body) else {
+        return refuse(stream, "400 Bad Request", "The request could not be read.");
+    };
+    if !same(&sent.token, token) {
+        return refuse(stream, "403 Forbidden", STALE);
+    }
+    let (answer, heard) = mpsc::channel();
+    if !turn(TurnOff { run: sent.run, asked: Instant::now(), answer }) {
+        return refuse(stream, "503 Service Unavailable", "Lillignode is closing already.");
     }
     said_back(stream, &heard)
 }
@@ -3368,6 +3415,7 @@ mod tests {
                 acting: Some(acting),
                 adapter: None,
                 starting: None,
+                turning_off: None,
                 look: None,
                 notify: false,
                 handing: None,
@@ -3553,6 +3601,7 @@ mod tests {
                         acting,
                         adapter: None,
                         starting: None,
+                        turning_off: None,
                         look: None,
                         notify: false,
                         handing: None,

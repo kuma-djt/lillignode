@@ -307,6 +307,15 @@ impl Session {
         self.wait_for_exit(step)
     }
 
+    /// Quits and leaves the agents running in the background.
+    pub fn quit_leaving(mut self, step: &str) -> String {
+        self.raw(CTRL_Q);
+        self.keys(b"q");
+        self.expect(&format!("{step}: offers to turn everything off instead"), "o turn everything off");
+        self.keys(b"q");
+        self.wait_for_exit(step)
+    }
+
     /// q has been pressed: Lillignode must close without asking anything.
     pub fn quit_already_asked(self, step: &str) -> String {
         if self.exit.is_none() && self.flat().contains("? y / n") {

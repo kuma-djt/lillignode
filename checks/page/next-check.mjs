@@ -3211,6 +3211,27 @@ await test("seat: Edit on an agent renames it, keeps its instructions and remove
   return [fine, JSON.stringify(r)];
 });
 
+// Last, as it ends the Lillignode under test. The button is at the top right; it asks first, saying what stops; Keep it
+// running and Escape stop nothing; Turn off ends the agents and Lillignode, and the page says so.
+await test("off: the button at the top turns everything off, after asking, and the page says it is off", async () => {
+  await send("Page.reload"); await sleep(4000); await ev(LEAVE);
+  const r = await ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); const out = {}; try {
+    const b = document.getElementById('offbtn'), help = document.getElementById('help'), press = (t) => [...help.querySelectorAll('button')].find((x) => x.textContent === t).click();
+    const box = b.getBoundingClientRect(); out.shown = !b.hidden && box.width >= 20 && box.right <= innerWidth && box.top < 80;
+    b.click(); await wait(200); out.asks = help.innerText; out.focus = document.activeElement.textContent;
+    press('Keep it running'); await wait(200); out.kept = help.hidden && document.activeElement === b;
+    b.click(); await wait(200); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await wait(200); out.escaped = help.hidden;
+    out.still = (await fetch('state', { cache: 'no-store' })).ok;
+    b.click(); await wait(200); } catch (e) { out.error = String(e); } return out; })()`);
+  await picture("off-asks.png");
+  await ev(`[...document.querySelectorAll('#help button')].find((x) => x.textContent === 'Turn off').click()`);
+  for (let i = 0; i < 80 && !(r.bar = await ev(`(() => { const l = document.getElementById('lost'); return l.hidden ? '' : l.textContent; })()`)); i++) await sleep(250);
+  for (let i = 0; i < 80 && !r.gone; i++) { r.gone = await fetch(await ev("location.origin")).then(() => false, () => true); if (!r.gone) await sleep(250); }
+  r.button = await ev(`document.getElementById('offbtn').hidden`);
+  await picture("off.png");
+  return [!r.error && r.shown && /agents? stops?, in every project/.test(r.asks) && r.focus === "Keep it running" && r.kept && r.escaped && r.still && /^Lillignode is off/.test(r.bar || "") && r.gone && r.button, JSON.stringify(r)];
+});
+
 const failed = results.filter((r) => r[0] === false).length, notRun = results.filter((r) => r[0] === null), ran = results.length - notRun.length;
 console.log((failed ? `${failed} of ${ran} failed.` : `All ${ran} passed.`) + (notRun.length ? ` ${notRun.length} not run: ${notRun.map((r) => r[1].split(":")[0]).join(", ")}.` : ""));
 if (failed) console.log(`Failed: ${results.filter((r) => r[0] === false).map((r) => r[1].split(":")[0]).join(", ")}. Each one's log is in ${FAILED}.`);
@@ -3223,6 +3244,10 @@ async function finish(code) {
   await Promise.race([ended, sleep(25000)]);
   holder.kill();
   browser.kill();
-  try { for (const dir of [ROOT, OWN]) rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }); } catch (e) { console.log("left behind: " + e.message); }
+  // The browser's helpers hold its folder for some seconds after it has closed.
+  for (let i = 0; ; i++) {
+    try { for (const dir of [ROOT, OWN]) rmSync(dir, { recursive: true, force: true }); break; }
+    catch (e) { if (i === 60) { console.log("left behind: " + e.message); break; } await sleep(250); }
+  }
   process.exit(code);
 }

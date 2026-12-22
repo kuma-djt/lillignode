@@ -28,7 +28,7 @@
 //! its address. Anyone with the whole address can read it.
 //!
 //! From 0.4 the page's abilities and the crew are on with the page unless
-//! the file sets them false: `page_can_type`, `page_can_start`,
+//! the file sets them false: `page_can_type`, `page_can_start`, `page_can_turn_off`,
 //! `page_settings`, `handoffs`, `connector` and `crew_talk` (each needs the
 //! one before it in the chain page, typing, hand-offs, connector, crew
 //! talk), and `page_look` is "next". Set one false and what needs it is off
@@ -182,6 +182,9 @@ pub struct Config {
     /// Let the page start projects and saved teams. On with `page` unless
     /// set false: starting agents is more than typing to them.
     pub page_can_start: bool,
+    /// Let the page turn Lillignode off, its agents with it. On where the
+    /// page can type unless set false: a read-only page stops nothing.
+    pub page_can_turn_off: bool,
     /// Show, on the page, the tool servers each agent of yours has, read
     /// without starting them. On with `page` unless `"page_settings": false`.
     pub page_settings: bool,
@@ -325,6 +328,7 @@ impl Default for Config {
             hub: false,
             hub_edits: false,
             page_can_start: true,
+            page_can_turn_off: true,
             page_settings: true,
             lead_gnomes: None,
             page_notify: false,
@@ -398,6 +402,7 @@ struct File {
     hub: Option<bool>,
     hub_edits: Option<bool>,
     page_can_start: Option<bool>,
+    page_can_turn_off: Option<bool>,
     page_settings: Option<bool>,
     lead_gnomes: Option<std::path::PathBuf>,
     page_notify: Option<bool>,
@@ -514,6 +519,12 @@ fn parse(text: &str) -> Result<Config, String> {
             return Err("add \"page\": true, or take out \"page_can_start\", which needs it".to_string());
         }
         can => can.unwrap_or(config.page),
+    };
+    config.page_can_turn_off = match file.page_can_turn_off {
+        Some(true) if !config.page => {
+            return Err("add \"page\": true, or take out \"page_can_turn_off\", which needs it".to_string());
+        }
+        can => can.unwrap_or(config.page_can_type),
     };
     config.page_settings = match file.page_settings {
         Some(true) if !config.page => {
@@ -1126,6 +1137,13 @@ mod tests {
         assert!(parse(r#"{"hub_edits": true}"#).unwrap_err().contains("\"hub_edits\""));
         assert_eq!(parse(r#"{"page": true, "page_port": 8123}"#).unwrap().page_port, 8123);
         assert_eq!(parse(r#"{"page_port": 8123}"#).unwrap().page_port, 8123, "the page is on by default");
+        // Turning everything off from the page: where it can type, unless said otherwise.
+        assert!(on.page_can_turn_off && Config::default().page_can_turn_off);
+        assert!(!parse(r#"{"page_can_turn_off": false}"#).unwrap().page_can_turn_off);
+        assert!(!parse(r#"{"page_can_type": false}"#).unwrap().page_can_turn_off, "read only stops nothing");
+        assert!(parse(r#"{"page": false, "page_can_turn_off": true}"#)
+            .unwrap_err()
+            .contains("page_can_turn_off"));
         let off = parse(r#"{"page": false}"#).unwrap();
         assert!(!off.page && !off.page_can_type && !off.page_can_start && !off.page_settings);
         assert!(!off.handoffs && !off.connector && !off.crew_talk, "off with the page");

@@ -4508,15 +4508,30 @@ impl<B: AgentBackend> Engine<B> {
         outcome
     }
 
+    /// Turn everything off: every agent stopped, those that would go on
+    /// included, and nothing more asked. The person has said yes where they
+    /// asked for it; a question still open here is dropped with what it held.
+    pub fn turn_off(&mut self) {
+        self.question = None;
+        self.held = None;
+        self.stop_on_quit = true;
+        self.closing = true;
+    }
+
     /// Whether the person asked that quitting stop every agent, those that
     /// would go on included.
     pub fn stops_everything_on_quit(&self) -> bool {
         self.stop_on_quit
     }
 
+    /// How many agents would go on after quitting.
+    pub fn kept_on_quit(&self) -> usize {
+        self.ws.kept_on_quit().len()
+    }
+
     /// Whether any agent would go on after quitting.
     pub fn any_kept_on_quit(&self) -> bool {
-        !self.ws.kept_on_quit().is_empty()
+        self.kept_on_quit() > 0
     }
 
     /// Close an agent. Always asked first: closing takes the agent and its
