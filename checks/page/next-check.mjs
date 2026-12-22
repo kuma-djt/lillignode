@@ -2293,7 +2293,7 @@ const SIGNED_OUT = [["claude", "Claude Code", '{"loggedIn": false}'], ["codex", 
 await test("signhere: Sign in runs each agent's own sign-in, says it waits in the browser, and turns Start on by itself", async () => {
   const out = [];
   for (const [prog, kind, notIn] of SIGNED_OUT) out.push(await withSignedOut(prog, kind, notIn, async () => {
-    const before = await signInForm();
+    const before = await signInForm(); if (prog === "codex") await picture("sign-1-before.png");
     // By keyboard, as a person without a mouse would: the button is reached, Enter presses it, and the keyboard is then on Cancel.
     const pressed = await ev(`(() => { const b = [...document.querySelectorAll('#start .nform .signin button')].find((x) => x.textContent === 'Sign in'); if (b) b.focus(); return document.activeElement === b; })()`);
     // With the character it types, as a keyboard sends it: a button is pressed by that, not by the key going down alone.
@@ -2301,9 +2301,9 @@ await test("signhere: Sign in runs each agent's own sign-in, says it waits in th
     await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
     const waits = await signInUntil((f) => /Waiting for you in the browser/.test(f.words));
     const keys = await ev(`document.activeElement ? document.activeElement.textContent : ''`);
-    if (prog === "codex") await picture("signin-waiting.png");
+    if (prog === "codex") await picture("sign-2-waiting.png");
     writeFileSync(signInFile(prog, ".sign-in-goes"), "done");
-    const after = await signInUntil((f) => f.off === false && !f.words);
+    const after = await signInUntil((f) => f.off === false && !f.words); if (prog === "codex") await picture("sign-3-signed-in.png");
     return { kind, before, pressed, waits, keys, after };
   }));
   const good = out.every((o) => o.pressed && o.before.off === true && o.before.buttons.join() === "Sign in" && /sees no password, key or code/.test(o.before.words)
@@ -2313,10 +2313,10 @@ await test("signhere: Sign in runs each agent's own sign-in, says it waits in th
 await test("signout: a sign-in that is cancelled or does not finish says so, offers it again, and its own screen lets Start on", async () => {
   const r = await withSignedOut("codex", "Codex", "Not logged in", async () => {
     await pressSignIn("Sign in"); await signInUntil((f) => /Waiting/.test(f.words));
-    await pressSignIn("Cancel"); const cancelled = await signInUntil((f) => /Cancelled/.test(f.words));
+    await pressSignIn("Cancel"); const cancelled = await signInUntil((f) => /Cancelled/.test(f.words)); await picture("sign-4-cancelled.png");
     writeFileSync(signInFile("codex", ".sign-in-goes"), "fail");
-    await pressSignIn("Sign in"); const failed = await signInUntil((f) => /did not finish/.test(f.words));
-    await pressSignIn("Use its own screen"); const own = await signInUntil((f) => f.off === false);
+    await pressSignIn("Sign in"); const failed = await signInUntil((f) => /did not finish/.test(f.words)); await picture("sign-5-did-not-finish.png");
+    await pressSignIn("Use its own screen"); const own = await signInUntil((f) => f.off === false); await picture("sign-6-own-screen.png");
     return { cancelled, failed, own };
   });
   return [r.cancelled.off === true && r.cancelled.buttons[0] === "Sign in" && r.failed.off === true && r.failed.buttons.join() === "Try again,Use its own screen"
@@ -2371,10 +2371,10 @@ await test("signhub: in the hub a seat whose agent is not signed in has the butt
     await hubAt(1400, "?tab=" + encodeURIComponent("Claude Code"));
     const seat = () => ev(`(() => { const s = [...document.querySelectorAll('.seat')].find((x) => x.querySelector('.signin')); return s ? s.innerText : ''; })()`);
     const until = async (re) => { let t = ""; for (let i = 0; i < 60 && !re.test(t = await seat()); i++) await sleep(250); return t; };
-    const before = await until(/not signed in/);
+    const before = await until(/not signed in/); await picture("sign-7-hub-before.png");
     await ev(`(() => { [...document.querySelectorAll('.seat .signin button')].find((b) => b.textContent === 'Sign in').click(); })()`);
     const waits = await until(/Waiting for you in the browser/);
-    await picture("signin-hub.png");
+    await picture("sign-8-hub-waiting.png");
     writeFileSync(signInFile("claude", ".sign-in-goes"), "done");
     let left = 1; for (let i = 0; i < 60 && (left = await ev(`document.querySelectorAll('.seat .signin').length`)); i++) await sleep(250);
     r = { before, waits, left, said: await ev(`document.getElementById('said').textContent`) };
