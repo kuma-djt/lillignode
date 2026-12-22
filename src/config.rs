@@ -182,6 +182,9 @@ pub struct Config {
     /// Let the page start projects and saved teams. On with `page` unless
     /// set false: starting agents is more than typing to them.
     pub page_can_start: bool,
+    /// Let the page start an agent's own sign-in, which opens its own page in
+    /// the browser. On where the page can start agents unless set false.
+    pub page_can_sign_in: bool,
     /// Let the page turn Lillignode off, its agents with it. On where the
     /// page can type unless set false: a read-only page stops nothing.
     pub page_can_turn_off: bool,
@@ -328,6 +331,7 @@ impl Default for Config {
             hub: false,
             hub_edits: false,
             page_can_start: true,
+            page_can_sign_in: true,
             page_can_turn_off: true,
             page_settings: true,
             lead_gnomes: None,
@@ -402,6 +406,7 @@ struct File {
     hub: Option<bool>,
     hub_edits: Option<bool>,
     page_can_start: Option<bool>,
+    page_can_sign_in: Option<bool>,
     page_can_turn_off: Option<bool>,
     page_settings: Option<bool>,
     lead_gnomes: Option<std::path::PathBuf>,
@@ -519,6 +524,12 @@ fn parse(text: &str) -> Result<Config, String> {
             return Err("add \"page\": true, or take out \"page_can_start\", which needs it".to_string());
         }
         can => can.unwrap_or(config.page),
+    };
+    config.page_can_sign_in = match file.page_can_sign_in {
+        Some(true) if !config.page => {
+            return Err("add \"page\": true, or take out \"page_can_sign_in\", which needs it".to_string());
+        }
+        can => can.unwrap_or(config.page_can_start),
     };
     config.page_can_turn_off = match file.page_can_turn_off {
         Some(true) if !config.page => {
@@ -1137,6 +1148,14 @@ mod tests {
         assert!(parse(r#"{"hub_edits": true}"#).unwrap_err().contains("\"hub_edits\""));
         assert_eq!(parse(r#"{"page": true, "page_port": 8123}"#).unwrap().page_port, 8123);
         assert_eq!(parse(r#"{"page_port": 8123}"#).unwrap().page_port, 8123, "the page is on by default");
+        // Signing in from the page: where it can start agents, unless said otherwise.
+        assert!(on.page_can_sign_in && Config::default().page_can_sign_in);
+        assert!(!parse(r#"{"page_can_sign_in": false}"#).unwrap().page_can_sign_in);
+        assert!(!parse(r#"{"page_can_start": false}"#).unwrap().page_can_sign_in);
+        assert!(!parse(r#"{"page": false}"#).unwrap().page_can_sign_in);
+        assert!(parse(r#"{"page": false, "page_can_sign_in": true}"#)
+            .unwrap_err()
+            .contains("page_can_sign_in"));
         // Turning everything off from the page: where it can type, unless said otherwise.
         assert!(on.page_can_turn_off && Config::default().page_can_turn_off);
         assert!(!parse(r#"{"page_can_turn_off": false}"#).unwrap().page_can_turn_off);

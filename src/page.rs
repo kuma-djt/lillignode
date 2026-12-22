@@ -272,6 +272,8 @@ pub struct Ways {
     /// Setting an agent up: run its maker's install line where it can be
     /// watched, stop it, and check the result. Needs starting to be allowed.
     pub setup: Option<SettingUp>,
+    /// Starting an agent's own sign-in, where the settings allow it.
+    pub signing_in: Option<SigningIn>,
     /// What each agent's own sign-in status command says.
     pub sign_in: SignIns,
     /// Reads the tool servers each agent of the person's has, where the
@@ -326,6 +328,11 @@ pub struct KnownAgent {
 /// `run`, `stop`, `check`; what comes back is the whole picture or a refusal.
 pub type SettingUp = Arc<dyn Fn(&str, &str) -> Result<serde_json::Value, String> + Send + Sync>;
 
+/// What the page asks of signing in to an agent: its name and one of
+/// `status`, `start`, `cancel`; what comes back is where it stands, in one
+/// word, or why nothing was started.
+pub type SigningIn = Arc<dyn Fn(&str, &str) -> Result<&'static str, String> + Send + Sync>;
+
 pub type FindAgents = Arc<dyn Fn(bool) -> Vec<KnownAgent> + Send + Sync>;
 
 /// How long after one look at the sign-ins the next may begin.
@@ -363,6 +370,17 @@ impl SignIns {
         signs
     }
 
+    /// Keeps what an agent's status command said when it was asked outside
+    /// these looks, so that the page shows it at once.
+    pub fn heard(&self, name: &str, words: &str) {
+        let Some(read) = &self.0 else { return };
+        let Some(name) = read.names.iter().copied().find(|n| *n == name) else { return };
+        if let Ok(mut said) = read.said.lock() {
+            said.retain(|(n, _)| *n != name);
+            said.push((name, words.to_string()));
+        }
+    }
+
     fn said(&self, name: &str) -> Option<String> {
         let said = self.0.as_ref()?.said.lock().ok()?;
         said.iter().find(|(n, _)| *n == name).map(|(_, words)| words.clone())
@@ -385,14 +403,12 @@ impl SignIns {
             }
             looking.0 = true;
         }
+        let signs = self.clone();
         std::thread::spawn(move || {
             for name in names {
                 // A command that gave no answer says nothing new: what was said last stands.
                 let Some(words) = (read.ask)(name) else { continue };
-                if let Ok(mut said) = read.said.lock() {
-                    said.retain(|(n, _)| *n != name);
-                    said.push((name, words));
-                }
+                signs.heard(name, &words);
             }
             if let Ok(mut looking) = read.looking.lock() {
                 *looking = (false, Some(Instant::now()));
@@ -437,6 +453,7 @@ impl From<Option<Typing>> for Ways {
             seating: None,
             agents: None,
             setup: None,
+            signing_in: None,
             sign_in: Default::default(),
             settings: None,
             connector: false,
@@ -669,6 +686,7 @@ struct Serving {
     seating: Option<Handing>,
     agents: Option<FindAgents>,
     setup: Option<SettingUp>,
+    signing_in: Option<SigningIn>,
     sign_in: SignIns,
     /// The agents' tool servers, and the last answer with when it was read.
     settings: Option<(Settings, Mutex<LastRead>)>,
@@ -792,6 +810,7 @@ pub fn serve(
         seating,
         agents,
         setup,
+        signing_in,
         sign_in,
         settings,
         connector,
@@ -808,6 +827,7 @@ pub fn serve(
         || acting.is_some()
         || starting.is_some()
         || turning_off.is_some()
+        || signing_in.is_some()
         || handing.is_some();
     let listener = listen_alone(port).map_err(|e| e.to_string())?;
     let address = listener.local_addr().map_err(|e| e.to_string())?;
@@ -843,6 +863,7 @@ pub fn serve(
         seating,
         agents,
         setup,
+        signing_in,
         sign_in,
         settings: settings.map(|read| (read, Mutex::new(None))),
         connector,
@@ -1179,6 +1200,9 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
         {
             return take_set_up(stream, &request.body, setup, token);
         }
+        if let (Some(token), Some("signin"), Some(signing_in)) = (token, rest, &serving.signing_in) {
+            return take_sign_in(stream, &request.body, signing_in, token);
+        }
         if let (Some(token), Some("handoff"), Some(handing)) = (token, rest, &serving.handing) {
             return take_handed(stream, &request.body, handing, token);
         }
@@ -1367,6 +1391,7 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
             let mut shown = shown;
             shown["starting"] = json!(serving.starting.as_ref().and(token));
             shown["turning_off"] = json!(serving.turning_off.as_ref().and(token));
+            shown["signing_in"] = json!(serving.signing_in.as_ref().and(token));
             shown["connector"] = json!(serving.connector);
             // Lillignode's own connector tools, listed once on the ? page.
             shown["connector_tools"] = if serving.connector {
@@ -1401,7 +1426,8 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
                 .iter()
                 .map(|a| {
                     let said = serving.sign_in.said(a.name);
-                    json!({ "name": a.name, "found": a.found, "sign_in": said,
+                    let stands = serving.signing_in.as_ref().and_then(|s| s(a.name, "status").ok());
+                    json!({ "name": a.name, "found": a.found, "sign_in": said, "signing_in": stands,
                         "what": a.what, "install": a.install, "docs": a.docs })
                 })
                 .collect::<Vec<_>>());
@@ -1743,7 +1769,7 @@ fn take_turn_off(stream: &TcpStream, body: &[u8], turn: &TurningOff, token: &str
     said_back(stream, &heard)
 }
 
-/// What the page sends to set an agent up, and nothing else.
+/// What the page sends to set an agent up or sign in to it, and nothing else.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct SetupBody {
@@ -1762,6 +1788,23 @@ fn take_set_up(stream: &TcpStream, body: &[u8], setup: &SettingUp, token: &str) 
     match setup(&sent.agent, &sent.action) {
         Ok(v) => send(stream, "200 OK", "application/json", &v.to_string()),
         Err(why) => refuse(stream, "400 Bad Request", &why),
+    }
+}
+
+/// Signing in to an agent, asked with the same three things as setting one
+/// up. Says back where the sign-in stands, or why nothing was started.
+fn take_sign_in(stream: &TcpStream, body: &[u8], signing_in: &SigningIn, token: &str) -> std::io::Result<()> {
+    let Ok(sent) = serde_json::from_slice::<SetupBody>(body) else {
+        return refuse(stream, "400 Bad Request", "The request could not be read.");
+    };
+    if !same(&sent.token, token) {
+        return refuse(stream, "403 Forbidden", STALE);
+    }
+    match signing_in(&sent.agent, &sent.action) {
+        Ok(stands) => {
+            send(stream, "200 OK", "application/json", &json!({ "signing_in": stands }).to_string())
+        }
+        Err(why) => refuse(stream, "409 Conflict", &why),
     }
 }
 
@@ -3220,6 +3263,71 @@ mod tests {
         assert!(get(at, "/setup?agent=Codex").starts_with("HTTP/1.1 404"));
     }
 
+    /// Signing in is started only with the page's token, only where the
+    /// settings allow it, and the page is told where it stands and nothing
+    /// of what the agent's command printed.
+    #[test]
+    fn signing_in_needs_the_token_and_its_own_setting() {
+        let asked = Arc::new(Mutex::new(Vec::<(String, String)>::new()));
+        let kept = asked.clone();
+        let signing_in: SigningIn = Arc::new(move |agent: &str, action: &str| {
+            if action != "status" {
+                kept.lock().unwrap().push((agent.to_string(), action.to_string()));
+            }
+            if agent == "Codex" {
+                Ok("waiting")
+            } else {
+                Err(format!("{agent} is signed in already, so nothing was started."))
+            }
+        });
+        let find: FindAgents =
+            Arc::new(|_| vec![KnownAgent { name: "Codex", found: true, what: "", install: &[], docs: "" }]);
+        let (_p, reader) = channel();
+        let ways = Ways { signing_in: Some(signing_in), agents: Some(find.clone()), ..Ways::default() };
+        let served = serve(reader, 0, None, ways).unwrap();
+        let word: &'static str = Box::leak(word_now(&served.word).into_boxed_str());
+        let at = At { address: served.address, word };
+        let teams = |at| -> Value {
+            serde_json::from_str(get(at, "/teams").split("\r\n\r\n").nth(1).unwrap()).unwrap()
+        };
+        let shown = teams(at);
+        assert_eq!(shown["agents"][0]["signing_in"], "waiting");
+        let token = shown["signing_in"].as_str().unwrap().to_string();
+        let path = format!("/{word}/signin");
+        let body = |token: &str, agent: &str| {
+            json!({ "token": token, "agent": agent, "action": "start" }).to_string()
+        };
+        let wrong = post_to(at, &path, &own(at), &body("nope", "Codex"));
+        assert!(wrong.starts_with("HTTP/1.1 403"), "{wrong}");
+        // Another site's page, even with the token.
+        let elsewhere = own(at).replace("http://127.0.0.1", "http://example.com");
+        assert_ne!(elsewhere, own(at));
+        let other = post_to(at, &path, &elsewhere, &body(&token, "Codex"));
+        assert!(!other.starts_with("HTTP/1.1 200"), "{other}");
+        assert!(get(at, "/signin").starts_with("HTTP/1.1 404"), "a link starts nothing");
+        assert!(asked.lock().unwrap().is_empty(), "none of those was passed on");
+        let right = post_to(at, &path, &own(at), &body(&token, "Codex"));
+        assert!(
+            right.starts_with("HTTP/1.1 200") && right.ends_with(r#"{"signing_in":"waiting"}"#),
+            "{right}"
+        );
+        let no = post_to(at, &path, &own(at), &body(&token, "Claude Code"));
+        assert!(no.starts_with("HTTP/1.1 409") && no.contains("signed in already"), "{no}");
+        assert_eq!(asked.lock().unwrap().len(), 2);
+        // With its setting off there is no such door, though the page may start agents.
+        let (_p, reader) = channel();
+        let starting: Starting = Arc::new(|_: Started| false);
+        let ways = Ways { starting: Some(starting), agents: Some(find), ..Ways::default() };
+        let served = serve(reader, 0, None, ways).unwrap();
+        let word: &'static str = Box::leak(word_now(&served.word).into_boxed_str());
+        let at = At { address: served.address, word };
+        let shown = teams(at);
+        assert!(shown["signing_in"].is_null() && shown["agents"][0]["signing_in"].is_null());
+        let token = shown["starting"].as_str().unwrap();
+        let shut = post_to(at, &format!("/{word}/signin"), &own(at), &body(token, "Codex"));
+        assert!(shut.starts_with("HTTP/1.1 404"), "{shut}");
+    }
+
     /// The teams answer carries the projects, and a page that may start asks
     /// what a name would make only with its token; the name is cut short.
     #[test]
@@ -3421,6 +3529,7 @@ mod tests {
                 seating: None,
                 agents: None,
                 setup: None,
+                signing_in: None,
                 sign_in: Default::default(),
                 settings: None,
                 connector: false,
@@ -3607,6 +3716,7 @@ mod tests {
                         seating: None,
                         agents: None,
                         setup: None,
+                        signing_in: None,
                         sign_in: Default::default(),
                         settings: None,
                         connector: false,

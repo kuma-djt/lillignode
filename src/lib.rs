@@ -33,6 +33,7 @@ pub mod question;
 pub mod remote;
 pub mod seat_key;
 pub mod setup;
+pub mod sign_in;
 pub mod skill_files;
 pub mod skill_switch;
 pub mod snapshot;
