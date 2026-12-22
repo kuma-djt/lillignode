@@ -121,7 +121,8 @@ pub(crate) fn read_sign_in(kind_name: &str, text: &str) -> Option<String> {
     };
     match kind_name {
         "Claude Code" => {
-            let v: Value = serde_json::from_str(text.trim()).ok()?;
+            // Its answer comes first; a warning may follow it.
+            let v: Value = serde_json::Deserializer::from_str(text).into_iter().next()?.ok()?;
             match v["loggedIn"].as_bool()? {
                 false => Some(crate::guide::NOT_SIGNED_IN.into()),
                 true => {
@@ -2076,6 +2077,8 @@ mod tests {
         assert_eq!(read_sign_in("Codex", "Not logged in\n").as_deref(), Some("not signed in"));
         assert_eq!(read_sign_in("Codex", "Logged in as someone@example.com"), None);
         assert_eq!(read_sign_in("Grok Build", "anything"), None);
+        let warned = "{\"loggedIn\": false}\nstty: 'standard input': Inappropriate ioctl for device\n";
+        assert_eq!(read_sign_in("Claude Code", warned).as_deref(), Some("not signed in"));
         // Grok Build says it on the first line of its list of models.
         let grok = |first: &str| read_sign_in("Grok Build", &format!("{first}\n\nDefault model: default\n"));
         assert_eq!(grok("You are not authenticated.").as_deref(), Some("not signed in"));
