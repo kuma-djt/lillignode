@@ -133,8 +133,8 @@ pub(crate) fn read_sign_in(kind_name: &str, text: &str) -> Option<String> {
                 }
             }
         }
-        "Codex" => {
-            let line = text.lines().map(str::trim).find(|l| !l.is_empty())?;
+        // The other two may put a warning before their answer, on a line of its own.
+        "Codex" => text.lines().map(str::trim).find_map(|line| {
             if line.eq_ignore_ascii_case("not logged in") {
                 return Some(crate::guide::NOT_SIGNED_IN.into());
             }
@@ -142,9 +142,8 @@ pub(crate) fn read_sign_in(kind_name: &str, text: &str) -> Option<String> {
             let how: String =
                 how.chars().filter(|c| c.is_ascii_alphanumeric() || *c == ' ').take(24).collect();
             (!how.trim().is_empty()).then(|| format!("signed in using {}", how.trim()))
-        }
-        "Grok Build" => {
-            let line = text.lines().map(str::trim).find(|l| !l.is_empty())?;
+        }),
+        "Grok Build" => text.lines().map(str::trim).find_map(|line| {
             if line == crate::guide::GROK_SIGNED_OUT {
                 return Some(crate::guide::NOT_SIGNED_IN.into());
             }
@@ -158,7 +157,7 @@ pub(crate) fn read_sign_in(kind_name: &str, text: &str) -> Option<String> {
             }
             let key = line == "You are using XAI_API_KEY." || line.ends_with(" is using its own API key.");
             key.then(|| "signed in using an API key".into())
-        }
+        }),
         _ => None,
     }
 }
@@ -2079,6 +2078,8 @@ mod tests {
         assert_eq!(read_sign_in("Grok Build", "anything"), None);
         let warned = "{\"loggedIn\": false}\nstty: 'standard input': Inappropriate ioctl for device\n";
         assert_eq!(read_sign_in("Claude Code", warned).as_deref(), Some("not signed in"));
+        let warned = "WARNING: proceeding, even though we could not create PATH aliases\nNot logged in\n";
+        assert_eq!(read_sign_in("Codex", warned).as_deref(), Some("not signed in"));
         // Grok Build says it on the first line of its list of models.
         let grok = |first: &str| read_sign_in("Grok Build", &format!("{first}\n\nDefault model: default\n"));
         assert_eq!(grok("You are not authenticated.").as_deref(), Some("not signed in"));
