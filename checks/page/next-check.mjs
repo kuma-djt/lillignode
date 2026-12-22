@@ -2293,15 +2293,21 @@ const SIGNED_OUT = [["claude", "Claude Code", '{"loggedIn": false}'], ["codex", 
 await test("signhere: Sign in runs each agent's own sign-in, says it waits in the browser, and turns Start on by itself", async () => {
   const out = [];
   for (const [prog, kind, notIn] of SIGNED_OUT) out.push(await withSignedOut(prog, kind, notIn, async () => {
-    const before = await signInForm(), pressed = await pressSignIn("Sign in");
+    const before = await signInForm();
+    // By keyboard, as a person without a mouse would: the button is reached, Enter presses it, and the keyboard is then on Cancel.
+    const pressed = await ev(`(() => { const b = [...document.querySelectorAll('#start .nform .signin button')].find((x) => x.textContent === 'Sign in'); if (b) b.focus(); return document.activeElement === b; })()`);
+    // With the character it types, as a keyboard sends it: a button is pressed by that, not by the key going down alone.
+    await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" });
+    await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
     const waits = await signInUntil((f) => /Waiting for you in the browser/.test(f.words));
+    const keys = await ev(`document.activeElement ? document.activeElement.textContent : ''`);
     if (prog === "codex") await picture("signin-waiting.png");
     writeFileSync(signInFile(prog, ".sign-in-goes"), "done");
     const after = await signInUntil((f) => f.off === false && !f.words);
-    return { kind, before, pressed, waits, after };
+    return { kind, before, pressed, waits, keys, after };
   }));
   const good = out.every((o) => o.pressed && o.before.off === true && o.before.buttons.join() === "Sign in" && /sees no password, key or code/.test(o.before.words)
-    && o.waits.off === true && o.waits.buttons.join() === "Cancel,Use its own screen" && o.after.off === false && o.after.said && o.after.mark === 1);
+    && o.waits.off === true && o.waits.buttons.join() === "Cancel,Use its own screen" && o.keys === "Cancel" && o.after.off === false && o.after.said && o.after.mark === 1);
   return [good, JSON.stringify(out.map((o) => ({ ...o, before: { ...o.before, form: 0 }, waits: { ...o.waits, form: 0 }, after: { ...o.after, form: 0 } })))];
 });
 await test("signout: a sign-in that is cancelled or does not finish says so, offers it again, and its own screen lets Start on", async () => {
