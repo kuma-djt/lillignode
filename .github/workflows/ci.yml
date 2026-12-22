@@ -58,6 +58,8 @@ jobs:
       # A fixed wait is a guess at the machine's speed; their count may fall, never rise.
       - name: No check has gained a fixed wait
         run: node checks/gate.mjs waits
+      - name: No check names a part of the page that is gone
+        run: node checks/gate.mjs stale
       # The page's own JavaScript and the checks: nothing unused, nothing named twice.
       - name: Lint the page's JavaScript and the checks
         if: runner.os == 'Linux'

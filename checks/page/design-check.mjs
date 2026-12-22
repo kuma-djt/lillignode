@@ -305,7 +305,7 @@ try {
   check("and the terminal's first line is in sight, not under a bar", firstLine === "seen", firstLine);
   await evaluate(`document.getElementById("back-to-agents").click()`);
   await sleep(500);
-  await evaluate(`(document.getElementById("tab-board") || document.getElementById("board-open")).click()`);
+  await evaluate(`document.getElementById("tab-board").click()`);
   await sleep(900);
   await shot("phone-board");
   check("the Board tab shows the Board", await evaluate(visible("#board-decide")));

@@ -1,6 +1,7 @@
 // The gate every merge goes through, beside the checks themselves. It checks the checks.
 //
 //   node checks/gate.mjs waits            no check has gained a fixed wait
+//   node checks/gate.mjs stale            no check names a part of the page that is gone
 //   node checks/gate.mjs changed <base>   the browser checks added or changed since <base>, as a list
 //   node checks/gate.mjs breaks [name]    each check in breaks.json fails when its fix is taken out
 //
@@ -30,6 +31,21 @@ function waits() {
     const now = (read(file).match(/\bsleep\(/g) || []).length, was = allowed[file] ?? 0;
     if (now > was) wrong.push(`${file} has ${now} fixed waits, and ${was} are allowed. Wait for the words or the state instead.`);
     if (now < was) wrong.push(`${file} is down to ${now} fixed waits. Lower its number in checks/waits.json from ${was}, so it stays down.`);
+  }
+  return wrong;
+}
+
+// A check that looks for a part of the page the page no longer has checks nothing, and passes or fails
+// for no reason. Every part a browser check names by its id must still be in the page's own files.
+function stale() {
+  const page = readdirSync(join(ROOT, "src")).filter((f) => /\.(js|html|css|rs)$/.test(f)).map((f) => read("src/" + f)).join("\n");
+  const wrong = [];
+  for (const file of readdirSync(join(ROOT, "checks/page")).filter((f) => f.endsWith(".mjs"))) {
+    const text = read("checks/page/" + file);
+    const ids = new Set([...text.matchAll(/getElementById\(['"]([\w-]+)['"]\)|querySelector(?:All)?\(['"`]#([\w-]+)/g)].map((m) => m[1] || m[2]));
+    for (const id of ids) {
+      if (!new RegExp(`["'\`#]${id}["'\`\\s.:>\\[,)]`).test(page)) wrong.push(`checks/page/${file} looks for "${id}", which the page no longer has.`);
+    }
   }
   return wrong;
 }
@@ -75,6 +91,6 @@ function breaks(only) {
 
 const [what, arg] = process.argv.slice(2);
 if (what === "changed") { console.log(changed(arg).join(",")); process.exit(0); }
-const wrong = what === "waits" ? waits() : what === "breaks" ? breaks(arg) : [`not a part of the gate: ${what}`];
+const wrong = what === "waits" ? waits() : what === "stale" ? stale() : what === "breaks" ? breaks(arg) : [`not a part of the gate: ${what}`];
 for (const line of wrong) console.error(line);
 process.exit(wrong.length ? 1 : 0);
