@@ -2142,7 +2142,6 @@ fn handoff_json(h: &crate::snapshot::HandoffCopy) -> Value {
         "words": c.words,
         "state": c.state.slug(),
         "made_at": millis(c.made_at),
-        "due": match &c.state { CardState::Held { due, .. } => Some(millis(*due)), _ => None },
         "sent_at": match &c.state { CardState::Sent { at, .. } => Some(millis(*at)), _ => None },
         "sent_to": match &c.state {
             CardState::Sent { to_label, .. } | CardState::Sending { to_label } => Some(to_label.clone()),

@@ -86,7 +86,7 @@ fn tools() -> Value {
         },
         {
             "name": "propose_hand_off",
-            "description": "Propose that another agent in the crew be given exact words. Nothing is sent: the person sees a card, approves it, and has ten seconds to undo; only then are the words typed into that agent. Give the four parts (do, dont, done_when, report) as a short list; or, only if they do not fit, the words whole.",
+            "description": "Propose that another agent in the crew be given exact words. Nothing is sent: the person sees a card, and the words are typed into that agent only once they approve it. Give the four parts (do, dont, done_when, report) as a short list; or, only if they do not fit, the words whole.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

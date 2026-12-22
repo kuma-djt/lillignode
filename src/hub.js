@@ -395,7 +395,9 @@
   }
 
   // ---------- what a seat has ----------
-  function itemMatches(i) { return !find || (i.name + " " + i.whose + " " + i.what + " " + (i.tag || "")).toLowerCase().includes(find); }
+  const itemMatches = (i, words) => !words || (i.name + " " + i.whose + " " + i.what + " " + (i.tag || "")).toLowerCase().includes(words);
+  // The program's own command for a section ("/plugins"), where it has one.
+  const commandOf = (a, id) => ((kindOf(a).inventory || []).find((x) => x.id === id) || {}).command;
   // Where a thing lives, on every row: in this project, or in a folder every project uses.
   function tagChip(tag) { const t = h("span", "tag" + (tag === "Everywhere" ? " ev" : ""), tag); t.title = tag === "This project" ? "In this project's folder" : "In a folder every project uses"; return t; }
   // A skill's switch. It opens the card that says what would change; nothing is changed by pressing it.
@@ -405,12 +407,10 @@
   }
   // A section's state, each in its own words: can't read, none found, has none of its own, waits for trust.
   function stateLine(kind, head, words) { const p = h("div", "st " + kind); p.dataset.state = kind; p.append(h("b", "", head)); if (words) p.append(document.createTextNode(" " + words)); return p; }
-  function inventoryParts(kind) {
-    const seats = seatsIn(kind).filter((a) => !scope || a.key === scope), one = seats.length === 1 && seats[0];
+  // What was read of these seats, a section at a time: the columns and a section's card are drawn from it.
+  function sectionsOf(seats) {
     const invs = state.hub.inventories.filter((x) => seats.some((a) => a.key === x.agent));
     const ids = []; for (const inv of invs) for (const s of inv.sections) if (!ids.some((x) => x.id === s.id)) ids.push({ id: s.id, title: s.title });
-    if (!invs.length) return [h("p", "none", "Nothing read for " + (one ? one.name : "these seats") + " yet.")];
-    // A section Find hides is null, not left out, so the others keep their places.
     return ids.map(({ id, title }) => {
       const parts = invs.map((inv) => ({ agent: state.agents.find((a) => a.key === inv.agent), s: inv.sections.find((x) => x.id === id) })).filter((x) => x.s);
       const known = parts.filter((x) => !x.s.problem), unknown = parts.length - known.length;
@@ -422,48 +422,114 @@
         const k = i.id || [i.name, i.whose, i.what, i.tag === "Everywhere" ? "" : a.folder_shown].join("\n"), t = things.get(k);
         if (t) t.who.push(a); else things.set(k, { i, who: [a] });
       }
-      const shown = [...things.values()].filter(({ i }) => itemMatches(i)), total = things.size;
+      const src = [...new Set(parts.map((x) => x.s.read_from).filter(Boolean))].join(" · ");
+      const help = (src ? "Read from " + src + ". " : "") + "Reading changes nothing."
+        + (unknown ? " " + parts.filter((x) => x.s.problem).map((x) => (x.agent ? x.agent.name + ": " : "") + x.s.problem).join(" ") : "");
+      return { id, title, parts, known, unknown, ownless, unread, things: [...things.values()], seats: invs.length, src, help };
+    });
+  }
+  // A section's rows, then its state in words. `finding` is whether Find leaves some of its things out.
+  function listOf(sec, shown, finding, moreOf) {
+    const { known, unknown, ownless, unread, things } = sec, out = [];
+    for (const { i, who } of shown) {
+      const a = who[0];
+      // A skill opens in the pane beside the list; the rest are read here.
+      const on = opened && opened.id === i.id;
+      const r = h(i.id ? "button" : "div", "it" + (i.id ? " opens" : "") + (on ? " on" : ""));
+      if (i.id) { r.type = "button"; r.dataset.id = "sk:" + a.key + ":" + i.id; r.title = "Open " + i.name; r.setAttribute("aria-pressed", String(!!on)); r.addEventListener("click", () => openSkill(a.key, i.id)); }
+      r.append(h("span", "nm", i.name));
+      const w = h("span", "w"); if (who.length < sec.seats) w.append(h("span", "who", who.map((x) => x.name).join(", ")));
+      if (i.waits_for_trust) { const t = h("span", "tag trust", "Waits for trust"); t.title = "On disk; its program runs it only once you say so there"; w.append(t); }
+      if (i.tag) w.append(tagChip(i.tag));
+      if (i.off) { r.classList.add("off"); w.prepend(h("span", "offw", "Off")); }
+      r.append(w);
+      if (i.what) r.append(h("span", "d", i.what));
+      if (!i.id) { out.push(r); continue; }
+      const row = h("div", "itr"); row.keep = "row:" + a.key + ":" + i.id; row.append(r, onOff(i, () => openSkill(a.key, i.id, "switch"))); out.push(row);
+    }
+    if (moreOf) out.push(moreOf);
+    const waiting = things.filter(({ i }) => i.waits_for_trust).length;
+    if (waiting) out.push(stateLine("trust", "Waits for trust:", waiting + (waiting === 1 ? " is" : " are") + " on disk, and " + (waiting === 1 ? "its" : "their") + " program runs " + (waiting === 1 ? "it" : "them") + " only once you say so in that program."));
+    // One kind, so one reason for every seat here.
+    if (ownless.length) out.push(stateLine("ownless", "Has none of its own.", ownless[0].s.none_of_its_own));
+    if (unread.length) { const r = h("div", "st cant"); r.dataset.state = "cant"; r.append(h("b", "", "Can't read all of them."), unknownWord(unread[0].s.kept_unread)); out.push(r); }
+    // One state for what is not listed: a seat that cannot be read leaves "none found" untrue.
+    if (!unknown && !unread.length && !finding && known.length > ownless.length && !things.length) out.push(stateLine("none", "None found.", ""));
+    if (unknown) { const r = h("div", "st cant"); r.dataset.state = "cant"; r.append(h("b", "", "Can't read."), unknownWord(sec.help)); out.push(r); }
+    return out;
+  }
+  function inventoryParts(kind) {
+    const seats = seatsIn(kind).filter((a) => !scope || a.key === scope), one = seats.length === 1 && seats[0], secs = sectionsOf(seats);
+    if (!secs.length) return [h("p", "none", "Nothing read for " + (one ? one.name : "these seats") + " yet.")];
+    // A section Find hides is null, not left out, so the others keep their places.
+    return secs.map((sec) => {
+      const { id, title, parts, unknown, ownless, unread, src } = sec;
+      const shown = sec.things.filter(({ i }) => itemMatches(i, find)), total = sec.things.length;
       if (find && !shown.length) return null;
       const n = find ? shown.length + " of " + total : unknown && !total ? "?" : ownless.length === parts.length && !total ? "none" : total + (unknown || unread.length ? "+?" : "");
-      const src = [...new Set(parts.map((x) => x.s.read_from).filter(Boolean))].join(" · ");
-      const cmd = one && ((kindOf(one).inventory || []).find((x) => x.id === id) || {}).command, acts = [];
-      if (cmd && one.running && state.typing) { const b = h("button", "cmd", cmd); b.type = "button"; b.title = "Types " + cmd + " into " + one.name + "'s pane"; b.addEventListener("click", () => sendTo(one, { text: cmd }, "Typing " + cmd + " into " + one.name + "'s pane.", "type " + cmd)); acts.push(b); }
+      const cmd = one && commandOf(one, id), acts = [];
+      if (cmd) { const b = h("button", "cmd", cmd); b.type = "button"; b.dataset.id = "cmd:" + id; b.title = "Shows all of " + one.name + "'s " + title.toLowerCase() + " here"; b.setAttribute("aria-haspopup", "dialog"); b.addEventListener("click", () => openCard(one.key, id)); acts.push(b); }
       if (id === "skills" && kindOf(seats[0]).makes_skills) {
         const b = btn("+", "sec tiny", () => openSkill(seats[0].key, "new"), "Make a new skill for " + tabName(kind)); b.dataset.id = "sk:" + seats[0].key + ":new"; b.setAttribute("aria-label", "New skill"); acts.push(b);
       }
-      const help = (src ? "Read from " + src + ". " : "") + "Reading changes nothing." + (cmd ? " " + cmd + " opens its own screen for this." : "")
-        + (unknown ? " " + parts.filter((x) => x.s.problem).map((x) => (x.agent ? x.agent.name + ": " : "") + x.s.problem).join(" ") : "");
+      const cap = more.has(id) || find ? shown.length : 6;
       return section("inv-" + id, title, n, src, () => {
-        const out = [];
-        const cap = more.has(id) || find ? shown.length : 6;
-        for (const { i, who } of shown.slice(0, cap)) {
-          const a = who[0];
-          // A skill opens in the pane beside the list; the rest are read here.
-          const on = opened && opened.id === i.id;
-          const r = h(i.id ? "button" : "div", "it" + (i.id ? " opens" : "") + (on ? " on" : ""));
-          if (i.id) { r.type = "button"; r.dataset.id = "sk:" + a.key + ":" + i.id; r.title = "Open " + i.name; r.setAttribute("aria-pressed", String(!!on)); r.addEventListener("click", () => openSkill(a.key, i.id)); }
-          r.append(h("span", "nm", i.name));
-          const w = h("span", "w"); if (who.length < invs.length) w.append(h("span", "who", who.map((x) => x.name).join(", ")));
-          if (i.waits_for_trust) { const t = h("span", "tag trust", "Waits for trust"); t.title = "On disk; its program runs it only once you say so there"; w.append(t); }
-          if (i.tag) w.append(tagChip(i.tag));
-          if (i.off) { r.classList.add("off"); w.prepend(h("span", "offw", "Off")); }
-          r.append(w);
-          if (i.what) r.append(h("span", "d", i.what));
-          if (!i.id) { out.push(r); continue; }
-          const row = h("div", "itr"); row.keep = "row:" + a.key + ":" + i.id; row.append(r, onOff(i, () => openSkill(a.key, i.id, "switch"))); out.push(row);
-        }
-        if (shown.length > cap) { const m = h("button", "more"); m.type = "button"; m.append(svg(CHEV), document.createTextNode((shown.length - cap) + " more")); m.addEventListener("click", () => { more.add(id); draw(); }); out.push(m); }
-        const waiting = [...things.values()].filter(({ i }) => i.waits_for_trust).length;
-        if (waiting) out.push(stateLine("trust", "Waits for trust:", waiting + (waiting === 1 ? " is" : " are") + " on disk, and " + (waiting === 1 ? "its" : "their") + " program runs " + (waiting === 1 ? "it" : "them") + " only once you say so in that program."));
-        // One kind, so one reason for every seat here.
-        if (ownless.length) out.push(stateLine("ownless", "Has none of its own.", ownless[0].s.none_of_its_own));
-        if (unread.length) { const r = h("div", "st cant"); r.dataset.state = "cant"; r.append(h("b", "", "Can't read all of them."), unknownWord(unread[0].s.kept_unread)); out.push(r); }
-        // One state for what is not listed: a seat that cannot be read leaves "none found" untrue.
-        if (!unknown && !unread.length && !shown.length && !find && known.length > ownless.length && !total) out.push(stateLine("none", "None found.", ""));
-        if (unknown) { const r = h("div", "st cant"); r.dataset.state = "cant"; r.append(h("b", "", "Can't read."), unknownWord(help)); out.push(r); }
-        return out;
-      }, { acts, help });
+        const m = h("button", "more"); m.type = "button"; m.append(svg(CHEV), document.createTextNode((shown.length - cap) + " more")); m.addEventListener("click", () => { more.add(id); draw(); });
+        return listOf(sec, shown.slice(0, cap), !!find, shown.length > cap ? m : null);
+      }, { acts, help: sec.help + (cmd ? " " + cmd + " shows the whole list, and opens its own screen from there." : "") });
     }).concat(one && teams && teams.about ? [filesPart(one)] : []);
+  }
+  // ---------- a section's card ----------
+  // What a section's button opens: all of one seat's list, over the page, with its own Find. The
+  // program's own screen for it is the second way, from inside the card.
+  const cardEl = $("card"), behind = [document.querySelector(".hdr"), document.querySelector(".hub")];
+  let card = null; // { agent, id, find, said, sending }
+  function openCard(agent, id) {
+    card = { agent, id, find: "", said: "", sending: false };
+    // Drawn from nothing: what the last card left has its words in Find, and its command on the button.
+    cardEl.replaceChildren(); drawCard(); cardEl.hidden = false; for (const e of behind) e.inert = true;
+    (cardEl.querySelector("input") || cardEl.querySelector(".sheet")).focus({ preventScroll: true });
+  }
+  function closeCard() {
+    if (!card) return;
+    const id = card.id; card = null; cardEl.hidden = true; for (const e of behind) e.inert = false;
+    const from = document.querySelector('[data-id="cmd:' + id + '"]'); if (from) from.focus({ preventScroll: true });
+  }
+  // Its own command is typed into its pane, and the page opens on that pane.
+  function ownScreen(a, cmd) {
+    const mine = card; mine.sending = true; drawCard();
+    sendTo(a, { text: cmd }, "Typing " + cmd + " into " + a.name + "'s pane.", "type " + cmd).then((heard) => {
+      if (heard && heard.outcome === "sent") { location.href = "./#seat=" + a.key; return; }
+      if (card === mine) { card.sending = false; card.said = $("said").textContent; drawCard(); }
+    });
+  }
+  function drawCard() {
+    if (!card) return;
+    const a = state.agents.find((x) => x.key === card.agent), sec = a && sectionsOf([a]).find((x) => x.id === card.id);
+    if (!sec) { closeCard(); said("That list closed: its agent is no longer here."); return; }
+    const words = card.find.trim().toLowerCase(), shown = sec.things.filter(({ i }) => itemMatches(i, words)), total = sec.things.length;
+    const sheet = h("div", "sheet"); sheet.keep = "sheet"; sheet.tabIndex = -1;
+    const top = h("div", "top"), name = h("h2", "", sec.title), x = h("button", "x", "×"); top.keep = "top"; name.id = "card-name";
+    x.type = "button"; x.title = "Close"; x.setAttribute("aria-label", "Close " + sec.title); x.addEventListener("click", closeCard);
+    top.append(ico(progOf(a), a.lead), name, h("span", "of", a.name), x); sheet.append(top);
+    if (total) {
+      const row = h("div", "field"), q = h("input"); row.keep = "find"; q.keep = "q"; q.type = "search"; q.value = card.find; q.placeholder = "Find in " + sec.title.toLowerCase(); q.setAttribute("aria-label", q.placeholder); q.autocomplete = "off";
+      q.addEventListener("input", () => { card.find = q.value; drawCard(); });
+      row.append(q, h("span", "n", words ? shown.length + " of " + total : String(total))); sheet.append(row);
+    }
+    const list = h("div", "clist"); list.keep = "list"; list.append(...listOf(sec, shown, !!words, null));
+    if (words && !shown.length) list.prepend(h("p", "none", "Nothing here matches \u201c" + card.find.trim() + "\u201d."));
+    sheet.append(list);
+    const cmd = commandOf(a, sec.id);
+    if (cmd) {
+      const own = h("div", "own"); own.keep = "own";
+      const cannot = !a.running ? a.name + " is not running, so it has no screen to open." : !state.typing ? "This page cannot type to your agents, so it cannot open it. Lillignode's settings turn this on." : "";
+      const b = btn("Open in its own screen", "sec", () => ownScreen(a, cmd)); b.disabled = !!cannot || card.sending;
+      // One element through every redraw, so a screen reader hears its words change.
+      const why = h("span", "why", card.said || cannot || "Types " + cmd + " into " + a.name + "'s pane and goes there."); why.keep = "why"; why.setAttribute("role", "status");
+      own.append(b, why); sheet.append(own);
+    }
+    keep(cardEl, [sheet]);
   }
   // The files it reads, each readable here as text: what About showed, read only.
   function filesPart(a) {
@@ -510,7 +576,8 @@
   let listAt = null;
   function backToList(was) {
     if (!was || opened) return;
-    const row = document.querySelector('[data-id="sk:' + was.agent + ":" + was.id + '"]'); if (row) row.focus({ preventScroll: true });
+    // A skill opened from the card may be past the rows shown here: then the section's own button.
+    const row = document.querySelector('.hub [data-id="sk:' + was.agent + ":" + was.id + '"]') || document.querySelector('.hub [data-id="cmd:skills"]'); if (row) row.focus({ preventScroll: true });
     if (listAt != null && matchMedia("(max-width:767px)").matches) scrollTo(0, listAt);
     listAt = null;
   }
@@ -533,6 +600,7 @@
   }
 
   function openSkill(agent, id, how) {
+    closeCard();
     const was = opened; if (!was) listAt = scrollY; opened = { agent, id }; mode = how || "read"; asking = null; if (pane) pane.plan = null;
     const u = new URL(location.href); u.searchParams.set("open", openKey());
     if (was) history.replaceState(null, "", u); else { history.pushState(null, "", u); pushedOpen = true; }
@@ -796,7 +864,7 @@
   const colsFor = (e) => Math.max(1, Math.min(3, Math.floor((e.clientWidth + GAP) / (COL + GAP))));
   // Nothing in this tab matches Find: the tabs where something does, each one press away.
   function elsewhere(kind) {
-    const has = (k) => seatsIn(k).some((a) => seatMatches(a) || state.hub.inventories.some((x) => x.agent === a.key && x.sections.some((s) => s.items.some(itemMatches))));
+    const has = (k) => seatsIn(k).some((a) => seatMatches(a) || state.hub.inventories.some((x) => x.agent === a.key && x.sections.some((s) => s.items.some((i) => itemMatches(i, find)))));
     const p = h("div", "acts"), others = tabKinds().filter((k) => k !== kind && has(k));
     p.append(h("span", "none", "No skill, server or hook of " + tabName(kind) + "'s matches." + (others.length ? " There is a match in:" : "")));
     for (const k of others) p.append(btn(tabName(k), "sec tiny", () => pickTab(k)));
@@ -806,6 +874,7 @@
   function draw() {
     // A tab being dragged keeps its place under the pointer: the page is drawn again when it is let go.
     if (!state || (drag && drag.on)) return;
+    if (state.hub) drawCard();
     // The field being typed in keeps its place through a redraw.
     const act = document.activeElement, focusKey = act && act.dataset ? act.dataset.focus : null;
     const caret = focusKey && act.selectionStart;
@@ -909,12 +978,17 @@
   $("need").addEventListener("click", () => { const a = state.agents.find((x) => x.needs_you); if (!a) return; pickTab(a.kind_name); shut.delete("seats"); under = { key: a.key, what: "ask" }; draw(); const r = document.querySelector('.seat[data-agent="' + a.key + '"]'); if (r) r.scrollIntoView({ block: "center" }); });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape" && drag && drag.on) { drop(false); return; }
+    if (card) { if (e.key === "Escape") closeCard(); return; }
     if (e.key === "Escape" && noteOpen) { noteOpen = null; draw(); return; }
     if (e.key === "Escape" && opened && !/TEXTAREA/.test(document.activeElement.tagName)) { if (asking) { asking = null; draw(); } else if (mode !== "read") { mode = "read"; draw(); } else closeSkill(); }
     if (e.key === "/" && !/INPUT|TEXTAREA/.test(document.activeElement.tagName)) { e.preventDefault(); $("find").focus(); }
   });
   // A press anywhere but on a "?" or its note puts the note away.
   document.addEventListener("click", (e) => { if (noteOpen && !e.target.closest(".qwrap")) { noteOpen = null; draw(); } });
+  // A press on the page behind closes the card; one that began inside it, such as selecting text, does not.
+  let pressed = null;
+  flow.over(cardEl); cardEl.addEventListener("pointerdown", (e) => { pressed = e.target; });
+  cardEl.addEventListener("click", (e) => { if (e.target === cardEl && pressed === cardEl) closeCard(); });
   readTabs().then(function loop() { read().finally(() => setTimeout(loop, 3000)); });
   readTeams(); setInterval(() => { readTeams(); readTabs(); }, 30000);
 })();

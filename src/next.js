@@ -657,10 +657,13 @@
         row.classList.toggle("gone", s === "exit");
         row.classList.toggle("new", !!fresh);
         row.classList.toggle("helper", !!a.helper_of && list.some((y) => y.name === a.helper_of && sameProj(y, a)));
-        // The sign right after the name; the age at the end. Its project is the one open, so no folder.
-        const nm = h("span", "nm", a.name);
+        // The name has a line to itself, so no status word can cut it short; its sign, its word and its
+        // age are under it. Its project is the one open, so no folder.
+        const who = h("span", "seatl"), how = h("span", "how");
+        how.append(sign(s), h("span", "stw", WORD[s]), h("span", "grow"), h("span", "age", age));
+        who.append(h("span", "nm", a.name), how);
         // Only the row's insides change: the row itself, and the keyboard on it, stay.
-        row.replaceChildren(ico(progOf(a), a.lead), nm, sign(s), h("span", "stw", WORD[s]), h("span", "grow"), h("span", "age", age));
+        row.replaceChildren(ico(progOf(a), a.lead), who);
         row.title = a.label + (a.helper_of ? ", helper of " + a.helper_of : "") + ": " + (a.words || WORD[s]) + " · " + modelLine(a);
       }
       const before = prevState.get(a.key);
@@ -1534,7 +1537,12 @@
   }
   function handoffCard(c) {
     const to = agentByLabel(c.to_label), from = state.agents.find((a) => a.label === c.from || a.name === c.from);
-    if (c.state === "held") return receipt(c.waiting_for ? "Waiting: you have an unfinished line in " + c.waiting_for : "Sending to " + (c.to_label || c.to), (c.due || Date.now()) - UNDO_MS, () => hand({ action: "undo", id: c.id, check: c.check }, true));
+    // Approved, it goes at once; it waits only for a line the person has not finished in that agent.
+    if (c.state === "held") {
+      const n = h("div", "note"); n.append(h("span", "dot"), h("span", "grow", c.waiting_for ? "Waiting: you have an unfinished line in " + c.waiting_for : "Sending to " + (c.to_label || c.to)));
+      if (c.waiting_for) n.append(btn("Undo", "sec", () => hand({ action: "undo", id: c.id, check: c.check }, true)));
+      return n;
+    }
     // A card an agent raised for the person: a decide card to read; Got it puts it away.
     if (String(c.to).trim().toLowerCase() === "you" && c.state === "waiting" && c.extra && c.extra.crew_talk) return talkCard(c);
     if (String(c.to).trim().toLowerCase() === "you" && (c.state === "waiting" || c.state === "not-sent")) {
@@ -1578,7 +1586,7 @@
       return n;
     }
     if (c.state === "sent" || c.state === "dismissed") {
-      const n = h("div", "note"); n.append(h("span", "dot"), h("span", "grow", (c.from || "?") + " → " + (c.sent_to || c.to_label || c.to) + " · " + (c.state === "sent" ? "passed" : "dismissed")), h("span", "age", short(since(c.sent_at || c.made_at))));
+      const n = h("div", "note"); n.append(h("span", "dot"), h("span", "grow", (c.from || "?") + " → " + (c.sent_to || c.to_label || c.to) + " · " + (c.state === "sent" ? "sent" : "dismissed")), h("span", "age", short(since(c.sent_at || c.made_at))));
       return n;
     }
     if (heldHere.has(c.id)) {
@@ -3731,11 +3739,11 @@
       const sp = ready(file);
       if (!sp || RM.matches || !gnomes.on || !fromEl || !toEl || !sp.stamps[stamp]) return;
       const g = sp.stamps[stamp].rows, col = colours(sp, document.body);
-      const cv = document.createElement("canvas"), dpr = Math.max(1, Math.round(devicePixelRatio || 1)), px = scale * dpr;
-      cv.width = g[0].length * px; cv.height = g.length * px;
+      const cv = document.createElement("canvas"), dpr = Math.max(1, Math.round(devicePixelRatio || 1)), dot = scale * dpr;
+      cv.width = g[0].length * dot; cv.height = g.length * dot;
       Object.assign(cv.style, { position: "fixed", left: 0, top: 0, width: g[0].length * scale + "px", height: g.length * scale + "px", pointerEvents: "none", zIndex: 50 });
       const ctx = cv.getContext("2d");
-      g.forEach((r, y) => [...r].forEach((ch, x) => { if (ch !== "." && col[ch]) { ctx.fillStyle = col[ch]; ctx.fillRect(x * px, y * px, px, px); } }));
+      g.forEach((r, y) => [...r].forEach((ch, x) => { if (ch !== "." && col[ch]) { ctx.fillStyle = col[ch]; ctx.fillRect(x * dot, y * dot, dot, dot); } }));
       document.body.appendChild(cv);
       const a = fromEl.getBoundingClientRect(), b = toEl.getBoundingClientRect();
       const p0 = [Math.round(px(a.left + a.width / 2)), Math.round(px(a.top + a.height / 2))], p1 = [Math.round(px(b.left + b.width / 2)), Math.round(px(b.top + b.height / 2))];
@@ -3796,15 +3804,16 @@
     if (!$("start").hidden) scene.drawScreen();
   }
 
-  // The hand-off pass: a card the person has just approved (it waits its ten seconds, held). The
+  // The hand-off pass: a card whose words have just gone to the agent it names. The
   // sender's gnome passes the paper, it crosses above the page, and the receiver's gnome takes it;
-  // then each goes back to what its own report says. Cards held when the page opened do not play.
-  const passSeen = new Map();
+  // then each goes back to what its own report says. Cards sent before the page opened do not play.
+  const passSeen = new Set();
   let passSeeded = false;
   function handoffPass() {
     for (const c of state.handoffs ? state.handoffs.cards : []) {
-      const was = passSeen.get(c.id); passSeen.set(c.id, c.state);
-      if (!passSeeded || c.state !== "held" || was === "held") continue;
+      if (!/^sen(ding|t)$/.test(c.state) || passSeen.has(c.id)) continue;
+      passSeen.add(c.id);
+      if (!passSeeded) continue;
       const from = state.agents.find((x) => c.from && (x.label === c.from || x.name === c.from || c.from.startsWith(x.name + " (")));
       const to = state.agents.find((x) => x.label === c.to_label || x.name === c.to);
       const fe = from && tileEls.get(from.key), te = to && tileEls.get(to.key);
@@ -3893,6 +3902,9 @@
     opened = true;
     // The project open last time, if it is still a project; otherwise Home.
     let last = null; try { last = localStorage.getItem(HERE); } catch {}
-    readTeams().then(() => { if (last && projectByKey(last)) openProject(last); else openStart(); });
+    // The hub links here with #seat=<agent>: open on that agent.
+    const m = /^#seat=(\d+)$/.exec(location.hash), seat = m && state.agents.find((a) => a.key === Number(m[1]));
+    if (m) history.replaceState(null, "", location.pathname + location.search);
+    readTeams().then(() => { if (seat) choose(seat.key); else if (last && projectByKey(last)) openProject(last); else openStart(); });
   }, 200);
 })();

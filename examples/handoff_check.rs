@@ -3,9 +3,8 @@
 //! The lead and hand-offs (`"handoffs": true`): the real `lillignode` in a
 //! terminal this check owns, three stand-in agents, and its page reached
 //! over this machine's own address. An agent proposes a hand-off with
-//! `lillignode handoff`; nothing is typed until the card is approved; Undo
-//! within ten seconds sends nothing; approved, the words reach the agent
-//! named, exactly. No window, no real agent, no real settings.
+//! `lillignode handoff`; nothing is typed until the card is approved;
+//! approved, the words reach the agent named at once, exactly. No window, no real agent, no real settings.
 //!
 //!   cargo build --release --all-targets && cargo run --release --example handoff_check
 
@@ -164,7 +163,7 @@ fn main() {
     let id = card["id"].as_str().unwrap_or("").to_string();
     let check_ = card["check"].as_str().unwrap_or("").to_string();
 
-    println!("C. Approve, undo, approve: sent after ten seconds, exactly");
+    println!("C. Approve: sent at once, exactly");
     let (out, said) =
         hand(&page, serde_json::json!({ "token": "wrong", "action": "approve", "id": id, "check": check_ }));
     check("a press without the page's token does nothing", out.is_empty() || out == "refused", &said);
@@ -175,20 +174,16 @@ fn main() {
     check("an approval of other words than those shown is refused", out == "refused", &said);
     let (out, said) =
         hand(&page, serde_json::json!({ "token": token, "action": "approve", "id": id, "check": check_ }));
-    check("approved: it says ten seconds to undo", out == "sent" && said.contains("ten seconds"), &said);
-    std::thread::sleep(Duration::from_secs(3));
-    let (out, said) =
-        hand(&page, serde_json::json!({ "token": token, "action": "undo", "id": id, "check": check_ }));
-    check("undone within ten seconds", out == "sent" && said.contains("Undone"), &said);
-    s.pump_for(Duration::from_secs(9));
-    s.never("undone: nothing reached Codex", "WRITE THE TESTS");
-    let (out, said) =
-        hand(&page, serde_json::json!({ "token": token, "action": "approve", "id": id, "check": check_ }));
-    check("approved again", out == "sent", &said);
-    s.pump_for(Duration::from_secs(12));
-    let sent = cards(&page).into_iter().find(|c| c["id"] == id.as_str()).unwrap_or_default();
+    check("approved: it says where it is going", out == "sent" && said.starts_with("Sending to "), &said);
+    // Well inside the ten seconds it once waited.
+    let end = Instant::now() + Duration::from_secs(6);
+    let mut sent = serde_json::Value::Null;
+    while sent["state"] != "sent" && Instant::now() < end {
+        s.pump_for(Duration::from_millis(200));
+        sent = cards(&page).into_iter().find(|c| c["id"] == id.as_str()).unwrap_or_default();
+    }
     check(
-        "the card says it was typed into Codex",
+        "at once: the card says it was typed into Codex",
         sent["state"] == "sent" && sent["sent_to"] == "Codex (api)",
         &sent.to_string(),
     );
