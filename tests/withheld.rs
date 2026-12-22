@@ -86,8 +86,25 @@ fn kept_from(root: &Path, who: &str, run: impl Fn(&[String])) {
 #[test]
 fn the_sign_in_checks_are_not_handed_it() {
     let Some(root) = inside("the_sign_in_checks_are_not_handed_it") else { return };
-    for (kind, who) in [("Claude Code", "claude"), ("Codex", "codex")] {
+    for (kind, who) in [("Claude Code", "claude"), ("Codex", "codex"), ("Grok Build", "grok")] {
         kept_from(&root, who, |withheld| drop(lillignode::agent_settings::sign_in(kind, withheld)));
+    }
+}
+
+#[test]
+fn a_sign_in_started_from_the_page_is_not_handed_it() {
+    let Some(root) = inside("a_sign_in_started_from_the_page_is_not_handed_it") else { return };
+    for (kind, who) in [("Claude Code", "claude"), ("Codex", "codex"), ("Grok Build", "grok")] {
+        kept_from(&root, who, |withheld| {
+            let signs =
+                lillignode::sign_in::PageSignIns::new(withheld.to_vec(), |_| Some("not signed in".into()));
+            signs.handle(kind, "start").unwrap();
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            while signs.handle(kind, "status").unwrap() == lillignode::sign_in::Progress::Waiting {
+                assert!(std::time::Instant::now() < end, "{kind}: its stand-in never ended");
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
+        });
     }
 }
 

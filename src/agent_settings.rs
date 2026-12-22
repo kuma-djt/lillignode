@@ -97,38 +97,18 @@ pub fn sign_in(kind_name: &str, withheld: &[String]) -> Option<String> {
     let (command, args): (&str, &[&str]) = match kind_name {
         "Claude Code" => ("claude", &["auth", "status", "--json"]),
         "Codex" => ("codex", &["login", "status"]),
+        "Grok Build" => ("grok", &["models"]),
         _ => return None,
     };
     let (program, _) = crate::local::resolve_program(command)?;
-    let mut run = Command::new(program);
-    let mut child = crate::private::as_an_agent(&mut run, withheld)
-        .args(args)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .ok()?;
     // At most fifteen seconds; then it is left unsaid.
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(15);
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if std::time::Instant::now() < end => {
-                std::thread::sleep(std::time::Duration::from_millis(100))
-            }
-            _ => {
-                let _ = child.kill();
-                return None;
-            }
-        }
-    }
-    let out = child.wait_with_output().ok()?;
-    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    let within = std::time::Duration::from_secs(15);
+    let (_, text) = crate::guide::ask(&program, args, withheld, within).ok()?;
     read_sign_in(kind_name, &text)
 }
 
 /// The words for what a sign-in status command printed (see `sign_in`).
-fn read_sign_in(kind_name: &str, text: &str) -> Option<String> {
+pub(crate) fn read_sign_in(kind_name: &str, text: &str) -> Option<String> {
     let word = |v: &Value| {
         v.as_str()
             .map(|s| {
@@ -141,7 +121,8 @@ fn read_sign_in(kind_name: &str, text: &str) -> Option<String> {
     };
     match kind_name {
         "Claude Code" => {
-            let v: Value = serde_json::from_str(text.trim()).ok()?;
+            // Its answer comes first; a warning may follow it.
+            let v: Value = serde_json::Deserializer::from_str(text).into_iter().next()?.ok()?;
             match v["loggedIn"].as_bool()? {
                 false => Some(crate::guide::NOT_SIGNED_IN.into()),
                 true => {
@@ -161,6 +142,22 @@ fn read_sign_in(kind_name: &str, text: &str) -> Option<String> {
             let how: String =
                 how.chars().filter(|c| c.is_ascii_alphanumeric() || *c == ' ').take(24).collect();
             (!how.trim().is_empty()).then(|| format!("signed in using {}", how.trim()))
+        }
+        "Grok Build" => {
+            let line = text.lines().map(str::trim).find(|l| !l.is_empty())?;
+            if line == crate::guide::GROK_SIGNED_OUT {
+                return Some(crate::guide::NOT_SIGNED_IN.into());
+            }
+            // The site it signed in at, never who.
+            if let Some(site) = line.strip_prefix("You are logged in with ") {
+                if site.contains('@') {
+                    return Some("signed in".into());
+                }
+                let site = word(&Value::from(site.trim_end_matches('.')))?;
+                return Some(format!("signed in with {site}"));
+            }
+            let key = line == "You are using XAI_API_KEY." || line.ends_with(" is using its own API key.");
+            key.then(|| "signed in using an API key".into())
         }
         _ => None,
     }
@@ -2080,6 +2077,15 @@ mod tests {
         assert_eq!(read_sign_in("Codex", "Not logged in\n").as_deref(), Some("not signed in"));
         assert_eq!(read_sign_in("Codex", "Logged in as someone@example.com"), None);
         assert_eq!(read_sign_in("Grok Build", "anything"), None);
+        let warned = "{\"loggedIn\": false}\nstty: 'standard input': Inappropriate ioctl for device\n";
+        assert_eq!(read_sign_in("Claude Code", warned).as_deref(), Some("not signed in"));
+        // Grok Build says it on the first line of its list of models.
+        let grok = |first: &str| read_sign_in("Grok Build", &format!("{first}\n\nDefault model: default\n"));
+        assert_eq!(grok("You are not authenticated.").as_deref(), Some("not signed in"));
+        assert_eq!(grok("You are logged in with grok.com.").as_deref(), Some("signed in with grok.com"));
+        assert_eq!(grok("You are logged in with someone@example.com.").as_deref(), Some("signed in"));
+        assert_eq!(grok("Could not reach the service."), None);
+        assert_eq!(grok("You are using XAI_API_KEY.").as_deref(), Some("signed in using an API key"));
     }
 
     #[test]

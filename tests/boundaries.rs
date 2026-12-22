@@ -39,6 +39,7 @@ const ENGINE: &[&str] = &[
     "remote",
     "seat_key",
     "setup",
+    "sign_in",
     "skill_files",
     "skill_switch",
     "snapshot",

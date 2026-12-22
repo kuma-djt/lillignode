@@ -311,7 +311,7 @@ fn sha256(data: &[u8]) -> [u8; 32] {
 #[cfg(unix)]
 pub(crate) use imp::peer;
 #[cfg(windows)]
-pub(crate) use imp::{instance, own_sid, security, wide};
+pub(crate) use imp::{instance, own_sid, processes, security, started, wide};
 
 #[cfg(windows)]
 mod imp {
@@ -519,7 +519,7 @@ mod imp {
     }
 
     /// When a process started, in 100-nanosecond steps.
-    pub(super) fn started(pid: u32) -> Option<u64> {
+    pub(crate) fn started(pid: u32) -> Option<u64> {
         unsafe {
             let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
             if h.is_null() {
@@ -533,27 +533,32 @@ mod imp {
         }
     }
 
-    /// The process that started `pid`, and when it started.
-    pub(super) fn parent(pid: u32) -> Option<(u32, u64)> {
-        let up = unsafe {
+    /// Every process now: its id, the id of the one that started it, and its
+    /// program's file name.
+    pub(crate) fn processes() -> Vec<(u32, u32, String)> {
+        let mut all = Vec::new();
+        unsafe {
             let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
             if snap == INVALID_HANDLE_VALUE {
-                return None;
+                return all;
             }
             let mut e: PROCESSENTRY32W = std::mem::zeroed();
             e.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
-            let mut found = None;
             let mut more = Process32FirstW(snap, &mut e) != 0;
             while more {
-                if e.th32ProcessID == pid {
-                    found = Some(e.th32ParentProcessID);
-                    break;
-                }
+                let end = e.szExeFile.iter().position(|c| *c == 0).unwrap_or(e.szExeFile.len());
+                let exe = String::from_utf16_lossy(&e.szExeFile[..end]);
+                all.push((e.th32ProcessID, e.th32ParentProcessID, exe));
                 more = Process32NextW(snap, &mut e) != 0;
             }
             CloseHandle(snap);
-            found?
-        };
+        }
+        all
+    }
+
+    /// The process that started `pid`, and when it started.
+    pub(super) fn parent(pid: u32) -> Option<(u32, u64)> {
+        let (_, up, _) = processes().into_iter().find(|(id, ..)| *id == pid)?;
         Some((up, started(up)?))
     }
 }

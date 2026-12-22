@@ -922,7 +922,33 @@ fn main() {
         // What an installed agent answers to the setup check: its version, and that it is not signed in.
         "--version" | "version" => println!("standin 0.0.1"),
         // A check that needs another answer writes it in "<this program>.sign-in" beside the program.
-        "login" | "auth" => {
+        // Its own sign-in, as each agent's command is given it. It prints a link and a code, as the
+        // real ones do, then does what "<this program>.sign-in-goes" beside the program says: signs
+        // in ("done"), ends without ("fail"), or, with no such file, waits for a person who never comes.
+        "login" | "auth" if matches!(args.last().map(String::as_str), Some("login" | "--oauth")) => {
+            println!(
+                "Open https://sign-in.invalid/?state=STANDIN-LINK-SECRET and give the code STANDIN-CODE"
+            );
+            eprintln!("standin: signing in as STANDIN-ACCOUNT");
+            let exe = std::env::current_exe().expect("this program");
+            loop {
+                match std::fs::read_to_string(exe.with_extension("sign-in-goes")).as_deref().map(str::trim) {
+                    Ok("done") => {
+                        let signed_in = match exe.file_stem().and_then(|s| s.to_str()) {
+                            Some("claude") => r#"{"loggedIn": true, "authMethod": "claude.ai"}"#,
+                            Some("grok") => "You are logged in with grok.com.",
+                            _ => "Logged in using ChatGPT",
+                        };
+                        std::fs::write(exe.with_extension("sign-in"), signed_in).expect("its answer is kept");
+                        return;
+                    }
+                    Ok("fail") => std::process::exit(1),
+                    _ => std::thread::sleep(std::time::Duration::from_millis(50)),
+                }
+            }
+        }
+        // Grok Build answers on the first line of its list of models.
+        "login" | "auth" | "models" => {
             let answer = std::env::current_exe()
                 .ok()
                 .and_then(|exe| std::fs::read_to_string(exe.with_extension("sign-in")).ok());

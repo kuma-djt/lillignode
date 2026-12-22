@@ -81,6 +81,8 @@ name, status and screen, and type to them.
 On with the page unless you set them to false:
   \"page_can_type\"   a box to type to the agent the page shows
   \"page_can_start\"  start projects and saved setups from the page
+  \"page_can_sign_in\"  a button that starts an agent's own sign-in, in your
+                    browser (on where the page can start agents)
   \"page_can_turn_off\"  a button that stops every agent and Lillignode, after
                     asking (on where the page can type)
   \"page_settings\"   show the tool servers each agent of yours has (read only)
@@ -684,6 +686,24 @@ fn main() -> ExitCode {
     // Whether the person ever said where new projects go (else the default is only a suggestion).
     let home_chosen =
         std::sync::Arc::new(std::sync::atomic::AtomicBool::new(app.config.projects_folder.is_some()));
+    // What each agent's own sign-in status command says, asked in the background, and the
+    // sign-ins the page starts, which ask the same way and tell the same reading.
+    let (sign_in, page_sign_ins) = if app.config.page {
+        let names = lillignode::guide::AGENTS.iter().map(|a| a.name).collect();
+        let withheld = app.config.withheld_from_agents();
+        let ask = move |name: &str| lillignode::agent_settings::sign_in(name, &withheld);
+        let read = page::SignIns::new(names, ask.clone());
+        let told = read.clone();
+        let started = lillignode::sign_in::PageSignIns::new(app.config.withheld_from_agents(), move |name| {
+            ask(name).inspect(|words| told.heard(name, words))
+        });
+        let started = std::sync::Arc::new(started);
+        #[cfg(windows)]
+        lillignode::sign_in::close_with_the_window(started.clone());
+        (read, Some(started))
+    } else {
+        (page::SignIns::default(), None)
+    };
     let publisher = app.config.page.then(snapshot::channel).and_then(|(publisher, reader)| {
         let typing = app.config.page_can_type.then(|| {
             let tx = tx.clone();
@@ -769,13 +789,16 @@ fn main() -> ExitCode {
                 let set: page::SettingUp = std::sync::Arc::new(move |agent: &str, action: &str| setups.handle(agent, action));
                 Some(set)
             },
+            // An agent's own sign-in, which opens its own page in the browser.
+            signing_in: page_sign_ins.clone().filter(|_| app.config.page_can_sign_in).map(|sign_ins| {
+                let pass: page::SigningIn = std::sync::Arc::new(move |agent: &str, action: &str| {
+                    sign_ins.handle(agent, action).map(|p| p.word())
+                });
+                pass
+            }),
             // Each agent's own sign-in status command, run in the background: its
             // answer as Lillignode words it, never an account name.
-            sign_in: {
-                let withheld = app.config.withheld_from_agents();
-                let names = lillignode::guide::AGENTS.iter().map(|a| a.name).collect();
-                page::SignIns::new(names, move |name| lillignode::agent_settings::sign_in(name, &withheld))
-            },
+            sign_in,
             // The folder Lillignode was started in decides each agent's
             // project servers.
             connector: app.config.connector,
@@ -1058,6 +1081,10 @@ fn main() -> ExitCode {
     }
     // The page is told Lillignode has gone, not left to find out.
     drop(publisher);
+    // A sign-in nobody finished does not go on waiting without Lillignode.
+    if let Some(sign_ins) = &page_sign_ins {
+        sign_ins.close();
+    }
     // The Board's adapter ends with Lillignode; anything still inside its
     // ten seconds to undo is not sent.
     if let Some(adapter) = &app.board_adapter {
@@ -1136,6 +1163,7 @@ mod tests {
             "page_can_type",
             "page_can_act",
             "page_can_start",
+            "page_can_sign_in",
             "page_settings",
             "tell_sender",
             "crew_talk",

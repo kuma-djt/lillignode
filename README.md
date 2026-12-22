@@ -98,7 +98,15 @@ To use Lillignode as a terminal program only, as in 0.3, put `{ "page": false }`
 
 On the first screen (or the menu key, then `g`), **g** opens a guided setup for Claude Code, Codex or Grok Build (`1`, `2`, `3`): what to type to install it, where to sign in, and a check Lillignode runs itself (`c`), which looks for the program and asks its own version and, where it can say, whether it is signed in (`claude auth status`, `codex login status`). `n` then starts it. You sign in inside the agent's own program, on your own plan or key; Lillignode never asks for, keeps or sees a key or password. After installing, open a new terminal: one opened before the install does not see the new program.
 
-On the page, Add to the crew shows an agent that is not on this computer by its name with Set up under it. Pressing it shows what the agent is, its maker's install line and a link to its instructions, and **Check again**, which looks for it again the way a new terminal would, so Lillignode need not be restarted. Signing in happens in the agent itself, the first time you start it.
+On the page, Add to the crew shows an agent that is not on this computer by its name with Set up under it. Pressing it shows what the agent is, its maker's install line and a link to its instructions, and **Check again**, which looks for it again the way a new terminal would, so Lillignode need not be restarted.
+
+**Signing in from the page.** Where an agent says it is not signed in, the page and the hub show a **Sign in** button beside it: on Home, in a new project, in Add to the crew, on its card and on its seat. Pressing it runs the agent's own sign-in (`claude auth login`, `codex login`, `grok login --oauth`), which opens its maker's page in your browser. The page then says it is waiting for you there, with **Cancel**; that you are signed in, and Start turns on by itself; or that it did not finish, with **Try again**. A sign-in nobody finishes is ended after ten minutes, and one still waiting is ended when Lillignode closes or its window is closed.
+
+- **Lillignode sees no part of it.** No password, key, code or link reaches it: whatever the command prints is thrown away. Afterwards it asks the agent's own status command, and takes from the answer only whether you are signed in, how, and the plan, never who you are.
+- **A sign-in that works is never replaced.** The agent is asked again at the press, and nothing is started unless it says it is not signed in.
+- **If the browser shows a code to paste back,** press **Use its own screen**: the agent opens, or comes forward, and you finish there. Lillignode has no box for a code.
+- **The browser opens on the computer Lillignode runs on.** Reading the page from another one, sign in at that computer.
+- **Only your press starts it.** It has the same checks as starting an agent from the page, and `"page_can_sign_in": false` turns it off. An agent already open may need starting again to use the new sign-in.
 
 ## Using it
 
@@ -192,6 +200,7 @@ With no settings file, Lillignode also serves a page for a browser on this machi
 | Typing to an agent from the page | `"page_can_type": false` |
 | Turning Lillignode off from the page | `"page_can_turn_off": false` |
 | Starting projects, agents and saved setups from the page | `"page_can_start": false` |
+| Signing in to an agent from the page | `"page_can_sign_in": false` |
 | Each agent's tool servers, shown read only | `"page_settings": false` |
 | Hand-offs between agents, on your approval | `"handoffs": false` |
 | The connector: tools each agent gets to list its crew and propose hand-offs | `"connector": false` |
@@ -349,7 +358,7 @@ The first screen, before any agent is open, has the gnome at the top, then lower
 
 The page's look is `"next"`, the 0.4 page with projects and crews. `"page_look"` can name the 0.3 page instead: `"cards"`, `"soft"`, `"bold"` or `"plain"`. Those are the 0.3 page, without the 0.4 Home and its projects.
 
-All are optional, and a change takes effect the next time Lillignode is started. `billing` does nothing without `cost`, and `cost_warning_tokens` without it is reported as a mistake; so is turning on `page_can_type`, `page_can_act`, `page_can_start`, `page_can_turn_off`, `page_notify` or `board_adapter`, or setting `page_port`, with `"page": false`; and `handoffs` on with typing off, `connector` on with hand-offs off, or `crew_talk` on with the connector off. `helper`, `claude_background` and `keep_running` do not need the page. A Lillignode older than the page does not know `"page"` and treats it as a mistake in the file.
+All are optional, and a change takes effect the next time Lillignode is started. `billing` does nothing without `cost`, and `cost_warning_tokens` without it is reported as a mistake; so is turning on `page_can_type`, `page_can_act`, `page_can_start`, `page_can_sign_in`, `page_can_turn_off`, `page_notify` or `board_adapter`, or setting `page_port`, with `"page": false`; and `handoffs` on with typing off, `connector` on with hand-offs off, or `crew_talk` on with the connector off. `helper`, `claude_background` and `keep_running` do not need the page. A Lillignode older than the page does not know `"page"` and treats it as a mistake in the file.
 
 **The file is strict.** One mistake in it and none of it is used: every setting is at its default until it is fixed. Lillignode changes the file only to keep where new projects go, when you choose it, and leaves the rest of the file as you wrote it. It tells you when it starts, beginning with how to fix it ("To fix your settings file: ...") and naming the line and column where it can.
 

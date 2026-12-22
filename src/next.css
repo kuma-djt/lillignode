@@ -282,6 +282,14 @@ dl.parts dd{margin:0}
 .agent-setup code{flex:1;min-width:0;font-size:12px;line-height:18px;padding:6px 10px;border-radius:var(--r-sm);background:rgba(var(--rgb),.06);white-space:pre-wrap;overflow-wrap:anywhere;user-select:all}
 .agent-setup .acts{margin-top:var(--s3)}
 .agent-setup .why:empty{display:none}
+/* The Sign in button, wherever an agent that is not signed in can be started. */
+.signbox{display:flex;flex-direction:column;gap:var(--s2)}
+.signbox:empty{display:none}
+.signin{display:flex;flex-direction:column;gap:var(--s2);margin-top:var(--s2);min-width:0}
+.signin .acts{display:flex;flex-wrap:wrap;gap:var(--s2);margin:0}
+.signin p{margin:0;overflow-wrap:anywhere}
+.adder .signbox{margin:0 8px}
+.goline .signin{flex-basis:100%}
 .seg{display:inline-flex;border-radius:var(--r-md);box-shadow:inset 0 0 0 1px rgba(var(--rgb),.2);padding:2px}
 .seg button{height:28px;padding:0 12px;border-radius:6px;color:var(--muted)}
 .seg button.on{background:rgba(var(--rgb),.1);color:var(--text);font-weight:600}

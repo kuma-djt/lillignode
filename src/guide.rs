@@ -7,7 +7,9 @@
 //! own settings. The check runs only the agent's own version and status
 //! commands, which ask for nothing and send nothing of Lillignode's.
 //!
-//! The commands are those in each vendor's own docs on 2026-12-07.
+//! The commands are those in each vendor's own docs on 2026-12-07; the
+//! sign-in commands, those in each program's own help on 2026-12-22 (Claude
+//! Code 2.1.355, Codex 0.179.0, Grok Build 2.0.25).
 
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -27,6 +29,9 @@ pub struct GuideAgent {
     pub install_unix: &'static [&'static str],
     /// How the person signs in: in the agent's own program.
     pub sign_in: &'static [&'static str],
+    /// What its command is given to sign in through the browser, as the page's
+    /// Sign in button runs it (`sign_in.rs`).
+    pub sign_in_args: &'static [&'static str],
     /// What it needs: an account or a plan.
     pub account: &'static str,
     /// The commands Lillignode runs to check it: one that says it is
@@ -34,6 +39,10 @@ pub struct GuideAgent {
     pub check_installed: &'static [&'static str],
     pub check_signed_in: Option<&'static [&'static str]>,
 }
+
+/// How Grok Build's `models` begins when it is signed out. It has no status
+/// command of its own, and `models` ends as a success either way.
+pub const GROK_SIGNED_OUT: &str = "You are not authenticated.";
 
 /// What Lillignode says of an agent whose own status command says it is not
 /// signed in.
@@ -51,6 +60,7 @@ pub const AGENTS: &[GuideAgent] = &[
             "Type claude in a terminal and follow the browser: sign in with your Claude account, or with an",
             "Anthropic Console account (billed by use: claude auth login --console). It stays with Claude Code.",
         ],
+        sign_in_args: &["auth", "login"],
         account: "a Claude plan that includes Claude Code (Pro, Max, Team or Enterprise; not the free plan) or an                   Anthropic Console account",
         check_installed: &["--version"],
         check_signed_in: Some(&["auth", "status", "--text"]),
@@ -66,6 +76,7 @@ pub const AGENTS: &[GuideAgent] = &[
             "Type codex login in a terminal. It opens your browser to sign in with ChatGPT; an API key",
             "can be used instead in Codex's own way (codex login --with-api-key).",
         ],
+        sign_in_args: &["login"],
         account: "a ChatGPT plan that includes Codex, or an OpenAI API key used in Codex's own login",
         check_installed: &["--version"],
         check_signed_in: Some(&["login", "status"]),
@@ -81,9 +92,10 @@ pub const AGENTS: &[GuideAgent] = &[
             "Type grok in a terminal. The first start opens your browser to sign in (grok login does it",
             "again). An xAI API key can be used instead, set in Grok's own way (XAI_API_KEY).",
         ],
+        sign_in_args: &["login", "--oauth"],
         account: "an xAI account to sign in with, or an xAI API key",
         check_installed: &["version"],
-        check_signed_in: None,
+        check_signed_in: Some(&["models"]),
     },
 ];
 
@@ -103,10 +115,29 @@ const CHECK_WITHIN: Duration = Duration::from_secs(10);
 /// Runs `program args`, no window, nothing read from it but its output's
 /// first line; None if it did not end within the limit.
 fn run(program: &PathBuf, args: &[&str], withheld: &[String]) -> Result<(bool, String), String> {
+    let (worked, text) = ask(program, args, withheld, CHECK_WITHIN)?;
+    let first = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("").chars().take(100).collect();
+    Ok((worked, first))
+}
+
+/// Runs one of an agent's own commands that only answers a question, and
+/// gives whether it ended well and what it printed. Run from the person's
+/// own folder, as its sign-in is, so that both speak of the same account
+/// whatever folder Lillignode was started in.
+pub(crate) fn ask(
+    program: &PathBuf,
+    args: &[&str],
+    withheld: &[String],
+    within: Duration,
+) -> Result<(bool, String), String> {
     use std::io::Read;
     let mut cmd = Command::new(program);
     crate::private::as_an_agent(&mut cmd, withheld);
     cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    let home = crate::agent_settings::home();
+    if home.is_dir() {
+        cmd.current_dir(home);
+    }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -120,7 +151,7 @@ fn run(program: &PathBuf, args: &[&str], withheld: &[String]) -> Result<(bool, S
         let _ = (&mut err).take(64 * 1024).read_to_string(&mut text);
         text
     });
-    let end = Instant::now() + CHECK_WITHIN;
+    let end = Instant::now() + within;
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
@@ -129,14 +160,17 @@ fn run(program: &PathBuf, args: &[&str], withheld: &[String]) -> Result<(bool, S
                 // Not answered in time: ended, not left running.
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err("it did not answer within 10 seconds".into());
+                return Err(format!("it did not answer within {} seconds", within.as_secs()));
             }
         }
     };
-    std::thread::sleep(Duration::from_millis(50));
+    // A program it left running may hold its output open: not waited for.
+    let end = Instant::now() + Duration::from_secs(1);
+    while !reader.is_finished() && Instant::now() < end {
+        std::thread::sleep(Duration::from_millis(10));
+    }
     let text = if reader.is_finished() { reader.join().unwrap_or_default() } else { String::new() };
-    let first = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("").chars().take(100).collect();
-    Ok((status.success(), first))
+    Ok((status.success(), text))
 }
 
 /// Checks one agent: is it on this machine, and, where it can say, is it
@@ -161,11 +195,20 @@ pub fn check(agent: &GuideAgent, resolve: impl Fn(&str) -> Option<PathBuf>, with
         Err(why) => Err(format!("it is there, but {why}")),
     };
     let signed_in = match (&installed, agent.check_signed_in) {
-        (Ok(_), Some(args)) => Some(match run(&program, args, withheld) {
-            Ok((true, _)) => Ok(()),
-            Ok((false, said)) => Err(said),
-            Err(why) => Err(why),
-        }),
+        (Ok(_), Some(args)) => match run(&program, args, withheld) {
+            // Grok Build ends well either way: its words decide, if known.
+            Ok((true, said)) if agent.name == "Grok Build" => {
+                crate::agent_settings::read_sign_in(agent.name, &said).map(|read| {
+                    if read == NOT_SIGNED_IN {
+                        Err(said)
+                    } else {
+                        Ok(())
+                    }
+                })
+            }
+            Ok((true, _)) => Some(Ok(())),
+            Ok((false, said)) | Err(said) => Some(Err(said)),
+        },
         _ => None,
     };
     Checked { installed, signed_in, took: began.elapsed() }
@@ -174,6 +217,41 @@ pub fn check(agent: &GuideAgent, resolve: impl Fn(&str) -> Option<PathBuf>, with
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A question an agent answers is asked from the person's own folder, and
+    /// a program it leaves running does not hold the answer up.
+    #[test]
+    fn a_question_is_asked_at_home_and_never_waits_for_what_it_left_running() {
+        let (shell, flag, here, leaves) = if cfg!(windows) {
+            ("cmd.exe", "/C", "cd", "start /b ping -n 15 127.0.0.1")
+        } else {
+            ("sh", "-c", "pwd -P", "sleep 14 &")
+        };
+        let (shell, _) = crate::local::resolve_program(shell).unwrap();
+        let (_, said) = ask(&shell, &[flag, here], &[], CHECK_WITHIN).unwrap();
+        let folder = |p: &std::path::Path| p.canonicalize().unwrap();
+        assert_eq!(folder(said.trim().as_ref()), folder(&crate::agent_settings::home()));
+        let began = Instant::now();
+        let _ = ask(&shell, &[flag, leaves], &[], CHECK_WITHIN);
+        assert!(began.elapsed() < Duration::from_secs(8), "waited {:?}", began.elapsed());
+    }
+
+    /// Grok Build's `models` ends well signed in or out, so only words known
+    /// here are taken for an answer.
+    #[cfg(windows)]
+    #[test]
+    fn words_of_grok_builds_not_known_here_are_not_taken_for_signed_in() {
+        let grok = AGENTS.iter().find(|a| a.name == "Grok Build").unwrap();
+        let file = std::env::temp_dir().join(format!("lillignode-grok-words-{}.cmd", std::process::id()));
+        let says = |words: &str| {
+            std::fs::write(&file, format!("@echo {words}\r\n")).unwrap();
+            check(grok, |_| Some(file.clone()), &[]).signed_in
+        };
+        assert_eq!(says("Could not reach the service."), None);
+        assert!(matches!(says(GROK_SIGNED_OUT), Some(Err(_))));
+        assert_eq!(says("You are logged in with grok.com."), Some(Ok(())));
+        let _ = std::fs::remove_file(&file);
+    }
 
     #[test]
     fn every_agent_has_every_step_and_none_asks_for_a_key_here() {

@@ -225,5 +225,61 @@ window.LG_SIGNS = (() => {
     const wait = (left ? flow.ms("--d-leave") : 0) + (moved ? flow.ms("--d-move") / 2 : 0);
     if (fl.enter && before.size) for (const n of out) if (n.nodeType === 1 && !was.has(n) && named(n.kept.key) && !before.has(n.kept.key)) flow.enter(n, true, "--d-enter", wait);
   }
-  return { C, SIGN, WORD, PROG, HAT, MARK, progOf, progOfRuns, progOfName, stateOf, useKinds, kindOf, kindNamed, kindList, runsOf, modelWord, keep, flow };
+  // ---------- signing in to an agent ----------
+  // The agent's own sign-in, started by a press here and finished on its maker's page in the browser.
+  // Lillignode sees none of it: this shows only where it stands, and that agent's own word on whether it
+  // is signed in. A code to paste back goes in the agent's own screen, never in a box here.
+  // `o`: the page's token (none: the settings keep signing in off the page); `own`, the way to the
+  // agent's own screen, if there is one; `tiny` buttons; `redraw`, and `changed` to read and draw again.
+  // Why a press started nothing is said in its place, until the next press or until that sign-in moves on.
+  const signedOut = (k) => !!k && k.found && k.sign_in === "not signed in";
+  const asking = new Set(), refused = new Map();
+  function signIn(k, o) {
+    const el = (tag, cls, words) => { const e = document.createElement(tag); e.className = cls; e.textContent = words; return e; };
+    const box = el("div", "signin", ""); box.keep = "signin:" + k.name; box.setAttribute("role", "group"); box.setAttribute("aria-label", "Sign in to " + k.name);
+    const at = asking.has(k.name) ? "starting" : k.signing_in;
+    const post = (action) => fetch("signin", { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: o.token, agent: k.name, action }), signal: AbortSignal.timeout(30000) })
+      .then((r) => (r.ok ? null : r.text())).catch(() => "No answer from Lillignode, so it is not known whether that reached " + k.name + ". Look again in a moment.")
+      .then((why) => { asking.delete(k.name); if (why) refused.set(k.name, { why, at: k.signing_in }); return o.changed(); });
+    const button = (words, kind, act, name) => { const b = el("button", "btn " + kind + (o.tiny ? " tiny" : ""), words); b.type = "button"; if (name) b.setAttribute("aria-label", name); b.addEventListener("click", act); return b; };
+    const start = () => { if (asking.has(k.name)) return; asking.add(k.name); refused.delete(k.name); o.redraw(); post("start"); };
+    // A redraw does not take the keyboard away from someone using these buttons.
+    const on = document.activeElement, from = on && on.closest(".signin");
+    if (from && from.keep === box.keep) queueMicrotask(() => {
+      const now = document.activeElement;
+      if (!box.isConnected || (now && now !== document.body)) return;
+      const all = [...box.querySelectorAll("button")], b = all.find((x) => x.textContent === on.textContent) || all[0];
+      if (b) b.focus({ preventScroll: true });
+    });
+    const ownScreen = (act) => button("Use its own screen", "qui", act);
+    if (!o.token) {
+      box.append(el("p", "d", "Sign in to " + k.name + (o.own ? " on its own screen" : " in a terminal") + "; this page sees it by itself once you have."));
+      if (o.own) { const acts = el("div", "acts", ""); acts.append(ownScreen(o.own)); box.append(acts); }
+      return box;
+    }
+    const no = refused.get(k.name), stale = no && no.at !== k.signing_in;
+    if (stale) refused.delete(k.name);
+    const words = (no && !stale && no.why) || {
+      starting: "Starting " + k.name + "'s own sign-in…",
+      waiting: "Waiting for you in the browser. Finish on " + k.name + "'s own page; this changes by itself.",
+      "not-finished": "That sign-in did not finish: " + k.name + " still says it is not signed in.",
+      unsaid: "That sign-in ended, and " + k.name + " did not say whether it worked. This page asks it again by itself.",
+      cancelled: "Cancelled. Nothing waits in the browser any more; close its page there.",
+      "timed-out": "Nobody finished that sign-in in ten minutes, so it was ended.",
+    }[at] || "Opens " + k.name + "'s own page in your browser. Lillignode sees no password, key or code.";
+    const say = el("p", "d", words); say.setAttribute("role", "status");
+    const acts = el("div", "acts", ""), waits = at === "waiting";
+    if (waits || at === "starting") acts.append(button("Cancel", "sec", () => post("cancel"), "Cancel signing in to " + k.name));
+    else acts.append(button(at === "not-finished" || at === "timed-out" || at === "unsaid" ? "Try again" : "Sign in", "sec", start, "Sign in to " + k.name));
+    if (o.own && at !== "starting" && at !== "idle") {
+      acts.append(ownScreen(() => (waits ? post("cancel") : Promise.resolve()).then(o.own)));
+      box.append(say, acts, el("p", "d", (waits ? "No page opened, or it shows a code to paste?" : "Did its page show a code to paste?") + " That goes in " + k.name + "'s own screen, not here."));
+    } else box.append(say, acts);
+    return box;
+  }
+  // How soon to ask again where the sign-ins stand, in milliseconds; 0 while every agent is signed in.
+  const signInEvery = (kinds) => ((kinds || []).some((k) => k.signing_in === "waiting" || k.signing_in === "starting") ? 1500 : (kinds || []).some(signedOut) ? 4000 : 0);
+  // The agents that said they were not signed in before, and now are.
+  const newlyIn = (was, now) => (now || []).filter((k) => k.found && k.sign_in && !signedOut(k) && signedOut((was || []).find((x) => x.name === k.name))).map((k) => k.name);
+  return { signedOut, signIn, signInEvery, newlyIn, C, SIGN, WORD, PROG, HAT, MARK, progOf, progOfRuns, progOfName, stateOf, useKinds, kindOf, kindNamed, kindList, runsOf, modelWord, keep, flow };
 })();
