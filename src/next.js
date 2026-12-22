@@ -3896,6 +3896,9 @@
     opened = true;
     // The project open last time, if it is still a project; otherwise Home.
     let last = null; try { last = localStorage.getItem(HERE); } catch {}
-    readTeams().then(() => { if (last && projectByKey(last)) openProject(last); else openStart(); });
+    // The hub links here with #seat=<agent>: open on that agent.
+    const m = /^#seat=(\d+)$/.exec(location.hash), seat = m && state.agents.find((a) => a.key === Number(m[1]));
+    if (m) history.replaceState(null, "", location.pathname + location.search);
+    readTeams().then(() => { if (seat) choose(seat.key); else if (last && projectByKey(last)) openProject(last); else openStart(); });
   }, 200);
 })();

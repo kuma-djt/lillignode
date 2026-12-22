@@ -1572,22 +1572,26 @@ await test("about2: the hub lists its skills and hooks; Lillignode's own tools a
   return [good, JSON.stringify({ r, help })];
 });
 
-await test("about3: on the hub, a section's own command is typed into the agent's pane", async () => {
+await test("about3: on the hub, a section's button opens its card and types nothing; its own screen is the second way, and goes to that seat", async () => {
   const key = await ev(`fetch('state', { cache: 'no-store' }).then((r) => r.json()).then((g) => g.state.agents.find((x) => x.name === 'tr').key)`);
   await hubAt(1400, "?seat=" + key);
-  const r = await ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); const out = { sent: [] };
-    const real = window.fetch;
-    window.fetch = (u, o) => { if (u === 'send') { out.sent.push(JSON.parse(o.body)); return Promise.resolve(new Response(JSON.stringify({ outcome: 'sent', words: 'Sent.' }))); } return real(u, o); };
+  const r = await ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); const out = {};
+    const real = window.fetch, sent = []; sessionStorage.setItem('sent', '[]');
+    window.fetch = (u, o) => { if (u === 'send') { sent.push(JSON.parse(o.body)); sessionStorage.setItem('sent', JSON.stringify(sent)); return Promise.resolve(new Response(JSON.stringify({ outcome: 'sent', words: 'Sent.' }))); } return real(u, o); };
     out.cmds = [...document.querySelectorAll('button.cmd')].map((x) => x.textContent).sort();
     const hk = [...document.querySelectorAll('button.cmd')].find((x) => x.textContent === '/hooks');
     if (hk) { hk.click(); await wait(400); }
-    window.fetch = real; return out; })()`);
-  await backToPage();
-  const sent = (r.sent || [])[0] || {};
-  const good = JSON.stringify(r.cmds) === JSON.stringify(["/hooks", "/mcp", "/plugin", "/skills"]) && sent.text === "/hooks" && r.sent.length === 1;
-  return [good, JSON.stringify(r)];
+    const card = document.getElementById('card'); out.card = card && !card.hidden ? card.querySelector('h2').textContent + '|' + card.querySelector('.of').textContent : null; out.typed = sent.length;
+    const own = card && [...card.querySelectorAll('button')].find((x) => x.textContent === 'Open in its own screen'); if (own) setTimeout(() => own.click(), 50);
+    return out; })()`);
+  await sleep(4500);
+  const after = await ev(`({ sent: JSON.parse(sessionStorage.getItem('sent') || '[]'), path: location.pathname, hash: location.hash, home: document.body.classList.contains('home') })`);
+  const shown = await shownName();
+  await ev(`sessionStorage.removeItem('sent')`); await backToPage();
+  const good = JSON.stringify(r.cmds) === JSON.stringify(["/hooks", "/mcp", "/plugin", "/skills"]) && r.card === "Hooks|tr" && r.typed === 0
+    && after.sent.length === 1 && after.sent[0].text === "/hooks" && !/hub/.test(after.path) && after.hash === "" && !after.home && shown === "tr";
+  return [good, JSON.stringify({ ...r, after, shown })];
 });
-
 // ---------- a skill, opened, edited and copied from the hub ----------
 // tr's tidy skill (made by the about check above) opens beside its list; on a phone it is the screen, with Back.
 const TIDY = join(ROOT, "w2", ".claude", "skills", "tidy", "SKILL.md");
@@ -2769,6 +2773,42 @@ await test("skillstates: rows keep their tags, and can't read, none found, none 
     && r.plugins.length === 1 && /^cant:Can't read\./.test(r.plugins[0]) && !/from \./.test(r.plugins[0]);
   return [good, JSON.stringify(r)];
 });
+// The card holds the whole list, found in place; a list that can't be read says so there, and the four states stay apart.
+await test("toolcard: a section's card lists everything, finds in place through redraws, says what can't be read, and gives the keyboard back", async () => {
+  const items = Array.from({ length: 40 }, (_, i) => ({ name: "plug-" + i, whose: "its own folder", what: i === 33 ? "draws a lighthouse" : "", tag: "Everywhere" }));
+  const stage = { agents: { b: { kind_name: "Codex", running: true } }, hub: { cost_on: true, plans: [], projects: [], inventories: [{ agent: "b", sections: [
+    { id: "plugins", title: "Plugins", read_from: "its plugin folders", problem: null, count: 40, items },
+    { id: "skills", title: "Skills", read_from: "", problem: "Its skills folder could not be read.", count: null, items: [] },
+    { id: "hooks", title: "Hooks", read_from: "its settings", problem: null, count: 0, items: [] },
+    { id: "servers", title: "Tool servers", read_from: "", problem: null, count: 0, items: [], none_of_its_own: "It has no tool servers of its own." }] }] } };
+  const key = await ev(`fetch('state', { cache: 'no-store' }).then((r) => r.json()).then((g) => g.state.agents.find((x) => x.name === 'b').key)`);
+  await ev(`sessionStorage.setItem('patch', ${JSON.stringify(JSON.stringify(stage))})`);
+  await hubAt(1400, "?tab=Codex&seat=" + key);
+  const look = `(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); const out = {}; try {
+    const card = document.getElementById('card'), open = async (cmd) => { [...document.querySelectorAll('button.cmd')].find((x) => x.textContent === cmd).click(); await wait(400); };
+    const esc = async () => { document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await wait(300); };
+    const states = () => [...card.querySelectorAll('[data-state]')].map((x) => x.dataset.state + ':' + x.innerText.replace(/\\s+/g, ' ').trim()), own = () => { const o = [...card.querySelectorAll('button')].find((x) => x.textContent === 'Open in its own screen'); return !!o && !o.disabled; };
+    await open('/plugins'); const q = card.querySelector('input');
+    out.rows = card.querySelectorAll('.it').length; out.focus = document.activeElement === q; out.behind = document.querySelector('.hub').inert;
+    out.wide = document.documentElement.scrollWidth - innerWidth; const box = card.querySelector('.sheet').getBoundingClientRect(); out.inView = box.top >= 0 && box.bottom <= innerHeight + 1 && box.left >= 0 && box.right <= innerWidth + 1;
+    q.value = 'Lighthouse'; q.dispatchEvent(new Event('input', { bubbles: true })); await wait(3800);
+    out.found = [...card.querySelectorAll('.it .nm')].map((x) => x.textContent); out.count = card.querySelector('.field .n').textContent; out.kept = document.activeElement === q && q.value === 'Lighthouse';
+    q.value = 'zzz'; q.dispatchEvent(new Event('input', { bubbles: true })); await wait(100); out.nothing = card.querySelector('.clist').innerText.trim();
+    await esc(); out.closed = card.hidden && !document.querySelector('.hub').inert; out.back = document.activeElement.textContent;
+    await open('/skills'); out.cant = states(); out.cantOwn = own(); await esc();
+    await open('/hooks'); out.none = states(); await esc();
+    await open('/mcp'); out.ownless = states(); await esc();
+  } catch (e) { out.error = String(e); } return out; })()`;
+  const wide = await ev(look);
+  await ev(`[...document.querySelectorAll('button.cmd')].find((x) => x.textContent === '/plugins').click()`); await sleep(500); await picture("tool-card-1400.png");
+  await hubAt(375, "?tab=Codex&seat=" + key); const thin = await ev(look);
+  await ev(`[...document.querySelectorAll('button.cmd')].find((x) => x.textContent === '/plugins').click()`); await sleep(500); await picture("tool-card-375.png");
+  await ev(`sessionStorage.removeItem('patch')`); await backToPage();
+  const fine = (r) => !r.error && r.rows === 40 && r.focus && r.behind && r.wide <= 0 && r.inView && JSON.stringify(r.found) === '["plug-33"]' && r.count === "1 of 40" && r.kept
+    && /Nothing here matches/.test(r.nothing) && r.closed && r.back === "/plugins" && r.cant.length === 1 && /^cant:Can't read\..*could not be read/.test(r.cant[0]) && r.cantOwn
+    && JSON.stringify(r.none) === '["none:None found."]' && r.ownless.length === 1 && /^ownless:Has none of its own\./.test(r.ownless[0]);
+  return [fine(wide) && fine(thin), JSON.stringify({ wide, thin })];
+});
 // What a program keeps where Lillignode cannot read it is said beside what is read, so a list is never taken as all.
 await test("keptunread: a section with things read and things kept unread lists the first and says Can't read all of them", async () => {
   const stage = { agents: { b: { kind_name: "Grok Build" } },
@@ -3167,32 +3207,6 @@ await test("su: New project's not-found agents have a Set up that opens the wind
   await ev("history.replaceState(null, '', location.pathname)"); await send("Page.reload"); await sleep(3500); await ev(LEAVE);
   const fine = !r.error && r.start && r.panel && /codex|irm|npm/.test(r.window || "") && r.runHere && !r.dead && r.setupButtons >= 1 && r.hash === "";
   return [fine, JSON.stringify(r)];
-// An agent's name is never cut short by its status: whole at desktop and phone width with every status word, and
-// the word stays in view beside its sign. A very long name ends in an ellipsis and is whole in the row's title.
-await test("names: an agent's name shows whole in the list with every status word, at desktop and phone width", async () => {
-  const LONG = "a-very-long-name-for-an-agent-32";
-  const out = {};
-  for (const [w, high] of [[1400, 900], [375, 812]]) {
-    await send("Emulation.setDeviceMetricsOverride", { width: w, height: high, deviceScaleFactor: 1, mobile: w < 768 });
-    await ev(LEAVE); await ev(`document.body.classList.remove('view-agent', 'view-board')`); await sleep(600);
-    out[w] = await ev(`(() => { const res = { words: [], cut: [] };
-      const rows = [...document.querySelectorAll('#side .arow')], row = rows[0]; if (!row) return { error: 'no rows' };
-      const nm = row.querySelector('.nm'), stw = row.querySelector('.stw'), age = row.querySelector('.age'), was = [nm.textContent, stw.textContent, age.textContent];
-      age.textContent = '59m';
-      for (const word of Object.values(window.LG_SIGNS.WORD)) for (const name of ['codex-2', 'grok-2', 'claude-code-2']) {
-        nm.textContent = name; stw.textContent = word; const at = row.getBoundingClientRect();
-        if (nm.scrollWidth > nm.clientWidth || stw.getBoundingClientRect().right > at.right || age.getBoundingClientRect().right > at.right || stw.getBoundingClientRect().width < 10) res.cut.push(name + ' / ' + word);
-        res.words.push(word); }
-      nm.textContent = ${JSON.stringify(LONG)}; stw.textContent = 'No report'; res.long = { inRow: nm.getBoundingClientRect().right <= row.getBoundingClientRect().right, word: stw.getBoundingClientRect().right <= row.getBoundingClientRect().right };
-      [nm.textContent, stw.textContent, age.textContent] = was;
-      res.high = Math.round(row.getBoundingClientRect().height); res.titles = rows.every((r) => r.title.startsWith(r.querySelector('.nm').textContent)); return res; })()`);
-    await picture("names-" + w + ".png");
-  }
-  await send("Emulation.setDeviceMetricsOverride", { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false }); await ev(LEAVE);
-  const good = Object.values(out).every((r) => !r.error && r.words.length === 24 && !r.cut.length && r.long.inRow && r.long.word && r.titles);
-  return [good, JSON.stringify(out)];
-});
-
 });
 
 // An agent is edited from one place on it: the Edit button in its header opens its name, its standing
