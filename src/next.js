@@ -414,7 +414,7 @@
     for (const r of by.values()) {
       const p = hub && hub.plans.find((x) => x.vendor === r.vendor);
       if (p && p.known && p.windows.length) r.plan = (p.tier ? p.tier + " · " : "") + Math.round(Math.min(...p.windows.map((w) => w.left_percent))) + "% left";
-      else if (p) r.why = p.why;
+      else if (p) { r.why = p.why; r.named = ((teams && teams.agents || []).find((k) => k.name === p.kind_name) || {}).plan; }
     }
     for (const pr of hub ? hub.projects : []) for (const x of pr.agents) {
       const a = state.agents.find((y) => y.key === x.agent), r = a && by.get(vendorOf(a));
@@ -422,7 +422,8 @@
     }
     return [...by.values()];
   }
-  const planWords = (r) => r.limit || r.plan || "not reported";
+  // Before its first report of use, the plan's name is known from what the agent says of its sign-in.
+  const planWords = (r) => r.limit || r.plan || (r.named ? r.named + " plan, use not reported yet" : "not reported");
   function drawPlan() {
     const rows = planRows();
     planBtn.classList.toggle("limit", rows.some((r) => r.limit));

@@ -2363,6 +2363,24 @@ await test("signparts: the button's words follow the sign-in, an agent gone is n
   return [/Refused, made up/.test(r.refused) && /did not say whether it worked/.test(r.unsaid) && !/Refused/.test(r.unsaid) && r.focus === "Use its own screen" && /on its own screen/.test(r.off) && /Use its own screen/.test(r.off)
     && /Starting/.test(r.starting) && /Cancel/.test(r.starting) && r.gone === 0 && r.now === 1 && /Waiting for you/.test(r.before) && r.after === r.before, JSON.stringify(r)];
 });
+// Signed in, and not yet asked anything: the plan's name is already known from the agent's own status,
+// and is said; how much of it is used is still unknown, and still said so.
+await test("planname: a signed-in agent's plan is named before its first report of use, in the hub and in Usage", async () => {
+  const r = {};
+  const tab = () => ev(`(() => { const t = document.querySelector('.tab[data-kind="Claude Code"]'); return t ? t.innerText.replace(/\\s+/g, ' ') : ''; })()`);
+  try {
+    await hubAt(1400, "?tab=" + encodeURIComponent("Claude Code")); r.before = await tab();
+    writeFileSync(signInFile("claude", ".sign-in"), '{"loggedIn": true, "authMethod": "claude.ai", "email": "someone@example.com", "subscriptionType": "max"}');
+    await ev(`fetch('teams?again=1', { cache: 'no-store' })`);
+    for (let i = 0; i < 60 && !/max plan/.test(r.tab || ""); i++) { await sleep(500); await send("Page.reload"); await sleep(2500); r.tab = await tab(); }
+    r.block = await ev(`(() => { const b = [...document.querySelectorAll('.ub')].find((x) => /Claude Code/.test(x.innerText)); return b ? b.innerText.replace(/\\s+/g, ' ') : ''; })()`);
+    r.who = /someone/.test(await ev(`document.documentElement.outerHTML`));
+    await picture("plan-named-hub.png");
+    await backToPage();
+    r.usage = await ev(`(async () => { window.__leaveHome(); const b = document.getElementById('plan'); b.click(); await new Promise((d) => setTimeout(d, 400)); const pop = document.getElementById('planpop'), t = pop ? pop.innerText.replace(/\\s+/g, ' ') : ''; b.click(); return t; })()`);
+  } finally { rmSync(signInFile("claude", ".sign-in"), { force: true }); await ev(`fetch('teams?again=1', { cache: 'no-store' })`); await backToPage(); }
+  return [/Plan: Unknown/.test(r.before) && /max plan, use not reported yet/.test(r.tab) && /Claude Code max/.test(r.block) && /Unknown Claude Code has not reported how much of its plan is used yet/.test(r.block) && !r.who && /max plan, use not reported yet/.test(r.usage), JSON.stringify(r)];
+});
 await test("signhub: in the hub a seat whose agent is not signed in has the button, and it starts that agent's sign-in", async () => {
   let r;
   try {

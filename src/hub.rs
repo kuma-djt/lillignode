@@ -403,10 +403,10 @@ pub fn claude_plan(files: &[PathBuf]) -> Plan {
             tier: None,
         },
         None if files.is_empty() => Plan::Unknown(
-            "No Claude Code here was started by Lillignode with the hub on, so none has reported its plan".into(),
+            "No Claude Code here was started by Lillignode with the hub on, so none has reported how much of its plan is used".into(),
         ),
         None => Plan::Unknown(
-            "Claude Code has not reported its plan yet: it does after its first answer in a seat Lillignode started"
+            "Claude Code has not reported how much of its plan is used yet: it does after its first answer in a seat Lillignode started"
                 .into(),
         ),
     }
