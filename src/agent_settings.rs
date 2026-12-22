@@ -316,6 +316,14 @@ pub fn listed_models(kind_name: &str) -> Option<Vec<(String, String)>> {
     list
 }
 
+/// The name a program takes a model by, from the name it shows people
+/// ("grok-4.7" for "Grok 4.7"), as its own list pairs them; the shown name
+/// itself when the list does not have it.
+pub fn listed_id(kind_name: &str, shown: String) -> String {
+    let listed = listed_models(kind_name).unwrap_or_default();
+    listed.into_iter().find(|(_, name)| *name == shown).map_or(shown, |(id, _)| id)
+}
+
 /// The models a program's own model file lists (see `listed_models`).
 fn models_in(kind_name: &str, text: &str) -> Option<Vec<(String, String)>> {
     let v: Value = serde_json::from_str(text).ok()?;

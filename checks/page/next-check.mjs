@@ -2719,6 +2719,23 @@ await test("listed: Codex offers the models its own list names, by the names it 
     && JSON.stringify(listed.picked) === '["GPT-6-Luna"]' && listed.typed === null && !unread.error && unread.typed === "" && unread.names.length === 0;
   return [good, JSON.stringify({ listed, unread })];
 });
+// The same control for every agent: Grok Build's long list is radio rows too, scrolling in its own box, with
+// the model it runs first and marked.
+await test("longlist: a list of sixty models is radio rows like the others, scrolls in its own box, and marks the one that runs", async () => {
+  const names = Array.from({ length: 60 }, (_, i) => "m-" + i), grok = { ...LISTED, name: "Grok Build", command: "grok", shape: "prompt", model: { ...LISTED.model, names, shown: { "m-41": "Model 41" } } };
+  await ev(`sessionStorage.setItem('patch', ${JSON.stringify(JSON.stringify({ table: [grok], agents: { b: { kind_name: "Grok Build", model: "m-41", model_name: "Model 41" } }, hub: { cost_on: true, plans: [], projects: [], inventories: [] } }))})`);
+  await hubAt(1400, "?tab=Grok%20Build");
+  const r = await ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); const out = {}; try {
+    [...document.querySelectorAll('.seat')].find((x) => x.querySelector('.nm').textContent === 'b').querySelector('button.mchip').click(); await wait(300);
+    const rows = () => [...document.querySelectorAll('.under [role=radiogroup] [role=radio]')], box = () => document.querySelector('.under [role=radiogroup]');
+    out.selects = document.querySelectorAll('.under select').length; out.rows = rows().length; out.first = rows()[0].innerText.replace(/\\s+/g, ' ').trim();
+    out.high = Math.round(box().getBoundingClientRect().height); out.scrolls = box().scrollHeight > box().clientHeight;
+    box().scrollTop = 900; await wait(50); const at = box().scrollTop; rows()[40].click(); await wait(300);
+    out.stays = at > 0 && Math.abs(box().scrollTop - at) < 2; out.picked = rows().filter((x) => x.getAttribute('aria-checked') === 'true').length; out.on = rows()[40].getAttribute('aria-checked');
+  } catch (e) { out.error = String(e); } return out; })()`);
+  await ev(`sessionStorage.removeItem('patch')`); await backToPage();
+  return [!r.error && r.selects === 0 && r.rows === 60 && r.first === "Model 41 now" && r.high <= 330 && r.scrolls && r.stays && r.picked === 1 && r.on === "true", JSON.stringify(r)];
+});
 // Every row keeps its tag, and a section's four states read apart: can't read, none found, has none of its own, waits for trust.
 await test("skillstates: rows keep their tags, and can't read, none found, none of its own and waits for trust are worded apart", async () => {
   const stage = { agents: { b: { kind_name: "Codex" } },

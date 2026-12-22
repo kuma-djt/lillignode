@@ -195,7 +195,7 @@ fn model_unread(e: &Entry) -> String {
             "Codex names it on its own last line and, after its first answer, in its session file".into()
         }
         Some(Reader::GrokLog) => {
-            "Grok Build names it in its log after its first answer; /status in its pane shows it now".into()
+            "Grok Build names it on the edge of its message box, which its screen does not show now, and in its log after its first answer".into()
         }
         Some(Reader::StatusLine) => {
             "Claude Code names it after its first answer; /status in its pane shows it now".into()
@@ -801,9 +801,9 @@ pub struct Engine<B: AgentBackend> {
     codex_read: Option<std::time::Instant>,
     codex_turns: std::collections::HashMap<AgentKey, String>,
     /// The model each Codex agent's screen shows it runs now, and when the screens were last read
-    /// for it (see `tend_codex_screens`).
-    codex_shown: std::collections::HashMap<AgentKey, String>,
-    codex_shown_read: Option<std::time::Instant>,
+    /// for it (see `tend_screen_models`).
+    screen_models: std::collections::HashMap<AgentKey, String>,
+    screen_models_read: Option<std::time::Instant>,
     /// The folder the crew's file is written in, while the connector is on.
     connector: Option<std::path::PathBuf>,
     crew_written: Option<std::time::Instant>,
@@ -915,8 +915,8 @@ impl<B: AgentBackend> Engine<B> {
             log_read: None,
             log_turns: std::collections::HashMap::new(),
             codex_read: None,
-            codex_shown: std::collections::HashMap::new(),
-            codex_shown_read: None,
+            screen_models: std::collections::HashMap::new(),
+            screen_models_read: None,
             codex_turns: std::collections::HashMap::new(),
             connector: None,
             crew_written: None,
@@ -1899,26 +1899,30 @@ impl<B: AgentBackend> Engine<B> {
         }
     }
 
-    /// Reads what each Codex agent's screen shows it runs now, hub or no hub (a model picked in its
-    /// own /model is not in its options), at most once every `LOG_EVERY`: a copy of state is made
-    /// far more often than that, and reading a whole screen is the costly part.
-    fn tend_codex_screens(&mut self, clock: std::time::Instant) {
-        if self.codex_shown_read.is_some_and(|at| clock.duration_since(at) < LOG_EVERY) {
+    /// Reads what each Codex and Grok Build agent's screen shows it runs now, hub or no hub (a model
+    /// picked in its own /model is not in its options), at most once every `LOG_EVERY`: a copy of state
+    /// is made far more often than that, and reading a whole screen is the costly part.
+    fn tend_screen_models(&mut self, clock: std::time::Instant) {
+        if self.screen_models_read.is_some_and(|at| clock.duration_since(at) < LOG_EVERY) {
             return;
         }
-        self.codex_shown_read = Some(clock);
-        self.codex_shown = self
+        self.screen_models_read = Some(clock);
+        self.screen_models = self
             .ws
             .entries()
             .iter()
             .filter(|e| e.is_running())
-            .filter(|e| {
-                crate::abilities::read_as(e.kind(), &e.saved.command).model_runs
-                    == Some(Reader::CodexSessions)
-            })
             .filter_map(|e| {
-                crate::hub::codex_screen_model(&e.term.screen().contents(), &e.saved.folder)
-                    .map(|m| (e.key(), m))
+                let row = crate::abilities::read_as(e.kind(), &e.saved.command);
+                let screen = || e.term.screen().contents();
+                let shown = match row.model_runs? {
+                    Reader::CodexSessions => crate::hub::codex_screen_model(&screen(), &e.saved.folder),
+                    // Its screen has the name people read; the rest of Lillignode goes by the name it starts on.
+                    Reader::GrokLog => crate::hub::grok_screen_model(&screen())
+                        .map(|m| crate::agent_settings::listed_id(row.name, m)),
+                    _ => None,
+                };
+                shown.map(|m| (e.key(), m))
             })
             .collect();
     }
@@ -2978,7 +2982,7 @@ impl<B: AgentBackend> Engine<B> {
         self.tend_hub(std::time::Instant::now());
         self.tend_logs(std::time::Instant::now());
         self.tend_codex_runs(std::time::Instant::now());
-        self.tend_codex_screens(std::time::Instant::now());
+        self.tend_screen_models(std::time::Instant::now());
         self.tend_enters(std::time::Instant::now());
         self.tend_trust(std::time::Instant::now());
         self.tend_choices(std::time::Instant::now());
@@ -3110,8 +3114,8 @@ impl<B: AgentBackend> Engine<B> {
         if let Some(model) = live {
             return Some((model, "its status line"));
         }
-        // What Codex shows it runs now, as read last (`tend_codex_screens`).
-        if let Some(m) = self.codex_shown.get(&e.key()) {
+        // What Codex or Grok Build shows it runs now, as read last (`tend_screen_models`).
+        if let Some(m) = self.screen_models.get(&e.key()) {
             return Some((m.clone(), "its own screen"));
         }
         if let Some(m) = self.hub.as_ref().and_then(|h| h.models.get(&e.key())) {
@@ -4561,7 +4565,7 @@ impl<B: AgentBackend> Engine<B> {
         self.set_next_model(agent, model)?;
         let entry = self.ws.by_key(agent).ok_or("That agent is no longer open. Nothing was changed.")?;
         let row = crate::abilities::read_as(entry.kind(), &entry.saved.command);
-        let seat = entry.saved.clone();
+        let (seat, begun) = (entry.saved.clone(), entry.begun());
         if let (crate::abilities::Resume::Found { .. }, None, Some(home)) =
             (row.resume, &entry.saved.conversation, row.home())
         {
@@ -4586,6 +4590,8 @@ impl<B: AgentBackend> Engine<B> {
             format!("Started {label} again on {model}, continuing its conversation.")
         } else if row.resume == crate::abilities::Resume::Never {
             format!("Started {label} again on {model}. {} cannot be asked to continue a conversation, so it began a new one.", row.name)
+        } else if !begun {
+            format!("Started {label} again on {model}. It had not been seen to answer yet, so there was no conversation to continue.")
         } else {
             format!(
                 "Started {label} again on {model}. Its conversation was not found, so it began a new one."
@@ -5152,6 +5158,32 @@ mod tests {
         got(sent).iter().filter(|(_, s)| s == "\r").count()
     }
 
+    /// Every Grok Build seat names its model from its first screen on, two of
+    /// them side by side too, before any answer and with the hub off: the one
+    /// its message box shows, over the one in its options. Its screens are
+    /// Grok Build 2's.
+    #[test]
+    fn every_grok_seats_model_is_read_off_its_own_screen_from_the_start() {
+        let mut ws = Workspace::new(Fake::default(), Size { rows: 24, cols: 80 });
+        let folder = std::env::temp_dir().join("work");
+        ws.start_new("grok", Vec::new(), AgentKind::Program, folder.clone()).unwrap();
+        ws.start_new("grok", vec!["--model".into(), "grok-4.5".into()], AgentKind::Program, folder).unwrap();
+        let mut e = Engine::new(ws);
+        let edge = "\u{2500}".repeat(20);
+        let boxed = |name: &str| {
+            format!("\x1b[2J\x1b[H  \u{256d}{edge}\u{256e}\r\n  \u{2502} >\r\n  \u{2570}{edge} {name} \u{2500}\u{256f}\r\n\r\n  Shift+Tab:mode")
+        };
+        e.ws.handle(AgentEvent::Output(AgentId(1), boxed("Grok 4.7 (high)").into_bytes()));
+        e.ws.handle(AgentEvent::Output(
+            AgentId(2),
+            boxed("Grok 4.7 (high) \u{b7} always-approve").into_bytes(),
+        ));
+        e.tend_screen_models(std::time::Instant::now() + LOG_EVERY);
+        for a in &e.copy(SystemTime::now()).agents {
+            assert_eq!(a.model, Some(("Grok 4.7".into(), "its own screen")), "{}", a.name);
+        }
+    }
+
     /// A Codex started on one model and switched in its own /model: the
     /// head says what its own screen says it runs now, with the hub off too,
     /// not the model in its options. Its screens are Codex 0.179.0's.
@@ -5175,17 +5207,17 @@ mod tests {
         e.ws.handle(AgentEvent::Output(AgentId(1), footer("GPT-6-Luna").into_bytes()));
         // Its screen is read at most once a second, not on every copy.
         let start = std::time::Instant::now() + LOG_EVERY;
-        e.tend_codex_screens(start);
+        e.tend_screen_models(start);
         assert_eq!(model(&e), Some(("GPT-6-Luna".into(), "its own screen")));
         let changed = "\x1b[2J\x1b[H\u{2022} Model changed to gpt-5.6-luna medium\r\n\r\n  Skills\r\n";
         e.ws.handle(AgentEvent::Output(AgentId(1), changed.as_bytes().to_vec()));
-        e.tend_codex_screens(start + Duration::from_millis(500));
+        e.tend_screen_models(start + Duration::from_millis(500));
         assert_eq!(
             model(&e),
             Some(("GPT-6-Luna".into(), "its own screen")),
             "not read again within a second"
         );
-        e.tend_codex_screens(start + LOG_EVERY);
+        e.tend_screen_models(start + LOG_EVERY);
         assert_eq!(
             model(&e),
             Some(("gpt-5.6-luna".into(), "its own screen")),
@@ -7561,8 +7593,10 @@ mod crew_tests {
         std::fs::create_dir_all(&work).unwrap();
         ws.start_new("grok", Vec::new(), AgentKind::Program, work.clone()).unwrap();
         ws.start_new("aider", Vec::new(), AgentKind::Program, work.clone()).unwrap();
+        ws.start_new("grok", Vec::new(), AgentKind::Program, work.clone()).unwrap();
         let mut e = Engine::new(ws);
         let (grok, aider) = (e.ws.entries()[0].key(), e.ws.entries()[1].key());
+        let fresh = e.ws.entries()[2].key();
         let id = e.ws.entries()[0].saved.conversation.clone().expect("Grok Build is given an id");
         assert_eq!(started.borrow()[0], ["--session-id", id.as_str()]);
         // It has worked, so it has a conversation to continue.
@@ -7574,10 +7608,14 @@ mod crew_tests {
         assert_eq!(started.borrow().last().unwrap(), &["--model", "grok-4.7", "--resume", id.as_str()]);
         assert!(e.ws.by_key(grok).unwrap().is_running());
 
+        // Started just now and not seen to work yet: there was no conversation to lose, and it says so.
+        let words = e.start_on_model(fresh, "grok-4.7").unwrap();
+        assert!(words.ends_with("so there was no conversation to continue."), "{words}");
+
         // A program with no row takes no model: refused, nothing stopped.
         let why = e.start_on_model(aider, "x").unwrap_err();
         assert!(why.contains("Nothing was changed"), "{why}");
-        assert_eq!(stopped.borrow().len(), 1);
+        assert_eq!(stopped.borrow().as_slice(), [1, 3]);
         let _ = std::fs::remove_dir_all(work);
     }
 

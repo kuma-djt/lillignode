@@ -829,6 +829,24 @@ pub fn codex_screen_model(screen: &str, folder: &Path) -> Option<String> {
     })
 }
 
+/// The model Grok Build shows on the bottom edge of its message box, from
+/// its start on: "Grok 4.7" from
+/// "\u{2570}\u{2500}\u{2500} Grok 4.7 (high) \u{b7} always-approve \u{2500}\u{256f}". The effort in
+/// brackets and the mode after it are dropped. Its message box is the lowest
+/// box on the screen, and the only one that opens with a prompt sign.
+pub fn grok_screen_model(screen: &str) -> Option<String> {
+    let mut up = screen.lines().rev().map(str::trim);
+    let edge = up.find_map(|l| l.strip_prefix('\u{2570}')?.strip_suffix('\u{256f}'))?;
+    let first = up.map_while(|l| l.strip_prefix('\u{2502}')).last()?.trim_start();
+    if !first.starts_with(['>', '\u{276f}']) {
+        return None;
+    }
+    let words = edge.trim_matches('\u{2500}').trim();
+    let name = words.split(" \u{b7} ").next()?;
+    let name = name.split_once(" (").map_or(name, |(n, _)| n).trim();
+    (!name.is_empty() && name.len() <= 60 && !name.contains('\u{2500}')).then(|| name.to_string())
+}
+
 // ---------- Grok Build: its log ----------
 
 /// Grok Build's plan: the newest `billing: fetched credits config` line in
@@ -1497,6 +1515,35 @@ mod tests {
         // A reply of its that begins the same way is not its notice.
         let replied = "\u{2022} Model changed to the one you asked for, as planned.\n\n  Skills\n";
         assert_eq!(codex_screen_model(replied, deep), None);
+    }
+
+    #[test]
+    fn grok_builds_model_is_read_off_the_edge_of_its_message_box() {
+        let shown = |edge: &str| {
+            grok_screen_model(&format!("  \u{2502} >  \u{2502}\n  {edge}  \n\n  Shift+Tab:mode\n"))
+        };
+        assert_eq!(
+            shown("\u{2570}\u{2500}\u{2500}\u{2500} Grok 4.7 (high) \u{2500}\u{256f}").as_deref(),
+            Some("Grok 4.7")
+        );
+        assert_eq!(
+            shown("\u{2570}\u{2500}\u{2500} Grok 4.7 (high) \u{b7} always-approve \u{2500}\u{256f}")
+                .as_deref(),
+            Some("Grok 4.7")
+        );
+        assert_eq!(
+            shown("\u{2570}\u{2500} Claude Opus 5.5 \u{2500}\u{256f}").as_deref(),
+            Some("Claude Opus 5.5")
+        );
+        assert_eq!(shown("\u{2570}\u{2500}\u{2500}\u{2500}\u{2500}\u{256f}"), None, "an edge with no name");
+        assert_eq!(
+            grok_screen_model(
+                "  \u{2502} src/main.rs  \u{2502}\n  \u{2570}\u{2500} 12 lines \u{2500}\u{256f}\n"
+            ),
+            None,
+            "another box"
+        );
+        assert_eq!(grok_screen_model("It runs Grok 4.7 (high) now\n"), None, "words of its own reply");
     }
 
     #[test]

@@ -291,17 +291,13 @@
     const runs = a.model_name || a.model;
     let pick;
     const k = kindOf(a), names = k.model.names || [], shown = (m) => k.model.shown?.[m] || m;
-    if (names.length > 12) {
-      // A long list (Grok Build's is fifty and more) is one menu, not a page of buttons.
-      pick = chosen.get(a.key) || names.find((m) => sameModel(a, a.next_model || a.model, m)) || names[0];
-      const sel = h("select", "field"); sel.setAttribute("aria-label", "Model for " + a.name);
-      for (const m of names) { const o = h("option", "", shown(m) + (sameModel(a, a.model, m) ? " (now)" : "")); o.value = m; o.selected = m === pick; sel.append(o); }
-      sel.addEventListener("change", () => { chosen.set(a.key, sel.value); draw(); });
-      box.append(sel);
-    } else if (names.length) {
-      pick = chosen.get(a.key) || names.find((m) => sameModel(a, a.next_model || a.model, m)) || names[0];
-      const list = h("div"); list.setAttribute("role", "radiogroup"); list.setAttribute("aria-label", "Model for " + a.name);
-      for (const m of names) {
+    if (names.length) {
+      const now = names.find((m) => sameModel(a, a.next_model || a.model, m));
+      pick = chosen.get(a.key) || now || names[0];
+      // The same radio rows for every agent. A long list (Grok Build's is fifty and more) scrolls in its own
+      // box, with the one it runs or starts on next first, so it is in view.
+      const list = h("div", "opts"); list.keep = "opts"; list.setAttribute("role", "radiogroup"); list.setAttribute("aria-label", "Model for " + a.name);
+      for (const m of now && names.length > 12 ? [now, ...names.filter((m) => m !== now)] : names) {
         const o = h("button", "opt"); o.type = "button"; o.setAttribute("role", "radio"); o.setAttribute("aria-checked", String(m === pick));
         const dd = h("span", "d"); if (sameModel(a, a.model, m)) dd.append(h("b", "", "now"));
         o.append(h("span", "r"), h("span", "n", shown(m)), dd);
