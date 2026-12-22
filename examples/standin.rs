@@ -921,8 +921,12 @@ fn main() {
         }
         // What an installed agent answers to the setup check: its version, and that it is not signed in.
         "--version" | "version" => println!("standin 0.0.1"),
+        // A check that needs another answer writes it in "<this program>.sign-in" beside the program.
         "login" | "auth" => {
-            println!("standin: not signed in");
+            let answer = std::env::current_exe()
+                .ok()
+                .and_then(|exe| std::fs::read_to_string(exe.with_extension("sign-in")).ok());
+            println!("{}", answer.as_deref().unwrap_or("standin: not signed in"));
             std::process::exit(1);
         }
         other => {

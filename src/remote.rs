@@ -109,7 +109,7 @@ impl RemoteAgents {
         })?;
         if !left_job {
             me.warning = Some(
-                "Agents keep running after you quit (the menu key, then q; Shift+Q quits and stops them). This \
+                "Agents keep running after you quit, unless you turn them off there (the menu key, then q). This \
                  terminal would not let the background program leave it, so closing the terminal itself, rather \
                  than quitting, could end them."
                     .into(),
@@ -267,6 +267,42 @@ impl RemoteAgents {
     }
 }
 
+/// Turns off the background host for this state folder, and every agent in
+/// it, when no window is open: how many agents it held, or None when no host
+/// runs. Why not, when one runs and was not stopped.
+pub fn turn_off(state: &Path) -> Result<Option<usize>, String> {
+    crate::door::know_this_file()?;
+    let Some(a) = Address::read(state).filter(|a| crate::host::is_running_host(a.pid)) else {
+        return Ok(None);
+    };
+    let (events, _unread) = mpsc::channel::<AgentEvent>();
+    let mut host = RemoteAgents::connect(&a, events).map_err(|r| match r {
+        Refusal::Final(why) => {
+            format!(
+                "{why}. If Lillignode is open in a terminal, turn it off there: the menu key, then Shift+Q"
+            )
+        }
+        Refusal::Other => format!(
+            "the background Lillignode (process {}) runs from another file. Run that one with --off",
+            a.pid
+        ),
+        Refusal::NoAnswer(why) => why,
+    })?;
+    let held = host.running_at_attach;
+    host.turn_off();
+    let end = Instant::now() + END_WITHIN;
+    while crate::host::is_running_host(a.pid) {
+        if Instant::now() >= end {
+            return Err(format!(
+                "the background Lillignode (process {}) was told to stop and has not ended",
+                a.pid
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    Ok(Some(held))
+}
+
 enum Refusal {
     /// Nothing usable answered: a host may be started.
     NoAnswer(String),
@@ -349,6 +385,10 @@ impl AgentBackend for RemoteAgents {
 
     fn close(&mut self, id: AgentId) {
         let _ = self.say(json!({ "close": id.0 }));
+    }
+
+    fn turn_off(&mut self) {
+        let _ = self.say(json!({ "stop": "all" }));
     }
 
     fn took(&mut self, bytes: usize) {
@@ -480,6 +520,12 @@ impl<E: From<AgentEvent> + Send + 'static> AgentBackend for Agents<E> {
         match self {
             Agents::Here(a) => a.close(id),
             Agents::Host(a) => a.close(id),
+        }
+    }
+    fn turn_off(&mut self) {
+        match self {
+            Agents::Here(a) => a.turn_off(),
+            Agents::Host(a) => a.turn_off(),
         }
     }
     fn took(&mut self, bytes: usize) {

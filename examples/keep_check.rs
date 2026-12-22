@@ -25,6 +25,12 @@ fn ok(sb: &Sandbox, step: &str, good: bool, detail: &str) {
     check(step, good, detail);
 }
 
+/// Every file under a folder.
+fn files_under(folder: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let entries = std::fs::read_dir(folder).into_iter().flatten().flatten().map(|e| e.path());
+    entries.flat_map(|p| if p.is_dir() { files_under(&p) } else { vec![p] }).collect()
+}
+
 fn main() {
     let (sb, standin) = sandbox("keep-check");
     launcher(&sb.launchers, &standin, "plain", "echo-plain");
@@ -51,7 +57,7 @@ fn main() {
     let pid = host_pid(&sb);
     s.keys(b"before quitting");
     s.expect("what is typed reaches it", "before quitting");
-    let said = s.quit("quit asks nothing: nothing is stopped", false);
+    let said = s.quit_leaving("quit, and leave it running");
     ok(
         &sb,
         "the closing line says it keeps running",
@@ -138,9 +144,11 @@ fn main() {
     s.enter_to_agents();
     s.expect("with its screen", "before quitting and after");
 
-    println!("E. The menu key, then Shift+Q, quits and stops it; then the host ends itself");
+    println!("E. The menu key, then q, then o, quits and stops it; and the host ends itself");
     s.raw(CTRL_Q);
-    s.keys(b"Q");
+    s.keys(b"q");
+    s.expect("quitting offers both", "o turn everything off");
+    s.keys(b"o");
     s.expect("quitting and stopping asks first", "Quit and stop 1 running agent? y / n");
     s.keys(b"y");
     let said = s.wait_for_exit("quit and stop");
@@ -279,17 +287,69 @@ fn main() {
     let cards = kept(&sb);
     ok(&sb, "and it adds no card", cards.len() == 2, &format!("{cards:?}"));
     s.never("an agent taken back as it was started raises no notice", "with other options");
-    s.raw(CTRL_Q);
-    s.keys(b"Q");
-    s.expect("quitting and stopping asks first", "Quit and stop 1 running agent? y / n");
-    s.keys(b"y");
-    let said = s.wait_for_exit("quit and stop");
-    ok(&sb, "the closing line says it stopped the agent", said.contains("stopped 1 agent"), &said);
-    let end = Instant::now() + Duration::from_secs(if cfg!(target_os = "macos") { 90 } else { 30 });
-    while host_file(&sb).exists() && Instant::now() < end {
-        std::thread::sleep(Duration::from_millis(200));
+
+    println!("G2. lillignode --off, with no window: agents, host and connectors all end");
+    let off = || {
+        let out = std::process::Command::new(&sb.exe)
+            .arg("--off")
+            .env("LILLIGNODE_STATE_DIR", &sb.state)
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&[out.stdout, out.stderr].concat()).to_string();
+        (out.status.success(), said)
+    };
+    let (done, said) = off();
+    ok(
+        &sb,
+        "with a window open it stops nothing and says where to",
+        !done && said.contains("Shift+Q"),
+        &said,
+    );
+    kill(&mut s);
+    // A connector whose client keeps its standard input open after its agent has
+    // ended, as Codex's background program does.
+    let ticket = files_under(&sb.state)
+        .into_iter()
+        .find(|p| p.file_name().is_some_and(|n| n.to_string_lossy().starts_with("ticket-")))
+        .expect("the seat's ticket file");
+    let mut left = std::process::Command::new(&sb.exe)
+        .args(["connector", "--seat", "left", "--key-file"])
+        .arg(&ticket)
+        .arg("--state")
+        .arg(&sb.state)
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    let pid = host_pid(&sb);
+    std::fs::remove_file(host_file(&sb)).unwrap();
+    let wait = |until: &mut dyn FnMut() -> bool| {
+        let end = Instant::now() + Duration::from_secs(if cfg!(target_os = "macos") { 90 } else { 30 });
+        while !until() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(200));
+        }
+        until()
+    };
+    let again = wait(&mut || host_pid(&sb) == pid);
+    ok(&sb, "a host whose file was removed writes it again", again && pid.is_some(), &format!("{pid:?}"));
+    let running = left.try_wait().unwrap().is_none();
+    ok(&sb, "the connector goes on while the host does", running, "it ended early");
+    // A window killed outright is noticed within moments; until then the host is in use.
+    let mut last = (false, String::new());
+    wait(&mut || {
+        last = if last.0 { last.clone() } else { off() };
+        last.0
+    });
+    ok(&sb, "it turns everything off and says so", last.1.contains("It stopped 1 agent."), &last.1);
+    ok(&sb, "the host has gone, and its file", !host_file(&sb).exists(), "host.json still there");
+    let ended = wait(&mut || left.try_wait().unwrap().is_some());
+    if !ended {
+        let _ = left.kill();
     }
-    ok(&sb, "the host ends itself", !host_file(&sb).exists(), "host.json still there");
+    ok(&sb, "and the connector left behind ends by itself", ended, "it still ran after 30 s");
+    let (done, said) = off();
+    ok(&sb, "off already: it says so", done && said.contains("Nothing of Lillignode is running"), &said);
     // Its two cards would wait on the next section's first screen.
     let _ = std::fs::remove_file(sb.state.join("cards.json"));
 
@@ -331,7 +391,7 @@ fn main() {
     s.never("and not a session Lillignode did not start", "not-ours");
     s.keys(b"hello");
     s.expect("typing reaches the attached session", "hello");
-    let said = s.quit("quit asks nothing: it goes on under Claude Code", false);
+    let said = s.quit_leaving("quit, and it goes on under Claude Code");
     ok(
         &sb,
         "the closing line says it keeps running",

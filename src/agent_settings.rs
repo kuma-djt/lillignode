@@ -143,7 +143,7 @@ fn read_sign_in(kind_name: &str, text: &str) -> Option<String> {
         "Claude Code" => {
             let v: Value = serde_json::from_str(text.trim()).ok()?;
             match v["loggedIn"].as_bool()? {
-                false => Some("not signed in".into()),
+                false => Some(crate::guide::NOT_SIGNED_IN.into()),
                 true => {
                     let how = word(&v["authMethod"]).map_or_else(String::new, |m| format!(" with {m}"));
                     let plan = word(&v["subscriptionType"])
@@ -155,7 +155,7 @@ fn read_sign_in(kind_name: &str, text: &str) -> Option<String> {
         "Codex" => {
             let line = text.lines().map(str::trim).find(|l| !l.is_empty())?;
             if line.eq_ignore_ascii_case("not logged in") {
-                return Some("not signed in".into());
+                return Some(crate::guide::NOT_SIGNED_IN.into());
             }
             let how = line.strip_prefix("Logged in using ")?;
             let how: String =
@@ -314,6 +314,14 @@ pub fn listed_models(kind_name: &str) -> Option<Vec<(String, String)>> {
     let list = std::fs::read_to_string(&file).ok().and_then(|t| models_in(kind_name, &t));
     seen.insert(file, (changed, list.clone()));
     list
+}
+
+/// The name a program takes a model by, from the name it shows people
+/// ("grok-4.7" for "Grok 4.7"), as its own list pairs them; the shown name
+/// itself when the list does not have it.
+pub fn listed_id(kind_name: &str, shown: String) -> String {
+    let listed = listed_models(kind_name).unwrap_or_default();
+    listed.into_iter().find(|(_, name)| *name == shown).map_or(shown, |(id, _)| id)
 }
 
 /// The models a program's own model file lists (see `listed_models`).

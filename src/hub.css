@@ -163,6 +163,7 @@ button.mchip:hover,.mchip.on{background:var(--sel)}
 /* under a seat: the model choice, a question, setting it up */
 .under{grid-column:1/-1;border-radius:var(--r-md);box-shadow:inset 0 0 0 1px var(--line2);padding:10px 12px;display:flex;flex-direction:column;gap:8px;background:rgba(var(--rgb),.02);min-width:0}
 .under .plan{display:flex;flex-direction:column;gap:4px;padding-bottom:8px;border-bottom:1px solid var(--line)}
+.opts{max-height:312px;overflow-y:auto;overscroll-behavior:contain}
 .opt{display:grid;grid-template-columns:16px auto 1fr;gap:0 10px;align-items:center;min-height:30px;padding:4px 6px;border-radius:var(--r-sm);text-align:left;width:100%}
 .opt:hover{background:var(--hover)}
 .opt[aria-checked="true"]{background:var(--sel)}

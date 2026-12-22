@@ -2137,6 +2137,17 @@ await test("swap: another agent's name fades in, the Working arc is kept, typing
     && still.m && Object.keys(still.m.names).length === 0 && still.shown === "d" && (!wide.m.pageChanged.length || !narrow.m.pageChanged.length);
   return [!!good, JSON.stringify(r)];
 });
+// An agent seen before shows its last screen from the click's first frame, never a blank or "Waiting" pane first.
+await test("noblink: switching back to an agent shows its screen at once", async () => {
+  await openProj(keyOf("w3"));
+  const r = await ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)), term = document.getElementById('term');
+    const pick = (name) => [...document.querySelectorAll('#side .arow')].find((b) => b.querySelector('.nm') && b.querySelector('.nm').firstChild.textContent === name).click();
+    const settled = async () => { for (let i = 0; i < 40 && (!term.textContent.trim() || term.querySelector('.note')); i++) await wait(100); await wait(300); return term.textContent.trim().length; };
+    pick('g'); await settled(); pick('d'); const d = await settled(); pick('g'); await settled();
+    const least = []; pick('d'); for (let i = 0; i < 20; i++) { least.push(term.querySelector('.note') ? 0 : term.textContent.trim().length); await new Promise((n) => requestAnimationFrame(n)); }
+    return { d, least: Math.min(...least) }; })()`);
+  return [r.d > 0 && r.least > 0, JSON.stringify(r)];
+});
 // A part kept by a redraw stays where it is: when the part before it is drawn anew (the header's age,
 // "now" then "2m"), the Working arc after it is not moved, so its turn is not started again.
 // Nothing jumps: in a list kept across redraws, a part that goes fades out where it was, a part that
@@ -2241,6 +2252,34 @@ await test("signin: a signed-out agent's card says so, and its one button sends 
   const sent = (r.sent || [])[0] || {};
   // Text and Enter-alone together is refused by Lillignode: the button sends text only.
   return [(r.buttons || []).length === 1 && sent.text === "/login" && !sent.enter && sent.agent === r.trKey && r.shown === "tr", JSON.stringify(r)];
+});
+
+// Signing in elsewhere turns Start on by itself, on the page as it stands: no reload, no restart. The stand-in
+// codex says what the file beside it says, as Codex's own status command would.
+await test("signedin: Start is off while an agent is not signed in, and turns on by itself once it is", async () => {
+  const file = join(ROOT, "bin", "codex.sign-in");
+  const word = () => ev(`fetch('teams?again=1', { cache: 'no-store' }).then((r) => r.json()).then((t) => (t.agents.find((k) => k.name === 'Codex') || {}).sign_in)`);
+  const form = () => ev(`(() => { const st = document.getElementById('start'), b = [...st.querySelectorAll('.f-acts button')].find((x) => /^Start/.test(x.textContent.trim()));
+    return { off: b ? b.disabled : null, says: /Codex is not signed in/.test(st.innerText), itself: /turns on by itself/.test(st.innerText), name: (document.getElementById('np-name') || {}).value, mark: window.__mark || 0 }; })()`);
+  const out = {};
+  try {
+    writeFileSync(file, "Not logged in");
+    for (let i = 0; i < 60 && (out.word = await word()) !== "not signed in"; i++) await sleep(250);
+    await ev(`(() => { localStorage.setItem('lillignode.last-crew', '["Codex"]'); })()`);
+    await patched({});
+    await ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)), st = document.getElementById('start'); window.__mark = 1;
+      document.getElementById('brand').click(); await wait(900);
+      const box = document.getElementById('start-input'); box.value = 'Tidy the notes'; box.dispatchEvent(new Event('input')); await wait(900);
+      [...st.querySelectorAll('.goline button')].find((b) => b.textContent.trim() === 'More').click(); await wait(900); })()`);
+    out.before = await form();
+    writeFileSync(file, "Logged in using ChatGPT");
+    for (let i = 0; i < 60 && ((out.after = await form()).off || out.after.says); i++) await sleep(250);
+  } finally {
+    rmSync(file, { force: true });
+    await ev(`(() => { localStorage.removeItem('lillignode.last-crew'); const b = [...document.querySelectorAll('#start button')].find((x) => /Projects$/.test(x.textContent.trim())); if (b) b.click(); window.__leaveHome(); })()`);
+  }
+  const { before: b, after: a } = out;
+  return [out.word === "not signed in" && b.off === true && b.says && b.itself && a.off === false && !a.says && a.name === b.name && a.mark === 1, JSON.stringify(out)];
 });
 
 // Lines held for an agent go only with its next message: opening it types nothing; the page shows them under the message box.
@@ -2691,6 +2730,23 @@ await test("listed: Codex offers the models its own list names, by the names it 
     && JSON.stringify(listed.picked) === '["GPT-6-Luna"]' && listed.typed === null && !unread.error && unread.typed === "" && unread.names.length === 0;
   return [good, JSON.stringify({ listed, unread })];
 });
+// The same control for every agent: Grok Build's long list is radio rows too, scrolling in its own box, with
+// the model it runs first and marked.
+await test("longlist: a list of sixty models is radio rows like the others, scrolls in its own box, and marks the one that runs", async () => {
+  const names = Array.from({ length: 60 }, (_, i) => "m-" + i), grok = { ...LISTED, name: "Grok Build", command: "grok", shape: "prompt", model: { ...LISTED.model, names, shown: { "m-41": "Model 41" } } };
+  await ev(`sessionStorage.setItem('patch', ${JSON.stringify(JSON.stringify({ table: [grok], agents: { b: { kind_name: "Grok Build", model: "m-41", model_name: "Model 41" } }, hub: { cost_on: true, plans: [], projects: [], inventories: [] } }))})`);
+  await hubAt(1400, "?tab=Grok%20Build");
+  const r = await ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); const out = {}; try {
+    [...document.querySelectorAll('.seat')].find((x) => x.querySelector('.nm').textContent === 'b').querySelector('button.mchip').click(); await wait(300);
+    const rows = () => [...document.querySelectorAll('.under [role=radiogroup] [role=radio]')], box = () => document.querySelector('.under [role=radiogroup]');
+    out.selects = document.querySelectorAll('.under select').length; out.rows = rows().length; out.first = rows()[0].innerText.replace(/\\s+/g, ' ').trim();
+    out.high = Math.round(box().getBoundingClientRect().height); out.scrolls = box().scrollHeight > box().clientHeight;
+    box().scrollTop = 900; await wait(50); const at = box().scrollTop; rows()[40].click(); await wait(300);
+    out.stays = at > 0 && Math.abs(box().scrollTop - at) < 2; out.picked = rows().filter((x) => x.getAttribute('aria-checked') === 'true').length; out.on = rows()[40].getAttribute('aria-checked');
+  } catch (e) { out.error = String(e); } return out; })()`);
+  await ev(`sessionStorage.removeItem('patch')`); await backToPage();
+  return [!r.error && r.selects === 0 && r.rows === 60 && r.first === "Model 41 now" && r.high <= 330 && r.scrolls && r.stays && r.picked === 1 && r.on === "true", JSON.stringify(r)];
+});
 // Every row keeps its tag, and a section's four states read apart: can't read, none found, has none of its own, waits for trust.
 await test("skillstates: rows keep their tags, and can't read, none found, none of its own and waits for trust are worded apart", async () => {
   const stage = { agents: { b: { kind_name: "Codex" } },
@@ -2943,6 +2999,15 @@ await test("oneuse: Usage has one view, with no Glance and Detail switch", async
 });
 // A section keeps its column, and its place,
 // when another section closes or opens.
+await test("opensnow: what sits under a section goes down as soon as the section opens, and waits only while one closes", async () => {
+  await stageTabs(); await hubAt(1440, "?tab=Claude%20Code");
+  const r = await ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)), out = {};
+    const press = async (what) => { [...document.querySelectorAll('button.tg')].find((b) => b.textContent.startsWith('Seats')).click();
+      out[what] = document.getElementById('right').getAnimations().filter((a) => a.id === 'flow-move').map((a) => Number(a.effect.getTiming().delay)); await wait(900); };
+    await press('close'); await press('open'); return out; })()`);
+  await ev(`sessionStorage.removeItem('patch')`); await backToPage();
+  return [r.close.length === 1 && r.close[0] > 0 && r.open.length === 1 && r.open[0] === 0, JSON.stringify(r)];
+});
 await test("colkeep: a section keeps its column when another closes or opens", async () => {
   await ev(`localStorage.removeItem('hub-shut'); sessionStorage.setItem('patch', ${JSON.stringify(JSON.stringify(HUB_STAGE))})`);
   await hubAt(1440, "?tab=Claude%20Code");
@@ -3166,6 +3231,27 @@ await test("seat: Edit on an agent renames it, keeps its instructions and remove
   return [fine, JSON.stringify(r)];
 });
 
+// Last, as it ends the Lillignode under test. The button is at the top right; it asks first, saying what stops; Keep it
+// running and Escape stop nothing; Turn off ends the agents and Lillignode, and the page says so.
+await test("off: the button at the top turns everything off, after asking, and the page says it is off", async () => {
+  await send("Page.reload"); await sleep(4000); await ev(LEAVE);
+  const r = await ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); const out = {}; try {
+    const b = document.getElementById('offbtn'), help = document.getElementById('help'), press = (t) => [...help.querySelectorAll('button')].find((x) => x.textContent === t).click();
+    const box = b.getBoundingClientRect(); out.shown = !b.hidden && box.width >= 20 && box.right <= innerWidth && box.top < 80;
+    b.click(); await wait(200); out.asks = help.innerText; out.focus = document.activeElement.textContent;
+    press('Keep it running'); await wait(200); out.kept = help.hidden && document.activeElement === b;
+    b.click(); await wait(200); document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await wait(200); out.escaped = help.hidden;
+    out.still = (await fetch('state', { cache: 'no-store' })).ok;
+    b.click(); await wait(200); } catch (e) { out.error = String(e); } return out; })()`);
+  await picture("off-asks.png");
+  await ev(`[...document.querySelectorAll('#help button')].find((x) => x.textContent === 'Turn off').click()`);
+  for (let i = 0; i < 80 && !(r.bar = await ev(`(() => { const l = document.getElementById('lost'); return l.hidden ? '' : l.textContent; })()`)); i++) await sleep(250);
+  for (let i = 0; i < 80 && !r.gone; i++) { r.gone = await fetch(await ev("location.origin")).then(() => false, () => true); if (!r.gone) await sleep(250); }
+  r.button = await ev(`document.getElementById('offbtn').hidden`);
+  await picture("off.png");
+  return [!r.error && r.shown && /agents? stops?, in every project/.test(r.asks) && r.focus === "Keep it running" && r.kept && r.escaped && r.still && /^Lillignode is off/.test(r.bar || "") && r.gone && r.button, JSON.stringify(r)];
+});
+
 const failed = results.filter((r) => r[0] === false).length, notRun = results.filter((r) => r[0] === null), ran = results.length - notRun.length;
 console.log((failed ? `${failed} of ${ran} failed.` : `All ${ran} passed.`) + (notRun.length ? ` ${notRun.length} not run: ${notRun.map((r) => r[1].split(":")[0]).join(", ")}.` : ""));
 if (failed) console.log(`Failed: ${results.filter((r) => r[0] === false).map((r) => r[1].split(":")[0]).join(", ")}. Each one's log is in ${FAILED}.`);
@@ -3178,6 +3264,10 @@ async function finish(code) {
   await Promise.race([ended, sleep(25000)]);
   holder.kill();
   browser.kill();
-  try { for (const dir of [ROOT, OWN]) rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 }); } catch (e) { console.log("left behind: " + e.message); }
+  // The browser's helpers hold its folder for some seconds after it has closed.
+  for (let i = 0; ; i++) {
+    try { for (const dir of [ROOT, OWN]) rmSync(dir, { recursive: true, force: true }); break; }
+    catch (e) { if (i === 60) { console.log("left behind: " + e.message); break; } await sleep(250); }
+  }
   process.exit(code);
 }

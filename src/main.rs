@@ -33,6 +33,8 @@ enum Msg {
     /// Something done to a card of the Board on the page.
     Acted(page::Acted),
     Started(Box<page::Started>),
+    /// The page asked to turn Lillignode off.
+    TurnOff(page::TurnOff),
     /// Something done to a hand-off on the page.
     Handed(page::Handed),
 }
@@ -79,6 +81,8 @@ name, status and screen, and type to them.
 On with the page unless you set them to false:
   \"page_can_type\"   a box to type to the agent the page shows
   \"page_can_start\"  start projects and saved setups from the page
+  \"page_can_turn_off\"  a button that stops every agent and Lillignode, after
+                    asking (on where the page can type)
   \"page_settings\"   show the tool servers each agent of yours has (read only)
   \"handoffs\"        an agent can propose passing work to another; nothing is
                     typed until you approve its card on the page
@@ -126,6 +130,8 @@ session says Unknown. Name a program in place of true to ask another claude.
 \"keep_running\": true keeps agents running after Lillignode closes, in a
 background Lillignode of its own; start lillignode again and they are back, with
 their screens. Not after the machine restarts: then they start again as before.
+To turn everything off: the button at the top right of the page, the menu key
+then q then o, or, with no Lillignode open, lillignode --off.
 
 \"claude_supervisor\": true starts each Claude Code agent under Claude Code's own
 background service (claude --bg) and shows it with claude attach: quitting
@@ -232,8 +238,9 @@ fn connector_command(state_dir: &Result<std::path::PathBuf, String>) -> ExitCode
     // The seat's key, asked for through Lillignode's key pipe and held in
     // memory only. Without it the connector still reads the crew and
     // proposes; its proposals are not tied to its seat.
-    let key = given("--key-file").and_then(|file| {
-        lillignode::connector::key_by(std::path::Path::new(file))
+    let key_file = given("--key-file").map(std::path::PathBuf::from);
+    let key = key_file.as_deref().and_then(|file| {
+        lillignode::connector::key_by(file)
             .map_err(|why| {
                 eprintln!(
                     "{why}. Proposals from here are not tied to this seat; they still wait for the person."
@@ -248,8 +255,41 @@ fn connector_command(state_dir: &Result<std::path::PathBuf, String>) -> ExitCode
         eprintln!("Lillignode has no workspace folder, so the connector has nothing to read.");
         return ExitCode::FAILURE;
     };
+    if let Some(file) = key_file.filter(|f| f.is_file()) {
+        std::thread::spawn(move || {
+            lillignode::connector::wait_for_the_end(&file, std::time::Duration::from_secs(2));
+            std::process::exit(0);
+        });
+    }
     lillignode::connector::serve(dir, seat, key);
     ExitCode::SUCCESS
+}
+
+/// `lillignode --off`: stops the agents that go on running in the background
+/// with no Lillignode open, and the background Lillignode with them.
+fn off_command(state_dir: &Result<std::path::PathBuf, String>) -> ExitCode {
+    let ended = match state_dir {
+        Ok(dir) => lillignode::remote::turn_off(dir),
+        Err(why) => Err(format!("its folder could not be found ({why})")),
+    };
+    match ended {
+        Ok(Some(n)) => {
+            let agents = if n == 1 { "1 agent".to_string() } else { format!("{n} agents") };
+            println!("Lillignode is off. It stopped {agents}. They come back next time you run lillignode.");
+            ExitCode::SUCCESS
+        }
+        Ok(None) => {
+            println!(
+                "Nothing of Lillignode is running in the background. One open in a terminal is turned off \
+                 there: the menu key, then Shift+Q."
+            );
+            ExitCode::SUCCESS
+        }
+        Err(why) => {
+            eprintln!("Lillignode was not turned off: {why}.");
+            ExitCode::FAILURE
+        }
+    }
 }
 
 /// Claude Code's status line for a seat Lillignode started: what it hands
@@ -356,6 +396,7 @@ fn main() -> ExitCode {
             println!("{}", help(&config));
             return ExitCode::SUCCESS;
         }
+        Some("--off") => return off_command(&state_dir),
         Some("--version" | "-V") => {
             println!("Lillignode {}", env!("CARGO_PKG_VERSION"));
             return ExitCode::SUCCESS;
@@ -672,6 +713,11 @@ fn main() -> ExitCode {
                 std::sync::Arc::new(move |started| tx.send(Msg::Started(Box::new(started))).is_ok());
             pass
         });
+        let turning_off = app.config.page_can_turn_off.then(|| {
+            let tx = tx.clone();
+            let pass: page::TurningOff = std::sync::Arc::new(move |asked| tx.send(Msg::TurnOff(asked)).is_ok());
+            pass
+        });
         let look = match app.config.page_look {
             lillignode::config::PageLook::Plain => None,
             lillignode::config::PageLook::Soft => Some("soft"),
@@ -696,6 +742,7 @@ fn main() -> ExitCode {
             acting,
             adapter,
             starting,
+            turning_off,
             look,
             notify: app.config.page_notify,
             handing,
@@ -722,22 +769,12 @@ fn main() -> ExitCode {
                 let set: page::SettingUp = std::sync::Arc::new(move |agent: &str, action: &str| setups.handle(agent, action));
                 Some(set)
             },
-            // Each agent's own sign-in status command, run once, in the background: its
+            // Each agent's own sign-in status command, run in the background: its
             // answer as Lillignode words it, never an account name.
             sign_in: {
-                let said = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-                let fill = said.clone();
                 let withheld = app.config.withheld_from_agents();
-                std::thread::spawn(move || {
-                    for a in lillignode::guide::AGENTS {
-                        if let Some(words) = lillignode::agent_settings::sign_in(a.name, &withheld) {
-                            if let Ok(mut s) = fill.lock() {
-                                s.push((a.name, words));
-                            }
-                        }
-                    }
-                });
-                said
+                let names = lillignode::guide::AGENTS.iter().map(|a| a.name).collect();
+                page::SignIns::new(names, move |name| lillignode::agent_settings::sign_in(name, &withheld))
             },
             // The folder Lillignode was started in decides each agent's
             // project servers.
@@ -966,6 +1003,11 @@ fn main() -> ExitCode {
                     app.launch_models.clear();
                     let _ = started.answer.send(page::TypedAnswer { outcome, words });
                 }
+                Msg::TurnOff(ask) if ask.asked.elapsed() > page::ANSWER_WITHIN => {}
+                Msg::TurnOff(ask) => {
+                    let (outcome, words) = app.turn_off_from_page(&ask.run);
+                    let _ = ask.answer.send(page::TypedAnswer { outcome, words });
+                }
                 Msg::Handed(handed) if handed.asked.elapsed() > page::ANSWER_WITHIN => {}
                 Msg::Handed(handed) => {
                     let (outcome, words) = app.handed_from_page(&handed);
@@ -1039,6 +1081,9 @@ fn main() -> ExitCode {
         eprintln!("Lillignode could not draw to this terminal ({e}) and closed.");
     }
     println!("{}", lillignode::workspace::closing_line_both(&stopped, &kept, &ended));
+    if !kept.is_empty() && app.engine.ws.keeps_running() {
+        println!("To turn them off without opening it: lillignode --off");
+    }
     if let Some(line) = lillignode::workspace::not_ended_line(&left) {
         eprintln!("{line}");
     }

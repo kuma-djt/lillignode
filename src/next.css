@@ -45,6 +45,8 @@ button{cursor:pointer}
 .need:hover{background:var(--hover)}
 .need.on{background:var(--sel)}
 .need .num{display:inline-block;min-width:8px}
+#offbtn{display:grid;place-items:center}
+#offbtn[hidden]{display:none}
 .qbtn{width:26px;height:26px;border-radius:50%;box-shadow:inset 0 0 0 1px var(--line);color:var(--muted);font-weight:600;font-size:12px}
 .lost{padding:6px var(--s4);border-bottom:1px solid var(--line);color:var(--muted)}
 body.away .cols{opacity:.55}

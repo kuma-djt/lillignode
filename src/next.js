@@ -76,7 +76,7 @@
   }
 
   // ---------- state, as the page beside this one hears it ----------
-  let state = null, heardAt = 0, run = null, lastEvent = 0, stream = null, lostAt = null, movedOn = false, retry = null;
+  let state = null, heardAt = 0, run = null, lastEvent = 0, stream = null, lostAt = null, movedOn = false, turnedOff = false, helpFrom = null, retry = null;
   let chosen = null, asked = undefined, filterNeed = false, findWords = "";
   // The Agents view (pass 8's agent tiles): shown or not, and each tile kept by agent.
   let showTiles = false;
@@ -108,7 +108,7 @@
     heardAt = Date.now(); lostAt = null;
     if (message.state) {
       const next = message.state;
-      if (run !== null && next.run !== run) { lastEvent = 0; chosen = null; }
+      if (run !== null && next.run !== run) { lastEvent = 0; chosen = null; turnedOff = false; lastScreens.clear(); hists.clear(); hist = { key: null, n: null, el: null }; }
       run = next.run;
       const events = next.events || [];
       for (const ev of events) lastEvent = Math.max(lastEvent, ev.n);
@@ -313,8 +313,10 @@
     const fresh = $("fresh"), k = newCount();
     fresh.hidden = !k;
     if (k) { keepEls(fresh, [h("span", "dot"), h("b", "", String(k)), newPill()]); fresh.title = k + " finished, not yet seen"; fresh.setAttribute("aria-label", fresh.title); }
+    $("offbtn").hidden = !(teams && teams.turning_off) || turnedOff;
     const lostBar = $("lost");
-    if (movedOn) { lostBar.hidden = false; lostBar.textContent = "This page's address has changed. Open the new one from Lillignode."; }
+    if (turnedOff && lostAt !== null) { lostBar.hidden = false; lostBar.textContent = "Lillignode is off. To start it again, run lillignode in a terminal."; }
+    else if (movedOn) { lostBar.hidden = false; lostBar.textContent = "This page's address has changed. Open the new one from Lillignode."; }
     else if (lostAt !== null) { lostBar.hidden = false; lostBar.textContent = "Lost contact " + short(Date.now() - lostAt).replace("now", "just now") + ". What you see is from then."; }
     else lostBar.hidden = true;
     document.body.classList.toggle("away", lostAt !== null || movedOn);
@@ -728,10 +730,11 @@
     const g = 8 + (i - 232) * 10; return "#" + hex(g) + hex(g) + hex(g);
   }
   const colour = (c) => (c == null ? null : typeof c === "number" ? indexed(c) : "#" + hex(c[0]) + hex(c[1]) + hex(c[2]));
-  let drawn = null;
+  let drawn = null, waitSaid = null;
+  const lastScreens = new Map(), hists = new Map(); // by agent: its screen, and its history as drawn
   const term = $("term"), chead = $("chead");
   // What scrolled off the agent's screen, kept above it: rebuilt only when it changes.
-  const hist = { key: null, n: null, el: null };
+  let hist = { key: null, n: null, el: null };
   // Scrolled back from the newest line: a way straight back to it.
   const latest = h("button", "btn sec latest", "Jump to latest ↓"); latest.type = "button"; latest.hidden = true;
   latest.title = "Back to the agent's newest lines (End)";
@@ -925,16 +928,23 @@
     // header, the arc in it and the keys are not held. (Browsers do not play a motion on a text box's
     // placeholder, so "Message <agent>" changes at once.) Its screen fades in with it, by the same length.
     const shownNm = chead.querySelector(".nm");
-    if (key !== swapFrom && swapFrom !== null && shownNm) { playOnce(shownNm, "swap"); flow.enter($("term"), false, "--m-swap"); }
+    const swapped = key !== swapFrom && swapFrom !== null;
+    if (swapped && shownNm) playOnce(shownNm, "swap");
     swapFrom = key;
     // A header that took two rows while the agent ran keeps them once it stops: the pane does not move.
     // (Its tallest while running, as its state words come and go.)
     chead.style.minHeight = "";
     if (a.running) headTall.set(key, Math.max(headTall.get(key) || 0, parseFloat(getComputedStyle(chead).height))); else if (headTall.has(key)) chead.style.minHeight = headTall.get(key) + "px";
     seen.set(a.key, a.text_changed_at || 0);
-    const screen = state.screen && state.screen.key === key ? state.screen : null;
-    if (!screen) { if (drawn !== "none") { term.replaceChildren(h("span", "note", a.program_note || "Waiting for its screen.")); drawn = "none"; } }
-    else {
+    if (state.screen) lastScreens.set(state.screen.key, state.screen);
+    // Its screen as last seen, until the one asked for comes: nothing blinks. Never seen, the pane is empty
+    // that long, and says it waits only if it waits.
+    const screen = lastScreens.get(key);
+    if (swapped && screen || drawn === "none" && screen) flow.enter(term, false, "--m-swap");
+    if (!screen) {
+      if (drawn !== "none") { term.replaceChildren(); drawn = "none"; clearTimeout(waitSaid); waitSaid = setTimeout(() => { if (drawn === "none") term.replaceChildren(h("span", "note", "Waiting for its screen.")); }, 500); }
+      if (a.program_note) { clearTimeout(waitSaid); term.replaceChildren(h("span", "note", a.program_note)); }
+    } else {
       const text = JSON.stringify(screen);
       if (drawn !== text) {
         drawn = text;
@@ -957,7 +967,7 @@
           return line;
         };
         // The history is drawn again only when it changed, or for another agent.
-        if (hist.key !== key) { hist.key = key; hist.n = null; hist.el = null; }
+        if (hist.key !== key) { hist = hists.get(key) || { key, n: null, el: null }; hists.set(key, hist); }
         if (screen.history && screen.history_n !== hist.n) {
           hist.n = screen.history_n;
           hist.el = h("span", "hist");
@@ -2048,7 +2058,7 @@
       const acts = h("div", "acts");
       acts.append(btn("Sign in", "pri", () => { send(a.key, login, false); choose(a.key); }, state && state.typing ? "" : "This page cannot type to your agents."));
       card.append(acts);
-    } else card.append(h("p", "d", a.kind_name + " has no account to work with. Sign in to it in a terminal, then reload this page."));
+    } else card.append(h("p", "d", a.kind_name + " has no account to work with. Sign in to it in a terminal; this card goes by itself once you have."));
     return card;
   }
   function questionCard(a) {
@@ -2167,7 +2177,7 @@
 
   // ---------- the "?" panel: what the signs mean, the Gnomes switch ----------
   function openHelp() {
-    const help = $("help");
+    const help = $("help"); help.setAttribute("aria-label", "What the signs mean"); helpFrom = $("qbtn");
     const sheet = h("div", "sheet");
     const top = h("div", "top"); top.append(h("h2", "", "What the signs mean"), h("span", "grow"), btn("×", "qui", closeHelp));
     sheet.append(top);
@@ -2238,7 +2248,35 @@
     help.onclick = (e) => { if (e.target === help) closeHelp(); };
     sw.focus();
   }
-  function closeHelp() { $("help").hidden = true; $("qbtn").focus(); }
+  function closeHelp() { $("help").hidden = true; helpFrom.focus(); }
+
+  // ---------- turning Lillignode off ----------
+  function openOff() {
+    helpFrom = $("offbtn");
+    const running = state ? state.agents.filter((a) => a.running) : [];
+    const busy = running.filter((a) => { const s = stateOf(a); return s === "work" || s === "need"; });
+    const sheet = h("div", "sheet offsheet");
+    const top = h("div", "top"); top.append(h("h2", "", "Turn off Lillignode?"), h("span", "grow"), btn("×", "qui", closeHelp));
+    const n = running.length;
+    const g = h("div", "grp");
+    g.append(h("p", "", (n ? (n === 1 ? "Its 1 agent stops" : "All " + n + " agents stop") + ", in every project, and nothing of Lillignode is left running." : "Nothing of Lillignode is left running.") + " Your projects and their files stay as they are."));
+    if (busy.length) g.append(h("p", "off-busy", "Still at work or waiting for you: " + busy.map((a) => a.name).join(", ") + "."));
+    g.append(h("p", "d", "To start it again, run lillignode in a terminal. Your agents reopen then."));
+    const why = h("p", "off-why"); why.setAttribute("role", "status"); why.hidden = true; g.append(why);
+    const acts = h("div", "acts");
+    const yes = btn("Turn off", "pri", () => {
+      yes.disabled = true; why.hidden = true;
+      post("off", { token: teams.turning_off, run: String(state ? state.run : "") }).then((heard) => {
+        if (heard.outcome === "sent") { turnedOff = true; closeHelp(); if (stream) stream.close(); lost(); return; }
+        yes.disabled = false; why.textContent = heard.words; why.hidden = false;
+      });
+    });
+    const no = btn("Keep it running", "sec", closeHelp);
+    acts.append(yes, no); g.append(acts);
+    sheet.append(top, g);
+    const help = $("help"); help.setAttribute("aria-label", "Turn off Lillignode"); help.replaceChildren(sheet); help.hidden = false; no.focus();
+  }
+  $("offbtn").addEventListener("click", openOff);
   // A press on the shade closes the sheet and also reaches what the person pressed under it, so a
   // control never seems to do nothing because a sheet was over it.
   $("help").addEventListener("click", (e) => {
@@ -2500,6 +2538,22 @@
   function readTeams() {
     return fetch("teams", { cache: "no-store", signal: AbortSignal.timeout(5000) }).then((a) => (a.ok ? a.json() : null)).then((t) => { teams = t; }).catch(() => { teams = null; });
   }
+  // While an agent says it is not signed in, it is asked again, and at once when the person comes back to the
+  // page: signing in elsewhere turns Start on by itself. Nothing typed is redrawn.
+  const signIns = () => JSON.stringify(((teams && teams.agents) || []).map((k) => [k.name, k.sign_in]));
+  function seekSignIn() {
+    if (document.hidden || !state || lostAt !== null || !((teams && teams.agents) || []).some((k) => k.sign_in === "not signed in")) return;
+    const before = teams, was = signIns();
+    readTeams().then(() => {
+      if (!teams) { teams = before; return; }
+      if (signIns() === was) return;
+      draw(); drawGoLine();
+      if (np && !np.typing) refreshForm();
+      const adder = $("adder"); if (adder && adder.check) adder.check();
+    });
+  }
+  setInterval(seekSignIn, 4000);
+  addEventListener("focus", seekSignIn);
   // Home. With a setup's name, it opens at that setup's row, marked and focused.
   function openStart(setupName) { np = null; showHome(setupName); }
   function showHome(setupName) {
@@ -2812,7 +2866,7 @@
     for (const m of np.members) {
       const k = known.find((x) => x.name === m.kind);
       if (!k || !k.found) return m.kind + " was not found on this machine. Pick another agent under More.";
-      if (k.sign_in === "not signed in") return m.kind + " is not signed in. Sign in to it in a terminal (" + (shortOf(m.kind) || m.kind) + "), then reload this page.";
+      if (k.sign_in === "not signed in") return m.kind + " is not signed in. Sign in to it in a terminal (" + (shortOf(m.kind) || m.kind) + "); this turns on by itself once you have.";
     }
     const seen = new Set(), open = openNames();
     for (const m of np.members) {
@@ -3144,13 +3198,13 @@
         if (!teams || !teams.starting) return "This page may not start agents: \"page_can_start\" is off in Lillignode's settings.";
         if (!form.kind) return "No agent was found on this machine.";
         const k = (teams.agents || []).find((x) => x.name === form.kind);
-        if (k && k.sign_in === "not signed in") return form.kind + " is not signed in. Sign in to it in a terminal, then reload this page.";
+        if (k && k.sign_in === "not signed in") return form.kind + " is not signed in. Sign in to it in a terminal; this turns on by itself once you have.";
         const n = form.name.trim();
         if (!NAME_OK.test(n)) return "A name starts with a letter or digit, then letters, digits, spaces, - _ or . (32 at most).";
         if (openNames().has(n.toLowerCase())) return "An agent named \"" + n + "\" is already open.";
         return "";
       };
-      const check = () => { const pr = problem(); add.disabled = !!pr; add.title = pr; why.textContent = form.name ? pr : ""; };
+      const check = pop.check = () => { const pr = problem(); add.disabled = !!pr; add.title = pr; why.textContent = form.name ? pr : ""; };
       check();
       setTimeout(() => { name.focus(); name.select(); }, 0);
     };

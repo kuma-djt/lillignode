@@ -160,7 +160,8 @@ function Open-Lillignode([string]$state) {
     $script:hwnd = [IntPtr]$script:window.Current.NativeWindowHandle
 }
 function Close-Lillignode {
-    Press '{F12}'; Press 'q'
+    # The agent would go on: q again leaves it running.
+    Press '{F12}'; Press 'q'; Press 'q'
     foreach ($i in 1..40) { if (-not (Get-Process lillignode -ErrorAction SilentlyContinue | Where-Object { $before -notcontains $_.Id })) { break }; Start-Sleep -Milliseconds 250 }
     Get-Process WindowsTerminal -ErrorAction SilentlyContinue | Where-Object { $before -notcontains $_.Id } | Stop-Process -Force -ErrorAction SilentlyContinue
     Start-Sleep -Seconds 1

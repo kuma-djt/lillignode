@@ -115,6 +115,10 @@ pub trait AgentBackend {
     /// Stop an agent and release everything it holds. Safe to call twice.
     fn close(&mut self, id: AgentId);
 
+    /// Everything is being turned off: a background host that would wait for
+    /// a next window ends now.
+    fn turn_off(&mut self) {}
+
     /// This much of an agent's output has been dealt with: there is room for
     /// as much again. Said for every `AgentEvent::Output`, whoever it is from.
     fn took(&mut self, _bytes: usize) {}

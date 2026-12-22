@@ -190,6 +190,7 @@ With no settings file, Lillignode also serves a page for a browser on this machi
 |---|---|
 | The page itself | `"page": false` |
 | Typing to an agent from the page | `"page_can_type": false` |
+| Turning Lillignode off from the page | `"page_can_turn_off": false` |
 | Starting projects, agents and saved setups from the page | `"page_can_start": false` |
 | Each agent's tool servers, shown read only | `"page_settings": false` |
 | Hand-offs between agents, on your approval | `"handoffs": false` |
@@ -348,7 +349,7 @@ The first screen, before any agent is open, has the gnome at the top, then lower
 
 The page's look is `"next"`, the 0.4 page with projects and crews. `"page_look"` can name the 0.3 page instead: `"cards"`, `"soft"`, `"bold"` or `"plain"`. Those are the 0.3 page, without the 0.4 Home and its projects.
 
-All are optional, and a change takes effect the next time Lillignode is started. `billing` does nothing without `cost`, and `cost_warning_tokens` without it is reported as a mistake; so is turning on `page_can_type`, `page_can_act`, `page_can_start`, `page_notify` or `board_adapter`, or setting `page_port`, with `"page": false`; and `handoffs` on with typing off, `connector` on with hand-offs off, or `crew_talk` on with the connector off. `helper`, `claude_background` and `keep_running` do not need the page. A Lillignode older than the page does not know `"page"` and treats it as a mistake in the file.
+All are optional, and a change takes effect the next time Lillignode is started. `billing` does nothing without `cost`, and `cost_warning_tokens` without it is reported as a mistake; so is turning on `page_can_type`, `page_can_act`, `page_can_start`, `page_can_turn_off`, `page_notify` or `board_adapter`, or setting `page_port`, with `"page": false`; and `handoffs` on with typing off, `connector` on with hand-offs off, or `crew_talk` on with the connector off. `helper`, `claude_background` and `keep_running` do not need the page. A Lillignode older than the page does not know `"page"` and treats it as a mistake in the file.
 
 **The file is strict.** One mistake in it and none of it is used: every setting is at its default until it is fixed. Lillignode changes the file only to keep where new projects go, when you choose it, and leaves the rest of the file as you wrote it. It tells you when it starts, beginning with how to fix it ("To fix your settings file: ...") and naming the line and column where it can.
 
@@ -422,7 +423,8 @@ Any program that speaks those lines can be the helper, including a small languag
 
 With this, Lillignode starts a second, background Lillignode of its own the first time it needs one, and every agent runs there:
 
-- **Quit, or close the terminal window: the agents go on running.** Quitting asks nothing, because nothing is stopped; the line Lillignode leaves names how many keep running, and the next start says how many kept running while it was closed. **The menu key, then Shift+Q, quits and stops them**, after asking.
+- **Quit, and you choose.** The menu key, then `q`, asks: `q` again leaves the agents running, `o` turns everything off, and any other key goes back. The line Lillignode leaves names how many keep running, and the next start says how many kept running while it was closed. Closing the terminal window leaves them running too.
+- **Turning Lillignode off** stops every agent, in every project, and the background Lillignode with them, so nothing holds your folders. Your projects and files stay, and your agents reopen at the next start. There are four ways: `o` when you quit; the menu key, then Shift+Q; the power button at the top right of the page, which asks first (`"page_can_turn_off": false` takes it away); and `lillignode --off` in any terminal, for when no window is open. `lillignode --off` does not stop Claude Code sessions that run under Claude Code's own service (below); the other three do.
 - **Start Lillignode again: they are back,** each with its screen as it is now, and the restore notice says "(still running)". What scrolled off their screens while no window was open is not kept.
 - **Closing an agent (x) still stops it.** When no agent is running and no window has been open for 10 seconds, the background Lillignode ends itself.
 - **After the computer restarts, nothing is still running.** The background Lillignode is gone with everything else; your agents start again as they always have (Claude Code continuing its conversation, the others starting fresh).
@@ -431,7 +433,7 @@ With this, Lillignode starts a second, background Lillignode of its own the firs
 - **After an update, or with two copies of Lillignode,** a window does not join a background Lillignode that runs from another file; nor, on Windows, one started as administrator when it was not, or the other way round. It says so, starts nothing, and says how to go on: quit the other one with Shift+Q, which stops its agents.
 - What the agents print is kept in that background Lillignode's memory, never on disk.
 - **Agents started there get the environment of the window that started the background Lillignode** (its `PATH`, its variables). A change to your environment or to the settings reaches new agents only once it has ended itself and been started again.
-- Only one window at a time: a second Lillignode on the same workspace is refused, as it always was. On Windows, a terminal that keeps its programs in a group of its own (some do) may end the background Lillignode when it closes; Lillignode says so when it starts. Quitting with the menu key, then q, always leaves the agents running.
+- Only one window at a time: a second Lillignode on the same workspace is refused, as it always was. On Windows, a terminal that keeps its programs in a group of its own (some do) may end the background Lillignode when it closes; Lillignode says so when it starts. Quitting with the menu key, then q twice, always leaves the agents running.
 
 ### Claude Code under its own background service (off unless you ask)
 
@@ -549,7 +551,7 @@ These are known and not yet fixed. Please do not report them as security problem
 ## Keys worth knowing
 
 - The menu key, then **j**: the next agent that needs you, coming round after the last.
-- The menu key, then **g**: the guided setup. **l**: make the agent in front the lead. **Shift+Q**: quit and stop agents that would keep running.
+- The menu key, then **g**: the guided setup. **l**: make the agent in front the lead. **q**: quit; if agents would keep running, it asks whether to leave them or turn everything off. **Shift+Q**: turn everything off.
 
 ## What it touches on your machine
 

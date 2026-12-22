@@ -35,6 +35,10 @@ pub struct GuideAgent {
     pub check_signed_in: Option<&'static [&'static str]>,
 }
 
+/// What Lillignode says of an agent whose own status command says it is not
+/// signed in.
+pub const NOT_SIGNED_IN: &str = "not signed in";
+
 pub const AGENTS: &[GuideAgent] = &[
     GuideAgent {
         name: "Claude Code",
