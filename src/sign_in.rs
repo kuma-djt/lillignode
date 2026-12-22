@@ -561,7 +561,10 @@ mod tests {
             let end = Instant::now() + Duration::from_secs(20);
             loop {
                 let all = crate::seat_key::processes();
-                if let Some(p) = all.iter().find(|p| p.1 == up && p.2.eq_ignore_ascii_case(exe)) {
+                // A Mac's `sh` hands over to another shell, and is listed under that one's name.
+                let named =
+                    |name: &str| name.eq_ignore_ascii_case(exe) || (exe == "sh" && LAUNCHERS.contains(&name));
+                if let Some(p) = all.iter().find(|p| p.1 == up && named(&p.2)) {
                     return p.0;
                 }
                 assert!(Instant::now() < end, "{exe} never started");
