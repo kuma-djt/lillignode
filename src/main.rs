@@ -697,7 +697,10 @@ fn main() -> ExitCode {
         let started = lillignode::sign_in::PageSignIns::new(app.config.withheld_from_agents(), move |name| {
             ask(name).inspect(|words| told.heard(name, words))
         });
-        (read, Some(std::sync::Arc::new(started)))
+        let started = std::sync::Arc::new(started);
+        #[cfg(windows)]
+        lillignode::sign_in::close_with_the_window(started.clone());
+        (read, Some(started))
     } else {
         (page::SignIns::default(), None)
     };
@@ -1080,7 +1083,7 @@ fn main() -> ExitCode {
     drop(publisher);
     // A sign-in nobody finished does not go on waiting without Lillignode.
     if let Some(sign_ins) = &page_sign_ins {
-        sign_ins.cancel_all();
+        sign_ins.close();
     }
     // The Board's adapter ends with Lillignode; anything still inside its
     // ten seconds to undo is not sent.

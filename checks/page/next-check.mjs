@@ -2332,6 +2332,31 @@ await test("signsafe: an agent that is signed in is never signed in again, and w
   return [r.page.wrong[0] === 403 && r.page.typed[0] === 409 && r.page.start[0] === 200 && r.page.twice[0] === 409 && r.page.cancel[0] === 200 && r.again[0] === 409 && /signed in already/.test(r.again[1])
     && !found.length && locked.every((n) => /lock/.test(n)) && !/STANDIN-(LINK-SECRET|CODE|ACCOUNT)/.test(r.seen), JSON.stringify({ page: r.page, again: r.again, found, locked })];
 });
+await test("signparts: the button's words follow the sign-in, an agent gone is not one signed in, and a failed look keeps them", async () => {
+  await patched({ kinds: { "Claude Code": { sign_in: "not signed in", signing_in: "waiting" } } });
+  await openProj(keyOf("w2"));
+  const r = await ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); const { signIn, newlyIn } = window.LG_SIGNS; const out = {};
+    const real = window.fetch, host = document.createElement('div'); document.body.append(host);
+    const k = { name: 'Made Up', found: true, sign_in: 'not signed in', signing_in: 'idle' }, o = { token: 't', redraw: () => 0, changed: () => 0, own: () => 0 };
+    const put = (x) => { host.replaceChildren(signIn(k, x || o)); return host.innerText; };
+    // A refusal is said, and gives way once the sign-in moves on.
+    window.fetch = (u, q) => u === 'signin' ? Promise.resolve(new Response('Refused, made up.', { status: 409 })) : real(u, q);
+    put(); host.querySelector('button').click(); await wait(50); out.refused = put(); k.signing_in = 'unsaid'; out.unsaid = put();
+    window.fetch = real;
+    // The keyboard stays on the button through a redraw, and its own screen is offered with signing in off.
+    [...host.querySelectorAll('button')].find((b) => b.textContent === 'Use its own screen').focus(); put(); await wait(20); out.focus = document.activeElement.textContent;
+    document.activeElement.blur(); out.off = put({ ...o, token: null }); k.signing_in = 'starting'; out.starting = put(); host.remove();
+    const was = [k]; out.gone = newlyIn(was, [{ ...k, found: false }]).length; out.now = newlyIn(was, [{ ...k, sign_in: 'signed in with x' }]).length;
+    // Lillignode does not answer once: the page keeps what it knew.
+    const box = () => [...document.querySelectorAll('#board .card .signin')].map((c) => c.innerText).join(' ');
+    document.body.classList.add('view-board'); await wait(300); out.before = box();
+    window.fetch = (u, q) => u === 'signin' ? Promise.resolve(new Response('{}')) : String(u).startsWith('teams') ? Promise.reject(new Error('made up')) : real(u, q);
+    [...document.querySelectorAll('#board .card .signin button')].find((b) => b.textContent === 'Cancel').click(); await wait(700); out.after = box();
+    window.fetch = real; document.body.classList.remove('view-board'); return out; })()`);
+  await patched({});
+  return [/Refused, made up/.test(r.refused) && /did not say whether it worked/.test(r.unsaid) && !/Refused/.test(r.unsaid) && r.focus === "Use its own screen" && /on its own screen/.test(r.off) && /Use its own screen/.test(r.off)
+    && /Starting/.test(r.starting) && /Cancel/.test(r.starting) && r.gone === 0 && r.now === 1 && /Waiting for you/.test(r.before) && r.after === r.before, JSON.stringify(r)];
+});
 await test("signhub: in the hub a seat whose agent is not signed in has the button, and it starts that agent's sign-in", async () => {
   let r;
   try {

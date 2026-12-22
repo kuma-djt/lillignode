@@ -101,35 +101,14 @@ pub fn sign_in(kind_name: &str, withheld: &[String]) -> Option<String> {
         _ => return None,
     };
     let (program, _) = crate::local::resolve_program(command)?;
-    let mut run = Command::new(program);
-    let mut child = crate::private::as_an_agent(&mut run, withheld)
-        .args(args)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .ok()?;
     // At most fifteen seconds; then it is left unsaid.
-    let end = std::time::Instant::now() + std::time::Duration::from_secs(15);
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if std::time::Instant::now() < end => {
-                std::thread::sleep(std::time::Duration::from_millis(100))
-            }
-            _ => {
-                let _ = child.kill();
-                return None;
-            }
-        }
-    }
-    let out = child.wait_with_output().ok()?;
-    let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    let within = std::time::Duration::from_secs(15);
+    let (_, text) = crate::guide::ask(&program, args, withheld, within).ok()?;
     read_sign_in(kind_name, &text)
 }
 
 /// The words for what a sign-in status command printed (see `sign_in`).
-fn read_sign_in(kind_name: &str, text: &str) -> Option<String> {
+pub(crate) fn read_sign_in(kind_name: &str, text: &str) -> Option<String> {
     let word = |v: &Value| {
         v.as_str()
             .map(|s| {
@@ -170,6 +149,9 @@ fn read_sign_in(kind_name: &str, text: &str) -> Option<String> {
             }
             // The site it signed in at, never who.
             if let Some(site) = line.strip_prefix("You are logged in with ") {
+                if site.contains('@') {
+                    return Some("signed in".into());
+                }
                 let site = word(&Value::from(site.trim_end_matches('.')))?;
                 return Some(format!("signed in with {site}"));
             }
@@ -2098,6 +2080,8 @@ mod tests {
         let grok = |first: &str| read_sign_in("Grok Build", &format!("{first}\n\nDefault model: default\n"));
         assert_eq!(grok("You are not authenticated.").as_deref(), Some("not signed in"));
         assert_eq!(grok("You are logged in with grok.com.").as_deref(), Some("signed in with grok.com"));
+        assert_eq!(grok("You are logged in with someone@example.com.").as_deref(), Some("signed in"));
+        assert_eq!(grok("Could not reach the service."), None);
         assert_eq!(grok("You are using XAI_API_KEY.").as_deref(), Some("signed in using an API key"));
     }
 

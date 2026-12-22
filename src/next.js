@@ -2548,8 +2548,12 @@
   const cameIn = new Set();
   let soughtAt = 0;
   function seekSignIn() {
-    if (document.hidden || !state || lostAt !== null || !signInEvery(teams && teams.agents)) return Promise.resolve();
+    if (document.hidden || !state || lostAt !== null || !signInEvery(teams && teams.agents)) return;
     soughtAt = Date.now();
+    readSignIns();
+  }
+  // Reads them now, and says what changed. With no answer, the last reading stays.
+  function readSignIns() {
     const before = teams, was = signIns();
     return readTeams().then(() => {
       if (!teams) { teams = before; return; }
@@ -2571,7 +2575,7 @@
   // that it asks on its own screen.
   function signInParts(kinds, own) {
     return [...new Set(kinds)].map((name) => (teams && teams.agents || []).find((k) => k.name === name)).filter(signedOut)
-      .map((k) => signIn(k, { token: teams.signing_in, own: own && (() => own(k.name)), redraw: showSignIns, changed: () => readTeams().then(showSignIns) }));
+      .map((k) => signIn(k, { token: teams.signing_in, own: own && (() => own(k.name)), redraw: showSignIns, changed: () => readSignIns().then(showSignIns) }));
   }
   // Those of a crew being set up, or of the one kind chosen. A kind the person takes to its own screen is
   // no longer waited for: it starts signed out, and asks there.
@@ -2583,10 +2587,10 @@
     for (const name of cameIn) if (kinds.includes(name) && !signedOut(now(name))) parts.push(h("p", "d", name + " is signed in."));
     return parts;
   }
-  // A place that holds them, drawn again as they change, with the keyboard kept in it.
+  // A place that holds them, drawn again as they change.
   function signBox(parts) {
     const box = h("div", "signbox");
-    box.fill = () => { const had = box.contains(document.activeElement); box.replaceChildren(...parts()); const b = had && box.querySelector("button"); if (b) b.focus(); };
+    box.fill = () => box.replaceChildren(...parts());
     box.fill();
     return box;
   }
@@ -3361,7 +3365,7 @@
         const cmd = last && last.sign_in_command;
         if (cmd) {
           const s = c.signed_in;
-          r.append(h("p", "d", "Signed in? Lillignode ran " + cmd + ": " + (s && s.ok ? "signed in." : "not signed in" + (s && s.said ? " (" + s.said + ")" : "") + ".")));
+          r.append(h("p", "d", "Signed in? Lillignode ran " + cmd + ": " + (!s ? "it did not say." : s.ok ? "signed in." : "not signed in" + (s.said ? " (" + s.said + ")" : "") + ".")));
         } else r.append(h("p", "d", "It has no command that says whether you are signed in. Start it once and it asks."));
         if (!(c.signed_in && c.signed_in.ok)) r.append(h("p", "d", (last && last.sign_in) || ("You sign in inside " + k.name + " itself, the first time you start it.")));
         r.append(btn("Back, with " + k.name, "pri", () => { fetch("teams?again=1", { cache: "no-store" }).then((a) => a.json()).then((t) => { teams = t; }).catch(() => {}).finally(() => found(k.name)); }));

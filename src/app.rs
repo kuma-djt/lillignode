@@ -3138,7 +3138,7 @@ impl<B: AgentBackend> App<B> {
                     Some(Ok(())) => out.push(format!("   OK: signed in, as {} itself reports. Now press n to start it.", a.name)),
                     Some(Err(why)) => out.push(format!("   Not signed in yet (it says: {why}). Do step 2, then press c again.")),
                     None if c.installed.is_ok() => out.push(format!(
-                        "   {} has no check for sign-in that Lillignode can run: step 4 shows it. If it asks you to sign in there, do.",
+                        "   {} did not say whether you are signed in: step 4 shows it. If it asks you to sign in there, do.",
                         a.name
                     )),
                     None => {}

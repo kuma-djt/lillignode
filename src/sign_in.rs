@@ -13,7 +13,9 @@
 
 use crate::guide::{self, GuideAgent, NOT_SIGNED_IN};
 use std::collections::HashMap;
+use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -31,8 +33,10 @@ pub enum Progress {
     Waiting,
     /// Its command ended, and the agent says it is signed in.
     SignedIn,
-    /// Its command ended, and the agent does not say it is signed in.
+    /// Its command ended, and the agent says it is not signed in.
     NotFinished,
+    /// Its command ended, and the agent did not say either way.
+    Unsaid,
     /// The person pressed Cancel.
     Cancelled,
     /// Nobody finished it within the time allowed.
@@ -48,6 +52,7 @@ impl Progress {
             Progress::Waiting => "waiting",
             Progress::SignedIn => "signed-in",
             Progress::NotFinished => "not-finished",
+            Progress::Unsaid => "unsaid",
             Progress::Cancelled => "cancelled",
             Progress::TimedOut => "timed-out",
         }
@@ -67,6 +72,8 @@ type AskStatus = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 /// The sign-ins started from the page, one at a time for each agent.
 pub struct PageSignIns {
     jobs: Jobs,
+    /// Set as Lillignode closes: none is started after it.
+    closed: AtomicBool,
     /// Runs an agent's own status command and gives its answer in
     /// Lillignode's words (`agent_settings::sign_in`).
     ask: AskStatus,
@@ -78,7 +85,14 @@ pub struct PageSignIns {
 
 impl PageSignIns {
     pub fn new(withheld: Vec<String>, ask: impl Fn(&str) -> Option<String> + Send + Sync + 'static) -> Self {
-        PageSignIns { jobs: Jobs::default(), ask: Arc::new(ask), withheld, within: WITHIN, stand_in: None }
+        PageSignIns {
+            jobs: Jobs::default(),
+            closed: AtomicBool::new(false),
+            ask: Arc::new(ask),
+            withheld,
+            within: WITHIN,
+            stand_in: None,
+        }
     }
 
     /// Where the sign-in of the agent named stands.
@@ -104,15 +118,15 @@ impl PageSignIns {
     }
 
     fn start(&self, a: &'static GuideAgent) -> Result<(), String> {
-        let turn = {
+        let (turn, before) = {
             let mut jobs = locked(&self.jobs);
             let last = jobs.get(a.name);
             if last.is_some_and(|j| matches!(j.progress, Progress::Starting | Progress::Waiting)) {
                 return Err(format!("Signing in to {} has already started.", a.name));
             }
-            let turn = last.map_or(0, |j| j.turn) + 1;
+            let (turn, before) = last.map_or((1, Progress::Idle), |j| (j.turn + 1, j.progress));
             jobs.insert(a.name, Job { turn, progress: Progress::Starting, child: None });
-            turn
+            (turn, before)
         };
         // Asked now, not taken from an earlier answer: the person may have
         // signed in somewhere else since.
@@ -133,6 +147,9 @@ impl PageSignIns {
             return Ok(());
         };
         let started = ready.and_then(|mut run| {
+            if self.closed.load(Ordering::SeqCst) {
+                return Err("Lillignode is closing, so nothing was started.".into());
+            }
             run.spawn()
                 .map_err(|e| format!("{} would not run its sign-in ({e}). Nothing was changed.", a.name))
         });
@@ -142,7 +159,7 @@ impl PageSignIns {
                 job.progress = Progress::Waiting;
             }
             Err(why) => {
-                job.progress = Progress::Idle;
+                job.progress = before;
                 return Err(why);
             }
         }
@@ -154,21 +171,14 @@ impl PageSignIns {
 
     /// The agent's own sign-in command, ready to run.
     fn command(&self, a: &GuideAgent) -> Result<Command, String> {
-        let mut run = match &self.stand_in {
-            Some(argv) => {
-                let mut run = Command::new(&argv[0]);
-                run.args(&argv[1..]);
-                run
-            }
-            None => {
-                let (program, _) = crate::local::resolve_program(a.command).ok_or_else(|| {
-                    format!("{} was not found on this machine. Nothing was started.", a.name)
-                })?;
-                let mut run = Command::new(program);
-                run.args(a.sign_in_args);
-                run
-            }
-        };
+        let own = || Some((crate::local::resolve_program(a.command)?.0, a.sign_in_args.to_vec()));
+        let stand_in = self.stand_in.as_ref();
+        let (program, args) = stand_in
+            .map(|argv| (PathBuf::from(&argv[0]), argv[1..].iter().map(String::as_str).collect()))
+            .or_else(own)
+            .ok_or_else(|| format!("{} was not found on this machine. Nothing was started.", a.name))?;
+        let mut run = Command::new(program);
+        run.args(args);
         crate::private::as_an_agent(&mut run, &self.withheld);
         run.stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::null());
         // The person's own folder, so that no project's settings decide
@@ -188,7 +198,9 @@ impl PageSignIns {
     fn cancel(&self, name: &str) {
         let child = {
             let mut jobs = locked(&self.jobs);
-            let running = |j: &&mut Job| matches!(j.progress, Progress::Starting | Progress::Waiting);
+            // Once its command has ended there is nothing to cancel: how it
+            // went is being asked.
+            let running = |j: &&mut Job| j.progress == Progress::Starting || j.child.is_some();
             let Some(job) = jobs.get_mut(name).filter(running) else { return };
             job.progress = Progress::Cancelled;
             job.child.take()
@@ -198,8 +210,10 @@ impl PageSignIns {
         }
     }
 
-    /// Ends every sign-in still waiting, as Lillignode closes.
-    pub fn cancel_all(&self) {
+    /// Ends every sign-in still waiting, as Lillignode closes, and starts no
+    /// more.
+    pub fn close(&self) {
+        self.closed.store(true, Ordering::SeqCst);
         for a in guide::AGENTS {
             self.cancel(a.name);
         }
@@ -234,7 +248,8 @@ fn watch(jobs: &Jobs, ask: &AskStatus, a: &'static GuideAgent, turn: u64, within
     let progress = match ask(a.name) {
         Some(said) if said != NOT_SIGNED_IN => Progress::SignedIn,
         _ if late => Progress::TimedOut,
-        _ => Progress::NotFinished,
+        Some(_) => Progress::NotFinished,
+        None => Progress::Unsaid,
     };
     if let Some(job) = locked(jobs).get_mut(a.name) {
         if job.turn == turn && job.progress == Progress::Waiting {
@@ -250,15 +265,16 @@ fn stop(mut child: Child, name: &str) {
     #[cfg(windows)]
     {
         let command = guide::AGENTS.iter().find(|a| a.name == name).map_or("", |a| a.command);
-        let own = own_processes(child.id(), command);
+        // Ended first, so that it starts nothing after the look; its id is
+        // not used again while `child` is held.
         let _ = child.kill();
-        own.into_iter().for_each(end_process);
+        own_processes(child.id(), command).into_iter().for_each(end_process);
     }
     #[cfg(unix)]
     {
         let _ = name;
-        // Asked first: a launcher script passes this on to the program it
-        // runs, which being killed would not.
+        // Asked first: a launcher that can pass this on to the program it
+        // runs, as npm's do, has the time to.
         if let Ok(pid) = i32::try_from(child.id()) {
             // SAFETY: sends a signal to a child not yet waited for, so the
             // id is still its own; no memory is touched.
@@ -271,6 +287,33 @@ fn stop(mut child: Child, name: &str) {
         let _ = child.kill();
     }
     let _ = child.wait();
+}
+
+/// Windows: ends the sign-ins when the terminal window is closed, the person
+/// signs out or the computer shuts down. Lillignode is then ended without
+/// coming to its own last lines.
+#[cfg(windows)]
+pub fn close_with_the_window(sign_ins: Arc<PageSignIns>) {
+    use windows_sys::Win32::System::Console::SetConsoleCtrlHandler;
+    if CLOSING.set(sign_ins).is_ok() {
+        // SAFETY: the handler is a plain function, there for good.
+        unsafe { SetConsoleCtrlHandler(Some(window_closing), 1) };
+    }
+}
+
+#[cfg(windows)]
+static CLOSING: std::sync::OnceLock<Arc<PageSignIns>> = std::sync::OnceLock::new();
+
+/// Leaves everything else to Windows, as with no handler at all (0).
+#[cfg(windows)]
+unsafe extern "system" fn window_closing(event: u32) -> i32 {
+    use windows_sys::Win32::System::Console::{CTRL_BREAK_EVENT, CTRL_C_EVENT};
+    if !matches!(event, CTRL_C_EVENT | CTRL_BREAK_EVENT) {
+        if let Some(sign_ins) = CLOSING.get() {
+            sign_ins.close();
+        }
+    }
+    0
 }
 
 /// Windows: the programs `pid` started that are the agent's own, as
@@ -319,7 +362,7 @@ fn end_process(pid: u32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::atomic::AtomicUsize;
 
     const CODEX: &str = "Codex";
 
@@ -376,7 +419,10 @@ mod tests {
         assert!(locked(&signs.jobs)[CODEX].child.is_none());
         // And again, from the start.
         assert_eq!(signs.handle(CODEX, "start"), Ok(Progress::Waiting));
-        signs.cancel_all();
+        signs.close();
+        assert_eq!(signs.progress(CODEX), Progress::Cancelled);
+        // Closing: none after it, and what was known before still stands.
+        assert!(signs.handle(CODEX, "start").unwrap_err().contains("closing"));
         assert_eq!(signs.progress(CODEX), Progress::Cancelled);
     }
 
@@ -386,6 +432,46 @@ mod tests {
         signs.within = Duration::from_millis(300);
         signs.handle(CODEX, "start").unwrap();
         until(&signs, Progress::TimedOut);
+    }
+
+    /// Its command has ended and the agent is being asked how it went: Cancel
+    /// does not hide the answer, and no answer is not taken for a no.
+    #[test]
+    fn a_cancel_after_it_ended_changes_nothing_and_no_answer_is_said() {
+        let (asked, go) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicBool::new(false)));
+        let (a, g) = (asked.clone(), go.clone());
+        let mut signs = PageSignIns::new(Vec::new(), move |_| {
+            if a.fetch_add(1, Ordering::SeqCst) == 0 {
+                return Some(NOT_SIGNED_IN.into());
+            }
+            while !g.load(Ordering::SeqCst) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            None
+        });
+        signs.stand_in = stand_in("exit 0", &says(None)).stand_in;
+        signs.handle(CODEX, "start").unwrap();
+        while asked.load(Ordering::SeqCst) < 2 {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(signs.handle(CODEX, "cancel"), Ok(Progress::Waiting));
+        go.store(true, Ordering::SeqCst);
+        until(&signs, Progress::Unsaid);
+    }
+
+    /// The window's own close button, which gives Lillignode no last lines.
+    #[cfg(windows)]
+    #[test]
+    fn closing_the_window_ends_a_sign_in() {
+        let signs = Arc::new(stand_in(WAITS, &says(Some(NOT_SIGNED_IN))));
+        close_with_the_window(signs.clone());
+        signs.handle(CODEX, "start").unwrap();
+        use windows_sys::Win32::System::Console::{CTRL_CLOSE_EVENT, CTRL_C_EVENT};
+        assert_eq!(unsafe { window_closing(CTRL_C_EVENT) }, 0);
+        assert_eq!(signs.progress(CODEX), Progress::Waiting);
+        assert_eq!(unsafe { window_closing(CTRL_CLOSE_EVENT) }, 0);
+        assert_eq!(signs.progress(CODEX), Progress::Cancelled);
+        assert!(locked(&signs.jobs)[CODEX].child.is_none());
     }
 
     /// Codex clears the sign-in it has before it starts another.
