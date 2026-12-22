@@ -1,5 +1,5 @@
 # The page in a browser with no window, and the terminal in a real Windows
-# Terminal window, against stand-ins only. Pictures are kept for 14 days.
+# Terminal window, against stand-ins only. Pictures of a failed run are kept for 14 days.
 name: Browser and window checks
 
 on:
@@ -80,8 +80,9 @@ jobs:
           if [ -n "$names" ]; then
             for i in 1 2 3 4; do node checks/page/next-check.mjs "out/again-$i" "$names"; done
           fi
-      - name: Keep the pictures
-        if: always()
+      # Kept to find a fault by; a run with nothing wrong keeps none.
+      - name: Keep the pictures of a run that failed
+        if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: page-${{ matrix.os }}
