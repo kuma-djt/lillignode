@@ -105,10 +105,10 @@
     mine.onerror = () => { if (stream === mine) lost(); };
   }
   function heard(message) {
-    heardAt = Date.now(); lostAt = null; turnedOff = false;
+    heardAt = Date.now(); lostAt = null;
     if (message.state) {
       const next = message.state;
-      if (run !== null && next.run !== run) { lastEvent = 0; chosen = null; lastScreens.clear(); hists.clear(); }
+      if (run !== null && next.run !== run) { lastEvent = 0; chosen = null; turnedOff = false; lastScreens.clear(); hists.clear(); hist = { key: null, n: null, el: null }; }
       run = next.run;
       const events = next.events || [];
       for (const ev of events) lastEvent = Math.max(lastEvent, ev.n);
