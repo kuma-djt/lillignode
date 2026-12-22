@@ -19,24 +19,26 @@ use owned::*;
 const KEY: &str = "LG_CHECK_SERVICE_KEY";
 
 /// The commands Lillignode runs for itself, as each stand-in notes them.
-const ASKED: [&str; 4] = ["claude auth", "codex login", "claude agents", "grok mcp"];
+const ASKED: [&str; 5] = ["claude auth", "codex login", "grok models", "claude agents", "grok mcp"];
 
 fn main() {
     println!("What is withheld reaches none of the agents' own commands");
     let (sb, standin) = sandbox("withheld");
-    let note = sb.root.join("seen.txt");
+    // One note for each command: two that end at once cannot both write to one file on Windows.
+    let notes = sb.root.join("seen");
+    std::fs::create_dir(&notes).unwrap();
     for name in ["claude", "codex", "grok"] {
         if cfg!(windows) {
             let text = format!(
-                "@if defined {KEY} (echo {name} %1 HANDED>>\"{0}\") else (echo {name} %1 clean>>\"{0}\")\r\n@echo []\r\n",
-                note.display()
+                "@if defined {KEY} (echo {name} %1 HANDED>>\"{0}\\{name}-%1\") else (echo {name} %1 clean>>\"{0}\\{name}-%1\")\r\n@echo []\r\n",
+                notes.display()
             );
             std::fs::write(sb.launchers.join(format!("{name}.cmd")), text).unwrap();
         } else {
             launcher(&sb.launchers, &standin, name, "");
             let text = format!(
-                "#!/bin/sh\nif [ -n \"${KEY}\" ]; then echo {name} $1 HANDED; else echo {name} $1 clean; fi >> \"{}\"\necho '[]'\n",
-                note.display()
+                "#!/bin/sh\nif [ -n \"${KEY}\" ]; then echo {name} $1 HANDED; else echo {name} $1 clean; fi >> \"{}/{name}-$1\"\necho '[]'\n",
+                notes.display()
             );
             std::fs::write(sb.launchers.join(name), text).unwrap();
         }
@@ -60,7 +62,10 @@ fn main() {
     let _ = stream.read_to_string(&mut answer);
     let listed = answer.starts_with("HTTP/1.1 200");
 
-    let seen = || std::fs::read_to_string(&note).unwrap_or_default();
+    let seen = || {
+        let files = std::fs::read_dir(&notes).unwrap().flatten();
+        files.map(|f| std::fs::read_to_string(f.path()).unwrap_or_default()).collect::<String>()
+    };
     let end = Instant::now() + Duration::from_secs(20);
     while Instant::now() < end && !ASKED.iter().all(|a| seen().contains(a)) {
         s.pump(Duration::from_millis(100));

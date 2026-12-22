@@ -2372,7 +2372,7 @@ await test("signhub: in the hub a seat whose agent is not signed in has the butt
     writeFileSync(signInFile("claude", ".sign-in-goes"), "done");
     let left = 1; for (let i = 0; i < 60 && (left = await ev(`document.querySelectorAll('.seat .signin').length`)); i++) await sleep(250);
     r = { before, waits, left, said: await ev(`document.getElementById('said').textContent`) };
-  } finally { for (const what of [".sign-in", ".sign-in-goes"]) rmSync(signInFile("claude", what), { force: true }); }
+  } finally { for (const what of [".sign-in", ".sign-in-goes"]) rmSync(signInFile("claude", what), { force: true }); await backToPage(); }
   return [/not signed in/.test(r.before) && /Waiting for you/.test(r.waits) && r.left === 0 && /Claude Code is signed in/.test(r.said), JSON.stringify(r)];
 });
 
