@@ -90,9 +90,11 @@
     if (w.resets_at) { const rs = w.resets_at < now() ? "reset passed" : "resets " + when(w.resets_at); v.append(h("span", "rs", " · " + rs.replace(/^resets /, ""))); r.title = w.name + ": " + rs; }
     r.append(tr, v); return r;
   }
+  // The plan's name: from its own report of use, or before that from what the agent says of its sign-in.
+  const planName = (p) => (p.known && p.tier) || ((teams && teams.agents || []).find((t) => t.name === p.kind_name) || {}).plan || "";
   function planHead(p) {
     const head = h("div", "uh"); head.append(planIco(p), h("b", "", p.kind_name));
-    if (p.known && p.tier) head.append(document.createTextNode(p.tier));
+    if (planName(p)) head.append(document.createTextNode(planName(p)));
     if (p.known) {
       const asof = h("span", "ago" + (isOld(p) ? " old" : "")); asof.append(svg(CLOCK), document.createTextNode("as of " + clock(p.as_of) + " · " + short(now() - p.as_of))); asof.title = "Read from " + p.read_from; head.append(asof);
       if (isOld(p)) { const re = h("button", "refresh", "Ask again"); re.type = "button"; re.addEventListener("click", () => askAgain(p)); head.append(re); }
@@ -177,7 +179,7 @@
       const w = p.windows.find((x) => x.left_percent === tightest(p)), v = h("span"); v.append(h("b", "", Math.round(w.left_percent) + "%"), document.createTextNode(" left"));
       left.append(v, h("span", "rs", !w.resets_at ? "reset not reported" : w.resets_at < now() ? "reset passed" : "resets " + when(w.resets_at)));
       if (isOld(p)) left.append(ago(p));
-    } else left.append(h("span", "", "Plan: Unknown"));
+    } else left.append(h("span", "", p && planName(p) ? planName(p) + " plan, use not reported yet" : "Plan: Unknown"));
     const icon = h("span", "ki"); icon.append(ico(progOfName(kind))); t.append(icon, who, left); return t;
   }
   function pickTab(kind, focus) {

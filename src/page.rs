@@ -1427,7 +1427,8 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
                 .map(|a| {
                     let said = serving.sign_in.said(a.name);
                     let stands = serving.signing_in.as_ref().and_then(|s| s(a.name, "status").ok());
-                    json!({ "name": a.name, "found": a.found, "sign_in": said, "signing_in": stands,
+                    let plan = said.as_deref().and_then(crate::guide::plan_named);
+                    json!({ "name": a.name, "found": a.found, "sign_in": said, "plan": plan, "signing_in": stands,
                         "what": a.what, "install": a.install, "docs": a.docs })
                 })
                 .collect::<Vec<_>>());

@@ -2066,6 +2066,8 @@ mod tests {
         let claude = r#"{"loggedIn": true, "authMethod": "claude.ai", "email": "someone@example.com", "orgName": "Someone's Org", "subscriptionType": "max"}"#;
         let said = read_sign_in("Claude Code", claude).unwrap();
         assert_eq!(said, "signed in with claude.ai (max plan)");
+        assert_eq!(crate::guide::plan_named(&said), Some("max"));
+        assert_eq!(crate::guide::plan_named("signed in using ChatGPT"), None);
         assert!(!said.contains("someone") && !said.contains("Org"));
         assert_eq!(read_sign_in("Claude Code", r#"{"loggedIn": false}"#).as_deref(), Some("not signed in"));
         assert_eq!(read_sign_in("Claude Code", "not json"), None);

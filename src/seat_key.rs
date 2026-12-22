@@ -308,10 +308,10 @@ fn sha256(data: &[u8]) -> [u8; 32] {
     out
 }
 
-#[cfg(unix)]
-pub(crate) use imp::peer;
 #[cfg(windows)]
 pub(crate) use imp::{instance, own_sid, processes, security, started, wide};
+#[cfg(unix)]
+pub(crate) use imp::{peer, processes, started};
 
 #[cfg(windows)]
 mod imp {
@@ -679,8 +679,46 @@ mod imp {
         None
     }
 
-    pub(super) fn started(pid: u32) -> Option<u64> {
+    pub(crate) fn started(pid: u32) -> Option<u64> {
         stat(pid).map(|(_, s)| s)
+    }
+
+    /// Every process this account can see: its id, the one that started it,
+    /// and its program's name.
+    #[cfg(target_os = "linux")]
+    pub(crate) fn processes() -> Vec<(u32, u32, String)> {
+        let Ok(all) = std::fs::read_dir("/proc") else { return Vec::new() };
+        all.flatten()
+            .filter_map(|e| {
+                let pid: u32 = e.file_name().to_str()?.parse().ok()?;
+                let text = std::fs::read_to_string(e.path().join("stat")).ok()?;
+                let name = text.get(text.find('(')? + 1..text.rfind(')')?)?.to_string();
+                Some((pid, stat(pid)?.0, name))
+            })
+            .collect()
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn processes() -> Vec<(u32, u32, String)> {
+        let mut pids = vec![0 as libc::pid_t; 16384];
+        let size = std::mem::size_of_val(pids.as_slice()) as libc::c_int;
+        // SAFETY: the buffer is as long as the size given, and so is `name` below.
+        let n = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), size) };
+        pids.truncate(usize::try_from(n).unwrap_or(0));
+        pids.into_iter()
+            .filter_map(|p| {
+                let pid = u32::try_from(p).ok()?;
+                let mut name = [0u8; 64];
+                let len = unsafe { libc::proc_name(p, name.as_mut_ptr().cast(), name.len() as u32) };
+                let name = String::from_utf8_lossy(&name[..usize::try_from(len).ok()?]).into_owned();
+                Some((pid, stat(pid)?.0, name))
+            })
+            .collect()
+    }
+
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    pub(crate) fn processes() -> Vec<(u32, u32, String)> {
+        Vec::new()
     }
 
     pub(super) fn parent(pid: u32) -> Option<(u32, u64)> {

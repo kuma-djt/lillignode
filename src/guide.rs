@@ -48,6 +48,12 @@ pub const GROK_SIGNED_OUT: &str = "You are not authenticated.";
 /// signed in.
 pub const NOT_SIGNED_IN: &str = "not signed in";
 
+/// The plan named in an agent's words about its sign-in, as "max" in "signed
+/// in with claude.ai (max plan)". None where they name none.
+pub fn plan_named(said: &str) -> Option<&str> {
+    said.rsplit_once(" (")?.1.strip_suffix(" plan)")
+}
+
 pub const AGENTS: &[GuideAgent] = &[
     GuideAgent {
         name: "Claude Code",

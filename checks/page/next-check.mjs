@@ -2293,24 +2293,30 @@ const SIGNED_OUT = [["claude", "Claude Code", '{"loggedIn": false}'], ["codex", 
 await test("signhere: Sign in runs each agent's own sign-in, says it waits in the browser, and turns Start on by itself", async () => {
   const out = [];
   for (const [prog, kind, notIn] of SIGNED_OUT) out.push(await withSignedOut(prog, kind, notIn, async () => {
-    const before = await signInForm(), pressed = await pressSignIn("Sign in");
+    const before = await signInForm(); if (prog === "codex") await picture("sign-1-before.png");
+    // By keyboard, as a person without a mouse would: the button is reached, Enter presses it, and the keyboard is then on Cancel.
+    const pressed = await ev(`(() => { const b = [...document.querySelectorAll('#start .nform .signin button')].find((x) => x.textContent === 'Sign in'); if (b) b.focus(); return document.activeElement === b; })()`);
+    // With the character it types, as a keyboard sends it: a button is pressed by that, not by the key going down alone.
+    await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, text: "\r" });
+    await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
     const waits = await signInUntil((f) => /Waiting for you in the browser/.test(f.words));
-    if (prog === "codex") await picture("signin-waiting.png");
+    const keys = await ev(`document.activeElement ? document.activeElement.textContent : ''`);
+    if (prog === "codex") await picture("sign-2-waiting.png");
     writeFileSync(signInFile(prog, ".sign-in-goes"), "done");
-    const after = await signInUntil((f) => f.off === false && !f.words);
-    return { kind, before, pressed, waits, after };
+    const after = await signInUntil((f) => f.off === false && !f.words); if (prog === "codex") await picture("sign-3-signed-in.png");
+    return { kind, before, pressed, waits, keys, after };
   }));
   const good = out.every((o) => o.pressed && o.before.off === true && o.before.buttons.join() === "Sign in" && /sees no password, key or code/.test(o.before.words)
-    && o.waits.off === true && o.waits.buttons.join() === "Cancel,Use its own screen" && o.after.off === false && o.after.said && o.after.mark === 1);
+    && o.waits.off === true && o.waits.buttons.join() === "Cancel,Use its own screen" && o.keys === "Cancel" && o.after.off === false && o.after.said && o.after.mark === 1);
   return [good, JSON.stringify(out.map((o) => ({ ...o, before: { ...o.before, form: 0 }, waits: { ...o.waits, form: 0 }, after: { ...o.after, form: 0 } })))];
 });
 await test("signout: a sign-in that is cancelled or does not finish says so, offers it again, and its own screen lets Start on", async () => {
   const r = await withSignedOut("codex", "Codex", "Not logged in", async () => {
     await pressSignIn("Sign in"); await signInUntil((f) => /Waiting/.test(f.words));
-    await pressSignIn("Cancel"); const cancelled = await signInUntil((f) => /Cancelled/.test(f.words));
+    await pressSignIn("Cancel"); const cancelled = await signInUntil((f) => /Cancelled/.test(f.words)); await picture("sign-4-cancelled.png");
     writeFileSync(signInFile("codex", ".sign-in-goes"), "fail");
-    await pressSignIn("Sign in"); const failed = await signInUntil((f) => /did not finish/.test(f.words));
-    await pressSignIn("Use its own screen"); const own = await signInUntil((f) => f.off === false);
+    await pressSignIn("Sign in"); const failed = await signInUntil((f) => /did not finish/.test(f.words)); await picture("sign-5-did-not-finish.png");
+    await pressSignIn("Use its own screen"); const own = await signInUntil((f) => f.off === false); await picture("sign-6-own-screen.png");
     return { cancelled, failed, own };
   });
   return [r.cancelled.off === true && r.cancelled.buttons[0] === "Sign in" && r.failed.off === true && r.failed.buttons.join() === "Try again,Use its own screen"
@@ -2357,6 +2363,24 @@ await test("signparts: the button's words follow the sign-in, an agent gone is n
   return [/Refused, made up/.test(r.refused) && /did not say whether it worked/.test(r.unsaid) && !/Refused/.test(r.unsaid) && r.focus === "Use its own screen" && /on its own screen/.test(r.off) && /Use its own screen/.test(r.off)
     && /Starting/.test(r.starting) && /Cancel/.test(r.starting) && r.gone === 0 && r.now === 1 && /Waiting for you/.test(r.before) && r.after === r.before, JSON.stringify(r)];
 });
+// Signed in, and not yet asked anything: the plan's name is already known from the agent's own status,
+// and is said; how much of it is used is still unknown, and still said so.
+await test("planname: a signed-in agent's plan is named before its first report of use, in the hub and in Usage", async () => {
+  const r = {};
+  const tab = () => ev(`(() => { const t = document.querySelector('.tab[data-kind="Claude Code"]'); return t ? t.innerText.replace(/\\s+/g, ' ') : ''; })()`);
+  try {
+    await hubAt(1400, "?tab=" + encodeURIComponent("Claude Code")); r.before = await tab();
+    writeFileSync(signInFile("claude", ".sign-in"), '{"loggedIn": true, "authMethod": "claude.ai", "email": "someone@example.com", "subscriptionType": "max"}');
+    await ev(`fetch('teams?again=1', { cache: 'no-store' })`);
+    for (let i = 0; i < 60 && !/max plan/.test(r.tab || ""); i++) { await sleep(500); await send("Page.reload"); await sleep(2500); r.tab = await tab(); }
+    r.block = await ev(`(() => { const b = [...document.querySelectorAll('.ub')].find((x) => /Claude Code/.test(x.innerText)); return b ? b.innerText.replace(/\\s+/g, ' ') : ''; })()`);
+    r.who = /someone/.test(await ev(`document.documentElement.outerHTML`));
+    await picture("plan-named-hub.png");
+    await backToPage();
+    r.usage = await ev(`(async () => { window.__leaveHome(); const b = document.getElementById('plan'); b.click(); await new Promise((d) => setTimeout(d, 400)); const pop = document.getElementById('planpop'), t = pop ? pop.innerText.replace(/\\s+/g, ' ') : ''; b.click(); return t; })()`);
+  } finally { rmSync(signInFile("claude", ".sign-in"), { force: true }); await ev(`fetch('teams?again=1', { cache: 'no-store' })`); await backToPage(); }
+  return [/Plan: Unknown/.test(r.before) && /max plan, use not reported yet/.test(r.tab) && /Claude Code max/.test(r.block) && /Unknown Claude Code has not reported how much of its plan is used yet/.test(r.block) && !r.who && /max plan, use not reported yet/.test(r.usage), JSON.stringify(r)];
+});
 await test("signhub: in the hub a seat whose agent is not signed in has the button, and it starts that agent's sign-in", async () => {
   let r;
   try {
@@ -2365,10 +2389,10 @@ await test("signhub: in the hub a seat whose agent is not signed in has the butt
     await hubAt(1400, "?tab=" + encodeURIComponent("Claude Code"));
     const seat = () => ev(`(() => { const s = [...document.querySelectorAll('.seat')].find((x) => x.querySelector('.signin')); return s ? s.innerText : ''; })()`);
     const until = async (re) => { let t = ""; for (let i = 0; i < 60 && !re.test(t = await seat()); i++) await sleep(250); return t; };
-    const before = await until(/not signed in/);
+    const before = await until(/not signed in/); await picture("sign-7-hub-before.png");
     await ev(`(() => { [...document.querySelectorAll('.seat .signin button')].find((b) => b.textContent === 'Sign in').click(); })()`);
     const waits = await until(/Waiting for you in the browser/);
-    await picture("signin-hub.png");
+    await picture("sign-8-hub-waiting.png");
     writeFileSync(signInFile("claude", ".sign-in-goes"), "done");
     let left = 1; for (let i = 0; i < 60 && (left = await ev(`document.querySelectorAll('.seat .signin').length`)); i++) await sleep(250);
     r = { before, waits, left, said: await ev(`document.getElementById('said').textContent`) };
@@ -2450,7 +2474,8 @@ await test("model: Model in the header sends the agent's own model command; + Ad
 // Where new projects go, set on the page, sets that and nothing else; Home asks it while it is not set.
 await test("projhome: while where projects go is not set, Home asks it; setting it on the page sets it and starts nothing", async () => {
   await patched({ projects: { chosen: false } });
-  await ev(`document.getElementById('brand').click()`); await sleep(1000);
+  // Home is waited for, not given a second: on a busy machine it is drawn later than that.
+  for (let i = 0; i < 40 && !(await ev(`!!document.getElementById('start-input') && document.body.classList.contains('home')`)); i++) { await ev(`document.getElementById('brand').click()`); await sleep(250); }
   const folder = join(ROOT, "projects-two");
   const r = await ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); const out = { posts: [] };
     const st = document.getElementById('start'); out.asks = /Where do new projects go\\?/.test(st.innerText);

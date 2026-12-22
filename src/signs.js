@@ -234,6 +234,9 @@ window.LG_SIGNS = (() => {
   // Why a press started nothing is said in its place, until the next press or until that sign-in moves on.
   const signedOut = (k) => !!k && k.found && k.sign_in === "not signed in";
   const asking = new Set(), refused = new Map();
+  // The button the keyboard was on when a redraw began. One change can draw a place more than once, and
+  // the first drawing takes the button away: the last drawing is the one that has to give it back.
+  let held = null;
   function signIn(k, o) {
     const el = (tag, cls, words) => { const e = document.createElement(tag); e.className = cls; e.textContent = words; return e; };
     const box = el("div", "signin", ""); box.keep = "signin:" + k.name; box.setAttribute("role", "group"); box.setAttribute("aria-label", "Sign in to " + k.name);
@@ -245,10 +248,12 @@ window.LG_SIGNS = (() => {
     const start = () => { if (asking.has(k.name)) return; asking.add(k.name); refused.delete(k.name); o.redraw(); post("start"); };
     // A redraw does not take the keyboard away from someone using these buttons.
     const on = document.activeElement, from = on && on.closest(".signin");
-    if (from && from.keep === box.keep) queueMicrotask(() => {
+    if (from) { held = { keep: from.keep, words: on.textContent }; queueMicrotask(() => { held = null; }); }
+    const kept = held && held.keep === box.keep && held.words;
+    if (kept) queueMicrotask(() => {
       const now = document.activeElement;
       if (!box.isConnected || (now && now !== document.body)) return;
-      const all = [...box.querySelectorAll("button")], b = all.find((x) => x.textContent === on.textContent) || all[0];
+      const all = [...box.querySelectorAll("button")], b = all.find((x) => x.textContent === kept) || all[0];
       if (b) b.focus({ preventScroll: true });
     });
     const ownScreen = (act) => button("Use its own screen", "qui", act);

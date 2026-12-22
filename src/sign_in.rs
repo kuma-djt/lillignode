@@ -262,9 +262,9 @@ fn watch(jobs: &Jobs, ask: &AskStatus, a: &'static GuideAgent, turn: u64, within
 /// command started is its child, and ending the whole tree would close every
 /// window the person has in it.
 fn stop(mut child: Child, name: &str) {
+    let command = guide::AGENTS.iter().find(|a| a.name == name).map_or("", |a| a.command);
     #[cfg(windows)]
     {
-        let command = guide::AGENTS.iter().find(|a| a.name == name).map_or("", |a| a.command);
         // Ended first, so that it starts nothing after the look; its id is
         // not used again while `child` is held.
         let _ = child.kill();
@@ -272,7 +272,12 @@ fn stop(mut child: Child, name: &str) {
     }
     #[cfg(unix)]
     {
-        let _ = name;
+        // Looked for first: once a launcher has ended, nothing says which
+        // programs were its own. Each is known again by when it started.
+        let own: Vec<(u32, Option<u64>)> = own_processes(child.id(), command)
+            .into_iter()
+            .map(|id| (id, crate::seat_key::started(id)))
+            .collect();
         // Asked first: a launcher that can pass this on to the program it
         // runs, as npm's do, has the time to.
         if let Ok(pid) = i32::try_from(child.id()) {
@@ -285,6 +290,12 @@ fn stop(mut child: Child, name: &str) {
             std::thread::sleep(Duration::from_millis(25));
         }
         let _ = child.kill();
+        // A plain shell script passes nothing on: what it ran is ended here.
+        for (id, since) in own {
+            if since.is_some() && crate::seat_key::started(id) == since {
+                end_process(id);
+            }
+        }
     }
     let _ = child.wait();
 }
@@ -316,14 +327,20 @@ unsafe extern "system" fn window_closing(event: u32) -> i32 {
     0
 }
 
-/// Windows: the programs `pid` started that are the agent's own, as
-/// npm's `claude.cmd` starts `claude.exe`. Known by name, and by having
-/// started after the one that started them: an id can be used again.
-#[cfg(windows)]
+/// What a launcher is, by name, on this system.
+const LAUNCHERS: &[&str] =
+    if cfg!(windows) { &["cmd", "node"] } else { &["sh", "bash", "dash", "zsh", "node"] };
+
+/// The programs `pid` started that are the agent's own, as npm's
+/// `claude.cmd` starts `claude.exe` and a shell script starts `codex`. Known
+/// by name, and by having started after the one that started them: an id can
+/// be used again. A browser is neither a launcher nor the agent, so it stays.
 fn own_processes(pid: u32, command: &str) -> Vec<u32> {
     let all = crate::seat_key::processes();
     let ours = |exe: &str| {
-        ["cmd.exe", "node.exe", &format!("{command}.exe")].iter().any(|n| exe.eq_ignore_ascii_case(n))
+        let exe = exe.to_ascii_lowercase();
+        let exe = exe.strip_suffix(".exe").unwrap_or(&exe);
+        exe == command || LAUNCHERS.contains(&exe)
     };
     let mut found = vec![pid];
     let mut at = 0;
@@ -343,6 +360,14 @@ fn own_processes(pid: u32, command: &str) -> Vec<u32> {
         at += 1;
     }
     found.split_off(1)
+}
+
+#[cfg(unix)]
+fn end_process(pid: u32) {
+    if let Ok(pid) = i32::try_from(pid) {
+        // SAFETY: sends a signal; no memory is touched.
+        unsafe { libc::kill(pid, libc::SIGKILL) };
+    }
 }
 
 #[cfg(windows)]
@@ -518,31 +543,46 @@ mod tests {
         assert!(signs.handle(CODEX, "sign-out").is_err());
     }
 
-    /// Cancel ends the program an npm launcher runs, and leaves alone what
-    /// that program opened: here a `ping`, standing in for the browser.
-    #[cfg(windows)]
+    /// Cancel ends the program a launcher runs, an npm one or a plain shell
+    /// script, and leaves alone what that program opened: here a `ping` or a
+    /// `sleep`, standing in for the browser.
     #[test]
     fn cancel_ends_the_agents_own_programs_and_not_the_browser() {
-        // The outer cmd is the launcher; the inner one, the program; `ping`, the browser.
-        let signs = stand_in("cmd /C ping -n 30 127.0.0.1", &says(Some(NOT_SIGNED_IN)));
+        // The outer shell is the launcher; the inner one, the program; the last, the browser.
+        let (script, shell, opened) = if cfg!(windows) {
+            ("cmd /C ping -n 30 127.0.0.1", "cmd.exe", "PING.EXE")
+        } else {
+            ("sh -c 'sleep 30; true'; true", "sh", "sleep")
+        };
+        let signs = stand_in(script, &says(Some(NOT_SIGNED_IN)));
         signs.handle(CODEX, "start").unwrap();
         let first = locked(&signs.jobs)[CODEX].child.as_ref().unwrap().id();
         let child_of = |up: u32, exe: &str| {
             let end = Instant::now() + Duration::from_secs(20);
             loop {
                 let all = crate::seat_key::processes();
-                if let Some(p) = all.iter().find(|p| p.1 == up && p.2.eq_ignore_ascii_case(exe)) {
+                // A Mac's `sh` hands over to another shell, and is listed under that one's name.
+                let named =
+                    |name: &str| name.eq_ignore_ascii_case(exe) || (exe == "sh" && LAUNCHERS.contains(&name));
+                if let Some(p) = all.iter().find(|p| p.1 == up && named(&p.2)) {
                     return p.0;
                 }
                 assert!(Instant::now() < end, "{exe} never started");
                 std::thread::sleep(Duration::from_millis(20));
             }
         };
-        let program = child_of(first, "cmd.exe");
-        let browser = child_of(program, "PING.EXE");
+        let program = child_of(first, shell);
+        let browser = child_of(program, opened);
         signs.handle(CODEX, "cancel").unwrap();
-        std::thread::sleep(Duration::from_millis(300));
-        let alive: Vec<u32> = crate::seat_key::processes().into_iter().map(|p| p.0).collect();
+        // An ended program stays listed until the system has cleared it away.
+        let end = Instant::now() + Duration::from_secs(5);
+        let alive = loop {
+            let alive: Vec<u32> = crate::seat_key::processes().into_iter().map(|p| p.0).collect();
+            if !alive.contains(&program) || Instant::now() >= end {
+                break alive;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        };
         let browser_lives = alive.contains(&browser);
         end_process(browser);
         assert!(!alive.contains(&first) && !alive.contains(&program), "its own programs end");
