@@ -5967,7 +5967,10 @@ mod tests {
         e.ws.send_to_focused(b"half a thou");
         sent.borrow_mut().clear();
         let said = e.handoff_act(&id, &check, "approve", now).unwrap();
-        assert!(said.contains("once you finish the line you are typing there, or leave it for a minute"), "{said}");
+        assert!(
+            said.contains("once you finish the line you are typing there, or leave it for a minute"),
+            "{said}"
+        );
         e.tend_handoffs(now, std::time::Instant::now());
         assert!(matches!(card_of(&e, &id).state, CardState::Held { .. }), "{:?}", card_of(&e, &id).state);
         assert!(got(&sent).is_empty(), "nothing typed into the person's line");
