@@ -2582,7 +2582,7 @@ impl<B: AgentBackend> Engine<B> {
                 };
                 card.state = CardState::Held { agent: agent.number() };
                 let when = if line_there {
-                    format!("It goes to {} once the line you are typing there is finished.", card.to)
+                    format!("It goes to {} once you finish the line you are typing there, or leave it for a minute.", card.to)
                 } else {
                     format!("Sending to {}.", card.to)
                 };
@@ -2652,8 +2652,8 @@ impl<B: AgentBackend> Engine<B> {
             return Ok(said);
         }
         let told = match action {
-            "approve" if line_there => Some(format!("The person approved your hand-off to {to}. It is typed to {to} once they finish a line they are typing there.")),
-            "approve" => Some(format!("The person approved your hand-off to {to}. It is being typed to {to} now.")),
+            "approve" if line_there => Some(format!("The person approved your hand-off to {to}. It goes to {to} after a line they are typing there.")),
+            "approve" => Some(format!("The person approved your hand-off to {to}. Lillignode sends it to {to} next; if it cannot, the person is shown why.")),
             "undo" => Some(format!("The person undid your hand-off to {to}. Nothing was sent to {to}.")),
             "hold" => Some(format!("The person put your hand-off to {to} on hold. Nothing was sent to {to} yet.")),
             "revise" => Some(format!("The person revised the words of your hand-off to {to}; a new card with their words replaces it. Nothing was sent yet.")),
@@ -5967,7 +5967,7 @@ mod tests {
         e.ws.send_to_focused(b"half a thou");
         sent.borrow_mut().clear();
         let said = e.handoff_act(&id, &check, "approve", now).unwrap();
-        assert!(said.contains("once the line you are typing there is finished"), "{said}");
+        assert!(said.contains("once you finish the line you are typing there, or leave it for a minute"), "{said}");
         e.tend_handoffs(now, std::time::Instant::now());
         assert!(matches!(card_of(&e, &id).state, CardState::Held { .. }), "{:?}", card_of(&e, &id).state);
         assert!(got(&sent).is_empty(), "nothing typed into the person's line");

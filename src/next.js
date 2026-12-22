@@ -3739,11 +3739,11 @@
       const sp = ready(file);
       if (!sp || RM.matches || !gnomes.on || !fromEl || !toEl || !sp.stamps[stamp]) return;
       const g = sp.stamps[stamp].rows, col = colours(sp, document.body);
-      const cv = document.createElement("canvas"), dpr = Math.max(1, Math.round(devicePixelRatio || 1)), px = scale * dpr;
-      cv.width = g[0].length * px; cv.height = g.length * px;
+      const cv = document.createElement("canvas"), dpr = Math.max(1, Math.round(devicePixelRatio || 1)), dot = scale * dpr;
+      cv.width = g[0].length * dot; cv.height = g.length * dot;
       Object.assign(cv.style, { position: "fixed", left: 0, top: 0, width: g[0].length * scale + "px", height: g.length * scale + "px", pointerEvents: "none", zIndex: 50 });
       const ctx = cv.getContext("2d");
-      g.forEach((r, y) => [...r].forEach((ch, x) => { if (ch !== "." && col[ch]) { ctx.fillStyle = col[ch]; ctx.fillRect(x * px, y * px, px, px); } }));
+      g.forEach((r, y) => [...r].forEach((ch, x) => { if (ch !== "." && col[ch]) { ctx.fillStyle = col[ch]; ctx.fillRect(x * dot, y * dot, dot, dot); } }));
       document.body.appendChild(cv);
       const a = fromEl.getBoundingClientRect(), b = toEl.getBoundingClientRect();
       const p0 = [Math.round(px(a.left + a.width / 2)), Math.round(px(a.top + a.height / 2))], p1 = [Math.round(px(b.left + b.width / 2)), Math.round(px(b.top + b.height / 2))];
@@ -3804,15 +3804,16 @@
     if (!$("start").hidden) scene.drawScreen();
   }
 
-  // The hand-off pass: a card the person has just approved (it waits its ten seconds, held). The
+  // The hand-off pass: a card whose words have just gone to the agent it names. The
   // sender's gnome passes the paper, it crosses above the page, and the receiver's gnome takes it;
-  // then each goes back to what its own report says. Cards held when the page opened do not play.
-  const passSeen = new Map();
+  // then each goes back to what its own report says. Cards sent before the page opened do not play.
+  const passSeen = new Set();
   let passSeeded = false;
   function handoffPass() {
     for (const c of state.handoffs ? state.handoffs.cards : []) {
-      const was = passSeen.get(c.id); passSeen.set(c.id, c.state);
-      if (!passSeeded || c.state !== "held" || was === "held") continue;
+      if (!/^sen(ding|t)$/.test(c.state) || passSeen.has(c.id)) continue;
+      passSeen.add(c.id);
+      if (!passSeeded) continue;
       const from = state.agents.find((x) => c.from && (x.label === c.from || x.name === c.from || c.from.startsWith(x.name + " (")));
       const to = state.agents.find((x) => x.label === c.to_label || x.name === c.to);
       const fe = from && tileEls.get(from.key), te = to && tileEls.get(to.key);
