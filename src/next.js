@@ -20,7 +20,7 @@
     const done = () => { if (!el.getAnimations().some((a) => a.playState === "running")) { el.classList.remove(cls); el.removeEventListener("animationend", done); } };
     el.addEventListener("animationend", done);
   };
-  const { C, SIGN, WORD, PROG, HAT, MARK, progOf, progOfRuns, progOfName, stateOf, useKinds, kindOf: rowOf, kindNamed, kindList, runsOf, modelWord, keep: keepEls, flow } = window.LG_SIGNS;
+  const { C, SIGN, WORD, PROG, HAT, MARK, progOf, progOfRuns, progOfName, stateOf, useKinds, kindOf: rowOf, kindNamed, kindList, runsOf, modelWord, keep: keepEls, flow, signedOut, signIn, signInEvery, newlyIn } = window.LG_SIGNS;
 
   function sign(s) { const e = h("span", "sg" + (s === "work" ? " work" : s === "start" ? " start" : "")); e.title = WORD[s]; e.append(svg(SIGN[s])); return e; }
   // A project is its full folder path, never its last name: two folders called "work" are two projects.
@@ -1920,8 +1920,8 @@
     const scope = here || "*";
     const asking = state ? state.agents.filter((a) => a.running && a.needs_you && agentIn(a, scope)) : [];
     const lead = workFor !== null && state ? state.agents.find((x) => x.key === workFor) : null;
-    const signedOut = state ? state.agents.filter((a) => a.running && agentIn(a, scope) && kindOf(a).sign_in === "not signed in") : [];
-    const sign = JSON.stringify([here, rightTab, signedOut.map((a) => a.key), asking.map((a) => [a.key, a.name, a.lead, a.question, a.words]), state && state.handoffs, state && state.crew_talk, board, live, seenRecs && seenRecs.size, [...personAsked], [...heldHere], revising, boardSaid, ages, [...answering], workFor, lead && state.agents.map((x) => [x.key, x.state, x.words, x.helper_of, x.asked]), setupFor, !!setupNew, setupJustSaved]);
+    const toSignIn = state ? state.agents.filter((a) => a.running && agentIn(a, scope) && signedOut(kindOf(a))) : [];
+    const sign = JSON.stringify([here, rightTab, toSignIn.length && signTurn, toSignIn.map((a) => a.key), asking.map((a) => [a.key, a.name, a.lead, a.question, a.words]), state && state.handoffs, state && state.crew_talk, board, live, seenRecs && seenRecs.size, [...personAsked], [...heldHere], revising, boardSaid, ages, [...answering], workFor, lead && state.agents.map((x) => [x.key, x.state, x.words, x.helper_of, x.asked]), setupFor, !!setupNew, setupJustSaved]);
     if (sign === boardSign) return;
     boardSign = sign;
     // Where the keyboard is: its card, and the button in it, to find again if that card is made anew.
@@ -1932,7 +1932,7 @@
     // its buttons act on, so a card is kept only while that is the same too.
     const out = [];
     const add = (el, data) => { if (data !== undefined) el.keepData = JSON.stringify(data); out.push(el); };
-    const main = drawCards(add, scope, asking, lead, signedOut);
+    const main = drawCards(add, scope, asking, lead, toSignIn);
     // Another view of the Board (its Done, a lead's work, a setup, another project): it fades in in place
     // of the last, tabs kept. Within one view, a card that goes fades out where it was and the cards the
     // change moved slide to their places.
@@ -1975,7 +1975,7 @@
   }
   // The Board's parts, in order, each given to `add` with the data it acts on, from what drawBoard
   // read. True for the Board itself, false for a setup, a lead's work or Done.
-  function drawCards(add, scope, asking, lead, signedOut) {
+  function drawCards(add, scope, asking, lead, toSignIn) {
     // Tabs, while a lead's work or a setup is open: the Board with its count, and that tab, closable.
     if (setupFor !== null && !lead) {
       const tabs = h("div", "rtabs"); tabs.setAttribute("role", "tablist");
@@ -2024,7 +2024,7 @@
     // Told apart by form, not by headings: a decide card has its "!", a to-do a circle, a note a dot.
     // First, each agent that needs you: its own question, as a card. One card per agent, as the header counts them.
     for (const a of asking) add(questionCard(a), [a.key, a.name, a.label, a.lead, a.question, a.words, a.needs, answering.has(a.key)]);
-    for (const a of signedOut) add(signInCard(a), a.key);
+    for (const a of toSignIn) add(signInCard(a), a.key);
     // Crew talk: a held talk's card, then the project's talk with its Pause, always on screen.
     const talkHeld = (c) => c.extra && c.extra.crew_talk && c.state === "waiting";
     const talking = !!(state && state.crew_talk && state.handoffs);
@@ -2053,20 +2053,15 @@
   // Its own options, word for word, as buttons; a press types that option's key to that agent,
   // only if it still shows the same question. Its plain Yes is the marked choice. Options that
   // could not be read with certainty are not guessed at: the card offers to open the agent.
-  // An agent whose program is not signed in: said plainly, and where its kind has a sign-in command, one
-  // button that types it in its pane and brings it forward, where the sign-in goes on.
+  // An agent whose program is not signed in: said plainly, with the Sign in button. Its own screen is the
+  // other way: brought forward, with its own sign-in command typed there where its kind has one.
   function signInCard(a) {
     const card = h("div", "card"); card.dataset.id = "s:" + a.key;
     const ti = h("div", "ti"); ti.append(h("span", "", a.name + " is not signed in"));
     const who = h("div", "who"); who.append(ico(progOf(a), a.lead), h("span", "", a.label));
     card.append(ti, who);
     const login = rowOf(a).login;
-    if (login) {
-      card.append(h("p", "d", a.kind_name + " has no account to work with yet. Sign in, and it can work."));
-      const acts = h("div", "acts");
-      acts.append(btn("Sign in", "pri", () => { send(a.key, login, false); choose(a.key); }, state && state.typing ? "" : "This page cannot type to your agents."));
-      card.append(acts);
-    } else card.append(h("p", "d", a.kind_name + " has no account to work with. Sign in to it in a terminal; this card goes by itself once you have."));
+    card.append(...signInParts([a.kind_name], () => { if (login && state.typing) send(a.key, login, false); choose(a.key); }));
     return card;
   }
   function questionCard(a) {
@@ -2548,20 +2543,53 @@
   }
   // While an agent says it is not signed in, it is asked again, and at once when the person comes back to the
   // page: signing in elsewhere turns Start on by itself. Nothing typed is redrawn.
-  const signIns = () => JSON.stringify(((teams && teams.agents) || []).map((k) => [k.name, k.sign_in]));
+  const signIns = () => JSON.stringify(((teams && teams.agents) || []).map((k) => [k.name, k.sign_in, k.signing_in]));
+  // Those that became signed in while this page was open: said where their button was.
+  const cameIn = new Set();
+  let soughtAt = 0;
   function seekSignIn() {
-    if (document.hidden || !state || lostAt !== null || !((teams && teams.agents) || []).some((k) => k.sign_in === "not signed in")) return;
+    if (document.hidden || !state || lostAt !== null || !signInEvery(teams && teams.agents)) return Promise.resolve();
+    soughtAt = Date.now();
     const before = teams, was = signIns();
-    readTeams().then(() => {
+    return readTeams().then(() => {
       if (!teams) { teams = before; return; }
-      if (signIns() === was) return;
-      draw(); drawGoLine();
-      if (np && !np.typing) refreshForm();
-      const adder = $("adder"); if (adder && adder.check) adder.check();
+      for (const name of newlyIn(before.agents, teams.agents)) { cameIn.add(name); said(name + " is signed in." + (state.agents.some((a) => a.running && a.kind_name === name) ? " One already open may need starting again to use it." : "")); }
+      if (signIns() !== was) showSignIns();
     });
   }
-  setInterval(seekSignIn, 4000);
+  setInterval(() => { if (Date.now() - soughtAt >= signInEvery(teams && teams.agents)) seekSignIn(); }, 500);
   addEventListener("focus", seekSignIn);
+  // Everywhere the page speaks of signing in, drawn again.
+  let signTurn = 0; // the cards are drawn again when this changes
+  function showSignIns() {
+    signTurn++; draw(); drawGoLine();
+    if (np && !np.typing) refreshForm();
+    const adder = $("adder"); if (adder && adder.check) adder.check();
+    for (const box of document.querySelectorAll(".signbox")) box.fill();
+  }
+  // The Sign in button for each of these kinds that is not signed in. `own` starts the agent as it is, so
+  // that it asks on its own screen.
+  function signInParts(kinds, own) {
+    return [...new Set(kinds)].map((name) => (teams && teams.agents || []).find((k) => k.name === name)).filter(signedOut)
+      .map((k) => signIn(k, { token: teams.signing_in, own: own && (() => own(k.name)), redraw: showSignIns, changed: () => readTeams().then(showSignIns) }));
+  }
+  // Those of a crew being set up, or of the one kind chosen. A kind the person takes to its own screen is
+  // no longer waited for: it starts signed out, and asks there.
+  function crewSignIns(crew, kinds = crew.members.map((m) => m.kind)) {
+    const own = crew.own = crew.own || new Set();
+    const now = (name) => (teams && teams.agents || []).find((k) => k.name === name);
+    const parts = signInParts(kinds.filter((k) => !own.has(k)), (name) => { own.add(name); showSignIns(); });
+    for (const name of own) if (kinds.includes(name) && signedOut(now(name))) parts.push(h("p", "d", "Once started, " + name + " asks you to sign in on its own screen."));
+    for (const name of cameIn) if (kinds.includes(name) && !signedOut(now(name))) parts.push(h("p", "d", name + " is signed in."));
+    return parts;
+  }
+  // A place that holds them, drawn again as they change, with the keyboard kept in it.
+  function signBox(parts) {
+    const box = h("div", "signbox");
+    box.fill = () => { const had = box.contains(document.activeElement); box.replaceChildren(...parts()); const b = had && box.querySelector("button"); if (b) b.focus(); };
+    box.fill();
+    return box;
+  }
   // Home. With a setup's name, it opens at that setup's row, marked and focused.
   function openStart(setupName) { np = null; showHome(setupName); }
   function showHome(setupName) {
@@ -2765,7 +2793,9 @@
     gl.append(h("span", "grow"), more);
     const why = (c && (c.problem || (c.exists ? "There is already a folder of that name: Enter opens the form." : ""))) || trouble;
     if (why) gl.append(h("p", "bad", why));
-    else if (!(teams && teams.starting)) gl.append(h("p", "bad", "This page may not start projects: \"page_can_start\" is off in Lillignode's settings."));
+    gl.append(...crewSignIns(quick));
+    if (why) return;
+    if (!(teams && teams.starting)) gl.append(h("p", "bad", "This page may not start projects: \"page_can_start\" is off in Lillignode's settings."));
   }
 
   // ---------- New project (pass 11): a name and Start; everything else under More ----------
@@ -2874,7 +2904,7 @@
     for (const m of np.members) {
       const k = known.find((x) => x.name === m.kind);
       if (!k || !k.found) return m.kind + " was not found on this machine. Pick another agent under More.";
-      if (k.sign_in === "not signed in") return m.kind + " is not signed in. Sign in to it in a terminal (" + (shortOf(m.kind) || m.kind) + "); this turns on by itself once you have.";
+      if (signedOut(k) && !(np.own && np.own.has(m.kind))) return m.kind + " is not signed in. Start turns on by itself once it is.";
     }
     const seen = new Set(), open = openNames();
     for (const m of np.members) {
@@ -2913,6 +2943,8 @@
     form.append(lab, name, ui.where);
     ui.starts = h("div", "f-starts");
     form.append(ui.starts);
+    const crew = np; ui.sign = signBox(() => crewSignIns(crew));
+    form.append(ui.sign);
     if (np.more) form.append(moreBody());
     const acts = h("div", "f-acts");
     ui.start = btn("Start", "pri", startProject);
@@ -3050,6 +3082,7 @@
     ui.starts.append(mb);
     if (trouble && np.members.length) { const t = h("p", "bad starts-why", trouble); ui.starts.after(t); const old = ui.starts.parentNode.querySelectorAll(".starts-why"); if (old.length > 1) old[0].remove(); }
     else { const old = ui.starts.parentNode && ui.starts.parentNode.querySelector(".starts-why"); if (old) old.remove(); }
+    ui.sign.fill();
     const may = teams && teams.starting ? "" : "This page may not start projects: \"page_can_start\" is off in Lillignode's settings.";
     const why = may || trouble || (problem === "checking" ? "" : problem);
     ui.start.hidden = !shownStart;
@@ -3201,12 +3234,12 @@
         });
       });
       acts.append(add, btn("Cancel", "qui", close));
-      pop.append(acts, why);
+      pop.append(signBox(() => crewSignIns(form, [form.kind])), acts, why);
       const problem = () => {
         if (!teams || !teams.starting) return "This page may not start agents: \"page_can_start\" is off in Lillignode's settings.";
         if (!form.kind) return "No agent was found on this machine.";
         const k = (teams.agents || []).find((x) => x.name === form.kind);
-        if (k && k.sign_in === "not signed in") return form.kind + " is not signed in. Sign in to it in a terminal; this turns on by itself once you have.";
+        if (signedOut(k) && !(form.own && form.own.has(form.kind))) return form.kind + " is not signed in. This turns on by itself once it is.";
         const n = form.name.trim();
         if (!NAME_OK.test(n)) return "A name starts with a letter or digit, then letters, digits, spaces, - _ or . (32 at most).";
         if (openNames().has(n.toLowerCase())) return "An agent named \"" + n + "\" is already open.";
@@ -3260,7 +3293,7 @@
 
   // ---------- setting up an agent that is not on this machine ----------
   // What it is, its maker's own install line and instructions, where signing in happens, and Check
-  // again. Lillignode installs nothing and handles no sign-in. Check again asks Lillignode to read
+  // again, with its Sign in button once it is found. Check again asks Lillignode to read
   // PATH as a new terminal would get it, then look again; once found, `found(name)` is called.
   function agentSetupPanel(k, found, leave) {
     const box = h("div", "agent-setup"); box.setAttribute("role", "region"); box.setAttribute("aria-label", "Set up " + k.name);
@@ -3332,6 +3365,8 @@
         } else r.append(h("p", "d", "It has no command that says whether you are signed in. Start it once and it asks."));
         if (!(c.signed_in && c.signed_in.ok)) r.append(h("p", "d", (last && last.sign_in) || ("You sign in inside " + k.name + " itself, the first time you start it.")));
         r.append(btn("Back, with " + k.name, "pri", () => { fetch("teams?again=1", { cache: "no-store" }).then((a) => a.json()).then((t) => { teams = t; }).catch(() => {}).finally(() => found(k.name)); }));
+        // Its Sign in button, once its own word on that has been read again.
+        readTeams().then(() => { if (r.isConnected) r.insertBefore(signBox(() => signInParts([k.name])), r.lastChild); });
         said(k.name + " was found.");
         result.replaceChildren(r);
       }).catch(() => { result.replaceChildren(h("p", "su-bad", "Lillignode did not answer, so nothing was looked for. Try again in a moment.")); });
@@ -3408,7 +3443,7 @@
       const rl = h("div", "li"); rl.append(h("span", "", "Rules"), h("span", "d v", "no options of its own; its own settings decide what it asks")); sg.append(rl);
       sheet.append(sg);
       // What adding it uses, said plainly (Part B).
-      if (form.kind) sheet.append(h("p", "d", usedLine(form.kind)));
+      if (form.kind) sheet.append(h("p", "d", usedLine(form.kind)), signBox(() => signInParts([form.kind])));
       const acts = h("div", "acts"); const why = h("p", "why");
       const go = btn("Add to crew", "pri", () => {
         const p = problem(); if (p) { why.textContent = p; return; }
@@ -3464,7 +3499,7 @@
     // starts, and who leads. Everything else is under Details, closed.
     const kinds = new Map();
     for (const a of agents) { const prog = programOf(a.runs) !== "?" ? programOf(a.runs) : a.label; kinds.set(prog, (kinds.get(prog) || 0) + 1); }
-    for (const [prog, n] of kinds) sheet.append(h("p", "", whoLine(prog, n)));
+    for (const [prog, n] of kinds) sheet.append(h("p", "", whoLine(prog, n)), signBox(() => signInParts([prog])));
     // Already running in its folder: not started again.
     const running = (a) => state && state.agents.some((x) => x.running && x.label === a.label);
     // A crew running where this would start: said, and nothing starts until the person chooses to add to it.

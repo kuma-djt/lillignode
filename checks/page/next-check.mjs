@@ -2239,23 +2239,116 @@ await test("plan: the agent's header says its plan, marks per-use billing with t
   return [good, JSON.stringify({ one, two })];
 });
 
-// A signed-out agent's card says so, and its one button types the agent's own sign-in command.
-await test("signin: a signed-out agent's card says so, and its one button sends its login command and brings it forward", async () => {
-  await patched({ kinds: { "Claude Code": { sign_in: "not signed in" } } });
+// A signed-out agent's card says so, with its Sign in button; its own screen is the other way, where the
+// agent's own sign-in command is typed.
+await test("signin: a signed-out agent's card has Sign in, and its own screen as the way out when that did not finish", async () => {
+  await patched({ kinds: { "Claude Code": { sign_in: "not signed in", signing_in: "not-finished" } } });
   await openProj(keyOf("w2"));
   const r = await ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); const out = { sent: [] };
     document.body.classList.add('view-board');
     const card = [...document.querySelectorAll('#board .card')].find((c) => /tr/.test(c.textContent) && /not signed in/i.test(c.textContent));
     if (!card) { out.none = document.getElementById('board').innerText.slice(0, 300); return out; }
     out.text = card.innerText; out.buttons = [...card.querySelectorAll('button')].map((b) => b.textContent);
-    const real = window.fetch; window.fetch = (u, o) => { if (u === 'send') { const b = JSON.parse(o.body); if (!b.opened) out.sent.push(b); else out.opened = b.agent; return Promise.resolve(new Response(JSON.stringify({ outcome: 'sent', words: 'Sent.' }))); } return real(u, o); };
-    card.querySelector('button').click(); await wait(600); window.fetch = real;
+    const real = window.fetch; window.fetch = (u, o) => { if (u === 'send') { const b = JSON.parse(o.body); if (!b.opened) out.sent.push(b); return Promise.resolve(new Response(JSON.stringify({ outcome: 'sent', words: 'Sent.' }))); } return real(u, o); };
+    // A press that starts nothing says why on the card: the stand-in says it is signed in.
+    const now = () => [...document.querySelectorAll('#board .card .signin')].map((c) => c.innerText).join(' ');
+    [...card.querySelectorAll('button')].find((b) => b.textContent === 'Try again').click();
+    for (let i = 0; i < 40 && !/nothing was started/.test(out.refused = now()); i++) await wait(150);
+    [...document.querySelectorAll('#board .card .signin button')].find((b) => b.textContent === 'Use its own screen').click(); await wait(600); window.fetch = real;
     const s = await (await fetch('state', { cache: 'no-store' })).json(); const tr = s.state.agents.find((a) => a.name === 'tr');
     out.trKey = tr.key; out.shown = (document.querySelector('#chead .nm') || {}).textContent;
     document.body.classList.remove('view-board'); return out; })()`);
   const sent = (r.sent || [])[0] || {};
   // Text and Enter-alone together is refused by Lillignode: the button sends text only.
-  return [(r.buttons || []).length === 1 && sent.text === "/login" && !sent.enter && sent.agent === r.trKey && r.shown === "tr", JSON.stringify(r)];
+  return [(r.buttons || []).join() === "Try again,Use its own screen" && /did not finish/.test(r.text) && /nothing was started/.test(r.refused) && sent.text === "/login" && !sent.enter && sent.agent === r.trKey && r.shown === "tr", JSON.stringify(r)];
+});
+
+// The Sign in button starts the agent's own sign-in, for real, with a stand-in as the agent: the button, the
+// words for each state, Start turning on by itself, and nothing the sign-in printed anywhere.
+const signInFile = (prog, what) => join(ROOT, "bin", prog + what);
+const signInForm = () => ev(`(() => { const st = document.getElementById('start'), b = [...st.querySelectorAll('.f-acts button')].find((x) => /^Start/.test(x.textContent.trim())), box = st.querySelector('.nform .signin');
+  return { off: b ? b.disabled : null, words: box ? box.innerText : '', buttons: box ? [...box.querySelectorAll('button')].map((x) => x.textContent) : [], form: st.innerText, said: /is signed in\\.(\\n|$)/.test(st.innerText), mark: window.__mark || 0 }; })()`);
+const pressSignIn = (words) => ev(`(() => { const b = [...document.querySelectorAll('#start .nform .signin button')].find((x) => x.textContent === ${JSON.stringify(words)}); if (b) b.click(); return !!b; })()`);
+const signInUntil = async (ok) => { let f; for (let i = 0; i < 80 && !ok(f = await signInForm()); i++) await sleep(250); return f; };
+// The New project form with one kind of agent, which says it is not signed in; then put back as it was.
+const withSignedOut = async (prog, kind, notIn, body) => {
+  try {
+    writeFileSync(signInFile(prog, ".sign-in"), notIn);
+    const word = () => ev(`fetch('teams?again=1', { cache: 'no-store' }).then((r) => r.json()).then((t) => (t.agents.find((k) => k.name === ${JSON.stringify(kind)}) || {}).sign_in)`);
+    for (let i = 0; i < 60 && (await word()) !== "not signed in"; i++) await sleep(250);
+    await ev(`(() => { localStorage.setItem('lillignode.last-crew', JSON.stringify([${JSON.stringify(kind)}])); })()`);
+    await patched({});
+    await ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)), st = document.getElementById('start'); window.__mark = 1;
+      document.getElementById('brand').click(); await wait(900);
+      const box = document.getElementById('start-input'); box.value = 'Tidy the notes'; box.dispatchEvent(new Event('input')); await wait(900);
+      [...st.querySelectorAll('.goline button')].find((b) => b.textContent.trim() === 'More').click(); await wait(900); })()`);
+    return await body();
+  } finally {
+    await ev(`fetch('teams').then((r) => r.json()).then((t) => fetch('signin', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: t.signing_in, agent: ${JSON.stringify(kind)}, action: 'cancel' }) })).then(() => 1).catch(() => 0)`);
+    for (const what of [".sign-in", ".sign-in-goes"]) rmSync(signInFile(prog, what), { force: true });
+    await ev(`(() => { localStorage.removeItem('lillignode.last-crew'); const b = [...document.querySelectorAll('#start button')].find((x) => /Projects$/.test(x.textContent.trim())); if (b) b.click(); window.__leaveHome(); })()`);
+  }
+};
+const SIGNED_OUT = [["claude", "Claude Code", '{"loggedIn": false}'], ["codex", "Codex", "Not logged in"], ["grok", "Grok Build", "You are not authenticated."]];
+await test("signhere: Sign in runs each agent's own sign-in, says it waits in the browser, and turns Start on by itself", async () => {
+  const out = [];
+  for (const [prog, kind, notIn] of SIGNED_OUT) out.push(await withSignedOut(prog, kind, notIn, async () => {
+    const before = await signInForm(), pressed = await pressSignIn("Sign in");
+    const waits = await signInUntil((f) => /Waiting for you in the browser/.test(f.words));
+    if (prog === "codex") await picture("signin-waiting.png");
+    writeFileSync(signInFile(prog, ".sign-in-goes"), "done");
+    const after = await signInUntil((f) => f.off === false && !f.words);
+    return { kind, before, pressed, waits, after };
+  }));
+  const good = out.every((o) => o.pressed && o.before.off === true && o.before.buttons.join() === "Sign in" && /sees no password, key or code/.test(o.before.words)
+    && o.waits.off === true && o.waits.buttons.join() === "Cancel,Use its own screen" && o.after.off === false && o.after.said && o.after.mark === 1);
+  return [good, JSON.stringify(out.map((o) => ({ ...o, before: { ...o.before, form: 0 }, waits: { ...o.waits, form: 0 }, after: { ...o.after, form: 0 } })))];
+});
+await test("signout: a sign-in that is cancelled or does not finish says so, offers it again, and its own screen lets Start on", async () => {
+  const r = await withSignedOut("codex", "Codex", "Not logged in", async () => {
+    await pressSignIn("Sign in"); await signInUntil((f) => /Waiting/.test(f.words));
+    await pressSignIn("Cancel"); const cancelled = await signInUntil((f) => /Cancelled/.test(f.words));
+    writeFileSync(signInFile("codex", ".sign-in-goes"), "fail");
+    await pressSignIn("Sign in"); const failed = await signInUntil((f) => /did not finish/.test(f.words));
+    await pressSignIn("Use its own screen"); const own = await signInUntil((f) => f.off === false);
+    return { cancelled, failed, own };
+  });
+  return [r.cancelled.off === true && r.cancelled.buttons[0] === "Sign in" && r.failed.off === true && r.failed.buttons.join() === "Try again,Use its own screen"
+    && r.own.off === false && /asks you to sign in on its own screen/.test(r.own.form), JSON.stringify(r)];
+});
+await test("signsafe: an agent that is signed in is never signed in again, and what a sign-in prints is kept nowhere", async () => {
+  // Signed in elsewhere since the page last looked: the press is refused, and the sign-in that works stays.
+  const r = await withSignedOut("codex", "Codex", "Not logged in", async () => {
+    const page = await ev(`(async () => { const t = await (await fetch('teams')).json(); const post = (token, agent, action) => fetch('signin', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token, agent, action }) }).then(async (r) => [r.status, await r.text()]);
+      return { wrong: await post('nope', 'Codex', 'start'), typed: await post(t.signing_in, 'Codex', 'sign-out'), start: await post(t.signing_in, 'Codex', 'start'), twice: await post(t.signing_in, 'Codex', 'start'), cancel: await post(t.signing_in, 'Codex', 'cancel') }; })()`);
+    writeFileSync(signInFile("codex", ".sign-in"), "Logged in using ChatGPT");
+    const again = await ev(`(async () => { const t = await (await fetch('teams')).json(); const r = await fetch('signin', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: t.signing_in, agent: 'Codex', action: 'start' }) }); return [r.status, await r.text()]; })()`);
+    return { page, again, seen: await ev(`(async () => JSON.stringify([await (await fetch('teams')).text(), await (await fetch('state')).text(), document.documentElement.outerHTML]))()`) };
+  });
+  // A file Lillignode holds locked cannot be read here, and may only be one of its locks.
+  const found = [], locked = [];
+  const look = (dir) => { for (const e of readdirSync(dir, { withFileTypes: true })) { const p = join(dir, e.name); if (e.isDirectory()) look(p); else { let words; try { words = readFileSync(p, "latin1"); } catch { locked.push(e.name); continue; } if (/STANDIN-(LINK-SECRET|CODE|ACCOUNT)/.test(words)) found.push(p); } } };
+  look(STATE);
+  return [r.page.wrong[0] === 403 && r.page.typed[0] === 409 && r.page.start[0] === 200 && r.page.twice[0] === 409 && r.page.cancel[0] === 200 && r.again[0] === 409 && /signed in already/.test(r.again[1])
+    && !found.length && locked.every((n) => /lock/.test(n)) && !/STANDIN-(LINK-SECRET|CODE|ACCOUNT)/.test(r.seen), JSON.stringify({ page: r.page, again: r.again, found, locked })];
+});
+await test("signhub: in the hub a seat whose agent is not signed in has the button, and it starts that agent's sign-in", async () => {
+  let r;
+  try {
+    writeFileSync(signInFile("claude", ".sign-in"), '{"loggedIn": false}');
+    for (let i = 0; i < 60 && !(await ev(`fetch('teams?again=1').then((r) => r.json()).then((t) => t.agents[0].sign_in === 'not signed in')`)); i++) await sleep(250);
+    await hubAt(1400, "?tab=" + encodeURIComponent("Claude Code"));
+    const seat = () => ev(`(() => { const s = [...document.querySelectorAll('.seat')].find((x) => x.querySelector('.signin')); return s ? s.innerText : ''; })()`);
+    const until = async (re) => { let t = ""; for (let i = 0; i < 60 && !re.test(t = await seat()); i++) await sleep(250); return t; };
+    const before = await until(/not signed in/);
+    await ev(`(() => { [...document.querySelectorAll('.seat .signin button')].find((b) => b.textContent === 'Sign in').click(); })()`);
+    const waits = await until(/Waiting for you in the browser/);
+    await picture("signin-hub.png");
+    writeFileSync(signInFile("claude", ".sign-in-goes"), "done");
+    let left = 1; for (let i = 0; i < 60 && (left = await ev(`document.querySelectorAll('.seat .signin').length`)); i++) await sleep(250);
+    r = { before, waits, left, said: await ev(`document.getElementById('said').textContent`) };
+  } finally { for (const what of [".sign-in", ".sign-in-goes"]) rmSync(signInFile("claude", what), { force: true }); }
+  return [/not signed in/.test(r.before) && /Waiting for you/.test(r.waits) && r.left === 0 && /Claude Code is signed in/.test(r.said), JSON.stringify(r)];
 });
 
 // Signing in elsewhere turns Start on by itself, on the page as it stands: no reload, no restart. The stand-in

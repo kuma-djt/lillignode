@@ -6,7 +6,7 @@
   const $ = (id) => document.getElementById(id);
   const h = (tag, cls, words) => { const e = document.createElement(tag); if (cls) e.className = cls; if (words != null) e.textContent = words; return e; };
   const svg = (html) => { const t = document.createElement("template"); t.innerHTML = html.trim(); return t.content.firstChild; };
-  const { SIGN, WORD, PROG, HAT, MARK, progOf, progOfName, stateOf, useKinds, kindOf, modelWord, keep, flow } = window.LG_SIGNS;
+  const { SIGN, WORD, PROG, HAT, MARK, progOf, progOfName, stateOf, useKinds, kindOf, modelWord, keep, flow, signedOut, signIn, signInEvery, newlyIn } = window.LG_SIGNS;
   const CHEV = '<svg class="chev" viewBox="0 0 10 10" fill="none" aria-hidden="true"><path d="M3.5 2 6.5 5 3.5 8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>';
   const CLOCK = '<svg viewBox="0 0 12 12" fill="none" aria-hidden="true"><circle cx="6" cy="6" r="4.6" stroke="currentColor" stroke-width="1.2"/><path d="M6 3.4V6l1.8 1.2" stroke="currentColor" stroke-width="1.2" stroke-linecap="round"/></svg>';
 
@@ -266,7 +266,11 @@
     if (p && p.known && p.windows.length) { const v = h("span"); v.append(h("b", "", Math.round(tightest(p)) + "%"), document.createTextNode(" left")); lft.append(mini(p, true), v, ago(p)); }
     else lft.append(mini(p, true), unknownWord(p && p.why));
     const mrow = h("div", "mrow"); mrow.keep = "mrow"; mrow.append(mdl, lft);
-    row.append(who, mrow); return row;
+    row.append(who, mrow);
+    const k = teams && (teams.agents || []).find((t) => t.name === a.kind_name);
+    // Its own screen is on the page, not here.
+    if (signedOut(k)) row.append(h("p", "out", a.kind_name + " is not signed in."), signIn(k, { token: teams.signing_in, tiny: true, redraw: draw, changed: readTeams, own: () => { location.href = "./#seat=" + a.key; } }));
+    return row;
   }
   function toggleUnder(a, what) { under = under && under.key === a.key && under.what === what ? null : { key: a.key, what }; draw(); }
   function underPart(a) {
@@ -939,7 +943,10 @@
     return fetch("state", { cache: "no-store" }).then((r) => r.json()).then((got) => { state = got.state; useKinds(state.kinds); heardAt = Date.now(); if (state.hub) flipped(); draw(); })
       .catch(() => { if (!state) $("left").replaceChildren(h("p", "none", "No answer from Lillignode. It may have stopped; start it again and reload this page.")); else if (again) said("No answer from Lillignode. Nothing was read again."); });
   }
-  function readTeams() { return fetch("teams", { cache: "no-store" }).then((r) => r.json()).then((t) => { teams = t; draw(); }).catch(() => {}); }
+  function readTeams() { return fetch("teams", { cache: "no-store" }).then((r) => r.json()).then((t) => { const was = teams; teams = t; for (const name of newlyIn(was && was.agents, t.agents)) said(name + " is signed in. One already open may need starting again to use it."); draw(); }).catch(() => {}); }
+  // While an agent is not signed in, its own word on that is asked for again, sooner while its sign-in is open.
+  let soughtAt = 0;
+  const seekSignIn = () => { if (document.hidden || !signInEvery(teams && teams.agents)) return; soughtAt = Date.now(); readTeams(); };
 
   $("mark").append(svg(MARK));
   // Its things are drawn again only when the number of columns that fit changes.
@@ -991,4 +998,5 @@
   cardEl.addEventListener("click", (e) => { if (e.target === cardEl && pressed === cardEl) closeCard(); });
   readTabs().then(function loop() { read().finally(() => setTimeout(loop, 3000)); });
   readTeams(); setInterval(() => { readTeams(); readTabs(); }, 30000);
+  setInterval(() => { if (Date.now() - soughtAt >= signInEvery(teams && teams.agents)) seekSignIn(); }, 500); addEventListener("focus", seekSignIn);
 })();
