@@ -925,13 +925,20 @@ fn main() {
         // Its own sign-in, as each agent's command is given it. It prints a link and a code, as the
         // real ones do, then does what "<this program>.sign-in-goes" beside the program says: signs
         // in ("done"), ends without ("fail"), or, with no such file, waits for a person who never comes.
+        // While it waits it counts in "<this program>.sign-in-beat", if a check put that file there:
+        // a count that stops is a sign-in that ended.
         "login" | "auth" if matches!(args.last().map(String::as_str), Some("login" | "--oauth")) => {
             println!(
                 "Open https://sign-in.invalid/?state=STANDIN-LINK-SECRET and give the code STANDIN-CODE"
             );
             eprintln!("standin: signing in as STANDIN-ACCOUNT");
             let exe = std::env::current_exe().expect("this program");
+            let (beat, mut beats) = (exe.with_extension("sign-in-beat"), 0u64);
             loop {
+                if beat.exists() {
+                    beats += 1;
+                    let _ = std::fs::write(&beat, beats.to_string());
+                }
                 match std::fs::read_to_string(exe.with_extension("sign-in-goes")).as_deref().map(str::trim) {
                     Ok("done") => {
                         let signed_in = match exe.file_stem().and_then(|s| s.to_str()) {

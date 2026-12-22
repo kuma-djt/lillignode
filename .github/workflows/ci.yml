@@ -80,6 +80,8 @@ jobs:
         run: cargo run --release --locked --example busy_check
       - name: What is withheld reaches none of the agents' own commands, against stand-ins
         run: cargo run --release --locked --example withheld_check
+      - name: Closing the window ends a waiting sign-in, against the stand-in
+        run: cargo run --release --locked --example close_check
       - name: The lead and hand-offs, against the stand-in
         run: cargo run --release --locked --example handoff_check
       - name: The guided setup, timed, against the stand-in
