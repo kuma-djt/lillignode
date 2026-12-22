@@ -3,7 +3,8 @@
 //! Closing the terminal window ends a sign-in that is waiting for its
 //! person: the real `lillignode` in a terminal this check owns, a stand-in as
 //! Codex, and the page's own request to start its sign-in. The window is then
-//! closed, as its X does, and the stand-in is looked at: it writes a count
+//! closed, as its X does (on Mac and Linux, by the hang-up a closing terminal
+//! sends), and the stand-in is looked at: it writes a count
 //! to a file for as long as it runs. No real agent, no real settings (see
 //! `owned/mod.rs`).
 //!
@@ -93,6 +94,12 @@ fn main() {
 
     // The window's X: its terminal goes, and Lillignode is told so.
     let Session { master, writer, rx, mut killer, .. } = s;
+    // Mac and Linux tell every program in front in that terminal to hang up. This check still reads
+    // the terminal, which keeps it from closing by itself, so the same word is sent by hand.
+    #[cfg(unix)]
+    if let Some(group) = master.process_group_leader() {
+        let _ = std::process::Command::new("kill").args(["-HUP", "--", &format!("-{group}")]).status();
+    }
     drop(writer);
     drop(master);
     let end = Instant::now() + Duration::from_secs(15);
