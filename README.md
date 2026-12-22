@@ -102,7 +102,7 @@ On the page, Add to the crew shows an agent that is not on this computer by its 
 
 **Signing in from the page.** Where an agent says it is not signed in, the page and the hub show a **Sign in** button beside it: on Home, in a new project, in Add to the crew, on its card and on its seat. Pressing it runs the agent's own sign-in (`claude auth login`, `codex login`, `grok login --oauth`), which opens its maker's page in your browser. The page then says it is waiting for you there, with **Cancel**; that you are signed in, and Start turns on by itself; or that it did not finish, with **Try again**. A sign-in nobody finishes is ended after ten minutes, and one still waiting is ended when Lillignode closes or its window is closed.
 
-- **Lillignode sees no part of it.** It reads no password, key, code, link or account name, and keeps none: whatever the command prints is thrown away. Afterwards it asks the agent's own status command whether it is signed in.
+- **Lillignode sees no part of it.** No password, key, code or link reaches it: whatever the command prints is thrown away. Afterwards it asks the agent's own status command, and takes from the answer only whether you are signed in, how, and the plan, never who you are.
 - **A sign-in that works is never replaced.** The agent is asked again at the press, and nothing is started unless it says it is not signed in.
 - **If the browser shows a code to paste back,** press **Use its own screen**: the agent opens, or comes forward, and you finish there. Lillignode has no box for a code.
 - **The browser opens on the computer Lillignode runs on.** Reading the page from another one, sign in at that computer.
