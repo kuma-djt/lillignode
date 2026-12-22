@@ -44,7 +44,8 @@ function changed(base) {
     for (let at = Number(start); at < Number(start) + Math.max(Number(count), 1); at++) {
       // The check a line belongs to is the nearest one that starts at or above it.
       for (let up = at - 1; up >= 0; up--) {
-        const name = /^\s*await test\("([\w-]+)["+:]/.exec(lines[up] || "");
+        // With its colon where it has one, so that "open:" does not also run "openphone".
+        const name = /^\s*await test\("([\w-]+:?)/.exec(lines[up] || "");
         if (name) { names.add(name[1]); break; }
       }
     }
