@@ -552,9 +552,9 @@ const ENTER_SETTLED: std::time::Duration = std::time::Duration::from_millis(500)
 const ENTER_GIVE_UP: std::time::Duration = std::time::Duration::from_secs(8);
 const ENTER_GIVE_UP_PER_CHAR: std::time::Duration = std::time::Duration::from_millis(3);
 
-/// Lines Lillignode types to agents, as information, when the settings ask:
-/// to the agent that proposed a hand-off, what became of it; to the lead,
-/// when the agent it went to has finished.
+/// Lines Lillignode types to agents: to the agent that proposed a hand-off,
+/// what became of it and when it is finished; to the lead, when the settings
+/// ask, that the agent it went to has finished.
 impl Notes {
     /// At most this many lines are held for one agent; the oldest go first.
     const HELD_MOST: usize = 12;
@@ -581,10 +581,7 @@ struct Notes {
     /// Lines that ask nothing of the agent: never typed on their own. They go
     /// with the next message typed to it; the page shows them until then.
     held: Vec<(u64, String)>,
-    /// Hand-offs sent and watched for their receiver finishing: card id,
-    /// receiver's key number, sender's name, receiver's name, whether the
-    /// receiver has been seen working since, when watching began, the
-    /// sender's key number, and the time watching began.
+    /// Hand-offs sent and watched for their receiver finishing.
     watched: Vec<Watched>,
     /// Cards already watched, so none is watched twice.
     seen: std::collections::HashSet<String>,
@@ -611,7 +608,8 @@ struct Crew {
 /// The longest goal kept: the first words the person sent a project.
 const GOAL_MAX: usize = 600;
 
-/// How long a note may wait for its agent to be free before it is let go.
+/// How long a note may wait for its agent to be free before it is held for
+/// that agent's next message instead.
 const NOTE_WAITS: std::time::Duration = std::time::Duration::from_secs(30 * 60);
 /// The most agents started from cards in one run: a card's agents could
 /// ask for more, each with its own card; this ends the chain.
@@ -668,6 +666,9 @@ const KEY_GAP: std::time::Duration = std::time::Duration::from_millis(150);
 
 /// How long a sent hand-off is watched for its receiver finishing.
 const WATCH_FOR: std::time::Duration = std::time::Duration::from_secs(4 * 3600);
+/// How long a receiver must have been free before its hand-off counts as
+/// finished: a card it raised as its last act is taken in by then.
+const FINISHED_AFTER: std::time::Duration = std::time::Duration::from_secs(2);
 
 /// A name from a card, made safe to put in a line: no control, format or
 /// direction characters, short. Only ever an open agent's own label (see
@@ -721,10 +722,24 @@ struct Lead {
     claude_folder: Option<std::path::PathBuf>,
 }
 
-/// A hand-off being watched until its receiver finishes: the card, the
-/// receiver's key and name, the words, whether the receiver was busy, when
-/// it was sent, and the sender's key.
-type Watched = (String, u64, String, String, bool, std::time::Instant, Option<u64>, SystemTime);
+/// A sent hand-off, watched until its receiver finishes.
+struct Watched {
+    /// The receiver: its key number, and its name in a line.
+    agent: u64,
+    to: String,
+    /// The sender's name in a line, and its key number.
+    from: String,
+    from_key: Option<u64>,
+    /// Whether the receiver has been seen working on it.
+    worked: bool,
+    /// When it was first seen free after that work.
+    stopped: Option<std::time::Instant>,
+    /// When the watch began, or its receiver's own card last still waited on
+    /// the person: `WATCH_FOR` counts from here.
+    since: std::time::Instant,
+    /// When the watch began: only cards made after it belong to this work.
+    began: SystemTime,
+}
 
 /// Said of a proposal already taken in, in this window or, under the
 /// background host, in any window since the host started.
@@ -1500,14 +1515,42 @@ impl<B: AgentBackend> Engine<B> {
         let working =
             |e: &Entry| matches!(e.own_status(), Some(AgentStatus::Working | AgentStatus::WorkingQuiet(_)));
         let mut finished: Vec<(u64, String)> = Vec::new();
-        // Hand-offs between open agents: from, to, and when each was made.
+        // Hand-offs between open agents that reached the other, or still may: from, to, and when
+        // each was made. One thrown away or not sent tells the other agent nothing.
         let between: Vec<(u64, u64, SystemTime)> = match &self.handoffs {
             Some((cards, _)) => cards
                 .cards
                 .iter()
+                .filter(|c| !matches!(c.state, CardState::Dismissed | CardState::NotSent(_)))
                 .filter_map(|c| {
                     let from = c.from.as_deref().and_then(|f| self.handoff_target(f))?;
                     Some((from.number(), self.handoff_target(&c.to)?.number(), c.made_at))
+                })
+                .collect(),
+            None => Vec::new(),
+        };
+        // Each card an agent raised for the person: whose, when, and what the
+        // person did with it (None: it still waits). In Lillignode's own words:
+        // nothing the agent wrote reaches another agent by this line.
+        let for_you: Vec<(u64, SystemTime, Option<&'static str>)> = match &self.handoffs {
+            Some((cards, _)) => cards
+                .cards
+                .iter()
+                .filter(|c| c.to.trim().eq_ignore_ascii_case(crate::connector::TO_YOU))
+                .filter_map(|c| {
+                    let from = c.from.as_deref().filter(|f| self.ws.seat_tied(f, c.seat_key.as_deref()))?;
+                    let answered = match (&c.state, c.answer.as_deref()) {
+                        (CardState::Waiting | CardState::NotSent(_), _) => None,
+                        (_, Some("accept")) => Some(" The person accepted the card it raised."),
+                        (_, Some("choose")) => Some(" The person made the choice its card asked for."),
+                        (_, Some("send-back")) => Some(" The person sent its work back once."),
+                        (_, Some("approve-all" | "start-one")) => {
+                            Some(" The person approved the card it raised.")
+                        }
+                        (_, Some("not-now")) => Some(" The person said not now to the card it raised."),
+                        _ => Some(""),
+                    };
+                    Some((self.handoff_target(from)?.number(), c.made_at, answered))
                 })
                 .collect(),
             None => Vec::new(),
@@ -1516,57 +1559,83 @@ impl<B: AgentBackend> Engine<B> {
             let notes = self.notes.as_mut().expect("checked");
             for (id, agent, from, to, from_key) in sent {
                 if notes.seen.insert(id.clone()) {
-                    notes.watched.push((id, agent, from, to, false, clock, from_key, SystemTime::now()));
+                    notes.watched.push(Watched {
+                        agent,
+                        to,
+                        from,
+                        from_key,
+                        worked: false,
+                        stopped: None,
+                        since: clock,
+                        began: SystemTime::now(),
+                    });
                 }
             }
             let entries = self.ws.entries();
             let (tell, crew) = (self.tell, self.crew.is_some());
-            notes.watched.retain_mut(|(_, agent, from, to, seen_working, since, from_key, began)| {
-                let Some(e) = entries.iter().find(|e| e.key().number() == *agent) else { return false };
-                if clock.duration_since(*since) > WATCH_FOR || !e.is_running() {
+            notes.watched.retain_mut(|w| {
+                let Some(e) = entries.iter().find(|e| e.key().number() == w.agent) else { return false };
+                if !e.is_running() {
+                    return false;
+                }
+                // Its own card still waits on the person: so does the hand-off, however long that takes.
+                let its_cards = || for_you.iter().filter(|(a, at, _)| *a == w.agent && *at >= w.began);
+                if its_cards().any(|(_, _, answered)| answered.is_none()) {
+                    (w.since, w.stopped) = (clock, None);
+                    w.worked |= working(e);
+                    return true;
+                }
+                if clock.duration_since(w.since) > WATCH_FOR {
                     return false;
                 }
                 if working(e) {
-                    *seen_working = true;
+                    (w.worked, w.stopped) = (true, None);
                     return true;
                 }
-                if *seen_working && free(e) {
-                    // Crew talk: to the sender, without a card, whatever tell_sender says,
-                    // unless the receiver has already handed work back to it.
-                    let sender = from_key.filter(|s| crew && *s != *agent);
-                    if let Some(s) = sender
-                        .filter(|s| !between.iter().any(|(f, t, at)| f == agent && t == s && at >= began))
-                    {
-                        finished.push((s, format!("{to} has finished your hand-off.")));
-                    }
-                    // To the lead of the receiver's crew, when that is not the receiver itself
-                    // (nor the sender, told just now).
-                    if let Some(lead) = self
-                        .ws
-                        .lead_of(&e.saved.folder)
-                        .filter(|l| tell && l.number() != *agent && Some(l.number()) != sender)
-                    {
-                        finished.push((
-                            lead.number(),
-                            format!(
-                                "{} has finished the hand-off from {}.",
-                                to,
-                                if from.is_empty() {
-                                    "an agent not open here".to_string()
-                                } else {
-                                    from.clone()
-                                }
-                            ),
-                        ));
-                    }
-                    return false;
+                // Nor is it done while a line for it (the person's choice, say) has not reached it yet.
+                if !w.worked || !free(e) || notes.waiting.iter().any(|(a, _, _)| *a == w.agent) {
+                    return true;
                 }
-                true
+                if clock.duration_since(*w.stopped.get_or_insert(clock)) < FINISHED_AFTER {
+                    return true;
+                }
+                // Crew talk: to the sender, without a card, whatever tell_sender says,
+                // unless the receiver has already handed work back to it. Typed once it is
+                // free, so what it planned for afterwards goes on without the person.
+                let sender = w.from_key.filter(|s| crew && *s != w.agent);
+                if let Some(s) = sender
+                    .filter(|s| !between.iter().any(|(f, t, at)| *f == w.agent && t == s && *at >= w.began))
+                {
+                    let answered = its_cards().next_back().and_then(|(_, _, a)| *a).unwrap_or_default();
+                    notes.waiting.push((
+                        s,
+                        format!("[From Lillignode] {} has finished your hand-off.{answered} If you had a next step planned for this, go on with it; otherwise there is nothing to do.", w.to),
+                        clock,
+                    ));
+                }
+                // To the lead of the receiver's crew, when that is not the receiver itself
+                // (nor the sender, told just now).
+                if let Some(lead) = self
+                    .ws
+                    .lead_of(&e.saved.folder)
+                    .filter(|l| tell && l.number() != w.agent && Some(l.number()) != sender)
+                {
+                    let from = if w.from.is_empty() { "an agent not open here" } else { &w.from };
+                    finished.push((lead.number(), format!("{} has finished the hand-off from {from}.", w.to)));
+                }
+                false
             });
             for (lead, line) in finished.drain(..) {
                 notes.hold(lead, format!("{FOR_INFORMATION}{line}"));
             }
-            notes.waiting.retain(|(_, _, at)| clock.duration_since(*at) <= NOTE_WAITS);
+            // One that waited too long is not lost: it goes with the next message typed to that agent.
+            let (late, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut notes.waiting)
+                .into_iter()
+                .partition(|(_, _, at)| clock.duration_since(*at) > NOTE_WAITS);
+            notes.waiting = waiting;
+            for (agent, line, _) in late {
+                notes.hold(agent, line);
+            }
         }
         // One note per agent per tick, and only to an agent that is free.
         let mut typed_to: Vec<u64> = Vec::new();
@@ -2443,6 +2512,13 @@ impl<B: AgentBackend> Engine<B> {
                 // message. Anything else is for its information, held.
                 let acts = matches!(action, "choose" | "send-back");
                 self.note_to_sender(card.from.as_deref(), &note, acts);
+                // It goes back to work on this: a hand-off it was given is not finished until it has.
+                let sender = card.from.as_deref().and_then(|f| self.handoff_target(f)).map(|k| k.number());
+                if let (true, Some(notes)) = (acts, self.notes.as_mut()) {
+                    for w in notes.watched.iter_mut().filter(|w| Some(w.agent) == sender) {
+                        (w.worked, w.stopped) = (false, None);
+                    }
+                }
             }
         }
         Ok(said)
@@ -5389,7 +5465,7 @@ mod tests {
         assert!(got(&sent).iter().all(|(_, t)| !t.contains("has finished")), "still working: nothing yet");
         e.ws.handle(AgentEvent::Output(AgentId(1), b"]7501;state=idle\\".to_vec()));
         e.tend_notes(std::time::Instant::now());
-        e.tend_notes(std::time::Instant::now());
+        e.tend_notes(std::time::Instant::now() + FINISHED_AFTER);
         assert!(got(&sent).iter().all(|(n, _)| *n != 2), "held, not typed on its own");
         let _ = e.type_from_page(b, "Next".into(), vec![], false).unwrap();
         e.tend_notes(std::time::Instant::now());
@@ -7939,26 +8015,26 @@ mod crew_tests {
     }
 
     /// The sender is not told "finished your hand-off" when the receiver
-    /// already answered it with a hand-off back to the sender.
+    /// already answered it with a hand-off back to the sender; it is, when the
+    /// person threw that one away, since then it heard nothing.
     #[test]
     fn the_sender_is_not_told_finished_when_the_receiver_handed_work_back() {
-        use crate::handoff::CardState;
-        let (mut e, sent, root) = crew_of(&["a", "b"], Some(Bounds::default()));
-        let card = propose(&mut e, &root, "b", "a", "Do: look at the login page", 0).unwrap();
-        if let Some((cards, _)) = &mut e.handoffs {
-            cards.get_mut(&card.id).unwrap().state =
-                CardState::Sent { at: SystemTime::now(), to_label: "a (work)".into() };
+        for thrown_away in [false, true] {
+            let (mut e, sent, root) = crew_of(&["a", "b"], Some(Bounds::default()));
+            sent_to_a(&mut e, &root);
+            a_reports(&mut e, "working");
+            let back = propose(&mut e, &root, "a", "b", "Done: the login page is fixed", 1).unwrap();
+            if thrown_away {
+                e.handoff_act(&back.id, &back.check(), "dismiss", SystemTime::now()).unwrap();
+            }
+            a_reports(&mut e, "idle");
+            after_a_moment(&mut e);
+            e.tend_notes(Instant::now() + FINISHED_AFTER);
+            let to_b = typed_to(&sent, 2);
+            let told = to_b.iter().any(|t| t.contains("has finished your hand-off"));
+            assert_eq!(told, thrown_away, "{to_b:?}");
+            let _ = std::fs::remove_dir_all(root);
         }
-        e.tend_notes(Instant::now());
-        e.ws.handle(AgentEvent::Output(AgentId(1), b"\x1b]7501;state=working\x1b\\".to_vec()));
-        e.tend_notes(Instant::now());
-        propose(&mut e, &root, "a", "b", "Done: the login page is fixed", 1).unwrap();
-        e.ws.handle(AgentEvent::Output(AgentId(1), b"\x1b]7501;state=idle\x1b\\".to_vec()));
-        e.tend_notes(Instant::now());
-        e.tend_notes(Instant::now());
-        let to_b = typed_to(&sent, 2);
-        assert!(!to_b.iter().any(|t| t.contains("has finished your hand-off")), "{to_b:?}");
-        let _ = std::fs::remove_dir_all(root);
     }
 
     /// An agent started before the person's first words to its project
@@ -7986,37 +8062,121 @@ mod crew_tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
-    /// When the receiver has worked on a hand-off and stopped, its
-    /// sender is told in one line, with no card, even with tell_sender off.
+    /// When the receiver has worked on a hand-off and stopped, its sender is
+    /// told in one line, with no card, even with tell_sender off. The line is
+    /// typed, not held for the person's next message: what the sender planned
+    /// for afterwards goes on by itself.
     #[test]
     fn the_sender_is_told_when_its_hand_off_is_finished_without_a_card() {
-        use crate::handoff::CardState;
         for on in [false, true] {
             let (mut e, sent, root) = crew_of(&["a", "b"], on.then(Bounds::default));
-            let card = propose(&mut e, &root, "b", "a", "Do: look at the login page", 0).unwrap();
-            if let Some((cards, _)) = &mut e.handoffs {
-                cards.get_mut(&card.id).unwrap().state =
-                    CardState::Sent { at: SystemTime::now(), to_label: "a (work)".into() };
-            }
+            sent_to_a(&mut e, &root);
             let cards_before = e.handoffs.as_ref().unwrap().0.cards.len();
-            e.tend_notes(Instant::now());
-            e.ws.handle(AgentEvent::Output(AgentId(1), b"\x1b]7501;state=working\x1b\\".to_vec()));
-            e.tend_notes(Instant::now());
-            e.ws.handle(AgentEvent::Output(AgentId(1), b"\x1b]7501;state=idle\x1b\\".to_vec()));
-            e.tend_notes(Instant::now());
-            e.tend_notes(Instant::now());
-            assert!(typed_to(&sent, 2).is_empty(), "held, not typed on its own");
-            let _ = e.type_from_page(key_of(&e, "b"), "Next".into(), vec![], false);
-            e.tend_notes(Instant::now());
+            a_reports(&mut e, "working");
+            a_reports(&mut e, "idle");
+            assert!(
+                typed_to(&sent, 2).is_empty(),
+                "free only just now: a card it raised last may still come"
+            );
+            after_a_moment(&mut e);
             let to_b = typed_to(&sent, 2);
             assert_eq!(
-                to_b.iter().any(|t| t.contains("a (work) has finished your hand-off.")),
-                on,
+                to_b.iter().filter(|t| t.contains("a (work) has finished your hand-off.")).count(),
+                usize::from(on),
                 "crew talk {on}: {to_b:?}"
             );
             assert_eq!(e.handoffs.as_ref().unwrap().0.cards.len(), cards_before, "no card");
             let _ = std::fs::remove_dir_all(root);
         }
+    }
+
+    /// The loop between two agents, whole: b hands work to a, a raises a card of
+    /// its own for the person and stops, and only once the person has answered
+    /// is b told that a is done and what the person did. Sent back or given a
+    /// choice, a works again first. Nothing a wrote is in the line.
+    #[test]
+    fn the_sender_hears_that_the_person_answered_the_receivers_own_card() {
+        let finished = serde_json::json!({ "finished": { "changed": "the page", "waits": true } });
+        let options = serde_json::json!({ "options": ["Blue", "Green"] });
+        for (extra, action, says) in [
+            (Some(&finished), "accept", "The person accepted the card it raised."),
+            (Some(&finished), "send-back", "The person sent its work back once"),
+            (Some(&options), "choose", "The person made the choice its card asked for."),
+            (None, "dismiss", ""),
+        ] {
+            let (mut e, sent, root) = crew_of(&["a", "b"], Some(Bounds::default()));
+            sent_to_a(&mut e, &root);
+            a_reports(&mut e, "working");
+            let card = propose(&mut e, &root, "a", "you", "Result: a title of a's own", 5).unwrap();
+            if let Some((cards, _)) = &mut e.handoffs {
+                cards.get_mut(&card.id).unwrap().extra =
+                    extra.map(|x| crate::handoff::checked_extra(x).unwrap());
+            }
+            a_reports(&mut e, "idle");
+            after_a_moment(&mut e);
+            // However long the person takes, b is not told it is finished meanwhile, nor forgotten.
+            e.tend_notes(Instant::now() + WATCH_FOR * 2);
+            assert!(typed_to(&sent, 2).is_empty(), "{action}: the card still waits on the person");
+            let card = e.handoffs.as_ref().unwrap().0.cards.iter().find(|c| c.id == card.id).unwrap().clone();
+            // The clock of the look above does not go back.
+            for w in &mut e.notes.as_mut().unwrap().watched {
+                w.since = Instant::now();
+            }
+            if action == "dismiss" {
+                e.handoff_act(&card.id, &card.check(), action, SystemTime::now()).unwrap();
+            } else {
+                e.card_reply(&card.id, &card.check(), action, Some(0), "").unwrap();
+            }
+            if matches!(action, "send-back" | "choose") {
+                after_a_moment(&mut e);
+                assert!(typed_to(&sent, 2).is_empty(), "{action}: a has more to do first");
+                a_reports(&mut e, "working");
+                a_reports(&mut e, "idle");
+            }
+            after_a_moment(&mut e);
+            let to_b = typed_to(&sent, 2).join("\n");
+            assert_eq!(to_b.matches("a (work) has finished your hand-off.").count(), 1, "{action}: {to_b}");
+            assert!(to_b.contains(says) && !to_b.contains("a title of a's own"), "{action}: {to_b}");
+            let _ = std::fs::remove_dir_all(root);
+        }
+    }
+
+    /// A line whose agent stayed busy too long is not dropped: it is held for
+    /// that agent's next message, where the page shows it.
+    #[test]
+    fn a_line_that_waited_too_long_is_held_not_lost() {
+        let (mut e, sent, root) = crew_of(&["a", "b"], Some(Bounds::default()));
+        sent_to_a(&mut e, &root);
+        e.ws.handle(AgentEvent::Output(AgentId(2), b"\x1b]7501;state=working\x1b\\".to_vec()));
+        a_reports(&mut e, "working");
+        a_reports(&mut e, "idle");
+        after_a_moment(&mut e);
+        e.tend_notes(Instant::now() + FINISHED_AFTER * 2 + NOTE_WAITS);
+        assert!(typed_to(&sent, 2).is_empty(), "b is at work: nothing is typed into it");
+        let held = e.copy(SystemTime::now()).agent(key_of(&e, "b")).unwrap().held.clone();
+        assert!(held.iter().any(|l| l.contains("has finished your hand-off")), "{held:?}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// b's hand-off to a, as if approved and sent.
+    fn sent_to_a(e: &mut Engine<Fake>, root: &std::path::Path) {
+        let card = propose(e, root, "b", "a", "Do: look at the login page", 0).unwrap();
+        if let Some((cards, _)) = &mut e.handoffs {
+            cards.get_mut(&card.id).unwrap().state =
+                crate::handoff::CardState::Sent { at: SystemTime::now(), to_label: "a (work)".into() };
+        }
+        e.tend_notes(Instant::now());
+    }
+
+    fn a_reports(e: &mut Engine<Fake>, state: &str) {
+        e.ws.handle(AgentEvent::Output(AgentId(1), format!("\x1b]7501;state={state}\x1b\\").into_bytes()));
+        e.tend_notes(Instant::now());
+    }
+
+    /// Long enough after now that an agent still free counts as finished.
+    fn after_a_moment(e: &mut Engine<Fake>) {
+        e.tend_notes(Instant::now());
+        e.tend_notes(Instant::now() + FINISHED_AFTER);
     }
 
     /// "Approve and stop asking in this project" approves the card,
