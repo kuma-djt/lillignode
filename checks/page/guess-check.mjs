@@ -129,7 +129,6 @@ async function film(ms) {
   }
 }
 const text = (sel) => `(() => { const e = document.querySelector(${JSON.stringify(sel)}); return e && !e.closest("[hidden]") ? e.innerText : null; })()`;
-const cardText = (id) => `(() => { const li = document.querySelector('#board li[data-id="${id}"]'); return li ? li.innerText : null; })()`;
 
 async function cleanup() {
   try {
@@ -169,9 +168,6 @@ try {
   await width(1400, 900);
   await send("Page.navigate", { url: address });
 
-  const visible = (sel) => `(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e || e.closest("[hidden]")) return false; const r = e.getBoundingClientRect(); const st = getComputedStyle(e); return r.width > 0 && r.height > 0 && st.visibility !== "hidden" && r.right > 0 && r.left < window.innerWidth; })()`;
-  const top = (sel) => `document.querySelector(${JSON.stringify(sel)}).getBoundingClientRect().top`;
-  const tap = (sel) => evaluate(`document.querySelector(${JSON.stringify(sel)}).click()`);
 
   await width(1400, 900);
   await until(text("#agents"), (t) => t !== null && t.includes("plain"), 30000);

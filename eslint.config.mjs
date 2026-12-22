@@ -1,0 +1,4 @@
+export default [
+  { files: ["**/*.js"], languageOptions: { ecmaVersion: 2024, sourceType: "script" }, rules: { "no-undef": "off", "no-unused-vars": ["error", { args: "none", caughtErrors: "none" }], "no-dupe-keys": "error", "no-unreachable": "error", "no-const-assign": "error", "no-redeclare": "error", "no-self-assign": "error", "no-dupe-args": "error", "no-dupe-else-if": "error", "no-duplicate-case": "error", "use-isnan": "error", "valid-typeof": "error" } },
+  { files: ["**/*.mjs"], languageOptions: { ecmaVersion: 2024, sourceType: "module" }, rules: { "no-unused-vars": ["error", { args: "none", caughtErrors: "none" }], "no-dupe-keys": "error", "no-unreachable": "error", "no-const-assign": "error", "no-redeclare": "error", "no-dupe-else-if": "error", "no-duplicate-case": "error", "use-isnan": "error", "valid-typeof": "error" } },
+];

@@ -139,12 +139,9 @@ async function until(what, test, limit = 20000) {
   return seen;
 }
 const text = (sel) => `(() => { const e = document.querySelector(${JSON.stringify(sel)}); return e && !e.closest("[hidden]") && e.innerText.trim() ? e.innerText : null; })()`;
-const cardText = (id) => `(() => { const li = document.querySelector('#board li[data-id="${id}"]'); return li ? li.innerText : null; })()`;
 const visible = (sel) => `(() => { const e = document.querySelector(${JSON.stringify(sel)}); return !!e && !e.closest("[hidden]") && e.getClientRects().length > 0 && getComputedStyle(e).visibility !== "hidden"; })()`;
 // Press a button inside `scope` whose words match the pattern given as text.
-const press = (scope, pattern) => `(() => { const b = [...document.querySelectorAll(${JSON.stringify(scope + " button")})].find((x) => ${pattern}.test(x.textContent.trim()) && !x.disabled && x.getClientRects().length); if (b) b.click(); return !!b; })()`;
 // How many places on the page say this, outside the terminal.
-const saying = (words) => `[...document.querySelectorAll("body *")].filter((e) => !e.closest("#terminal") && e.getClientRects().length && [...e.childNodes].some((c) => c.nodeType === 3 && c.textContent.includes(${JSON.stringify(words)}))).length`;
 
 
 async function cleanup() {

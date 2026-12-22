@@ -1249,7 +1249,6 @@ await test("open: Open stands only where a file or folder can be opened or shown
   if (!file) return [false, "no connector kit for tr"];
   writeFileSync(join(ROOT, "w2", "run.bat"), "echo not run\r\n");
   writeFileSync(join(ROOT, "w1", "elsewhere.txt"), "not tr's\r\n");
-  const args = JSON.parse(readFileSync(join(kit, file), "utf8")).mcpServers.lillignode.args;
   const rec = (id, title, path) => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "raise_card", arguments: { kind: "result", title, words: "Done.", finished: { asked: "check open", path, waits: false } } } });
   const lines = [{ jsonrpc: "2.0", id: 0, method: "initialize", params: { protocolVersion: "2025-06-18" } },
     rec(1, "Open a script", "run.bat"), rec(2, "Open elsewhere", join(ROOT, "w1", "elsewhere.txt")), rec(3, "Open missing", "gone.md"), rec(4, "Open a folder", ".")];

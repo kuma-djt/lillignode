@@ -20,7 +20,7 @@
     const done = () => { if (!el.getAnimations().some((a) => a.playState === "running")) { el.classList.remove(cls); el.removeEventListener("animationend", done); } };
     el.addEventListener("animationend", done);
   };
-  const { C, SIGN, WORD, PROG, HAT, MARK, progOf, progOfRuns, progOfName, stateOf, useKinds, kindOf: rowOf, kindNamed, kindList, runsOf, modelWord, keep: keepEls, flow, signedOut, signIn, signInEvery, newlyIn } = window.LG_SIGNS;
+  const { SIGN, WORD, PROG, HAT, MARK, progOf, progOfRuns, progOfName, stateOf, useKinds, kindOf: rowOf, kindNamed, kindList, runsOf, modelWord, keep: keepEls, flow, signedOut, signIn, signInEvery, newlyIn } = window.LG_SIGNS;
 
   function sign(s) { const e = h("span", "sg" + (s === "work" ? " work" : s === "start" ? " start" : "")); e.title = WORD[s]; e.append(svg(SIGN[s])); return e; }
   // A project is its full folder path, never its last name: two folders called "work" are two projects.
@@ -3813,7 +3813,7 @@
         const el = h("button", "gtile"); el.type = "button";
         el.addEventListener("click", () => { showTiles = false; choose(a.key); });
         const art = h("span", "art"), g = h("span", "g"); art.append(g);
-        const sp = sprite.ready(TILE_SPRITE);
+        sprite.ready(TILE_SPRITE);
         t = { el, art, g, body: h("span", "body"), sprite: sprite.mount(g, spriteState(a), a.lead, TILE_SPRITE), spState: spriteState(a), spLead: a.lead, sig: "" };
         el.append(art, t.body);
         tileEls.set(a.key, t);

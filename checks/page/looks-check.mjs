@@ -18,7 +18,7 @@ import { createServer } from "node:net";
 const here = dirname(fileURLToPath(import.meta.url));
 const engine = resolve(process.env.LILLIGNODE_ENGINE ?? resolve(here, "../.."));
 const pictures = resolve(process.argv[2] ?? join(here, "looks-out"));
-mkdirSync(join(pictures, "frames"), { recursive: true });
+mkdirSync(pictures, { recursive: true });
 
 const browserPath = [
   "C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe",
@@ -133,20 +133,7 @@ async function until(what, test, limit = 20000) {
   }
   return seen;
 }
-let frame = 0;
-let filming = false;
-async function film(ms) {
-  filming = true;
-  const end = Date.now() + ms;
-  while (Date.now() < end && filming) {
-    const shot = await send("Page.captureScreenshot", { format: "png" });
-    frame += 1;
-    writeFileSync(join(pictures, "frames", String(frame).padStart(4, "0") + ".png"), Buffer.from(shot.data, "base64"));
-    await sleep(400);
-  }
-}
 const text = (sel) => `(() => { const e = document.querySelector(${JSON.stringify(sel)}); return e && !e.closest("[hidden]") ? e.innerText : null; })()`;
-const cardText = (id) => `(() => { const li = document.querySelector('#board li[data-id="${id}"]'); return li ? li.innerText : null; })()`;
 
 async function cleanup() {
   await stopServing();

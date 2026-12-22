@@ -58,6 +58,10 @@ jobs:
       # A fixed wait is a guess at the machine's speed; their count may fall, never rise.
       - name: No check has gained a fixed wait
         run: node checks/gate.mjs waits
+      # The page's own JavaScript and the checks: nothing unused, nothing named twice.
+      - name: Lint the page's JavaScript and the checks
+        if: runner.os == 'Linux'
+        run: npx --yes eslint@9.39.5 src/*.js checks eslint.config.mjs
       - name: Lint
         run: cargo clippy --all-targets --locked -- -D warnings
       - name: Format
