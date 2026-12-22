@@ -89,7 +89,9 @@ jobs:
   # A check that cannot fail proves nothing: each one listed is run with its fix taken out, and must fail.
   breaks:
     name: Each listed check fails with its fix taken out
-    runs-on: ubuntu-latest
+    # On Windows: closing the window needs its fix only there. Elsewhere the system itself hangs up on
+    # what ran in the terminal, and the check passes either way.
+    runs-on: windows-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -102,6 +104,11 @@ jobs:
         run: |
           rustup toolchain install stable --profile minimal --no-self-update
           rustup default stable
+      - name: Build
+        run: cargo build --release --all-targets --locked
+      - name: Microsoft's pseudo-terminal files, each checked against its hash
+        shell: powershell
+        run: powershell -ExecutionPolicy Bypass -File scripts\package-windows.ps1 -BesideBuild
       - name: Break each fix in turn
         run: node checks/gate.mjs breaks
 
