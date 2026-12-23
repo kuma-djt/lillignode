@@ -74,8 +74,8 @@
   {
     "proves": "samepic",
     "file": "src/next.js",
-    "find": "    refreshForm(); drawGoLine();\n  }",
-    "with": "    setTimeout(refreshForm, 0); setTimeout(drawGoLine, 0);\n  }",
+    "find": "    refreshForm(); drawGoLine();",
+    "with": "    setTimeout(refreshForm, 0); setTimeout(drawGoLine, 0);",
     "build": "cargo build --release --locked",
     "run": "node checks/page/next-check.mjs target/break samepic"
   }
