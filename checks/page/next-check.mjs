@@ -1361,7 +1361,9 @@ await test("typed: a folder you already have is typed in full; the dialog opens 
     // Each step waits for what it needs, up to 5 s, not for a fixed time.
     const until = async (find) => { const end = Date.now() + 5000; let v; while (!(v = find()) && Date.now() < end) await wait(50); return v; };
     const st = document.getElementById('start'); const out = { asked: 0 }; const real = window.fetch;
-    window.fetch = (url, opts) => { if (String(url).split('?')[0].endsWith('folder')) { out.asked++; return Promise.resolve(new Response(JSON.stringify({ outcome: "refused", words: "stood in" }), { status: 200, headers: { "Content-Type": "application/json" } })); } return real(url, opts); };
+    // The answer about the project's name is held back, to arrive while the folder is being typed.
+    let letGo; const heldBack = new Promise((d) => { letGo = d; });
+    window.fetch = (url, opts) => { const to = String(url).split('?')[0]; if (to.endsWith('folder')) { out.asked++; return Promise.resolve(new Response(JSON.stringify({ outcome: "refused", words: "stood in" }), { status: 200, headers: { "Content-Type": "application/json" } })); } if (to.endsWith('project')) { out.checked = true; return heldBack.then(() => real(url, opts)); } return real(url, opts); };
     try {
     const box = document.getElementById('start-input');
     box.value = 'Tidy the site'; box.dispatchEvent(new Event('input'));
@@ -1373,6 +1375,7 @@ await test("typed: a folder you already have is typed in full; the dialog opens 
     out.focused = !!typed && !!(await until(() => document.activeElement === typed));
     out.browse = !!(await until(() => [...st.querySelectorAll('.f-where button')].find((b) => /^Browse/.test(b.textContent))));
     out.askedBefore = out.asked;
+    if (typed) { typed.value = 'C:\\wor'; await until(() => out.checked); letGo(); await wait(400); out.kept = typed.isConnected && typed.value === 'C:\\wor'; }
     if (!out.link || !out.browse) out.form = (st.querySelector('.f-where') || st).innerText.slice(0, 300);
     if (typed) { typed.value = 'C:\\\\work\\\\old-site'; typed.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); await wait(400); }
     out.picked = (st.querySelector('.f-where .path') || {}).textContent || null;
@@ -1381,7 +1384,7 @@ await test("typed: a folder you already have is typed in full; the dialog opens 
     } catch (e) { out.error = String(e); } finally { window.fetch = real; }
     return out;
   })()`);
-  return [!r.error && r.link && r.typing && r.focused && r.browse && r.askedBefore === 0 && r.picked === "C:\\work\\old-site" && r.startShown, JSON.stringify(r)];
+  return [!r.error && r.link && r.typing && r.focused && r.kept && r.browse && r.askedBefore === 0 && r.picked === "C:\\work\\old-site" && r.startShown, JSON.stringify(r)];
 });
 
 // A folder's full path in Home's words ("Fix the failing tests in C:\work\shop") is where the project

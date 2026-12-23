@@ -2893,9 +2893,9 @@
             const f = $("np-name"); if (f) f.value = np.name;
             return checkName();
           }
-          np.check = c; refreshForm();
+          np.check = c; if (!np.typing) refreshForm();
         })
-        .catch(() => { if (np && seq === checkSeq) { np.check = null; refreshForm(); } });
+        .catch(() => { if (np && seq === checkSeq) { np.check = null; if (!np.typing) refreshForm(); } });
     }, 120);
   }
   // The project at a folder, if Lillignode knows it as one.

@@ -30,5 +30,13 @@
     "with": "let plan: Option<&str> = None;",
     "build": "cargo build --release --locked",
     "run": "node checks/page/next-check.mjs target/break planname"
+  },
+  {
+    "proves": "typed",
+    "file": "src/next.js",
+    "find": "np.check = c; if (!np.typing) refreshForm();",
+    "with": "np.check = c; refreshForm();",
+    "build": "cargo build --release --locked",
+    "run": "node checks/page/next-check.mjs target/break typed:"
   }
 ]
