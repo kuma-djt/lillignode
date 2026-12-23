@@ -46,5 +46,13 @@
     "with": "",
     "build": "cargo build --release --locked",
     "run": "node checks/page/next-check.mjs target/break tick:"
+  },
+  {
+    "proves": "samepic",
+    "file": "src/next.js",
+    "find": "const node = el || build();",
+    "with": "const node = build();",
+    "build": "cargo build --release --locked",
+    "run": "node checks/page/next-check.mjs target/break samepic"
   }
 ]

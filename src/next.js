@@ -2518,7 +2518,8 @@
       setTimeout(() => { show("on"); if (then) then(); }, S.switch.on);
       setTimeout(() => { show(headName(2)); flipping = false; drawScreen(true); aim(target); }, S.switch.rest);
     }
-    function into() { if (!on() || !S) { el = null; return null; } const node = build(); requestAnimationFrame(fit); return node; }
+    // The one picture, kept: made again on every drawing of the page, it blinked.
+    function into() { if (!on() || !S) { el = null; return null; } const node = el || build(); requestAnimationFrame(fit); return node; }
     addEventListener("resize", () => fit());
     document.addEventListener("pointermove", (e) => pointTo(e.clientX));
     document.documentElement.addEventListener("pointerleave", () => { if (el) aim(2); });
