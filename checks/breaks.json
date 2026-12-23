@@ -62,5 +62,13 @@
     "with": "            auto: false,",
     "build": "cargo build --release --locked",
     "run": "node checks/page/next-check.mjs target/break atonce"
+  },
+  {
+    "proves": "codex_with_the_connector_starts_its_own_tools_where_it_can",
+    "file": "src/workspace.rs",
+    "find": "                plain.args.push(NO_DAEMON.into());",
+    "with": "                let _ = NO_DAEMON;",
+    "build": "cargo build --release --locked",
+    "run": "cargo test --release --locked --lib codex_with_the_connector_starts_its_own_tools_where_it_can"
   }
 ]

@@ -399,6 +399,17 @@ fn launch_args(saved: &SavedAgent, conversation: Conversation) -> Vec<String> {
     before.into_iter().chain(saved.args.iter().cloned()).chain(after).collect()
 }
 
+/// Codex's option to start its tools itself, not from its shared background program.
+const NO_DAEMON: &str = "--no-daemon";
+
+/// Whether this Codex takes `--no-daemon`, read from its own help. An older
+/// Codex that does not would refuse to start with it.
+fn takes_no_daemon(command: &str) -> bool {
+    crate::local::resolve_command(command)
+        .and_then(|program| crate::guide::ask(&program, &["--help"], &[], Duration::from_secs(5)).ok())
+        .is_some_and(|(_, help)| help.contains(NO_DAEMON))
+}
+
 /// A saved agent's row in the table of abilities.
 fn row_of(saved: &SavedAgent) -> &'static crate::abilities::Kind {
     crate::abilities::of(kind_of(saved), &saved.command)
@@ -571,6 +582,8 @@ pub struct Workspace<B: AgentBackend> {
     /// connector has not asked yet, with when the seat was first seen Idle
     /// at its prompt (its folder trusted, its start done).
     key_waits: std::collections::HashMap<String, Option<Instant>>,
+    /// Whether each Codex command takes `--no-daemon`, asked once a run.
+    own_tools: std::collections::HashMap<String, bool>,
     /// The seat being started under the background host with a ticket.
     starting_seat: Option<String>,
 }
@@ -620,6 +633,7 @@ impl<B: AgentBackend> Workspace<B> {
             starting_ticket: None,
             starting_seat: None,
             key_waits: std::collections::HashMap::new(),
+            own_tools: std::collections::HashMap::new(),
         }
     }
 
@@ -804,6 +818,19 @@ impl<B: AgentBackend> Workspace<B> {
                 Err(why) => {
                     self.kit_problems.push((seat.clone(), format!("its status line for the hub: {why}")))
                 }
+            }
+        }
+        if self.kit.is_some() && kind_of(saved) == AgentKind::Codex {
+            // Codex otherwise starts its tools from a background program it
+            // shares between its sessions. A connector started there is not
+            // inside this seat's agent, so it is refused its key and every
+            // hand-off the seat proposes waits for the person.
+            let takes_it = *self
+                .own_tools
+                .entry(saved.command.clone())
+                .or_insert_with(|| !cfg!(test) && takes_no_daemon(&saved.command));
+            if takes_it {
+                plain.args.push(NO_DAEMON.into());
             }
         }
         if let Some((exe, kit)) = self.kit.clone() {
@@ -3171,6 +3198,40 @@ mod tests {
         ws.restore(saved(vec![codex(&own), codex(&fresh)], Some(0)));
         assert_eq!(ws.kit_problems.len(), 1, "{:?}", ws.kit_problems);
         assert_eq!(ws.key_waits.keys().collect::<Vec<_>>(), ["Codex (fresh)"], "{:?}", ws.kit_problems);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Codex given the connector starts its tools itself where it can, so the
+    /// connector runs inside the seat's agent and is given its key. The
+    /// option comes last: a continued conversation still begins "resume".
+    #[test]
+    fn codex_with_the_connector_starts_its_own_tools_where_it_can() {
+        let dir =
+            std::env::temp_dir().join(format!("lillignode-own-tools-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let started = |takes_it: bool, kit: bool| {
+            let mut ws = Workspace::new(Fake::default(), SIZE);
+            if kit {
+                ws.attach_kit(dir.join("lillignode.exe"), dir.join("kit"));
+            }
+            // `codex_agent` is saved as Codex under another command.
+            ws.own_tools.insert("claude".into(), takes_it);
+            let at = |folder: &str| dir.join(folder);
+            let codex = SavedAgent { folder: at("a"), ..codex_agent("a") };
+            let again = SavedAgent { conversation: Some(ID.into()), folder: at("b"), ..codex_agent("b") };
+            let claude = SavedAgent { folder: at("c"), ..agent("claude", "c") };
+            ws.restore(saved(vec![codex, again, claude], Some(0)));
+            log(&ws)
+        };
+        let with = started(true, true);
+        assert_eq!(with[0], "start 1 --no-daemon");
+        assert_eq!(with[1], format!("start 2 resume {ID} --no-daemon"));
+        assert!(!with[2].contains("--no-daemon"), "only Codex: {}", with[2]);
+        assert!(!started(false, true).concat().contains("--no-daemon"), "an older Codex would not start");
+        assert!(
+            !started(true, false).concat().contains("--no-daemon"),
+            "nothing to tie without the connector"
+        );
         let _ = std::fs::remove_dir_all(dir);
     }
 

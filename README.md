@@ -509,13 +509,14 @@ What to watch for:
 
 Start Codex CLI like any agent: press `n`, type `codex`, then its options if any (`-a on-request` asks before running commands), then the folder. A program whose file is named `codex` is taken for Codex. Lillignode adds nothing to how Codex is started and changes none of its settings.
 
-**Codex asks permission only when it is started with `-a on-request`.** Started plainly it may never ask: a command it is not allowed to run ends its turn, and the row says Done. Lillignode adds no option for you: type it at the options step when you start Codex.
+**Codex asks permission only when it is started with `-a on-request`.** Started plainly it may never ask: a command it is not allowed to run ends its turn, and the row says Done. Lillignode does not add it for you: type it at the options step when you start Codex.
 
 **Checked by hand** with Codex 0.169.0 on Windows 11 in Windows Terminal, started with `-a on-request`: Starting, Idle, Working, Needs you with one bell at an approval, Done, two side by side with Claude Code, and the quit rules. Unknown when signed out was seen by script only. Not seen from real Codex: an error, a question.
 
 What Codex gets, and what it does not:
 
 - **Status, the yellow block and the bell:** yes, as for any program that reports.
+- **With hand-offs on, Lillignode starts Codex with `--no-daemon`,** where your Codex has that option. Codex otherwise starts its tools from a background program it shares between its sessions, and Lillignode cannot then tell which Codex a hand-off came from, so each one waits for you. An older Codex without the option is started as before, and its hand-offs ask.
 - **On Windows, the two Microsoft files are not needed for Codex's status.** Codex reports without waiting for an answer.
 - **Its conversation is not continued.** When Lillignode reopens a Codex agent, or you start one again, it begins a new conversation. Codex's own `codex resume` still finds the earlier one.
 - **No cost.** It shows "cost unknown", never zero.
