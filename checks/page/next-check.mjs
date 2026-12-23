@@ -2757,6 +2757,8 @@ await test("skillswitch: a skill is turned off and on behind a card, its folder 
   await pressSwitch("tidy"); await pressFor("Turn on", paneIs(true));
   // A reload at once, before Lillignode has read the folders again: the list still says what was done.
   await ev(`location.reload()`); await until(`!!${rowNamed("tidy")} && !!document.querySelector('.pane .phead .sw')`); out.atOnce = await switchSeen("tidy");
+  // Where the list does not come back, what the page had instead is said with the failure.
+  if (!out.atOnce.row) out.atOnceWas = await ev(`({ ready: document.readyState, at: location.search, right: (document.querySelector('#right') || {}).innerText?.slice(0, 300), said: (document.getElementById('said') || {}).textContent, flips: sessionStorage.getItem('skill-flips') })`);
   await hubAt(390, q); await pressSwitch("tidy"); out.phone = await switchSeen("tidy"); await picture("skill-off-390.png");
   await backToPage();
   const good = /Turn off tidy/.test(out.card.card) && /From[\s\S]*tidy[\s\S]*To[\s\S]*held/.test(out.card.card) && /Grok Build reads this folder too/.test(out.card.card) && /next turn/.test(out.card.card) && out.card.tag === "This project" && out.untouched && out.cancelled
