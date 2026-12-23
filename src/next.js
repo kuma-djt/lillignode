@@ -1460,7 +1460,7 @@
   // and Pause (Resume once held), always on screen while crew talk is on.
   function talkPanel(folder) {
     const on = state.crew_talk, b = on.bounds;
-    const t = on.talks.find((x) => folderKey(x.folder) === folderKey(folder)) || { folder, count: 0, limit: b.messages, in_a_row: null, quiet: 0, held: null, tripped: false, auto: false, lines: [], earlier: 0 };
+    const t = on.talks.find((x) => folderKey(x.folder) === folderKey(folder)) || { folder, count: 0, limit: b.messages, in_a_row: null, quiet: 0, held: null, tripped: false, auto: true, lines: [], earlier: 0 };
     const box = h("section", "talk"); box.setAttribute("aria-label", "Crew talk");
     const hd = h("div", "hd");
     const cnt = h("span", "cnt", String(t.count)); cnt.append(h("span", "", " of " + t.limit));
@@ -1485,7 +1485,12 @@
     quiet.append(svg(TALK_IC.file), dots(q, b.no_progress, q >= b.no_progress && t.tripped), h("span", "", q + " of " + b.no_progress + " with no change"));
     bounds.append(row, quiet);
     box.append(bounds);
-    if (t.auto) box.append(h("p", "d auto", "Passing without asking in this project. Money, pushing, publishing, production and common delete words still ask, but not every case is caught."));
+    // Who decides each hand-off here: at once by default, with the words that always ask said beside it.
+    const ask = h("p", "d auto", t.auto ? "Hand-offs here go at once. " : "You approve each hand-off here. ");
+    const sw = h("button", "lnk", t.auto ? "Ask me first" : "Send at once"); sw.type = "button";
+    sw.title = t.auto ? "Money, pushing, publishing, production and common delete words still ask, but not every case is caught" : "Hand-offs between this project's agents go without a card to approve";
+    sw.addEventListener("click", () => hand({ action: t.auto ? "crew-ask" : "crew-pass", to: t.folder }, true));
+    ask.append(sw); box.append(ask);
     if (t.held && !t.tripped) box.append(h("p", "d auto", "Held: " + t.held + "."));
     if (t.lines.length) {
       const stream = h("div", "stream");
@@ -1625,12 +1630,6 @@
     const acts = h("div", "acts");
     if (state.handoffs.token) {
       acts.append(btn(c.state === "not-sent" ? "Approve again" : "Approve", "pri", () => hand({ action: "approve", id: c.id, check: c.check })));
-      // Crew talk: approve this one, and pass the rest between this project's agents without a card.
-      if (state.crew_talk && from && to && from.key !== to.key && sameProj(from, to) && c.state === "waiting") {
-        const all = btn("Approve and stop asking in this project", "sec", () => hand({ action: "approve-project", id: c.id, check: c.check }));
-        all.title = "Later hand-offs between " + lastPart(proj(to)) + "'s agents pass without a card, within the crew talk bounds. Money, pushing, publishing, production and common delete words still ask, but not every case is caught.";
-        acts.append(all);
-      }
       acts.append(btn("Revise", "sec", () => { revising = "hand:" + c.id; wordsDraft = c.words; boardSign = ""; drawBoard(); }),
         h("span", "grow"),
         btn("Hold", "sec", () => { heldHere.add(c.id); hand({ action: "hold", id: c.id, check: c.check }, true); boardSign = ""; drawBoard(); }));

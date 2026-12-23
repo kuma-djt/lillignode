@@ -54,5 +54,13 @@
     "with": "const node = build();",
     "build": "cargo build --release --locked",
     "run": "node checks/page/next-check.mjs target/break samepic"
+  },
+  {
+    "proves": "atonce",
+    "file": "src/crew_talk.rs",
+    "find": "            auto: true,",
+    "with": "            auto: false,",
+    "build": "cargo build --release --locked",
+    "run": "node checks/page/next-check.mjs target/break atonce"
   }
 ]

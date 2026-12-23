@@ -1159,6 +1159,7 @@ impl<B: AgentBackend> App<B> {
                 (self.open_file)(&path).map(|()| said)
             }),
             // Crew talk: Pause and Resume for the project whose folder the page names.
+            "crew-ask" | "crew-pass" => self.engine.crew_ask(handed.to.trim(), handed.action == "crew-ask"),
             "crew-pause" | "crew-resume" => {
                 self.engine.crew_hold(handed.to.trim(), handed.action == "crew-pause")
             }

@@ -76,8 +76,10 @@ pub struct Talk {
     /// The newest change seen in the folder when the last message was passed.
     seen_change: Option<SystemTime>,
     pub held: Option<Held>,
-    /// Hand-offs between this project's agents are approved without asking
-    /// (the person's "Approve and stop asking in this project"). Off at first.
+    /// Hand-offs between this project's agents go at once, without a card to
+    /// approve. On at first: the person directs the crew, and is not asked
+    /// again for each message. Off once they ask to approve each, or press
+    /// Stop on a held talk's card.
     pub auto: bool,
     /// Every crew message, as a line on the Board, the newest last: the
     /// last `KEEP_LINES` only, and how many came before them.
@@ -117,7 +119,7 @@ impl Talk {
             quiet: 0,
             seen_change: None,
             held: None,
-            auto: false,
+            auto: true,
             lines: Vec::new(),
             earlier: 0,
             held_cards: Vec::new(),
@@ -270,7 +272,7 @@ pub fn newest_change(folder: &Path) -> Option<SystemTime> {
     newest
 }
 
-/// Words in a hand-off that put it beyond "stop asking": spending money,
+/// Words in a hand-off that always wait for the person: spending money,
 /// publishing, or removing things. A hand-off with one of them waits for the
 /// person, as fire, money and high-risk cards on the Board always do. A list
 /// of common words: other ways of saying the same are not caught, and the

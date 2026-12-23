@@ -1207,9 +1207,8 @@ impl<B: AgentBackend> Engine<B> {
         ))
     }
 
-    /// A crew hand-off just taken in: in a project where the person chose
-    /// "Approve and stop asking", it passes at once unless a bound or a
-    /// pause holds it, or its words need the person. A finished record from
+    /// A crew hand-off just taken in: it passes at once unless the person asked to approve each
+    /// in that project, a bound or a pause holds it, or its words need the person. A finished record from
     /// a project's agent counts as progress.
     fn crew_take_in(&mut self, id: &str, now: SystemTime) {
         use crate::handoff::CardState;
@@ -1373,6 +1372,20 @@ impl<B: AgentBackend> Engine<B> {
         Ok("Resumed.".into())
     }
 
+    /// The person's choice for one project: approve each hand-off between its
+    /// agents first, or let them go at once.
+    pub fn crew_ask(&mut self, folder_shown: &str, ask: bool) -> Result<String, String> {
+        let folder = self.folder_shown(folder_shown).ok_or("no agent works in that folder")?;
+        let crew = self.crew.as_mut().ok_or("crew talk is off in the settings")?;
+        let bounds = crew.bounds;
+        crew.talks.entry(folder).or_insert_with(|| crate::crew_talk::Talk::new(&bounds)).auto = !ask;
+        Ok(if ask {
+            "You approve each hand-off in this project from now on.".into()
+        } else {
+            "Hand-offs in this project go at once from now on.".into()
+        })
+    }
+
     /// The person's answer on a held talk's card: Keep going, Stop, or
     /// their words to both agents ("tell").
     fn crew_answer(
@@ -1532,23 +1545,36 @@ impl<B: AgentBackend> Engine<B> {
         // Each card an agent raised for the person: whose, when, and what the
         // person did with it (None: it still waits). In Lillignode's own words:
         // nothing the agent wrote reaches another agent by this line.
-        let for_you: Vec<(u64, SystemTime, Option<&'static str>)> = match &self.handoffs {
+        let for_you: Vec<(u64, SystemTime, Option<String>)> = match &self.handoffs {
             Some((cards, _)) => cards
                 .cards
                 .iter()
                 .filter(|c| c.to.trim().eq_ignore_ascii_case(crate::connector::TO_YOU))
                 .filter_map(|c| {
                     let from = c.from.as_deref().filter(|f| self.ws.seat_tied(f, c.seat_key.as_deref()))?;
-                    let answered = match (&c.state, c.answer.as_deref()) {
-                        (CardState::Waiting | CardState::NotSent(_), _) => None,
-                        (_, Some("accept")) => Some(" The person accepted the card it raised."),
-                        (_, Some("choose")) => Some(" The person made the choice its card asked for."),
-                        (_, Some("send-back")) => Some(" The person sent its work back once."),
-                        (_, Some("approve-all" | "start-one")) => {
-                            Some(" The person approved the card it raised.")
+                    // What a card asked and what the person chose go to the sender in full: it
+                    // acts on the answer, and does not have to ask the person a second time.
+                    let chosen = c.extra.as_ref().and_then(|x| x["chosen"].as_str());
+                    let answered = match (&c.state, c.answer.as_deref(), chosen) {
+                        (CardState::Waiting | CardState::NotSent(_), _, _) => None,
+                        (_, Some("accept"), _) => Some(" The person accepted the card it raised.".to_string()),
+                        (_, Some("choose"), Some(chosen)) => {
+                            let title: String = c.words.lines().next().unwrap_or("").chars().take(80).collect();
+                            Some(format!(
+                                " Its card \"{title}\" asked the person to choose, and the person chose \"{chosen}\"."
+                            ))
                         }
-                        (_, Some("not-now")) => Some(" The person said not now to the card it raised."),
-                        _ => Some(""),
+                        (_, Some("choose"), None) => {
+                            Some(" The person made the choice its card asked for.".to_string())
+                        }
+                        (_, Some("send-back"), _) => Some(" The person sent its work back once.".to_string()),
+                        (_, Some("approve-all" | "start-one"), _) => {
+                            Some(" The person approved the card it raised.".to_string())
+                        }
+                        (_, Some("not-now"), _) => {
+                            Some(" The person said not now to the card it raised.".to_string())
+                        }
+                        _ => Some(String::new()),
                     };
                     Some((self.handoff_target(from)?.number(), c.made_at, answered))
                 })
@@ -1606,7 +1632,7 @@ impl<B: AgentBackend> Engine<B> {
                 if let Some(s) = sender
                     .filter(|s| !between.iter().any(|(f, t, at)| *f == w.agent && t == s && *at >= w.began))
                 {
-                    let answered = its_cards().next_back().and_then(|(_, _, a)| *a).unwrap_or_default();
+                    let answered = its_cards().next_back().and_then(|(_, _, a)| a.clone()).unwrap_or_default();
                     notes.waiting.push((
                         s,
                         format!("[From Lillignode] {} has finished your hand-off.{answered} If you had a next step planned for this, go on with it; otherwise there is nothing to do.", w.to),
@@ -2367,6 +2393,7 @@ impl<B: AgentBackend> Engine<B> {
         let extra = card.extra.clone().unwrap_or_default();
         let title: String = card.words.lines().next().unwrap_or("").chars().take(80).collect();
         let tied = card.from.as_deref().is_some_and(|f| self.ws.seat_tied(f, card.seat_key.as_deref()));
+        let mut chose: Option<String> = None;
         let (said, note): (String, Option<String>) = match action {
             "choose" => {
                 let options: Vec<String> = extra["options"]
@@ -2374,6 +2401,7 @@ impl<B: AgentBackend> Engine<B> {
                     .map(|a| a.iter().filter_map(|o| o.as_str().map(str::to_string)).collect())
                     .unwrap_or_default();
                 let chosen = choice.and_then(|i| options.get(i)).ok_or("choose one of its options")?.clone();
+                chose = Some(chosen.clone());
                 if extra["wait"].as_bool() == Some(true) {
                     if let Some(proposal) = card.proposal.as_deref() {
                         let file = crate::handoff::answer_file(&state_dir, proposal);
@@ -2502,6 +2530,9 @@ impl<B: AgentBackend> Engine<B> {
             if let Some(c) = cards.get_mut(id) {
                 c.state = CardState::Dismissed;
                 c.answer = Some(action.to_string());
+                if let (Some(chosen), Some(extra)) = (chose, c.extra.as_mut()) {
+                    extra["chosen"] = chosen.into();
+                }
             }
             cards.finished();
         }
@@ -2552,18 +2583,6 @@ impl<B: AgentBackend> Engine<B> {
             };
             (self.handoff_target(&card.to), crew_card)
         };
-        // "Approve and stop asking in this project": only with crew talk on, only
-        // for a hand-off between two agents of one project, never for money or risk.
-        let project_wide = action == "approve-project";
-        if project_wide {
-            let Some((_, words)) = &crew_card else {
-                return Err("that cannot be done to this hand-off".into());
-            };
-            if let Some(why) = crate::crew_talk::needs_the_person(words) {
-                return Err(format!("{why}, so it is always asked about; approve this one alone"));
-            }
-        }
-        let action = if project_wide { "approve" } else { action };
         // It waits for the person's unfinished line in that agent, and says so.
         let line_there = target.is_some_and(|k| self.ws.has_draft(k));
         let Some((cards, _)) = &mut self.handoffs else { return Err("hand-offs are off".into()) };
@@ -2586,15 +2605,7 @@ impl<B: AgentBackend> Engine<B> {
                 } else {
                     format!("Sending to {}.", card.to)
                 };
-                if project_wide {
-                    format!(
-                        "{when} From now on, hand-offs between this \
-                         project's agents pass without asking, within the crew talk bounds; money, pushing, \
-                         publishing, production and common delete words still ask, but not every case is caught."
-                    )
-                } else {
-                    when
-                }
+                when
             }
             ("undo", CardState::Held { .. }) => {
                 self.draft_waits.remove(id);
@@ -2631,9 +2642,6 @@ impl<B: AgentBackend> Engine<B> {
                 l.held = false;
             } else {
                 talk.line(id, f, t, words, now, false);
-            }
-            if project_wide {
-                talk.auto = true;
             }
         }
         // Told only to a sender Lillignode can tie to the card: proposed
@@ -7594,7 +7602,7 @@ mod tests {
 }
 
 /// Crew talk: what each agent is told, who may hand work to a helper, the
-/// sender told of finished work, "approve and stop asking", and the bounds.
+/// sender told of finished work, hand-offs going at once, and the bounds.
 #[cfg(test)]
 mod crew_tests {
     use super::tests::{Fake, Sent};
@@ -8058,8 +8066,7 @@ mod crew_tests {
         e.ws.give_seat_key("Claude Code", "key-Claude Code");
         let a = key_of(&e, "a");
         let _ = e.type_from_page(a, "Build a recipe tracker.".into(), vec![], false).unwrap();
-        let first = propose(&mut e, &root, "a", "b", "Do: write the parser", 0).unwrap();
-        e.handoff_act(&first.id, &first.check(), "approve-project", SystemTime::now()).unwrap();
+        propose(&mut e, &root, "a", "b", "Do: write the parser", 0).unwrap();
         let later = SystemTime::now() + Duration::from_secs(60);
         e.tend_handoffs(later, Instant::now() + Duration::from_secs(60));
         let second = propose(&mut e, &root, "a", "b", "Do: test the parser", 31).unwrap();
@@ -8105,6 +8112,8 @@ mod crew_tests {
     fn the_sender_is_not_told_finished_when_the_receiver_handed_work_back() {
         for thrown_away in [false, true] {
             let (mut e, sent, root) = crew_of(&["a", "b"], Some(Bounds::default()));
+            // Asked first, so that one can be thrown away before it is sent.
+            e.crew_ask(&work(&root), true).unwrap();
             sent_to_a(&mut e, &root);
             a_reports(&mut e, "working");
             let back = propose(&mut e, &root, "a", "b", "Done: the login page is fixed", 1).unwrap();
@@ -8182,10 +8191,13 @@ mod crew_tests {
     fn the_sender_hears_that_the_person_answered_the_receivers_own_card() {
         let finished = serde_json::json!({ "finished": { "changed": "the page", "waits": true } });
         let options = serde_json::json!({ "options": ["Blue", "Green"] });
+        let waited = serde_json::json!({ "options": ["Blue", "Green"], "wait": true });
+        let chose = "Its card \"Result: a title of a's own\" asked the person to choose, and the person chose \"Blue\".";
         for (extra, action, says) in [
             (Some(&finished), "accept", "The person accepted the card it raised."),
             (Some(&finished), "send-back", "The person sent its work back once"),
-            (Some(&options), "choose", "The person made the choice its card asked for."),
+            (Some(&options), "choose", chose),
+            (Some(&waited), "choose", chose),
             (None, "dismiss", ""),
         ] {
             let (mut e, sent, root) = crew_of(&["a", "b"], Some(Bounds::default()));
@@ -8220,7 +8232,11 @@ mod crew_tests {
             after_a_moment(&mut e);
             let to_b = typed_to(&sent, 2).join("\n");
             assert_eq!(to_b.matches("a (work) has finished your hand-off.").count(), 1, "{action}: {to_b}");
-            assert!(to_b.contains(says) && !to_b.contains("a title of a's own"), "{action}: {to_b}");
+            // What was asked and what was chosen go with it: the sender acts on the answer, not on a guess.
+            assert!(
+                to_b.contains(says) && (action == "choose" || !to_b.contains("a title of a's own")),
+                "{action}: {to_b}"
+            );
             let _ = std::fs::remove_dir_all(root);
         }
     }
@@ -8263,28 +8279,25 @@ mod crew_tests {
         e.tend_notes(Instant::now() + FINISHED_AFTER);
     }
 
-    /// "Approve and stop asking in this project" approves the card,
-    /// and later hand-offs between that project's agents pass without a
-    /// card; money and high-risk words still wait for the person. Off, the
-    /// choice does not exist.
+    /// A hand-off between two agents of one project goes at once: the
+    /// person directs the crew and is not asked again for each message. Money
+    /// and high-risk words still wait. "Ask me first" brings the card back for
+    /// that project, and "send at once" takes it away again.
     #[test]
-    fn approve_and_stop_asking_passes_later_hand_offs_but_never_money_or_risk() {
+    fn a_hand_off_in_one_project_goes_at_once_unless_the_person_asked_to_approve_each() {
         let (mut e, _, root) = crew_of(&["a", "b"], Some(Bounds::default()));
         let first = propose(&mut e, &root, "b", "a", "Do: write the parser tests", 0).unwrap();
-        assert_eq!(state_of(&e, &first.id), crate::handoff::CardState::Waiting, "asks first");
-        e.handoff_act(&first.id, &first.check(), "approve-project", SystemTime::now()).unwrap();
-        assert!(passed(&e, &first.id));
-        let next = propose(&mut e, &root, "a", "b", "Do: review the parser tests", 1).unwrap();
-        assert!(passed(&e, &next.id), "passed without a card");
-        let risky = propose(&mut e, &root, "b", "a", "Do: push the branch to origin", 2).unwrap();
+        assert!(passed(&e, &first.id), "no card to approve");
+        let risky = propose(&mut e, &root, "b", "a", "Do: push the branch to origin", 1).unwrap();
         assert_eq!(state_of(&e, &risky.id), crate::handoff::CardState::Waiting, "high risk waits");
-        let money = propose(&mut e, &root, "b", "a", "Do: buy the domain for $12", 3).unwrap();
+        let money = propose(&mut e, &root, "b", "a", "Do: buy the domain for $12", 2).unwrap();
         assert_eq!(state_of(&e, &money.id), crate::handoff::CardState::Waiting, "money waits");
-        let _ = std::fs::remove_dir_all(root);
-
-        let (mut e, _, root) = crew_of(&["a", "b"], None);
-        let card = propose(&mut e, &root, "b", "a", "Do: write the parser tests", 0).unwrap();
-        assert!(e.handoff_act(&card.id, &card.check(), "approve-project", SystemTime::now()).is_err());
+        e.crew_ask(&work(&root), true).unwrap();
+        let asked = propose(&mut e, &root, "a", "b", "Do: review the parser tests", 3).unwrap();
+        assert_eq!(state_of(&e, &asked.id), crate::handoff::CardState::Waiting, "asked first");
+        e.crew_ask(&work(&root), false).unwrap();
+        let free = propose(&mut e, &root, "b", "a", "Do: fix what the review found", 4).unwrap();
+        assert!(passed(&e, &free.id), "at once again");
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -8294,8 +8307,7 @@ mod crew_tests {
     #[test]
     fn two_agents_replying_to_each_other_are_held_at_four_in_a_row_with_one_card() {
         let (mut e, _, root) = crew_of(&["a", "b"], Some(Bounds::default()));
-        let first = propose(&mut e, &root, "a", "b", "Reply to a, then ask a to reply.", 0).unwrap();
-        e.handoff_act(&first.id, &first.check(), "approve-project", SystemTime::now()).unwrap();
+        propose(&mut e, &root, "a", "b", "Reply to a, then ask a to reply.", 0).unwrap();
         for (i, (f, t)) in [("b", "a"), ("a", "b"), ("b", "a")].into_iter().enumerate() {
             let c = propose(&mut e, &root, f, t, &format!("Reply number {}", i + 2), i as u64 + 1).unwrap();
             assert!(passed(&e, &c.id), "message {}", i + 2);
@@ -8326,8 +8338,7 @@ mod crew_tests {
     fn the_message_bound_holds_and_stop_ends_the_stop_asking() {
         let b = Bounds { messages: 3, turns: 100, no_progress: 100 };
         let (mut e, _, root) = crew_of(&["a", "b", "c"], Some(b));
-        let first = propose(&mut e, &root, "a", "b", "Start", 0).unwrap();
-        e.handoff_act(&first.id, &first.check(), "approve-project", SystemTime::now()).unwrap();
+        propose(&mut e, &root, "a", "b", "Start", 0).unwrap();
         for (i, (f, t)) in [("b", "c"), ("c", "a")].into_iter().enumerate() {
             let c = propose(&mut e, &root, f, t, "Go on", i as u64 + 1).unwrap();
             assert!(passed(&e, &c.id));
@@ -8349,8 +8360,7 @@ mod crew_tests {
     fn messages_with_no_file_changed_are_held() {
         let b = Bounds { messages: 100, turns: 100, no_progress: 2 };
         let (mut e, _, root) = crew_of(&["a", "b", "c"], Some(b));
-        let first = propose(&mut e, &root, "a", "b", "Start", 0).unwrap();
-        e.handoff_act(&first.id, &first.check(), "approve-project", SystemTime::now()).unwrap();
+        propose(&mut e, &root, "a", "b", "Start", 0).unwrap();
         let second = propose(&mut e, &root, "b", "c", "Go on", 1).unwrap();
         assert!(passed(&e, &second.id));
         let held = propose(&mut e, &root, "c", "a", "Go on", 2).unwrap();
@@ -8360,8 +8370,7 @@ mod crew_tests {
         let _ = std::fs::remove_dir_all(root);
 
         let (mut e, _, root) = crew_of(&["a", "b", "c"], Some(b));
-        let first = propose(&mut e, &root, "a", "b", "Start", 0).unwrap();
-        e.handoff_act(&first.id, &first.check(), "approve-project", SystemTime::now()).unwrap();
+        propose(&mut e, &root, "a", "b", "Start", 0).unwrap();
         propose(&mut e, &root, "b", "c", "Go on", 1).unwrap();
         std::fs::write(root.join("work").join("parse.rs"), "fn parse() {}").unwrap();
         let next = propose(&mut e, &root, "c", "a", "Go on", 2).unwrap();
@@ -8374,8 +8383,7 @@ mod crew_tests {
     #[test]
     fn pause_holds_the_talk_and_resume_passes_what_was_held() {
         let (mut e, _, root) = crew_of(&["a", "b"], Some(Bounds::default()));
-        let first = propose(&mut e, &root, "a", "b", "Start", 0).unwrap();
-        e.handoff_act(&first.id, &first.check(), "approve-project", SystemTime::now()).unwrap();
+        propose(&mut e, &root, "a", "b", "Start", 0).unwrap();
         e.crew_hold(&work(&root), true).unwrap();
         let held = propose(&mut e, &root, "b", "a", "Go on", 1).unwrap();
         assert_eq!(state_of(&e, &held.id), crate::handoff::CardState::Waiting);
@@ -8393,8 +8401,7 @@ mod crew_tests {
     fn tell_them_something_sends_the_persons_words_to_both_and_goes_on() {
         let (mut e, sent, root) =
             crew_of(&["a", "b"], Some(Bounds { messages: 1, turns: 100, no_progress: 100 }));
-        let first = propose(&mut e, &root, "a", "b", "Start", 0).unwrap();
-        e.handoff_act(&first.id, &first.check(), "approve-project", SystemTime::now()).unwrap();
+        propose(&mut e, &root, "a", "b", "Start", 0).unwrap();
         let held = propose(&mut e, &root, "b", "a", "Go on", 1).unwrap();
         let card = talk_cards(&e).pop().unwrap();
         e.card_reply(&card.id, &card.check(), "tell", None, "Run only the rounding case.").unwrap();
@@ -8419,6 +8426,7 @@ mod crew_tests {
     #[test]
     fn every_crew_message_is_a_line_and_counted() {
         let (mut e, _, root) = crew_of(&["a", "b"], Some(Bounds::default()));
+        e.crew_ask(&work(&root), true).unwrap();
         let c = propose(&mut e, &root, "a", "b", "Do: write the tests\nDon't: change main.rs", 0).unwrap();
         e.handoff_act(&c.id, &c.check(), "approve", SystemTime::now()).unwrap();
         let t = e.copy(SystemTime::now()).crew_talk.unwrap();

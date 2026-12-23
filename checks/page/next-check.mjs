@@ -1757,17 +1757,16 @@ await test("cards: no Board card scrolls sideways at any width, and its buttons 
     out.push(await ev(`(() => { document.body.classList.add('view-board'); document.body.classList.remove('view-agent');
       const cards = [...document.querySelectorAll('#board .card')].filter((c) => c.getClientRects().length);
       const bad = [];
-      let long = false;
       for (const c of cards) {
         const r = c.getBoundingClientRect();
         if (c.scrollWidth > c.clientWidth + 1) bad.push('scrolls:' + c.scrollWidth + '>' + c.clientWidth);
-        for (const b of c.querySelectorAll('button')) { const q = b.getBoundingClientRect(); if (!q.width) continue; if (q.right > r.right + 1 || q.left < r.left - 1 || b.scrollWidth > b.clientWidth + 1) bad.push(b.textContent.slice(0, 24)); if (/Approve and stop asking/.test(b.textContent)) long = true; }
+        for (const b of c.querySelectorAll('button')) { const q = b.getBoundingClientRect(); if (!q.width) continue; if (q.right > r.right + 1 || q.left < r.left - 1 || b.scrollWidth > b.clientWidth + 1) bad.push(b.textContent.slice(0, 24)); }
       }
       document.body.classList.remove('view-board');
-      return { w: ${w}, cards: cards.length, long, bad }; })()`));
+      return { w: ${w}, cards: cards.length, bad }; })()`));
   }
   await view(1400);
-  return [out.every((o) => o.cards && o.long && !o.bad.length), JSON.stringify(out)];
+  return [out.every((o) => o.cards && !o.bad.length), JSON.stringify(out)];
 });
 
 // The agent header from 640 wide up: nothing in it breaks inside a word or runs past its end.
@@ -2469,6 +2468,32 @@ await test("held: opening an agent types nothing, and its held lines show under 
   return [(r.posts || []).length === 0 && /next message to tr/.test(r.shown || "") && /c \(work\) joined the crew/.test(r.shown || ""), JSON.stringify(r)];
 });
 
+// A hand-off between two agents of one project, proposed through the real connector, is typed at once:
+// no card to approve, a line in Crew talk. "Ask me first" brings the card back, and "Send at once" takes it away.
+await test("atonce: a hand-off inside a project goes without a card to approve, until the person asks to approve each", async () => {
+  await openProj(keyOf("w2"));
+  const give = (id, what) => [{ jsonrpc: "2.0", id: 0, method: "initialize", params: { protocolVersion: "2025-06-18" } },
+    { jsonrpc: "2.0", id, method: "tools/call", params: { name: "propose_hand_off", arguments: { to: "b", do: what, report: "Say when it is done." } } }];
+  const seen = (what) => ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); let out = {};
+    for (let i = 0; i < 40; i++) { const s = (await (await fetch('state', { cache: 'no-store' })).json()).state;
+      const c = s.handoffs.cards.find((x) => x.words.includes(${JSON.stringify(what)}));
+      const t = (s.crew_talk.talks || []).find((x) => x.lines.some((l) => l.words.includes(${JSON.stringify(what)})));
+      out = { state: c && c.state, line: !!t, held: !!t && t.lines.some((l) => l.words.includes(${JSON.stringify(what)}) && l.held), auto: t ? t.auto : null,
+        card: [...document.querySelectorAll('#board .card')].some((x) => /^.?\s*Send this to b\?/.test(x.textContent.trim()) && x.textContent.includes(${JSON.stringify(what)})), id: c && c.id, check: c && c.check, token: s.handoffs.token };
+      if (c && (c.state !== 'waiting' || out.card)) break; await wait(250); }
+    return out; })()`);
+  const link = (words) => ev(`(async () => { const b = [...document.querySelectorAll('#board section.talk button.lnk')].find((x) => x.textContent === ${JSON.stringify(words)}); if (!b) return false; b.click(); for (let i = 0; i < 40 && b.isConnected; i++) await new Promise((d) => setTimeout(d, 100)); return true; })()`);
+  let not = await fromTr(give(1, "Count the plums in the bowl")); if (not) return [false, not];
+  const first = await seen("Count the plums in the bowl");
+  const asked = await link("Ask me first");
+  not = await fromTr(give(2, "Count the pears in the bowl")); if (not) return [false, not];
+  const second = await seen("Count the pears in the bowl");
+  // The card that waited is thrown away, and the project is left as it ships.
+  if (second.id) await ev(`fetch('handoff', { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: ${JSON.stringify(second.token)}, action: 'dismiss', id: ${JSON.stringify(second.id)}, check: ${JSON.stringify(second.check)} }) })`);
+  const back = await link("Send at once");
+  const good = first.state && first.state !== "waiting" && first.line && !first.held && !first.card && asked && second.state === "waiting" && second.card && back;
+  return [!!good, JSON.stringify({ first: { ...first, token: undefined, check: undefined }, asked, second: { ...second, token: undefined, check: undefined }, back })];
+});
 // The crew talk panel only where the project has two or more agents.
 await test("crew: the crew talk panel shows only in a project of two or more agents", async () => {
   await patched({});
