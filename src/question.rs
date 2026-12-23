@@ -350,7 +350,10 @@ fn is_one_time_yes(label: &str) -> bool {
     let t = label.to_lowercase();
     let head = t.split("  ").next().unwrap_or("").trim();
     let head = head.strip_suffix(')').and_then(|h| h.rsplit_once(" (")).map_or(head, |(h, _)| h).trim();
-    matches!(head.trim_end_matches(['.', '!']), "yes" | "allow" | "yes, proceed" | "yes, i trust this folder" | "trust and continue")
+    matches!(
+        head.trim_end_matches(['.', '!']),
+        "yes" | "allow" | "yes, proceed" | "yes, i trust this folder" | "trust and continue"
+    )
 }
 
 fn cut(s: &str) -> String {
