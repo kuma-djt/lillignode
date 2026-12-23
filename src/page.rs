@@ -73,6 +73,8 @@ const HEAD_WITHIN: Duration = Duration::from_secs(10);
 
 /// The most text one Send may carry, with what wraps it.
 const MAX_BODY: usize = 64 * 1024;
+/// The same for a file added to a message: its bytes as base64, and a little beside them.
+const MAX_FILE_BODY: usize = crate::attached::MOST_BYTES / 3 * 4 + 4096;
 
 /// How long a Send waits to be told what became of it. After that its
 /// sender is told it is not known whether it was sent, and it is no longer
@@ -853,6 +855,9 @@ pub fn serve(
         can_start: starting.is_some(),
         token: token.clone(),
     };
+    if let Some(folder) = folder {
+        crate::attached::clear_old(folder, SystemTime::now());
+    }
     let serving = Arc::new(Serving {
         reader,
         port: address.port(),
@@ -1075,7 +1080,8 @@ fn read_request(stream: &TcpStream, port: u16, can_type: bool, word: &str) -> Re
                         "The request did not say how long it is.".to_string(),
                     ));
                 };
-                if length > MAX_BODY {
+                let file = has_word && path.ends_with("/attach");
+                if length > if file { MAX_FILE_BODY } else { MAX_BODY } {
                     return Err((
                         "413 Content Too Large",
                         "That is too much text to send at once.".to_string(),
@@ -1218,6 +1224,11 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
         }
         if let (Some(token), Some("skill"), Some(door)) = (token, rest, &serving.skills) {
             return take_skill(stream, &request.body, &serving.reader, door, token);
+        }
+        if let (Some(token), Some("attach"), Some(_), Some(folder)) =
+            (token, rest, &serving.typing, &serving.folder)
+        {
+            return take_attached(stream, &request.body, folder, token);
         }
         if let (Some(token), Some("tabs"), true, Some(folder)) = (token, rest, serving.hub, &serving.folder) {
             return take_tabs(stream, &request.body, folder, token);
@@ -1973,6 +1984,37 @@ fn take_typed(stream: &TcpStream, body: &[u8], typing: &Typing, token: &str) -> 
         return refuse(stream, "503 Service Unavailable", "Lillignode is closing. Nothing was sent.");
     }
     said_back(stream, &heard)
+}
+
+/// A file the user added to a message, and nothing else.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AttachBody {
+    token: String,
+    name: String,
+    /// What is in it, as base64.
+    bytes: String,
+}
+
+/// Keep a file the user added to a message, and say its path for the page to
+/// put in that message. No agent hears of it until the message is sent.
+fn take_attached(stream: &TcpStream, body: &[u8], folder: &Path, token: &str) -> std::io::Result<()> {
+    let Ok(sent) = serde_json::from_slice::<AttachBody>(body) else {
+        return refuse(stream, "400 Bad Request", "The request could not be read.");
+    };
+    if !same(&sent.token, token) {
+        return refuse(stream, "403 Forbidden", STALE);
+    }
+    let Some(bytes) = crate::host::b64_decode(&sent.bytes) else {
+        return refuse(stream, "400 Bad Request", "The request could not be read.");
+    };
+    let body = match crate::attached::keep(folder, &sent.name, &bytes) {
+        Ok(path) => json!({ "outcome": "sent", "words": "", "path": path }),
+        Err(why) => {
+            json!({ "outcome": "refused", "words": format!("It could not be kept on this computer: {why}.") })
+        }
+    };
+    send(stream, "200 OK", "application/json", &body.to_string())
 }
 
 /// The events to send to a reader that has read up to `after` in the run
@@ -2731,6 +2773,34 @@ mod tests {
         assert!(
             put(off, &token).starts_with("HTTP/1.1 404") && get(off, "/tabs").starts_with("HTTP/1.1 404")
         );
+    }
+
+    /// A file is kept only with this page's token, and only this address
+    /// takes more than a message holds.
+    #[test]
+    fn a_file_added_to_a_message_is_kept_and_its_path_said() {
+        let folder = crate::Scratch::new("lillignode-page-attach");
+        let (_publisher, reader) = crate::snapshot::channel();
+        let typing: Typing = Arc::new(|_| true);
+        let ways = Ways { typing: Some(typing), ..Ways::default() };
+        let served = serve(reader, 0, Some(&folder), ways).unwrap();
+        let word: &'static str = Box::leak(word_now(&served.word).into_boxed_str());
+        let token = served.token.as_ref().unwrap().lock().unwrap().clone();
+        let at = At { address: served.address, word };
+        let put = |to: &str, token: &str, bytes: &str| {
+            let body = json!({ "token": token, "name": "a b.png", "bytes": bytes }).to_string();
+            post_to(at, &format!("/{word}/{to}"), &own(at), &body)
+        };
+        let kept = || std::fs::read_dir(folder.join(crate::attached::FOLDER)).map_or(0, |d| d.count());
+        assert!(put("attach", "not-it", "aGk=").starts_with("HTTP/1.1 403"));
+        assert!(put("attach", &token, "not base64!").starts_with("HTTP/1.1 400"));
+        assert!(put("send", &token, &"A".repeat(MAX_BODY)).starts_with("HTTP/1.1 413"));
+        assert_eq!(kept(), 0);
+        let large = vec![7u8; 200_000];
+        let answer = put("attach", &token, &crate::host::b64_encode(&large));
+        let said: Value = serde_json::from_str(answer.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        assert_eq!(std::fs::read(said["path"].as_str().unwrap()).unwrap(), large);
+        assert_eq!(kept(), 1);
     }
 
     #[test]

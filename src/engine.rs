@@ -2385,7 +2385,7 @@ impl<B: AgentBackend> Engine<B> {
                         crate::private::write_whole(
                             &folder,
                             &name,
-                            &serde_json::json!({ "choice": chosen }).to_string(),
+                            serde_json::json!({ "choice": chosen }).to_string(),
                         )
                         .map_err(|e| format!("the answer could not be kept ({e})"))?;
                         // Also as a line: a sender that stopped waiting still hears it.

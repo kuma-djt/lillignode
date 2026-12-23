@@ -340,6 +340,16 @@ fn own_name(s: &Skill) -> String {
         .unwrap_or_else(|| s.name.clone())
 }
 
+/// What a person types to call a skill, after its program's mark. Codex and
+/// Grok Build go by the name in its file, Claude Code by its folder's.
+pub fn called(kind: &str, s: &Skill) -> String {
+    if by_setting(kind).is_some() {
+        own_name(s)
+    } else {
+        s.name.clone()
+    }
+}
+
 /// Marks the skills a kind's own setting turns off.
 pub fn mark_off(at: Seat, skills: &mut [Skill]) {
     let Some(how) = by_setting(at.kind) else { return };
@@ -577,6 +587,7 @@ mod tests {
             let root = crate::skill_files::roots(kind, &project, None)[0].0.clone();
             skill(&root, "folder-name", "---\nname: \"said-name\"\n---\nShip.\n");
             let id = list(at)[0].id.clone();
+            assert_eq!(called(kind, &list(at)[0]), "said-name");
             // No settings file yet: it is made, and undoing takes it away.
             let card = plan(at, &id, false);
             assert_eq!(card["tag"], "Everywhere", "{card}");

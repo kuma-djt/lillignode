@@ -100,6 +100,9 @@ pub struct Kind {
     pub home: Option<(&'static str, &'static str)>,
     /// The sections of its inventory that are read.
     pub inventory: &'static [Section],
+    /// What goes before a skill's name to call it, at the start of a message;
+    /// None: skills are not called by name.
+    pub skill_mark: Option<&'static str>,
     /// Whether Enter after a paste waits until its screen settles.
     pub settles_before_enter: bool,
     /// The command typed into its screen to sign in, where it has one.
@@ -133,6 +136,7 @@ pub const CLAUDE_CODE: Kind = Kind {
         ("tasks", None),
         ("servers", Some("/mcp")),
     ],
+    skill_mark: Some("/"),
     settles_before_enter: false,
     login: Some("/login"),
     banner: true,
@@ -163,6 +167,7 @@ pub const CODEX: Kind = Kind {
         ("tasks", None),
         ("servers", Some("/mcp")),
     ],
+    skill_mark: Some("$"),
     // It takes an Enter that comes while a paste is still arriving as a new
     // line inside it (see `AgentKind::settles_before_enter`).
     settles_before_enter: true,
@@ -195,6 +200,7 @@ pub const GROK_BUILD: Kind = Kind {
         ("tasks", None),
         ("servers", Some("/mcps")),
     ],
+    skill_mark: Some("/"),
     // An Enter that comes while several pasted lines are still arriving is lost.
     settles_before_enter: true,
     login: None,
@@ -220,6 +226,7 @@ pub const PROGRAM: Kind = Kind {
     per_use: &[],
     home: None,
     inventory: &[("tasks", None)],
+    skill_mark: None,
     settles_before_enter: false,
     login: None,
     banner: false,
@@ -369,6 +376,7 @@ impl Kind {
             "name": self.name,
             "command": self.command,
             "makes_skills": !crate::skill_files::roots(self.name, std::path::Path::new(""), None).is_empty(),
+            "skill_mark": self.skill_mark,
             "vendor": self.vendor,
             "shape": self.shape,
             "login": self.login,
@@ -418,6 +426,7 @@ pub mod tests {
         per_use: &[],
         home: None,
         inventory: &[("skills", Some("/skills"))],
+        skill_mark: None,
         settles_before_enter: false,
         login: None,
         banner: false,

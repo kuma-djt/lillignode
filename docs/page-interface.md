@@ -168,6 +168,7 @@ History is sent on a stream only when it changed, and at most once a second. Bet
 | `name`, `command`, `vendor`, `shape` | the kind's name, its command, who makes it, and the sign to draw |
 | `login`, `banner`, `questions` | whether it can be signed in from the page, whether its banner is read, and whether its questions can be answered from the page |
 | `makes_skills` | whether the hub can make a skill for it |
+| `skill_mark` | what goes before a skill's name to call it at the start of a message, or null |
 | `model` | what can be done about its model: the next rows |
 | `at_start`, `live`, `resumes` | whether a model can be given at the start, changed while it runs, and whether the conversation continues after a change |
 | `names`, `shown`, `listed` | the models to offer, names to show for them, and whether the program itself gave the list |
@@ -297,7 +298,7 @@ The Board (`GET board`) answers `{board, adapter, acting_off}`; the two tables a
 | About field | What it is |
 | --- | --- |
 | `servers`, `servers_from`, `servers_problem`, `name`, `scope`, `state`, `program` | its tool servers, where they were read, and why they could not be |
-| `plugins`, `skills`, `hooks`, `tasks` | what else it has, by name |
+| `plugins`, `skills`, `hooks`, `tasks` | what else it has, by name; a skill also has `call`, what follows its program's mark to call it |
 | `files`, `group`, `whose`, `path`, `check` | the files it reads; `check` goes back to open one |
 
 <!-- names: keys src/skill_files.rs fn plan_json -->
@@ -316,6 +317,7 @@ Each is a POST of JSON with the page's own Origin and the token named above. An 
 | Address | What it is |
 | --- | --- |
 | `send` | type into an agent, answer its question, start it again, or change its model |
+| `attach` | keep a file added to a message; the answer has its `path` too, for the message |
 | `handoff` | act on a hand-off or a crew |
 | `act` | act on a Board card |
 | `start`, `project`, `folder` | start a team, agents or a project; check a new project's name; open the folder dialog |
@@ -333,6 +335,12 @@ Each is a POST of JSON with the page's own Origin and the token named above. An 
 | `enter`, `keys` | press Enter alone, or one named key |
 | `answer`, `check` | the choice pressed on its question, and the question's own check |
 | `again`, `next_model`, `switch_model` | start it again, keep a model for next time, or start it again now on a model |
+
+<!-- names: fields src/page.rs struct AttachBody -->
+
+| `attach` | What it is |
+| --- | --- |
+| `token`, `name`, `bytes` | the `typing` token, the file's name, and what is in it as base64, 10 MB at most |
 
 <!-- names: words src/app.rs fn handed_from_page + words src/engine.rs fn handoff_act -->
 

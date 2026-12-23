@@ -731,7 +731,13 @@ pub fn grok_plugins(folder: &Path, own: &Path) -> Vec<Named> {
     for (whose, dir, waits_for_trust) in places {
         for plugin in folders_in(&dir) {
             let name = plugin.file_name().map(|n| shown_name(&n.to_string_lossy())).unwrap_or_default();
-            found.push(Named { what: state(&name).to_string(), name, whose, waits_for_trust });
+            found.push(Named {
+                what: state(&name).to_string(),
+                name,
+                whose,
+                waits_for_trust,
+                ..Named::default()
+            });
         }
     }
     // Turned on or off by name, with no folder Lillignode reads: installed elsewhere.
@@ -817,6 +823,8 @@ pub struct Named {
     pub what: String,
     /// On disk in a project its program does not trust yet, so it is not run.
     pub waits_for_trust: bool,
+    /// What calls it in a message, after its program's mark: a skill only.
+    pub call: String,
 }
 
 fn shown_name(n: &str) -> String {
@@ -833,6 +841,7 @@ pub fn skills(kind_name: &str, folder: &Path, own: &Path) -> Vec<Named> {
     })
     .into_iter()
     .map(|s| Named {
+        call: crate::skill_switch::called(kind_name, &s),
         name: s.name,
         whose: s.whose,
         what: if s.off { "turned off".into() } else { String::new() },
@@ -927,7 +936,7 @@ fn hook_events(found: &mut Vec<Named>, whose: &'static str, waits_for_trust: boo
             1 => "runs 1 command".to_string(),
             n => format!("runs {n} commands"),
         };
-        found.push(Named { name: shown_name(&event), whose, what, waits_for_trust });
+        found.push(Named { name: shown_name(&event), whose, what, waits_for_trust, ..Named::default() });
     }
 }
 
@@ -994,7 +1003,7 @@ fn own_folder(kind_name: &str) -> Option<PathBuf> {
 fn named_json(list: &[Named]) -> Value {
     Value::Array(
         list.iter()
-            .map(|n| serde_json::json!({ "name": n.name, "whose": n.whose, "what": n.what }))
+            .map(|n| serde_json::json!({ "name": n.name, "whose": n.whose, "what": n.what, "call": n.call }))
             .collect(),
     )
 }

@@ -4,6 +4,7 @@ pub mod adapter;
 pub mod agent;
 pub mod agent_settings;
 pub mod app;
+pub mod attached;
 pub mod background;
 pub mod board;
 pub mod config;

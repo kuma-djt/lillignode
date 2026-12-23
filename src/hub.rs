@@ -361,7 +361,7 @@ pub fn status_line_command(file: &Path, input: &mut dyn Read, now: SystemTime) -
     let words = status_words(&read);
     if let (Some(dir), Some(name)) = (file.parent(), file.file_name()) {
         let _ = std::fs::create_dir_all(dir);
-        let _ = crate::private::write_whole(dir, &name.to_string_lossy(), &status_json(&read).to_string());
+        let _ = crate::private::write_whole(dir, &name.to_string_lossy(), status_json(&read).to_string());
     }
     words
 }

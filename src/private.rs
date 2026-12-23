@@ -243,7 +243,7 @@ mod windows_change {
 /// user can read and write: at no moment is there a file with a letter of
 /// it that anyone else could open. Whatever was at that name is replaced.
 #[cfg(unix)]
-pub fn write_whole(folder: &Path, name: &str, text: &str) -> std::io::Result<()> {
+pub fn write_whole(folder: &Path, name: &str, text: impl AsRef<[u8]>) -> std::io::Result<()> {
     use std::os::unix::fs::OpenOptionsExt;
     let new = folder.join(format!("{name}.new"));
     match std::fs::remove_file(&new) {
@@ -252,7 +252,7 @@ pub fn write_whole(folder: &Path, name: &str, text: &str) -> std::io::Result<()>
     }
     let written = (|| {
         let mut file = std::fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&new)?;
-        file.write_all(text.as_bytes())?;
+        file.write_all(text.as_ref())?;
         file.sync_all()?;
         drop(file);
         std::fs::rename(&new, folder.join(name))
@@ -264,7 +264,7 @@ pub fn write_whole(folder: &Path, name: &str, text: &str) -> std::io::Result<()>
 }
 
 #[cfg(windows)]
-pub fn write_whole(folder: &Path, name: &str, text: &str) -> std::io::Result<()> {
+pub fn write_whole(folder: &Path, name: &str, text: impl AsRef<[u8]>) -> std::io::Result<()> {
     let staging = folder.join(format!("{name}.new"));
     let _ = std::fs::remove_dir_all(&staging);
     let _ = std::fs::remove_file(&staging);
@@ -279,7 +279,7 @@ pub fn write_whole(folder: &Path, name: &str, text: &str) -> std::io::Result<()>
         }
         let inside = staging.join(name);
         let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&inside)?;
-        file.write_all(text.as_bytes())?;
+        file.write_all(text.as_ref())?;
         file.sync_all()?;
         drop(file);
         only_this_user(&inside, false)?;

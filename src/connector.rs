@@ -688,7 +688,7 @@ impl KeyFrom<'_> {
         let name = format!("ticket-{}.txt", crate::handoff::check(seat));
         std::fs::create_dir_all(kit)
             .and_then(|()| {
-                crate::private::write_whole(kit, &name, &format!("{}\n{}\n", self.pipe, self.ticket))
+                crate::private::write_whole(kit, &name, format!("{}\n{}\n", self.pipe, self.ticket))
             })
             .map_err(|e| format!("its ticket could not be written ({e})"))?;
         Ok(kit.join(name))
