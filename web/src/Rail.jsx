@@ -26,7 +26,7 @@ const Row = memo(({ agent, helper, on, seen, choose, tip }) => {
 
 // The agents, on the left side or as tabs along the top. Folded or not, on the side each node stands in the
 // same place: only the names come and go.
-export const Rail = memo(({ agents, front, shown, choose, folded, fold, top, lift, plan, planned, waits }) => {
+export const Rail = memo(({ agents, home, goHome, front, shown, choose, folded, fold, top, lift, plan, planned, waits }) => {
   const projects = useMemo(() => crews(agents), [agents]);
   const [said, setSaid] = useState(null);
   const tip = useCallback((el, name, words) => {
@@ -38,7 +38,7 @@ export const Rail = memo(({ agents, front, shown, choose, folded, fold, top, lif
   const asking = agents.filter((a) => stateOf(a) === "need").length;
   return (
     <nav className={"rail" + (folded ? " folded" : "")} aria-label="Agents">
-      <div className="mark"><Drawn className="logo" svg={MARK} /><span className="names">Lillignode</span></div>
+      <button type="button" className={"mark" + (home ? " on" : "")} aria-current={home || undefined} aria-label="Home" title="Home: your projects, and new agents" onClick={() => { setSaid(null); goHome(); }}><Drawn className="logo" svg={MARK} /><span className="names">Lillignode</span></button>
       <div className="list" onScroll={() => setSaid(null)} onWheel={(e) => { if (top) e.currentTarget.scrollLeft += e.deltaY; }}>
         {projects.map((p) => (
           <section key={p.path} aria-label={p.name}>

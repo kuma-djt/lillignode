@@ -27,7 +27,7 @@ const base64 = (file) => new Promise((done, failed) => {
   r.readAsDataURL(file);
 });
 
-const post = (path, body) => fetch(path, { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(10000) })
+const post = (path, body, wait = 10000) => fetch(path, { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(wait) })
   .then((r) => (r.ok ? r.json() : r.text().then((words) => ({ outcome: "refused", words }))))
   .catch(() => ({ outcome: "refused", words: NO_ANSWER }));
 
@@ -87,6 +87,15 @@ export function lillignode() {
     about: (agent) => fetch("about?agent=" + agent, { cache: "no-store", signal: AbortSignal.timeout(10000) })
       .then((r) => (r.ok ? r.json() : r.text().then((problem) => ({ problem }))))
       .catch(() => ({ problem: "Lillignode did not answer." })),
+    // The projects, the saved setups, each program found here and how it is signed in, and the token to start with.
+    // Null when Lillignode does not answer. `again` looks for the programs afresh.
+    teams: (again) => fetch("teams" + (again ? "?again=1" : ""), { cache: "no-store", signal: AbortSignal.timeout(again ? 20000 : 5000) }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+    // Starts agents, or keeps where new projects go: `token` is the one `teams` gave.
+    start: (token, what) => post("start", { token, run: String(now.state.run), ...what }),
+    // What a new project's name would make: {folder, exists, problem}. Makes nothing.
+    project: (token, name) => post("project", { token, name }, 5000),
+    // Asks for a folder in the system's own dialog, on the computer Lillignode runs on: {outcome, words, folder}.
+    folder: (token, from) => post("folder", { token, from }, 30 * 60 * 1000),
     // Acts on a hand-off or a card for the user, by its id and check, and answers the same way.
     hand: (what) => post("handoff", { token: now.state.handoffs.token, ...what }),
   };

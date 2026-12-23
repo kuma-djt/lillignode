@@ -1,6 +1,6 @@
 // The signs, shapes and words both older pages draw with (src/signs.js, loaded before this).
-import { memo } from "react";
-export const { SIGN, WORD, PROG, HAT, MARK, stateOf, progOf, useKinds, kindOf, modelWord } = window.LG_SIGNS;
+import { memo, useLayoutEffect, useRef } from "react";
+export const { SIGN, WORD, PROG, HAT, MARK, stateOf, progOf, useKinds, kindOf, kindNamed, kindList, runsOf, modelWord, signedOut, signInEvery } = window.LG_SIGNS;
 
 export const Drawn = memo(({ svg, className }) => <span className={className} aria-hidden="true" dangerouslySetInnerHTML={{ __html: svg }} />);
 
@@ -26,3 +26,17 @@ export const Node = memo(({ state, shape, small, lead }) => (
     <Drawn className="badge" svg={SIGN[state]} />
   </span>
 ));
+
+// A kind's shape alone, for one that is not started yet; with the lead's cap.
+export const Shape = ({ kind, lead }) => <span className="of-kind"><Drawn className="shape" svg={PROG[kindNamed(kind).shape]} />{lead && <Drawn className="cap" svg={HAT(11)} />}</span>;
+
+// Signing in to one kind, as every page draws it: that program's own sign-in, in the browser. `own`: it signs in
+// on its own screen instead, once started.
+export function SignIn({ kind, teams, read, own }) {
+  const at = useRef(null);
+  useLayoutEffect(() => {
+    const draw = () => at.current && at.current.replaceChildren(window.LG_SIGNS.signIn(kind, { token: teams.signing_in, own, redraw: draw, changed: read }));
+    draw();
+  }, [kind, teams]); // eslint-disable-line -- drawn anew only when what it says changes, so a press is never lost
+  return <div ref={at} />;
+}

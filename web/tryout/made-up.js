@@ -3,7 +3,7 @@
 const DIM = { d: 1 }, TEAL = { fg: 6 }, GREEN = { fg: 2 };
 const line = (t, how) => (t === "" ? [] : [{ t, ...how }]);
 const SPIN = [..."⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"];
-const KINDS = [["Claude Code", "ring", "/"], ["Codex", "hex", "$"], ["Grok Build", "prompt", "/"], ["program", "spark", null]].map(([name, shape, skill_mark]) => ({ name, shape, skill_mark, banner: false }));
+const KINDS = [["Claude Code", "ring", "/"], ["Codex", "hex", "$"], ["Grok Build", "prompt", "/"], ["program", "spark", null]].map(([name, shape, skill_mark]) => ({ name, shape, skill_mark, banner: false, command: { "Claude Code": "claude", Codex: "codex", "Grok Build": "grok" }[name] || null, model: { names: { "Claude Code": ["opus", "sonnet", "haiku"] }[name] || [], shown: { opus: "Opus", sonnet: "Sonnet", haiku: "Haiku" } } }));
 const named = (whose, ...names) => names.map((name) => ({ name, whose, what: "", call: name }));
 const SKILLS = [...named("this project", "checkout-rules", "write-a-check"), ...named("its own folder", "find-the-cause", "release-notes", "review", "tidy", "translate")];
 const SERVERS = [["issues", "project"], ["calendar", "user"], ["browser", "user"]].map(([name, scope]) => ({ name, scope, state: "on", program: name }));
@@ -86,6 +86,36 @@ export function madeUp() {
     });
   };
 
+  // Home: what is on this made-up computer. Codex is signed out, so that its sign-in can be tried.
+  const found = { "Claude Code": true, Codex: true, "Grok Build": true };
+  let codex = "idle", home = "~/projects";
+  window.fetch = async (path, asked) => {
+    if (path !== "signin") throw new Error("This page reaches nothing.");
+    codex = JSON.parse(asked.body).action === "start" ? "waiting" : "cancelled";
+    if (codex === "waiting") setTimeout(() => { if (codex === "waiting") codex = "done"; }, 4000);
+    return { ok: true };
+  };
+  const setups = [{ name: "Review crew", shown: "made up", lead: "lead", first_message: false, agents: [["lead (site)", "claude --model opus"], ["second-look (site)", "codex"]].map(([label, runs]) => ({ label, runs, folder: "site", folder_path: "~/projects/site" })) }];
+  const teams = async () => ({
+    teams: setups, problem: null, starting: "made up", signing_in: "made up", projects_folder: home, projects: { known: [{ folder: "~/shop", used_at: ago(2) }, { folder: "~/handbook", used_at: ago(5) }, { folder: "~/projects/garden-log", used_at: ago(4000) }], chosen: true, problem: null, folder: home },
+    trust_new_folders: false, browse: false, agents: Object.keys(found).map((name) => ({ name, found: found[name], sign_in: name === "Codex" && codex !== "done" ? "not signed in" : "signed in", signing_in: name === "Codex" && codex !== "done" ? codex : null, install: null, docs: null })),
+  });
+  const start = async (_, what) => {
+    if (what.projects_folder) { home = what.projects_folder; return { outcome: "sent", words: "New projects go in " + home + " from now on." }; }
+    const beside = agents.find((a) => a.key === what.beside), saved = setups.find((t) => t.name === what.name);
+    const members = what.members || saved.agents.map((a) => ({ name: a.label.split(" ")[0], kind: a.runs.startsWith("codex") ? "Codex" : "Claude Code" }));
+    const path = beside ? beside.folder_path : what.folder || (what.project ? home + "/" + what.project : "~/projects/site"), folder = path.split("/").pop();
+    members.forEach((m, i) => {
+      const one = { ...agent(m.name, folder, m.kind, m.model || null, "starting", { lead: !beside && !what.join && i === 0, helper_of: what.helper ? beside.name : null }), folder_path: path };
+      agents = [...agents, one];
+      wrote.set(one.key, i === 0 && what.first_message ? [line("> " + what.first_message, { b: 1 }), []] : []);
+      later(1500, () => set(one.key, { state: i === 0 && what.first_message ? "working" : "idle" }));
+      later(6000, () => { say(one.key, line("This is a made-up agent, so nothing was done.", DIM)); set(one.key, { state: "done" }); });
+    });
+    setTimeout(tell, 400);
+    return { outcome: "sent", words: members.length === 1 ? "Started " + members[0].name + "." : "Started " + members.length + " agents." };
+  };
+
   tell();
   setInterval(() => {
     ticks++;
@@ -101,6 +131,9 @@ export function madeUp() {
     get: () => now,
     subscribe: (r) => { readers.add(r); return () => readers.delete(r); },
     show: (keys) => { shown = keys; tell(); },
+    teams, start,
+    project: async (_, name) => ({ folder: home + "/" + name, exists: name === "garden-log", problem: null }),
+    folder: async () => ({ outcome: "refused", words: "This try-out has no folders to show." }),
     attach: (file) => new Promise((done) => setTimeout(() => done({ outcome: "sent", words: "", path: "~/.lillignode/attached/" + file.name }), 400)),
     about: async (key) => (agents.find((a) => a.key === key).kind_name === "program" ? { skills: null, servers: [] } : { skills: SKILLS, servers: SERVERS }),
     hand: ({ action, id, choice }) => new Promise((done) => setTimeout(() => {

@@ -7,6 +7,8 @@ const EMPTY = { text: "", files: [] };
 // What was typed or added and not sent, by agent, so that choosing another agent loses nothing.
 const drafts = new Map();
 let added = 0;
+// Words for an agent's message box, for the user to send.
+export const draftFor = (key, text) => drafts.set(key, { ...EMPTY, text });
 
 const size = (n) => (n < 1024 ? n + " bytes" : n < 1048576 ? Math.round(n / 1024) + " KB" : (n / 1048576).toFixed(1) + " MB");
 const hasFiles = (e) => [...e.dataTransfer.types].includes("Files");
