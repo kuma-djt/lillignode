@@ -202,7 +202,7 @@ With no settings file, Lillignode also serves a page for a browser on this machi
 | Starting projects, agents and saved setups from the page | `"page_can_start": false` |
 | Signing in to an agent from the page | `"page_can_sign_in": false` |
 | Each agent's tool servers, shown read only | `"page_settings": false` |
-| Hand-offs between agents, on your approval | `"handoffs": false` |
+| Hand-offs between agents | `"handoffs": false` |
 | The connector: tools each agent gets to list its crew and propose hand-offs | `"connector": false` |
 | Crew talk, held at 20 messages, 4 turns in a row and 6 without progress | `"crew_talk": false` |
 | The 0.4 look | `"page_look": "cards"` (the 0.3 page) |
@@ -215,7 +215,7 @@ Acting on a Board's cards, notifications, telling an agent what became of its ha
 
 **Lines for an agent's information** (a member joined or left the crew, a hand-off it sent was finished) are never typed to it on their own: each would cost the agent a turn. They wait, and go first in the next message you type to that agent, marked as from Lillignode, for its information. Until then the page shows them under the message box. Opening the agent types nothing.
 
-**Crew talk is held at its bounds.** Hand-offs one agent proposes to another can pass without a card once you say so for that project ("Approve and stop asking in this project"). Lillignode then counts: after 20 such messages, 4 turns in a row between the same agents, or 6 with no progress, it holds the talk and asks you, on a card, whether to keep going. Hand-offs whose words mention money, pushing, publishing, production or a common word for deleting ("delete", "remove", "erase", "rmdir" and the like) wait for you. It looks for common words, so it does not catch every case. `"crew_messages"`, `"crew_turns_in_a_row"` and `"crew_no_progress"` set the three bounds.
+**Crew talk is held at its bounds.** With crew talk on, a hand-off between two agents of one project is typed at once, with no card to approve: you direct the crew, and each message is shown on the Board as it goes. "Ask me first" in that project's Crew talk brings the card back, and "Send at once" takes it away again. A hand-off to an agent in another project always asks. Lillignode counts what passes: after 20 such messages, 4 turns in a row between the same agents, or 6 with no progress, it holds the talk and asks you, on a card, whether to keep going. Hand-offs whose words mention money, pushing, publishing, production or a common word for deleting ("delete", "remove", "erase", "rmdir" and the like) wait for you. It looks for common words, so it does not catch every case. `"crew_messages"`, `"crew_turns_in_a_row"` and `"crew_no_progress"` set the three bounds.
 
 - **The address, while the page cannot type.** With `"page_can_type": false`, the word is made once and kept in a file only you can read (on Windows: you, and the system and its administrators, who can read any file) (`page-word`, beside your workspace; `lillignode --where` says where), so you can bookmark the page, and a page left open comes back by itself after Lillignode is started again. The menu key, then `w`, asks, then makes a new word: the old address stops working at once, a page open on it says so, and Lillignode shows the new one.
 
@@ -413,7 +413,7 @@ Any program that speaks those lines can be the helper, including a small languag
 
 **The lead:** the menu key, then `l`, makes the agent in front the lead (or stops it being one). Its row says "lead", the page shows a Lead badge and opens on it, so a message you type there goes to the lead unless you choose another agent. It is saved with the workspace.
 
-**Hand-offs** pass work from one agent to another, on your yes. They are on while the page can type; `"handoffs": false` turns them off.
+**Hand-offs** pass work from one agent to another: on your yes, or at once between the agents of one project while crew talk is on (see "Crew talk is held at its bounds"). They are on while the page can type; `"handoffs": false` turns them off.
 
 - **An agent proposes one by running a command**, the same for Claude Code, Codex, Grok Build or anything else that can run one:
   `lillignode handoff --to "Codex (api)" --from "Claude Code (web)" --text "Write the tests for parse.rs"`
@@ -572,7 +572,7 @@ These are known and not yet fixed. Please do not report them as security problem
 - Only if you switch the page on, it listens on this machine (127.0.0.1) and shows agents' status and screens to a browser here that has its address. It opens no port otherwise. While the page only shows, it keeps one small file of its own, the word in that address; while it can type, act or start teams, the word is new each start and kept nowhere. Only if you also switch typing on can text be sent to an agent from the page, and only with starting on can the page start a saved team.
 - It keeps `teams.json` beside the workspace once you save a team; with acting on, the Board's outbox (`board-outbox.jsonl`) and what waits (`board-sent.json`), both readable by you alone.
 - It reads pictures from a `faces` folder beside the workspace only if you make one.
-- Only if you switch `handoffs` on, it reads proposals from a `handoffs` folder beside the workspace, and types the words of a card you approved into the agent it names.
+- Only if you switch `handoffs` on, it reads proposals from a `handoffs` folder beside the workspace, and types the words of a card you approved, or of a hand-off crew talk passed, into the agent it names.
 - Only if you switch `keep_running` on, it starts a background Lillignode that keeps your agents running after the window closes, reached through a pipe or socket of your account alone (no network port), with a key kept in `host.json`, readable by you alone; it ends itself when no agent runs and no window is open.
 - Only if you switch `claude_background` on, it runs `claude agents --json --all` every 3 seconds and reads what it prints.
 - Only if you name them, it starts a program that keeps the Board and a helper; the helper is sent the screen of any agent that reports nothing. Each is given only the environment variables you list, and those are taken out of every agent's environment.
