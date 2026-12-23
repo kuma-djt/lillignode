@@ -58,8 +58,9 @@ function changed(base) {
   const lines = read(file).split("\n"), names = new Set();
   for (const [, start, count = "1"] of diff.matchAll(/^@@ -\S+ \+(\d+)(?:,(\d+))? @@/gm)) {
     for (let at = Number(start); at < Number(start) + Math.max(Number(count), 1); at++) {
-      // The check a line belongs to is the nearest one that starts at or above it.
-      for (let up = at - 1; up >= 0; up--) {
+      // The check a line belongs to is the nearest one that starts at or above it, unless one ends
+      // between: such a line is in no check, and names none.
+      for (let up = at - 1; up >= 0 && (up === at - 1 || !/^\}\);/.test(lines[up] || "")); up--) {
         // With its colon where it has one, so that "open:" does not also run "openphone".
         const name = /^\s*await test\("([\w-]+:?)/.exec(lines[up] || "");
         if (name) { names.add(name[1]); break; }
