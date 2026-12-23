@@ -1943,6 +1943,8 @@ const WATCH_MOTION = `window.__watchMotion = async (el, ms, during, scope) => {
   // One frame first: the rest of the page that this card's arrival changes (the header's count) is drawn.
   await frame();
   const first = new Map(where());
+  // The words and the unrounded width of each, for the line a move prints: a move of under a pixel reads as a whole one once rounded.
+  const exact = (e) => JSON.stringify(e.textContent.slice(0, 24)) + ' ' + e.getBoundingClientRect().width.toFixed(2), first0 = new Map(list.map((e) => [e, exact(e)]));
   // Anything added to or taken off the page outside the motion meanwhile: a move after it is that change's, not the motion's.
   const outside = new Set(), ob = new MutationObserver((recs) => { for (const r of recs) if (r.type === 'childList' && !mine(r.target) && !r.target.closest('#term') && [...r.addedNodes, ...r.removedNodes].some((n) => n.nodeType === 1)) outside.add(r.target.tagName.toLowerCase() + (r.target.id ? '#' + r.target.id : '.' + r.target.className)); });
   ob.observe(scope || document.body, { childList: true, subtree: true });
@@ -1958,7 +1960,7 @@ const WATCH_MOTION = `window.__watchMotion = async (el, ms, during, scope) => {
   // What inside it changed size, if it did: the reason anything after it moved.
   const parts = () => new Map([...el.querySelectorAll('*')].map((e) => { const r = e.getBoundingClientRect(); return [e, Math.round(r.width) + 'x' + Math.round(r.height)]; }));
   const parts0 = parts(); out.size = [box()];
-  const look = () => { if (!el.getClientRects().length) return; out.size.push(box()); if (out.size[0] !== box()) out.inside = [...parts()].filter(([e, v]) => parts0.get(e) !== v).map(([e, v]) => e.tagName.toLowerCase() + '.' + e.className + ' ' + (parts0.get(e) || 'new') + ' to ' + v).slice(0, 6); for (const [e, r] of where()) if (first.get(e) !== r && !sliding.some((f) => f.contains(e))) out.moved.add(e.tagName.toLowerCase() + '.' + e.className + ' ' + first.get(e) + ' to ' + r + ' at ' + Math.round(performance.now() - t0)); };
+  const look = () => { if (!el.getClientRects().length) return; out.size.push(box()); if (out.size[0] !== box()) out.inside = [...parts()].filter(([e, v]) => parts0.get(e) !== v).map(([e, v]) => e.tagName.toLowerCase() + '.' + e.className + ' ' + (parts0.get(e) || 'new') + ' to ' + v).slice(0, 6); for (const [e, r] of where()) if (first.get(e) !== r && !sliding.some((f) => f.contains(e))) out.moved.add(e.tagName.toLowerCase() + '.' + e.className + ' ' + first.get(e) + ' to ' + r + ' at ' + Math.round(performance.now() - t0) + ' (' + first0.get(e) + ' to ' + exact(e) + ')'); };
   const t0 = performance.now(); let looked = false;
   for (let n = 0; performance.now() - t0 < ms; n++) {
     for (const a of document.getAnimations()) {
