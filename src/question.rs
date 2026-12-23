@@ -350,7 +350,7 @@ fn is_one_time_yes(label: &str) -> bool {
     let t = label.to_lowercase();
     let head = t.split("  ").next().unwrap_or("").trim();
     let head = head.strip_suffix(')').and_then(|h| h.rsplit_once(" (")).map_or(head, |(h, _)| h).trim();
-    matches!(head.trim_end_matches(['.', '!']), "yes" | "allow" | "yes, proceed" | "yes, i trust this folder")
+    matches!(head.trim_end_matches(['.', '!']), "yes" | "allow" | "yes, proceed" | "yes, i trust this folder" | "trust and continue")
 }
 
 fn cut(s: &str) -> String {
@@ -1248,6 +1248,8 @@ mod tests {
             q.choices.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(),
             ["Trust and continue", "Back to Agent Command Center"]
         );
+        // Its Yes is the one-time Yes, as every agent's is: the page draws it as the main button.
+        assert_eq!(q.choices.iter().map(|c| c.marked).collect::<Vec<_>>(), [true, false]);
         // Its number only moves its cursor: chosen by arrows from the cursor, then Enter.
         assert!(q.by_arrows && q.cursor == Some(0), "{q:?}");
         assert_eq!(q.choices[0].typed, [b"\r".to_vec()]);

@@ -2075,7 +2075,7 @@
     card.append(ti, who);
     if (q && q.certain) {
       // What it asks about, then the question: both as the agent shows them. A trust question: the folder it names.
-      if (trust) { const f = h("div", "quote mono", q.folder || proj(a)); card.append(f, h("p", "d", "It asks before it reads, edits or runs anything in this folder. Its answer is kept by " + (a.kind_name || a.name) + ", not by Lillignode." + (a.kind_name === "Codex" ? " Codex loads its crew tools, from .codex\\config.toml in this folder, only once you trust it." : "") + (a.task_waiting ? " Your task is waiting: it goes to " + a.name + " once you answer and " + a.name + " is at its prompt." : ""))); }
+      if (trust) { const f = h("div", "quote mono", q.folder || proj(a)); card.append(f, h("p", "d", "It asks before it reads, edits or runs anything in this folder. Its answer is kept by " + (a.kind_name || a.name) + ", not by Lillignode." + (a.task_waiting ? " Your task is waiting: it goes to " + a.name + " once you answer and " + a.name + " is at its prompt." : ""))); }
       else if (q.about === "its-screen") {
         // A notice with its own buttons: its words and its buttons as it shows them. Lillignode chooses nothing in it.
         card.append(h("div", "quote", [q.text, ...(q.context || [])].join("\n")));
@@ -2089,7 +2089,8 @@
         const b = btn(c.label, c.marked ? "pri" : "sec", () => answer(a, q, c), answering.has(a.key) ? "Sending…" : (state && state.typing ? "" : "This page cannot type to your agents."));
         // Its name, and under it what it does, as two parts: never run together.
         if (c.detail) { b.textContent = ""; b.classList.add("described"); b.append(h("span", "on", c.label), h("span", "od", c.detail)); }
-        b.title = (q.by_arrows ? "Moves to it and presses Enter in " : "Types " + c.key + " in ") + a.name + (c.marked ? " (its one-time Yes)" : "");
+        b.title = (q.by_arrows ? "Moves to it and presses Enter in " : "Types " + c.key + " in ") + a.name + (c.marked ? " (its one-time Yes)" : "")
+          + (trust && c.marked && a.kind_name === "Codex" ? ". Codex loads its crew tools, from .codex\\config.toml in this folder, only once you trust it" : "");
         acts.append(b);
         // Lillignode's own line under an option that stops future asks: beside it, never inside it.
         if (c.stops_asking) acts.append(h("p", "stops", c.stops_asking === "always" ? "Stops all future asks: " + a.name + " runs without you." : "Stops asks for the rest of this session: " + a.name + " runs without you until it restarts."));
