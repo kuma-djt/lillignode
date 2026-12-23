@@ -200,7 +200,9 @@ await sleep(300);
 
 // the page opens on Home. A check that puts Home away opens a project, as a person does: by its
 // tile (w1's, unless a check says another).
-const W1KEY = shown(join(ROOT, "w1")).replace(/\\/g, "/").toLowerCase();
+// A folder as the page names its project: any case on Windows only. Elsewhere case is part of the name.
+const keyFor = (path) => { const k = shown(path).replace(/\\/g, "/"); return process.platform === "win32" ? k.toLowerCase() : k; };
+const W1KEY = keyFor(join(ROOT, "w1"));
 const LEAVE = `window.__leaveHome = () => { const st = document.getElementById('start'); if (st.hidden) return; const back = [...st.querySelectorAll('button')].find((b) => /Projects$/.test(b.textContent.trim()) && !b.classList.contains('ptile')); if (back && document.getElementById('np-name')) back.click(); const k = window.__homeTo || ${JSON.stringify(W1KEY)}; const t = [...st.querySelectorAll('.ptile')].find((x) => x.dataset.key === k) || st.querySelector('.ptile'); if (t) t.click(); }`;
 // tr's connector, started from inside tr (as Claude Code starts it), with these lines as its input: only
 // so does Lillignode give it tr's seat key. The stand-in starts what a RUN file names.
@@ -666,7 +668,7 @@ await test("scope: each project shows only its own agents, Board and count; the 
     const wait = (ms) => new Promise((d) => setTimeout(d, ms));
     const out = {}; try {
     const st = (await (await fetch('state', { cache: 'no-store' })).json()).state;
-    const key = (a) => String(a.folder_shown || a.folder_path || '').replace(/\\\\/g, '/').replace(/\\/+$/, '').toLowerCase();
+    const key = (a) => String(a.folder_shown || a.folder_path || '').replace(/\\\\/g, '/').replace(/\\/+$/, '')${process.platform === "win32" ? ".toLowerCase()" : ""};
     const here = localStorage.getItem('lillignode.here');
     out.here = here;
     const mine = st.agents.filter((a) => key(a) === here).map((a) => a.name).sort();
@@ -777,7 +779,7 @@ await test("find: search looks in this project first, lists other projects under
     return out;
   })()`);
   await ev(`window.__homeTo = null; window.__leaveHome()`); await sleep(500);
-  const w2 = shown(join(ROOT, "w2")).replace(/\\/g, "/").toLowerCase();
+  const w2 = keyFor(join(ROOT, "w2"));
   const good = !r.error && /^Nothing in /.test(r.first || "") && !r.more && /^In \S/.test(r.under || "") && r.hit && r.nowIn === w2 && r.shows && r.side.includes("tr") && !r.side.includes("a") && (r.homeHits || []).includes("Projects");
   return [good, JSON.stringify(r)];
 });
@@ -1491,7 +1493,7 @@ await test("start: Enter in Home's box plays the reach and the switch and starts
   const trustRight = /^Started [^.]+ in [^.]+ \(a new folder\)\./.test(r.saidNew || "") && /trusted/i.test(r.saidTrust || "") && builtUp && !r.card && !r.sheet && !r.formShown;
   const after = await ev(`fetch('state', { cache: 'no-store' }).then((r) => r.json()).then((j) => j.state.agents.length)`);
   const made = r.name ? existsSync(join(ROOT, "projects", r.name)) : false;
-  const want = r.name ? shown(join(ROOT, "projects", r.name)).replace(/\\/g, "/").toLowerCase() : "?";
+  const want = r.name ? keyFor(join(ROOT, "projects", r.name)) : "?";
   const seen = r.seen || "";
   const trusted = r.name ? existsSync(join(ROOT, "standin-conversations", "trusted.txt")) && readFileSync(join(ROOT, "standin-conversations", "trusted.txt"), "utf8").includes(join(ROOT, "projects", r.name)) : false;
   const good = !r.error && !r.dotAtEnd && trustRight && trusted && r.on && after === before + 1 && made && r.here === want && r.side.length === 1 && r.msg === "" /* the words are sent by Lillignode once the agent is ready, not left in the box */ && (r.head || "").includes(r.name) && saidRight
@@ -1718,7 +1720,7 @@ await test("skillcopy: a plain copy is one press with Undo; Everywhere and a ski
 
 const view = async (w) => { await send("Emulation.setDeviceMetricsOverride", { width: w, height: 900, deviceScaleFactor: 1, mobile: w < 768 }); await sleep(700); };
 const openProj = async (key) => { await ev(`(() => { for (const id of ['review', 'help']) { const e = document.getElementById(id); if (e) e.hidden = true; } document.getElementById('brand').click(); })()`); await sleep(800); await ev(`window.__homeTo = ${JSON.stringify(key)}; window.__leaveHome(); window.__homeTo = null`); await sleep(900); };
-const keyOf = (dir) => shown(join(ROOT, dir)).replace(/\\/g, "/").toLowerCase();
+const keyOf = (dir) => keyFor(join(ROOT, dir));
 
 // A crew hand-off card with its longest button: no card scrolls sideways, at any width; buttons stack down.
 await test("cards: no Board card scrolls sideways at any width, and its buttons stack downward", async () => {
