@@ -1,0 +1,538 @@
+# What the page, the window's door and the connector read and send
+
+Every command and every field, in one place, for anyone writing a page or an add-on against Lillignode. Nothing here is a promise yet: the names can change between releases.
+
+`node checks/interface.mjs` reads the same names from the source and fails when this list and the source differ. It compares names, not meanings. The meanings were written from the source by hand.
+
+Times are milliseconds since 1970 unless a row says otherwise. `null` means not known or not there, and is never the same as zero.
+
+## The page: reading
+
+The page lives at `http://127.0.0.1:<port>/<word>/`. The word is new at each start. Everything below is beside it. A page may load only its own files (no inline script or style, nothing from another address).
+
+<!-- names: gets src/page.rs fn answer -->
+
+| Address | What it is |
+| --- | --- |
+| `./` | the page itself |
+| `page.css`, `page.js`, `look.css` | the page's own files, by the look the settings name |
+| `next.css`, `next.js`, `tokens.css`, `signs.js` | the `next` look's files; `signs.js` holds the status signs, words and gnome that both the page and the hub draw with |
+| `gnome-tile.txt`, `gnome-screen.txt` | the gnome's drawings |
+| `hub`, `hub.js`, `hub.css` | the agent hub, when `hub` is on |
+| `scene/`, `face/` | pictures, by the name the data gave |
+| `state` | everything below under "The state", once. `agent` names whose screen to send, `after` the last event read, `run` this start of Lillignode |
+| `stream` | the same as a stream of `state` events, each `{at, state}`, or `{at}` alone when nothing changed; `ended` when Lillignode closes |
+| `teams` | saved teams, tokens for what may be done from here, and which agents are installed |
+| `board` | the Board |
+| `settings` | each agent's tool servers, when `page_settings` is on |
+| `about` | one agent's tools, skills and files; with a file's place and its `check`, that file |
+| `skill` | one skill, opened to read |
+| `setup` | where setting up one agent stands |
+| `tabs` | the order of the hub's tabs |
+
+## The state
+
+<!-- names: keys src/page.rs fn state_json -->
+
+| Field | What it is |
+| --- | --- |
+| `run` | which start of Lillignode this is; a page sends it back with each command |
+| `as_of`, `taken_at` | which copy of the state this is, and when it was taken |
+| `agents` | one entry an agent; the next table |
+| `face` | in an agent's entry: the picture to draw for it |
+| `screen` | the asked-for agent's screen, or null |
+| `events` | what happened after `after`: `n`, `what`, `agent`, `label` |
+| `n`, `what`, `agent`, `label` | an event's number, its word (see "Events"), its agent's key and label |
+| `missed` | how many events after `after` are no longer kept |
+| `typing` | the token for typing into agents, when the settings allow it; null when they do not |
+| `acting` | the token for acting on Board cards, or null |
+| `kinds` | what each kind of agent can do; see "Kinds" |
+| `hub` | the hub's readings, or null when it is off |
+| `cost_on` | in `hub`: whether cost is on |
+| `settings_problem` | why every setting is at its default, when the settings file could not be used |
+| `helper` | the helper that the settings name, `name` and `stopped`, or null |
+| `name`, `stopped` | the helper's name, and why it stopped |
+| `notify` | whether the page may offer notifications |
+| `handoffs` | the hand-offs, or null where the settings turn them off: `token`, `cards`, `crew` |
+| `token`, `cards` | the token hand-off buttons carry, and the cards; see "Hand-offs" |
+| `crew`, `lead` | each agent's label and whether it is its crew's lead |
+| `background` | Claude Code's background sessions, or null |
+| `crew_talk` | messages between agents, or null where it is off: `bounds` and `talks` |
+| `bounds`, `messages`, `turns`, `no_progress` | how many messages, turns in a row and turns with no progress are let through |
+| `talks`, `folder`, `count`, `limit` | one entry a project: its folder, messages so far, and the most |
+| `in_a_row`, `a`, `z` | the two agents answering each other, with `n` times |
+| `quiet` | how many messages since a file in the folder changed |
+| `held`, `tripped` | why its messages are held, and whether a bound held them, not the user |
+| `auto`, `earlier` | whether its messages go without asking, and how many earlier lines are not shown |
+| `lines`, `card`, `from`, `to`, `words`, `at`, `dropped` | each message: its card, who from and to, the words, when, and whether it was held or dropped |
+
+### An agent
+
+<!-- names: keys src/page.rs fn agent_json -->
+
+| Field | What it is |
+| --- | --- |
+| `key` | its number, for commands and for `agent=` |
+| `name`, `label` | the user's name for it, and the name with its folder |
+| `folder`, `folder_shown`, `folder_path` | its folder's last part, a short form to show, and the whole path |
+| `kind`, `kind_name`, `vendor` | the saved word for its kind, the kind's name, and who makes it |
+| `state`, `words` | its status as one word (next table) and as a sentence |
+| `line` | the last line of its catch-up |
+| `needs_you`, `needs`, `needs_you_since` | whether it needs the user, for what, and since when |
+| `question` | the question it is asking, with its choices, when it could be read |
+| `catch_up` | `needs` and `line`: what happened while the user was away |
+| `reported_at` | when its own program last reported a status |
+| `guess`, `text_changed_at` | the helper's guess, always shown as a guess, and since when the screen has been still |
+| `resets_at` | when it said its usage limit resets, or null |
+| `running`, `exited_clean`, `program_note` | whether its program runs, whether it ended without an error, and what to say when it does not run |
+| `front` | whether it is the agent in front in the window |
+| `model`, `model_name`, `model_from`, `model_why`, `next_model` | its model, the name to show, where that was read, why it is not known, and the one it starts on next time |
+| `agent_version`, `plan` | its program's version and its sign-in's plan, as its banner says |
+| `permission_mode`, `permission_mode_from` | how it asks before acting, and where that was read |
+| `from_home` | whether it runs in the user's home folder |
+| `asked`, `at` | what the user last asked it from here: `words` and `at` |
+| `held` | lines kept for it, which go with the next message typed to it |
+| `task_waiting` | whether a first message waits until it is at its prompt |
+| `lead`, `helper_of`, `instructions` | whether it leads its crew, whose helper it is, and its standing instructions |
+
+Its `question`:
+
+<!-- names: fields src/question.rs struct Question + fields src/question.rs struct Choice -->
+
+| Field | What it is |
+| --- | --- |
+| `certain` | whether its options were read with certainty; when not, `choices` is empty and it is answered in its own screen |
+| `text`, `context` | the question, and the lines above it |
+| `check` | goes back with the answer, so that only the question shown is answered |
+| `about`, `folder` | what kind of question it is, when known, and the folder a trust question names |
+| `choices`, `key`, `label`, `detail` | its options: what the page sends back as `answer`, its name, and what it does |
+| `marked`, `stops_asking` | its one-time Yes, and whether choosing it stops later asks (`session` or `always`) |
+| `by_arrows` | a menu without numbers, answered by moving to the option |
+
+Its `state`. Orange belongs to `needs-you` alone.
+
+<!-- names: says src/page.rs fn agent_json -->
+
+| State | What it is |
+| --- | --- |
+| `starting`, `working`, `done`, `idle` | as its own program reported |
+| `needs-you` | it waits for the user |
+| `error`, `usage-limit` | it reported an error, or that it reached its limit |
+| `unknown` | no report; never the last status again |
+| `exited`, `not-started` | its program ended, or could not be started |
+
+### Events
+
+<!-- names: says src/engine.rs fn plain -->
+
+| Event | What it is |
+| --- | --- |
+| `agent-started`, `exited` | an agent started or ended |
+| `started-new-conversation`, `could-not-continue` | its last conversation was not continued |
+| `began-needing-you` | an agent began to need the user |
+| `reached-usage-limit`, `left-usage-limit` | its usage limit |
+| `status-unavailable`, `status-back` | whether status can be read at all |
+| `save-failed`, `saved-again` | the workspace file |
+| `cost-unreadable`, `passed-cost-warning` | cost |
+| `typed-from-page`, `enter-from-page` | something was typed from the page |
+| `card-acted`, `card-action-undone` | a Board card |
+| `handoff-proposed`, `handoff-sent`, `handoff-not-sent`, `handoff-refused` | a hand-off |
+| `trusted-new-folder`, `trust-not-answered`, `choice-not-pressed` | a start-up question Lillignode did or did not answer |
+| `first-message-sent`, `first-message-not-sent` | a new project's first message |
+| `no-crew-tools` | an agent runs without the crew's tools |
+
+### A screen
+
+History is sent on a stream only when it changed, and at most once a second. Between, `history` is null and `history_n` names the last one sent.
+
+<!-- names: keys src/page.rs fn screen_json + keys src/page.rs fn run_json -->
+
+| Field | What it is |
+| --- | --- |
+| `key`, `rows`, `cols` | whose screen, and its size |
+| `lines` | one list of runs a row |
+| `cursor` | `[row, column]`, or null when it is hidden |
+| `scrolled_back` | how far back the window is scrolled |
+| `history`, `history_n` | the rows that scrolled off, and their number |
+| `t` | a run's text |
+| `fg`, `bg` | its colours: a number from the 256, `[r, g, b]`, or left out for the terminal's own |
+| `b`, `d`, `i`, `u`, `v` | 1 when bold, dim, italic, underlined or inverse; left out when not |
+
+### Kinds
+
+<!-- names: keys src/abilities.rs fn to_json -->
+
+| Field | What it is |
+| --- | --- |
+| `name`, `command`, `vendor`, `shape` | the kind's name, its command, who makes it, and the sign to draw |
+| `login`, `banner`, `questions` | whether it can be signed in from the page, whether its banner is read, and whether its questions can be answered from the page |
+| `makes_skills` | whether the hub can make a skill for it |
+| `model` | what can be done about its model: the next rows |
+| `at_start`, `live`, `resumes` | whether a model can be given at the start, changed while it runs, and whether the conversation continues after a change |
+| `names`, `shown`, `listed` | the models to offer, names to show for them, and whether the program itself gave the list |
+| `read_from` | where the model in use is read |
+| `windows`, `tokens` | where plan limits and tokens are read, or null |
+| `inventory`, `id` | what the hub lists for it: each list's `id` and the program's own `command` for it |
+
+### Background sessions
+
+<!-- names: keys src/page.rs fn background_json -->
+
+| Field | What it is |
+| --- | --- |
+| `read_at`, `unknown` | when the list was read, and why it is not known |
+| `sessions` | one entry a session |
+| `id`, `title`, `folder` | which one, and where |
+| `state`, `words`, `why` | its status, that as a sentence, and why it is not known |
+
+### The hub
+
+<!-- names: keys src/hub.rs fn to_json + keys src/hub.rs fn plan_json -->
+
+| Field | What it is |
+| --- | --- |
+| `read_at` | when it was read |
+| `plans`, `vendor`, `kind_name`, `known`, `why` | one entry a plan; when `known` is false, `why` says why |
+| `windows`, `name`, `used_percent`, `left_percent`, `resets_at` | each limit's name, how much is used and left, and when it resets |
+| `as_of`, `read_from`, `tier` | when and where that was read, and the plan's name |
+| `projects`, `folder`, `agents`, `agent` | each project's agents, by key |
+| `tokens`, `dollars` | what an agent used; null with a `why` when it is not known |
+| `inventories`, `sections` | what each agent has, a list at a time |
+| `id`, `title`, `problem`, `state`, `count`, `items` | a list: its name, why it could not be read, and its entries |
+| `none_of_its_own`, `kept_unread` | that it has only shared entries, or that a file was left unread on purpose |
+| `whose`, `what`, `tag`, `waits_for_trust`, `off` | an entry: whose it is, what it is, a tag, and whether it waits for trust or is off |
+
+## Hand-offs and the Board
+
+A hand-off is words one agent proposes for another. Nothing is typed until the user says so.
+
+<!-- names: keys src/page.rs fn handoff_json -->
+
+| Field | What it is |
+| --- | --- |
+| `id`, `check` | the card, and what an approval must send back so that only what was shown is approved |
+| `from`, `to`, `to_label` | who proposed it, and for whom |
+| `words` | exactly what would be typed |
+| `state`, `why` | where it stands (next table), and why it was not sent |
+| `made_at`, `sent_at`, `sent_to` | when it was made and sent, and to whom |
+| `waiting_for` | why an approved one has not gone yet |
+| `checklist` | its words as parts, when it was given as parts |
+| `extra`, `answer` | what a card for the user carries besides words (`options`, `finished` or `start`), and what the user answered |
+| `openable` | whether the finished work's file can be opened |
+
+<!-- names: says src/handoff.rs fn slug -->
+
+| Hand-off state | What it is |
+| --- | --- |
+| `waiting` | it waits for the user |
+| `held` | approved, not typed yet, and can still be undone |
+| `sending`, `sent`, `not-sent` | on its way, typed, or not typed with a `why` |
+| `dismissed` | the user put it away |
+
+The Board (`GET board`) answers `{board, adapter, acting_off}`; the two tables are `board` and `adapter`.
+
+<!-- names: keys src/board.rs fn to_json -->
+
+| Field | What it is |
+| --- | --- |
+| `decide`, `yours`, `know` | the three lists of cards |
+| `id`, `kind`, `tier`, `status`, `title`, `recommendation`, `raised_by` | a card; `tier` is `now` or `next` |
+| `created_at`, `due_at`, `due_whole_day` | its times |
+| `sent`, `action`, `at` | what was done to it, and when |
+| `actions`, `hub_only` | what may be done to it, and whether it can be acted on only where it came from |
+| `empty`, `no_file`, `not_read`, `problem` | nothing on it, no Board file, cards that could not be read, and why the file could not be |
+
+<!-- names: keys src/adapter.rs fn to_json -->
+
+| Field | What it is |
+| --- | --- |
+| `name`, `running`, `stopped`, `problem` | the program that fills the Board, whether it runs, and what went wrong |
+| `board_quiet_secs`, `now` | seconds since it last sent the Board, and the time now |
+| `actions`, `card`, `title`, `action`, `state`, `words` | what became of each action sent to it; `state` is `held`, `sent`, `taken`, `refused`, `unsure`, `late` or `not-sent` |
+| `reporting`, `agent`, `line`, `at` | agents that report through it |
+| `unknown_lines` | how many of its lines could not be read |
+
+## Teams, tokens and set-up
+
+<!-- names: keys src/page.rs fn answer -->
+
+| Field | What it is |
+| --- | --- |
+| `teams`, `name`, `shown`, `lead`, `first_message` | a saved team; `shown` goes back with a start, so that only the team shown is started |
+| `agents`, `label`, `runs`, `folder`, `folder_path` | in a team, each agent; outside it, each program Lillignode knows, with the next row |
+| `found`, `sign_in`, `plan`, `signing_in`, `what`, `install`, `docs` | whether the program is installed, how it is signed in and on what plan, where a sign-in from here stands, and how to get it |
+| `problem` | why the teams could not be read |
+| `starting`, `turning_off`, `signing_in` | a token when that may be done from here, or null |
+| `connector`, `connector_tools`, `tell_sender`, `untied` | whether agents have the crew's tools, which, whether a sender hears back, and why messages are not tied to agents |
+| `projects`, `projects_folder`, `trust_new_folders`, `browse` | the projects known, where new ones go, whether their folders are trusted, and whether a folder can be picked in the system's own dialog |
+| `about` | whether About is offered |
+| `board`, `adapter`, `acting_off` | on `GET board`: the Board, its program, and why no card can be acted on |
+| `order` | on `GET tabs`: the hub's tabs in order |
+| `do`, `id` | how opening a skill is passed on; not in an answer |
+
+<!-- names: says src/sign_in.rs fn word -->
+
+| Sign-in | What it is |
+| --- | --- |
+| `idle`, `starting`, `waiting` | not begun, starting, or waiting for the user in the browser |
+| `signed-in`, `not-finished`, `unsaid`, `cancelled`, `timed-out` | how it ended; `unsaid` is that the program did not say |
+
+<!-- names: says src/setup.rs fn picture -->
+
+| Set-up step | What it is |
+| --- | --- |
+| `running`, `finished`, `failed`, `stopped` | where one command stands |
+
+<!-- names: keys src/agent_settings.rs fn shown -->
+
+| Settings field | What it is |
+| --- | --- |
+| `folder`, `folder_path`, `home_start` | the project, and whether it is the user's home folder |
+| `agents`, `agent`, `read_from`, `kit`, `problem`, `notes`, `files` | each agent, where its servers were read, and what went wrong |
+| `servers`, `name`, `scope`, `state`, `program`, `clash` | each tool server; `clash` is that one is already named lillignode |
+
+<!-- names: keys src/agent_settings.rs fn about -->
+
+| About field | What it is |
+| --- | --- |
+| `servers`, `servers_from`, `servers_problem`, `name`, `scope`, `state`, `program` | its tool servers, where they were read, and why they could not be |
+| `plugins`, `skills`, `hooks`, `tasks` | what else it has, by name |
+| `files`, `group`, `whose`, `path`, `check` | the files it reads; `check` goes back to open one |
+
+<!-- names: keys src/skill_files.rs fn plan_json -->
+
+| Copying a skill | What it is |
+| --- | --- |
+| `to_kind`, `path`, `tag`, `files` | for which agent, where it goes, and what is copied |
+| `asks`, `taken`, `reads_it`, `takes_effect` | what the user must agree to first, whether the name is taken, whether that agent already reads it, and when it takes effect |
+
+## The page: sending
+
+Each is a POST of JSON with the page's own Origin and the token named above. An unknown field is refused. Most answer `{outcome, words}`: `sent`, `ask` (say `words`, then send again with `agreed`), or `refused`.
+
+<!-- names: posts src/page.rs fn answer -->
+
+| Address | What it is |
+| --- | --- |
+| `send` | type into an agent, answer its question, start it again, or change its model |
+| `handoff` | act on a hand-off or a crew |
+| `act` | act on a Board card |
+| `start`, `project`, `folder` | start a team, agents or a project; check a new project's name; open the folder dialog |
+| `seat` | change one agent: its name, its instructions, its crew's lead, or taking it out; the same body as `handoff` |
+| `setup`, `signin` | install or sign in an agent, with the program's own commands |
+| `skill`, `tabs` | work on a skill; keep the order of the tabs |
+| `off` | turn Lillignode off |
+
+<!-- names: fields src/page.rs struct SendBody -->
+
+| `send` | What it is |
+| --- | --- |
+| `token`, `run`, `agent` | the `typing` token, the state's `run`, and the agent's key |
+| `text`, `agreed` | what to type, and whether the user agreed to what was asked |
+| `enter`, `keys` | press Enter alone, or one named key |
+| `answer`, `check` | the choice pressed on its question, and the question's own check |
+| `again`, `next_model`, `switch_model` | start it again, keep a model for next time, or start it again now on a model |
+
+<!-- names: words src/app.rs fn handed_from_page + words src/engine.rs fn handoff_act -->
+
+| `handoff` and `seat` action | What it is |
+| --- | --- |
+| `propose` | make a hand-off |
+| `approve`, `dismiss`, `revise`, `hold`, `undo` | what to do with one |
+| `choose`, `accept`, `send-back`, `tell` | answer a card for the user: an option, finished work, or words back |
+| `approve-all`, `start-one`, `not-now` | answer an ask to start agents |
+| `rename`, `instructions`, `lead`, `open` | an agent's name, its standing instructions, its crew's lead, and opening finished work |
+| `remove-ask`, `remove`, `stop` | ask what taking an agent out would do, do it, or stop it |
+| `crew-pause`, `crew-resume`, `keep-going` | pause and resume a project's messages, or let them go on past a bound |
+| `approve-project` | approve, and from now on send this project's messages without asking, within the bounds |
+
+<!-- names: fields src/page.rs struct HandoffBody -->
+
+| `handoff`, `seat` | What it is |
+| --- | --- |
+| `token`, `action` | the hand-offs' token, and a word from the table above |
+| `id`, `check` | the card, and its `check` |
+| `to`, `from`, `words`, `choice` | for whom, from whom, the words, and which option, from 0 |
+
+<!-- names: words src/board.rs impl Action -->
+
+| `act` action | What it is |
+| --- | --- |
+| `approve`, `revise`, `hold`, `done`, `got-it` | only one the card's `actions` lists |
+
+<!-- names: fields src/page.rs struct ActBody -->
+
+| `act` | What it is |
+| --- | --- |
+| `token`, `card`, `action` | the `acting` token, the card's id and a word from the table above |
+| `note`, `undo` | the user's note, and taking the last action back within ten seconds |
+| `title`, `recommendation` | as shown, so that a card changed since is not acted on |
+
+<!-- names: fields src/page.rs struct StartBody + fields src/page.rs struct MemberBody -->
+
+| `start` | What it is |
+| --- | --- |
+| `token`, `run` | the `starting` token and the state's `run` |
+| `name`, `shown` | a saved team, as shown |
+| `folder`, `members`, `kind`, `model` | a folder and the agents to start there |
+| `beside`, `helper`, `join` | the agent to start beside, whether as its helper, and whether to join the crew there |
+| `create`, `project`, `first_message` | make a new project, and what to say to its lead |
+| `setup`, `projects_folder`, `trust_new_folders` | save as a team; where new projects go; whether to trust their folders |
+
+<!-- names: fields src/page.rs struct SetupAsk -->
+
+| `setup` in a `start` | What it is |
+| --- | --- |
+| `action` | `save`, `remove` or `update` |
+| `name`, `new_name`, `keep` | the team, its new name, and the agents to keep |
+| `lead`, `first_message` | its lead, and whether to keep the first message |
+
+<!-- names: fields src/page.rs struct SetupBody -->
+
+| `setup`, `signin` | What it is |
+| --- | --- |
+| `token`, `agent`, `action` | the token, the program's name, and a word from the next table or the sign-in's |
+
+<!-- names: words src/setup.rs fn handle -->
+
+| `setup` action | What it is |
+| --- | --- |
+| `status`, `run`, `stop`, `check` | where it stands, run the next step, stop it, or look for the program again |
+
+<!-- names: fields src/page.rs struct ProjectBody + fields src/page.rs struct FolderBody + fields src/page.rs struct OffBody + fields src/page.rs struct Tabs -->
+
+| `project`, `folder`, `off`, `tabs` | What it is |
+| --- | --- |
+| `token` | the token for that command |
+| `name` | `project`: the name typed |
+| `from` | `folder`: where the dialog opens |
+| `run` | `off`: the state's `run` |
+| `order` | `tabs`: the tabs in their new order |
+
+<!-- names: words src/skill_files.rs fn answer -->
+
+| `skill`, in `do` | What it is |
+| --- | --- |
+| `open`, `save`, `undo` | read a skill, write it, or take a write back |
+| `targets`, `copy` | where it can be copied, and copy it |
+| `make_plan`, `make` | show what a new skill would be, and make it |
+| `switch_plan`, `switch` | show what turning it on or off would change, and do it |
+
+<!-- names: asks src/skill_files.rs fn answer -->
+
+| `skill` | What it is |
+| --- | --- |
+| `do`, `id` | what to do, to which |
+| `was`, `text`, `receipt` | the text as it was shown, the new text, and what an undo names |
+| `to`, `everywhere`, `name_as`, `agreed` | for which agent, in every project, under what name, and the user's yes |
+| `name`, `says`, `on` | a new skill's name and words, and on or off |
+
+## The window's door
+
+Lillignode's window attaches to its background host over a named pipe or a socket, one JSON object a line. `host.json`, in the workspace folder, says where. It holds a key, so it is private to the user, and an add-on must not read it.
+
+<!-- names: keys src/host.rs fn write -->
+
+| `host.json` | What it is |
+| --- | --- |
+| `version`, `door`, `key`, `pid` | the door's version, its address, the key to attach with, and the host's process |
+
+<!-- names: keys src/remote.rs fn connect + keys src/remote.rs fn start + keys src/remote.rs fn send + keys src/remote.rs fn resize + keys src/remote.rs fn close + keys src/remote.rs fn ticket + keys src/remote.rs fn prove -->
+
+| The window sends | What it is |
+| --- | --- |
+| `hello`, `key` | first: its version and the key |
+| `ticket`, `seat`, `command`, `folder` | ask for the pass that ties an agent's tools to it |
+| `start`, `seat`, `command`, `args`, `folder`, `rows`, `cols` | start an agent, or take back one that still runs |
+| `prove`, `seat`, `id`, `text`, `proof` | ask whether a proposal came from that agent |
+| `send`, `b` | bytes to an agent, base64 |
+| `resize`, `rows`, `cols` | an agent's new size |
+| `close` | end an agent |
+| `host_gone` | the window's own note that the host went; not sent |
+
+<!-- names: asks src/host.rs fn handle + asks src/host.rs fn let_in + asks src/host.rs fn serve -->
+
+| The host reads | What it is |
+| --- | --- |
+| `hello`, `key` | the first line, or the window is let go |
+| `start`, `seat`, `command`, `args`, `folder`, `rows`, `cols` | as above |
+| `ticket`, `prove`, `id`, `text`, `proof` | as above |
+| `send`, `b`, `resize`, `close` | as above |
+| `stop` | end every agent and the host |
+
+<!-- names: keys src/host.rs fn serve + keys src/host.rs fn handle + keys src/host.rs fn let_in -->
+
+| The host sends | What it is |
+| --- | --- |
+| `welcome`, `running`, `ties`, `ties_why` | the answer to `hello`: its version, how many agents run, whether agents can be tied, and why not |
+| `busy` | another window is attached |
+| `ticket`, `pipe`, `is`, `mark`, `asks`, `no` | the pass: its pipe and value, the agent's mark, whether it still must be claimed, and why there is none |
+| `started`, `id`, `back`, `args` | an agent runs: its number, whether it ran already, and with what |
+| `refused`, `kind`, `why` | it did not start, and why |
+| `proven` | the answer to `prove`: a `mark`, or none with a `why` |
+| `out`, `b` | bytes from an agent, base64 |
+| `exited`, `code` | an agent ended |
+| `refused_key` | an agent's tools gave a wrong pass; `asked_key` is sent the same way when one asks |
+
+<!-- names: asks src/remote.rs fn connect + asks src/remote.rs fn start + asks src/remote.rs fn ticket + asks src/remote.rs fn prove -->
+
+| The window reads | What it is |
+| --- | --- |
+| `welcome`, `busy`, `running`, `ties`, `ties_why` | the answer to `hello` |
+| `started`, `id`, `back`, `args`, `mark` | the answer to `start` |
+| `refused`, `why`, `kind` | why it did not start |
+| `pipe`, `is`, `asks`, `no` | the answer to `ticket` |
+| `out`, `b`, `exited`, `code` | as above |
+| `refused_key`, `asked_key`, `seat` | which agent's tools gave a wrong pass, or asked for one |
+| `host_gone` | as above |
+
+## The connector
+
+The connector gives an agent four tools over MCP (JSON-RPC, a line at a time, on standard input and output). It types into no agent and starts none: each tool but `list_crew` only puts a card in front of the user.
+
+<!-- names: args src/connector.rs fn tools -->
+
+| Tool or argument | What it is |
+| --- | --- |
+| `list_crew` | the crew, with each agent's status as its own program reported it |
+| `propose_hand_off`, `to`, `do`, `dont`, `done_when`, `report`, `words` | words for another agent, as four parts or whole |
+| `raise_card`, `kind`, `title`, `words`, `recommendation` | a card for the user |
+| `options`, `recommended`, `wait` | its choices, which one is recommended (from 0), and whether to wait for the answer |
+| `finished`, `asked`, `why`, `changed`, `before`, `after`, `checked`, `path`, `waits` | finished work, and whether the user must accept it |
+| `propose_agents`, `agents`, `model`, `why` | ask the user to start more agents |
+
+<!-- names: asks src/connector.rs fn answer -->
+
+| The connector reads | What it is |
+| --- | --- |
+| `id`, `method`, `params` | a request |
+| `protocolVersion` | in `initialize` |
+| `name`, `arguments` | in `tools/call` |
+
+<!-- names: keys src/connector.rs fn crew_text_with -->
+
+| `crew.json` | What it is |
+| --- | --- |
+| `version`, `handoffs`, `cards_waiting` | its version, whether hand-offs are on, and how many cards wait |
+| `agents`, `label`, `kind`, `words`, `lead`, `reported_at_s` | each agent, its status, and when it reported, in seconds |
+| `project`, `helper_of`, `crew_talk`, `goals` | with crew talk on: each agent's project and parent, and each project's goal |
+
+<!-- names: keys src/handoff.rs fn propose_with -->
+
+| A proposal's file | What it is |
+| --- | --- |
+| `version`, `to`, `from`, `words`, `extra` | what the tool was given; `extra` is `options`, `finished` or `start` |
+| `seat_proof` | proof of which agent made it; never the agent's key |
+
+## The Board's program
+
+The program that `board_adapter` names writes JSON lines, and Lillignode writes each action back.
+
+<!-- names: asks src/adapter.rs fn heard + asks src/adapter.rs fn answer_of -->
+
+| Lillignode reads | What it is |
+| --- | --- |
+| `hello`, `name` | its first line, and its name |
+| `cards`, `problem` | the whole Board, or why it has none |
+| `reporting`, `agent`, `line`, `at` | an agent that reports through it |
+| `took`, `refused`, `unsure`, `why` | what became of an action, by the action's id |
