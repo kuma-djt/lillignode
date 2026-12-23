@@ -1,0 +1,71 @@
+// The plan as steps, worked out from Lillignode's state: what was asked in each project, what was handed out for
+// it, and which of that is finished. A step is crossed off only when its agent said so: a record of finished
+// work, or an answer to whoever gave it the step. An agent that only stopped working has not finished it.
+import { stateOf, WORD } from "./signs.jsx";
+
+export const forYou = (c) => c.to.trim().toLowerCase() === "you";
+const open = (c) => c.state === "waiting" || c.state === "not-sent";
+const names = (said, a) => !!said && (said === a.label || said === a.name || said.startsWith(a.name + " ("));
+const agentIn = (agents, said) => agents.find((a) => a.label === said) || agents.find((a) => names(said, a));
+
+export function progress({ agents, handoffs }) {
+  const cards = [...(handoffs ? handoffs.cards : [])].sort((a, b) => a.made_at - b.made_at);
+  const by = new Map(cards.map((c) => [c, agentIn(agents, c.from)]));
+  const to = new Map(cards.map((c) => [c, forYou(c) ? null : agentIn(agents, c.sent_to || c.to_label) || agentIn(agents, c.to)]));
+  const records = cards.filter((c) => c.extra && c.extra.finished && c.answer !== "send-back");
+  // Between two agents one gives the work: the lead, or else whoever wrote first. Words the other way are its answer.
+  const gives = (x, y) => (x.lead !== y.lead ? x.lead : by.get(cards.find((c) => c.state === "sent" && ((by.get(c) === x && to.get(c) === y) || (by.get(c) === y && to.get(c) === x)))) === x);
+  const answers = cards.filter((c) => by.get(c) && to.get(c) && c.state === "sent" && !gives(by.get(c), to.get(c)));
+  const handed = cards.filter((c) => !forYou(c) && !answers.includes(c) && c.state !== "dismissed");
+  const used = new Set();
+
+  const step = (c) => {
+    const agent = to.get(c), it = { id: c.id, words: c.words, agent, at: c.made_at };
+    if (open(c)) return { ...it, state: "need", word: "Waits for you", card: c };
+    if (c.state !== "sent") return { ...it, state: "start", word: "Going" };
+    if (!agent) return { ...it, state: "unknown", word: "Its agent is gone" };
+    // Up to the next step the same agent was given, a record is about this one.
+    const next = handed.find((n) => n !== c && to.get(n) === agent && n.state === "sent" && n.sent_at > c.sent_at);
+    const record = records.find((r) => by.get(r) === agent && r.made_at >= c.sent_at && !(next && r.made_at >= next.sent_at));
+    if (record) {
+      used.add(record);
+      return open(record) && record.extra.finished.waits ? { ...it, state: "need", word: "Check it", card: record } : { ...it, state: "done", word: "Done" };
+    }
+    const state = stateOf(agent), answer = answers.find((r) => by.get(r) === agent && r.made_at >= c.sent_at);
+    // An agent still at work may only have asked something, unless it was given something new since.
+    const since = answer && ((next && next.sent_at > answer.made_at) || (agent.asked || []).some((q) => q.at > answer.made_at));
+    if (answer && (since || !["work", "need", "start"].includes(state))) return { ...it, state: "done", word: "Answered" };
+    if (state === "need") return { ...it, state, word: WORD.need, asks: agent };
+    return state === "done" || state === "idle" ? { ...it, state: "idle", word: "Stopped, and has not said it is finished" } : { ...it, state, word: WORD[state] };
+  };
+
+  const projects = new Map();
+  const add = (agent, s) => {
+    const key = agent ? agent.folder_path : "";
+    projects.set(key, [...(projects.get(key) || []), s]);
+  };
+  for (const c of handed) add(by.get(c), step(c));
+  for (const c of cards) {
+    if (!forYou(c) || used.has(c)) continue;
+    const it = { id: c.id, words: c.words, agent: by.get(c), at: c.made_at }, record = c.extra && c.extra.finished;
+    if (open(c) && !(record && !record.waits)) add(by.get(c), { ...it, state: "need", word: "Waits for you", card: c });
+    else if (c.answer || record) add(by.get(c), { ...it, state: "done", word: record ? "Done" : "Answered" });
+  }
+  const told = [...projects.values()].flat();
+  for (const a of agents) {
+    if (stateOf(a) === "need" && !told.some((s) => s.asks === a)) add(a, { id: "ask-" + a.key, words: (a.question && a.question.text) || a.words || WORD.need, agent: a, at: a.needs_you_since || Infinity, state: "need", word: WORD.need, asks: a });
+    // What a lead says is still to be handed out, in its order.
+    for (const [i, words] of (a.to_come || []).entries()) add(a, { id: `come-${a.key}-${i}`, words, agent: null, at: Infinity, state: "idle", word: "Still to come" });
+  }
+  // By project, in the list's order. What was asked last, of those with a step after it, is the goal.
+  return [...new Set([...agents.map((a) => a.folder_path), ""])].filter((key) => projects.has(key)).map((key) => {
+    const here = agents.filter((a) => a.folder_path === key), lead = here.find((a) => a.lead);
+    const steps = projects.get(key).sort((a, b) => (a.at === b.at ? 0 : a.at - b.at));
+    // What another agent handed the lead is among what it was asked, and is nobody's goal.
+    const asked = ((lead && lead.asked) || []).filter((q) => !cards.some((c) => c.words.startsWith(q.words)));
+    const goal = asked.filter((q) => steps.some((s) => s.at >= q.at && s.at !== Infinity)).at(-1);
+    const now = goal ? steps.filter((s) => s.at >= goal.at || s.state !== "done") : steps;
+    return { key, name: here.length ? here[0].folder : "Sender not known", goal: goal ? goal.words : null, steps: now, done: now.filter((s) => s.state === "done").length };
+  });
+}
+export const needing = (plan) => plan.flatMap((p) => p.steps).filter((s) => s.state === "need").length;

@@ -2,7 +2,8 @@ import { DndContext, DragOverlay, KeyboardSensor, PointerSensor, useDraggable, u
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { agentPanes, boxes, close, half, held, idOf, keepLayout, LEAST, leaves, makeRoom, MOST, MOST_PANES, PLAN, put, readLayout, setShare, showIn, sideAt, SIDES, withPlan } from "./layout.js";
 import { Pane, Tool } from "./Pane.jsx";
-import { Plan, waiting } from "./Plan.jsx";
+import { Plan } from "./Plan.jsx";
+import { needing, progress } from "./progress.js";
 import { Rail } from "./Rail.jsx";
 import { Node, progOf, stateOf, useKinds } from "./signs.jsx";
 
@@ -93,6 +94,7 @@ export function App({ source }) {
   const [front, setFront] = useState(null);
   const [drag, setDrag] = useState(null);
   const [to, setTo] = useState(null);
+  const [size, setSize] = useState(null);
   const area = useRef(null), els = useRef(new Map()), from = useRef(null);
   const keep = useCallback((pane, el) => { if (el) els.current.set(pane, el); else els.current.delete(pane); }, []);
 
@@ -103,7 +105,14 @@ export function App({ source }) {
   const lone = agentPanes(layout.tree), inFront = agents.find((a) => a.front) || agents[0];
   const stand = lone.length === 1 && !byId.has(lone[0].agent) && inFront ? idOf(inFront) : null;
   const tree = useMemo(() => (stand ? showIn(layout.tree, lone[0].pane, stand) : layout.tree), [layout.tree, stand]);
-  const { panes, dividers } = useMemo(() => boxes(tree), [tree]);
+  const strip = layout.planFolded && !PHONE.matches ? size : null;
+  const { panes, dividers } = useMemo(() => boxes(tree, strip), [tree, strip]);
+  const steps = useMemo(() => (state ? progress(state) : []), [state]);
+  useLayoutEffect(() => {
+    const read = () => setSize({ w: area.current.clientWidth, h: area.current.clientHeight }), seen = new ResizeObserver(read);
+    read(); seen.observe(area.current);
+    return () => seen.disconnect();
+  }, []);
   const at = panes.find((p) => p.pane === front) || panes.find((p) => p.agent !== PLAN) || panes[0];
   // What the handlers below read, so that they stay the same from one drawing to the next.
   const now = useRef(null);
@@ -150,6 +159,7 @@ export function App({ source }) {
     setFront(pane === there ? null : there);
     if (tree !== t) change({ tree });
   }, [change]);
+  const foldPlan = useCallback(() => change({ planFolded: !now.current.layout.planFolded }), [change]);
   const does = useMemo(() => ({
     room: (pane) => { const made = makeRoom(now.current.tree, pane); setFront(made.pane); change({ tree: made.tree }); },
     fill: (pane) => change({ tree: leaves(now.current.tree).find((l) => l.pane === pane) }),
@@ -215,8 +225,8 @@ export function App({ source }) {
   const zone = useMemo(() => {
     if (!to || !drag) return null;
     const done = put(tree, drag, ...placeOf(to));
-    return boxes(done.tree).panes.find((p) => p.pane === done.pane).box;
-  }, [tree, drag, to]);
+    return boxes(done.tree, strip).panes.find((p) => p.pane === done.pane).box;
+  }, [tree, drag, to, strip]);
 
   const nameOf = (id) => { const p = panes.find((x) => x.pane === id), a = p && byId.get(p.agent); return a ? a.name : p && p.agent === PLAN ? "the plan" : "the free room"; };
   const say = (id) => { const [pane, side] = placeOf(id); return side === "fill" ? "the place of " + nameOf(pane) : WORDS[side] + (pane ? " of " + nameOf(pane) : " of the window"); };
@@ -236,7 +246,7 @@ export function App({ source }) {
       onDragStart={(e) => setDrag(dragged(e.active.id))} onDragOver={(e) => setTo(e.over ? e.over.id : null)}
       onDragEnd={(e) => drop(e, e.over && e.over.id)} onDragCancel={(e) => drop(e, null)}>
       <div className={"app" + (layout.folded ? " folded" : "") + (layout.top ? " top" : "")}>
-        <Rail agents={agents} front={at.agent} shown={shown} choose={choose} folded={layout.folded} fold={fold} top={layout.top} lift={lift} plan={plan} planned={PHONE.matches ? at.agent === PLAN : panes.some((p) => p.agent === PLAN)} waits={state ? waiting(state).length : 0} />
+        <Rail agents={agents} front={at.agent} shown={shown} choose={choose} folded={layout.folded} fold={fold} top={layout.top} lift={lift} plan={plan} planned={PHONE.matches ? at.agent === PLAN : panes.some((p) => p.agent === PLAN)} waits={needing(steps)} />
         <main>
           {lostAt !== null && <p className="bar" role="alert">Lost contact with Lillignode. This is what it last showed. Trying again every two seconds.</p>}
           {note && <p className="bar" role="status">{note}<button type="button" className="btn qui" onClick={() => setNote("")}>OK</button></p>}
@@ -248,7 +258,8 @@ export function App({ source }) {
               if (id === PLAN) {
                 return (
                   <Held key={pane} pane={pane} box={box} front={pane === at.pane} keep={keep} focus={focus}>
-                    {(handle) => state && <Plan state={state} choose={show} hand={source.hand} handle={handle} lost={lostAt !== null} close={<Tool label="Close the plan" d="M4 4l8 8M12 4l-8 8" onClick={plan} />} />}
+                    {(handle) => state && <Plan state={state} plan={steps} choose={show} hand={source.hand} handle={handle} lost={lostAt !== null} folded={!!strip} fold={foldPlan}
+                      tools={<><Tool label="Fold the plan" d="M4 8h8" onClick={foldPlan} /><Tool label="Close the plan" d="M4 4l8 8M12 4l-8 8" onClick={plan} /></>} />}
                   </Held>
                 );
               }

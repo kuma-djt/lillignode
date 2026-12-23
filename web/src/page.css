@@ -116,27 +116,45 @@ h1+.tools{margin-left:auto}
 .pane h1+.where{flex:0 1 auto}
 @container (max-width:560px){.pane .model,.pane .where{display:none}.pane .tools{margin-left:auto}}
 /* ---------- the plan ---------- */
+.gone{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.pane header .needs{color:var(--orange)}
 .plan{flex:1;min-height:0;overflow:auto;padding:0 var(--s2) var(--s4);overflow-wrap:anywhere}
-.plan section+section{margin-top:var(--s5)}
-.plan h2{padding:0 var(--s3);margin-bottom:var(--s2);font:600 var(--t-sm)/var(--lh-sm) var(--ui);color:var(--muted)}
-.plan .ask{margin:0 0 var(--s2);max-height:none;padding:var(--s3)}
-.plan .words{white-space:pre-wrap;max-height:180px;overflow:auto}
-.plan .words:empty,.plan p[role=status]:empty{display:none}
-.plan .btn{height:auto;min-height:30px;padding-block:5px;white-space:normal;text-align:left}
-.plan a.btn{color:inherit;text-decoration:none}
-.plan .quiet{padding:0 var(--s3)}
-.plan .ask .quiet,.goal .quiet{padding:0}
-.goal>p{padding:0 var(--s3) var(--s1)}
-.goal+.goal{margin-top:var(--s4)}
-.step{display:grid;grid-template-columns:20px minmax(0,1fr) auto;align-items:center;gap:var(--s3);width:100%;padding:var(--s2) var(--s3);border-radius:var(--r-md);text-align:left}
+.plan section{padding:var(--s4);border-radius:var(--r-md);background:var(--surface-2)}
+.plan section+section{margin-top:var(--s2)}
+.plan h2{display:flex;justify-content:space-between;gap:var(--s4);margin:0 0 var(--s4);padding:0;font:600 var(--t-md)/var(--lh-md) var(--ui)}
+.far{flex:none;color:var(--muted);font-weight:400;font-variant-numeric:tabular-nums}
+.plan ol{display:grid;gap:var(--s4);margin:0;padding:0;list-style:none}
+.step{display:grid;grid-template-columns:20px minmax(0,1fr);gap:var(--s4);position:relative}
 .step .node{margin:0}
-.step .what{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.step:not([disabled]):hover{background:var(--hover)}
-.talk{padding:0 var(--s3);margin-bottom:var(--s2);color:var(--muted)}
+.step .badge{background:var(--surface-2)}
+.step .what{display:flex;justify-content:space-between;gap:var(--s4)}
+.step.idle .what{color:var(--muted)}
+.step.done .what>span{color:var(--muted);text-decoration:line-through}
+.who{flex:none;align-self:start;color:var(--muted)}
+.who:hover{color:var(--text)}
+.step .words{white-space:pre-wrap;max-height:180px;overflow:auto}
+.step .acts{margin-top:var(--s2)}
+.step .btn{height:auto;min-height:30px;padding-block:5px;white-space:normal;text-align:left}
+.step a.btn{color:inherit;text-decoration:none}
+.plan>.quiet,.plan details{padding:var(--s3) var(--s4)}
+.plan summary{color:var(--muted);cursor:pointer}
+.talk{margin-top:var(--s2);color:var(--muted)}
 .talk b{font-weight:600;color:var(--text)}
 .talk span{display:block;color:var(--text)}
+/* Folded, the signs alone: down the side, or along the top or bottom where the strip lies flat. */
+.pane:has(>.strip){container-type:size}
+.pane>.strip{display:flex;flex-direction:column;align-items:center;gap:var(--s2);flex:1;min-height:0;height:auto;padding:var(--s3) 0}
+.signs{display:flex;flex-direction:column;align-items:center;gap:var(--s3);flex:1;min-width:0;min-height:0;width:calc(100% - 8px);padding:var(--s2);overflow:hidden;border-radius:var(--r-md)}
+.signs>span{display:flex;flex-direction:column;gap:var(--s3);padding-top:var(--s3);border-top:1px solid var(--line)}
+.signs b{font-weight:600;font-variant-numeric:tabular-nums}
+.signs .count,.pinged i{min-width:15px;padding:0 4px;border-radius:8px;background:var(--orange);color:var(--ground);font:600 10px/15px var(--ui);text-align:center}
+.signs:hover{background:var(--hover)}
+@container (min-aspect-ratio:1){
+  .strip,.signs,.signs>span{flex-direction:row!important}
+  .signs>span{padding:0 0 0 var(--s3);border:0;border-left:1px solid var(--line)}
+}
 .pinged{position:relative;display:flex}
-.pinged i{position:absolute;left:9px;top:-7px;min-width:15px;padding:0 4px;border-radius:8px;background:var(--orange);color:var(--ground);font:600 10px/15px var(--ui);text-align:center}
+.pinged i{position:absolute;left:9px;top:-7px}
 .fold.on{color:var(--text)}
 
 .pane.held{z-index:4;scale:.42;transform:translateX(var(--pull,0));transition:scale var(--d-swap) var(--ease),transform var(--d-swap) var(--ease);opacity:.94;box-shadow:var(--depth-3);will-change:translate;pointer-events:none}

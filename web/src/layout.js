@@ -97,13 +97,17 @@ export function setShare(t, path, share) {
   return path ? { ...t, [path[0]]: setShare(t[path[0]], path.slice(1), share) } : { ...t, share };
 }
 
-// Every pane's and every divider's box, as parts of the work area.
-export function boxes(t, box = { x: 0, y: 0, w: 1, h: 1 }, path = "") {
+// Every pane's and every divider's box, as parts of the work area. With the plan folded, `area` is the work area's
+// size: the plan is a strip along its side of the split, always as wide, and has no divider.
+const STRIP = 56;
+export function boxes(t, area, box = { x: 0, y: 0, w: 1, h: 1 }, path = "") {
   if (t.pane) return { panes: [{ ...t, box }], dividers: [] };
-  const row = t.dir === "row", w = row ? box.w * t.share : box.w, h = row ? box.h : box.h * t.share;
-  const a = boxes(t.a, { ...box, w, h }, path + "a");
-  const b = boxes(t.b, row ? { ...box, x: box.x + w, w: box.w - w } : { ...box, y: box.y + h, h: box.h - h }, path + "b");
-  return { panes: [...a.panes, ...b.panes], dividers: [{ path, dir: t.dir, share: t.share, box }, ...a.dividers, ...b.dividers] };
+  const row = t.dir === "row", folded = area && [t.a, t.b].find((l) => l.agent === PLAN);
+  const strip = folded && Math.min(0.5, STRIP / (row ? area.w * box.w : area.h * box.h)), share = !folded ? t.share : folded === t.a ? strip : 1 - strip;
+  const w = row ? box.w * share : box.w, h = row ? box.h : box.h * share;
+  const a = boxes(t.a, area, { ...box, w, h }, path + "a");
+  const b = boxes(t.b, area, row ? { ...box, x: box.x + w, w: box.w - w } : { ...box, y: box.y + h, h: box.h - h }, path + "b");
+  return { panes: [...a.panes, ...b.panes], dividers: [...(folded ? [] : [{ path, dir: t.dir, share: t.share, box }]), ...a.dividers, ...b.dividers] };
 }
 // The half of a box at one side, or all of it.
 export const half = ({ x, y, w, h }, side) => ({

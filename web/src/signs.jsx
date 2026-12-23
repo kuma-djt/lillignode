@@ -21,7 +21,7 @@ export function crews(agents) {
 export const Node = memo(({ state, shape, small, lead }) => (
   <span className={"node " + state + (small ? " small" : "")} data-state={state}>
     <span className="ring" />
-    <Drawn className="shape" svg={PROG[shape]} />
+    {shape && <Drawn className="shape" svg={PROG[shape]} />}
     {lead && <Drawn className="cap" svg={HAT(13)} />}
     <Drawn className="badge" svg={SIGN[state]} />
   </span>
