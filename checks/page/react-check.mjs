@@ -7,7 +7,7 @@
 // or in NODE_PATH; nothing here installs it. HOLD=1 leaves it running and prints the address.
 // FRESH=<a copy of this repository> takes the page's files from there, not from the program: for trying a change quickly.
 import { execFileSync, spawn } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -39,7 +39,13 @@ writeFileSync(at("state", "workspace.json"), JSON.stringify({ version: 1, focuse
   agent("tests", "shop", ["ask"], { helper_of: "planner" }),
   agent("log", "docs", ["stream", "300"]),
   agent("writer", "docs", ["echo"]),
+  agent("reader", "docs", ["echo"], { kind: "codex" }),
 ] }));
+// What the reader has to call: a skill of its project, one of its own, one turned off, and a tool server.
+// Codex calls a skill by the name in its file, not by its folder.
+const own = "not-a-real-codex-home"; // where page_hold points Codex's settings
+for (const [d, name] of [["docs/.agents/skills/rules", "page-rules"], [own + "/skills/tidy", "tidy"], [own + "/skills/asleep", "asleep"]]) { mkdirSync(at(d), { recursive: true }); writeFileSync(at(d, "SKILL.md"), `---\nname: ${name}\ndescription: x\n---\n`); }
+writeFileSync(at(own, "config.toml"), `[[skills.config]]\nname = "asleep"\nenabled = false\n\n[mcp_servers.issues]\ncommand = "none"\n`);
 // The agents' real programs are left off PATH, and their settings folder is a throwaway one.
 const env = { ...process.env, CLAUDE_CONFIG_DIR: at("claude"), PATH: ["/usr/bin", "/bin", ...(EXT ? process.env.PATH.split(delimiter) : [])].join(delimiter) };
 const holder = spawn(join(built, "examples", "page_hold" + EXT), [at("bin", "lillignode" + EXT), root], { env, stdio: ["pipe", "pipe", "inherit"] });
@@ -131,7 +137,7 @@ const checks = {
     const names = await page.locator("[data-agent]").evaluateAll((l) => l.map((e) => e.dataset.agent));
     const signs = Object.fromEntries(await Promise.all(names.map(async (n) => [n, await signOf(page, n)])));
     await shot(page, "rail-open");
-    return [names.join() === "planner,tests,checkout,log,writer" && signs.checkout === "work" && signs.tests === "need", names.join() + " " + JSON.stringify(signs)];
+    return [names.join() === "planner,tests,checkout,log,writer,reader" && signs.checkout === "work" && signs.tests === "need", names.join() + " " + JSON.stringify(signs)];
   },
   // What an agent wrote is in view, wherever on its screen it stands.
   async words() {
@@ -250,6 +256,62 @@ const checks = {
     const said = await page.locator(".said").innerText();
     return [/\w/.test(said) && other === "" && kept === "half a thought" && await page.inputValue(".message textarea") === "", "its words stay with their agent, and reach it; then the page says: " + said];
   },
+  // The + menu lists what this agent has, from its own files, and not what is turned off. Picking puts it in the
+  // message and sends nothing. Its mark typed first lists the skills; Escape or a name it lacks leaves the words.
+  async call() {
+    await row(page, "reader").click();
+    const text = page.locator(".message textarea"), menu = page.locator(".menu"), value = () => text.inputValue();
+    await page.click(".add"); await page.waitForSelector('.menu li:has-text("issues")', { timeout: 8000 });
+    const listed = await menu.locator("li > span:first-child").allInnerTexts();
+    await settled(page); await shot(page, "add");
+    await page.keyboard.type("tid"); await page.keyboard.press("Enter");
+    const picked = await value();
+    await page.keyboard.type("the page");
+    await page.click(".add"); await page.keyboard.type("page-r"); await page.keyboard.press("Enter");
+    const other = await value();
+    await page.click(".add"); await page.keyboard.type("issues"); await page.keyboard.press("Enter");
+    const tool = await value();
+    await text.fill(""); await text.pressSequentially("$t"); await menu.waitFor();
+    const typed = await menu.locator("li").allInnerTexts();
+    await page.keyboard.press("Escape"); await text.pressSequentially("i");
+    const left = [await value(), await menu.count()].join();
+    await text.fill(""); await text.pressSequentially("$5"); await sleep(100);
+    const none = await menu.count();
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => document.querySelector(".screen pre").textContent.includes("$5"), null, { timeout: 8000 });
+    const screen = await page.locator(".screen pre").innerText();
+    return [listed.join() === "Add a file,$page-rules,$tidy,issues" && picked === "$tidy " && other === "$page-rules the page" && tool === "$page-rules the page Use the tools of issues to " && typed.length === 1 && left === "$ti,0" && none === 0 && !screen.includes("$tidy"),
+      JSON.stringify({ listed, picked, other, tool, typed, left, none })];
+  },
+  // A file picked, pasted or let go on the pane is kept on this computer and named in the message by where it is.
+  // One too large says so and holds the message back until it is taken out. One on its way stays with its agent.
+  async files() {
+    await row(page, "writer").click();
+    const text = page.locator(".message textarea"), send = page.locator('.message [type="submit"]'), chips = page.locator(".files li");
+    const give = (how, name) => page.evaluate(([how, name]) => {
+      const d = new DataTransfer(); d.items.add(new File([name + " inside"], name, { type: "text/plain" }));
+      const on = document.querySelector(how === "paste" ? ".message textarea" : ".screen");
+      for (const t of how === "paste" ? ["paste"] : ["dragover", "drop"]) on.dispatchEvent(how === "paste" ? new ClipboardEvent(t, { clipboardData: d, bubbles: true, cancelable: true }) : new DragEvent(t, { dataTransfer: d, bubbles: true, cancelable: true }));
+    }, [how, name]);
+    await page.setInputFiles(".message input[type=file]", [{ name: "one.txt", mimeType: "text/plain", buffer: Buffer.from("one inside") }, { name: "big.bin", mimeType: "x/y", buffer: Buffer.alloc(10 * 1024 * 1024 + 1) }]);
+    await page.waitForSelector(".files .bad");
+    await text.fill("read these");
+    const held = await send.isDisabled(), why = await page.locator(".said").innerText();
+    await settled(page); await shot(page, "files");
+    await page.click('[aria-label="Remove big.bin"]');
+    await give("paste", "two.txt"); await give("drop", "three.txt");
+    await row(page, "planner").click();
+    const others = await chips.count();
+    await row(page, "writer").click();
+    await page.waitForFunction(() => document.querySelectorAll(".files li").length === 3 && !document.querySelector(".files .late"), null, { timeout: 8000 });
+    // The paths are read from what the page sent: on the screen a long line is cut.
+    const asked = page.waitForRequest((r) => r.url().endsWith("/send")); await send.click();
+    const sent = (await asked).postDataJSON().text, paths = [...sent.matchAll(/^Attached file: "(.+)"$/gm)].map((m) => m[1]);
+    await page.waitForFunction(() => !document.querySelector(".files"), null, { timeout: 8000 });
+    await page.waitForFunction(() => document.querySelector(".screen pre").textContent.includes("Attached file:"), null, { timeout: 8000 });
+    const inside = paths.map((f) => readFileSync(f, "utf8"));
+    return [held && /big\.bin/.test(why) && others === 0 && sent.startsWith("read these\n\n") && inside.join() === "one inside,two.txt inside,three.txt inside", `held back: ${held}, "${why}"; on another agent: ${others}; the paths hold: ${inside.join(", ")}`];
+  },
   // The statuses that changed while the checks above ran, and the frames while the pane is dragged with the
   // agent in front redrawing ten times a second. Printed: no number is set to pass yet.
   async speed() {
@@ -343,7 +405,7 @@ const checks = {
     await page.click('[aria-label="Move the agents to the side"]'); await settled(page);
     const back = await box(page, "main"), over = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
     await fill(page);
-    return [tabs.length === 5 && tabs.every((b) => b <= work.y + 4) && work.x < 10 && two.log.x < two.planner.x && kept && back.x > 200 && over <= 0, `tabs over the panes: ${tabs.every((b) => b <= work.y + 4)}, log left of planner: ${two.log.x < two.planner.x}, kept: ${kept}, back at the side: ${back.x > 200}`];
+    return [tabs.length === 6 && tabs.every((b) => b <= work.y + 4) && work.x < 10 && two.log.x < two.planner.x && kept && back.x > 200 && over <= 0, `tabs over the panes: ${tabs.every((b) => b <= work.y + 4)}, log left of planner: ${two.log.x < two.planner.x}, kept: ${kept}, back at the side: ${back.x > 200}`];
   },
   // The plan starts along the right side. A hand-off waits on it with every word, is typed into its agent only
   // when Send is pressed, and is counted on the list's button until then. The step is crossed off once its agent
