@@ -31,7 +31,7 @@ for (const d of ["bin", "work", "state", "claude", "shop", "docs"]) mkdirSync(at
 copyFileSync(join(built, "lillignode" + EXT), at("bin", "lillignode" + EXT));
 for (const n of ["standin", "claude", "codex"]) copyFileSync(join(built, "examples", "standin" + EXT), at("bin", n + EXT));
 const port = await new Promise((done) => { const s = createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => done(p)); }); });
-writeFileSync(at("state", "config.json"), JSON.stringify({ page: true, page_can_type: true, page_can_start: true, page_look: "react", page_port: port, projects_folder: at("projects"), handoffs: true, connector: true, crew_talk: true }));
+writeFileSync(at("state", "config.json"), JSON.stringify({ page: true, page_can_type: true, page_can_start: true, page_look: "react", hub: true, page_port: port, projects_folder: at("projects"), handoffs: true, connector: true, crew_talk: true }));
 const agent = (name, folder, args, more) => ({ name, command: at("bin", "standin" + EXT), kind: "program", args, folder: at(folder), ...more });
 writeFileSync(at("state", "workspace.json"), JSON.stringify({ version: 1, focused: 0, leads: [{ name: "planner", folder: at("shop") }], agents: [
   agent("planner", "shop", ["status-echo"]),
@@ -521,7 +521,7 @@ const checks = {
     await p.keyboard.type("A tide table"); await p.waitForFunction(() => /tide-table-2$/.test(document.querySelector(".where-to b").textContent), null, { timeout: 8000 });
     const free = [await where(), await start.isEnabled()];
     await p.click('[aria-label="Add an agent"]');
-    const kinds = await p.locator(".sheet .pick").evaluateAll((l) => l.map((e) => e.innerText.replace(/\n+/g, ": ") + (e.disabled ? " (off)" : "")));
+    const kinds = await p.locator(".sheet .pick").evaluateAll((l) => l.map((e) => e.innerText.replace(/\n+/g, ": ")));
     await p.click('.pick:has-text("Codex")'); await p.waitForSelector(".signin");
     await settled(p); await shot(p, "home-sign-in");
     const held = [await note(), await start.isDisabled()];
@@ -538,7 +538,7 @@ const checks = {
     await settled(p); await shot(p, "home-started");
     const made = await p.locator('section[aria-label="tide-table-2"] [data-agent]').evaluateAll((l) => l.map((e) => e.dataset.agent + (e.querySelector(".cap") ? " leads" : "")).join());
     await p.context().close();
-    return [/^Enter starts it\. Your agents run on this computer/.test(first[0]) && first[1] && free[1] && kinds.join() === "Claude Code,Codex,Grok Build: not on this computer (off)" && /^Codex is not signed in/.test(held[0]) && held[1] && early === 0 && asked.length === 1 && shows === "claude" && made === "claude leads,codex",
+    return [/^Enter starts it\. Your agents run on this computer/.test(first[0]) && first[1] && free[1] && kinds.join() === "Claude Code,Codex,Grok Build: Set up" && /^Codex is not signed in/.test(held[0]) && held[1] && early === 0 && asked.length === 1 && shows === "claude" && made === "claude leads,codex",
       JSON.stringify({ first, free: free[1], kinds, held, early, asked: asked.length, shows, made })];
   },
   // From a project's tile an agent is added to it, under its lead when asked. The words wait in its message box:
@@ -577,6 +577,74 @@ const checks = {
     const both = await row(p, "second").count();
     await p.context().close();
     return [/file/.test(no) && typed === at("a-file") && kept === at("elsewhere") && lines.length === 2 && lines.every((l) => /standin\S* echo$/.test(l)) && both === 1, JSON.stringify({ no, kept: kept === at("elsewhere"), lines: lines.length, both })];
+  },
+  // Set up, from Home's list of agents: a program that is not here is installed only when asked, what it prints is
+  // shown, and a check that does not find it says so. The answers are made up, so that nothing is installed.
+  async install() {
+    const asked = [], job = { agent: "Grok Build", command: "install-it", state: "idle", lines: [], checked: null };
+    const p = await open(undefined, (q) => q.route(/\/setup(\?|$)/, async (r) => {
+      const what = r.request().method() === "POST" ? r.request().postDataJSON().action : "";
+      if (what) asked.push(what);
+      if (what === "run") job.state = "running"; else if (job.state === "running") { job.lines.push("line " + (job.lines.length + 1)); if (job.lines.length === 2) job.state = "finished"; }
+      await r.fulfill({ json: { ...job, checked: what === "check" ? { installed: { found: false, why: "Grok Build was not found." }, signed_in: null } : null } });
+    }));
+    await ready(p); await p.click('[aria-label="Home"]'); await p.click('[aria-label="Add an agent"]'); await p.click('.pick:has-text("Grok Build")');
+    const tab = await p.locator('[role=tab][aria-selected=true]').innerText();
+    await p.waitForSelector(".window:has-text('install-it')"); await sleep(900);
+    const before = asked.length;
+    await p.click("text=Run it here"); await p.waitForSelector("text=Finished", { timeout: 8000 });
+    const printed = await p.locator(".window pre").innerText();
+    await settled(p); await shot(p, "install");
+    await p.click("text=Check it");
+    const said = await p.locator(".problem").innerText();
+    await p.context().close();
+    return [/Grok Build\s+Not on this computer/.test(tab) && before === 0 && asked.join() === "run,check" && printed === "install-it\nline 1\nline 2" && /^Grok Build was not found/.test(said), JSON.stringify({ tab, before, asked, printed, said })];
+  },
+  // A skill is changed only by the button under the change itself, in its own file, and Undo puts it back: an edit,
+  // turning it off, a copy and a new one. What is typed outlives a reload.
+  async skills() {
+    const p = await open(), file = at(own, "skills", "tidy", "SKILL.md"), config = at(own, "config.toml"), was = readFileSync(file, "utf8"), setting = readFileSync(config, "utf8");
+    const setUp = async () => { await ready(p); await p.click('[aria-label="Set up"]'); await p.click('[role=tab]:has-text("Codex")'); await p.click('[aria-label="Open tidy"]', { timeout: 15000 }); };
+    const press = (name) => p.locator(".skill").getByRole("button", { name, exact: true }).first().click(), undone = async () => { await press("Undo"); await p.waitForSelector(".receipt:has-text('Undone')"); };
+    const out = {};
+    await setUp(); await press("Edit");
+    await p.fill(".skill textarea", was + "Say it once.\n");
+    await p.reload(); await setUp(); await press("Go on editing"); await press("Review the change");
+    out.diff = await p.locator(".diff .add").allInnerTexts(); out.unsaved = readFileSync(file, "utf8") === was;
+    await settled(p); await shot(p, "skill-change");
+    await press("Save it"); await p.waitForSelector(".receipt"); out.saved = readFileSync(file, "utf8") === was + "Say it once.\n";
+    await undone(); out.back = readFileSync(file, "utf8") === was;
+    await p.locator(".skill").getByRole("switch").click(); await p.waitForSelector(".card .diff"); out.still = readFileSync(config, "utf8") === setting;
+    await press("Turn off"); await p.waitForSelector("text=Turned off: Codex does not read it."); out.off = readFileSync(config, "utf8") !== setting;
+    out.listed = await p.locator(".thing", { hasText: "tidy" }).getByRole("switch").getAttribute("aria-checked");
+    await undone(); out.on = readFileSync(config, "utf8") === setting;
+    await press("Copy to…"); await p.locator('[aria-label="Copy to Claude Code"]').click(); await p.waitForSelector(".receipt:has-text('Copied tidy')");
+    const copy = at("docs", ".claude", "skills", "tidy", "SKILL.md"); out.copied = existsSync(copy);
+    await undone(); out.uncopied = !existsSync(copy);
+    await p.click("text=New skill"); await p.fill(".skill input", "Bad Name"); await p.fill(".skill textarea", "Use it for links."); await press("Review it");
+    out.no = await p.locator(".problem").innerText();
+    await p.fill(".skill input", "links"); await press("Review it"); await p.waitForSelector(".card .diff");
+    const made = at("docs", ".agents", "skills", "links", "SKILL.md"); out.early = existsSync(made);
+    await press("Make it"); await p.waitForSelector(".skill h2:text-is('links')"); out.made = readFileSync(made, "utf8").includes("Use it for links.");
+    await press("Undo"); await p.waitForSelector(".skill", { state: "detached" }); out.gone = !existsSync(made);
+    await p.context().close();
+    return [out.diff.length === 1 && out.unsaved && out.saved && out.back && out.still && out.off && out.listed === "false" && out.on && out.copied && out.uncopied && out.no && !out.early && out.made && out.gone, JSON.stringify(out)];
+  },
+  // The model is chosen for the next start, and nothing is typed into the agent; Find leaves only what matches.
+  async model() {
+    const p = await open(); await ready(p); await p.click('[aria-label="Set up"]'); await p.click('[role=tab]:has-text("Codex")');
+    const seat = p.locator(".seat", { has: p.locator('b:text-is("reader")') });
+    await seat.getByRole("button", { name: "Change reader's model" }).click();
+    const text = seat.locator(".card input, .card select"), listed = await text.evaluate((e) => e.tagName === "SELECT" && e.options[1].value);
+    if (listed) await text.selectOption(listed); else await text.fill("some-model");
+    const asked = p.waitForRequest((r) => r.url().endsWith("/send")); await seat.getByText("At its next start", { exact: true }).click();
+    const sent = (await asked).postDataJSON(), want = listed || "some-model";
+    await p.waitForFunction((w) => [...document.querySelectorAll(".seat")].some((e) => e.textContent.includes(w + " at its next start")), want, { timeout: 8000 });
+    await p.fill(".find", "issues"); const found = await p.locator(".thing b").allInnerTexts();
+    await settled(p); await shot(p, "setup");
+    await p.fill(".find", "no such thing"); const none = await p.locator(".note").innerText();
+    await p.context().close();
+    return [sent.next_model === want && sent.text === "" && found.join() === "issues" && /matches "no such thing"/.test(none), JSON.stringify({ next: sent.next_model, found, none })];
   },
   // With no agent open the page is Home, with no way back to nothing. Where it may not start agents, it says so.
   async none() {
