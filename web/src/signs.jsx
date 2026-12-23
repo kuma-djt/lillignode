@@ -1,6 +1,6 @@
 // The signs, shapes and words both older pages draw with (src/signs.js, loaded before this).
 import { memo } from "react";
-export const { SIGN, WORD, PROG, HAT, MARK, stateOf, progOf, useKinds, modelWord } = window.LG_SIGNS;
+export const { SIGN, WORD, PROG, HAT, MARK, stateOf, progOf, useKinds, kindOf, modelWord } = window.LG_SIGNS;
 
 export const Drawn = memo(({ svg, className }) => <span className={className} aria-hidden="true" dangerouslySetInnerHTML={{ __html: svg }} />);
 

@@ -99,6 +99,12 @@ export function App({ source }) {
   const keep = useCallback((pane, el) => { if (el) els.current.set(pane, el); else els.current.delete(pane); }, []);
 
   if (state) useKinds(state.kinds);
+  // A file let go where no message takes it is not opened by the browser in place of this page.
+  useEffect(() => {
+    const no = (e) => { if ([...e.dataTransfer.types].includes("Files")) { e.preventDefault(); e.dataTransfer.dropEffect = "none"; } };
+    addEventListener("dragover", no); addEventListener("drop", no);
+    return () => { removeEventListener("dragover", no); removeEventListener("drop", no); };
+  }, []);
   const agents = state ? state.agents : [];
   const byId = new Map(agents.map((a) => [idOf(a), a]));
   // One agent's pane alone is never empty: it shows the agent in front in Lillignode's window until another is chosen.
@@ -273,7 +279,7 @@ export function App({ source }) {
               }
               return (
                 <Held key={pane} pane={pane} box={box} front={pane === at.pane} keep={keep} focus={focus}>
-                  {(handle) => <Pane key={id} agent={agent} screen={screens[agent.key]} canType={!!state.typing && lostAt === null} send={source.send} handle={handle}
+                  {(handle) => <Pane key={id} agent={agent} screen={screens[agent.key]} canType={!!state.typing && lostAt === null} source={source} handle={handle}
                     pane={pane} many={many} canClose={agentPanes(tree).length > 1} canSplit={agentPanes(tree).length < MOST_PANES || panes.some((p) => p.agent === null)} does={does} />}
                 </Held>
               );

@@ -3,7 +3,10 @@
 const DIM = { d: 1 }, TEAL = { fg: 6 }, GREEN = { fg: 2 };
 const line = (t, how) => (t === "" ? [] : [{ t, ...how }]);
 const SPIN = [..."⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"];
-const KINDS = [["Claude Code", "ring"], ["Codex", "hex"], ["Grok Build", "prompt"], ["program", "spark"]].map(([name, shape]) => ({ name, shape, banner: false }));
+const KINDS = [["Claude Code", "ring", "/"], ["Codex", "hex", "$"], ["Grok Build", "prompt", "/"], ["program", "spark", null]].map(([name, shape, skill_mark]) => ({ name, shape, skill_mark, banner: false }));
+const named = (whose, ...names) => names.map((name) => ({ name, whose, what: "", call: name }));
+const SKILLS = [...named("this project", "checkout-rules", "write-a-check"), ...named("its own folder", "find-the-cause", "release-notes", "review", "tidy", "translate")];
+const SERVERS = [["issues", "project"], ["calendar", "user"], ["browser", "user"]].map(([name, scope]) => ({ name, scope, state: "on", program: name }));
 const MAKER = { "Claude Code": "Anthropic", Codex: "OpenAI", "Grok Build": "xAI" };
 
 const STEPS = [
@@ -98,6 +101,8 @@ export function madeUp() {
     get: () => now,
     subscribe: (r) => { readers.add(r); return () => readers.delete(r); },
     show: (keys) => { shown = keys; tell(); },
+    attach: (file) => new Promise((done) => setTimeout(() => done({ outcome: "sent", words: "", path: "~/.lillignode/attached/" + file.name }), 400)),
+    about: async (key) => (agents.find((a) => a.key === key).kind_name === "program" ? { skills: null, servers: [] } : { skills: SKILLS, servers: SERVERS }),
     hand: ({ action, id, choice }) => new Promise((done) => setTimeout(() => {
       const c = cards.find((x) => x.id === id), turn = (part) => { cards = cards.map((x) => (x.id === id ? { ...x, ...part } : x)); };
       const to = agents.find((a) => a.label === (c.to === "you" ? c.from : c.to));
@@ -123,7 +128,7 @@ export function madeUp() {
         set(key, { ...calm, state: "working" });
         later(4000, () => { say(key, line(answer === "3" ? "Left as it was." : "Done.", answer === "3" ? DIM : GREEN)); set(key, { state: "done" }); report(one.name, "The check is there, and it passes."); });
       } else {
-        say(key, [], line("> " + text, { b: 1 }));
+        say(key, [], ...text.split("\n").map((t, i) => line((i ? "  " : "> ") + t, { b: 1 })));
         set(key, { state: "working" });
         later(3000, () => { say(key, line("This is a made-up agent, so nothing was done.", DIM)); if (!agents.find((a) => a.key === key).needs_you) set(key, { state: "done" }); });
       }

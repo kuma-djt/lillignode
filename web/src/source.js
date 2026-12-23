@@ -19,6 +19,14 @@ export function kept(was, next) {
 const NO_ANSWER = "No answer from Lillignode, so it is not known whether that was done. Look at the agent's screen before pressing again.";
 const AGAIN_AFTER = 2000;
 
+// A file's bytes as base64, as `attach` takes them.
+const base64 = (file) => new Promise((done, failed) => {
+  const r = new FileReader();
+  r.onload = () => done(r.result.slice(r.result.indexOf(",") + 1));
+  r.onerror = () => failed(r.error);
+  r.readAsDataURL(file);
+});
+
 const post = (path, body) => fetch(path, { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(10000) })
   .then((r) => (r.ok ? r.json() : r.text().then((words) => ({ outcome: "refused", words }))))
   .catch(() => ({ outcome: "refused", words: NO_ANSWER }));
@@ -73,6 +81,12 @@ export function lillignode() {
     },
     // Answers {outcome, words}: "sent", "ask" (send again with `agreed` once the person said yes) or "refused".
     send: (agent, what) => post("send", { token: now.state.typing, run: now.state.run, agent, text: "", agreed: false, ...what }),
+    // Keeps a file on this computer for a message to name: {outcome, words, path}.
+    attach: (file) => base64(file).then((bytes) => post("attach", { token: now.state.typing, name: file.name, bytes }), () => ({ outcome: "refused", words: "The browser could not read it." })),
+    // What an agent can call: its `skills` and tool `servers`, or a `problem`.
+    about: (agent) => fetch("about?agent=" + agent, { cache: "no-store", signal: AbortSignal.timeout(10000) })
+      .then((r) => (r.ok ? r.json() : r.text().then((problem) => ({ problem }))))
+      .catch(() => ({ problem: "Lillignode did not answer." })),
     // Acts on a hand-off or a card for the user, by its id and check, and answers the same way.
     hand: (what) => post("handoff", { token: now.state.handoffs.token, ...what }),
   };

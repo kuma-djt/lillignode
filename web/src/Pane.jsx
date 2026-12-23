@@ -1,4 +1,5 @@
-import { memo, useLayoutEffect, useRef, useState } from "react";
+import { memo, useState } from "react";
+import { Message } from "./Message.jsx";
 import { Drawn, modelWord, SIGN, stateOf, WORD } from "./signs.jsx";
 import { Screen } from "./Screen.jsx";
 
@@ -20,29 +21,6 @@ function Question({ agent, answer, busy }) {
   );
 }
 
-// What was typed and not sent, by agent, so that choosing another agent loses nothing.
-const drafts = new Map();
-
-function Message({ agent, canType, act, busy, said, agree, forget }) {
-  const [text, setText] = useState(() => drafts.get(agent.key) || "");
-  const box = useRef(null);
-  useLayoutEffect(() => { const b = box.current; b.style.height = "0"; b.style.height = Math.min(140, b.scrollHeight) + "px"; }, [text]);
-  const keep = (t) => { drafts.set(agent.key, t); setText(t); };
-  const write = (t) => { keep(t); forget(); };
-  const why = !canType ? "This page cannot type to your agents: \"page_can_type\" is off in Lillignode's settings." : !agent.running ? agent.name + " has stopped, so nothing can be sent to it." : null;
-  const send = (agreed) => { if (text.trim() && !busy && !why) act({ text, agreed }).then((heard) => { if (heard.outcome === "sent") keep(""); }); };
-  return (
-    <form className="message" onSubmit={(e) => { e.preventDefault(); send(false); }}>
-      <p className="said" role="status">{why || said}{agree && <><button type="button" className="btn sec" onClick={() => send(true)}>Send it anyway</button><button type="button" className="btn qui" onClick={forget}>Do not send</button></>}</p>
-      <div className="box">
-        <textarea ref={box} rows={1} value={text} disabled={!!why} placeholder={"Message " + agent.name} aria-label={"Message " + agent.name} onChange={(e) => write(e.target.value)}
-          onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(false); } }} />
-        <button type="submit" className="btn pri" disabled={!text.trim() || busy || !!why}>Send</button>
-      </div>
-    </form>
-  );
-}
-
 // A pane's own button: a sign, its words on hover and for a screen reader.
 export const Tool = ({ label, d, onClick }) => (
   <button type="button" className="btn qui tool" aria-label={label} title={label} onClick={onClick}>
@@ -51,13 +29,13 @@ export const Tool = ({ label, d, onClick }) => (
 );
 
 // One agent: who it is and how it stands, its screen, its question, and a message to it.
-export const Pane = memo(({ agent, screen, canType, send, handle, pane, many, canClose, canSplit, does }) => {
+export const Pane = memo(({ agent, screen, canType, source, handle, pane, many, canClose, canSplit, does }) => {
   const [busy, setBusy] = useState(false);
   const [heard, setHeard] = useState(null);
   const state = stateOf(agent);
   const act = async (what) => {
     setBusy(true);
-    const answer = await send(agent.key, what);
+    const answer = await source.send(agent.key, what);
     setBusy(false);
     setHeard(answer);
     return answer;
@@ -80,7 +58,7 @@ export const Pane = memo(({ agent, screen, canType, send, handle, pane, many, ca
       </header>
       <Screen screen={screen} name={agent.name} />
       <Question agent={agent} answer={act} busy={busy || !canType} />
-      <Message agent={agent} canType={canType} act={act} busy={busy} said={busy ? "Sending." : heard ? heard.words : ""} agree={!busy && heard && heard.outcome === "ask"} forget={() => setHeard(null)} />
+      <Message agent={agent} source={source} canType={canType} act={act} busy={busy} said={busy ? "Sending." : heard ? heard.words : ""} agree={!busy && heard && heard.outcome === "ask"} forget={() => setHeard(null)} />
     </>
   );
 });
