@@ -1936,14 +1936,16 @@ const WATCH_MOTION = `window.__watchMotion = async (el, ms, during, scope) => {
   const mine = (e) => els.some((x) => x.contains(e));
   // Not the motion: every element drawn, but the agents' own screens and the signs that turn.
   const list = [...(scope || document.body).querySelectorAll('*')].filter((e) => !mine(e) && !e.closest('#term, .sg.work, .sg.start, .gnomes') && e.getClientRects().length);
-  const where = () => list.filter((e) => document.contains(e)).map((e) => { const r = e.getBoundingClientRect(); return [e, [r.x, r.y, r.width, r.height].map(Math.round).join()]; });
+  const where = () => list.filter((e) => document.contains(e)).map((e) => { const r = e.getBoundingClientRect(); return [e, [r.x, r.y, r.width, r.height]]; });
   // What was already playing is noted now, before the browser draws: a motion that starts on the next
   // frame (a card moved in the page playing its own again) counts as started.
   const before = new Set(document.getAnimations());
   // One frame first: the rest of the page that this card's arrival changes (the header's count) is drawn.
   await frame();
   const first = new Map(where());
-  // The words and the unrounded width of each, for the line a move prints: a move of under a pixel reads as a whole one once rounded.
+  // A move is half a pixel or more. Rounded places are not compared: a width of 139.5 rounds either way from one frame to the next.
+  const near = (a, b) => !!a && a.every((v, i) => Math.abs(v - b[i]) < 0.5), whole = (a) => a && a.map(Math.round).join();
+  // The words and the unrounded width of each, for the line a move prints.
   const exact = (e) => JSON.stringify(e.textContent.slice(0, 24)) + ' ' + e.getBoundingClientRect().width.toFixed(2), first0 = new Map(list.map((e) => [e, exact(e)]));
   // Anything added to or taken off the page outside the motion meanwhile: a move after it is that change's, not the motion's.
   const outside = new Set(), ob = new MutationObserver((recs) => { for (const r of recs) if (r.type === 'childList' && !mine(r.target) && !r.target.closest('#term') && [...r.addedNodes, ...r.removedNodes].some((n) => n.nodeType === 1)) outside.add(r.target.tagName.toLowerCase() + (r.target.id ? '#' + r.target.id : '.' + r.target.className)); });
@@ -1960,7 +1962,7 @@ const WATCH_MOTION = `window.__watchMotion = async (el, ms, during, scope) => {
   // What inside it changed size, if it did: the reason anything after it moved.
   const parts = () => new Map([...el.querySelectorAll('*')].map((e) => { const r = e.getBoundingClientRect(); return [e, Math.round(r.width) + 'x' + Math.round(r.height)]; }));
   const parts0 = parts(); out.size = [box()];
-  const look = () => { if (!el.getClientRects().length) return; out.size.push(box()); if (out.size[0] !== box()) out.inside = [...parts()].filter(([e, v]) => parts0.get(e) !== v).map(([e, v]) => e.tagName.toLowerCase() + '.' + e.className + ' ' + (parts0.get(e) || 'new') + ' to ' + v).slice(0, 6); for (const [e, r] of where()) if (first.get(e) !== r && !sliding.some((f) => f.contains(e))) out.moved.add(e.tagName.toLowerCase() + '.' + e.className + ' ' + first.get(e) + ' to ' + r + ' at ' + Math.round(performance.now() - t0) + ' (' + first0.get(e) + ' to ' + exact(e) + ')'); };
+  const look = () => { if (!el.getClientRects().length) return; out.size.push(box()); if (out.size[0] !== box()) out.inside = [...parts()].filter(([e, v]) => parts0.get(e) !== v).map(([e, v]) => e.tagName.toLowerCase() + '.' + e.className + ' ' + (parts0.get(e) || 'new') + ' to ' + v).slice(0, 6); for (const [e, r] of where()) if (!near(first.get(e), r) && !sliding.some((f) => f.contains(e))) out.moved.add(e.tagName.toLowerCase() + '.' + e.className + ' ' + whole(first.get(e)) + ' to ' + whole(r) + ' at ' + Math.round(performance.now() - t0) + ' (' + first0.get(e) + ' to ' + exact(e) + ')'); };
   const t0 = performance.now(); let looked = false;
   for (let n = 0; performance.now() - t0 < ms; n++) {
     for (const a of document.getAnimations()) {
@@ -2739,7 +2741,10 @@ await test("tabs: one equal tab per program, in the order added, with its seats,
 });
 // Turning a skill off and on goes through a card that says the change, when, and what else it touches; Undo puts it
 // back. Claude Code's skill is moved out of its folder; Codex's and Grok Build's is one value in their settings file.
-const until = async (expression, ms = 12000) => { for (const end = Date.now() + ms; Date.now() < end; await sleep(100)) if (await ev(expression)) return true; return false; };
+const until = async (expression, ms = 12000) => { for (const end = Date.now() + ms; Date.now() < end; await sleep(100)) if (await ev(expression).catch(() => false)) return true; return false; };
+// A reload, and the new page loaded: the old page's rows answer a wait until the browser lets it go, so a look right after reads the new page still empty.
+// An ask that lands as the old page goes is refused by the browser; the wait asks again.
+const reload = async () => { await ev(`window.oldPage = true; location.reload()`); await until(`!window.oldPage && document.readyState === 'complete'`); };
 const rowNamed = (name) => `[...document.querySelectorAll('#right .itr')].find((r) => r.querySelector('.nm').textContent === ${JSON.stringify(name)})`;
 const switchSeen = (name) => ev(`(() => { const r = ${rowNamed(name)}, c = document.querySelector('.pane .card'), p = document.querySelector('.pane .phead .sw'); return { row: !!r, on: r && r.querySelector('.sw').getAttribute('aria-checked'), word: !!r && !!r.querySelector('.offw'), pane: p && p.getAttribute('aria-checked'),
   card: c && c.innerText, tag: c && (c.querySelector('.tag') || {}).textContent, add: c && [...c.querySelectorAll('.dl.add')].map((x) => x.innerText), del: c && [...c.querySelectorAll('.dl.del')].map((x) => x.innerText), receipt: (document.querySelector('.pane .rcpt') || {}).innerText || '', wide: document.documentElement.scrollWidth > innerWidth }; })()`);
@@ -2756,12 +2761,12 @@ await test("skillswitch: a skill is turned off and on behind a card, its folder 
   await picture("skill-is-off-1440.png");
   // The hub's own next readings say the same, and so does a new visit at the same address.
   await sleep(9000); out.later = await switchSeen("tidy");
-  await ev(`location.reload()`); await until(paneIs(false)); out.again = await switchSeen("tidy");
+  await reload(); await until(`!!${rowNamed("tidy")} && ${paneIs(false)}`); out.again = await switchSeen("tidy");
   await pressSwitch("tidy"); out.back = await pressFor("Turn on", paneIs(true)); out.on = await switchSeen("tidy"); out.returned = there() && readFileSync(TIDY, "utf8");
   out.undone = await pressFor("Undo", paneIs(false)) && !there();
   await pressSwitch("tidy"); await pressFor("Turn on", paneIs(true));
   // A reload at once, before Lillignode has read the folders again: the list still says what was done.
-  await ev(`location.reload()`); await until(`!!${rowNamed("tidy")} && !!document.querySelector('.pane .phead .sw')`); out.atOnce = await switchSeen("tidy");
+  await reload(); await until(`!!${rowNamed("tidy")} && !!document.querySelector('.pane .phead .sw')`); out.atOnce = await switchSeen("tidy");
   // Where the list does not come back, what the page had instead is said with the failure.
   if (!out.atOnce.row) out.atOnceWas = await ev(`({ ready: document.readyState, at: location.search, right: (document.querySelector('#right') || {}).innerText?.slice(0, 300), said: (document.getElementById('said') || {}).textContent, flips: sessionStorage.getItem('skill-flips') })`);
   await hubAt(390, q); await pressSwitch("tidy"); out.phone = await switchSeen("tidy"); await picture("skill-off-390.png");
@@ -2800,7 +2805,7 @@ await test("skillmake: a new skill is typed, reviewed as a whole file and made, 
   await hubAt(1440, q); await start(); out.empty = await form();
   await type("check links"); await pressFor("Review it", `!!document.querySelector('.fresh .st.cant')`); out.refused = await form();
   await type("check-links"); await sleep(7000); out.kept = await form(); await picture("skill-new-1440.png");
-  await ev(`location.reload()`); await until(`!!document.querySelector('.fresh textarea')`); out.again = await form();
+  await reload(); await until(`!!document.querySelector('.fresh textarea')`); out.again = await form();
   await pressFor("Review it", `!!document.querySelector('.pane .card')`); out.card = await form(); out.untouched = !existsSync(here); await picture("skill-make-1440.png");
   out.made = await pressFor("Make it", `!!document.querySelector('.pane .ptext')`); out.file = existsSync(here) && readFileSync(here, "utf8"); out.listed = await until(`!!${rowNamed("check-links")}`); await picture("skill-made-1440.png");
   out.undone = await pressFor("Undo", `!document.querySelector('.pane')`) && !existsSync(here); out.unlisted = await until(`!${rowNamed("check-links")}`);
