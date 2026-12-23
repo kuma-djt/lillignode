@@ -1,0 +1,282 @@
+// Checks the React look ("page_look": "react") against the real Lillignode with stand-ins: the rail, the one
+// pane that can be dragged, and what happens when either goes wrong.
+//
+//   node checks/page/react-check.mjs <folder for pictures> [names of checks to run, by commas]
+//
+// Build first: `cargo build --release --all-targets`. Needs Playwright with its Chromium, found the usual way
+// or in NODE_PATH; nothing here installs it. HOLD=1 leaves it running and prints the address.
+// FRESH=<a copy of this repository> takes the page's files from there, not from the program: for trying a change quickly.
+import { spawn } from "node:child_process";
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import { delimiter, dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const { chromium } = createRequire(import.meta.url)("playwright");
+const EXT = process.platform === "win32" ? ".exe" : "";
+const repo = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+const source = process.env.FRESH;
+const built = join(process.env.CARGO_TARGET_DIR || join(repo, "target"), "release");
+const pictures = resolve(process.argv[2] || "react-out");
+const only = (process.argv[3] || "").split(",").filter(Boolean);
+mkdirSync(pictures, { recursive: true });
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ---------- a fresh Lillignode with stand-ins ----------
+const root = mkdtempSync(join(tmpdir(), "lillignode-react-"));
+const at = (...p) => join(root, ...p);
+for (const d of ["bin", "work", "state", "claude", "shop", "docs"]) mkdirSync(at(d));
+copyFileSync(join(built, "lillignode" + EXT), at("bin", "lillignode" + EXT));
+for (const n of ["standin", "claude", "codex"]) copyFileSync(join(built, "examples", "standin" + EXT), at("bin", n + EXT));
+const port = await new Promise((done) => { const s = createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => done(p)); }); });
+writeFileSync(at("state", "config.json"), JSON.stringify({ page: true, page_can_type: true, page_look: "react", page_port: port }));
+const agent = (name, folder, args, more) => ({ name, command: at("bin", "standin" + EXT), kind: "program", args, folder: at(folder), ...more });
+writeFileSync(at("state", "workspace.json"), JSON.stringify({ version: 1, focused: 0, leads: [{ name: "planner", folder: at("shop") }], agents: [
+  agent("planner", "shop", ["status-echo"]),
+  agent("checkout", "shop", ["spin"]),
+  agent("tests", "shop", ["ask"], { helper_of: "planner" }),
+  agent("log", "docs", ["stream", "300"]),
+  agent("writer", "docs", ["echo"]),
+] }));
+// The agents' real programs are left off PATH, and their settings folder is a throwaway one.
+const env = { ...process.env, CLAUDE_CONFIG_DIR: at("claude"), PATH: ["/usr/bin", "/bin", ...(EXT ? process.env.PATH.split(delimiter) : [])].join(delimiter) };
+const holder = spawn(join(built, "examples", "page_hold" + EXT), [at("bin", "lillignode" + EXT), root], { env, stdio: ["pipe", "pipe", "inherit"] });
+let printed = "";
+holder.stdout.on("data", (d) => { printed += d; });
+const ended = new Promise((done) => holder.on("exit", done));
+const url = await (async () => { for (let i = 0; i < 200; i++) { const m = printed.match(/READY (\S+)/); if (m) return m[1]; await sleep(100); } })();
+const browser = await chromium.launch();
+async function finish(code) {
+  await browser.close();
+  holder.stdin.end();
+  await Promise.race([ended, sleep(20000)]);
+  rmSync(root, { recursive: true, force: true });
+  process.exit(code);
+}
+if (!url) { console.log("no page address:\n" + printed); await finish(2); }
+if (process.env.HOLD) { console.log(url); await new Promise(() => {}); }
+
+// ---------- the checks ----------
+const errors = [];
+async function open(size = { width: 1280, height: 800 }, before) {
+  const context = await browser.newContext({ viewport: size, deviceScaleFactor: 2 });
+  const page = await context.newPage();
+  page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
+  page.on("pageerror", (e) => errors.push(String(e)));
+  // How long each status took: from its event's arrival to the rail's node having it.
+  await page.addInitScript(() => {
+    const slugs = new Map(), arrived = new Map(), Real = window.EventSource;
+    window.waits_ = [];
+    window.EventSource = class extends Real {
+      constructor(...a) {
+        super(...a);
+        this.addEventListener("state", (e) => {
+          const { state } = JSON.parse(e.data);
+          for (const x of state ? state.agents : []) { if (slugs.has(x.name) && slugs.get(x.name) !== x.state) arrived.set(x.name, performance.now()); slugs.set(x.name, x.state); }
+        });
+      }
+    };
+    new MutationObserver((all) => { for (const m of all) { const n = m.target.closest("[data-agent]").dataset.agent; if (arrived.has(n)) { window.waits_.push(performance.now() - arrived.get(n)); arrived.delete(n); } } })
+      .observe(document, { subtree: true, attributes: true, attributeFilter: ["data-state"] });
+  });
+  if (process.env.FRESH) for (const f of ["web/dist/react.js", "web/dist/react.css", "src/react-start.js"]) await page.route("**/" + f.split("/").pop(), (r) => r.fulfill({ path: join(source, f) }));
+  if (before) await before(page);
+  await page.goto(url);
+  return page;
+}
+const ready = (page) => page.waitForSelector(".pane .line");
+const row = (page, name) => page.locator(`[data-agent="${name}"]`);
+const signOf = (page, name) => page.locator(`[data-agent="${name}"] .node`).getAttribute("data-state");
+const box = (page, what) => page.locator(what).first().boundingBox();
+const settled = (page) => page.waitForFunction(() => !document.getAnimations().some((a) => a.effect.getTiming().iterations !== Infinity));
+const place = (page) => page.locator(".area").getAttribute("class").then((c) => c.match(/at-(\w+)/)[1]);
+const shot = (page, name) => page.screenshot({ path: join(pictures, name + ".png") });
+const near = (a, b, by = 2) => Math.abs(a - b) <= by;
+// Takes the pane by its header and moves it over a point of the work area, given as parts of it.
+async function carry(page, across, down, steps = 12) {
+  const head = await box(page, ".pane h1"), work = await box(page, ".area");
+  await page.mouse.move(head.x + 10, head.y + 8);
+  await page.mouse.down();
+  await page.mouse.move(work.x + work.width * across, work.y + work.height * down, { steps });
+}
+let page;
+const checks = {
+  async rail() {
+    const names = await page.locator("[data-agent]").evaluateAll((l) => l.map((e) => e.dataset.agent));
+    const signs = Object.fromEntries(await Promise.all(names.map(async (n) => [n, await signOf(page, n)])));
+    await shot(page, "rail-open");
+    return [names.join() === "planner,tests,checkout,log,writer" && signs.checkout === "work" && signs.tests === "need", names.join() + " " + JSON.stringify(signs)];
+  },
+  // What an agent wrote is in view, wherever on its screen it stands.
+  async words() {
+    const got = [];
+    for (const [n, words] of [["planner", "STANDIN READY"], ["log", "STREAM DONE"]]) {
+      await row(page, n).click();
+      got.push(await page.waitForFunction((w) => { const b = document.querySelector(".screen pre"), r = b.getBoundingClientRect(); return [...b.querySelectorAll(".line")].some((l) => { const q = l.getBoundingClientRect(); return l.textContent.includes(w) && q.top >= r.top && q.bottom <= r.bottom; }); }, words, { timeout: 4000 }).then(() => n + " seen", () => n + " not in view"));
+    }
+    return [got.every((g) => g.endsWith("seen")), got.join(", ")];
+  },
+  async fold() {
+    const nodes = () => page.locator(".node").evaluateAll((l) => l.map((e) => { const r = e.getBoundingClientRect(); return [r.x, r.y]; }));
+    const was = await nodes(), wide = await box(page, ".pane");
+    await page.click(".fold"); await settled(page);
+    const now = await nodes(), wider = await box(page, ".pane");
+    await row(page, "tests").hover(); await page.waitForSelector(".tip"); await settled(page);
+    await shot(page, "rail-folded");
+    const tip = await page.locator(".tip").innerText();
+    await page.click(".fold"); await settled(page);
+    return [JSON.stringify(was) === JSON.stringify(now) && wider.width > wide.width + 150 && /tests/.test(tip), `nodes stayed: ${JSON.stringify(was) === JSON.stringify(now)}, pane ${wide.width} to ${wider.width}, tip "${tip.replace(/\n/g, " ")}"`];
+  },
+  async choose() {
+    await row(page, "log").click();
+    await page.waitForFunction(() => document.querySelector(".pane h1").textContent === "log" && document.querySelectorAll(".pane .line").length > 100);
+    const down = await page.locator(".screen pre").evaluate((e) => e.scrollHeight - e.scrollTop - e.clientHeight);
+    return [down < 5, "at the newest line, " + down + " px from the end, " + await page.locator(".line").count() + " lines"];
+  },
+  // Every place, by the pointer: the pane lands there, and stays there after a reload.
+  async drag() {
+    const got = [];
+    for (const [to, x, y] of [["right", 0.96, 0.5], ["bottom", 0.5, 0.95], ["top", 0.5, 0.05], ["left", 0.04, 0.5]]) {
+      await carry(page, x, y);
+      if (to === "right") { await sleep(250); await shot(page, "dragging"); }
+      await page.mouse.up(); await settled(page);
+      const p = await box(page, ".pane"), w = await box(page, ".area");
+      const side = { right: near(p.x + p.width, w.x + w.width) && p.x > w.x + 50, left: near(p.x, w.x) && p.width < w.width - 50, top: near(p.y, w.y) && p.height < w.height - 50, bottom: near(p.y + p.height, w.y + w.height) && p.y > w.y + 50 }[to];
+      got.push(to + ":" + (await place(page) === to && side));
+    }
+    await page.reload(); await ready(page);
+    got.push("kept:" + (await place(page) === "left"));
+    await shot(page, "docked-left");
+    await page.click("text=Fill the window"); await settled(page);
+    got.push("fill:" + (await place(page) === "fill"));
+    return [!got.some((g) => g.endsWith("false")), got.join(" ")];
+  },
+  // The pane slides from where it was let go, with no jump: its first frame is there, and it only comes nearer.
+  async lands() {
+    await carry(page, 0.96, 0.5); await sleep(250);
+    const held = await box(page, ".pane");
+    await page.evaluate(() => { window.path_ = []; const el = document.querySelector(".pane"), on = () => { const r = el.getBoundingClientRect(); window.path_.push([r.x, r.y, r.width]); if (window.path_.length < 40) requestAnimationFrame(on); }; document.addEventListener("pointerup", () => requestAnimationFrame(on), { once: true, capture: true }); });
+    await page.mouse.up(); await page.waitForFunction(() => window.path_.length === 40);
+    const path = await page.evaluate(() => window.path_), end = path.at(-1);
+    const off = path.map((p) => Math.hypot(p[0] - end[0], p[1] - end[1]));
+    const start = Math.hypot(path[0][0] - held.x, path[0][1] - held.y), back = off.filter((d, i) => i && d > off[i - 1] + 1).length;
+    await page.click("text=Fill the window"); await settled(page);
+    const inside = held.x + held.width < 1280 + 230;
+    return [start < off[0] / 2 + 5 && back === 0 && Math.abs(path[0][2] - held.width) < 160 && inside, `let go at ${Math.round(held.x)}, first frame at ${Math.round(path[0][0])}, end ${Math.round(end[0])}, steps away from it: ${back}`];
+  },
+  // Let go outside the work area, and Escape in the middle of a drag: back where it was.
+  async nowhere() {
+    const was = await box(page, ".pane");
+    await carry(page, -0.1, 0.5);
+    const lit = await page.locator(".zone.on").count();
+    await page.mouse.up(); await settled(page);
+    const one = await box(page, ".pane");
+    await carry(page, 0.96, 0.5); await page.keyboard.press("Escape"); await page.mouse.up(); await settled(page);
+    const two = await box(page, ".pane");
+    return [lit === 0 && JSON.stringify(was) === JSON.stringify(one) && JSON.stringify(was) === JSON.stringify(two), JSON.stringify([was, one, two].map((b) => [b.x, b.y, b.width, b.height]))];
+  },
+  async keyboard() {
+    await page.focus(".grip");
+    const press = async (k) => { await page.keyboard.press(k); await sleep(80); };
+    for (const k of ["Space", "ArrowRight", "Space"]) await press(k);
+    await settled(page);
+    const right = await place(page);
+    await page.focus(".divider");
+    const was = await box(page, ".pane");
+    await press("ArrowLeft"); await settled(page);
+    const now = await box(page, ".pane");
+    await page.focus(".grip");
+    for (const k of ["Space", "ArrowLeft", "Space"]) await press(k);
+    await settled(page);
+    const fill = await place(page);
+    return [right === "right" && fill === "fill" && now.width > was.width + 10, `right: ${right}, wider by ${Math.round(now.width - was.width)}, back: ${fill}`];
+  },
+  async divider() {
+    await carry(page, 0.04, 0.5); await page.mouse.up(); await settled(page);
+    const d = await box(page, ".divider"), was = await box(page, ".pane");
+    await page.mouse.move(d.x + 4, d.y + 200); await page.mouse.down(); await page.mouse.move(d.x - 150, d.y + 200, { steps: 8 }); await page.mouse.up();
+    await sleep(100);
+    await page.reload(); await ready(page);
+    const now = await box(page, ".pane"); // kept, too
+    await page.click("text=Fill the window"); await settled(page);
+    return [near(was.width - now.width, 154, 8), `narrower by ${Math.round(was.width - now.width)} of 154`];
+  },
+  // A question is answered with its own options, in the agent's own screen; then it no longer needs you.
+  async answer() {
+    await row(page, "tests").click();
+    await page.waitForSelector(".ask .acts .btn"); await settled(page);
+    await shot(page, "needs-you");
+    const words = await page.locator(".asked").innerText();
+    await page.locator(".ask .btn.pri").click();
+    await page.waitForFunction(() => document.querySelector('[data-agent="tests"] .node').dataset.state !== "need", null, { timeout: 8000 });
+    return [await page.locator(".ask").count() === 0, words + " Now: " + await signOf(page, "tests")];
+  },
+  async message() {
+    await row(page, "writer").click();
+    await page.fill(".message textarea", "half a thought");
+    await row(page, "planner").click();
+    const other = await page.inputValue(".message textarea");
+    await row(page, "writer").click();
+    const kept = await page.inputValue(".message textarea");
+    await page.fill(".message textarea", "hello from the page"); await page.keyboard.press("Enter");
+    await page.waitForFunction(() => document.querySelector(".screen pre").textContent.includes("hello from the page"), null, { timeout: 8000 });
+    const said = await page.locator(".said").innerText();
+    return [/\w/.test(said) && other === "" && kept === "half a thought" && await page.inputValue(".message textarea") === "", "its words stay with their agent, and reach it; then the page says: " + said];
+  },
+  async layout() {
+    const p = await open(undefined, (q) => q.addInitScript(() => localStorage.setItem("lillignode.layout", "{\"v\":0")));
+    await ready(p);
+    const words = await p.locator(".bar").innerText(), kept = JSON.parse(await p.evaluate(() => localStorage.getItem("lillignode.layout")));
+    const first = await place(p);
+    await p.context().close();
+    return [/could not be read/.test(words) && first === "fill" && kept.v === 1, words.replace(/\n/g, " ")];
+  },
+  // The page's own file is missing, and it stops while drawing: each time the next look comes, and says why.
+  async back() {
+    const got = [];
+    const before = errors.length;
+    for (const [how, reply] of [["missing", { status: 404, body: "" }], ["stops", { contentType: "text/javascript", body: "throw new Error('made to stop')" }]]) {
+      const p = await open(undefined, (q) => q.route("**/react.js", (r) => r.fulfill(reply)));
+      await p.waitForSelector("#went-back");
+      got.push([how, new URL(p.url()).pathname.endsWith("/next"), await p.locator("#went-back").innerText()]);
+      await p.context().close();
+    }
+    errors.length = before; // those were made on purpose
+    return [got.every(([, there]) => there) && /did not load/.test(got[0][2]) && /made to stop/.test(got[1][2]), got.map((g) => g[2].replace(/\n/g, " ")).join(" | ")];
+  },
+  async phone() {
+    const p = await open({ width: 390, height: 844 });
+    await ready(p); await sleep(300);
+    await shot(p, "phone");
+    const over = await p.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+    await p.context().close();
+    return [over <= 0, "wider than the phone by " + over];
+  },
+  // The statuses that changed while the checks above ran, and the frames while the pane is dragged with the
+  // agent in front redrawing ten times a second. Printed: no number is set to pass yet.
+  async speed() {
+    await row(page, "checkout").click(); await sleep(400);
+    await page.evaluate(() => { window.frames_ = []; let last = performance.now(); const tick = (t) => { window.frames_.push(t - last); last = t; window.going = requestAnimationFrame(tick); }; window.going = requestAnimationFrame(tick); });
+    await carry(page, 0.9, 0.5, 5);
+    for (let i = 0; i < 90; i++) { const w = await box(page, ".area"); await page.mouse.move(w.x + w.width * (0.5 + 0.45 * Math.cos(i / 8)), w.y + w.height * (0.5 + 0.4 * Math.sin(i / 8))); }
+    const f = (await page.evaluate(() => { cancelAnimationFrame(window.going); return window.frames_; })).slice(2).sort((a, b) => a - b);
+    await page.keyboard.press("Escape"); await page.mouse.up(); await settled(page);
+    const part = (p) => f[Math.floor(f.length * p)].toFixed(1);
+    const waits = await page.evaluate(() => window.waits_);
+    return [waits.length > 0, `a status reached the rail in ${waits.map((w) => w.toFixed(1)).join(", ")} ms; frames while dragging: ${f.length}, middle ${part(0.5)} ms, 95 of 100 within ${part(0.95)} ms, longest ${f.at(-1).toFixed(1)} ms`];
+  },
+  async quiet() { return [errors.length === 0, errors.length ? errors.join(" | ") : "no error in the browser's console"]; },
+};
+let failed = 0;
+try {
+  page = await open(); await ready(page); await sleep(1500);
+  for (const [name, check] of Object.entries(checks)) {
+    if (only.length && !only.includes(name)) continue;
+    let ok = false, words = "";
+    try { [ok, words] = await check(); } catch (e) { words = String(e).split("\n")[0]; await shot(page, "failed-" + name); }
+    if (!ok) failed++;
+    console.log((ok ? "ok    " : "FAIL  ") + name + ": " + words);
+  }
+} finally { console.log(failed ? failed + " failed" : "all passed"); await finish(failed ? 1 : 0); }
