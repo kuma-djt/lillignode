@@ -7,7 +7,7 @@
 // or in NODE_PATH; nothing here installs it. HOLD=1 leaves it running and prints the address.
 // FRESH=<a copy of this repository> takes the page's files from there, not from the program: for trying a change quickly.
 import { execFileSync, spawn } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -31,7 +31,7 @@ for (const d of ["bin", "work", "state", "claude", "shop", "docs"]) mkdirSync(at
 copyFileSync(join(built, "lillignode" + EXT), at("bin", "lillignode" + EXT));
 for (const n of ["standin", "claude", "codex"]) copyFileSync(join(built, "examples", "standin" + EXT), at("bin", n + EXT));
 const port = await new Promise((done) => { const s = createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => done(p)); }); });
-writeFileSync(at("state", "config.json"), JSON.stringify({ page: true, page_can_type: true, page_look: "react", page_port: port, handoffs: true, connector: true, crew_talk: true }));
+writeFileSync(at("state", "config.json"), JSON.stringify({ page: true, page_can_type: true, page_can_start: true, page_look: "react", page_port: port, projects_folder: at("projects"), handoffs: true, connector: true, crew_talk: true }));
 const agent = (name, folder, args, more) => ({ name, command: at("bin", "standin" + EXT), kind: "program", args, folder: at(folder), ...more });
 writeFileSync(at("state", "workspace.json"), JSON.stringify({ version: 1, focused: 0, leads: [{ name: "planner", folder: at("shop") }], agents: [
   agent("planner", "shop", ["status-echo"]),
@@ -41,6 +41,10 @@ writeFileSync(at("state", "workspace.json"), JSON.stringify({ version: 1, focuse
   agent("writer", "docs", ["echo"]),
   agent("reader", "docs", ["echo"], { kind: "codex" }),
 ] }));
+writeFileSync(at("state", "teams.json"), JSON.stringify({ teams: [{ name: "Pair", agents: ["first", "second"].map((n) => agent(n, "work", ["echo"])) }] }));
+// Claude Code is signed in on this computer. Codex is not, until its own sign-in is let through.
+writeFileSync(at("bin", "claude.sign-in"), '{"loggedIn": true, "authMethod": "claude.ai"}');
+writeFileSync(at("bin", "codex.sign-in"), "Not logged in");
 // What the reader has to call: a skill of its project, one of its own, one turned off, and a tool server.
 // Codex calls a skill by the name in its file, not by its folder.
 const own = "not-a-real-codex-home"; // where page_hold points Codex's settings
@@ -502,6 +506,88 @@ const checks = {
     await row(p, "checkout").click(); const agent_ = await seen();
     await p.context().close();
     return [over <= 0 && plans === "Plan" && agent_ === "checkout", `wider than the phone by ${over}; the button shows ${plans}, an agent chosen from there shows ${agent_}`];
+  },
+  // Home: the words name the folder, a taken name gives way to the next, and nothing is made until Start. An agent
+  // that is not signed in holds Start back, and signs in from here. Then the lead's pane opens with the words sent.
+  async home() {
+    mkdirSync(at("projects", "tide-table"), { recursive: true });
+    const p = await open(), asked = [];
+    p.on("request", (r) => { if (r.url().endsWith("/start")) asked.push(r.postDataJSON()); });
+    await ready(p); await p.click('[aria-label="Home"]');
+    const start = p.locator('.maker [type="submit"]'), note = () => p.locator(".note").first().innerText(), where = () => p.locator(".where-to b").innerText();
+    await p.waitForSelector(".part .of-kind");
+    const first = [await note(), await start.isDisabled()];
+    await settled(p); await shot(p, "home");
+    await p.keyboard.type("A tide table"); await p.waitForFunction(() => /tide-table-2$/.test(document.querySelector(".where-to b").textContent), null, { timeout: 8000 });
+    const free = [await where(), await start.isEnabled()];
+    await p.click('[aria-label="Add an agent"]');
+    const kinds = await p.locator(".sheet .pick").evaluateAll((l) => l.map((e) => e.innerText.replace(/\n+/g, ": ") + (e.disabled ? " (off)" : "")));
+    await p.click('.pick:has-text("Codex")'); await p.waitForSelector(".signin");
+    await settled(p); await shot(p, "home-sign-in");
+    const held = [await note(), await start.isDisabled()];
+    await p.locator(".maker textarea").focus(); await p.keyboard.press("Enter"); await sleep(200);
+    const early = asked.length + (existsSync(at("projects", "tide-table-2")) ? 1 : 0);
+    writeFileSync(at("bin", "codex.sign-in-goes"), "done");
+    await p.click('.signin .btn'); await start.and(p.locator(":enabled")).waitFor({ timeout: 20000 });
+    await start.click();
+    await p.waitForSelector(".home", { state: "detached", timeout: 20000 });
+    const shows = await p.locator(".pane.front h1").innerText();
+    // Claude Code asks about the new folder first. Once that is answered it is ready, and the words reach it.
+    await p.click('.ask .btn:has-text("Yes, I trust")', { timeout: 15000 });
+    await p.waitForFunction(() => document.querySelector(".screen pre").textContent.includes("A tide table"), null, { timeout: 15000 });
+    await settled(p); await shot(p, "home-started");
+    const made = await p.locator('section[aria-label="tide-table-2"] [data-agent]').evaluateAll((l) => l.map((e) => e.dataset.agent + (e.querySelector(".cap") ? " leads" : "")).join());
+    await p.context().close();
+    return [/^Enter starts it\. Your agents run on this computer/.test(first[0]) && first[1] && free[1] && kinds.join() === "Claude Code,Codex,Grok Build: not on this computer (off)" && /^Codex is not signed in/.test(held[0]) && held[1] && early === 0 && asked.length === 1 && shows === "claude" && made === "claude leads,codex",
+      JSON.stringify({ first, free: free[1], kinds, held, early, asked: asked.length, shows, made })];
+  },
+  // From a project's tile an agent is added to it, under its lead when asked. The words wait in its message box:
+  // they are not sent.
+  async joins() {
+    const p = await open();
+    await ready(p); await p.click('[aria-label="Home"]');
+    await p.click('[aria-label="Add an agent to shop"]');
+    await p.keyboard.type("look at the till");
+    const says = await p.locator('.maker [type="submit"]').innerText();
+    await p.click(".tick input");
+    await p.locator(".parts .part").nth(1).click(); await p.keyboard.type("two words!"); await p.keyboard.press("Escape");
+    const bad = await p.locator(".note").first().innerText();
+    await p.locator(".parts .part").nth(1).click(); await p.keyboard.type("till"); await p.keyboard.press("Escape");
+    await p.locator('.maker [type="submit"]').click();
+    await p.waitForSelector('.pane.front h1:text-is("till")', { timeout: 20000 }); await p.waitForSelector(".pane .line"); await sleep(800);
+    const box_ = await p.locator(".pane.front textarea").inputValue(), screen = await p.locator(".pane.front .screen pre").innerText(), helps = await row(p, "till").getAttribute("aria-label");
+    await p.context().close();
+    return [says === "Add to shop" && /^"two words!": an agent's name/.test(bad) && box_ === "look at the till" && !screen.includes("look at the till") && /^till, helper of planner/.test(helps), JSON.stringify({ says, bad, box_, helps })];
+  },
+  // A saved setup lends its agents to a new project, or starts as saved, its command lines shown first. Where new
+  // projects go is changed here, and a refusal says why and keeps what was typed.
+  async saved() {
+    const p = await open();
+    await ready(p); await p.click('[aria-label="Home"]'); await p.waitForSelector(".saved");
+    await p.click(".lives .btn");
+    writeFileSync(at("a-file"), ""); await p.fill(".lives input", at("a-file")); await p.keyboard.press("Enter");
+    const no = await p.locator(".lives p").innerText(), typed = await p.inputValue(".lives input");
+    await p.fill(".lives input", at("elsewhere")); await p.keyboard.press("Enter"); await p.waitForSelector(".lives input", { state: "detached" });
+    const kept = JSON.parse(readFileSync(at("state", "config.json"), "utf8")).projects_folder;
+    await p.click("text=Start as saved");
+    const lines = await p.locator(".as-saved code").allInnerTexts();
+    await settled(p); await shot(p, "home-saved");
+    await p.click(".as-saved .btn.pri");
+    await p.waitForSelector('.pane.front h1:text-is("first")', { timeout: 20000 });
+    const both = await row(p, "second").count();
+    await p.context().close();
+    return [/file/.test(no) && typed === at("a-file") && kept === at("elsewhere") && lines.length === 2 && lines.every((l) => /standin\S* echo$/.test(l)) && both === 1, JSON.stringify({ no, kept: kept === at("elsewhere"), lines: lines.length, both })];
+  },
+  // With no agent open the page is Home, with no way back to nothing. Where it may not start agents, it says so.
+  async none() {
+    const p = await open(undefined, async (q) => {
+      await q.addInitScript(() => { const read = JSON.parse; JSON.parse = (t) => { const v = read(t); if (v && v.state && v.state.agents) v.state.agents = []; return v; }; });
+      await q.route("**/teams*", async (r) => { const was = await r.fetch(); await r.fulfill({ json: { ...(await was.json()), starting: null } }); });
+    });
+    await p.waitForSelector(".note:has-text('page_can_start')", { timeout: 8000 });
+    const back = await p.locator("text=Back to your agents").count(), off = await p.locator('.maker [type="submit"]').isDisabled();
+    await p.context().close();
+    return [back === 0 && off, "Home stands alone, and Start is off: " + off];
   },
   async quiet() { return [errors.length === 0, errors.length ? errors.join(" | ") : "no error in the browser's console"]; },
 };
