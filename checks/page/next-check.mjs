@@ -130,6 +130,8 @@ await new Promise((d, f) => ((ws.onopen = d), (ws.onerror = f)));
 // An error the page throws is printed as it happens: a check that fails for it then says why.
 ws.onmessage = (e) => { const m = JSON.parse(e.data); if (heard && m.method === "Runtime.consoleAPICalled") heard.push("  PAGE " + m.params.type + "  " + m.params.args.map((a) => a.value !== undefined ? String(a.value) : a.description || a.type).join(" ")); if (m.method === "Runtime.exceptionThrown") { const d = m.params.exceptionDetails; console.log("  PAGE ERROR  " + ((d.exception && d.exception.description) || d.text).split("\n").slice(0, 3).join(" | ") + " at " + d.lineNumber + ":" + d.columnNumber); } if (m.id && pending.has(m.id)) { const p = pending.get(m.id); pending.delete(m.id); m.error ? p.f(new Error(JSON.stringify(m.error))) : p.d(m.result); } };
 await send("Page.enable"); await send("Runtime.enable");
+// LG_SLOW=4 runs the page as on a machine four times slower: how a check that fails only on a slow one is seen here.
+if (process.env.LG_SLOW) await send("Emulation.setCPUThrottlingRate", { rate: Number(process.env.LG_SLOW) });
 await send("Emulation.setDeviceMetricsOverride", { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false });
 // Motion on, whatever this machine is set to: GitHub's Windows machines have animations off.
 const motion = (value) => send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value }] });
@@ -1947,7 +1949,8 @@ const WATCH_MOTION = `window.__watchMotion = async (el, ms, during, scope) => {
         out.flow.add(a.id + ' on ' + t.tagName.toLowerCase() + '.' + t.className);
         if (!lengths.includes(d)) out.flowBad.add(a.id + ' is ' + d + ' ms, not a named length');
         if (props.some((x) => !/^(opacity|transform)$/.test(x))) out.flowBad.add(a.id + ' animates ' + props.join(', ')); }
-      else if (!before.has(a) && a.effect.getTiming().iterations !== Infinity) out.started.add((a.animationName || a.transitionProperty) + ' on ' + t.tagName.toLowerCase() + '.' + t.className);
+      else if (!before.has(a) && a.effect.getTiming().iterations !== Infinity) { let at = ''; for (let e = t; e && e !== document.body; e = e.parentElement) at = e.tagName.toLowerCase() + (e.id ? '#' + e.id : '') + (e.getAttribute('class') ? '.' + e.getAttribute('class') : '') + (at ? ' > ' + at : '');
+        out.started.add((a.animationName || a.transitionProperty) + ' on ' + (document.contains(t) ? at : 'a part taken off the page: ' + at)); }
     }
     const cs = getComputedStyle(el);
     out.colours.add(cs.backgroundColor); out.colours.add(cs.borderTopColor); out.shadow.add(cs.boxShadow + ' ' + cs.filter);
@@ -2122,7 +2125,8 @@ await test("swap: another agent's name fades in, the Working arc is kept, typing
         msg.addEventListener('input', () => { window.__typedWhile = { ms: Math.round(performance.now() - t0), playing: nm.getAnimations().some((a) => a.playState === 'running'), value: msg.value }; }, { once: true });
         window.__swapped = window.__watchMotion(nm, ${swap + 120}, () => { msg.focus(); return true; }, document.getElementById('pane')).then((m) => ({ m, shown: nm.textContent, holder: msg.placeholder,
           arcKept: !!arc && document.querySelector('#chead .sg.work') === arc, arcGoesOn: turned() > arcAt })); }); })()`);
-    await sleep(40);
+    // The watch gives the message box the keyboard two frames after the click: typed once it has it.
+    for (let i = 0; i < 100 && !(await ev(`document.activeElement === document.getElementById('msg')`)); i++) await sleep(10);
     await send("Input.insertText", { text: "hi" });
     const got = await ev(`(async () => { for (let i = 0; i < 50 && !window.__swapped; i++) await new Promise((d) => setTimeout(d, 20)); return window.__swapped; })()`);
     const typed = await ev(`(() => { const t = window.__typedWhile; const msg = document.getElementById('msg'); msg.value = ''; msg.dispatchEvent(new Event('input', { bubbles: true })); msg.blur(); return t; })()`);
