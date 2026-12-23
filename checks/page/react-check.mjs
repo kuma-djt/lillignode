@@ -78,7 +78,7 @@ async function open(size = { width: 1280, height: 800 }, before) {
         });
       }
     };
-    new MutationObserver((all) => { for (const m of all) { const n = m.target.closest("[data-agent]").dataset.agent; if (arrived.has(n)) { window.waits_.push(performance.now() - arrived.get(n)); arrived.delete(n); } } })
+    new MutationObserver((all) => { for (const m of all) { const row = m.target.closest("[data-agent]"), n = row && row.dataset.agent; if (arrived.has(n)) { window.waits_.push(performance.now() - arrived.get(n)); arrived.delete(n); } } })
       .observe(document, { subtree: true, attributes: true, attributeFilter: ["data-state"] });
   });
   if (process.env.FRESH) for (const f of ["web/dist/react.js", "web/dist/react.css", "src/react-start.js"]) await page.route("**/" + f.split("/").pop(), (r) => r.fulfill({ path: join(source, f) }));
@@ -108,6 +108,12 @@ async function bring(page, what, across, down) {
   await page.mouse.up(); await settled(page);
 }
 const planButton = (page) => page.locator(".foot [aria-pressed]");
+// What an agent does with the program's own commands: hands words to another, or raises a card for the user.
+const by = { env: { ...env, LILLIGNODE_STATE_DIR: at("state") }, stdio: ["pipe", "ignore", "ignore"] };
+const handOff = (from, to, words) => execFileSync(join(built, "lillignode" + EXT), ["handoff", "--to", to, "--from", from, "--text", words], by);
+const raise = (seat, card) => execFileSync(join(built, "lillignode" + EXT), ["connector", "--seat", seat, "--state", at("state")], { ...by, input: [
+  { jsonrpc: "2.0", id: 0, method: "initialize", params: { protocolVersion: "2025-06-18" } }, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "raise_card", arguments: card } },
+].map((l) => JSON.stringify(l) + "\n").join("") });
 // Clicks the plan open or closed. The checks of the agents' own panes run without it.
 const plan = async (page) => { await planButton(page).click(); await settled(page); };
 const shot = (page, name) => page.screenshot({ path: join(pictures, name + ".png") });
@@ -340,25 +346,67 @@ const checks = {
     return [tabs.length === 5 && tabs.every((b) => b <= work.y + 4) && work.x < 10 && two.log.x < two.planner.x && kept && back.x > 200 && over <= 0, `tabs over the panes: ${tabs.every((b) => b <= work.y + 4)}, log left of planner: ${two.log.x < two.planner.x}, kept: ${kept}, back at the side: ${back.x > 200}`];
   },
   // The plan starts along the right side. A hand-off waits on it with every word, is typed into its agent only
-  // when Send is pressed, and is counted on the list's button until then.
+  // when Send is pressed, and is counted on the list's button until then. The step is crossed off once its agent
+  // answers, or raises a record of finished work: not when it was sent, nor when the agent only stopped working.
   async plan() {
-    const p = await open();
+    const p = await open(undefined, (q) => q.addInitScript(() => {
+      const read = JSON.parse; // the writer reports that its turn is done, whatever it does
+      JSON.parse = (t) => { const v = read(t); for (const a of (v && v.state && v.state.agents) || []) if (a.name === "writer") a.state = "done"; return v; };
+    }));
     await ready(p); await settled(p);
     const first = await panes(p), work = await box(p, ".area"), before = await planButton(p).getAttribute("aria-label");
-    execFileSync(join(built, "lillignode" + EXT), ["handoff", "--to", "writer", "--from", "planner", "--text", "Do: say how long a refund takes.\nKeep it to one line."], { env: { ...env, LILLIGNODE_STATE_DIR: at("state") }, stdio: "ignore" });
-    const card = p.locator(".ask", { hasText: "Send this to writer?" });
-    await card.waitFor({ timeout: 8000 });
-    const words = await card.locator(".words").innerText(), count = await planButton(p).getAttribute("aria-label");
+    const step = (words) => p.locator(".step", { hasText: words }), stands = (words) => step(words).getAttribute("data-step");
+    const refund = step("how long a refund takes"), send = refund.locator(".btn.pri");
+    handOff("planner", "writer", "Do: say how long a refund takes.\nKeep it to one line.");
+    await send.waitFor({ timeout: 8000 });
+    const words = [await refund.locator(".what span").innerText(), await refund.locator(".words").innerText()].join("\n"), count = await planButton(p).getAttribute("aria-label");
     await row(p, "writer").click(); await sleep(900);
-    const screen = p.locator(".screen pre"), early = (await screen.innerText()).includes("refund");
+    const early = (await p.locator(".screen pre").innerText()).includes("refund");
     await shot(p, "plan");
-    await card.locator(".btn.pri").click();
+    await send.click();
     await p.waitForFunction(() => document.querySelector(".screen pre").textContent.includes("how long a refund takes"), null, { timeout: 8000 });
-    await card.waitFor({ state: "detached", timeout: 8000 });
-    const after = await planButton(p).getAttribute("aria-label"), step = await p.locator(".step", { hasText: "say how long" }).count();
+    await send.waitFor({ state: "detached", timeout: 8000 });
+    const after = await planButton(p).getAttribute("aria-label"), sent = await stands("how long a refund takes");
+    handOff("writer", "planner", "Up to ten days.");
+    await step("Up to ten days").locator(".btn.pri").waitFor({ timeout: 8000 }); await sleep(900);
+    await step("Up to ten days").locator(".btn.pri").click();
+    await p.waitForSelector('.step.done:has-text("how long a refund takes")', { timeout: 8000 });
+    const own = await step("Up to ten days").count();
+    handOff("planner", "log", "Do: count the lines.");
+    await step("count the lines").locator(".btn.pri").waitFor({ timeout: 8000 }); await sleep(900);
+    await step("count the lines").locator(".btn.pri").click();
+    await p.waitForSelector('.step.unknown:has-text("count the lines")', { timeout: 8000 });
+    raise("log (docs)", { kind: "result", title: "Lines counted", words: "300.", finished: { asked: "count the lines", waits: false } });
+    const accept = step("count the lines").locator("text=Accept it"); // it is not tied to its agent, so the user looks first
+    await accept.waitFor({ timeout: 8000 }); await sleep(900); await accept.click();
+    await p.waitForSelector('.step.done:has-text("count the lines")', { timeout: 8000 });
+    const line = await step("count the lines").locator(".what span").evaluate((e) => getComputedStyle(e).textDecorationLine);
+    const both = await p.locator(".step.done").count(); // words another agent sent the lead start no new goal
+    await shot(p, "plan-done");
     await p.context().close();
     const waits = (l) => Number((l.match(/(\d+) waiting/) || [0, 0])[1]);
-    return [first.Plan.x > first.planner.x + first.planner.w && near(first.Plan.x + first.Plan.w, work.x + work.width, 6) && words === "Do: say how long a refund takes.\nKeep it to one line." && !early && waits(count) === waits(before) + 1 && waits(after) === waits(before) && step === 1, `at the right: ${Math.round(first.Plan.x)}; its words: ${JSON.stringify(words)}; typed before Send: ${early}; waiting: ${waits(before)}, ${waits(count)}, ${waits(after)}; listed after: ${step}`];
+    return [first.Plan.x > first.planner.x + first.planner.w && near(first.Plan.x + first.Plan.w, work.x + work.width, 6) && words === "Do: say how long a refund takes.\nKeep it to one line." && !early && waits(count) === waits(before) + 1 && waits(after) === waits(before) && sent === "idle" && own === 0 && both === 2 && line === "line-through",
+      `at the right: ${Math.round(first.Plan.x)}; its words: ${JSON.stringify(words)}; typed before Send: ${early}; waiting: ${waits(before)}, ${waits(count)}, ${waits(after)}; sent and its agent stopped: ${sent}; answered, and accepted: both crossed off (${line})`];
+  },
+  // Folded, the plan is a strip with a sign for each step and how many are done, along the side or the bottom. The
+  // agents get its room, it stays folded after a reload, and one press opens it.
+  async strip() {
+    const p = await open();
+    await ready(p); await p.waitForSelector(".step"); await settled(p);
+    const was = await panes(p), steps = await p.locator(".step").evaluateAll((l) => l.map((e) => e.dataset.step).join());
+    await p.click('[aria-label="Fold the plan"]'); await settled(p);
+    await p.reload(); await ready(p); await settled(p);
+    const now = await panes(p), signs = await p.locator(".signs .node").evaluateAll((l) => l.map((e) => e.dataset.state).join());
+    const said = await p.locator(".signs").getAttribute("aria-label");
+    await shot(p, "plan-folded");
+    await bring(p, p.locator('[aria-label="Move the plan"]'), 0.5, 0.995);
+    const flat = await panes(p), inside = await p.locator(".signs").evaluate((e) => { const r = e.getBoundingClientRect(); return [...e.querySelectorAll(".node")].every((n) => { const q = n.getBoundingClientRect(); return q.top >= r.top && q.bottom <= r.bottom; }); });
+    await shot(p, "plan-flat");
+    await p.click(".signs"); await settled(p);
+    const back = await p.locator(".step").count();
+    await p.context().close();
+    return [near(now.Plan.w, 48) && now.planner.w > was.planner.w + 150 && signs === steps && /^Open the plan: \d+ of \d+ done, \d+ needs? you$/.test(said) && near(flat.Plan.h, 48) && flat.Plan.w > 900 && inside && back === steps.split(",").length,
+      `strip ${Math.round(now.Plan.w)} wide, planner ${Math.round(was.planner.w)} to ${Math.round(now.planner.w)}; "${said}"; signs ${signs}; along the bottom ${Math.round(flat.Plan.h)} high, signs inside: ${inside}; steps after opening: ${back}`];
   },
   // The plan moves like any pane and stays there. An agent dropped on it stands beside it, never in its place.
   // A layout kept before there was a plan gets one at the right, and keeps its own panes.
@@ -401,7 +449,7 @@ try {
   for (const [name, check] of Object.entries(checks)) {
     if (only.length && !only.includes(name)) continue;
     let ok = false, words = "";
-    try { [ok, words] = await check(); } catch (e) { words = String(e).split("\n")[0]; await shot(page, "failed-" + name); }
+    try { [ok, words] = await check(); } catch (e) { words = String(e).split("\n").slice(0, 3).join(" "); await shot(page, "failed-" + name); }
     if (!ok) failed++;
     console.log((ok ? "ok    " : "FAIL  ") + name + ": " + words);
   }
