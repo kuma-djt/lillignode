@@ -1703,7 +1703,7 @@ mod tests {
         );
         // Two lines that are the same to the letter: undo takes one.
         let line = text.lines().last().unwrap().to_string();
-        private::write_whole(&dir, OUTBOX, &format!("{line}\n{line}\n")).unwrap();
+        private::write_whole(&dir, OUTBOX, format!("{line}\n{line}\n")).unwrap();
         undo(Some(&dir), "a", at(1)).unwrap();
         assert_eq!(std::fs::read_to_string(dir.join(OUTBOX)).unwrap(), format!("{line}\n"));
         assert!(!dir.join(format!("{OUTBOX}.undo")).exists(), "the outbox was put back under its own name");
