@@ -7,6 +7,7 @@ import { Pane, Tool } from "./Pane.jsx";
 import { Plan } from "./Plan.jsx";
 import { needing, progress } from "./progress.js";
 import { Rail } from "./Rail.jsx";
+import { Setup } from "./Setup.jsx";
 import { Node, progOf, stateOf, useKinds } from "./signs.jsx";
 
 const token = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -21,6 +22,7 @@ function glide(el, was) {
 }
 
 const WORDS = { left: "the left", right: "the right", top: "the top", bottom: "the bottom" };
+const HOME = { home: true };
 const GAP = 8, LEAST_WIDE = 260, LEAST_HIGH = 170, WINDOW_EDGE = 40;
 const middle = (r) => [r.left + r.width / 2, r.top + r.height / 2];
 const css = ({ x, y, w, h }) => ({ left: `calc(${x * 100}% + ${GAP / 2}px)`, top: `calc(${y * 100}% + ${GAP / 2}px)`, width: `calc(${w * 100}% - ${GAP}px)`, height: `calc(${h * 100}% - ${GAP}px)` });
@@ -94,7 +96,8 @@ export function App({ source }) {
   const [layout, setLayout] = useState(first.layout);
   const [note, setNote] = useState(first.dropped ? "Your saved layout could not be read, so the panes are back in their first places. Your agents were not changed." : "");
   const [front, setFront] = useState(null);
-  const [asked, setHome] = useState(false);
+  // What stands over the panes: "home", or "setup" at a program.
+  const [chosenLayer, setOver] = useState(null);
   const [drag, setDrag] = useState(null);
   const [to, setTo] = useState(null);
   const [size, setSize] = useState(null);
@@ -109,7 +112,7 @@ export function App({ source }) {
     return () => { removeEventListener("dragover", no); removeEventListener("drop", no); };
   }, []);
   const agents = state ? state.agents : [];
-  const home = !!state && (asked || !agents.length);
+  const layer = state && (chosenLayer || (agents.length ? null : HOME));
   const byId = new Map(agents.map((a) => [idOf(a), a]));
   // One agent's pane alone is never empty: it shows the agent in front in Lillignode's window until another is chosen.
   const lone = agentPanes(layout.tree), inFront = agents.find((a) => a.front) || agents[0];
@@ -151,7 +154,7 @@ export function App({ source }) {
   const focus = useCallback((pane) => setFront(pane), []);
   // From the list: an agent that has a pane comes to the front there; another is shown in the pane in front.
   const choose = useCallback((id) => {
-    setHome(false);
+    setOver(null);
     const { tree: t, at: pane } = now.current, has = held(t, { agent: id });
     if (has) return setFront(has.pane);
     // With the plan in front, the first agent's pane is used. There always is one.
@@ -176,7 +179,7 @@ export function App({ source }) {
     look();
   }), [source, show]);
   const plan = useCallback(() => {
-    setHome(false);
+    setOver(null);
     const { tree: t, at: pane } = now.current, tree = held(t, { agent: PLAN }) ? t : withPlan(t);
     if (!PHONE.matches) return change({ tree: withPlan(t) });
     // A phone shows one pane, so there the button turns between the plan and the agent.
@@ -185,8 +188,9 @@ export function App({ source }) {
     if (tree !== t) change({ tree });
   }, [change]);
   const foldPlan = useCallback(() => change({ planFolded: !now.current.layout.planFolded }), [change]);
-  const goHome = useCallback(() => setHome(true), []);
-  const leave = useCallback(() => setHome(false), []);
+  const goHome = useCallback(() => setOver(HOME), []);
+  const setUp = useCallback((kind) => setOver({ setup: true, kind }), []);
+  const leave = useCallback(() => setOver(null), []);
   const does = useMemo(() => ({
     room: (pane) => { const made = makeRoom(now.current.tree, pane); setFront(made.pane); change({ tree: made.tree }); },
     fill: (pane) => change({ tree: leaves(now.current.tree).find((l) => l.pane === pane) }),
@@ -273,12 +277,13 @@ export function App({ source }) {
       onDragStart={(e) => setDrag(dragged(e.active.id))} onDragOver={(e) => setTo(e.over ? e.over.id : null)}
       onDragEnd={(e) => drop(e, e.over && e.over.id)} onDragCancel={(e) => drop(e, null)}>
       <div className={"app" + (layout.folded ? " folded" : "") + (layout.top ? " top" : "")}>
-        <Rail agents={agents} home={home} goHome={goHome} front={home ? null : at.agent} shown={shown} choose={choose} folded={layout.folded} fold={fold} top={layout.top} lift={lift} plan={plan} planned={PHONE.matches ? at.agent === PLAN : panes.some((p) => p.agent === PLAN)} waits={needing(steps)} />
+        <Rail agents={agents} layer={layer} goHome={goHome} setUp={setUp} front={layer ? null : at.agent} shown={shown} choose={choose} folded={layout.folded} fold={fold} top={layout.top} lift={lift} plan={plan} planned={PHONE.matches ? at.agent === PLAN : panes.some((p) => p.agent === PLAN)} waits={needing(steps)} />
         <main>
           {lostAt !== null && <p className="bar" role="alert">Lost contact with Lillignode. This is what it last showed. Trying again every two seconds.</p>}
           {note && <p className="bar" role="status">{note}<button type="button" className="btn qui" onClick={() => setNote("")}>OK</button></p>}
-          {home && <Home source={source} state={state} lost={lostAt !== null} open={show} started={started} back={agents.length ? leave : null} />}
-          <div inert={home} className={"area" + (many ? " many" : "")} ref={area}>
+          {layer === HOME && <Home source={source} state={state} lost={lostAt !== null} open={show} started={started} back={agents.length ? leave : null} setUp={setUp} />}
+          {layer && layer.setup && <Setup key={layer.kind} source={source} state={state} lost={lostAt !== null} kind={layer.kind} open={show} close={leave} />}
+          <div inert={!!layer} className={"area" + (many ? " many" : "")} ref={area}>
             {places.map((p) => <Place key={p.id} {...p} />)}
             <div className={"zone" + (zone ? " on" : "")} style={zone ? css(zone) : undefined} />
             {panes.map(({ pane, agent: id, box }) => {

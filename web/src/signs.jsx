@@ -37,6 +37,6 @@ export function SignIn({ kind, teams, read, own }) {
   useLayoutEffect(() => {
     const draw = () => at.current && at.current.replaceChildren(window.LG_SIGNS.signIn(kind, { token: teams.signing_in, own, redraw: draw, changed: read }));
     draw();
-  }, [kind, teams]); // eslint-disable-line -- drawn anew only when what it says changes, so a press is never lost
+  }, [kind, teams]); // drawn anew only when what it says changes, so a press is never lost
   return <div ref={at} />;
 }

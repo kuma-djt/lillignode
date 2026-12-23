@@ -3,7 +3,7 @@
 const DIM = { d: 1 }, TEAL = { fg: 6 }, GREEN = { fg: 2 };
 const line = (t, how) => (t === "" ? [] : [{ t, ...how }]);
 const SPIN = [..."⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"];
-const KINDS = [["Claude Code", "ring", "/"], ["Codex", "hex", "$"], ["Grok Build", "prompt", "/"], ["program", "spark", null]].map(([name, shape, skill_mark]) => ({ name, shape, skill_mark, banner: false, command: { "Claude Code": "claude", Codex: "codex", "Grok Build": "grok" }[name] || null, model: { names: { "Claude Code": ["opus", "sonnet", "haiku"] }[name] || [], shown: { opus: "Opus", sonnet: "Sonnet", haiku: "Haiku" } } }));
+const KINDS = [["Claude Code", "ring", "/"], ["Codex", "hex", "$"], ["Grok Build", "prompt", "/"], ["program", "spark", null]].map(([name, shape, skill_mark]) => ({ name, shape, skill_mark, banner: false, makes_skills: name !== "program", command: { "Claude Code": "claude", Codex: "codex", "Grok Build": "grok" }[name] || null, model: { at_start: name !== "program", live: name === "Claude Code" ? "/model" : null, resumes: true, names: { "Claude Code": ["opus", "sonnet", "haiku"] }[name] || [], shown: { opus: "Opus", sonnet: "Sonnet", haiku: "Haiku" } } }));
 const named = (whose, ...names) => names.map((name) => ({ name, whose, what: "", call: name }));
 const SKILLS = [...named("this project", "checkout-rules", "write-a-check"), ...named("its own folder", "find-the-cause", "release-notes", "review", "tidy", "translate")];
 const SERVERS = [["issues", "project"], ["calendar", "user"], ["browser", "user"]].map(([name, scope]) => ({ name, scope, state: "on", program: name }));
@@ -30,7 +30,7 @@ export function madeUp() {
     agent("tests", "shop", "Claude Code", "Sonnet", "needs-you", { helper_of: "planner", needs_you: true, needs: "permission", question: question(ASK) }),
     agent("reader", "shop", "Claude Code", "Haiku", "done", { helper_of: "planner" }),
     agent("checkout", "shop", "Codex", "GPT", "working"),
-    agent("writer", "handbook", "Grok Build", "Grok", "done", { lead: true }),
+    agent("writer", "handbook", "Codex", "GPT", "done", { lead: true }),
     agent("links", "handbook", "program", null, "unknown"),
   ];
   const wrote = new Map([
@@ -63,7 +63,7 @@ export function madeUp() {
   }));
   let now = { state: null, screens: {}, lostAt: null };
   const readers = new Set();
-  const tell = () => { now = { state: { run: "1", typing: "made up", kinds: KINDS, agents, handoffs: { token: "made up", cards }, crew_talk: { talks: [{ folder: "~/shop", held: null, lines }] } }, screens: screens(), lostAt: null }; for (const r of readers) r(); };
+  const tell = () => { now = { state: { run: "1", typing: "made up", kinds: KINDS, agents, hub: hub(), handoffs: { token: "made up", cards }, crew_talk: { talks: [{ folder: "~/shop", held: null, lines }] } }, screens: screens(), lostAt: null }; for (const r of readers) r(); };
   const set = (key, part) => { agents = agents.map((a) => (a.key === key ? { ...a, ...part } : a)); };
   const say = (key, ...lines) => wrote.set(key, [...wrote.get(key), ...lines]);
   const later = (ms, what) => setTimeout(() => { what(); tell(); }, ms);
@@ -86,19 +86,63 @@ export function madeUp() {
     });
   };
 
-  // Home: what is on this made-up computer. Codex is signed out, so that its sign-in can be tried.
-  const found = { "Claude Code": true, Codex: true, "Grok Build": true };
-  let codex = "idle", home = "~/projects";
+  // Home and Set up: what is on this made-up computer. Grok Build is not, so that putting it there and signing
+  // in to it can be tried.
+  const found = { "Claude Code": true, Codex: true, "Grok Build": false }, signedIn = { "Claude Code": "signed in with claude.ai", Codex: "signed in with ChatGPT", "Grok Build": "not signed in" };
+  let grok = "idle", home = "~/projects", job = { state: "idle", lines: [] };
   window.fetch = async (path, asked) => {
     if (path !== "signin") throw new Error("This page reaches nothing.");
-    codex = JSON.parse(asked.body).action === "start" ? "waiting" : "cancelled";
-    if (codex === "waiting") setTimeout(() => { if (codex === "waiting") codex = "done"; }, 4000);
+    grok = JSON.parse(asked.body).action === "start" ? "waiting" : "cancelled";
+    if (grok === "waiting") setTimeout(() => { if (grok === "waiting") { grok = "idle"; signedIn["Grok Build"] = "signed in with grok.com"; } }, 4000);
     return { ok: true };
+  };
+  const setup = async (_, agent, action) => {
+    if (action === "run") {
+      const mine = (job = { state: "running", lines: [] });
+      ["Fetching the installer", "Unpacking", "Made up: nothing was installed"].forEach((l, i) => setTimeout(() => { if (mine.state === "running") mine.lines = [...mine.lines, l]; }, 900 * (i + 1)));
+      setTimeout(() => { if (mine.state === "running") { mine.state = "finished"; found[agent] = true; } }, 3400);
+    }
+    if (action === "stop") job.state = "stopped";
+    return { ...job, command: "curl -fsSL https://example.invalid/install.sh | bash", checked: { installed: { found: found[agent] } } };
+  };
+  const hour = 3600000, plan = (kind_name, tier, windows) => ({ kind_name, known: true, tier, as_of: ago(3), windows: windows.map(([name, used_percent, left]) => ({ name, used_percent, left_percent: 100 - used_percent, resets_at: Date.now() + left * hour })) });
+  const plans = [plan("Claude Code", "Max", [["5 hours", 38, 2.5], ["Week", 51, 60]]), plan("Codex", "Plus", [["5 hours", 12, 4], ["Week", 27, 90]])];
+  // The skills by id, for every program. A change here is made to these words alone.
+  const skills = new Map(["checkout-rules", "write-a-check", "find-the-cause", "release-notes", "review", "tidy", "translate"].map((name, i) => [name, {
+    name, tag: i < 2 ? "This project" : "Everywhere", whose: i < 2 ? "this project" : "its own folder", path: (i < 2 ? "~/shop" : "~") + "/.agents/skills/" + name + "/SKILL.md", off: name === "translate", editable: true, takes_effect: "next message",
+    what: ["How money is added up and rounded.", "One check for each thing that went wrong.", "Look for the cause before changing anything.", "What changed, in plain words.", "Read a change the way a stranger would.", "Leave less code than there was.", "Say it in another language."][i], sum: "1",
+    text: `---\nname: ${name}\n---\n${["Round once, at the end, never line by line.", "Write the check first and watch it fail.", "Say what you saw, then what would explain it.", "Lead with what a user will notice.", "Ask what would break.", "Take out what nothing uses.", "Keep the names of things as they are."][i]}\n`,
+  }]));
+  const undo = new Map();
+  const skillDo = async ({ do: what, id, on, text, to, name, says, everywhere, receipt: r }) => {
+    const s = skills.get(id), receipt = "r" + undo.size, before = s && { ...s }, back = () => undo.set(receipt, () => skills.set(id, before));
+    const fresh = { name, tag: everywhere ? "Everywhere" : "This project", whose: everywhere ? "its own folder" : "this project", path: (everywhere ? "~" : "~/shop") + "/.agents/skills/" + name + "/SKILL.md", takes_effect: "next message", notes: [], what: (says || "").split("\n")[0], text: `---\nname: ${name}\n---\n${says}\n`, off: false, editable: true, sum: "1" };
+    const answers = {
+      switch_plan: () => ({ path: "~/.agents/settings", tag: s.tag, lines: [[" ", "skills:", 1], [on ? "-" : "+", "  " + s.name + ": off"]], when: "from its next message", notes: [], was: "" }),
+      switch: () => { back(); skills.set(id, { ...s, off: !on }); return { receipt, id, name: s.name, when: "from its next message" }; },
+      save: () => { back(); skills.set(id, { ...s, text }); return { receipt, name: s.name }; },
+      targets: () => ({ targets: ["Claude Code", "Codex", "Grok Build"].map((kind) => ({ kind, plan: { path: "~/shop/." + kind.split(" ")[0].toLowerCase() + "/skills/" + s.name, tag: "This project", asks: [], taken: false, takes_effect: "next message" } })) }),
+      copy: () => { undo.set(receipt, () => {}); return { receipt, name: s.name, path: "~/shop/." + to.split(" ")[0].toLowerCase() + "/skills/" + s.name, copied: { takes_effect: "next message" } }; },
+      make_plan: () => (/^[a-z0-9-]+$/.test(name) ? fresh : { problem: "A skill's name is small letters, digits and dashes." }),
+      make: () => { skills.set(name, fresh); undo.set(receipt, () => skills.delete(name)); return { ...fresh, id: name, receipt }; },
+      undo: () => { undo.get(r)(); return { path: "It" }; },
+    };
+    const answer = answers[what]();
+    setTimeout(tell);
+    return answer;
+  };
+  const hub = () => {
+    const plain = (name, what, tag) => ({ name, what, tag, whose: "" });
+    return { read_at: Date.now(), plans, inventories: agents.filter((a) => a.kind_name !== "program").map((a) => ({ agent: a.key, sections: [
+      { id: "skills", title: "Skills", items: [...skills].filter(([, s]) => s.tag === "Everywhere" || a.folder === "shop").map(([id, s]) => ({ id, name: s.name, what: s.what, whose: s.whose, tag: s.tag, off: s.off })) },
+      { id: "servers", title: "Tools", items: [plain("issues", "Reads and writes the issue list", "This project"), plain("calendar", "Reads your calendar", "Everywhere"), plain("browser", "Opens pages", "Everywhere")] },
+      { id: "hooks", title: "Hooks", items: a.kind_name === "Codex" ? [] : [plain("After a file changes", "npm run format", "This project")] },
+    ] })) };
   };
   const setups = [{ name: "Review crew", shown: "made up", lead: "lead", first_message: false, agents: [["lead (site)", "claude --model opus"], ["second-look (site)", "codex"]].map(([label, runs]) => ({ label, runs, folder: "site", folder_path: "~/projects/site" })) }];
   const teams = async () => ({
     teams: setups, problem: null, starting: "made up", signing_in: "made up", projects_folder: home, projects: { known: [{ folder: "~/shop", used_at: ago(2) }, { folder: "~/handbook", used_at: ago(5) }, { folder: "~/projects/garden-log", used_at: ago(4000) }], chosen: true, problem: null, folder: home },
-    trust_new_folders: false, browse: false, agents: Object.keys(found).map((name) => ({ name, found: found[name], sign_in: name === "Codex" && codex !== "done" ? "not signed in" : "signed in", signing_in: name === "Codex" && codex !== "done" ? codex : null, install: null, docs: null })),
+    trust_new_folders: false, browse: false, agents: Object.keys(found).map((name) => ({ name, found: found[name], sign_in: found[name] ? signedIn[name] : null, signing_in: grok, plan: null, install: "curl -fsSL https://example.invalid/install.sh | bash", docs: null })),
   });
   const start = async (_, what) => {
     if (what.projects_folder) { home = what.projects_folder; return { outcome: "sent", words: "New projects go in " + home + " from now on." }; }
@@ -131,11 +175,13 @@ export function madeUp() {
     get: () => now,
     subscribe: (r) => { readers.add(r); return () => readers.delete(r); },
     show: (keys) => { shown = keys; tell(); },
-    teams, start,
+    teams, start, setup, skillDo,
+    skill: async (_, id) => ({ ...skills.get(id) }),
+    file: async () => ({ text: "Round once, at the end.\nEvery fix comes with a check." }),
     project: async (_, name) => ({ folder: home + "/" + name, exists: name === "garden-log", problem: null }),
     folder: async () => ({ outcome: "refused", words: "This try-out has no folders to show." }),
     attach: (file) => new Promise((done) => setTimeout(() => done({ outcome: "sent", words: "", path: "~/.lillignode/attached/" + file.name }), 400)),
-    about: async (key) => (agents.find((a) => a.key === key).kind_name === "program" ? { skills: null, servers: [] } : { skills: SKILLS, servers: SERVERS }),
+    about: async (key) => (agents.find((a) => a.key === key).kind_name === "program" ? { skills: null, servers: [] } : { skills: SKILLS, servers: SERVERS, files: [{ group: "Instructions", whose: "this project", path: "~/shop/AGENTS.md", check: "1" }] }),
     hand: ({ action, id, choice }) => new Promise((done) => setTimeout(() => {
       const c = cards.find((x) => x.id === id), turn = (part) => { cards = cards.map((x) => (x.id === id ? { ...x, ...part } : x)); };
       const to = agents.find((a) => a.label === (c.to === "you" ? c.from : c.to));
@@ -153,8 +199,15 @@ export function madeUp() {
       tell();
       done({ outcome: "sent", words: "" });
     }, 120)),
-    send: (key, { text, answer }) => new Promise((done) => setTimeout(() => {
+    send: (key, { text, answer, switch_model, next_model }) => new Promise((done) => setTimeout(() => {
       const one = agents.find((a) => a.key === key);
+      const model = switch_model || next_model || (text.match(/^\/model (.+)/) || [])[1];
+      if (model) {
+        set(key, next_model ? { next_model } : { model, model_name: model, next_model: null });
+        tell();
+        done({ outcome: "sent", words: next_model ? one.name + " starts on " + model + " next time." : one.name + " is on " + model + " now." });
+        return;
+      }
       if (answer) {
         const label = one.question.choices.find((c) => c.key === answer).label;
         say(key, [], line("> " + label, { b: 1 }));

@@ -26,7 +26,7 @@ const Row = memo(({ agent, helper, on, seen, choose, tip }) => {
 
 // The agents, on the left side or as tabs along the top. Folded or not, on the side each node stands in the
 // same place: only the names come and go.
-export const Rail = memo(({ agents, home, goHome, front, shown, choose, folded, fold, top, lift, plan, planned, waits }) => {
+export const Rail = memo(({ agents, layer, goHome, setUp, front, shown, choose, folded, fold, top, lift, plan, planned, waits }) => {
   const projects = useMemo(() => crews(agents), [agents]);
   const [said, setSaid] = useState(null);
   const tip = useCallback((el, name, words) => {
@@ -38,7 +38,7 @@ export const Rail = memo(({ agents, home, goHome, front, shown, choose, folded, 
   const asking = agents.filter((a) => stateOf(a) === "need").length;
   return (
     <nav className={"rail" + (folded ? " folded" : "")} aria-label="Agents">
-      <button type="button" className={"mark" + (home ? " on" : "")} aria-current={home || undefined} aria-label="Home" title="Home: your projects, and new agents" onClick={() => { setSaid(null); goHome(); }}><Drawn className="logo" svg={MARK} /><span className="names">Lillignode</span></button>
+      <button type="button" className={"mark" + (layer && layer.home ? " on" : "")} aria-current={!!(layer && layer.home) || undefined} aria-label="Home" title="Home: your projects, and new agents" onClick={() => { setSaid(null); goHome(); }}><Drawn className="logo" svg={MARK} /><span className="names">Lillignode</span></button>
       <div className="list" onScroll={() => setSaid(null)} onWheel={(e) => { if (top) e.currentTarget.scrollLeft += e.deltaY; }}>
         {projects.map((p) => (
           <section key={p.path} aria-label={p.name}>
@@ -48,6 +48,9 @@ export const Rail = memo(({ agents, home, goHome, front, shown, choose, folded, 
         ))}
       </div>
       <div className="foot">
+        <button type="button" className={"fold" + (layer && layer.setup ? " on" : "")} aria-current={!!(layer && layer.setup) || undefined} aria-label="Set up" title="Set up: sign-ins, plans, models, skills and tools" onClick={() => { setSaid(null); setUp(); }}>
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true"><path d="M2 5h6.5M12.5 5H14M2 11h1.5M7.5 11H14" /><circle cx="10.5" cy="5" r="2" /><circle cx="5.5" cy="11" r="2" /></svg><span className="names">Set up</span>
+        </button>
         <button type="button" className={"fold" + (planned ? " on" : "")} onClick={() => { setSaid(null); plan(); }} aria-pressed={planned} aria-label={(planned ? "Close the plan" : "Show the plan") + (waits ? ", " + waits + " waiting for you" : "")} title={planned ? "Close the plan" : "Show the plan"}>
           <span className="pinged"><Icon d="M10.5 2.5v11" />{waits > 0 && <i>{waits}</i>}</span><span className="names">Plan</span>
         </button>

@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { crewFrom, firstCrew, folderKey, isFull, keepCrew, member, nameFrom, nextName, pathIn, projects, savedCrew, trouble } from "./home.js";
-import { kindNamed, Node, Shape, SIGN, Drawn, SignIn, signedOut, signInEvery, stateOf } from "./signs.jsx";
+import { kindNamed, Node, Shape, SIGN, Drawn, SignIn, signedOut, stateOf } from "./signs.jsx";
+import { useTeams } from "./useTeams.js";
 
 const DOWN = <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M2.5 4 5 6.5 7.5 4" /></svg>;
 const TITLE = "Make it yours.";
@@ -12,21 +13,6 @@ const since = (at) => {
   const minutes = Math.round((Date.now() - at) / 60000);
   return minutes < 1 ? "just now" : minutes < 60 ? minutes + "m ago" : minutes < 1440 ? Math.round(minutes / 60) + "h ago" : Math.round(minutes / 1440) + "d ago";
 };
-
-// What Lillignode says of projects, setups and programs, asked again while a program waits to be signed in.
-function useTeams(source) {
-  const [teams, setTeams] = useState(undefined);
-  const read = useCallback((again) => source.teams(again === true).then((t) => setTeams((was) => t || was || null)), [source]);
-  const every = teams ? signInEvery(teams.agents) : 0;
-  useEffect(() => { read(); }, [read]);
-  useEffect(() => {
-    const look = () => { if (!document.hidden) read(); };
-    addEventListener("focus", look);
-    const timer = every ? setInterval(look, every) : 0;
-    return () => { removeEventListener("focus", look); clearInterval(timer); };
-  }, [read, every]);
-  return [teams, read];
-}
 
 // A button that opens a small sheet under it. A press elsewhere or Escape closes it.
 function Drop({ label, name, className = "", open, set, children }) {
@@ -94,7 +80,7 @@ function Member({ one, lead, canLead, change, first, drop }) {
 }
 
 // Home: one box that says what to build, where, and who does it; under it the projects and the saved setups.
-export const Home = memo(({ source, state, lost, open, started, back }) => {
+export const Home = memo(({ source, state, lost, open, started, back, setUp }) => {
   const [teams, read] = useTeams(source);
   const [{ words, place: chosen, crew: picked, helps }, setForm] = useState(kept);
   const [sheet, setSheet] = useState(null), [check, setCheck] = useState(null), [own, setOwn] = useState(() => new Set());
@@ -105,7 +91,7 @@ export const Home = memo(({ source, state, lost, open, started, back }) => {
   const sheetOf = (id) => ({ open: sheet === id, set: (on) => setSheet(on ? id : null) });
 
   const list = useMemo(() => projects(state, teams), [state, teams]);
-  const crew = useMemo(() => picked || (teams ? firstCrew(teams, state) : []), [picked, teams]); // eslint-disable-line -- names are given once
+  const crew = useMemo(() => picked || (teams ? firstCrew(teams, state) : []), [picked, teams]); // names are given once
   const setCrew = (next) => form({ crew: next });
 
   // Until a place is chosen, the words say it: a folder named in full, or a new one named after them.
@@ -176,7 +162,7 @@ export const Home = memo(({ source, state, lost, open, started, back }) => {
               </Drop>
             ))}
             {teams && <Drop {...sheetOf("add")} className="quiet" name="Add an agent" label="+ Agent">
-              <ul>{teams.agents.map((k) => <li key={k.name}><button type="button" className="pick" disabled={!k.found} onClick={() => { setCrew([...crew, member(k.name, crew, state)]); shut(); }}><Shape kind={k.name} /><b>{k.name}</b><span className="quiet">{k.found ? "" : "not on this computer"}</span></button></li>)}</ul>
+              <ul>{teams.agents.map((k) => <li key={k.name}><button type="button" className="pick" onClick={() => { shut(); if (k.found) setCrew([...crew, member(k.name, crew, state)]); else setUp(k.name); }}><Shape kind={k.name} /><b>{k.name}</b><span className="quiet">{k.found ? "" : "Set up"}</span></button></li>)}</ul>
             </Drop>}
             <button type="submit" className="btn pri" disabled={!!why || busy}>{busy ? "Starting" : project ? "Add to " + project.name : crew.length > 1 ? "Start " + crew.length + " agents" : "Start"}</button>
           </div>
@@ -199,8 +185,10 @@ function Folder({ teams, source, read }) {
   const [typed, setTyped] = useState(null), [said, setSaid] = useState("");
   const save = async () => {
     const heard = await source.start(teams.starting, { projects_folder: typed.trim() });
-    setSaid(heard.words);
-    if (heard.outcome === "sent") { await read(); setTyped(null); }
+    if (heard.outcome !== "sent") return setSaid(heard.words);
+    await read();
+    setTyped(null);
+    return setSaid("Projects you already have stay where they are.");
   };
   const unsaid = teams.projects && teams.projects.chosen === false;
   return (

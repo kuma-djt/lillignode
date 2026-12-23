@@ -31,6 +31,11 @@ const post = (path, body, wait = 10000) => fetch(path, { method: "POST", cache: 
   .then((r) => (r.ok ? r.json() : r.text().then((words) => ({ outcome: "refused", words }))))
   .catch(() => ({ outcome: "refused", words: NO_ANSWER }));
 
+// Answers what was asked for, or {problem}: with a `body` it is sent, without one it is read.
+const ask = (path, body) => fetch(path, { cache: "no-store", signal: AbortSignal.timeout(20000), ...(body && { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }) })
+  .then((r) => (r.ok ? r.json() : r.text().then((problem) => ({ problem }))))
+  .catch(() => ({ problem: body ? NO_ANSWER : "Lillignode did not answer." }));
+
 export function lillignode() {
   let now = { state: null, screens: {}, lostAt: null };
   let lastEvent = 0;
@@ -84,9 +89,7 @@ export function lillignode() {
     // Keeps a file on this computer for a message to name: {outcome, words, path}.
     attach: (file) => base64(file).then((bytes) => post("attach", { token: now.state.typing, name: file.name, bytes }), () => ({ outcome: "refused", words: "The browser could not read it." })),
     // What an agent can call: its `skills` and tool `servers`, or a `problem`.
-    about: (agent) => fetch("about?agent=" + agent, { cache: "no-store", signal: AbortSignal.timeout(10000) })
-      .then((r) => (r.ok ? r.json() : r.text().then((problem) => ({ problem }))))
-      .catch(() => ({ problem: "Lillignode did not answer." })),
+    about: (agent) => ask("about?agent=" + agent),
     // The projects, the saved setups, each program found here and how it is signed in, and the token to start with.
     // Null when Lillignode does not answer. `again` looks for the programs afresh.
     teams: (again) => fetch("teams" + (again ? "?again=1" : ""), { cache: "no-store", signal: AbortSignal.timeout(again ? 20000 : 5000) }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
@@ -96,6 +99,14 @@ export function lillignode() {
     project: (token, name) => post("project", { token, name }, 5000),
     // Asks for a folder in the system's own dialog, on the computer Lillignode runs on: {outcome, words, folder}.
     folder: (token, from) => post("folder", { token, from }, 30 * 60 * 1000),
+    // Installing a program with its maker's own line: without `action`, where that stands; else "run", "stop" or
+    // "check". Answers what it printed and its `state`, or {problem}.
+    setup: (token, agent, action) => ask("setup" + (action ? "" : "?agent=" + encodeURIComponent(agent)), action && { token, agent, action }),
+    // One skill's text, and what can be done to it (docs/page-interface.md).
+    skill: (agent, id) => ask("skill?agent=" + agent + "&id=" + id),
+    skillDo: (what) => (now.state.typing ? ask("skill", { token: now.state.typing, ...what }) : Promise.resolve({ problem: "This page may not change files, so nothing was changed. \"page_can_type\" is off in Lillignode's settings." })),
+    // The text of one file an agent reads: the `index`th in its `about`, with that file's `check`.
+    file: (agent, index, check) => ask("about?agent=" + agent + "&file=" + index + "&check=" + check),
     // Acts on a hand-off or a card for the user, by its id and check, and answers the same way.
     hand: (what) => post("handoff", { token: now.state.handoffs.token, ...what }),
   };
