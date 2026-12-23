@@ -6,7 +6,7 @@
 // Build first: `cargo build --release --all-targets`. Needs Playwright with its Chromium, found the usual way
 // or in NODE_PATH; nothing here installs it. HOLD=1 leaves it running and prints the address.
 // FRESH=<a copy of this repository> takes the page's files from there, not from the program: for trying a change quickly.
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { copyFileSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
@@ -31,7 +31,7 @@ for (const d of ["bin", "work", "state", "claude", "shop", "docs"]) mkdirSync(at
 copyFileSync(join(built, "lillignode" + EXT), at("bin", "lillignode" + EXT));
 for (const n of ["standin", "claude", "codex"]) copyFileSync(join(built, "examples", "standin" + EXT), at("bin", n + EXT));
 const port = await new Promise((done) => { const s = createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => done(p)); }); });
-writeFileSync(at("state", "config.json"), JSON.stringify({ page: true, page_can_type: true, page_look: "react", page_port: port }));
+writeFileSync(at("state", "config.json"), JSON.stringify({ page: true, page_can_type: true, page_look: "react", page_port: port, handoffs: true, connector: true, crew_talk: true }));
 const agent = (name, folder, args, more) => ({ name, command: at("bin", "standin" + EXT), kind: "program", args, folder: at(folder), ...more });
 writeFileSync(at("state", "workspace.json"), JSON.stringify({ version: 1, focused: 0, leads: [{ name: "planner", folder: at("shop") }], agents: [
   agent("planner", "shop", ["status-echo"]),
@@ -107,6 +107,9 @@ async function bring(page, what, across, down) {
   await page.mouse.move(work.x + work.width * across, work.y + work.height * down, { steps: 10 }); await sleep(60);
   await page.mouse.up(); await settled(page);
 }
+const planButton = (page) => page.locator(".foot [aria-pressed]");
+// Clicks the plan open or closed. The checks of the agents' own panes run without it.
+const plan = async (page) => { await planButton(page).click(); await settled(page); };
 const shot = (page, name) => page.screenshot({ path: join(pictures, name + ".png") });
 const near = (a, b, by = 2) => Math.abs(a - b) <= by;
 // Takes the pane by its header and moves it over a point of the work area, given as parts of it.
@@ -258,9 +261,9 @@ const checks = {
     const p = await open(undefined, (q) => q.addInitScript(() => localStorage.setItem("lillignode.panes", "{\"v\":0")));
     await ready(p);
     const words = await p.locator(".bar").innerText(), kept = JSON.parse(await p.evaluate(() => localStorage.getItem("lillignode.panes")));
-    const first = await place(p);
+    const first = Object.keys(await panes(p)).join();
     await p.context().close();
-    return [/could not be read/.test(words) && first === "fill" && kept.v === 1, words.replace(/\n/g, " ")];
+    return [/could not be read/.test(words) && first === "planner,Plan" && kept.v === 2, words.replace(/\n/g, " ")];
   },
   // The page's own file is missing, and it stops while drawing: each time the next look comes, and says why.
   async back() {
@@ -305,7 +308,10 @@ const checks = {
     await page.locator('.pane.front [aria-label="Make room beside it"]').click(); await settled(page);
     await row(page, "log").click(); await settled(page);
     const three = Object.keys(await panes(page)).sort().join();
+    await plan(page); // it is not one of the four
     await bring(page, row(page, "writer"), 0.5, 0.995);
+    const five = Object.keys(await panes(page)).length;
+    await plan(page);
     const four = await panes(page);
     await shot(page, "four");
     await bring(page, row(page, "tests"), 0.5, 0.995);
@@ -316,7 +322,7 @@ const checks = {
     const left = [];
     while (await page.locator('[aria-label="Close this pane"]').count()) { await page.locator('[aria-label="Close this pane"]').first().click(); await settled(page); left.push(await page.locator(".pane").count()); }
     const work = await box(page, ".area");
-    return [three === "checkout,log,planner" && Object.keys(four).length === 4 && four.writer.w > work.width - 12 && still === 4 && kept && left.join() === "3,2,1" && await place(page) === "fill", `three: ${three}; four, writer along the bottom: ${Math.round(four.writer.w)} of ${Math.round(work.width)}; after a fifth: ${still}; kept: ${kept}; closing leaves ${left.join(", ")}`];
+    return [three === "checkout,log,planner" && Object.keys(four).length === 4 && four.writer.w > work.width - 12 && still === 4 && five === 5 && kept && left.join() === "3,2,1" && await place(page) === "fill", `three: ${three}; four, writer along the bottom: ${Math.round(four.writer.w)} of ${Math.round(work.width)}; after a fifth: ${still}; with the plan: ${five}; kept: ${kept}; closing leaves ${left.join(", ")}`];
   },
   // The list as tabs: every agent on one line over the panes, chosen and dragged from there, kept, and put back.
   async tabs() {
@@ -333,19 +339,65 @@ const checks = {
     await fill(page);
     return [tabs.length === 5 && tabs.every((b) => b <= work.y + 4) && work.x < 10 && two.log.x < two.planner.x && kept && back.x > 200 && over <= 0, `tabs over the panes: ${tabs.every((b) => b <= work.y + 4)}, log left of planner: ${two.log.x < two.planner.x}, kept: ${kept}, back at the side: ${back.x > 200}`];
   },
+  // The plan starts along the right side. A hand-off waits on it with every word, is typed into its agent only
+  // when Send is pressed, and is counted on the list's button until then.
+  async plan() {
+    const p = await open();
+    await ready(p); await settled(p);
+    const first = await panes(p), work = await box(p, ".area"), before = await planButton(p).getAttribute("aria-label");
+    execFileSync(join(built, "lillignode" + EXT), ["handoff", "--to", "writer", "--from", "planner", "--text", "Do: say how long a refund takes.\nKeep it to one line."], { env: { ...env, LILLIGNODE_STATE_DIR: at("state") }, stdio: "ignore" });
+    const card = p.locator(".ask", { hasText: "Send this to writer?" });
+    await card.waitFor({ timeout: 8000 });
+    const words = await card.locator(".words").innerText(), count = await planButton(p).getAttribute("aria-label");
+    await row(p, "writer").click(); await sleep(900);
+    const screen = p.locator(".screen pre"), early = (await screen.innerText()).includes("refund");
+    await shot(p, "plan");
+    await card.locator(".btn.pri").click();
+    await p.waitForFunction(() => document.querySelector(".screen pre").textContent.includes("how long a refund takes"), null, { timeout: 8000 });
+    await card.waitFor({ state: "detached", timeout: 8000 });
+    const after = await planButton(p).getAttribute("aria-label"), step = await p.locator(".step", { hasText: "say how long" }).count();
+    await p.context().close();
+    const waits = (l) => Number((l.match(/(\d+) waiting/) || [0, 0])[1]);
+    return [first.Plan.x > first.planner.x + first.planner.w && near(first.Plan.x + first.Plan.w, work.x + work.width, 6) && words === "Do: say how long a refund takes.\nKeep it to one line." && !early && waits(count) === waits(before) + 1 && waits(after) === waits(before) && step === 1, `at the right: ${Math.round(first.Plan.x)}; its words: ${JSON.stringify(words)}; typed before Send: ${early}; waiting: ${waits(before)}, ${waits(count)}, ${waits(after)}; listed after: ${step}`];
+  },
+  // The plan moves like any pane and stays there. An agent dropped on it stands beside it, never in its place.
+  // A layout kept before there was a plan gets one at the right, and keeps its own panes.
+  async moves() {
+    const p = await open();
+    await ready(p); await settled(p);
+    await bring(p, p.locator('[aria-label="Move the plan"]'), 0.03, 0.5);
+    await p.reload(); await ready(p);
+    const left = await panes(p);
+    await bring(p, row(p, "log"), (left.Plan.w / 2) / (await box(p, ".area")).width, 0.55);
+    const three = await panes(p);
+    await plan(p);
+    const closed = Object.keys(await panes(p));
+    await plan(p);
+    const again = await panes(p);
+    await p.evaluate(() => localStorage.setItem("lillignode.panes", JSON.stringify({ v: 1, top: false, folded: false, tree: { dir: "row", share: 0.5, a: { pane: 3, agent: null }, b: { pane: 1, agent: null } } })));
+    await p.reload(); await p.waitForSelector(".pane");
+    const old = await p.locator(".pane,.room").count(), last = await panes(p);
+    await p.context().close();
+    return [left.Plan.x < left.planner.x && Object.keys(three).sort().join() === "Plan,log,planner" && closed.length === 2 && !closed.includes("Plan") && Object.values(again).every((b) => b.x <= again.Plan.x) && old === 3 && last.Plan.x > 700, `left of planner: ${left.Plan.x < left.planner.x}; an agent dropped on it: ${Object.keys(three).join(", ")}; closed: ${closed.join(", ")}; an older layout: ${old} panes`];
+  },
   async phone() {
     const p = await open({ width: 390, height: 844 });
     await ready(p); await sleep(300);
     await shot(p, "phone");
     const pane = await box(p, ".pane"), over = Math.max(0, pane.x + pane.width - 390, await p.evaluate(() => document.documentElement.scrollWidth - innerWidth));
+    // The list's button turns to the plan, and choosing an agent turns back.
+    const seen = () => p.locator(".pane h1:visible").innerText();
+    await planButton(p).click(); const plans = await seen();
+    await shot(p, "phone-plan");
+    await row(p, "checkout").click(); const agent_ = await seen();
     await p.context().close();
-    return [over <= 0, "wider than the phone by " + over];
+    return [over <= 0 && plans === "Plan" && agent_ === "checkout", `wider than the phone by ${over}; the button shows ${plans}, an agent chosen from there shows ${agent_}`];
   },
   async quiet() { return [errors.length === 0, errors.length ? errors.join(" | ") : "no error in the browser's console"]; },
 };
 let failed = 0;
 try {
-  page = await open(); await ready(page); await sleep(1500);
+  page = await open(); await ready(page); await plan(page); await sleep(1500);
   for (const [name, check] of Object.entries(checks)) {
     if (only.length && !only.includes(name)) continue;
     let ok = false, words = "";
