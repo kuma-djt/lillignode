@@ -2080,6 +2080,8 @@ await test("tick: Accept draws a tick, then the record closes; nothing else move
       if (out.ticked) { out.sizeNow = size(); out.m = await window.__watchMotion(ok, ${parseFloat(tokens["--m-tick"]) || 0} - 40, ${during || "null"}, sheet); }
       for (let i = 0; i < 60 && !rv.hidden; i++) await frame();
       out.closedMs = Math.round(performance.now() - t);
+      // The record fades out as a copy of itself: the copy does not draw the tick a second time.
+      await frame(); out.again = document.getAnimations().some((a) => a.animationName === 'tick' && a.effect.target.closest('.flow-gone'));
       out.onBoard = [...document.querySelectorAll('#board .card.loud')].some((x) => x.textContent.includes(${JSON.stringify(title)}));
       return out; })()`);
   };
@@ -2097,7 +2099,7 @@ await test("tick: Accept draws a tick, then the record closes; nothing else move
   await motion("no-preference");
   const tick = parseFloat(tokens["--m-tick"]);
   const r = { tokens, wide: looks(wide), narrow: looks(narrow), esc: esc.m ? esc.m.during : null, still, w: { ...wide, m: undefined }, n: { ...narrow, m: undefined }, changed: [wide.m && wide.m.pageChanged, narrow.m && narrow.m.pageChanged] };
-  const fine = (a) => a && a.ticked && a.size === a.sizeNow && a.answeredMs < 1000 && a.closedMs >= tick && a.closedMs < tick + 600 && !a.onBoard;
+  const fine = (a) => a && a.ticked && !a.again && a.size === a.sizeNow && a.answeredMs < 1000 && a.closedMs >= tick && a.closedMs < tick + 600 && !a.onBoard;
   const good = r.wide.length === 0 && r.narrow.length === 0 && fine(wide) && fine(narrow) && esc.m && esc.m.during === true
     && still && !still.ticked && still.closedAtOnce && !still.onBoard && (!wide.m.pageChanged.length || !narrow.m.pageChanged.length);
   return [!!good, JSON.stringify(r)];

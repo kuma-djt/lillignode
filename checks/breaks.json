@@ -38,5 +38,13 @@
     "with": "np.check = c; refreshForm();",
     "build": "cargo build --release --locked",
     "run": "node checks/page/next-check.mjs target/break typed:"
+  },
+  {
+    "proves": "tick",
+    "file": "src/next.css",
+    "find": ".flow-gone .btn.ticked .tick path{animation:none}",
+    "with": "",
+    "build": "cargo build --release --locked",
+    "run": "node checks/page/next-check.mjs target/break tick:"
   }
 ]
