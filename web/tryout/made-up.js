@@ -26,7 +26,7 @@ export function madeUp() {
     running: true, front: made === 1, lead: false, helper_of: null, state, words: "", needs_you: false, needs: null, question: null, ...more,
   });
   let agents = [
-    agent("planner", "shop", "Claude Code", "Opus", "idle", { lead: true }),
+    agent("planner", "shop", "Claude Code", "Opus", "idle", { lead: true, asked: [{ words: "The cart and the receipt show different totals. Find out why and fix it.", at: Date.now() - 900000 }] }),
     agent("tests", "shop", "Claude Code", "Sonnet", "needs-you", { helper_of: "planner", needs_you: true, needs: "permission", question: question(ASKS[0], asks++) }),
     agent("reader", "shop", "Claude Code", "Haiku", "done", { helper_of: "planner" }),
     agent("checkout", "shop", "Codex", "GPT", "working"),
@@ -41,6 +41,20 @@ export function madeUp() {
     [5, [line("> Write the page on returns.", { b: 1 }), [], line("Wrote handbook/returns.md: 6 short sections, 410 words.", GREEN), line("I left the refund time blank. I could not find it anywhere.")]],
     [6, [line("checking 212 links", DIM), line("212 of 212 answered", GREEN), line("next look in one hour", DIM)]],
   ]);
+  const ago = (minutes) => Date.now() - minutes * 60000;
+  const card = (id, from, to, words, state, minutes, more) => ({ id, check: id, from, to, to_label: to, words, state, made_at: ago(minutes), sent_at: null, sent_to: state === "sent" ? to : null, why: null, extra: null, ...more });
+  let cards = [
+    card("h1", "planner (shop)", "reader (shop)", "Do: List every place that adds up money.", "sent", 14),
+    card("h2", "planner (shop)", "checkout (shop)", "Do: Find where the totals part, and fix it.", "sent", 11),
+    card("h3", "planner (shop)", "tests (shop)", "Do: Add a check that the cart and the receipt agree.", "sent", 11),
+    card("h4", "planner (shop)", "writer (handbook)", "Do: Say on the returns page that a refund uses the receipt's total.\nDone when: The page says it in one sentence.", "waiting", 2),
+    card("d1", "writer (handbook)", "you", "How long does a refund take?\nI left it blank on the returns page. I could not find it anywhere.", "waiting", 5, { extra: { options: ["Up to 5 days", "Up to 10 days", "Leave it blank"], recommended: 2 } }),
+  ];
+  let lines = [
+    { card: "h1", from: "planner (shop)", to: "reader (shop)", words: "List every place that adds up money.", at: ago(14), held: false, dropped: false },
+    { card: "m1", from: "reader (shop)", to: "planner (shop)", words: "Four places. Only total.ts rounds before it adds.", at: ago(9), held: false, dropped: false },
+    { card: "m2", from: "planner (shop)", to: "checkout (shop)", words: "Start with total.ts: reader says it rounds early.", at: ago(8), held: false, dropped: false },
+  ];
   const screens = () => Object.fromEntries(shown.map((key) => {
     const lines = [...wrote.get(key)];
     if (agents.find((a) => a.key === key).state === "working") lines.push([], [{ t: SPIN[ticks % 10] + " ", fg: 6 }, { t: "Working", d: 1 }]);
@@ -48,7 +62,7 @@ export function madeUp() {
   }));
   let now = { state: null, screens: {}, lostAt: null };
   const readers = new Set();
-  const tell = () => { now = { state: { run: "1", typing: "made up", kinds: KINDS, agents }, screens: screens(), lostAt: null }; for (const r of readers) r(); };
+  const tell = () => { now = { state: { run: "1", typing: "made up", kinds: KINDS, agents, handoffs: { token: "made up", cards }, crew_talk: { talks: [{ folder: "~/shop", held: null, lines }] } }, screens: screens(), lostAt: null }; for (const r of readers) r(); };
   const set = (key, part) => { agents = agents.map((a) => (a.key === key ? { ...a, ...part } : a)); };
   const say = (key, ...lines) => wrote.set(key, [...wrote.get(key), ...lines]);
   const later = (ms, what) => setTimeout(() => { what(); tell(); }, ms);
@@ -71,6 +85,23 @@ export function madeUp() {
     get: () => now,
     subscribe: (r) => { readers.add(r); return () => readers.delete(r); },
     show: (keys) => { shown = keys; tell(); },
+    hand: ({ action, id, choice }) => new Promise((done) => setTimeout(() => {
+      const c = cards.find((x) => x.id === id), turn = (part) => { cards = cards.map((x) => (x.id === id ? { ...x, ...part } : x)); };
+      const to = agents.find((a) => a.label === (c.to === "you" ? c.from : c.to));
+      if (action === "dismiss") turn({ state: "dismissed" });
+      else {
+        const words = action === "choose" ? c.extra.options[choice] : c.words;
+        turn(action === "choose" ? { state: "dismissed" } : { state: "held" });
+        later(1200, () => {
+          if (action === "approve") { turn({ state: "sent", sent_to: c.to }); lines = [...lines, { card: id, from: c.from, to: c.to, words: c.words, at: Date.now(), held: false, dropped: false }]; }
+          say(to.key, [], line("> " + words.split("\n")[0], { b: 1 }));
+          set(to.key, { state: "working" });
+          later(5000, () => { say(to.key, line("This is a made-up agent, so nothing was done.", DIM)); set(to.key, { state: "done" }); });
+        });
+      }
+      tell();
+      done({ outcome: "sent", words: "" });
+    }, 120)),
     send: (key, { text, answer }) => new Promise((done) => setTimeout(() => {
       const one = agents.find((a) => a.key === key);
       if (answer) {

@@ -1,12 +1,14 @@
 import { DndContext, DragOverlay, KeyboardSensor, PointerSensor, useDraggable, useDroppable, useSensor, useSensors } from "@dnd-kit/core";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { boxes, close, half, held, idOf, keepLayout, LEAST, leaves, makeRoom, MOST, MOST_PANES, put, readLayout, setShare, showIn, sideAt, SIDES } from "./layout.js";
-import { Pane } from "./Pane.jsx";
+import { agentPanes, boxes, close, half, held, idOf, keepLayout, LEAST, leaves, makeRoom, MOST, MOST_PANES, PLAN, put, readLayout, setShare, showIn, sideAt, SIDES, withPlan } from "./layout.js";
+import { Pane, Tool } from "./Pane.jsx";
+import { Plan, waiting } from "./Plan.jsx";
 import { Rail } from "./Rail.jsx";
 import { Node, progOf, stateOf, useKinds } from "./signs.jsx";
 
 const token = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 const still = matchMedia("(prefers-reduced-motion: reduce)");
+const PHONE = matchMedia("(max-width:767px)");
 // Slides `el` from where it was drawn (`was`) to where it is now.
 function glide(el, was) {
   const now = el.getBoundingClientRect();
@@ -28,8 +30,9 @@ const placeOf = (id) => { const [pane, side] = id.split(":"); return [Number(pan
 // keep a stream open for each.
 function offered(tree, what, id, rect) {
   const [to, side] = placeOf(id), all = leaves(tree), here = held(tree, what), there = all.find((l) => l.pane === to);
-  if (side === "fill") return true;
-  if (!here && all.length >= MOST_PANES) return false;
+  // An agent never takes the plan's place: it goes beside it.
+  if (side === "fill") return !!here || there.agent !== PLAN;
+  if (!here && agentPanes(tree).length >= MOST_PANES) return false;
   if (!to ? all.length < 2 : there.agent === null || (here === there && all.length > 1)) return false;
   return rect.width >= LEAST_WIDE && rect.height >= LEAST_HIGH;
 }
@@ -96,11 +99,12 @@ export function App({ source }) {
   if (state) useKinds(state.kinds);
   const agents = state ? state.agents : [];
   const byId = new Map(agents.map((a) => [idOf(a), a]));
-  // One pane is never empty: it shows the agent in front in Lillignode's window until another is chosen.
-  let tree = layout.tree;
-  if (tree.pane && !byId.has(tree.agent) && agents.length) tree = { ...tree, agent: idOf(agents.find((a) => a.front) || agents[0]) };
+  // One agent's pane alone is never empty: it shows the agent in front in Lillignode's window until another is chosen.
+  const lone = agentPanes(layout.tree), inFront = agents.find((a) => a.front) || agents[0];
+  const stand = lone.length === 1 && !byId.has(lone[0].agent) && inFront ? idOf(inFront) : null;
+  const tree = useMemo(() => (stand ? showIn(layout.tree, lone[0].pane, stand) : layout.tree), [layout.tree, stand]);
   const { panes, dividers } = useMemo(() => boxes(tree), [tree]);
-  const at = panes.find((p) => p.pane === front) || panes[0];
+  const at = panes.find((p) => p.pane === front) || panes.find((p) => p.agent !== PLAN) || panes[0];
   // What the handlers below read, so that they stay the same from one drawing to the next.
   const now = useRef(null);
   now.current = { tree, layout, at: at.pane };
@@ -130,10 +134,22 @@ export function App({ source }) {
   const choose = useCallback((id) => {
     const { tree: t, at: pane } = now.current, has = held(t, { agent: id });
     if (has) return setFront(has.pane);
-    change({ tree: showIn(t, pane, id) });
+    // With the plan in front, the first agent's pane is used. There always is one.
+    const into = held(t, { pane }).agent === PLAN ? agentPanes(t)[0].pane : pane;
+    setFront(into);
+    change({ tree: showIn(t, into, id) });
   }, [change]);
+  const show = useCallback((a) => choose(idOf(a)), [choose]);
   const fold = useCallback(() => change({ folded: !now.current.layout.folded }), [change]);
   const lift = useCallback(() => change({ top: !now.current.layout.top }), [change]);
+  const plan = useCallback(() => {
+    const { tree: t, at: pane } = now.current, tree = held(t, { agent: PLAN }) ? t : withPlan(t);
+    if (!PHONE.matches) return change({ tree: withPlan(t) });
+    // A phone shows one pane, so there the button turns between the plan and the agent.
+    const there = held(tree, { agent: PLAN }).pane;
+    setFront(pane === there ? null : there);
+    if (tree !== t) change({ tree });
+  }, [change]);
   const does = useMemo(() => ({
     room: (pane) => { const made = makeRoom(now.current.tree, pane); setFront(made.pane); change({ tree: made.tree }); },
     fill: (pane) => change({ tree: leaves(now.current.tree).find((l) => l.pane === pane) }),
@@ -161,7 +177,9 @@ export function App({ source }) {
     if (near[edge] < WINDOW_EDGE && can("0:" + edge)) return [{ id: "0:" + edge }];
     const one = panes.find(({ box: b }) => p.x <= r.left + (b.x + b.w) * r.width && p.y <= r.top + (b.y + b.h) * r.height);
     const side = sideAt(rects.get(one.pane + ":fill") || r, p.x, p.y);
-    return [{ id: [one.pane + ":" + side, "0:" + side].find((id) => can(id) && (one.agent === null || id[0] !== "0")) || one.pane + ":fill" }];
+    const wanted = [one.pane + ":" + side, one.agent === null && "0:" + side, one.pane + ":fill", one.pane + (p.y < r.top + (one.box.y + one.box.h / 2) * r.height ? ":top" : ":bottom")];
+    const found = wanted.find((id) => id && can(id));
+    return found ? [{ id: found }] : [];
   };
   // An arrow key goes on to the next place that way.
   const step = (event, { active, currentCoordinates: c, context: { droppableRects: rects, collisionRect } }) => {
@@ -200,7 +218,7 @@ export function App({ source }) {
     return boxes(done.tree).panes.find((p) => p.pane === done.pane).box;
   }, [tree, drag, to]);
 
-  const nameOf = (id) => { const p = panes.find((x) => x.pane === id), a = p && byId.get(p.agent); return a ? a.name : "the free room"; };
+  const nameOf = (id) => { const p = panes.find((x) => x.pane === id), a = p && byId.get(p.agent); return a ? a.name : p && p.agent === PLAN ? "the plan" : "the free room"; };
   const say = (id) => { const [pane, side] = placeOf(id); return side === "fill" ? "the place of " + nameOf(pane) : WORDS[side] + (pane ? " of " + nameOf(pane) : " of the window"); };
   const SAY = {
     screenReaderInstructions: { draggable: "Press Space to pick up the pane, the arrow keys to choose a place, Space to put it down, or Escape to leave it where it was." },
@@ -218,7 +236,7 @@ export function App({ source }) {
       onDragStart={(e) => setDrag(dragged(e.active.id))} onDragOver={(e) => setTo(e.over ? e.over.id : null)}
       onDragEnd={(e) => drop(e, e.over && e.over.id)} onDragCancel={(e) => drop(e, null)}>
       <div className={"app" + (layout.folded ? " folded" : "") + (layout.top ? " top" : "")}>
-        <Rail agents={agents} front={at.agent} shown={shown} choose={choose} folded={layout.folded} fold={fold} top={layout.top} lift={lift} />
+        <Rail agents={agents} front={at.agent} shown={shown} choose={choose} folded={layout.folded} fold={fold} top={layout.top} lift={lift} plan={plan} planned={PHONE.matches ? at.agent === PLAN : panes.some((p) => p.agent === PLAN)} waits={state ? waiting(state).length : 0} />
         <main>
           {lostAt !== null && <p className="bar" role="alert">Lost contact with Lillignode. This is what it last showed. Trying again every two seconds.</p>}
           {note && <p className="bar" role="status">{note}<button type="button" className="btn qui" onClick={() => setNote("")}>OK</button></p>}
@@ -227,18 +245,25 @@ export function App({ source }) {
             <div className={"zone" + (zone ? " on" : "")} style={zone ? css(zone) : undefined} />
             {panes.map(({ pane, agent: id, box }) => {
               const agent = byId.get(id);
+              if (id === PLAN) {
+                return (
+                  <Held key={pane} pane={pane} box={box} front={pane === at.pane} keep={keep} focus={focus}>
+                    {(handle) => state && <Plan state={state} choose={show} hand={source.hand} handle={handle} lost={lostAt !== null} close={<Tool label="Close the plan" d="M4 4l8 8M12 4l-8 8" onClick={plan} />} />}
+                  </Held>
+                );
+              }
               if (!agent) {
                 return (
                   <section key={"room" + pane} className={"room" + (pane === at.pane ? " front" : "")} style={css(box)} onPointerDown={() => focus(pane)}>
                     <p>{!state ? "Reading your workspace." : agents.length ? "Free room. Drag an agent here, or choose one from the list." : "No agents yet. Start one in Lillignode's window, and it shows here."}</p>
-                    {many && <button type="button" className="btn sec" onClick={() => does.close(pane)}>Close this room</button>}
+                    {agentPanes(tree).length > 1 && <button type="button" className="btn sec" onClick={() => does.close(pane)}>Close this room</button>}
                   </section>
                 );
               }
               return (
                 <Held key={pane} pane={pane} box={box} front={pane === at.pane} keep={keep} focus={focus}>
                   {(handle) => <Pane key={id} agent={agent} screen={screens[agent.key]} canType={!!state.typing && lostAt === null} send={source.send} handle={handle}
-                    pane={pane} many={many} canSplit={panes.length < MOST_PANES || panes.some((p) => p.agent === null)} does={does} />}
+                    pane={pane} many={many} canClose={agentPanes(tree).length > 1} canSplit={agentPanes(tree).length < MOST_PANES || panes.some((p) => p.agent === null)} does={does} />}
                 </Held>
               );
             })}

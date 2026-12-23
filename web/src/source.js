@@ -16,8 +16,12 @@ export function kept(was, next) {
   return same ? was : out;
 }
 
-const NO_ANSWER = "No answer from Lillignode, so it is not known whether this was sent. Look at the agent's screen before sending it again.";
+const NO_ANSWER = "No answer from Lillignode, so it is not known whether that was done. Look at the agent's screen before pressing again.";
 const AGAIN_AFTER = 2000;
+
+const post = (path, body) => fetch(path, { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(10000) })
+  .then((r) => (r.ok ? r.json() : r.text().then((words) => ({ outcome: "refused", words }))))
+  .catch(() => ({ outcome: "refused", words: NO_ANSWER }));
 
 export function lillignode() {
   let now = { state: null, screens: {}, lostAt: null };
@@ -68,10 +72,8 @@ export function lillignode() {
       for (const key of wanted) if (!streams.has(key)) listen(key);
     },
     // Answers {outcome, words}: "sent", "ask" (send again with `agreed` once the person said yes) or "refused".
-    send: (agent, what) => fetch("send", {
-      method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ token: now.state.typing, run: now.state.run, agent, text: "", agreed: false, ...what }),
-      signal: AbortSignal.timeout(10000),
-    }).then((r) => (r.ok ? r.json() : r.text().then((words) => ({ outcome: "refused", words })))).catch(() => ({ outcome: "refused", words: NO_ANSWER })),
+    send: (agent, what) => post("send", { token: now.state.typing, run: now.state.run, agent, text: "", agreed: false, ...what }),
+    // Acts on a hand-off or a card for the user, by its id and check, and answers the same way.
+    hand: (what) => post("handoff", { token: now.state.handoffs.token, ...what }),
   };
 }

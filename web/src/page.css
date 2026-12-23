@@ -111,9 +111,34 @@ section+section h2{margin-top:var(--s2)}
 .many .pane:not(.front) h1{color:var(--muted)}
 .many .pane.front{box-shadow:var(--depth-1),inset 0 0 0 1px var(--line2)}
 .tools{display:flex;flex:none}
+h1+.tools{margin-left:auto}
 .tool{width:30px;padding:0;display:grid;place-items:center}
 .pane h1+.where{flex:0 1 auto}
 @container (max-width:560px){.pane .model,.pane .where{display:none}.pane .tools{margin-left:auto}}
+/* ---------- the plan ---------- */
+.plan{flex:1;min-height:0;overflow:auto;padding:0 var(--s2) var(--s4);overflow-wrap:anywhere}
+.plan section+section{margin-top:var(--s5)}
+.plan h2{padding:0 var(--s3);margin-bottom:var(--s2);font:600 var(--t-sm)/var(--lh-sm) var(--ui);color:var(--muted)}
+.plan .ask{margin:0 0 var(--s2);max-height:none;padding:var(--s3)}
+.plan .words{white-space:pre-wrap;max-height:180px;overflow:auto}
+.plan .words:empty,.plan p[role=status]:empty{display:none}
+.plan .btn{height:auto;min-height:30px;padding-block:5px;white-space:normal;text-align:left}
+.plan a.btn{color:inherit;text-decoration:none}
+.plan .quiet{padding:0 var(--s3)}
+.plan .ask .quiet,.goal .quiet{padding:0}
+.goal>p{padding:0 var(--s3) var(--s1)}
+.goal+.goal{margin-top:var(--s4)}
+.step{display:grid;grid-template-columns:20px minmax(0,1fr) auto;align-items:center;gap:var(--s3);width:100%;padding:var(--s2) var(--s3);border-radius:var(--r-md);text-align:left}
+.step .node{margin:0}
+.step .what{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.step:not([disabled]):hover{background:var(--hover)}
+.talk{padding:0 var(--s3);margin-bottom:var(--s2);color:var(--muted)}
+.talk b{font-weight:600;color:var(--text)}
+.talk span{display:block;color:var(--text)}
+.pinged{position:relative;display:flex}
+.pinged i{position:absolute;left:9px;top:-7px;min-width:15px;padding:0 4px;border-radius:8px;background:var(--orange);color:var(--ground);font:600 10px/15px var(--ui);text-align:center}
+.fold.on{color:var(--text)}
+
 .pane.held{z-index:4;scale:.42;transform:translateX(var(--pull,0));transition:scale var(--d-swap) var(--ease),transform var(--d-swap) var(--ease);opacity:.94;box-shadow:var(--depth-3);will-change:translate;pointer-events:none}
 .pane header{display:flex;align-items:center;gap:var(--s3);height:48px;flex:none;padding:0 var(--s2) 0 var(--s1);white-space:nowrap;cursor:grab;touch-action:none;user-select:none}
 .grip{display:grid;place-items:center;width:28px;height:32px;color:var(--dim);cursor:grab;border-radius:var(--r-sm)}
@@ -146,7 +171,7 @@ header:hover .grip{color:var(--muted)}
 /* A phone has room for one pane: the one in front. */
 @media (max-width:767px){
   .app:not(.top){--rail:56px}
-  .rail .names,.model,.grip,.tools,.divider,.foot{display:none}
+  .rail .names,.model,.grip,.tools,.divider,.foot button+button{display:none}
   .rail h2::after{opacity:1}
   .many .pane:not(.front),.many .room:not(.front){display:none}
   .pane,.room{inset:4px!important;width:auto!important;height:auto!important}

@@ -26,7 +26,7 @@ const Row = memo(({ agent, helper, on, seen, choose, tip }) => {
 
 // The agents, on the left side or as tabs along the top. Folded or not, on the side each node stands in the
 // same place: only the names come and go.
-export const Rail = memo(({ agents, front, shown, choose, folded, fold, top, lift }) => {
+export const Rail = memo(({ agents, front, shown, choose, folded, fold, top, lift, plan, planned, waits }) => {
   const projects = useMemo(() => crews(agents), [agents]);
   const [said, setSaid] = useState(null);
   const tip = useCallback((el, name, words) => {
@@ -48,6 +48,9 @@ export const Rail = memo(({ agents, front, shown, choose, folded, fold, top, lif
         ))}
       </div>
       <div className="foot">
+        <button type="button" className={"fold" + (planned ? " on" : "")} onClick={() => { setSaid(null); plan(); }} aria-pressed={planned} aria-label={(planned ? "Close the plan" : "Show the plan") + (waits ? ", " + waits + " waiting for you" : "")} title={planned ? "Close the plan" : "Show the plan"}>
+          <span className="pinged"><Icon d="M10.5 2.5v11" />{waits > 0 && <i>{waits}</i>}</span><span className="names">Plan</span>
+        </button>
         <button type="button" className="fold" onClick={() => { setSaid(null); lift(); }} aria-label={top ? "Move the agents to the side" : "Move the agents to the top"} title={top ? "Move the agents to the side" : "Move the agents to the top"}>
           <Icon d={top ? "M6 2.5v11" : "M1.75 6h12.5"} /><span className="names">{top ? "To the side" : "To the top"}</span>
         </button>

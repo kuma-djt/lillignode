@@ -2,13 +2,22 @@
 //
 // The work area is a tree. A leaf is a pane, {pane, agent}: `pane` is its own number and `agent` whose it is,
 // or null for free room. A split is {dir, share, a, b}: `a` stands left of `b` ("row") or over it ("col"), and
-// takes `share` of the two. Everything here takes a tree and gives a new one.
+// takes `share` of the two. The plan is a pane too, with PLAN for its agent. Everything here takes a tree and gives a new one.
 const KEY = "lillignode.panes";
 export const SIDES = ["fill", "left", "right", "top", "bottom"];
 export const LEAST = 0.15, MOST = 0.85;
 // Each pane reads its agent on a stream of its own, and a browser opens six connections to one address.
 export const MOST_PANES = 4;
-export const FIRST = { v: 1, top: false, folded: false, tree: { pane: 1, agent: null } };
+// The plan is a pane like the others, but shows no agent. An agent's own name always has a "/" in it.
+export const PLAN = "plan";
+export const agentPanes = (t) => leaves(t).filter((l) => l.agent !== PLAN);
+// The tree with the plan along the right side, or without it.
+export function withPlan(tree) {
+  const has = leaves(tree).find((l) => l.agent === PLAN);
+  if (has) return close(tree, has.pane);
+  return { ...beside(tree, "right", { pane: unused(tree), agent: PLAN }), share: 0.72 };
+}
+export const FIRST = { v: 2, top: false, folded: false, tree: { dir: "row", share: 0.72, a: { pane: 1, agent: null }, b: { pane: 2, agent: PLAN } } };
 
 // An agent's own name for the layout: its number is new at each start of Lillignode, its folder and name are not.
 export const idOf = (a) => a.folder_path + "/" + a.name;
@@ -26,7 +35,11 @@ export function readLayout() {
   try {
     const l = JSON.parse(text);
     const panes = valid(l.tree) && leaves(l.tree).map((p) => p.pane);
-    if (l.v === 1 && panes && panes.length <= MOST_PANES && new Set(panes).size === panes.length) return { layout: l, dropped: false };
+    if (panes && agentPanes(l.tree).length <= MOST_PANES && new Set(panes).size === panes.length) {
+      // Kept before there was a plan: it gets one, and nothing else in it changes.
+      if (l.v === 1) return { layout: { ...l, v: 2, tree: withPlan(l.tree) }, dropped: false };
+      if (l.v === 2) return { layout: l, dropped: false };
+    }
   } catch { /* said below */ }
   keepLayout(FIRST);
   return { layout: FIRST, dropped: true };

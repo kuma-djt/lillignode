@@ -44,14 +44,14 @@ function Message({ agent, canType, act, busy, said, agree, forget }) {
 }
 
 // A pane's own button: a sign, its words on hover and for a screen reader.
-const Tool = ({ label, d, onClick }) => (
+export const Tool = ({ label, d, onClick }) => (
   <button type="button" className="btn qui tool" aria-label={label} title={label} onClick={onClick}>
     <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>
   </button>
 );
 
 // One agent: who it is and how it stands, its screen, its question, and a message to it.
-export const Pane = memo(({ agent, screen, canType, send, handle, pane, many, canSplit, does }) => {
+export const Pane = memo(({ agent, screen, canType, send, handle, pane, many, canClose, canSplit, does }) => {
   const [busy, setBusy] = useState(false);
   const [heard, setHeard] = useState(null);
   const state = stateOf(agent);
@@ -75,7 +75,7 @@ export const Pane = memo(({ agent, screen, canType, send, handle, pane, many, ca
         <span className="tools">
           {canSplit && <Tool label="Make room beside it" d="M2 3h12v10H2zM8 3v10" onClick={() => does.room(pane)} />}
           {many && <Tool label="Fill the window" d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13 3 9 7M3 13l4-4" onClick={() => does.fill(pane)} />}
-          {many && <Tool label="Close this pane" d="M4 4l8 8M12 4l-8 8" onClick={() => does.close(pane)} />}
+          {canClose && <Tool label="Close this pane" d="M4 4l8 8M12 4l-8 8" onClick={() => does.close(pane)} />}
         </span>
       </header>
       <Screen screen={screen} name={agent.name} />
