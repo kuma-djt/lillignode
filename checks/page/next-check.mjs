@@ -3136,15 +3136,16 @@ for (const w of [1100, 1440, 2560]) {
 }
 // One source for a seat's model: a seat whose model is not read says so on its card with the engine's why,
 // in place, and the header on the main page says the same words.
-await test("mwhy: a model not read says why on the hub card and in the header, the same words", async () => {
+await test("mwhy: a model not read says so shortly in the header, with why on the hub card and on the header's hover", async () => {
   await hubAt(1440);
   await sleep(1200);
   const r = await ev(`(() => { const c = [...document.querySelectorAll('.seat')].find((x) => (x.querySelector('.nm') || {}).textContent === 'b');
     return c ? { chip: (c.querySelector('.mchip .m') || {}).textContent, why: (c.querySelector('.mdlc .why') || {}).textContent || '',
       unk: [...document.querySelectorAll('.unkw')].filter((u) => !u.querySelector('.why')).length } : null; })()`);
   await backToPage();
-  const head = await ev(`(() => { const a = (window.__state || {}).agents; return [...document.querySelectorAll('.dim.model')].map((e) => e.textContent).join(' | '); })()`);
-  const good = r && r.chip === 'model not read' && r.why.length > 10 && (head || '').includes(r.why) && r.unk === 0;
+  // The header says it in three words, and the why is on it for whoever points at it.
+  const head = await ev(`[...document.querySelectorAll('.dim.model')].map((e) => e.textContent + ' (' + e.title + ')').join(' | ')`);
+  const good = r && r.chip === 'model not read' && r.why.length > 10 && /model not read \(/.test(head || '') && (head || '').includes(r.why) && r.unk === 0;
   return [good, JSON.stringify(r) + " head: " + head];
 });
 // A seat at its program's own start question reads Needs you and says what it waits for, on its card and

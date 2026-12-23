@@ -665,7 +665,7 @@
         who.append(h("span", "nm", a.name), how);
         // Only the row's insides change: the row itself, and the keyboard on it, stay.
         row.replaceChildren(ico(progOf(a), a.lead), who);
-        row.title = a.label + (a.helper_of ? ", helper of " + a.helper_of : "") + ": " + (a.words || WORD[s]) + " · " + modelLine(a);
+        row.title = a.label + (a.helper_of ? ", helper of " + a.helper_of : "") + ": " + (a.words || WORD[s]) + " · " + modelLine(a, true);
       }
       const before = prevState.get(a.key);
       if (before && before !== s) {
@@ -840,7 +840,8 @@
   // What a seat that needs you waits for: what it said, else the question read on its screen.
   // Its report's kind, but for "question": then the question's own words, when they are read.
   const waitsFor = (a) => (a.needs !== "question" && a.needs) || (a.needs_you && a.question && a.question.text) || a.needs || "";
-  const modelLine = (a) => [a.vendor, modelWord(a)].filter(Boolean).join(" · ");
+  // Short where it is read at a glance; with the why where someone points at it.
+  const modelLine = (a, why) => [a.vendor, modelWord(a, !!why)].filter(Boolean).join(" · ");
   // What the program of this agent's kind said about itself when Lillignode started (its sign-in).
   const kindOf = (a) => (teams && teams.agents ? teams.agents.find((x) => x.name === a.kind_name) : null) || {};
   // Its plan, or how it is billed: its start banner's words, else that sign-in answer.
@@ -922,7 +923,7 @@
     st.append(h("span", "age", short(since(a.reported_at != null ? a.reported_at : a.text_changed_at))), sign(s));
     if (s !== "work" && s !== "done" && s !== "idle") st.append(h("span", "", s === "need" ? "Needs you" + (a.needs ? ": " + a.needs : "") : s === "unknown" ? WORD.unknown : a.words || WORD[s]));
     const mdl = h("span", "dim model", modelLine(a));
-    mdl.title = modelLine(a) + (a.model_from ? ". Read from " + a.model_from : "");
+    mdl.title = modelLine(a, true) + (a.model_from ? ". Read from " + a.model_from : "");
     const pw = planWord(a), pl = h("span", "plan-w" + (perUse(pw) ? " per-use" : pw === "not signed in" ? " out" : ""), perUse(pw) ? "⚠ " + pw : pw);
     pl.title = perUse(pw) ? "Billed per use: every turn is charged, not covered by a plan" : pw === "not signed in" ? "It is not signed in" : "Its plan";
     const nm = h("span", "nm", a.name); nm.keep = "nm";
