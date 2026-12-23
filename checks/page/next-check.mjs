@@ -2761,7 +2761,8 @@ await test("openphone: on a phone an open thing hides the head and the tabs, and
   const seen = `(() => { const on = (s) => { const e = document.querySelector(s); return !!e && e.getClientRects().length > 0; }; return { head: on('.hdr'), find: on('.hhead'), tabs: on('#tabs'), usage: on('#foot'), pane: on('.pane'), at: Math.round(scrollY), focus: (document.activeElement.dataset.id || '').slice(0, 3), tab: (document.querySelector('.tab[aria-selected=true]') || { dataset: {} }).dataset.kind, wide: document.documentElement.scrollWidth > innerWidth }; })()`;
   await hubAt(390, q);
   for (const how of ["button", "phone"]) {
-    await ev(`[...document.querySelectorAll('#right button.it.opens')].find((b) => b.querySelector('.nm').textContent === 'tidy').scrollIntoView({ block: 'center' })`); await sleep(200);
+    // The list is scrolled to the skill, and that is waited for: a page just opened is still laying itself out.
+    for (let i = 0; i < 40 && !(await ev(`(() => { const b = [...document.querySelectorAll('#right button.it.opens')].find((x) => x.querySelector('.nm').textContent === 'tidy'); if (b) b.scrollIntoView({ block: 'center' }); return scrollY > 100; })()`)); i++) await sleep(100);
     const from = await ev(seen); await ev(openTidy); const open = await ev(seen);
     if (how === "button") { await picture("setup-open-390.png"); await ev(`document.querySelector('.pane .back').click()`); } else await ev(`history.back()`);
     for (let i = 0; i < 40 && await ev(`!!document.querySelector('.pane')`); i++) await sleep(100);
