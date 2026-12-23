@@ -488,6 +488,13 @@ const JS: &str = include_str!("page.js");
 /// The next look (`"page_look": "next"`): a page of its own over the same
 /// data and the same ways of sending, while it is tried.
 const NEXT_HTML: &str = include_str!("next.html");
+/// The React look (`"page_look": "react"`), a prototype: `web/` builds its two files into
+/// `web/dist/`, so cargo needs no Node. The next look stands beside it at `next`, where the page
+/// goes by itself when this one cannot be drawn (`react-start.js`).
+const REACT_HTML: &str = include_str!("react.html");
+const REACT_START_JS: &str = include_str!("react-start.js");
+const REACT_JS: &str = include_str!("../web/dist/react.js");
+const REACT_CSS: &str = include_str!("../web/dist/react.css");
 const HUB_HTML: &str = include_str!("hub.html");
 const HUB_JS: &str = include_str!("hub.js");
 const HUB_CSS: &str = include_str!("hub.css");
@@ -1229,33 +1236,30 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
             .write_all(format!("{head}Location: /{word}/\r\nContent-Length: 0\r\n\r\n").as_bytes());
     };
     let reader = &serving.reader;
+    let react = serving.look == Some("react");
+    // The React look has the next look beside it, to go back to.
+    let next = react || serving.look == Some("next");
     match rest {
-        "" if serving.look == Some("next") => send(stream, "200 OK", "text/html; charset=utf-8", NEXT_HTML),
-        "next.css" if serving.look == Some("next") => {
-            send(stream, "200 OK", "text/css; charset=utf-8", NEXT_CSS)
-        }
-        "next.js" if serving.look == Some("next") => {
-            send(stream, "200 OK", "text/javascript; charset=utf-8", NEXT_JS)
-        }
-        "tokens.css" if serving.look == Some("next") || serving.hub => {
-            send(stream, "200 OK", "text/css; charset=utf-8", TOKENS_CSS)
-        }
+        "" if react => send(stream, "200 OK", "text/html; charset=utf-8", REACT_HTML),
+        "react-start.js" if react => send(stream, "200 OK", "text/javascript; charset=utf-8", REACT_START_JS),
+        "react.js" if react => send(stream, "200 OK", "text/javascript; charset=utf-8", REACT_JS),
+        "react.css" if react => send(stream, "200 OK", "text/css; charset=utf-8", REACT_CSS),
+        "" | "next" if next => send(stream, "200 OK", "text/html; charset=utf-8", NEXT_HTML),
+        "next.css" if next => send(stream, "200 OK", "text/css; charset=utf-8", NEXT_CSS),
+        "next.js" if next => send(stream, "200 OK", "text/javascript; charset=utf-8", NEXT_JS),
+        "tokens.css" if next || serving.hub => send(stream, "200 OK", "text/css; charset=utf-8", TOKENS_CSS),
         // The signs and shapes both the next look and the hub draw with.
-        "signs.js" if serving.look == Some("next") || serving.hub => {
+        "signs.js" if next || serving.hub => {
             send(stream, "200 OK", "text/javascript; charset=utf-8", SIGNS_JS)
         }
-        "gnome-tile.txt" if serving.look == Some("next") => {
-            send(stream, "200 OK", "text/plain; charset=utf-8", NEXT_SPRITE)
-        }
-        scene if serving.look == Some("next") && scene.starts_with("scene/") => {
+        "gnome-tile.txt" if next => send(stream, "200 OK", "text/plain; charset=utf-8", NEXT_SPRITE),
+        scene if next && scene.starts_with("scene/") => {
             match SCENE.iter().find(|(name, _, _)| Some(*name) == scene.strip_prefix("scene/")) {
                 Some((_, kind, bytes)) => send_bytes(stream, kind, bytes),
                 None => refuse(stream, "404 Not Found", "There is no such file."),
             }
         }
-        "gnome-screen.txt" if serving.look == Some("next") => {
-            send(stream, "200 OK", "text/plain; charset=utf-8", NEXT_SPRITE_SCREEN)
-        }
+        "gnome-screen.txt" if next => send(stream, "200 OK", "text/plain; charset=utf-8", NEXT_SPRITE_SCREEN),
         "" => send(stream, "200 OK", "text/html; charset=utf-8", HTML),
         "page.css" => send(stream, "200 OK", "text/css; charset=utf-8", CSS),
         // The agent hub, only when the settings turn it on.
@@ -3043,6 +3047,24 @@ mod tests {
         // The teams answer names the agents found, with nothing run.
         let teams = get(new, "/teams");
         assert!(teams.contains("\"agents\""), "{teams}");
+    }
+
+    #[test]
+    fn the_react_look_has_the_next_look_beside_it_to_go_back_to() {
+        let (_p, reader) = channel();
+        let served = serve(reader, 0, None, Ways { look: Some("react"), ..Ways::default() }).unwrap();
+        let word: &'static str = Box::leak(word_now(&served.word).into_boxed_str());
+        let at = At { address: served.address, word };
+        let page = get(at, "/");
+        // Each file the page names is served.
+        let files = ["tokens.css", "react.css", "react-start.js", "signs.js", "react.js"];
+        for file in files {
+            assert!(page.contains(&format!("\"{file}\"")), "{file}: {page}");
+            assert!(get(at, &format!("/{file}")).starts_with("HTTP/1.1 200"), "{file}");
+        }
+        let next = get(at, "/next");
+        assert!(next.contains("next.js") && !next.contains("react.js"), "{next}");
+        assert!(get(at, "/next.js").starts_with("HTTP/1.1 200"));
     }
 
     #[test]

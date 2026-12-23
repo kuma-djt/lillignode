@@ -41,7 +41,7 @@ const readers = {
     .concat(all(t, /action == "([a-z-]+)"/g)),
   says: (t) => all(t, /=> "([a-z-]+)"/g, /\(\s*"([a-z-]+)", (?:Some|None)/g),
   gets: (t) => all(t.slice(t.indexOf("match rest {")), route).concat(all(t, /starts_with\("(\w+\/)"\)/g)).map((n) => n || "./"),
-  posts: (t) => all(t.slice(0, t.indexOf("match rest {")), /Some\("(\w+)"\)/g),
+  posts: (t) => all(t.slice(0, t.indexOf("let Some(rest) = rest else")), /Some\("(\w+)"\)/g),
   args: (t) => all(t, /"name": "(\w+)"/g, /^\s+"(\w+)": \{ ?"type"/gm, /"(\w+)": \{ "type"/g, /^\s+"(\w+)": \{$/gm)
     .filter((n) => !["inputSchema", "properties", "items"].includes(n)),
 };

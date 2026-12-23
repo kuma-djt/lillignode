@@ -1,0 +1,67 @@
+// What the page knows, from Lillignode: the state, each agent's last screen, and whether it still answers.
+// The page reads it with `subscribe` and `get`, asks for one agent's screen with `show`, and acts with `send`.
+// The names of the fields are listed in docs/page-interface.md.
+
+// `next`, with every part that did not change taken from `was`: what drew that part is not drawn again.
+export function kept(was, next) {
+  if (was === next || !was || !next || typeof was !== "object" || typeof next !== "object") return next;
+  if (Array.isArray(was) !== Array.isArray(next)) return next;
+  const names = Object.keys(next);
+  let same = names.length === Object.keys(was).length;
+  const out = Array.isArray(next) ? [] : {};
+  for (const n of names) {
+    out[n] = kept(was[n], next[n]);
+    if (out[n] !== was[n]) same = false;
+  }
+  return same ? was : out;
+}
+
+const NO_ANSWER = "No answer from Lillignode, so it is not known whether this was sent. Look at the agent's screen before sending it again.";
+const AGAIN_AFTER = 2000;
+
+export function lillignode() {
+  let now = { state: null, screens: {}, lostAt: null };
+  let stream = null, asked = null, lastEvent = 0;
+  const readers = new Set();
+  const tell = (change) => { now = { ...now, ...change }; for (const r of readers) r(); };
+
+  function heard(message) {
+    if (!message.state) { if (now.lostAt !== null) tell({ lostAt: null }); return; }
+    const again = now.state && now.state.run !== message.state.run;
+    if (again) lastEvent = 0;
+    const { screen, ...state } = message.state;
+    for (const e of state.events) lastEvent = Math.max(lastEvent, e.n);
+    const screens = again ? {} : now.screens;
+    if (!screen) return tell({ state: kept(now.state, state), screens, lostAt: null });
+    const was = screens[screen.key];
+    // The history is sent only when it changed: until then, the one sent last.
+    if (!screen.history && was && was.history) { screen.history = was.history; screen.history_n = was.history_n; }
+    tell({ state: kept(now.state, state), screens: { ...screens, [screen.key]: kept(was, screen) }, lostAt: null });
+  }
+  function listen() {
+    if (stream) stream.close();
+    const mine = stream = new EventSource("stream?after=" + lastEvent + (now.state ? "&run=" + now.state.run : "") + (asked === null ? "" : "&agent=" + asked));
+    const lost = () => {
+      if (stream !== mine) return;
+      mine.close();
+      if (now.lostAt === null) tell({ lostAt: Date.now() });
+      setTimeout(() => { if (stream === mine) listen(); }, AGAIN_AFTER);
+    };
+    mine.addEventListener("state", (e) => { if (stream === mine) heard(JSON.parse(e.data)); });
+    mine.addEventListener("ended", lost);
+    mine.onerror = lost;
+  }
+  listen();
+
+  return {
+    get: () => now,
+    subscribe: (reader) => { readers.add(reader); return () => readers.delete(reader); },
+    show: (key) => { if (key !== asked) { asked = key; listen(); } },
+    // Answers {outcome, words}: "sent", "ask" (send again with `agreed` once the person said yes) or "refused".
+    send: (agent, what) => fetch("send", {
+      method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ token: now.state.typing, run: now.state.run, agent, text: "", agreed: false, ...what }),
+      signal: AbortSignal.timeout(10000),
+    }).then((r) => (r.ok ? r.json() : r.text().then((words) => ({ outcome: "refused", words })))).catch(() => ({ outcome: "refused", words: NO_ANSWER })),
+  };
+}

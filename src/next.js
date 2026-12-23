@@ -3924,6 +3924,15 @@
   }
   function draw() { drawHeader(); drawSide(); drawConversation(); drawTiles(); drawBoard(); drawTabs(); say(); }
 
+  // Sent here by the React look, which could not be drawn (react-start.js): said once.
+  const wentBack = sessionStorage.getItem("lillignode.went-back");
+  if (wentBack !== null) {
+    sessionStorage.removeItem("lillignode.went-back");
+    const bar = h("div", "lost", "The React page could not be drawn (" + wentBack + "), so this is the page before it. Your agents and settings were not changed. ");
+    bar.id = "went-back"; bar.append(btn("OK", "qui", () => bar.remove()));
+    $("lost").before(bar);
+  }
+
   // Over the page: a record and the "?" sheet come in and go out. Home and a project, and on a phone the
   // list, an agent and the Board, fade in as each takes the other's place.
   flow.over($("review")); flow.over($("help"));

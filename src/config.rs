@@ -257,7 +257,8 @@ pub struct Config {
 }
 
 /// The page's looks. "Next", the 0.4 look on a page of its own, unless the
-/// settings name another; the other four are the 0.3 page, styled four ways.
+/// settings name another. `React` is a try-out of a page in React; the other
+/// four are the 0.3 page, styled four ways.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum PageLook {
     Plain,
@@ -266,6 +267,7 @@ pub enum PageLook {
     Bold,
     #[default]
     Next,
+    React,
 }
 
 impl Config {
@@ -633,8 +635,9 @@ fn parse(text: &str) -> Result<Config, String> {
         Some("cards") => PageLook::Cards,
         Some("bold") => PageLook::Bold,
         None | Some("next") => PageLook::Next,
+        Some("react") => PageLook::React,
         Some(_) => return Err(
-            "give \"page_look\" one of \"plain\", \"soft\", \"cards\", \"bold\" or \"next\", or take it out"
+            "give \"page_look\" one of \"plain\", \"soft\", \"cards\", \"bold\", \"next\" or \"react\", or take it out"
                 .to_string(),
         ),
     };
@@ -966,6 +969,7 @@ mod tests {
         assert_eq!(parse(r#"{"page_look": "cards"}"#).unwrap().page_look, PageLook::Cards);
         assert_eq!(parse(r#"{"page_look": "plain"}"#).unwrap().page_look, PageLook::Plain);
         assert_eq!(parse(r#"{"page_look": "soft"}"#).unwrap().page_look, PageLook::Soft);
+        assert_eq!(parse(r#"{"page_look": "react"}"#).unwrap().page_look, PageLook::React);
         assert!(parse(r#"{"page_look": "neon"}"#).unwrap_err().contains("\"page_look\""));
     }
 

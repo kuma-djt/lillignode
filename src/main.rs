@@ -744,6 +744,7 @@ fn main() -> ExitCode {
             lillignode::config::PageLook::Cards => Some("cards"),
             lillignode::config::PageLook::Bold => Some("bold"),
             lillignode::config::PageLook::Next => Some("next"),
+            lillignode::config::PageLook::React => Some("react"),
         };
         let handing = app.config.handoffs.then(|| {
             let tx = tx.clone();
