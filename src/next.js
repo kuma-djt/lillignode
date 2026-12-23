@@ -2640,6 +2640,8 @@
     const sc = scene.into();
     start.classList.toggle("scene-full", !!sc);
     if (sc) start.append(sc, mid); else start.append(mid);
+    // Filled now it is on the page, before a frame is drawn: filled a moment later, the form jumps.
+    refreshForm(); drawGoLine();
   }
   // Where new projects go has not been said yet: the default is only a suggestion until it is.
   const homeUnchosen = () => !!(teams && teams.projects && teams.projects.chosen === false);
@@ -2660,7 +2662,6 @@
     const goBtn = h("button", "go", "→"); goBtn.type = "button"; goBtn.setAttribute("aria-label", "Make a project of this"); goBtn.addEventListener("click", go);
     inp.append(field, goBtn);
     out.push(inp, gl, hint);
-    setTimeout(drawGoLine, 0);
     // Starter sentences the person finishes in their own words.
     const starters = h("div", "starters");
     for (const w of ["Work in a folder on my computer…", "Fix the failing tests in…", "Review what changed in…", "Plan a new feature for…"]) {
@@ -2959,7 +2960,6 @@
     ui.why = h("p", "why"); ui.why.setAttribute("role", "status");
     form.append(acts, ui.why);
     out.push(form);
-    setTimeout(refreshForm, 0);
     return out;
   }
   function moreBody() {

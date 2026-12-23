@@ -70,5 +70,13 @@
     "with": "                let _ = NO_DAEMON;",
     "build": "cargo build --release --locked",
     "run": "cargo test --release --locked --lib codex_with_the_connector_starts_its_own_tools_where_it_can"
+  },
+  {
+    "proves": "samepic",
+    "file": "src/next.js",
+    "find": "    refreshForm(); drawGoLine();\n  }",
+    "with": "    setTimeout(refreshForm, 0); setTimeout(drawGoLine, 0);\n  }",
+    "build": "cargo build --release --locked",
+    "run": "node checks/page/next-check.mjs target/break samepic"
   }
 ]

@@ -1357,7 +1357,8 @@ await test("save1: one click on Save as setup, Add to crew or the lead's work op
 // already have" opens the typing, and the system's dialog (on the machine Lillignode runs on) opens only
 // on its own Browse press. The folder answer is stood in for and counted, so no real dialog opens.
 // The picture beside the form is the same one after an agent is added: drawn again, it blinks.
-await test("samepic: adding an agent to a new project does not draw the picture again", async () => {
+// The form is whole at once too: its place and its crew line filled a moment later, it jumps up and back.
+await test("samepic: adding an agent to a new project draws the form whole and does not draw the picture again", async () => {
   await ev(`(() => { for (const id of ['review', 'help']) { const e = document.getElementById(id); if (e) e.hidden = true; } document.getElementById('brand').click(); })()`);
   const r = await ev(`(async () => {
     const wait = (ms) => new Promise((d) => setTimeout(d, ms));
@@ -1369,12 +1370,14 @@ await test("samepic: adding an agent to a new project does not draw the picture 
     const plus = await until(() => st.querySelector('.f-more .stepper button:last-child'));
     const pic = await until(() => st.querySelector('.scene')), still = pic && pic.querySelector('img');
     out.form = !!plus; out.picture = !!pic;
-    if (plus) plus.click(); await wait(100);
+    if (plus) plus.click();
+    out.whole = !!st.querySelector('.f-where').childElementCount && /Starts/.test(st.querySelector('.f-starts').textContent);
+    await wait(100);
     out.same = st.querySelector('.scene') === pic && !!still && still.isConnected;
     out.count = Number((st.querySelector('.f-more .stepper .n') || {}).textContent);
     const back = [...st.querySelectorAll('button')].find((x) => /Projects$/.test(x.textContent.trim())); if (back) back.click(); await wait(300);
     return out; })()`);
-  return [r.form && r.picture && r.same && r.count >= 1, JSON.stringify(r)];
+  return [r.form && r.picture && r.same && r.whole && r.count >= 1, JSON.stringify(r)];
 });
 await test("typed: a folder you already have is typed in full; the dialog opens only on Browse", async () => {
   await ev(`(() => { for (const id of ['review', 'help']) { const e = document.getElementById(id); if (e) e.hidden = true; } document.getElementById('brand').click(); })()`); await sleep(1000);
