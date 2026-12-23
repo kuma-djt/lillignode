@@ -1,8 +1,22 @@
-// Where the pane stands and how wide the rail is, kept in this browser.
-const KEY = "lillignode.layout";
-export const PLACES = ["fill", "left", "right", "top", "bottom"];
-export const LEAST = 0.28, MOST = 0.72;
-export const FIRST = { v: 1, place: "fill", share: 0.55, folded: false };
+// How the panes share the work area, and where the agents' list stands. Kept in this browser.
+//
+// The work area is a tree. A leaf is a pane, {pane, agent}: `pane` is its own number and `agent` whose it is,
+// or null for free room. A split is {dir, share, a, b}: `a` stands left of `b` ("row") or over it ("col"), and
+// takes `share` of the two. Everything here takes a tree and gives a new one.
+const KEY = "lillignode.panes";
+export const SIDES = ["fill", "left", "right", "top", "bottom"];
+export const LEAST = 0.15, MOST = 0.85;
+// Each pane reads its agent on a stream of its own, and a browser opens six connections to one address.
+export const MOST_PANES = 4;
+export const FIRST = { v: 1, top: false, folded: false, tree: { pane: 1, agent: null } };
+
+// An agent's own name for the layout: its number is new at each start of Lillignode, its folder and name are not.
+export const idOf = (a) => a.folder_path + "/" + a.name;
+
+export const leaves = (t) => (t.pane ? [t] : [...leaves(t.a), ...leaves(t.b)]);
+const valid = (t) => (t.pane
+  ? Number.isInteger(t.pane) && (t.agent === null || typeof t.agent === "string")
+  : ["row", "col"].includes(t.dir) && t.share >= LEAST && t.share <= MOST && valid(t.a) && valid(t.b));
 
 // A layout that cannot be read is dropped: the first one is used, and the page says so once.
 export function readLayout() {
@@ -11,7 +25,8 @@ export function readLayout() {
   if (text === null) return { layout: FIRST, dropped: false };
   try {
     const l = JSON.parse(text);
-    if (l.v === 1 && PLACES.includes(l.place) && l.share >= LEAST && l.share <= MOST && typeof l.folded === "boolean") return { layout: l, dropped: false };
+    const panes = valid(l.tree) && leaves(l.tree).map((p) => p.pane);
+    if (l.v === 1 && panes && panes.length <= MOST_PANES && new Set(panes).size === panes.length) return { layout: l, dropped: false };
   } catch { /* said below */ }
   keepLayout(FIRST);
   return { layout: FIRST, dropped: true };
@@ -20,18 +35,73 @@ export function keepLayout(layout) {
   try { localStorage.setItem(KEY, JSON.stringify(layout)); } catch { /* kept until the page closes */ }
 }
 
-// The place under a point of the work area: near an edge, that side; else all of it; outside it, none.
+// The tree with `f(leaf)` in place of one pane. Where that is null the pane goes, and its neighbour takes the room.
+function edit(t, pane, f) {
+  if (t.pane) return t.pane === pane ? f(t) : t;
+  const a = edit(t.a, pane, f), b = edit(t.b, pane, f);
+  return a && b ? { ...t, a, b } : a || b;
+}
+const beside = (t, side, added) => {
+  const first = side === "left" || side === "top";
+  return { dir: side === "left" || side === "right" ? "row" : "col", share: 0.5, a: first ? added : t, b: first ? t : added };
+};
+const unused = (tree) => Math.max(...leaves(tree).map((l) => l.pane)) + 1;
+
+export const close = (tree, pane) => edit(tree, pane, () => null);
+export const showIn = (tree, pane, agent) => edit(tree, pane, (l) => ({ ...l, agent }));
+// Free room to the right of a pane, or the free room there already is.
+export function makeRoom(tree, pane) {
+  const free = leaves(tree).find((l) => l.agent === null), room = { pane: unused(tree), agent: null };
+  return free ? { tree, pane: free.pane } : { tree: edit(tree, pane, (l) => beside(l, "right", room)), pane: room.pane };
+}
+
+// The pane that `what` ({pane} or {agent}) already has.
+export const held = (tree, what) => leaves(tree).find((l) => (what.pane ? l.pane === what.pane : l.agent === what.agent));
+
+// Puts a pane, or an agent that has none yet, at a side of the pane `to`, or of the whole work area when `to`
+// is 0. "fill" is the middle: two panes change places, an agent is shown there, and free room is taken up.
+export function put(tree, what, to, side) {
+  const here = held(tree, what), there = leaves(tree).find((l) => l.pane === to);
+  const moved = here || { pane: unused(tree), agent: what.agent };
+  let next;
+  if (side === "fill") {
+    if (here === there) next = tree;
+    else if (!here) next = showIn(tree, to, what.agent);
+    else if (there.agent === null) next = edit(close(tree, here.pane), to, () => here);
+    else { const swap = (t) => (t.pane ? (t === here ? there : t === there ? here : t) : { ...t, a: swap(t.a), b: swap(t.b) }); next = swap(tree); }
+    return { tree: next, pane: here ? here.pane : to };
+  }
+  // Beside itself: the pane goes to that side of its own room, and the rest is free.
+  if (here && here === there) next = edit(tree, to, () => beside({ pane: unused(tree), agent: null }, side, here));
+  else {
+    const rest = here ? close(tree, here.pane) : tree;
+    next = there ? edit(rest, to, (l) => beside(l, side, moved)) : beside(rest, side, moved);
+  }
+  return { tree: next, pane: moved.pane };
+}
+
+export function setShare(t, path, share) {
+  return path ? { ...t, [path[0]]: setShare(t[path[0]], path.slice(1), share) } : { ...t, share };
+}
+
+// Every pane's and every divider's box, as parts of the work area.
+export function boxes(t, box = { x: 0, y: 0, w: 1, h: 1 }, path = "") {
+  if (t.pane) return { panes: [{ ...t, box }], dividers: [] };
+  const row = t.dir === "row", w = row ? box.w * t.share : box.w, h = row ? box.h : box.h * t.share;
+  const a = boxes(t.a, { ...box, w, h }, path + "a");
+  const b = boxes(t.b, row ? { ...box, x: box.x + w, w: box.w - w } : { ...box, y: box.y + h, h: box.h - h }, path + "b");
+  return { panes: [...a.panes, ...b.panes], dividers: [{ path, dir: t.dir, share: t.share, box }, ...a.dividers, ...b.dividers] };
+}
+// The half of a box at one side, or all of it.
+export const half = ({ x, y, w, h }, side) => ({
+  fill: { x, y, w, h }, left: { x, y, w: w / 2, h }, right: { x: x + w / 2, y, w: w / 2, h }, top: { x, y, w, h: h / 2 }, bottom: { x, y: y + h / 2, w, h: h / 2 },
+}[side]);
+
+// Which side of a rectangle a point is near; its middle is "fill".
 const EDGE = 0.24;
-export function placeAt(area, x, y) {
-  const across = (x - area.left) / area.width, down = (y - area.top) / area.height;
-  if (across < 0 || across > 1 || down < 0 || down > 1) return null;
+export function sideAt(r, x, y) {
+  const across = (x - r.left) / r.width, down = (y - r.top) / r.height;
   const near = { left: across, right: 1 - across, top: down, bottom: 1 - down };
   const side = Object.keys(near).reduce((a, b) => (near[b] < near[a] ? b : a));
   return near[side] < EDGE ? side : "fill";
-}
-
-// How far in from each side of the work area a place stands, as CSS: top, right, bottom, left.
-export function insets(place, share) {
-  const rest = (1 - share) * 100 + "%";
-  return { fill: "0 0 0 0", left: `0 ${rest} 0 0`, right: `0 0 0 ${rest}`, top: `0 0 ${rest} 0`, bottom: `${rest} 0 0 0` }[place];
 }

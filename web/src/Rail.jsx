@@ -1,12 +1,18 @@
+import { useDraggable } from "@dnd-kit/core";
 import { memo, useCallback, useMemo, useState } from "react";
+import { idOf } from "./layout.js";
 import { crews, Drawn, isHelper, MARK, Node, progOf, stateOf, WORD } from "./signs.jsx";
 
-const Row = memo(({ agent, helper, on, choose, tip }) => {
+const Icon = ({ d }) => <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="1.75" y="2.5" width="12.5" height="11" rx="2" /><path d={d} /></svg>;
+
+const Row = memo(({ agent, helper, on, seen, choose, tip }) => {
+  // Dragged by the pointer only: Enter and Space choose it.
+  const { setNodeRef, listeners, isDragging } = useDraggable({ id: idOf(agent) });
   const state = stateOf(agent);
   const words = state === "need" && agent.needs ? "Needs you: " + agent.needs : WORD[state];
   return (
-    <button type="button" className={"row" + (on ? " on" : "") + (helper ? " helper" : "")} aria-current={on || undefined} data-agent={agent.name}
-      aria-label={agent.name + (helper ? ", helper of " + agent.helper_of : "") + (agent.lead ? ", the lead" : "") + ", " + agent.folder + ": " + words} onClick={() => choose(agent.key)}
+    <button type="button" ref={setNodeRef} className={"row" + (on ? " on" : seen ? " seen" : "") + (isDragging ? " taken" : "") + (helper ? " helper" : "")} aria-current={on || undefined} data-agent={agent.name} data-key={agent.key}
+      aria-label={agent.name + (helper ? ", helper of " + agent.helper_of : "") + (agent.lead ? ", the lead" : "") + ", " + agent.folder + ": " + words} onClick={() => choose(idOf(agent))} onPointerDown={(e) => { tip(null); listeners.onPointerDown(e); }}
       onPointerEnter={(e) => tip(e.currentTarget, agent.name, words)} onPointerLeave={() => tip(null)}
       onFocus={(e) => tip(e.currentTarget, agent.name, words)} onBlur={() => tip(null)}>
       <Node state={state} shape={progOf(agent)} small={helper} lead={agent.lead} />
@@ -18,32 +24,38 @@ const Row = memo(({ agent, helper, on, choose, tip }) => {
   );
 });
 
-// The left rail. Folded or not, each node stands in the same place: only the names come and go.
-export const Rail = memo(({ agents, shown, choose, folded, fold }) => {
+// The agents, on the left side or as tabs along the top. Folded or not, on the side each node stands in the
+// same place: only the names come and go.
+export const Rail = memo(({ agents, front, shown, choose, folded, fold, top, lift }) => {
   const projects = useMemo(() => crews(agents), [agents]);
   const [said, setSaid] = useState(null);
   const tip = useCallback((el, name, words) => {
     if (!el) return setSaid(null);
     const at = el.getBoundingClientRect();
-    setSaid({ name, words, top: at.top + at.height / 2, left: at.right + 8 });
-  }, []);
+    setSaid({ name, words, style: top ? { top: at.bottom + 6, left: at.left } : { top: at.top + at.height / 2, left: at.right + 8 } });
+  }, [top]);
+  const seen = shown.split(",");
   const asking = agents.filter((a) => stateOf(a) === "need").length;
   return (
     <nav className={"rail" + (folded ? " folded" : "")} aria-label="Agents">
       <div className="mark"><Drawn className="logo" svg={MARK} /><span className="names">Lillignode</span></div>
-      <div className="list" onScroll={() => setSaid(null)}>
+      <div className="list" onScroll={() => setSaid(null)} onWheel={(e) => { if (top) e.currentTarget.scrollLeft += e.deltaY; }}>
         {projects.map((p) => (
           <section key={p.path} aria-label={p.name}>
             <h2 title={p.path}><span className="names">{p.name}</span></h2>
-            {p.rows.map((a) => <Row key={a.key} agent={a} helper={isHelper(a, p.all)} on={a.key === shown} choose={choose} tip={tip} />)}
+            {p.rows.map((a) => <Row key={a.key} agent={a} helper={isHelper(a, p.all)} on={idOf(a) === front} seen={seen.includes(String(a.key))} choose={choose} tip={tip} />)}
           </section>
         ))}
       </div>
-      <button type="button" className="fold" onClick={() => { setSaid(null); fold(); }} aria-expanded={!folded} aria-label={folded ? "Show the names" : "Fold to the signs"}>
-        <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="1.75" y="2.5" width="12.5" height="11" rx="2" /><path d="M6 2.5v11" /></svg>
-        <span className="names">Fold</span>
-      </button>
-      {folded && said && <div className="tip" style={{ top: said.top, left: said.left }} role="presentation"><b>{said.name}</b>{said.words}</div>}
+      <div className="foot">
+        <button type="button" className="fold" onClick={() => { setSaid(null); lift(); }} aria-label={top ? "Move the agents to the side" : "Move the agents to the top"} title={top ? "Move the agents to the side" : "Move the agents to the top"}>
+          <Icon d={top ? "M6 2.5v11" : "M1.75 6h12.5"} /><span className="names">{top ? "To the side" : "To the top"}</span>
+        </button>
+        <button type="button" className="fold" onClick={() => { setSaid(null); fold(); }} aria-expanded={!folded} aria-label={folded ? "Show the names" : "Fold to the signs"} title={folded ? "Show the names" : "Fold to the signs"}>
+          <Icon d={folded ? "M6 5.5 8.5 8 6 10.5" : "M9.5 5.5 7 8l2.5 2.5"} /><span className="names">Fold</span>
+        </button>
+      </div>
+      {(folded || top) && said && <div className="tip" style={said.style} role="presentation"><b>{said.name}</b>{said.words}</div>}
       <div className="sr" role="status">{asking ? asking + (asking === 1 ? " agent needs you" : " agents need you") : ""}</div>
     </nav>
   );

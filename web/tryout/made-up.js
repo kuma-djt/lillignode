@@ -20,7 +20,7 @@ const question = ({ text, context, choices }, n) => ({
 });
 
 export function madeUp() {
-  let made = 0, asks = 0, shown = 1, ticks = 0, at = 0;
+  let made = 0, asks = 0, shown = [], ticks = 0, at = 0;
   const agent = (name, folder, kind_name, model, state, more) => ({
     key: ++made, name, folder, folder_path: "~/" + folder, label: `${name} (${folder})`, kind_name, vendor: MAKER[kind_name] || null, model, model_name: model,
     running: true, front: made === 1, lead: false, helper_of: null, state, words: "", needs_you: false, needs: null, question: null, ...more,
@@ -41,11 +41,11 @@ export function madeUp() {
     [5, [line("> Write the page on returns.", { b: 1 }), [], line("Wrote handbook/returns.md: 6 short sections, 410 words.", GREEN), line("I left the refund time blank. I could not find it anywhere.")]],
     [6, [line("checking 212 links", DIM), line("212 of 212 answered", GREEN), line("next look in one hour", DIM)]],
   ]);
-  const screens = () => {
-    const lines = [...wrote.get(shown)], one = agents.find((a) => a.key === shown);
-    if (one.state === "working") lines.push([], [{ t: SPIN[ticks % 10] + " ", fg: 6 }, { t: "Working", d: 1 }]);
-    return { ...now.screens, [shown]: { key: shown, lines, cursor: null, history: null } };
-  };
+  const screens = () => Object.fromEntries(shown.map((key) => {
+    const lines = [...wrote.get(key)];
+    if (agents.find((a) => a.key === key).state === "working") lines.push([], [{ t: SPIN[ticks % 10] + " ", fg: 6 }, { t: "Working", d: 1 }]);
+    return [key, { key, lines, cursor: null, history: null }];
+  }));
   let now = { state: null, screens: {}, lostAt: null };
   const readers = new Set();
   const tell = () => { now = { state: { run: "1", typing: "made up", kinds: KINDS, agents }, screens: screens(), lostAt: null }; for (const r of readers) r(); };
@@ -70,7 +70,7 @@ export function madeUp() {
   return {
     get: () => now,
     subscribe: (r) => { readers.add(r); return () => readers.delete(r); },
-    show: (key) => { shown = key; tell(); },
+    show: (keys) => { shown = keys; tell(); },
     send: (key, { text, answer }) => new Promise((done) => setTimeout(() => {
       const one = agents.find((a) => a.key === key);
       if (answer) {

@@ -1,5 +1,5 @@
-// Checks the React look ("page_look": "react") against the real Lillignode with stand-ins: the rail, the one
-// pane that can be dragged, and what happens when either goes wrong.
+// Checks the React look ("page_look": "react") against the real Lillignode with stand-ins: the agents' list, the
+// panes that can be dragged, and what happens when either goes wrong.
 //
 //   node checks/page/react-check.mjs <folder for pictures> [names of checks to run, by commas]
 //
@@ -91,7 +91,22 @@ const row = (page, name) => page.locator(`[data-agent="${name}"]`);
 const signOf = (page, name) => page.locator(`[data-agent="${name}"] .node`).getAttribute("data-state");
 const box = (page, what) => page.locator(what).first().boundingBox();
 const settled = (page) => page.waitForFunction(() => !document.getAnimations().some((a) => a.effect.getTiming().iterations !== Infinity));
-const place = (page) => page.locator(".area").getAttribute("class").then((c) => c.match(/at-(\w+)/)[1]);
+// Which side of the work area the first pane stands at, by its box; "fill" is all of it.
+const place = async (page) => {
+  const p = await box(page, ".pane"), w = await box(page, "main > .area");
+  const [left, right, top, bottom] = [near(p.x, w.x, 6), near(p.x + p.width, w.x + w.width, 6), near(p.y, w.y, 6), near(p.y + p.height, w.y + w.height, 6)];
+  return left && right && top && bottom ? "fill" : left && top && bottom ? "left" : right && top && bottom ? "right" : top && left && right ? "top" : bottom && left && right ? "bottom" : "elsewhere";
+};
+const fill = async (page) => { await page.locator('.pane [aria-label="Fill the window"]').first().click(); await settled(page); };
+// Who has a pane, by its name, with its box.
+const panes = (page) => page.locator(".pane").evaluateAll((l) => Object.fromEntries(l.map((e) => { const r = e.getBoundingClientRect(); return [e.querySelector("h1").textContent, { x: r.x, y: r.y, w: r.width, h: r.height }]; })));
+// Takes something and puts it down at a point, given as parts of the work area.
+async function bring(page, what, across, down) {
+  const from = await what.boundingBox(), work = await box(page, ".area");
+  await page.mouse.move(from.x + 14, from.y + 12); await page.mouse.down();
+  await page.mouse.move(work.x + work.width * across, work.y + work.height * down, { steps: 10 }); await sleep(60);
+  await page.mouse.up(); await settled(page);
+}
 const shot = (page, name) => page.screenshot({ path: join(pictures, name + ".png") });
 const near = (a, b, by = 2) => Math.abs(a - b) <= by;
 // Takes the pane by its header and moves it over a point of the work area, given as parts of it.
@@ -121,12 +136,12 @@ const checks = {
   async fold() {
     const nodes = () => page.locator(".node").evaluateAll((l) => l.map((e) => { const r = e.getBoundingClientRect(); return [r.x, r.y]; }));
     const was = await nodes(), wide = await box(page, ".pane");
-    await page.click(".fold"); await settled(page);
+    await page.click("[aria-expanded]"); await settled(page);
     const now = await nodes(), wider = await box(page, ".pane");
     await row(page, "tests").hover(); await page.waitForSelector(".tip"); await settled(page);
     await shot(page, "rail-folded");
     const tip = await page.locator(".tip").innerText();
-    await page.click(".fold"); await settled(page);
+    await page.click("[aria-expanded]"); await settled(page);
     return [JSON.stringify(was) === JSON.stringify(now) && wider.width > wide.width + 150 && /tests/.test(tip), `nodes stayed: ${JSON.stringify(was) === JSON.stringify(now)}, pane ${wide.width} to ${wider.width}, tip "${tip.replace(/\n/g, " ")}"`];
   },
   async choose() {
@@ -138,18 +153,16 @@ const checks = {
   // Every place, by the pointer: the pane lands there, and stays there after a reload.
   async drag() {
     const got = [];
-    for (const [to, x, y] of [["right", 0.96, 0.5], ["bottom", 0.5, 0.95], ["top", 0.5, 0.05], ["left", 0.04, 0.5]]) {
+    for (const [to, x, y] of [["right", 0.96, 0.5], ["bottom", 0.5, 0.95], ["top", 0.5, 0.05], ["left", 0.03, 0.5]]) {
       await carry(page, x, y);
       if (to === "right") { await sleep(250); await shot(page, "dragging"); }
       await page.mouse.up(); await settled(page);
-      const p = await box(page, ".pane"), w = await box(page, ".area");
-      const side = { right: near(p.x + p.width, w.x + w.width) && p.x > w.x + 50, left: near(p.x, w.x) && p.width < w.width - 50, top: near(p.y, w.y) && p.height < w.height - 50, bottom: near(p.y + p.height, w.y + w.height) && p.y > w.y + 50 }[to];
-      got.push(to + ":" + (await place(page) === to && side));
+      got.push(to + ":" + (await place(page) === to));
     }
     await page.reload(); await ready(page);
     got.push("kept:" + (await place(page) === "left"));
     await shot(page, "docked-left");
-    await page.click("text=Fill the window"); await settled(page);
+    await fill(page);
     got.push("fill:" + (await place(page) === "fill"));
     return [!got.some((g) => g.endsWith("false")), got.join(" ")];
   },
@@ -162,7 +175,7 @@ const checks = {
     const path = await page.evaluate(() => window.path_), end = path.at(-1);
     const off = path.map((p) => Math.hypot(p[0] - end[0], p[1] - end[1]));
     const start = Math.hypot(path[0][0] - held.x, path[0][1] - held.y), back = off.filter((d, i) => i && d > off[i - 1] + 1).length;
-    await page.click("text=Fill the window"); await settled(page);
+    await fill(page);
     const inside = held.x + held.width < 1280 + 230;
     return [start < off[0] / 2 + 5 && back === 0 && Math.abs(path[0][2] - held.width) < 160 && inside, `let go at ${Math.round(held.x)}, first frame at ${Math.round(path[0][0])}, end ${Math.round(end[0])}, steps away from it: ${back}`];
   },
@@ -184,14 +197,17 @@ const checks = {
     await settled(page);
     const right = await place(page);
     await page.focus(".divider");
-    const was = await box(page, ".pane");
+    const was = await box(page, ".pane"), d = await box(page, ".divider");
     await press("ArrowLeft"); await settled(page);
     const now = await box(page, ".pane");
     await page.focus(".grip");
     for (const k of ["Space", "ArrowLeft", "Space"]) await press(k);
     await settled(page);
-    const fill = await place(page);
-    return [right === "right" && fill === "fill" && now.width > was.width + 10, `right: ${right}, wider by ${Math.round(now.width - was.width)}, back: ${fill}`];
+    const left = await place(page);
+    await fill(page);
+    // The divider stands in the gap between the two, at its middle.
+    const gap = d.x + d.width / 2 - (was.x - 4);
+    return [right === "right" && left === "left" && near(gap, 0) && now.width > was.width + 10, `right: ${right}, wider by ${Math.round(now.width - was.width)}, then ${left}, the divider ${gap.toFixed(1)} px off the gap`];
   },
   async divider() {
     await carry(page, 0.04, 0.5); await page.mouse.up(); await settled(page);
@@ -200,7 +216,7 @@ const checks = {
     await sleep(100);
     await page.reload(); await ready(page);
     const now = await box(page, ".pane"); // kept, too
-    await page.click("text=Fill the window"); await settled(page);
+    await fill(page);
     return [near(was.width - now.width, 154, 8), `narrower by ${Math.round(was.width - now.width)} of 154`];
   },
   // A question is answered with its own options, in the agent's own screen; then it no longer needs you.
@@ -225,10 +241,23 @@ const checks = {
     const said = await page.locator(".said").innerText();
     return [/\w/.test(said) && other === "" && kept === "half a thought" && await page.inputValue(".message textarea") === "", "its words stay with their agent, and reach it; then the page says: " + said];
   },
+  // The statuses that changed while the checks above ran, and the frames while the pane is dragged with the
+  // agent in front redrawing ten times a second. Printed: no number is set to pass yet.
+  async speed() {
+    await row(page, "checkout").click(); await sleep(400);
+    await page.evaluate(() => { window.frames_ = []; let last = performance.now(); const tick = (t) => { window.frames_.push(t - last); last = t; window.going = requestAnimationFrame(tick); }; window.going = requestAnimationFrame(tick); });
+    await carry(page, 0.9, 0.5, 5);
+    for (let i = 0; i < 90; i++) { const w = await box(page, ".area"); await page.mouse.move(w.x + w.width * (0.5 + 0.45 * Math.cos(i / 8)), w.y + w.height * (0.5 + 0.4 * Math.sin(i / 8))); }
+    const f = (await page.evaluate(() => { cancelAnimationFrame(window.going); return window.frames_; })).slice(2).sort((a, b) => a - b);
+    await page.keyboard.press("Escape"); await page.mouse.up(); await settled(page);
+    const part = (p) => f[Math.floor(f.length * p)].toFixed(1);
+    const waits = await page.evaluate(() => window.waits_);
+    return [waits.length > 0, `a status reached the rail in ${waits.map((w) => w.toFixed(1)).join(", ")} ms; frames while dragging: ${f.length}, middle ${part(0.5)} ms, 95 of 100 within ${part(0.95)} ms, longest ${f.at(-1).toFixed(1)} ms`];
+  },
   async layout() {
-    const p = await open(undefined, (q) => q.addInitScript(() => localStorage.setItem("lillignode.layout", "{\"v\":0")));
+    const p = await open(undefined, (q) => q.addInitScript(() => localStorage.setItem("lillignode.panes", "{\"v\":0")));
     await ready(p);
-    const words = await p.locator(".bar").innerText(), kept = JSON.parse(await p.evaluate(() => localStorage.getItem("lillignode.layout")));
+    const words = await p.locator(".bar").innerText(), kept = JSON.parse(await p.evaluate(() => localStorage.getItem("lillignode.panes")));
     const first = await place(p);
     await p.context().close();
     return [/could not be read/.test(words) && first === "fill" && kept.v === 1, words.replace(/\n/g, " ")];
@@ -246,26 +275,71 @@ const checks = {
     errors.length = before; // those were made on purpose
     return [got.every(([, there]) => there) && /did not load/.test(got[0][2]) && /made to stop/.test(got[1][2]), got.map((g) => g[2].replace(/\n/g, " ")).join(" | ")];
   },
+  // An agent dragged out of the list opens beside the one in front, and both screens go on being read.
+  async beside() {
+    await row(page, "planner").click(); await settled(page);
+    await bring(page, row(page, "checkout"), 0.9, 0.5);
+    const two = await panes(page);
+    const of = (n) => page.locator(".pane", { has: page.locator(`h1:text-is("${n}")`) }).locator(".screen pre");
+    await page.waitForFunction(() => [...document.querySelectorAll(".pane .screen pre")].every((e) => e.querySelector(".line")), null, { timeout: 8000 });
+    const was = await of("checkout").innerText(); await sleep(700);
+    const moves = was !== await of("checkout").innerText();
+    await page.locator(".pane", { has: page.locator('h1:text-is("planner")') }).locator("textarea").fill("said beside");
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => [...document.querySelectorAll(".pane")].find((e) => e.querySelector("h1").textContent === "planner").querySelector("pre").textContent.includes("said beside"), null, { timeout: 8000 });
+    await shot(page, "beside");
+    return [Object.keys(two).sort().join() === "checkout,planner" && two.checkout.x > two.planner.x + two.planner.w && moves, `panes: ${Object.keys(two).join(", ")}; the working one still moves: ${moves}`];
+  },
+  // The middle of another pane: the two change places. An agent that has a pane comes to the front there.
+  async swap() {
+    const was = await panes(page);
+    await bring(page, page.locator(".pane", { has: page.locator('h1:text-is("planner")') }).locator("h1"), 0.75, 0.5);
+    const now = await panes(page);
+    await row(page, "checkout").click();
+    const front = await page.locator(".pane.front h1").innerText(), count = Object.keys(await panes(page)).length;
+    return [near(now.planner.x, was.checkout.x) && near(now.checkout.x, was.planner.x) && front === "checkout" && count === 2, `planner ${Math.round(was.planner.x)} to ${Math.round(now.planner.x)}, checkout ${Math.round(was.checkout.x)} to ${Math.round(now.checkout.x)}, in front: ${front}`];
+  },
+  // Room made by the button is taken by the next agent chosen. A fifth pane is not made: that agent is shown
+  // in a pane there is. Then all four are kept after a reload, and closed one by one.
+  async four() {
+    await page.locator('.pane.front [aria-label="Make room beside it"]').click(); await settled(page);
+    await row(page, "log").click(); await settled(page);
+    const three = Object.keys(await panes(page)).sort().join();
+    await bring(page, row(page, "writer"), 0.5, 0.995);
+    const four = await panes(page);
+    await shot(page, "four");
+    await bring(page, row(page, "tests"), 0.5, 0.995);
+    const still = Object.keys(await panes(page)).length;
+    const said = await panes(page); await page.reload(); await ready(page);
+    await page.waitForFunction(() => { const s = [...document.querySelectorAll(".pane .screen pre")]; return s.length === 4 && s.every((e) => e.querySelector(".line")); }, null, { timeout: 8000 });
+    const kept = JSON.stringify(said) === JSON.stringify(await panes(page));
+    const left = [];
+    while (await page.locator('[aria-label="Close this pane"]').count()) { await page.locator('[aria-label="Close this pane"]').first().click(); await settled(page); left.push(await page.locator(".pane").count()); }
+    const work = await box(page, ".area");
+    return [three === "checkout,log,planner" && Object.keys(four).length === 4 && four.writer.w > work.width - 12 && still === 4 && kept && left.join() === "3,2,1" && await place(page) === "fill", `three: ${three}; four, writer along the bottom: ${Math.round(four.writer.w)} of ${Math.round(work.width)}; after a fifth: ${still}; kept: ${kept}; closing leaves ${left.join(", ")}`];
+  },
+  // The list as tabs: every agent on one line over the panes, chosen and dragged from there, kept, and put back.
+  async tabs() {
+    await page.click('[aria-label="Move the agents to the top"]'); await settled(page);
+    const tabs = await page.locator("[data-agent]").evaluateAll((l) => l.map((e) => e.getBoundingClientRect().bottom)), work = await box(page, ".area");
+    await row(page, "planner").click(); await settled(page);
+    await bring(page, row(page, "log"), 0.1, 0.5);
+    const two = await panes(page);
+    await shot(page, "tabs");
+    await page.reload(); await ready(page);
+    const kept = await page.locator(".app.top").count() === 1;
+    await page.click('[aria-label="Move the agents to the side"]'); await settled(page);
+    const back = await box(page, "main"), over = await page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+    await fill(page);
+    return [tabs.length === 5 && tabs.every((b) => b <= work.y + 4) && work.x < 10 && two.log.x < two.planner.x && kept && back.x > 200 && over <= 0, `tabs over the panes: ${tabs.every((b) => b <= work.y + 4)}, log left of planner: ${two.log.x < two.planner.x}, kept: ${kept}, back at the side: ${back.x > 200}`];
+  },
   async phone() {
     const p = await open({ width: 390, height: 844 });
     await ready(p); await sleep(300);
     await shot(p, "phone");
-    const over = await p.evaluate(() => document.documentElement.scrollWidth - innerWidth);
+    const pane = await box(p, ".pane"), over = Math.max(0, pane.x + pane.width - 390, await p.evaluate(() => document.documentElement.scrollWidth - innerWidth));
     await p.context().close();
     return [over <= 0, "wider than the phone by " + over];
-  },
-  // The statuses that changed while the checks above ran, and the frames while the pane is dragged with the
-  // agent in front redrawing ten times a second. Printed: no number is set to pass yet.
-  async speed() {
-    await row(page, "checkout").click(); await sleep(400);
-    await page.evaluate(() => { window.frames_ = []; let last = performance.now(); const tick = (t) => { window.frames_.push(t - last); last = t; window.going = requestAnimationFrame(tick); }; window.going = requestAnimationFrame(tick); });
-    await carry(page, 0.9, 0.5, 5);
-    for (let i = 0; i < 90; i++) { const w = await box(page, ".area"); await page.mouse.move(w.x + w.width * (0.5 + 0.45 * Math.cos(i / 8)), w.y + w.height * (0.5 + 0.4 * Math.sin(i / 8))); }
-    const f = (await page.evaluate(() => { cancelAnimationFrame(window.going); return window.frames_; })).slice(2).sort((a, b) => a - b);
-    await page.keyboard.press("Escape"); await page.mouse.up(); await settled(page);
-    const part = (p) => f[Math.floor(f.length * p)].toFixed(1);
-    const waits = await page.evaluate(() => window.waits_);
-    return [waits.length > 0, `a status reached the rail in ${waits.map((w) => w.toFixed(1)).join(", ")} ms; frames while dragging: ${f.length}, middle ${part(0.5)} ms, 95 of 100 within ${part(0.95)} ms, longest ${f.at(-1).toFixed(1)} ms`];
   },
   async quiet() { return [errors.length === 0, errors.length ? errors.join(" | ") : "no error in the browser's console"]; },
 };

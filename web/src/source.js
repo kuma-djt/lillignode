@@ -1,5 +1,5 @@
 // What the page knows, from Lillignode: the state, each agent's last screen, and whether it still answers.
-// The page reads it with `subscribe` and `get`, asks for one agent's screen with `show`, and acts with `send`.
+// The page reads it with `subscribe` and `get`, asks for the screens it draws with `show`, and acts with `send`.
 // The names of the fields are listed in docs/page-interface.md.
 
 // `next`, with every part that did not change taken from `was`: what drew that part is not drawn again.
@@ -21,7 +21,9 @@ const AGAIN_AFTER = 2000;
 
 export function lillignode() {
   let now = { state: null, screens: {}, lostAt: null };
-  let stream = null, asked = null, lastEvent = 0;
+  let lastEvent = 0;
+  // One stream an agent shown, by its key; with none shown, one under null for the state alone.
+  const streams = new Map();
   const readers = new Set();
   const tell = (change) => { now = { ...now, ...change }; for (const r of readers) r(); };
 
@@ -29,34 +31,42 @@ export function lillignode() {
     if (!message.state) { if (now.lostAt !== null) tell({ lostAt: null }); return; }
     const again = now.state && now.state.run !== message.state.run;
     if (again) lastEvent = 0;
-    const { screen, ...state } = message.state;
-    for (const e of state.events) lastEvent = Math.max(lastEvent, e.n);
+    const { screen, ...news } = message.state;
+    // Each stream sends the state. One that lags behind another has only its screen read.
+    const late = now.state && !again && news.as_of < now.state.as_of;
+    const state = late ? now.state : kept(now.state, news);
+    for (const e of news.events) lastEvent = Math.max(lastEvent, e.n);
     const screens = again ? {} : now.screens;
-    if (!screen) return tell({ state: kept(now.state, state), screens, lostAt: null });
+    if (!screen) return tell({ state, screens, lostAt: null });
     const was = screens[screen.key];
     // The history is sent only when it changed: until then, the one sent last.
     if (!screen.history && was && was.history) { screen.history = was.history; screen.history_n = was.history_n; }
-    tell({ state: kept(now.state, state), screens: { ...screens, [screen.key]: kept(was, screen) }, lostAt: null });
+    tell({ state, screens: { ...screens, [screen.key]: kept(was, screen) }, lostAt: null });
   }
-  function listen() {
-    if (stream) stream.close();
-    const mine = stream = new EventSource("stream?after=" + lastEvent + (now.state ? "&run=" + now.state.run : "") + (asked === null ? "" : "&agent=" + asked));
+  function listen(key) {
+    if (streams.has(key)) streams.get(key).close();
+    const mine = new EventSource("stream?after=" + lastEvent + (now.state ? "&run=" + now.state.run : "") + (key === null ? "" : "&agent=" + key));
+    streams.set(key, mine);
     const lost = () => {
-      if (stream !== mine) return;
+      if (streams.get(key) !== mine) return;
       mine.close();
       if (now.lostAt === null) tell({ lostAt: Date.now() });
-      setTimeout(() => { if (stream === mine) listen(); }, AGAIN_AFTER);
+      setTimeout(() => { if (streams.get(key) === mine) listen(key); }, AGAIN_AFTER);
     };
-    mine.addEventListener("state", (e) => { if (stream === mine) heard(JSON.parse(e.data)); });
+    mine.addEventListener("state", (e) => { if (streams.get(key) === mine) heard(JSON.parse(e.data)); });
     mine.addEventListener("ended", lost);
     mine.onerror = lost;
   }
-  listen();
+  listen(null);
 
   return {
     get: () => now,
     subscribe: (reader) => { readers.add(reader); return () => readers.delete(reader); },
-    show: (key) => { if (key !== asked) { asked = key; listen(); } },
+    show: (keys) => {
+      const wanted = keys.length ? keys : [null];
+      for (const [key, stream] of streams) if (!wanted.includes(key)) { stream.close(); streams.delete(key); }
+      for (const key of wanted) if (!streams.has(key)) listen(key);
+    },
     // Answers {outcome, words}: "sent", "ask" (send again with `agreed` once the person said yes) or "refused".
     send: (agent, what) => fetch("send", {
       method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" },

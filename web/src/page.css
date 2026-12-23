@@ -70,25 +70,50 @@ section+section h2{margin-top:var(--s2)}
 .tip b{color:var(--text);font-weight:600}
 @keyframes come{from{opacity:0;transform:translateX(-4px)}}
 
-/* ---------- the work area: the pane, the divider, and the room beside it ---------- */
-.area{--gap:8px;position:relative;flex:1;min-height:0;display:grid;grid-template:minmax(0,1fr)/minmax(0,1fr)}
-.at-left{grid-template-columns:calc(var(--share)*(100% - var(--gap))) var(--gap) minmax(0,1fr);grid-template-areas:"pane line room"}
-.at-right{grid-template-columns:minmax(0,1fr) var(--gap) calc(var(--share)*(100% - var(--gap)));grid-template-areas:"room line pane"}
-.at-top{grid-template-rows:calc(var(--share)*(100% - var(--gap))) var(--gap) minmax(0,1fr);grid-template-areas:"pane" "line" "room"}
-.at-bottom{grid-template-rows:minmax(0,1fr) var(--gap) calc(var(--share)*(100% - var(--gap)));grid-template-areas:"room" "line" "pane"}
-.area:not(.at-fill)>.pane{grid-area:pane}
-.divider{grid-area:line;position:relative;touch-action:none;cursor:col-resize}
-.at-top>.divider,.at-bottom>.divider{cursor:row-resize}
-.divider::after{content:"";position:absolute;inset:0;margin:auto;width:3px;height:40px;border-radius:2px;background:var(--line2);transition:background var(--d-quick) var(--ease)}
-.at-top>.divider::after,.at-bottom>.divider::after{width:40px;height:3px}
-.divider:hover::after,.divider:active::after{background:var(--muted)}
-.room,.empty{display:grid;place-items:center;text-align:center;padding:var(--s4);color:var(--muted)}
-.room{grid-area:room;border-radius:var(--r-lg);border:1px dashed var(--line2)}
-.place{position:absolute;visibility:hidden}
-.zone{position:absolute;inset:0;background:rgba(var(--rgb),.11);opacity:0;clip-path:inset(0 round var(--r-lg));transition:clip-path var(--d-swap) var(--ease),opacity var(--d-quick) var(--ease);pointer-events:none}
-.zone.on{opacity:1}
+/* ---------- as tabs, along the top ---------- */
+.app.top{grid-template:48px minmax(0,1fr)/minmax(0,1fr)}
+.top .rail{flex-direction:row;align-items:center;width:auto}
+.top main{padding:0 var(--s2) var(--s2)}
+.top .mark{padding:0 var(--s3) 0 20px}
+.top .list{display:flex;align-items:center;height:100%;overflow:auto hidden}
+.top .list section{display:flex;align-items:center;flex:none}
+.top .rail h2{height:auto;padding:0 var(--s1) 0 var(--s3);white-space:nowrap}
+.top .rail section+section{margin-left:var(--s2);border-left:1px solid var(--line2)}
+.top .rail section+section h2{margin:0}
+.top .rail h2::after,.top .row.helper::before,.top .doing{display:none}
+.top.folded .rail h2,.top.folded .row .names,.top.folded .fold .names,.top .fold .names{display:none}
+.top .row,.top .row.helper{width:auto;height:36px;margin:0 1px;padding:0 var(--s2);gap:10px;flex:none}
+.top .row .names{padding-right:var(--s1)}
+.top .node{--node:24px}
+.top .node.small{--node:20px;margin:0}
+.top .foot{display:flex;padding-right:var(--s2)}
+.top .fold{height:32px;padding:0 var(--s2)}
+.top .tip{translate:none}
 
-.pane{position:relative;display:flex;flex-direction:column;min-width:0;min-height:0;border-radius:var(--r-lg);background:var(--ground);box-shadow:var(--depth-1);overflow:hidden}
+/* ---------- the work area: the panes, the dividers and free room. Each stands by its own box, so none is
+   made anew when another moves ---------- */
+.area{position:relative;flex:1;min-height:0;margin:-4px}
+.divider{position:absolute;touch-action:none;cursor:col-resize}
+.divider.flat{cursor:row-resize}
+.divider::after{content:"";position:absolute;inset:0;margin:auto;width:3px;height:40px;border-radius:2px;background:var(--line2);transition:background var(--d-quick) var(--ease)}
+.divider.flat::after{width:40px;height:3px}
+.divider:hover::after,.divider:active::after{background:var(--muted)}
+.room{position:absolute;display:grid;place-content:center;justify-items:center;gap:var(--s3);text-align:center;padding:var(--s4);color:var(--muted);border-radius:var(--r-lg);border:1px dashed var(--line2)}
+.many .room.front{border-color:var(--dim);color:var(--text)}
+.place{position:absolute;visibility:hidden}
+.zone{position:absolute;border-radius:var(--r-lg);background:rgba(var(--rgb),.11);opacity:0;transition:left var(--d-swap) var(--ease),top var(--d-swap) var(--ease),width var(--d-swap) var(--ease),height var(--d-swap) var(--ease),opacity var(--d-quick) var(--ease);pointer-events:none}
+.zone.on{opacity:1;z-index:3}
+.chip{display:inline-flex;align-items:center;gap:var(--s3);height:44px;padding:0 var(--s4) 0 var(--s2);border-radius:var(--r-md);background:var(--surface-float);box-shadow:var(--depth-3);cursor:grabbing}
+.row.seen{background:var(--hover)}
+.row.taken{opacity:.4}
+
+.pane{position:absolute;display:flex;flex-direction:column;min-width:0;min-height:0;container-type:inline-size;border-radius:var(--r-lg);background:var(--ground);box-shadow:var(--depth-1);overflow:hidden}
+.many .pane:not(.front) h1{color:var(--muted)}
+.many .pane.front{box-shadow:var(--depth-1),inset 0 0 0 1px var(--line2)}
+.tools{display:flex;flex:none}
+.tool{width:30px;padding:0;display:grid;place-items:center}
+.pane h1+.where{flex:0 1 auto}
+@container (max-width:560px){.pane .model,.pane .where{display:none}.pane .tools{margin-left:auto}}
 .pane.held{z-index:4;scale:.42;transform:translateX(var(--pull,0));transition:scale var(--d-swap) var(--ease),transform var(--d-swap) var(--ease);opacity:.94;box-shadow:var(--depth-3);will-change:translate;pointer-events:none}
 .pane header{display:flex;align-items:center;gap:var(--s3);height:48px;flex:none;padding:0 var(--s2) 0 var(--s1);white-space:nowrap;cursor:grab;touch-action:none;user-select:none}
 .grip{display:grid;place-items:center;width:28px;height:32px;color:var(--dim);cursor:grab;border-radius:var(--r-sm)}
@@ -118,9 +143,12 @@ header:hover .grip{color:var(--muted)}
 .box textarea{flex:1;min-width:0;resize:none;padding:5px 0;line-height:20px;outline:0;caret-color:var(--copper)}
 .box textarea::placeholder{color:var(--muted)}
 
+/* A phone has room for one pane: the one in front. */
 @media (max-width:767px){
-  .app{--rail:56px}
-  .rail .names,.model,.grip{display:none}
+  .app:not(.top){--rail:56px}
+  .rail .names,.model,.grip,.tools,.divider,.foot{display:none}
   .rail h2::after{opacity:1}
+  .many .pane:not(.front),.many .room:not(.front){display:none}
+  .pane,.room{inset:4px!important;width:auto!important;height:auto!important}
   .pane header{cursor:default;padding-left:var(--s4)}
 }
