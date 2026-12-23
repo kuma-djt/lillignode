@@ -3177,10 +3177,13 @@ for (const w of [1440, 320]) await test("qnote" + w + ": a \"?\" opens its note 
     out.note = !!n && n.getClientRects().length > 0 && /Each plan/.test(n.textContent);
     if (n) { const nb = n.getBoundingClientRect(); out.near = nb.top >= qb.bottom - 1 && nb.top - qb.bottom < 24 && nb.left >= 0 && nb.right <= innerWidth; }
     out.expanded = document.querySelector('[data-section=usage] .sh .qmark').getAttribute('aria-expanded');
-    document.querySelector('[data-section=seats] .sh .qmark').click(); await wait(300);
-    out.open = document.querySelectorAll('.note').length;
-    out.seatsNote = /Each agent here/.test((document.querySelector('.note') || {}).textContent || '');
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await wait(300);
+    // A note put away fades out as a copy of itself: the copy is not a note still open, and is waited out.
+    const notes = () => document.querySelectorAll('.note:not(.flow-gone)');
+    const until = async (find) => { const end = Date.now() + 3000; while (!find() && Date.now() < end) await wait(50); };
+    document.querySelector('[data-section=seats] .sh .qmark').click(); await until(() => /Each agent here/.test((notes()[0] || {}).textContent || ''));
+    out.open = notes().length;
+    out.seatsNote = /Each agent here/.test((notes()[0] || {}).textContent || '');
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await until(() => !document.querySelector('.note'));
     out.afterEsc = document.querySelectorAll('.note').length;
     out.movedAfter = boxes() !== before;
   } catch (e) { out.error = String(e); } return out; })()`);
