@@ -1265,8 +1265,9 @@ Report: y"
         assert!(seat.is_none() && key.is_err(), "{seat:?} {key:?}");
         let _ = other.kill();
         let _ = other.wait();
-        // With no ticket, after the desk has ended: its pipe is not named, or the connector would end.
-        drop(desk);
+        // With no ticket, after an earlier desk has ended: its pipe is not named, or the connector would end.
+        let gone = &desk.name()[..desk.name().len() - 1];
+        std::fs::write(&seats, format!("{gone}\n{mine} mine (w)\n{theirs} theirs (w)\n")).unwrap();
         assert!(attach("codex", "codex", &s, "mine (w)", None, Path::new("/l"), &s.join("kit")).is_ok());
         assert_eq!(std::fs::read_to_string(&seats).unwrap(), "\n- mine (w)\n");
         std::fs::remove_dir_all(s).unwrap();
