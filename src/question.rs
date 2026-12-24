@@ -331,6 +331,10 @@ fn stops_asking(label: &str) -> Option<&'static str> {
     let t = label.to_lowercase().replace('\u{2019}', "'");
     let forever = ["always", "don't ask again for anything", "never allow", "auto mode", "auto-accept"];
     let session = ["this session", "during this session", "don't ask again", "do not ask again", "all edits"];
+    // Antigravity CLI's: "always allow in this conversation for commands that start with 'ls'".
+    if t.contains("in this conversation") {
+        return Some("session");
+    }
     if forever.iter().any(|w| t.contains(w)) {
         Some("always")
     } else if session.iter().any(|w| t.contains(w)) {
@@ -350,7 +354,10 @@ fn is_one_time_yes(label: &str) -> bool {
     let t = label.to_lowercase();
     let head = t.split("  ").next().unwrap_or("").trim();
     let head = head.strip_suffix(')').and_then(|h| h.rsplit_once(" (")).map_or(head, |(h, _)| h).trim();
-    matches!(head.trim_end_matches(['.', '!']), "yes" | "allow" | "yes, proceed" | "yes, i trust this folder")
+    matches!(
+        head.trim_end_matches(['.', '!']),
+        "yes" | "allow" | "yes, proceed" | "yes, i trust this folder" | "yes, run command"
+    )
 }
 
 fn cut(s: &str) -> String {
@@ -718,6 +725,8 @@ fn menu_footer(line: &str) -> bool {
         || t.starts_with("↑↓ to")
         // Pi 1.11.0's.
         || t.starts_with("↑↓ navigate")
+        // Antigravity CLI 1.6.3's.
+        || t.starts_with("↑/↓ navigate")
 }
 
 /// A menu with no numbers, near the bottom: its first and last line and
@@ -1457,5 +1466,83 @@ mod tests {
         assert_eq!((q.about, q.folder.as_deref()), (Some(TRUST_FOLDER), Some("/home/me/work")));
         assert_eq!(q.choices.len(), 5);
         assert!(q.choices.iter().all(|c| !c.marked && c.stops_asking.is_none()), "{q:?}");
+    }
+
+    /// As Antigravity CLI 1.6.3 asks before a command. No rests on the last
+    /// line of the menu, and its last line of all is its usual one.
+    #[test]
+    fn antigravitys_question_before_a_command_offers_one_yes_that_answers_once() {
+        let q = read(
+            "\
+> second line, delete it
+
+● Ran (rm old.txt) (ctrl+o to expand)
+
+Command
+────────────────────────────────────────
+
+Requesting permission for:
+   rm old.txt
+
+Run this command?
+> 1. Yes, run command
+  2. Yes, and always allow in this conversation for commands that start with 'rm old.txt'
+  3. Yes, and always allow for commands that start with 'rm old.txt' (Persist to settings.json)
+  4. No, cancel
+
+  ↑/↓ Navigate · tab Amend · ctrl+g edit/expand command
+esc to cancel                  Gemini 4 Neon · high · ⚑ 1 needs you · alt+[ agents
+",
+        );
+        assert!(q.certain, "{q:?}");
+        assert_eq!(q.text, "Run this command?");
+        assert_eq!(q.context, ["Requesting permission for:", "rm old.txt"]);
+        let choices: Vec<_> = q.choices.iter().map(|c| (c.marked, c.stops_asking)).collect();
+        assert_eq!(
+            choices,
+            [(true, None), (false, Some("session")), (false, Some("always")), (false, None)],
+            "only the first is a Yes for this command alone"
+        );
+    }
+
+    #[test]
+    fn antigravitys_trust_question_is_read_and_its_terms_screen_is_never_a_menu() {
+        let trust = read(
+            "\
+Accessing workspace:
+
+/home/me/work
+
+Do you trust the contents of this project?
+
+Antigravity CLI requires permission to read, edit, and execute files here.
+
+> Yes, I trust this folder
+  No, exit
+
+  ↑/↓ Navigate · enter Confirm
+",
+        );
+        assert!(trust.certain && trust.by_arrows, "{trust:?}");
+        assert_eq!(
+            trust.choices.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(),
+            ["Yes, I trust this folder", "No, exit"]
+        );
+        // Enter here would agree to share what the person writes.
+        let terms = read(
+            "\
+Terms of Service & Data Use
+----------------------------------------
+  > [ ] Yes, I agree to help improve Antigravity CLI by allowing
+      Google to collect and use my Interactions data,
+      subject to the Google Antigravity CLI Terms of Service
+      settings.
+
+    [Previous]      [Done]
+
+  ↑/↓ Navigate · enter Toggle
+",
+        );
+        assert!(!terms.certain && terms.choices.is_empty(), "{terms:?}");
     }
 }
