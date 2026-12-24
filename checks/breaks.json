@@ -272,6 +272,14 @@
     "run": "cargo test --locked --lib what_a_hand_off_forbids_does_not_wait_for_the_person"
   },
   {
+    "proves": "a_settings_file_that_names_the_old_page_keeps_its_other_settings",
+    "file": "src/config.rs",
+    "find": "#[serde(rename = \"page_look\")]",
+    "with": "#[serde(rename = \"page_look_gone\")]",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_settings_file_that_names_the_old_page_keeps_its_other_settings"
+  },
+  {
     "proves": "keeper",
     "file": "src/next.js",
     "find": "if (amiss) add(",

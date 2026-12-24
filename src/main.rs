@@ -100,8 +100,6 @@ On with the page unless you set them to false:
                     agent's model, skills, hooks and tool servers. Claude Code
                     agents get its status line in place of yours.
                     \"hub_edits\" set false makes its skills read only
-  \"page_look\"       \"next\", projects and crews; \"cards\", \"soft\", \"bold\" or
-                    \"plain\" for the 0.3 page
 
 Off unless you add them:
   \"page_can_act\": true     buttons on the Board's cards; what you press is
@@ -119,10 +117,6 @@ never writes to board.json. \"board_adapter\": {{ \"command\": \"...\", \"args\"
 [], \"env\": [] }} names a program that keeps the Board instead, from a service
 of yours. The variables in its \"env\" are given to it alone and taken out of
 every agent's environment.
-
-A faces folder beside your workspace holds pictures (PNG, JPEG or WebP, at
-most 512 KB) named after an agent or its kind, shown on the page in place of
-its initials.
 
 \"helper\": {{ \"command\": \"...\", \"args\": [], \"env\": [] }} names a program
 Lillignode asks what an agent that reports nothing seems to be doing. It is
@@ -746,13 +740,6 @@ fn main() -> ExitCode {
             let pass: page::TurningOff = std::sync::Arc::new(move |asked| tx.send(Msg::TurnOff(asked)).is_ok());
             pass
         });
-        let look = match app.config.page_look {
-            lillignode::config::PageLook::Plain => None,
-            lillignode::config::PageLook::Soft => Some("soft"),
-            lillignode::config::PageLook::Cards => Some("cards"),
-            lillignode::config::PageLook::Bold => Some("bold"),
-            lillignode::config::PageLook::Next => Some("next"),
-        };
         let handing = app.config.handoffs.then(|| {
             let tx = tx.clone();
             let pass: page::Handing = std::sync::Arc::new(move |handed| tx.send(Msg::Handed(handed)).is_ok());
@@ -771,7 +758,6 @@ fn main() -> ExitCode {
             adapter,
             starting,
             turning_off,
-            look,
             notify: app.config.page_notify,
             handing,
             // Looked for the way Lillignode starts programs; nothing is run. Check again
@@ -1180,7 +1166,6 @@ mod tests {
             "crew_no_progress",
             "lead_gnomes",
             "page_notify",
-            "page_look",
             "board_adapter",
             "helper",
             "claude_background",
@@ -1193,7 +1178,7 @@ mod tests {
         ] {
             assert!(said.contains(&format!("\"{setting}\"")), "--help names {setting}");
         }
-        for kept in ["teams.json", "board.json", "board-outbox.jsonl", "faces folder"] {
+        for kept in ["teams.json", "board.json", "board-outbox.jsonl"] {
             assert!(said.contains(kept), "--help names {kept}");
         }
         assert!(said.contains("then w"), "the menu key for a new address");

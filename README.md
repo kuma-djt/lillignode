@@ -210,7 +210,6 @@ With no settings file, Lillignode also serves a page for a browser on this machi
 | Answering Claude Code's "do you trust this folder" question, only for a new, empty project folder Lillignode itself just made | `"trust_new_folders": false` |
 | Your setup, the hub, and changing skills there | `"hub": false`, `"hub_edits": false` |
 | Token counts for Claude Code conversations | `"cost": false` |
-| The page's look | `"page_look": "cards"` (the 0.3 page) |
 
 Acting on a Board's cards, notifications, telling an agent what became of its hand-off (`"tell_sender": true`), and agents that keep running after the window closes stay off until you ask for them.
 
@@ -224,7 +223,7 @@ Acting on a Board's cards, notifications, telling an agent what became of its ha
 
 - **The address, while the page cannot type.** With `"page_can_type": false`, the word is made once and kept in a file only you can read (on Windows: you, and the system and its administrators, who can read any file) (`page-word`, beside your workspace; `lillignode --where` says where), so you can bookmark the page, and a page left open comes back by itself after Lillignode is started again. The menu key, then `w`, asks, then makes a new word: the old address stops working at once, a page open on it says so, and Lillignode shows the new one.
 
-- **What it shows.** One row for each agent with its status and how long ago it reported it ("Working, 2 s ago", "Needs you, waiting 4 min", "Unknown: no report"); the terminal of the agent you choose, live; and, above everything, a strip titled "Blocking now" naming each agent that needs you and how long it has waited. A third column, the Board: see below.
+- **What it shows.** One row for each agent with its status and how long ago it reported it ("Working, 2 s ago", "Needs you, waiting 4 min", "Unknown: no report"); the terminal of the agent you choose, live; and, in the header, how many things need you. A third column, the Board: see below.
 - **Read only, if you say so.** With `"page_can_type": false` the page can ask Lillignode for nothing and type nothing. Choosing an agent on the page changes only what the page shows.
 - **It says how fresh it is.** The header says when the page last heard from Lillignode, and says so plainly when it has lost contact; what is on the page then is marked as old, and it keeps trying.
 - **The header** is the name, one dot with when Lillignode was last heard, how many cards wait on the Board, and `?`. What the page can do (read, type, act, start teams, a helper) is said in a note on the first visit, kept in your browser so it is said once, and behind `?` after that.
@@ -317,13 +316,6 @@ Instead of the two files, Lillignode can start one program of your choosing and 
 - **An old Board is not acted on.** If no Board has come from the program for a minute, the page says so, and nothing on it can be acted on until one comes.
 - **Nothing goes to the outbox file instead.** If the program cannot be started, says nothing for ten seconds, speaks another version of the pipe, or stops, the Board says so and nothing can be acted on until Lillignode is started again. It is not started again by itself.
 
-### Agents' faces (off until you make the folder)
-
-Make a folder `faces` beside your workspace (`lillignode --where` says where) and put a picture in it named after an agent's name or its kind: `bartlebey.png` for an agent you named Bartlebey, `claude-code.png` for every Claude Code. The page shows it in that agent's round slot; an agent with no picture keeps its initials.
-
-- **PNG, JPEG or WebP, at most 512 KB each,** whose first bytes say they are what their name says; anything else in the folder is left alone. A name is matched in lower case, with spaces as hyphens.
-- **Read from the folder only:** never fetched from the web, and the page may show pictures from its own address only. The folder is read when the page first asks and again when what is in it changes. A link, in the folder or as the folder, is not followed, and anything that is not a plain file is not opened.
-
 ### A notification when an agent needs you (off unless you ask)
 
 Add `"page_notify": true` beside `"page": true` and the page offers, once, to notify you. If you turn it on (your browser asks too), the page shows one notification, with a sound, when an agent comes to need you, naming it: "reporter (work) needs you". Clicking it brings the page forward with that agent open.
@@ -378,7 +370,7 @@ If the colours come out wrong, add `"colors"` with `"full"`, `"256"`, `"16"` or 
 
 The first screen, before any agent is open, has the gnome at the top, then lower down the keys as blocks (`n` starts an agent; `o` opens the page while it is served), a thin line, and the rest of the text under them, full width. A window too short for all of it drops the gnome first, never the keys.
 
-The page's look is `"next"`, the page with projects and crews. `"page_look"` can name the 0.3 page instead: `"cards"`, `"soft"`, `"bold"` or `"plain"`, without Home and its projects.
+`"page_look"`, which could bring back the 0.3 page, does nothing since 0.5.0, when that page was taken out. A file that still has it works as before, and you can take it out.
 
 All are optional, and a change takes effect the next time Lillignode is started. `billing` does nothing without `cost`, and `cost_warning_tokens` without it is reported as a mistake; so is turning on `hub`, `page_can_type`, `page_can_act`, `page_can_start`, `page_can_sign_in`, `page_can_turn_off`, `page_notify` or `board_adapter`, or setting `page_port`, with `"page": false`; `hub_edits` on without the hub; and `handoffs` on with typing off, `connector` on with hand-offs off, or `crew_talk` on with the connector off. `helper`, `claude_background` and `keep_running` do not need the page. A Lillignode older than the page does not know `"page"` and treats it as a mistake in the file.
 
@@ -414,7 +406,7 @@ An agent that sends no status reports shows Unknown. You may name one program of
 ```
 
 - **It is asked only about an agent whose status is Unknown and whose text has been still for 2 seconds,** once for each still screen. It is sent the agent's name and the text on its screen, and nothing else: no keys, no files, no other agent. **What it does with that text is up to the program you name;** if it sends it to an AI service, your agents' screens go there. Lillignode itself sends nothing anywhere.
-- **Its answer is shown as a guess, marked as one:** `Guess: waiting?` in the sidebar (the sign stays `?`), "a helper guesses: waiting" on the page, and the status report says it is a guess, not the agent's report. A guess never makes an agent need you and rings no bell.
+- **Its answer is shown as a guess, marked as one:** `Guess: waiting?` in the sidebar (the sign stays `?`), and the status report says it is a guess, not the agent's report. A guess never makes an agent need you and rings no bell.
 - **No guess** if it answers later than 3 seconds, says it is unsure, or says anything that cannot be read. The guess goes the moment the agent's screen changes or the agent reports.
 - It runs in the folder Lillignode saves in, with only what a program needs from your environment plus the variables named in `env`. If it ends, that is said, and nothing more is asked.
 - **The lines:** to it, `{"hello":1}` then `{"ask":7,"agent":"Claude Code (web)","screen":["…"]}`; from it, `{"answer":7,"guess":"waiting"}`, with `waiting`, `working`, `done` or `unsure`. `examples/helper_standin.rs` is a stand-in that guesses from the last line of the screen.
@@ -488,12 +480,12 @@ Claude Code can run a session in the background (`claude --bg`), kept alive by a
 { "claude_background": true }
 ```
 
-Lillignode shows them under the agents, in the sidebar and on the page, headed "Claude Code sessions", with a line on the page saying they run on their own and are answered in Claude Code (`claude attach <id>`):
+Lillignode shows them under the agents in its own window's sidebar, headed "Claude Code sessions". They run on their own and are answered in Claude Code (`claude attach <id>`). The page does not show them:
 
 - **Each one's name and what Claude Code's own list says:** Working, Needs you (with the reason it gives: permission, input, sandbox, worker or dialog), Done, Failed or Stopped. Nothing is worked out from a screen.
 - **Unknown when the list cannot be read** (no `claude`, an error, no answer within 10 seconds, or a shape this version does not know), and when it has not been read for 15 seconds: every session already shown stays, marked Unknown, with why. A state word it does not know is Unknown for that session alone. After a list that did not answer, the next is asked for 30 seconds later.
 - **It reads, every 3 seconds, and changes nothing:** each read starts `claude agents --json --all`. It never reads Claude Code's files.
-- **Only the sessions Lillignode started are listed** (with `claude_supervisor`, below). `"claude_background_all": true` lists every background session of that Claude Code. Interactive sessions are left out. One that needs you counts in the page's Blocking banner.
+- **Only the sessions Lillignode started are listed** (with `claude_supervisor`, below). `"claude_background_all": true` lists every background session of that Claude Code. Interactive sessions are left out.
 - Claude Code calls this list a research preview; what it prints may change. Put a program's full path in place of `true` to ask another `claude`.
 
 ### Which programs, and how we know
@@ -598,7 +590,6 @@ These are known and not yet fixed. Please do not report them as security problem
 - While the hub is on, it reads your agents' own setup files, and changes a skill, or the setting that turns one off, only when you press the button for it.
 - While the page is on, it listens on this machine (127.0.0.1) and shows agents' status and screens to a browser here that has its address. It opens no port otherwise. While the page only shows, it keeps one small file of its own, the word in that address; while it can type, act or start teams, the word is new each start and kept nowhere. Text can be sent to an agent from the page only while typing is on, and the page can start agents only while starting is on.
 - It keeps `teams.json` beside the workspace once you save a team; with acting on, the Board's outbox (`board-outbox.jsonl`) and what waits (`board-sent.json`), both readable by you alone.
-- It reads pictures from a `faces` folder beside the workspace only if you make one.
 - While `handoffs` is on, it reads proposals from a `handoffs` folder beside the workspace, and types the words of a card you approved, or of a hand-off crew talk passed, into the agent it names.
 - Only if you switch `keep_running` on, it starts a background Lillignode that keeps your agents running after the window closes, reached through a pipe or socket of your account alone (no network port), with a key kept in `host.json`, readable by you alone; it ends itself when no agent runs and no window is open.
 - Only if you switch `claude_background` on, it runs `claude agents --json --all` every 3 seconds and reads what it prints.

@@ -1,5 +1,4 @@
-// Lillignode's page, the next look (page_look "next"). The same data and the same
-// ways of sending as the page beside it: what an agent wrote is put on the page as
+// Lillignode's page. What an agent wrote is put on the page as
 // text, never as markup; nothing is sent unless Lillignode's settings allow it and
 // its token came with the data.
 "use strict";
@@ -1657,10 +1656,10 @@
     card.append(ti);
     if (c.recommendation) card.append(h("div", "rec", c.recommendation));
     card.append(meta(c));
+    if (c.status && c.status !== "queued") card.append(h("div", "meta", { revise: "Being revised", hold: "On hold", more: "More was asked for" }[c.status] || c.status));
     // What the program that keeps the Board made of the last press here, where that press is not simply on its way.
     const came = ((board.adapter && board.adapter.actions) || []).filter((x) => x.card === c.id).pop();
     if (came && /^(refused|unsure|not-sent)$/.test(came.state)) card.append(h("p", "d", came.words));
-    if (c.status && c.status !== "queued") card.append(h("div", "meta", { revise: "Being revised", hold: "On hold", more: "More was asked for" }[c.status] || c.status));
     if (c.hub_only || !state.acting) return card;
     if (revising === c.id) {
       const note = h("textarea"); note.placeholder = "What should change?"; note.maxLength = 280; note.value = noteDraft;
@@ -2024,13 +2023,13 @@
       tabs.append(bt, dt);
       add(tabs);
     }
+    if (rightTab === "done") { add(donePanel(done)); return false; }
     // What keeps the Board from being whole or from being acted on: said above its cards.
     const from = board && board.adapter;
     const amiss = !board ? "" : [from && from.stopped, from && from.problem,
       from && from.board_quiet_secs >= 60 && "Nothing here can be acted on until " + from.name + " is heard from again.", board.not_read, board.acting_off].filter(Boolean).join(" ");
     if (amiss) add(h("p", "d", amiss));
     for (const r of (from && from.reporting) || []) add(h("p", "d", r.agent + ", through " + from.name + ": " + (r.line || "(nothing said)")));
-    if (rightTab === "done") { add(donePanel(done)); return false; }
     // Told apart by form, not by headings: a decide card has its "!", a to-do a circle, a note a dot.
     // First, each agent that needs you: its own question, as a card. One card per agent, as the header counts them.
     for (const a of asking) add(questionCard(a), [a.key, a.name, a.label, a.lead, a.question, a.words, a.needs, answering.has(a.key)]);

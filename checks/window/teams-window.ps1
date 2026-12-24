@@ -141,7 +141,7 @@ function Set-SettingsBefore04([string]$state) {
     $file = Join-Path $state 'config.json'
     $named = if (Test-Path $file) { Get-Content -Raw $file | ConvertFrom-Json } else { New-Object PSObject }
     $before = [ordered]@{ page = $false; page_can_type = $false; page_can_start = $false; page_settings = $false;
-        hub = $false; handoffs = $false; connector = $false; crew_talk = $false; page_look = 'cards' }
+        hub = $false; handoffs = $false; connector = $false; crew_talk = $false }
     foreach ($key in $before.Keys) {
         if (-not ($named.PSObject.Properties.Name -contains $key)) { $named | Add-Member -NotePropertyName $key -NotePropertyValue $before[$key] }
     }

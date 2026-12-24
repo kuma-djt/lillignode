@@ -1,4 +1,4 @@
-// In a real browser with no window: the page people use ("page_look": "next") and the hub.
+// In a real browser with no window: the page and the hub.
 // The real Lillignode with stand-in agents, in a throwaway folder; talks only to 127.0.0.1.
 // No real agent, no real settings. Each check is written to fail on the fault it names.
 //
@@ -59,7 +59,7 @@ for (const f of ["conpty.dll", "OpenConsole.exe"]) if (EXT) {
 }
 for (const f of ["standin", "claude", "codex", "grok"]) copyFileSync(STANDIN, join(ROOT, "bin", f + EXT));
 const port = await freePort();
-writeFileSync(join(STATE, "config.json"), JSON.stringify({ page: true, page_can_type: true, page_can_start: true, page_settings: true, handoffs: true, connector: true, page_look: "next", hub: true, page_port: port, projects_folder: join(ROOT, "projects"), crew_talk: true }));
+writeFileSync(join(STATE, "config.json"), JSON.stringify({ page: true, page_can_type: true, page_can_start: true, page_settings: true, handoffs: true, connector: true, hub: true, page_port: port, projects_folder: join(ROOT, "projects"), crew_talk: true }));
 const sb = join(ROOT, "bin", "standin" + EXT);
 writeFileSync(join(STATE, "workspace.json"), JSON.stringify({ version: 1, focused: 0, leads: [{ name: "a", folder: join(ROOT, "w1") }, { name: "e", folder: join(ROOT, "deep", "w1") }], agents: [
   { name: "a", command: sb, kind: "program", args: ["status"], folder: join(ROOT, "w1") },

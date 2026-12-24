@@ -256,8 +256,6 @@ pub struct Ways {
     /// Where the Board comes from when an adapter keeps it; otherwise the
     /// Board's file.
     pub adapter: Option<crate::adapter::Link>,
-    /// The page's look, by name ("soft", "cards", "bold"), if one is chosen.
-    pub look: Option<&'static str>,
     /// Whether the page may offer to notify its reader when an agent comes
     /// to need them.
     pub notify: bool,
@@ -267,7 +265,7 @@ pub struct Ways {
     /// removing it. Passed on as a hand-off action is, to the same place.
     pub seating: Option<Handing>,
     /// Looks for the agents Lillignode knows by name on this machine (for
-    /// the next look's "Your agents" and the set-up panel). Nothing is run.
+    /// the page's "Your agents" and the set-up panel). Nothing is run.
     pub agents: Option<FindAgents>,
     /// Setting an agent up: run its maker's install line where it can be
     /// watched, stop it, and check the result. Needs starting to be allowed.
@@ -447,7 +445,6 @@ impl From<Option<Typing>> for Ways {
             adapter: None,
             starting: None,
             turning_off: None,
-            look: None,
             notify: false,
             handing: None,
             seating: None,
@@ -482,17 +479,12 @@ impl Drop for Place {
     }
 }
 
-const HTML: &str = include_str!("page.html");
-const CSS: &str = include_str!("page.css");
-const JS: &str = include_str!("page.js");
-/// The next look (`"page_look": "next"`): a page of its own over the same
-/// data and the same ways of sending, while it is tried.
 const NEXT_HTML: &str = include_str!("next.html");
 const HUB_HTML: &str = include_str!("hub.html");
 const HUB_JS: &str = include_str!("hub.js");
 const HUB_CSS: &str = include_str!("hub.css");
 const NEXT_CSS: &str = include_str!("next.css");
-// The lengths, curves, depths, type sizes and colours the next look and the hub share.
+// The lengths, curves, depths, type sizes and colours the page and the hub share.
 const TOKENS_CSS: &str = include_str!("tokens.css");
 const NEXT_JS: &str = include_str!("next.js");
 const SIGNS_JS: &str = include_str!("signs.js");
@@ -502,7 +494,7 @@ const NEXT_SPRITE: &str = include_str!("gnome-tile.txt");
 /// The cabinet screen's smaller gnome, the same format; its size is in it too.
 const NEXT_SPRITE_SCREEN: &str = include_str!("gnome-screen.txt");
 /// The workshop scene for the start page: its stills (previews for now; finished ones replace them at
-/// the same names) and the boxes they are laid out by. Served only with the next look.
+/// the same names) and the boxes they are laid out by.
 const SCENE: [(&str, &str, &[u8]); 8] = [
     ("scene.json", "application/json", include_bytes!("../assets/scene/scene.json")),
     ("reach.webp", "image/webp", include_bytes!("../assets/scene/reach.webp")),
@@ -514,22 +506,8 @@ const SCENE: [(&str, &str, &[u8]); 8] = [
     ("head-5.webp", "image/webp", include_bytes!("../assets/scene/head-5.webp")),
 ];
 
-/// The page's looks, while one is chosen: each a stylesheet laid over
-/// `page.css`, changing nothing but how it looks. Served as `look.css`;
-/// with none chosen, that is empty and the page is as it was.
-const LOOKS: [(&str, &str); 3] = [
-    ("soft", include_str!("look-soft.css")),
-    ("cards", include_str!("look-cards.css")),
-    ("bold", include_str!("look-bold.css")),
-];
-
-/// The stylesheet for the look named, or nothing.
-fn look_css(name: Option<&str>) -> &'static str {
-    name.and_then(|n| LOOKS.iter().find(|(look, _)| *look == n)).map_or("", |(_, css)| css)
-}
-
 /// What the browser may do with the page: load its own style, script and
-/// pictures (agents' faces), listen to its own address, and nothing else.
+/// pictures, listen to its own address, and nothing else.
 const POLICY: &str =
     "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; \
                       base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
@@ -680,7 +658,6 @@ struct Serving {
     adapter: Option<crate::adapter::Link>,
     starting: Option<Starting>,
     turning_off: Option<TurningOff>,
-    look: Option<&'static str>,
     notify: bool,
     handing: Option<Handing>,
     seating: Option<Handing>,
@@ -701,8 +678,6 @@ struct Serving {
     skills: Option<SkillDoor>,
     /// True while a folder dialog is open: one at a time.
     choosing: AtomicBool,
-    /// Agents' pictures, from the `faces` folder beside the workspace.
-    faces: Mutex<crate::faces::Faces>,
 }
 
 impl Serving {
@@ -804,7 +779,6 @@ pub fn serve(
         adapter,
         starting,
         turning_off,
-        look,
         notify,
         handing,
         seating,
@@ -857,7 +831,6 @@ pub fn serve(
         adapter,
         starting,
         turning_off,
-        look,
         notify,
         handing,
         seating,
@@ -876,7 +849,6 @@ pub fn serve(
         hub,
         skills,
         choosing: AtomicBool::new(false),
-        faces: Mutex::new(crate::faces::Faces::beside(folder)),
     });
     let open = Arc::new(AtomicUsize::new(0));
     let accept = move || {
@@ -1141,7 +1113,7 @@ fn close_unread(mut stream: &TcpStream) {
 }
 
 /// The part of `NOTHING` by which an open page knows that Lillignode is
-/// running again under a new word (`page.js`, `lookAgain`).
+/// running again under a new word (`next.js`).
 #[cfg(test)]
 const MOVED_ON: &str = "Lillignode shows its page's address";
 
@@ -1230,34 +1202,20 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
     };
     let reader = &serving.reader;
     match rest {
-        "" if serving.look == Some("next") => send(stream, "200 OK", "text/html; charset=utf-8", NEXT_HTML),
-        "next.css" if serving.look == Some("next") => {
-            send(stream, "200 OK", "text/css; charset=utf-8", NEXT_CSS)
-        }
-        "next.js" if serving.look == Some("next") => {
-            send(stream, "200 OK", "text/javascript; charset=utf-8", NEXT_JS)
-        }
-        "tokens.css" if serving.look == Some("next") || serving.hub => {
-            send(stream, "200 OK", "text/css; charset=utf-8", TOKENS_CSS)
-        }
-        // The signs and shapes both the next look and the hub draw with.
-        "signs.js" if serving.look == Some("next") || serving.hub => {
-            send(stream, "200 OK", "text/javascript; charset=utf-8", SIGNS_JS)
-        }
-        "gnome-tile.txt" if serving.look == Some("next") => {
-            send(stream, "200 OK", "text/plain; charset=utf-8", NEXT_SPRITE)
-        }
-        scene if serving.look == Some("next") && scene.starts_with("scene/") => {
+        "" => send(stream, "200 OK", "text/html; charset=utf-8", NEXT_HTML),
+        "next.css" => send(stream, "200 OK", "text/css; charset=utf-8", NEXT_CSS),
+        "next.js" => send(stream, "200 OK", "text/javascript; charset=utf-8", NEXT_JS),
+        "tokens.css" => send(stream, "200 OK", "text/css; charset=utf-8", TOKENS_CSS),
+        // The signs and shapes both the page and the hub draw with.
+        "signs.js" => send(stream, "200 OK", "text/javascript; charset=utf-8", SIGNS_JS),
+        "gnome-tile.txt" => send(stream, "200 OK", "text/plain; charset=utf-8", NEXT_SPRITE),
+        scene if scene.starts_with("scene/") => {
             match SCENE.iter().find(|(name, _, _)| Some(*name) == scene.strip_prefix("scene/")) {
                 Some((_, kind, bytes)) => send_bytes(stream, kind, bytes),
                 None => refuse(stream, "404 Not Found", "There is no such file."),
             }
         }
-        "gnome-screen.txt" if serving.look == Some("next") => {
-            send(stream, "200 OK", "text/plain; charset=utf-8", NEXT_SPRITE_SCREEN)
-        }
-        "" => send(stream, "200 OK", "text/html; charset=utf-8", HTML),
-        "page.css" => send(stream, "200 OK", "text/css; charset=utf-8", CSS),
+        "gnome-screen.txt" => send(stream, "200 OK", "text/plain; charset=utf-8", NEXT_SPRITE_SCREEN),
         // The agent hub, only when the settings turn it on.
         "hub" if serving.hub => send(stream, "200 OK", "text/html; charset=utf-8", HUB_HTML),
         "hub.js" if serving.hub => send(stream, "200 OK", "text/javascript; charset=utf-8", HUB_JS),
@@ -1267,16 +1225,6 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
             "404 Not Found",
             "The hub is off in Lillignode's settings. Add \"hub\": true to turn it on.",
         ),
-        "page.js" => send(stream, "200 OK", "text/javascript; charset=utf-8", JS),
-        "look.css" => send(stream, "200 OK", "text/css; charset=utf-8", look_css(serving.look)),
-        // An agent's picture, by the name the data gave the page.
-        face if face.starts_with("face/") => {
-            let found = serving.faces.lock().unwrap_or_else(|p| p.into_inner()).get(&face["face/".len()..]);
-            match found {
-                Some(face) => send_bytes(stream, face.kind, &face.bytes),
-                None => refuse(stream, "404 Not Found", "No such picture."),
-            }
-        }
         "state" => {
             // A screen is copied only while a reader shows it: say so, and
             // give the engine a moment to publish a copy that has it.
@@ -1303,7 +1251,6 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
                 &request.query,
                 tokens,
                 serving.notify,
-                &serving.faces,
             )
         }
         "stream" => stream_states(stream, serving, &word, &request.query),
@@ -1987,7 +1934,6 @@ fn state_once(
     query: &str,
     tokens: Tokens,
     notify: bool,
-    faces: &Mutex<crate::faces::Faces>,
 ) -> std::io::Result<()> {
     {
         match published {
@@ -1995,7 +1941,7 @@ fn state_once(
                 let after = after_in(query, &published);
                 let body = json!({
                     "at": millis(published.state.taken_at),
-                    "state": state_json(&published, agent, after, tokens, notify, faces),
+                    "state": state_json(&published, agent, after, tokens, notify),
                 });
                 send(stream, "200 OK", "application/json", &body.to_string())
             }
@@ -2040,7 +1986,7 @@ fn stream_states(mut stream: &TcpStream, serving: &Serving, word: &str, query: &
                 count = newer;
                 let at = millis(published.state.taken_at);
                 let from = after.unwrap_or_else(|| after_in(query, &published));
-                let mut state = state_json(&published, agent, from, tokens, serving.notify, &serving.faces);
+                let mut state = state_json(&published, agent, from, tokens, serving.notify);
                 waiting =
                     hold_history(&mut state, &mut history_sent, Instant::now()).then(|| published.clone());
                 after = Some(from.max(published.state.as_of));
@@ -2079,29 +2025,9 @@ fn millis(time: SystemTime) -> u64 {
 /// The state as the page reads it: every agent, the screen of `agent`, and
 /// the events numbered after `after`. Where the page may type, or act on
 /// a card, the token what it sends must carry.
-fn state_json(
-    published: &Published,
-    agent: Option<u64>,
-    after: u64,
-    tokens: Tokens,
-    notify: bool,
-    faces: &Mutex<crate::faces::Faces>,
-) -> Value {
+fn state_json(published: &Published, agent: Option<u64>, after: u64, tokens: Tokens, notify: bool) -> Value {
     let state = &published.state;
-    // The folder is read with no lock held, so a slow file holds up no
-    // other request.
-    crate::faces::refresh(faces);
-    let faces = faces.lock().unwrap_or_else(|p| p.into_inner());
-    let agents: Vec<Value> = state
-        .agents
-        .iter()
-        .map(|a| {
-            let mut one = agent_json(a, state.front == Some(a.key));
-            one["face"] = json!(faces.for_agent(&a.name, a.kind.saved_word()));
-            one
-        })
-        .collect();
-    drop(faces);
+    let agents: Vec<Value> = state.agents.iter().map(|a| agent_json(a, state.front == Some(a.key))).collect();
     let screen = published
         .screens
         .iter()
@@ -2586,7 +2512,7 @@ mod tests {
             "/".to_string(),
             "/state".into(),
             "/stream".into(),
-            "/page.js".into(),
+            "/next.js".into(),
             format!("/{wrong}/"),
             format!("/{wrong}/state"),
             format!("/{}/state", word.to_uppercase()),
@@ -2603,7 +2529,7 @@ mod tests {
         }
         // The page tells a new start from a lost one by these words: the
         // two must not drift apart.
-        assert!(NOTHING.contains(MOVED_ON) && JS.contains(MOVED_ON), "{MOVED_ON}");
+        assert!(NOTHING.contains(MOVED_ON) && NEXT_JS.contains(MOVED_ON), "{MOVED_ON}");
         // With it, all of it.
         assert!(raw(&format!("/{word}/")).contains("<title>Lillignode</title>"));
         assert!(raw(&format!("/{word}/state")).contains("\"agents\""));
@@ -2976,16 +2902,14 @@ mod tests {
         assert!(get(on, "/hub.css").contains(".seat{"));
         assert!(get(off, "/hub.js").starts_with("HTTP/1.1 404"));
         assert!(get(off, "/hub.css").starts_with("HTTP/1.1 404"));
-        // The signs it shares with the next look come with it.
+        // The signs it shares with the page come with it.
         assert!(answer.contains("<script src=\"signs.js\">") && get(on, "/signs.js").contains("LG_SIGNS"));
-        assert!(get(off, "/signs.js").starts_with("HTTP/1.1 404"));
         // And the tokens both draw with, loaded before its own style sheet.
         assert!(
             matches!((answer.find("href=\"tokens.css\""), answer.find("href=\"hub.css\"")), (Some(t), Some(h)) if t < h),
             "{answer}"
         );
         assert!(get(on, "/tokens.css").contains("--d-enter:"));
-        assert!(get(off, "/tokens.css").starts_with("HTTP/1.1 404"));
     }
 
     /// Every time the page and the hub move by is a named token in tokens.css, so a length written by
@@ -3013,35 +2937,24 @@ mod tests {
     }
 
     #[test]
-    fn the_next_look_is_served_only_when_chosen_and_the_old_page_stays_the_default() {
-        let at_with = |look: Option<&'static str>| {
-            let (_p, reader) = channel();
-            let served = serve(reader, 0, None, Ways { look, ..Ways::default() }).unwrap();
-            let word: &'static str = Box::leak(word_now(&served.word).into_boxed_str());
-            let address = served.address;
-            (served, At { address, word })
-        };
-        let (_old, old) = at_with(None);
-        let page = get(old, "/");
-        assert!(page.contains("page.js") && !page.contains("next.js"), "the old page by default");
-        assert!(
-            get(old, "/next.js").starts_with("HTTP/1.1 404"),
-            "the next look's files are not served unless chosen"
-        );
-        let (_new, new) = at_with(Some("next"));
-        let page = get(new, "/");
-        assert!(page.contains("next.js") && !page.contains("page.js"), "{page}");
-        assert!(get(new, "/next.js").starts_with("HTTP/1.1 200"));
-        assert!(page.contains("signs.js") && get(new, "/signs.js").starts_with("HTTP/1.1 200"));
-        assert!(get(new, "/next.css").starts_with("HTTP/1.1 200"));
+    fn the_page_is_served_with_its_files_and_the_old_ones_are_gone() {
+        let (_publisher, at) = served();
+        let page = get(at, "/");
         assert!(
             matches!((page.find("href=\"tokens.css\""), page.find("href=\"next.css\"")), (Some(t), Some(n)) if t < n),
             "{page}"
         );
-        assert!(get(new, "/tokens.css").contains("--d-enter:"));
-        assert!(get(old, "/tokens.css").starts_with("HTTP/1.1 404"));
+        for file in ["next.js", "signs.js", "next.css", "tokens.css"] {
+            assert!(
+                page.contains(file) && get(at, &format!("/{file}")).starts_with("HTTP/1.1 200"),
+                "{file}"
+            );
+        }
+        for gone in ["page.js", "page.css", "look.css"] {
+            assert!(get(at, &format!("/{gone}")).starts_with("HTTP/1.1 404"), "{gone}");
+        }
         // The teams answer names the agents found, with nothing run.
-        let teams = get(new, "/teams");
+        let teams = get(at, "/teams");
         assert!(teams.contains("\"agents\""), "{teams}");
     }
 
@@ -3064,9 +2977,7 @@ mod tests {
             }]
         });
         let (_p, reader) = channel();
-        let served =
-            serve(reader, 0, None, Ways { look: Some("next"), agents: Some(find), ..Ways::default() })
-                .unwrap();
+        let served = serve(reader, 0, None, Ways { agents: Some(find), ..Ways::default() }).unwrap();
         let word: &'static str = Box::leak(word_now(&served.word).into_boxed_str());
         let at = At { address: served.address, word };
         let agents = |path: &str| {
@@ -3536,7 +3447,6 @@ mod tests {
                 adapter: None,
                 starting: None,
                 turning_off: None,
-                look: None,
                 notify: false,
                 handing: None,
                 seating: None,
@@ -3723,7 +3633,6 @@ mod tests {
                         adapter: None,
                         starting: None,
                         turning_off: None,
-                        look: None,
                         notify: false,
                         handing: None,
                         seating: None,
@@ -3969,66 +3878,15 @@ mod tests {
         assert!(page.contains("Content-Security-Policy: default-src 'none'"));
         assert!(page.contains("Cache-Control: no-store"));
         assert!(!page.to_ascii_lowercase().contains("access-control-allow"), "no other site may read it");
-        assert!(get(address, "/page.js").contains("EventSource"));
-        assert!(get(address, "/page.css").contains("#14202B"));
-        // Orange means an agent needs you, and one thing more, asked for by
-        // name: the count of cards to act on in the phone's Board tab. Every
-        // rule that uses it is one of those. The old copper is gone.
-        assert!(CSS.contains("--orange: #E39A55;"));
-        for gone in ["copper", "C17B3E", "c17b3e"] {
-            assert!(!CSS.contains(gone) && !JS.contains(gone), "{gone}");
-        }
-        for rule in CSS.split('}') {
-            let Some((selector, body)) = rule.split_once('{') else { continue };
-            if body.contains("var(--orange)") {
-                let selector = selector.rsplit("*/").next().unwrap().trim();
-                assert!(
-                    selector == "#blocking"
-                        || selector == "#tabs .badge"
-                        || selector.starts_with("#agents li.needs-you ")
-                        // A Claude Code background session that needs you.
-                        || selector.starts_with(".background-row.needs-you"),
-                    "orange used for {selector:?}"
-                );
-            }
-        }
-        assert!(CSS.contains("h1 { font-size: 18px; color: var(--cream);"), "the header's word is cream");
+        assert!(get(address, "/next.js").contains("EventSource"));
         assert!(get(address, "/elsewhere").starts_with("HTTP/1.1 404"));
-        // The page's own script is the only script, and it writes what an
-        // agent wrote as text, never as markup.
-        assert!(!JS.contains("innerHTML") && !JS.contains("insertAdjacentHTML") && !JS.contains("eval("));
-        assert!(!HTML.contains("<script>"), "no script in the page itself: the policy forbids it");
-        // The user's words: the rows are agents, as everywhere else in
-        // Lillignode; the one other heading is the Board.
-        assert!(HTML.contains(r#"<h2 id="agents-title">Agents</h2>"#), "{HTML}");
-        assert!(HTML.contains(r#"<h2 id="board-title">Board</h2>"#), "{HTML}");
-        // The Board's own headings.
-        for heading in ["Decide", "Only you can do", "Good to know"] {
-            assert!(HTML.contains(&format!(">{heading}</h3>")), "{heading}");
+        // The policy refuses a script written in the page itself.
+        assert!(!NEXT_HTML.contains("<script>"));
+        // Only a page's own drawings are read as markup: what an agent wrote is written as text.
+        for (name, js) in [("next.js", NEXT_JS), ("hub.js", HUB_JS)] {
+            assert_eq!(js.matches("innerHTML").count(), 1, "{name}: only in svg()");
+            assert!(!js.contains("insertAdjacentHTML") && !js.contains("eval("), "{name}");
         }
-        assert!(!HTML.contains("Not connected yet"), "the Board is connected to its file now");
-        for (name, text) in [("page.html", HTML), ("page.js", JS), ("page.css", CSS)]
-            .into_iter()
-            .chain(LOOKS.iter().map(|(name, css)| (*name, *css)))
-        {
-            let lower = text.to_lowercase();
-            for word in ["thread", "seat"] {
-                assert!(!lower.contains(word), "{name} says {word}");
-            }
-        }
-    }
-
-    #[test]
-    fn a_look_is_served_only_when_one_is_chosen_and_changes_nothing_but_style() {
-        assert_eq!(look_css(None), "");
-        assert_eq!(look_css(Some("neon")), "");
-        for (name, css) in LOOKS {
-            assert_eq!(look_css(Some(name)), css);
-            // Styling only: no script, nothing fetched, the four colours by name.
-            assert!(!css.contains("<script") && !css.contains("url(") && !css.contains("@import"), "{name}");
-            assert!(css.contains("var(--orange)") && css.contains("var(--teal)"), "{name}");
-        }
-        assert!(HTML.contains(r#"<link rel="stylesheet" href="look.css">"#));
     }
 
     #[test]

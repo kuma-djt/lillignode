@@ -448,7 +448,7 @@ pub fn settled_before_0_4(state: &Path) {
         },
         Err(_) => serde_json::Map::new(),
     };
-    let before: [(&str, serde_json::Value); 9] = [
+    let before: [(&str, serde_json::Value); 8] = [
         ("page", false.into()),
         ("hub", false.into()),
         ("page_can_type", false.into()),
@@ -457,7 +457,6 @@ pub fn settled_before_0_4(state: &Path) {
         ("handoffs", false.into()),
         ("connector", false.into()),
         ("crew_talk", false.into()),
-        ("page_look", "cards".into()),
     ];
     for (key, value) in before {
         settings.entry(key).or_insert(value);

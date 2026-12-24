@@ -30,7 +30,7 @@
 //! the file sets them false: `page_can_type`, `page_can_start`, `page_can_turn_off`,
 //! `page_settings`, `handoffs`, `connector` and `crew_talk` (each needs the
 //! one before it in the chain page, typing, hand-offs, connector, crew
-//! talk), and `page_look` is "next". Set one false and what needs it is off
+//! talk). Set one false and what needs it is off
 //! too, unless the file sets that on, which is then a mistake and said.
 //!
 //! `hub`: the page's agent hub (`/<word>/hub`): what is left on
@@ -245,26 +245,11 @@ pub struct Config {
     /// The bounds crew talk is held at: `"crew_messages"` (20),
     /// `"crew_turns_in_a_row"` (4) and `"crew_no_progress"` (6).
     pub crew_bounds: crate::crew_talk::Bounds,
-    /// How the page looks: "next" unless the settings name "cards", "soft",
-    /// "bold" or "plain" (the 0.3 page).
-    pub page_look: PageLook,
     /// Where new projects live: each new project named N is this folder
     /// plus N, made only when the person presses Start. None until the
     /// settings name one (asked once, at the first start); until then
     /// `projects_folder()` gives the default, Documents\Lillignode.
     pub projects_folder: Option<std::path::PathBuf>,
-}
-
-/// The page's looks. "Next", the 0.4 look on a page of its own, unless the
-/// settings name another; the other four are the 0.3 page, styled four ways.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum PageLook {
-    Plain,
-    Soft,
-    Cards,
-    Bold,
-    #[default]
-    Next,
 }
 
 impl Config {
@@ -348,7 +333,6 @@ impl Default for Config {
             crew_bounds: crate::crew_talk::Bounds::default(),
             claude_supervisor: false,
             claude_background_all: false,
-            page_look: PageLook::Next,
             projects_folder: None,
         }
     }
@@ -428,7 +412,10 @@ struct File {
     /// ignored, so a settings file that names it is not refused.
     #[serde(rename = "welcome_look")]
     _welcome_look: Option<serde::de::IgnoredAny>,
-    page_look: Option<String>,
+    /// Chose the 0.3 page, which is gone. Still read, whatever it holds, and
+    /// does nothing: a settings file that names it must not be thrown out whole.
+    #[serde(rename = "page_look")]
+    _page_look: Option<serde::de::IgnoredAny>,
     projects_folder: Option<std::path::PathBuf>,
 }
 
@@ -626,17 +613,6 @@ fn parse(text: &str) -> Result<Config, String> {
         }
         *slot = n as usize;
     }
-    config.page_look = match file.page_look.as_deref() {
-        Some("plain") => PageLook::Plain,
-        Some("soft") => PageLook::Soft,
-        Some("cards") => PageLook::Cards,
-        Some("bold") => PageLook::Bold,
-        None | Some("next") => PageLook::Next,
-        Some(_) => return Err(
-            "give \"page_look\" one of \"plain\", \"soft\", \"cards\", \"bold\" or \"next\", or take it out"
-                .to_string(),
-        ),
-    };
     config.projects_folder = match file.projects_folder {
         Some(f) if !f.is_absolute() => {
             return Err("give \"projects_folder\" as a full path, from the drive, or take it out".to_string());
@@ -959,13 +935,11 @@ mod tests {
     }
 
     #[test]
-    fn the_page_look_is_next_unless_said() {
-        assert_eq!(Config::default().page_look, PageLook::Next);
-        assert_eq!(parse("{}").unwrap().page_look, PageLook::Next);
-        assert_eq!(parse(r#"{"page_look": "cards"}"#).unwrap().page_look, PageLook::Cards);
-        assert_eq!(parse(r#"{"page_look": "plain"}"#).unwrap().page_look, PageLook::Plain);
-        assert_eq!(parse(r#"{"page_look": "soft"}"#).unwrap().page_look, PageLook::Soft);
-        assert!(parse(r#"{"page_look": "neon"}"#).unwrap_err().contains("\"page_look\""));
+    fn a_settings_file_that_names_the_old_page_keeps_its_other_settings() {
+        for old in [r#""cards""#, r#""plain""#, r#""next""#, r#""neon""#, "false", "null"] {
+            let c = parse(&format!(r#"{{"page_look": {old}, "page_can_type": false}}"#)).unwrap();
+            assert!(c.page && !c.page_can_type, "{old}");
+        }
     }
 
     #[test]

@@ -13,7 +13,6 @@ pub mod crew_talk;
 pub mod desktop;
 pub mod door;
 pub mod engine;
-pub mod faces;
 pub mod fit;
 pub mod guide;
 pub mod handoff;

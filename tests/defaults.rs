@@ -5,7 +5,7 @@
 //! the hub is on too, with the token counts it shows. What acts on a Board,
 //! starts another program, notifies or keeps agents running after the window closes stays off until asked for.
 
-use lillignode::config::{self, Colors, Config, PageLook};
+use lillignode::config::{self, Colors, Config};
 use lillignode::crew_talk::Bounds;
 
 #[test]
@@ -28,7 +28,6 @@ fn a_plain_download_has_the_page_and_the_crew_on_and_every_outside_program_off()
         assert!(c.handoffs && c.connector, "hand-offs and the connector are on");
         assert!(c.crew_talk, "crew talk is on");
         assert_eq!(c.crew_bounds, Bounds { messages: 20, turns: 4, no_progress: 6 });
-        assert_eq!(c.page_look, PageLook::Next);
         assert!(c.hub && c.hub_edits, "the hub is on, and can edit skills");
         assert!(c.cost, "the hub's token counts are read");
         // Off until asked for.
