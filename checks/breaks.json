@@ -86,5 +86,45 @@
     "with": "    let lower = words.to_lowercase();",
     "build": "cargo build --release --locked",
     "run": "cargo test --release --locked --lib what_a_hand_off_forbids_does_not_wait_for_the_person"
+  },
+  {
+    "proves": "two_agents_of_a_kind_in_one_folder_keep_their_own_seats",
+    "file": "src/connector.rs",
+    "find": "for (ticket, seat) in &seats {",
+    "with": "for (ticket, seat) in seats.iter().rev().take(1) {",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib two_agents_of_a_kind_in_one_folder_keep_their_own_seats"
+  },
+  {
+    "proves": "the_desk_answers_only_inside_the_agent",
+    "file": "src/seat_key.rs",
+    "find": "if !given && others.into_iter().any(inside) {",
+    "with": "if !given && others.into_iter().any(inside) && ticket.is_empty() {",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib the_desk_answers_only_inside_the_agent"
+  },
+  {
+    "proves": "nothing_is_written_to_the_settings_of_every_project",
+    "file": "src/connector.rs",
+    "find": "if crate::agent_settings::is_home_folder(folder) {",
+    "with": "if folder.as_os_str().is_empty() {",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib nothing_is_written_to_the_settings_of_every_project"
+  },
+  {
+    "proves": "each_agent_is_attached_for_its_run_and_a_persons_file_is_never_overwritten",
+    "file": "src/connector.rs",
+    "find": "match std::fs::read(path) {",
+    "with": "match std::fs::read_to_string(path).map(String::into_bytes).or(std::fs::read(\"\")) {",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib each_agent_is_attached_for_its_run_and_a_persons_file_is_never_overwritten"
+  },
+  {
+    "proves": "two_agents_of_a_kind_in_one_folder_keep_their_own_seats",
+    "file": "src/connector.rs",
+    "find": "let was = if ended { \"\" } else { &was };",
+    "with": "let was = if ended && false { \"\" } else { &was };",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib two_agents_of_a_kind_in_one_folder_keep_their_own_seats"
   }
 ]

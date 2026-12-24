@@ -701,6 +701,54 @@ impl KeyFrom<'_> {
     }
 }
 
+/// Adds a launch to the file its folder's agents of one kind share: the
+/// pipe, then each seat's ticket and name. Their program reads one settings
+/// file for the folder, so that file can name no seat; each connector finds
+/// its own here, by the ticket the pipe answers it (`seat_among`). Tickets
+/// of another pipe are an earlier run's, and are let go.
+fn share(kit: &Path, own: &Path, seat: &str, key_from: Option<&KeyFrom>) -> Result<PathBuf, String> {
+    let name = format!("seats-{}.txt", crate::handoff::check(&own.display().to_string()));
+    let was = std::fs::read_to_string(kit.join(&name)).unwrap_or_default();
+    // A launch given no ticket has no pipe to name: one that has ended would end its connector.
+    let ended = was.lines().next().is_some_and(|p| !p.is_empty() && crate::seat_key::ended(p));
+    let was = if ended { "" } else { &was };
+    let was_pipe = was.lines().next().unwrap_or_default();
+    let pipe = key_from.map_or(was_pipe, |k| k.pipe);
+    let mut text = format!("{pipe}\n");
+    for line in was.lines().skip(1).filter(|_| pipe == was_pipe) {
+        if line.split_once(' ').is_some_and(|(_, s)| s != seat) {
+            text.push_str(&format!("{line}\n"));
+        }
+    }
+    text.push_str(&format!("{} {seat}\n", key_from.map_or("-", |k| k.ticket)));
+    std::fs::create_dir_all(kit)
+        .and_then(|()| crate::private::write_whole(kit, &name, &text))
+        .map_err(|e| format!("its ticket could not be written ({e})"))?;
+    Ok(kit.join(name))
+}
+
+/// The connector's side of `share`: which of the folder's seats it runs in,
+/// and that seat's key, or why it has none. With no key, its seat is known
+/// only where the folder has one.
+pub fn seat_among(file: &Path) -> (Option<String>, Result<String, String>) {
+    let text = match std::fs::read_to_string(file) {
+        Ok(text) => text,
+        Err(e) => {
+            return (None, Err(format!("The seats here could not be read from {} ({e})", file.display())))
+        }
+    };
+    let pipe = text.lines().next().unwrap_or_default();
+    let seats: Vec<_> = text.lines().skip(1).filter_map(|l| l.split_once(' ')).collect();
+    let mut why = Err("No seat is written for this folder".to_string());
+    for (ticket, seat) in &seats {
+        why = crate::seat_key::fetch(pipe, ticket);
+        if why.is_ok() {
+            return (Some(seat.to_string()), why);
+        }
+    }
+    (seats.first().filter(|_| seats.len() == 1).map(|(_, s)| s.to_string()), why)
+}
+
 /// The connector's side: the key its seat's file leads to.
 pub fn key_by(file: &Path) -> Result<String, String> {
     let text = std::fs::read_to_string(file)
@@ -714,10 +762,13 @@ pub fn key_by(file: &Path) -> Result<String, String> {
 /// client cannot be relied on to say so: Codex's connectors belong to a
 /// background program of Codex's, which outlives the agent and keeps their
 /// standard input open. The desk is looked for `every` so often, and has ended
-/// once it is not there three times in a row.
+/// once it is not there three times in a row. With no desk named, it does not wait.
 pub fn wait_for_the_end(file: &Path, every: std::time::Duration) {
     let Ok(text) = std::fs::read_to_string(file) else { return };
     let pipe = text.lines().next().unwrap_or_default();
+    while pipe.is_empty() {
+        std::thread::park();
+    }
     let mut missed = 0;
     while missed < 3 {
         std::thread::sleep(every);
@@ -765,6 +816,20 @@ pub fn attach(
         let file = key_from.map(|k| k.keep(kit, seat)).transpose()?;
         Ok::<_, String>(connector_args(seat, file.as_deref(), &state))
     };
+    // The same text for every agent of the kind in the folder.
+    let in_project = |own: &str, approve: bool| {
+        let dir = folder.join(own);
+        if crate::agent_settings::is_home_folder(folder) {
+            return Err(format!(
+                "in your home folder, {} is its settings for every project, so nothing was written there. Start it \
+                 in a project's folder to give it its crew tools",
+                dir.join("config.toml").display()
+            ));
+        }
+        let file = share(kit, &dir, seat, key_from)?;
+        let args = ["connector", "--seats", &file.display().to_string(), "--state", &state].map(String::from);
+        Ok(Attach::ProjectFile { path: dir.join("config.toml"), text: project_file(&exe_s, &args, approve) })
+    };
     match kind {
         "claude-code" => {
             std::fs::create_dir_all(kit).map_err(|e| format!("the kit folder could not be made ({e})"))?;
@@ -789,14 +854,8 @@ pub fn attach(
             args.extend(["--mcp-config".into(), file]);
             Ok(Attach::Args(args))
         }
-        "codex" => Ok(Attach::ProjectFile {
-            path: folder.join(".codex").join("config.toml"),
-            text: project_file(&exe_s, &connector()?, true),
-        }),
-        _ if program.contains("grok") => Ok(Attach::ProjectFile {
-            path: folder.join(".grok").join("config.toml"),
-            text: project_file(&exe_s, &connector()?, false),
-        }),
+        "codex" => in_project(".codex", true),
+        _ if program.contains("grok") => in_project(".grok", false),
         _ => Ok(Attach::None),
     }
 }
@@ -810,11 +869,13 @@ pub fn write_project_file(path: &Path, text: &str) -> Result<(), String> {
             return Err(format!("{} is a link; nothing was written through it", p.display()));
         }
     }
-    if let Ok(there) = std::fs::read_to_string(path) {
-        if there == text {
-            return Ok(());
-        }
-        if !there.starts_with("# Written by Lillignode") {
+    // Read as bytes: one that is not plain text is the person's too.
+    match std::fs::read(path) {
+        Ok(there) if there == text.as_bytes() => return Ok(()),
+        Ok(there) if there.starts_with(b"# Written by Lillignode") => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(format!("{} could not be read ({e}); it was left as it is", path.display())),
+        Ok(_) => {
             return Err(format!(
                 "{} is already there and is not Lillignode's; it was left as it is. To give this agent \
                  its crew tools, move that file aside and start the agent again",
@@ -1176,6 +1237,57 @@ Report: y"
         assert!(hand_off_words(&json!({})).is_err());
     }
 
+    /// Two Codex agents in one folder read the same settings file. Each connector finds the seat it
+    /// runs in by the ticket it is answered, whichever started last.
+    #[test]
+    fn two_agents_of_a_kind_in_one_folder_keep_their_own_seats() {
+        let s = scratch("share");
+        let desk = crate::seat_key::KeyDesk::open().unwrap();
+        let file = |seat: &str, ticket: &str| {
+            let k = KeyFrom { pipe: desk.name(), ticket };
+            match attach("codex", "codex", &s, seat, Some(&k), Path::new("/l"), &s.join("kit")) {
+                Ok(Attach::ProjectFile { text, .. }) => text,
+                _ => panic!("{seat}"),
+            }
+        };
+        let (mine, theirs) = (desk.issue("mine (w)", "key-mine"), desk.issue("theirs (w)", "key-theirs"));
+        let mut other = crate::seat_key::tests::sleeper();
+        desk.bind(&mine, std::process::id());
+        desk.bind(&theirs, other.id());
+        let first = file("mine (w)", &mine);
+        assert_eq!(first, file("theirs (w)", &theirs), "one file serves both");
+        let read: toml::Table = first.parse().unwrap();
+        let seats = PathBuf::from(read["mcp_servers"]["lillignode"]["args"][2].as_str().unwrap());
+        assert_eq!(seat_among(&seats), (Some("mine (w)".into()), Ok("key-mine".into())));
+        // In neither agent: no seat is guessed.
+        desk.forget(&mine);
+        let (seat, key) = seat_among(&seats);
+        assert!(seat.is_none() && key.is_err(), "{seat:?} {key:?}");
+        let _ = other.kill();
+        let _ = other.wait();
+        // With no ticket, after the desk has ended: its pipe is not named, or the connector would end.
+        drop(desk);
+        assert!(attach("codex", "codex", &s, "mine (w)", None, Path::new("/l"), &s.join("kit")).is_ok());
+        assert_eq!(std::fs::read_to_string(&seats).unwrap(), "\n- mine (w)\n");
+        std::fs::remove_dir_all(s).unwrap();
+    }
+
+    /// An agent started in the home folder: its project file there is the one its program reads for
+    /// every project, so nothing is written and the reason is said.
+    #[test]
+    fn nothing_is_written_to_the_settings_of_every_project() {
+        let home = crate::agent_settings::home();
+        for command in ["codex", "grok"] {
+            let kind = if command == "codex" { "codex" } else { "program" };
+            let kit = scratch("home").join("kit");
+            let Err(why) = attach(kind, command, &home, "x", None, Path::new("/l"), &kit) else {
+                panic!("{command}")
+            };
+            assert!(why.contains("every project"), "{why}");
+            assert!(!kit.exists());
+        }
+    }
+
     #[test]
     fn each_agent_is_attached_for_its_run_and_a_persons_file_is_never_overwritten() {
         let s = scratch("attach");
@@ -1221,7 +1333,11 @@ Report: y"
             let read: toml::Table = text.parse().unwrap();
             let server = &read["mcp_servers"]["lillignode"];
             assert_eq!(server["command"].as_str(), Some("C:/Program Files/Lillignode/lillignode.exe"));
-            assert_eq!(server["args"][2].as_str(), Some("say \"hi\" (x)"));
+            assert_eq!(server["args"][1].as_str(), Some("--seats"));
+            assert!(
+                !text.contains("(x)"),
+                "every agent of the folder reads this file, so it names no seat: {text}"
+            );
             for tool in ALLOWED_PER_LAUNCH {
                 assert_eq!(server["tools"][tool]["approval_mode"].as_str(), Some("approve"), "{tool}");
             }
@@ -1240,8 +1356,14 @@ Report: y"
             panic!()
         };
         assert_eq!(next, text, "the project's file is the same at every start");
-        assert_eq!(std::fs::read_to_string(ticket("g (w)")).unwrap(), "other\nt2\n");
+        let read: toml::Table = text.parse().unwrap();
+        let seats = PathBuf::from(read["mcp_servers"]["lillignode"]["args"][2].as_str().unwrap());
+        assert_eq!(std::fs::read_to_string(seats).unwrap(), "other\nt2 g (w)\n");
         write_project_file(&path, &text).unwrap();
+        // Not plain text: the person's all the same.
+        std::fs::write(&path, b"# caf\xe9\n").unwrap();
+        assert!(write_project_file(&path, &text).is_err());
+        assert_eq!(std::fs::read(&path).unwrap(), b"# caf\xe9\n");
         std::fs::write(&path, "[mine]\n").unwrap();
         assert!(write_project_file(&path, &text).is_err(), "the person's own file is left alone");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "[mine]\n");

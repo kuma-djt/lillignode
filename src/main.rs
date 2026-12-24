@@ -236,21 +236,23 @@ fn connector_command(state_dir: &Result<std::path::PathBuf, String>) -> ExitCode
     let args: Vec<String> = std::env::args().skip(2).collect();
     let given =
         |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).map(String::as_str);
-    let seat = given("--seat");
     // The seat's key, asked for through Lillignode's key pipe and held in
     // memory only. Without it the connector still reads the crew and
     // proposes; its proposals are not tied to its seat.
-    let key_file = given("--key-file").map(std::path::PathBuf::from);
-    let key = key_file.as_deref().and_then(|file| {
-        lillignode::connector::key_by(file)
-            .map_err(|why| {
-                eprintln!(
-                    "{why}. Proposals from here are not tied to this seat; they still wait for the person."
-                )
-            })
-            .ok()
+    let key_file = given("--key-file").or(given("--seats")).map(std::path::PathBuf::from);
+    let (seat, key) = match (given("--seats"), key_file.as_deref()) {
+        (Some(_), Some(file)) => {
+            let (seat, key) = lillignode::connector::seat_among(file);
+            (seat, Some(key))
+        }
+        (_, file) => (given("--seat").map(String::from), file.map(lillignode::connector::key_by)),
+    };
+    let key = key.and_then(|key| {
+        key.map_err(|why| {
+            eprintln!("{why}. Proposals from here are not tied to this seat; they still wait for the person.")
+        })
+        .ok()
     });
-    let key = key.as_deref();
     let named = given("--state").map(std::path::PathBuf::from);
     let state_dir = named.map_or_else(|| state_dir.clone(), Ok);
     let Ok(dir) = &state_dir else {
@@ -263,7 +265,7 @@ fn connector_command(state_dir: &Result<std::path::PathBuf, String>) -> ExitCode
             std::process::exit(0);
         });
     }
-    lillignode::connector::serve(dir, seat, key);
+    lillignode::connector::serve(dir, seat.as_deref(), key.as_deref());
     ExitCode::SUCCESS
 }
 
