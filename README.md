@@ -11,7 +11,7 @@ The name is said "Lilli-node": the g is silent, as in gnome.
 ## What v0.4 does
 
 - **The page and the crew are on.** With no settings file, Lillignode serves a page on this machine for your browser: your projects, each with its own agents and its Board, every agent's terminal, and a box to type to it. Agents in a project can propose hand-offs to each other and talk within limits. Each of these is a setting you can turn off. See [The page and the crew](#the-page-and-the-crew-on-in-04).
-- **Several agents in one window.** Claude Code, Codex, Grok Build or any other command-line agent. Each has its own folder and its own screen. One agent is in front and takes your typing; the sidebar lists the rest.
+- **Several agents in one window.** Claude Code, Codex, Grok Build, Pi or any other command-line agent. Each has its own folder and its own screen. One agent is in front and takes your typing; the sidebar lists the rest.
 - **Hop between them.** Press the menu key (Ctrl+Q or F12), then Tab.
 - **See what each one is doing.** The sidebar shows Starting, Working, Needs you, Done, Idle or Error, as the agent itself reports it. Claude Code and Codex CLI report; so can any other program (see [Status](#status)). When Lillignode cannot tell, it says Unknown. It never guesses at a status itself; a helper you name may offer a guess, shown as one (see [A helper's guess](#a-helpers-guess-off-unless-you-name-one)).
 - **Two side by side, when you want.** Menu key, then `v`: the agent in front on the left, the next one beside it, each half the width. `v` again goes back to one. See [Two side by side](#two-side-by-side).
@@ -96,11 +96,11 @@ To use Lillignode as a terminal program only, as in 0.3, put `{ "page": false }`
 
 ## New to coding agents: the guided setup
 
-On the first screen (or the menu key, then `g`), **g** opens a guided setup for Claude Code, Codex or Grok Build (`1`, `2`, `3`): what to type to install it, where to sign in, and a check Lillignode runs itself (`c`), which looks for the program and asks its own version and, where it can say, whether it is signed in (`claude auth status`, `codex login status`). `n` then starts it. You sign in inside the agent's own program, on your own plan or key; Lillignode never asks for, keeps or sees a key or password. After installing, open a new terminal: one opened before the install does not see the new program.
+On the first screen (or the menu key, then `g`), **g** opens a guided setup for Claude Code, Codex, Grok Build or Pi (`1` to `4`): what to type to install it, where to sign in, and a check Lillignode runs itself (`c`), which looks for the program and asks its own version and, where it can say, whether it is signed in (`claude auth status`, `codex login status`). `n` then starts it. You sign in inside the agent's own program, on your own plan or key; Lillignode never asks for, keeps or sees a key or password. After installing, open a new terminal: one opened before the install does not see the new program.
 
 On the page, Add to the crew shows an agent that is not on this computer by its name with Set up under it. Pressing it shows what the agent is, its maker's install line and a link to its instructions, and **Check again**, which looks for it again the way a new terminal would, so Lillignode need not be restarted.
 
-**Signing in from the page.** Where an agent says it is not signed in, the page and the hub show a **Sign in** button beside it: on Home, in a new project, in Add to the crew, on its card and on its seat. Pressing it runs the agent's own sign-in (`claude auth login`, `codex login`, `grok login --oauth`), which opens its maker's page in your browser. The page then says it is waiting for you there, with **Cancel**; that you are signed in, and Start turns on by itself; or that it did not finish, with **Try again**. A sign-in nobody finishes is ended after ten minutes, and one still waiting is ended when Lillignode closes or its window is closed.
+**Signing in from the page.** Where an agent says it is not signed in, the page and the hub show a **Sign in** button beside it: on Home, in a new project, in Add to the crew, on its card and on its seat. Pressing it runs the agent's own sign-in (`claude auth login`, `codex login`, `grok login --oauth`), which opens its maker's page in your browser. The page then says it is waiting for you there, with **Cancel**; that you are signed in, and Start turns on by itself; or that it did not finish, with **Try again**. Pi signs in on its own screen only, so the page sends you there, to type `/login`. A sign-in nobody finishes is ended after ten minutes, and one still waiting is ended when Lillignode closes or its window is closed.
 
 - **Lillignode sees no part of it.** No password, key, code or link reaches it: whatever the command prints is thrown away. Afterwards it asks the agent's own status command, and takes from the answer only whether you are signed in, how, and the plan, never who you are.
 - **A sign-in that works is never replaced.** The agent is asked again at the press, and nothing is started unless it says it is not signed in.
@@ -415,7 +415,7 @@ Any program that speaks those lines can be the helper, including a small languag
 
 **Hand-offs** pass work from one agent to another, on your yes. They are on while the page can type; `"handoffs": false` turns them off.
 
-- **An agent proposes one by running a command**, the same for Claude Code, Codex, Grok Build or anything else that can run one:
+- **An agent proposes one by running a command**, the same for Claude Code, Codex, Grok Build, Pi or anything else that can run one:
   `lillignode handoff --to "Codex (api)" --from "Claude Code (web)" --text "Write the tests for parse.rs"`
   (`--text -` reads the words from standard input; `--to lead` names the lead; `lillignode crew` lists the names.) The command writes one file into `handoffs` beside the workspace and ends. It types into no agent. While hand-offs are on, every agent is started with `LILLIGNODE_EXE`, `LILLIGNODE_STATE_DIR` and Lillignode's folder first on its `PATH`, so the command is found.
 - **Each becomes a card on the page:** who it is to, who it *says* it is from, and the exact words that will be typed, shown whole. You can also propose one yourself there.
@@ -484,12 +484,13 @@ Three levels of evidence, strongest first. Everything checked by hand was on Win
 | Codex CLI 0.169.0 | The same. It asks permission, and so shows Needs you, only when started with `-a on-request` (see [Codex](#codex)) | **Checked by hand** |
 | Grok Build 1.0.77 | The same, but only with `program_status = "on"` in Grok Build's own settings file. Without it Grok Build sent nothing here and showed Unknown | **Checked by hand** |
 | Grok Build 2.0.15, with no report sent | Working, Done, and Idle after a turn stopped with Ctrl+C, read from its own log | **Checked by a scripted run** of the real program, December 2026 |
+| Pi 1.11.0 | Idle, Working, Needs you at its trust question and at the question described under [Pi](#pi), Done | **Checked by a scripted run** of the real program with a made-up model, December 2026 |
 | A program that prints a report itself | Needs you with one bell, Done | **Checked by hand,** with reports printed from PowerShell |
-| OpenCode 2.2.0 and later, Pi 1.1.0 and later, omp 18.8.7 and later | Not run in Lillignode | **Checked by source:** the code that sends the reports was read in each project's public repository |
+| OpenCode 2.2.0 and later, omp 18.8.7 and later | Not run in Lillignode | **Checked by source:** the code that sends the reports was read in each project's public repository |
 | Gemini CLI 0.68.0, Cursor's CLI (build of 2026-11-13) | Unknown: each was started once, by script, and sent nothing | **Checked by a scripted run** |
 | Devin CLI, Amp | Not run, source not read | **Claimed** by the vendor's changelog (Devin CLI) or by a third-party list (Amp) |
 
-Lillignode changes no other program's settings. Reports from a program not in the first five rows are read the same way and have not been seen by anyone here.
+Lillignode changes no other program's settings. Reports from a program not in the first six rows are read the same way and have not been seen by anyone here.
 
 What Lillignode does with a report that is not as expected:
 
@@ -526,6 +527,29 @@ What to watch for:
 - **Signed out, Codex reports nothing** (seen with 0.169.0). Its row shows Unknown after 15 seconds, and a notice says so. The same notice appears if Codex is silent for any other reason.
 - **History.** Codex draws on a full-screen display, which leaves Lillignode no history to keep. Scroll with Codex's own keys.
 
+## Pi
+
+Start Pi like any agent: press `n`, type `pi`, then the folder. A program whose file is named `pi` is taken for [Pi](https://pi.dev). It runs models from many services: sign in to one with `/login` on Pi's own screen.
+
+**Pi runs every command its model asks for, without asking you.** So Lillignode starts it with a small add-on of its own (`--extension`, for that run only), and Pi then stops to ask before a command that:
+
+- pushes (`git push`, `docker push`)
+- deletes (`rm`, `Remove-Item`, `find … -delete`, `gh repo delete`)
+- throws changes away (`git reset --hard`, `git clean`, `git checkout -- …`, `git stash drop`)
+
+The question shows the command. It is a Needs you like any other, and you answer it with No or Yes on the page or in Pi's pane. No comes first, so a stray Enter refuses.
+
+What it does not catch:
+
+- **What a script does once it runs.** It goes by the words of the command, so `npm run clean` is not asked about. For the same reason it sometimes asks about a harmless command that holds one of those words.
+- **Pi's own file tools,** which can overwrite a file.
+- **A command you type yourself** with `!`.
+- **A Pi started without the add-on.** Where Lillignode cannot write it, a notice says so.
+
+What else Pi gets: its status by its own reports, its conversation continued when it is started again, its model and tokens read from its own session file, and the crew's tools, through the same add-on. Nothing is written into Pi's settings.
+
+**Checked by a scripted run** of the real Pi 1.11.0 on Linux with a made-up model. Not checked: a real model, Windows, macOS.
+
 ## Known limits in 0.4
 
 These are known and not yet fixed. Please do not report them as security problems.
@@ -534,6 +558,7 @@ These are known and not yet fixed. Please do not report them as security problem
 - **A paste can still say anything in plain words.** Where Lillignode sees control characters (Ctrl+C, Ctrl+D, Escape and the like) in a paste, it takes them out and says how many it left out, so a paste cannot interrupt an agent or speak to its terminal. Words that tell an agent to do something are passed on as they are. Paste only what you meant to type.
 - **Done means the agent's turn ended.** It may have ended on a question written as ordinary text. Lillignode shows what the agent reports.
 - **Codex** asks permission only when started with `-a on-request`. On at least one of its own set-up screens it reports Idle while it waits for an answer. It reports Done for a turn that failed.
+- **Pi's question before a command** goes by the command's words. It does not see what a script does once it runs, and a file tool that overwrites a file is not asked about. See [Pi](#pi).
 - **Grok Build** sends no report unless its own status setting is on. For Grok Build 2, Lillignode reads Working, Done and Idle from the log it writes, at most a second late. That log does not say when it waits for you: its questions are read from its screen. Grok Build 1 shows Unknown without the setting.
 - **Claude Code 2.1.325** sends no report at its "do you trust this folder" question, so the row does not say it is waiting. 2.1.329 does report there.
 - **Gemini CLI and Cursor's CLI** sent no status reports in the versions tried (Gemini CLI 0.68.0, Cursor's CLI build of 2026-11-13, each started once by script). They show Unknown.

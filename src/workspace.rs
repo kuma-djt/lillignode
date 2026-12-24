@@ -327,11 +327,12 @@ fn kind_is_known(saved: &SavedAgent) -> bool {
     }
 }
 
-/// True for an option by which Claude Code would be told which
+/// True for an option by which Claude Code or Pi would be told which
 /// conversation to use. Lillignode tells it that itself.
 fn names_a_conversation(arg: &str) -> bool {
     let flag = arg.split('=').next().unwrap_or(arg);
-    ["--session-id", "--resume", "-r", "--continue", "-c"].contains(&flag)
+    ["--session-id", "--resume", "-r", "--continue", "-c", "--session", "--fork", "--no-session"]
+        .contains(&flag)
 }
 
 /// Options typed at the new-agent form, split into the arguments a program
@@ -539,6 +540,8 @@ pub struct Workspace<B: AgentBackend> {
     /// The connector's kit: Lillignode's own program, and the folder its kit
     /// files are kept in. Some when the settings ask for the connector.
     kit: Option<(PathBuf, PathBuf)>,
+    /// Where the add-on each Pi is started with is kept.
+    add_ons: Option<PathBuf>,
     /// Lillignode's program and kit folder, when each Claude Code it starts
     /// is given the hub's status line for that run.
     status_line: Option<(PathBuf, PathBuf)>,
@@ -608,6 +611,7 @@ impl<B: AgentBackend> Workspace<B> {
             leads: Vec::new(),
             supervisor: None,
             kit: None,
+            add_ons: None,
             status_line: None,
             kit_problems: Vec::new(),
             untied: Vec::new(),
@@ -634,6 +638,11 @@ impl<B: AgentBackend> Workspace<B> {
 
     pub fn attach_kit(&mut self, exe: PathBuf, kit: PathBuf) {
         self.kit = Some((exe, kit));
+    }
+
+    /// Each Pi started from now on is given its add-on, kept in `dir`.
+    pub fn keep_add_ons_in(&mut self, dir: PathBuf) {
+        self.add_ons = Some(dir);
     }
 
     /// Where each connector started from now on asks for its seat's key.
@@ -806,6 +815,7 @@ impl<B: AgentBackend> Workspace<B> {
                 }
             }
         }
+        let mut crew = None;
         if let Some((exe, kit)) = self.kit.clone() {
             // The connector for this run only, never in the agent's own settings.
             // Its key is asked for through the key pipe, and given only where
@@ -871,6 +881,10 @@ impl<B: AgentBackend> Workspace<B> {
                         .map_err(|why| self.kit_problems.push((seat.clone(), why)))
                         .is_ok()
                 }
+                Ok(crate::connector::Attach::AddOn { command, args }) => {
+                    crew = Some((command, args));
+                    true
+                }
                 Ok(crate::connector::Attach::None) => false,
                 Err(why) => {
                     self.kit_problems.push((seat.clone(), why));
@@ -879,7 +893,15 @@ impl<B: AgentBackend> Workspace<B> {
             };
             // Only a connector it was given, that can ask for its key, is waited on.
             if attached && key_from.is_some() && asks_told {
-                self.key_waits.insert(seat, None);
+                self.key_waits.insert(seat.clone(), None);
+            }
+        }
+        if let Some(dir) = self.add_ons.as_ref().filter(|_| row_of(saved).name == "Pi") {
+            match crate::connector::pi_add_on(&saved.command, &seat, crew, dir) {
+                Ok(more) => plain.args.extend(more),
+                Err(why) => self
+                    .kit_problems
+                    .push((seat, format!("{why}, so it does not ask before it deletes or pushes either"))),
             }
         }
         let Some(supervisor) = self.supervisor.clone().filter(|_| kind_of(saved) == AgentKind::ClaudeCode)
@@ -2001,9 +2023,9 @@ mod tests {
             if spec.folder.to_string_lossy().contains("gone") {
                 return Err(StartError::FolderMissing(spec.folder.clone()));
             }
-            // Only `claude` is found, and the one program given by a full
-            // path in the test of names.
-            if spec.command != "claude" && !spec.command.ends_with("tell.cmd") {
+            // Only `claude` and `pi` are found, and the one program given by
+            // a full path in the test of names.
+            if !["claude", "pi"].contains(&&*spec.command) && !spec.command.ends_with("tell.cmd") {
                 return Err(StartError::CommandNotFound(spec.command.clone()));
             }
             self.next += 1;
@@ -3171,6 +3193,36 @@ mod tests {
         ws.restore(saved(vec![codex(&own), codex(&fresh)], Some(0)));
         assert_eq!(ws.kit_problems.len(), 1, "{:?}", ws.kit_problems);
         assert_eq!(ws.key_waits.keys().collect::<Vec<_>>(), ["Codex (fresh)"], "{:?}", ws.kit_problems);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Pi runs every command its model asks for: the add-on that has it ask
+    /// first goes with every start, with the connector or without.
+    #[test]
+    fn every_pi_is_started_with_the_add_on_that_asks_first() {
+        let dir = std::env::temp_dir().join(format!("lillignode-pi-{}", uuid::Uuid::new_v4().simple()));
+        for connector in [false, true] {
+            let mut ws = Workspace::new(Fake::default(), SIZE);
+            ws.keep_add_ons_in(dir.join("kit"));
+            if connector {
+                ws.attach_kit(dir.join("lillignode.exe"), dir.join("kit"));
+            }
+            ws.restore(saved(vec![agent("pi", "web"), agent("claude", "web")], Some(0)));
+            assert!(ws.kit_problems.is_empty(), "{:?}", ws.kit_problems);
+            let started = log(&ws);
+            let file = started[0].split("--extension ").nth(1).expect("its add-on").trim();
+            assert!(!started[1].contains("--extension"), "{started:?}");
+            let text = std::fs::read_to_string(file).unwrap();
+            assert!(text.contains("pi.on(\"tool_call\""), "it asks");
+            assert_eq!(text.starts_with("const CREW = null;\n"), !connector, "{text}");
+            assert_eq!(text.lines().next().unwrap().contains("\"connector\",\"--seat\""), connector);
+        }
+        // Where it cannot be written, the start says what that means.
+        let mut ws = Workspace::new(Fake::default(), SIZE);
+        std::fs::write(dir.join("a-file"), "").unwrap();
+        ws.keep_add_ons_in(dir.join("a-file"));
+        ws.restore(saved(vec![agent("pi", "web")], Some(0)));
+        assert!(ws.kit_problems[0].1.contains("does not ask before it deletes or pushes"));
         let _ = std::fs::remove_dir_all(dir);
     }
 

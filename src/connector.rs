@@ -142,7 +142,7 @@ fn tools() -> Value {
                 "type": "object",
                 "properties": {
                     "agents": { "type": "array", "description": "1 to 6 agents.", "items": { "type": "object", "properties": {
-                        "kind": { "type": "string", "enum": ["Claude Code", "Codex", "Grok Build"] },
+                        "kind": { "type": "string", "enum": ["Claude Code", "Codex", "Grok Build", "Pi"] },
                         "model": { "type": "string", "description": "A model name, or leave it out for the agent's own default." }
                     }, "required": ["kind"], "additionalProperties": false } },
                     "why": { "type": "string", "description": "Why, in a line or two. At most 600 characters." }
@@ -680,13 +680,16 @@ fn crew_brief(crew: &Value, seat: Option<&str>) -> Option<String> {
 /// connector. Claude Code is given a file in Lillignode's own kit folder,
 /// for this run only; Codex and Grok Build a project file in their own
 /// working folder (Codex reads it once the folder is trusted; a `-c` option
-/// would start Codex without its shared background server). Nothing goes
-/// into the person's own agent settings.
+/// would start Codex without its shared background server); Pi is told by
+/// the add-on it is given for the run. Nothing goes into the person's own
+/// agent settings.
 pub enum Attach {
     /// Extra arguments for the agent's command.
     Args(Vec<String>),
     /// A file Lillignode writes in the agent's working folder.
     ProjectFile { path: PathBuf, text: String },
+    /// A command and its arguments, for the add-on Pi is given (`pi_add_on`).
+    AddOn { command: String, args: Vec<String> },
     /// Nothing: Lillignode does not know how to attach it to this program.
     None,
 }
@@ -791,6 +794,41 @@ fn toml_list(items: &[String]) -> String {
     format!("[{}]", items.iter().map(|s| toml_string(s)).collect::<Vec<_>>().join(", "))
 }
 
+/// Whether `command` starts through a `.cmd` launcher: a bare "codex" is
+/// found as codex.cmd when npm installed it.
+fn through_launcher(command: &str) -> bool {
+    let found = crate::local::resolve_program(command).map_or_else(|| PathBuf::from(command), |(p, _)| p);
+    found.extension().is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"))
+}
+
+/// Whether cmd.exe would read `path` as more than a path, in an argument to a
+/// `.cmd` launcher.
+fn cmd_misreads(path: &str) -> bool {
+    path.contains(['%', '&', '^', '"', '!'])
+}
+
+/// Writes the add-on a Pi is started with into the kit folder, and says how
+/// to start it. The add-on has Pi ask before it deletes or pushes, and holds
+/// the connector where there is one.
+pub fn pi_add_on(
+    command: &str,
+    seat: &str,
+    crew: Option<(String, Vec<String>)>,
+    kit: &Path,
+) -> Result<Vec<String>, String> {
+    let name = format!("pi-{}.js", crate::handoff::check(seat));
+    let file = kit.join(&name).display().to_string();
+    if through_launcher(command) && cmd_misreads(&file) {
+        return Err(format!("Lillignode's folder ({}) has %, &, ^, ! or a quote in its path", kit.display()));
+    }
+    let crew = crew.map(|(command, args)| json!({ "command": command, "args": args }));
+    let text = format!("const CREW = {};\n{}", json!(crew), include_str!("pi-add-on.js"));
+    std::fs::create_dir_all(kit)
+        .and_then(|()| crate::private::write_whole(kit, &name, &text))
+        .map_err(|e| format!("its add-on could not be written ({e})"))?;
+    Ok(vec!["--extension".into(), file])
+}
+
 pub fn attach(
     kind: &str,
     command: &str,
@@ -802,12 +840,6 @@ pub fn attach(
 ) -> Result<Attach, String> {
     let program =
         Path::new(command).file_stem().map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();
-    // As the agent will be started: a bare "codex" is found as codex.cmd
-    // when npm installed it.
-    let found =
-        crate::local::resolve_program(command).map(|(p, _)| p).unwrap_or_else(|| PathBuf::from(command));
-    let launcher =
-        found.extension().is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"));
     let exe_s = exe.display().to_string();
     // The workspace's folder goes with the connector's own arguments: an agent's MCP client
     // may not pass the environment on (Codex passes a fixed few).
@@ -823,8 +855,7 @@ pub fn attach(
             let text = json!({ "mcpServers": { "lillignode": { "command": exe_s, "args": connector()? } } })
                 .to_string();
             let file = kit.join(&name).display().to_string();
-            // cmd.exe would read these in an argument to a .cmd launcher.
-            if launcher && file.contains(['%', '&', '^', '"', '!']) {
+            if through_launcher(command) && cmd_misreads(&file) {
                 return Err(format!(
                     "Claude Code started through a .cmd launcher cannot be given the connector while Lillignode's state folder ({}) has %, &, ^, ! or a quote in its path",
                     state
@@ -848,6 +879,7 @@ pub fn attach(
             path: folder.join(".grok").join("config.toml"),
             text: project_file(&exe_s, &connector()?, false),
         }),
+        _ if program == "pi" => Ok(Attach::AddOn { command: exe_s, args: connector()? }),
         _ => Ok(Attach::None),
     }
 }

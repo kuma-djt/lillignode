@@ -680,6 +680,9 @@ impl<B: AgentBackend> App<B> {
         supervisor: Option<crate::supervisor::Supervisor>,
     ) -> Self {
         let mut ws = Workspace::new(backend, size);
+        if let Ok(dir) = &state_dir {
+            ws.keep_add_ons_in(dir.join("kit"));
+        }
         if let Some(supervisor) = supervisor {
             ws.supervise_claude(supervisor);
         }
@@ -3061,7 +3064,7 @@ impl<B: AgentBackend> App<B> {
         let Mode::Guide(guide) = &mut self.mode else { return };
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') => self.mode = Mode::Normal,
-            KeyCode::Char(c @ '1'..='3') => {
+            KeyCode::Char(c @ '1'..='9') => {
                 guide.agent = (c as usize - '1' as usize).min(crate::guide::AGENTS.len() - 1);
                 guide.checked = None;
             }
@@ -7753,7 +7756,7 @@ Cost",
             "{text}"
         );
         assert!(text.contains(&folder) && text.contains("). Esc stops."), "{text}");
-        assert!(text.contains("g sets up Claude Code, Codex or Grok Build, step by step."), "{text}");
+        assert!(text.contains("g sets up Claude Code, Codex, Grok Build or Pi, step by step."), "{text}");
         assert!(!text.contains("Found on this machine"), "not looked for: nothing said: {text}");
         assert!(!text.contains("No settings file"), "{text}");
         app.found_agents = Some(vec![("claude", "Claude Code"), ("codex", "Codex")]);
@@ -7769,7 +7772,7 @@ Cost",
             "{text}"
         );
         // The guided setup is offered in the same words whether an agent was found or not.
-        assert!(text.contains("g sets up Claude Code, Codex or Grok Build, step by step."), "{text}");
+        assert!(text.contains("g sets up Claude Code, Codex, Grok Build or Pi, step by step."), "{text}");
         assert!(!text.contains("n asks the agent"), "{text}");
         app.found_agents = Some(vec![("codex", "Codex")]);
         let text = words(&app);
