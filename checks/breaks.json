@@ -280,6 +280,14 @@
     "run": "cargo test --locked --lib a_settings_file_that_names_the_old_page_keeps_its_other_settings"
   },
   {
+    "proves": "the_agent_in_front_is_renamed_given_instructions_and_removed_from_one_place",
+    "file": "src/app.rs",
+    "find": "e.instructions().unwrap_or_default().to_string(),",
+    "with": "e.instructions().unwrap_or_default().replace('\\n', \" \"),",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib the_agent_in_front_is_renamed_given_instructions_and_removed_from_one_place"
+  },
+  {
     "proves": "keeper",
     "file": "src/next.js",
     "find": "if (amiss) add(",

@@ -116,7 +116,7 @@ pub struct Seat {
     pub part: SeatPart,
     pub input: String,
     /// What the part held when it was opened: Enter with nothing typed
-    /// over it changes nothing (instructions keep their line breaks).
+    /// over it changes nothing.
     shown: String,
 }
 
@@ -2287,7 +2287,7 @@ impl<B: AgentBackend> App<B> {
         let Some(e) = self.engine.ws.by_key(agent) else { return };
         let shown = match part {
             SeatPart::Name => e.name(),
-            SeatPart::Instructions => e.instructions().unwrap_or_default().replace(['\n', '\t'], " "),
+            SeatPart::Instructions => e.instructions().unwrap_or_default().to_string(),
             SeatPart::Remove => String::new(),
         };
         self.mode = Mode::Seat(Seat { agent, part, input: shown.clone(), shown });
@@ -3823,7 +3823,7 @@ impl<B: AgentBackend> App<B> {
                     SeatPart::Instructions => format!(
                         "Instructions for {name}: {}   Enter: save   Tab: remove it   Esc: back   \
                          Sent as its first message each time it starts a new conversation.",
-                        seat.input.replace('\n', " ")
+                        seat.input.replace(['\n', '\t'], " ")
                     ),
                     SeatPart::Remove => {
                         format!("Remove {name}?   Enter: asks first   Tab: its name   Esc: back   The other agents go on.")
@@ -4718,7 +4718,7 @@ impl<B: AgentBackend> App<B> {
                     SeatPart::Name => format!("Name of {name}: "),
                     _ => format!("Instructions for {name}: "),
                 };
-                Some(fit::width(&prompt) + fit::width(&seat.input.replace('\n', " ")))
+                Some(fit::width(&prompt) + fit::width(&seat.input.replace(['\n', '\t'], " ")))
             }
             _ => None,
         }
@@ -5261,9 +5261,15 @@ mod tests {
         assert!(app.bar().contains("Answer in French. Keep it short."), "{}", app.bar());
         app.on_key(press(KeyCode::Enter));
         assert_eq!(app.notice.as_deref(), Some("Nothing was changed."));
+        // Nor does a word typed after them join their lines.
+        app.on_key(press(KeyCode::F(12)));
+        app.on_key(press(KeyCode::Char('e')));
+        app.on_key(press(KeyCode::Tab));
+        app.on_key(press(KeyCode::Char('!')));
+        app.on_key(press(KeyCode::Enter));
         assert_eq!(
             app.engine.ws.by_key(a).unwrap().instructions(),
-            Some("Answer in French.\nKeep it short.")
+            Some("Answer in French.\nKeep it short.!")
         );
         assert!(sent.borrow().is_empty(), "nothing typed into the agent");
 
