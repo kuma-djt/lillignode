@@ -74,6 +74,7 @@ pub fn roots(kind_name: &str, folder: &Path, own: Option<&Path>) -> Vec<(PathBuf
         "OpenCode" => &[".opencode"],
         // Copilot CLI reads all three; a copy goes to the first.
         "Copilot CLI" => &[".github", ".agents", ".claude"],
+        "Qwen Code" => &[".qwen", ".agents"],
         _ => return Vec::new(),
     };
     let mut found: Vec<(PathBuf, &str)> =

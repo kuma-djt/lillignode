@@ -210,6 +210,7 @@ fn model_unread(e: &Entry) -> String {
             "Antigravity names it on its own last line and, after its first answer, in its transcript".into()
         }
         Some(Reader::CopilotRecord) => "Copilot CLI writes it down at its first message".into(),
+        Some(Reader::QwenRecord) => "Qwen Code writes it down with its first answer".into(),
         Some(Reader::OpenCodeAddOn) => {
             "OpenCode names it under its message box; it is known here after its first answer".into()
         }
@@ -2069,6 +2070,11 @@ impl<B: AgentBackend> Engine<B> {
                     let read = crate::hub::copilot_session(&home, id).ok();
                     read.and_then(|s| s.model).map(|m| (m, "its record of this conversation"))
                 }
+                (Some(Reader::QwenRecord), Some(home)) => {
+                    let id = e.saved.conversation.as_deref().unwrap_or_default();
+                    let read = crate::hub::qwen_session(&home, id).ok();
+                    read.and_then(|s| s.model).map(|m| (m, "its record of this conversation"))
+                }
                 (Some(Reader::OpenCodeAddOn), _) => crate::hub::opencode_session(&hub.kit, &e.saved)
                     .ok()
                     .and_then(|s| s.model)
@@ -2114,6 +2120,10 @@ impl<B: AgentBackend> Engine<B> {
                 (Some(Reader::CopilotRecord), Some(home)) => {
                     let id = e.saved.conversation.as_deref().unwrap_or_default();
                     crate::hub::copilot_session(&home, id).map(|s| s.tokens)
+                }
+                (Some(Reader::QwenRecord), Some(home)) => {
+                    let id = e.saved.conversation.as_deref().unwrap_or_default();
+                    crate::hub::qwen_session(&home, id).map(|s| s.tokens)
                 }
                 (Some(Reader::OpenCodeAddOn), _) => {
                     crate::hub::opencode_session(&hub.kit, &e.saved).map(|s| s.tokens)

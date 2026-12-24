@@ -181,6 +181,20 @@ pub const AGENTS: &[GuideAgent] = &[
         check_installed: &["--version"],
         check_signed_in: None,
     },
+    GuideAgent {
+        name: "Qwen Code",
+        command: "qwen",
+        what: "Alibaba's coding agent. It runs in your terminal as qwen.",
+        docs: "qwenlm.github.io/qwen-code-docs",
+        install_windows: &["npm install -g @qwen-code/qwen-code"],
+        install_unix: &["npm install -g @qwen-code/qwen-code"],
+        sign_in: &["Type qwen in a terminal. It asks which account or key to use; /auth asks again."],
+        // As Copilot CLI's: nothing says whether it is signed in.
+        sign_in_args: &[],
+        account: "a Qwen or Alibaba Cloud plan, or a key for a model service",
+        check_installed: &["--version"],
+        check_signed_in: None,
+    },
 ];
 
 /// What a check found, in words a person reads.
@@ -348,7 +362,7 @@ mod tests {
 
     #[test]
     fn every_agent_has_every_step_and_none_asks_for_a_key_here() {
-        assert_eq!(AGENTS.len(), 7);
+        assert_eq!(AGENTS.len(), 8);
         for a in AGENTS {
             assert!(
                 !a.install_windows.is_empty() && !a.install_unix.is_empty() && !a.sign_in.is_empty(),

@@ -709,6 +709,36 @@ pub fn copilot_session(home: &Path, id: &str) -> Result<Session, String> {
     Ok(read)
 }
 
+/// Reads the Qwen Code conversation `id` from the file Qwen Code keeps it in:
+/// `projects/<its folder>/chats/<id>.jsonl`, one entry a line. Err says why
+/// there is nothing to read.
+pub fn qwen_session(home: &Path, id: &str) -> Result<Session, String> {
+    if !crate::workspace::is_conversation_id(id) {
+        return Err("Lillignode gave this Qwen Code no conversation id".into());
+    }
+    let file = std::fs::read_dir(home.join("projects"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|d| d.path().join("chats").join(format!("{id}.jsonl")))
+        .find(|f| f.is_file())
+        .ok_or("Qwen Code has written nothing for this conversation yet: it does after its first message")?;
+    if file.metadata().is_ok_and(|m| m.len() > SESSION_MOST) {
+        return Err("Qwen Code's record of this conversation is too long to read every few seconds".into());
+    }
+    let text = std::fs::read_to_string(file).map_err(|_| "Qwen Code's record could not be read")?;
+    let mut read = Session::default();
+    // Most of a record is words and what commands printed, passed over unread.
+    let answers = text.lines().filter(|l| l.contains("\"usageMetadata\""));
+    for entry in answers.filter_map(|l| serde_json::from_str::<Value>(l).ok()) {
+        if entry["type"] == "assistant" {
+            read.model = entry["model"].as_str().map(String::from).or(read.model);
+            read.tokens += entry["usageMetadata"]["totalTokenCount"].as_u64().unwrap_or(0);
+        }
+    }
+    Ok(read)
+}
+
 /// Reads what the add-on of an OpenCode seat keeps of its conversation
 /// (`src/opencode-add-on.js`). Err says why there is nothing to read.
 pub fn opencode_session(kit: &Path, seat: &SavedAgent) -> Result<Session, String> {
@@ -1127,6 +1157,7 @@ fn inventory_in(
             }
             ("plugins", Some(own)) if kind_name == "OpenCode" => Ok(named(s::opencode_plugins(folder, own))),
             ("plugins", Some(own)) if kind_name == "Copilot CLI" => Ok(named(s::copilot_plugins(own))),
+            ("plugins", Some(own)) if kind_name == "Qwen Code" => Ok(named(s::qwen_extensions(folder, own))),
             ("plugins", Some(own)) => Ok(match kind_name {
                 "Codex" => s::codex_plugins(own),
                 _ => s::claude_plugins(own),
@@ -1153,6 +1184,7 @@ fn inventory_in(
                 ("Antigravity", Some(own)) => s::antigravity_servers(own, folder),
                 ("OpenCode", Some(own)) => s::opencode_servers(own, folder),
                 ("Copilot CLI", Some(own)) => s::copilot_servers(own, folder),
+                ("Qwen Code", Some(own)) => s::qwen_servers(own, folder),
                 _ => s::own_servers(kind_name, folder),
             }
             .map(|list| {
@@ -1767,6 +1799,27 @@ mod tests {
         ];
         std::fs::write(dir.join("events.jsonl"), record.join("\n")).unwrap();
         let read = copilot_session(&home, id).unwrap();
+        assert_eq!((read.model.as_deref(), read.tokens), (Some("second"), 315));
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
+    fn a_qwens_model_and_tokens_are_read_from_its_answers() {
+        let home = temp("qwen");
+        let id = "11111111-2222-4333-8444-555555555555";
+        assert!(qwen_session(&home, id).is_err(), "nothing written yet is Unknown, never zero");
+        assert!(qwen_session(&home, "../x").is_err());
+        let dir = home.join("projects").join("-home-me-work").join("chats");
+        std::fs::create_dir_all(&dir).unwrap();
+        // As Qwen Code 0.31.0 writes them.
+        let record = [
+            r#"{"type":"assistant","model":"first","usageMetadata":{"promptTokenCount":100,"candidatesTokenCount":10,"totalTokenCount":110,"cachedContentTokenCount":30}}"#,
+            r#"{"type":"user","model":"no","usageMetadata":{"totalTokenCount":9000}}"#,
+            r#"{"type":"assistant","model":"second","usageMetadata":{"promptTokenCount":200,"candidatesTokenCount":5,"totalTokenCount":205}}"#,
+            r#"{"type":"assistant","usageMetad"#,
+        ];
+        std::fs::write(dir.join(format!("{id}.jsonl")), record.join("\n")).unwrap();
+        let read = qwen_session(&home, id).unwrap();
         assert_eq!((read.model.as_deref(), read.tokens), (Some("second"), 315));
         let _ = std::fs::remove_dir_all(home);
     }

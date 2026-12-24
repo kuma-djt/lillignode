@@ -45,6 +45,8 @@ pub enum Reader {
     PiSessions,
     /// Copilot CLI's own record of a conversation.
     CopilotRecord,
+    /// Qwen Code's own record of a conversation.
+    QwenRecord,
     /// Antigravity's own transcript of a conversation.
     AntigravityTranscript,
     /// The file Lillignode's add-on for OpenCode keeps a seat's figures in.
@@ -58,7 +60,7 @@ impl Reader {
             Reader::StatusLine => "its status line, in a seat Lillignode started",
             Reader::ClaudeRecord => "its own record of the conversation",
             Reader::CodexSessions | Reader::PiSessions => "its own session files",
-            Reader::CopilotRecord => "its own record of the conversation",
+            Reader::CopilotRecord | Reader::QwenRecord => "its own record of the conversation",
             Reader::AntigravityTranscript => "its own transcript of the conversation",
             Reader::OpenCodeAddOn => "Lillignode's add-on, in a seat Lillignode started",
             Reader::GrokLog => "its own log",
@@ -336,6 +338,38 @@ pub const COPILOT_CLI: Kind = Kind {
     banner: false,
 };
 
+pub const QWEN_CODE: Kind = Kind {
+    name: "Qwen Code",
+    saved_as: None,
+    command: "qwen",
+    shape: "star",
+    vendor: Some("Alibaba"),
+    logs_turns: false,
+    questions: true,
+    model_at_start: Some("--model"),
+    model_names: &[],
+    // Its /model also changes the model of every later run.
+    model_live: None,
+    resume: Resume::Given { new: "--session-id", again: "--resume" },
+    windows: None,
+    model_runs: Some(Reader::QwenRecord),
+    tokens: Some(Reader::QwenRecord),
+    per_use: &[],
+    home: Some(("QWEN_HOME", ".qwen")),
+    inventory: &[
+        ("skills", Some("/skills")),
+        ("plugins", Some("/extensions")),
+        ("hooks", Some("/hooks")),
+        ("tasks", None),
+        ("servers", Some("/mcp")),
+    ],
+    skill_mark: Some("/"),
+    // A long message whose Enter comes with it reaches the model as the words "[Pasted Content …]".
+    settles_before_enter: true,
+    login: Some("/auth"),
+    banner: false,
+};
+
 /// Any program Lillignode has no row for: nothing offered.
 pub const PROGRAM: Kind = Kind {
     name: "program",
@@ -362,7 +396,8 @@ pub const PROGRAM: Kind = Kind {
 };
 
 /// Every kind Lillignode has a row for.
-pub const KINDS: &[Kind] = &[CLAUDE_CODE, CODEX, GROK_BUILD, PI, ANTIGRAVITY, OPENCODE, COPILOT_CLI];
+pub const KINDS: &[Kind] =
+    &[CLAUDE_CODE, CODEX, GROK_BUILD, PI, ANTIGRAVITY, OPENCODE, COPILOT_CLI, QWEN_CODE];
 
 /// A kind of thing a program has none of its own of, and why: drawn as
 /// that, never as a gap in what Lillignode reads.
@@ -411,6 +446,19 @@ const KEPT_UNREAD: &[(&str, &str, &str)] = &[
         "tasks",
         "Copilot CLI keeps the prompts it runs on a schedule (/every and /after) inside its conversation, which Lillignode does not read for them.",
     ),
+    (
+        "Qwen Code",
+        "skills",
+        "Qwen Code also reads skills in ~/.agents/skills, those built into it, those its extensions bring, and those in folders its settings name. They are not in this list: /skills in its pane shows them all, and which are off.",
+    ),
+    ("Qwen Code", "plugins", "Qwen Code calls its plugins extensions."),
+    ("Qwen Code", "hooks", "Qwen Code runs a project's hooks only once you approve them there."),
+    (
+        "Qwen Code",
+        "tasks",
+        "Qwen Code keeps the prompts it runs on a schedule (/loop) only while it is open, so there is no list to read.",
+    ),
+    ("Qwen Code", "servers", "Qwen Code connects to a project's servers only once you approve them there."),
 ];
 
 /// The words a table of notes holds for one program's section, if any.

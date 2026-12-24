@@ -36,7 +36,7 @@ fn main() {
     // One note for each command: two that end at once cannot both write to one file on Windows.
     let notes = sb.root.join("seen");
     std::fs::create_dir(&notes).unwrap();
-    for name in ["claude", "codex", "grok", "pi", "agy", "opencode", "copilot"] {
+    for name in ["claude", "codex", "grok", "pi", "agy", "opencode", "copilot", "qwen"] {
         if cfg!(windows) {
             let text = format!(
                 "@if defined {KEY} (echo {name} %1 HANDED>>\"{0}\\{name}-%1\") else (echo {name} %1 clean>>\"{0}\\{name}-%1\")\r\n@echo []\r\n",

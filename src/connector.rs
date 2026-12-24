@@ -677,7 +677,7 @@ fn crew_brief(crew: &Value, seat: Option<&str>) -> Option<String> {
 }
 
 /// What an agent is started with so its own MCP client starts the
-/// connector. Claude Code and Copilot CLI are given a file in Lillignode's own kit folder,
+/// connector. Claude Code, Copilot CLI and Qwen Code are given a file in Lillignode's own kit folder,
 /// for this run only; Codex, Grok Build and Antigravity a project file in their
 /// own working folder (Codex reads it once the folder is trusted; a `-c` option
 /// would start Codex without its shared background server); Pi and OpenCode are
@@ -953,6 +953,13 @@ pub fn attach(
         Ok(file)
     };
     match kind {
+        _ if program == "qwen" => {
+            let file = kit_file("Qwen Code", json!({ "command": exe_s, "args": connector()? }))?;
+            // One option for each tool, so none of them takes in a word that follows; for this run only.
+            let mut args = vec![format!("--mcp-config={file}")];
+            args.extend(ALLOWED_PER_LAUNCH.iter().map(|t| format!("--allowed-tools=mcp__lillignode__{t}")));
+            Ok(Attach::Args(args))
+        }
         "claude-code" => {
             let file = kit_file("Claude Code", json!({ "command": exe_s, "args": connector()? }))?;
             // Lillignode's two crew tools that only read or propose run without
@@ -1492,5 +1499,13 @@ Report: y"
         let read: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
         assert_eq!(read["mcpServers"]["lillignode"]["args"][2], "c (w)");
         assert!(a.contains(&"--allow-tool=lillignode(list_crew)".to_string()) && a.len() == 6, "{a:?}");
+        // So is Qwen Code's.
+        let Ok(Attach::Args(a)) = attach("program", "qwen", &s, "q (w)", k, exe, &s.join("kit")) else {
+            panic!()
+        };
+        let file = a[0].strip_prefix("--mcp-config=").unwrap();
+        let read: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+        assert_eq!(read["mcpServers"]["lillignode"]["args"][2], "q (w)");
+        assert!(a.contains(&"--allowed-tools=mcp__lillignode__list_crew".into()) && a.len() == 6, "{a:?}");
     }
 }

@@ -337,11 +337,12 @@ pub fn same_model(runs: &str, asked: &str) -> bool {
 /// The options an agent is started with, set to start it on `model`: any
 /// model it was given before (`--model x`, `-m x`, `--model=x`, Codex's
 /// `-c model=x`) taken out, then `--model <model>`, which Claude Code,
-/// Codex, Grok Build, Pi, Antigravity and Copilot CLI each take. Refused for another kind, and for a
-/// name its program would not take as one: Claude Code's are its own short
-/// names or a full id; any other is letters, digits, `.`, `-` and `_`, and for
-/// Pi `/`, `:` and `@` too. Where the program lists the models its sign-in can use (`listed_models`), only
-/// one of those, by the id it takes: its shown name ("GPT-6.3-Astra") is
+/// Codex, Grok Build, Pi, Antigravity, Copilot CLI and Qwen Code each take.
+/// Refused for another kind, and for a name its program would not take as one:
+/// Claude Code's are its own short names or a full id; any other is letters,
+/// digits, `.`, `-` and `_`, and for Pi and Qwen Code `/`, `:` and `@` too.
+/// Where the program lists the models its sign-in can use (`listed_models`),
+/// only one of those, by the id it takes: its shown name ("GPT-6.3-Astra") is
 /// taken as that id ("gpt-6.3-astra").
 pub fn with_model(
     kind_name: &str,
@@ -375,7 +376,7 @@ pub fn with_model(
             c.is_ascii_alphanumeric()
                 || matches!(c, '.' | '-' | '_')
                 // Pi's name the service first: "openrouter/qwen/qwen3-coder:free".
-                || (kind_name == "Pi" && matches!(c, '/' | ':' | '@'))
+                || (matches!(kind_name, "Pi" | "Qwen Code") && matches!(c, '/' | ':' | '@'))
         });
     // A kind with short names of its own takes those, or a full id that
     // begins with its program's name ("claude-opus-5-5").
@@ -542,6 +543,12 @@ pub fn model_of(kind_name: &str, args: &[String], folder: &Path) -> Option<(Stri
             let settings = copilot_settings(&own_folder(kind_name)?).ok()?;
             return clean_model(settings["model"].as_str()?).map(|m| (m, "its settings file"));
         }
+        "Qwen Code" => {
+            // The project's setting wins.
+            let own = own_folder(kind_name)?;
+            let set = |dir: &Path| clean_model(qwen_settings(dir).ok()?["model"]["name"].as_str()?);
+            return set(&folder.join(".qwen")).or_else(|| set(&own)).map(|m| (m, "its settings file"));
+        }
         "OpenCode" => {
             // The setting nearest the folder wins.
             let set = opencode_settings(&own_folder(kind_name)?, folder).ok()?;
@@ -631,6 +638,7 @@ pub fn agent_files(kind_name: &str, folder: &Path) -> Vec<AgentFile> {
         "Antigravity" => antigravity_files(folder, &own_folder(kind_name).unwrap_or_default()),
         "OpenCode" => opencode_files(folder, &own_folder(kind_name).unwrap_or_default()),
         "Copilot CLI" => copilot_files(folder, &own_folder(kind_name).unwrap_or_default()),
+        "Qwen Code" => qwen_files(folder, &own_folder(kind_name).unwrap_or_default()),
         _ => {
             let mut found = Vec::new();
             up_from(folder, &["AGENTS.md"], &mut found);
@@ -695,6 +703,29 @@ pub fn copilot_files(folder: &Path, own: &Path) -> Vec<AgentFile> {
         add(&mut found, "Instructions", "its own folder", file);
     }
     for (skills, whose) in crate::skill_files::roots("Copilot CLI", folder, Some(own)) {
+        let whose = if whose == crate::skill_files::THIS_PROJECT { "this project" } else { "its own folder" };
+        folders_in(&skills).iter().for_each(|s| add(&mut found, "Skills", whose, s.join("SKILL.md")));
+    }
+    found.truncate(MOST_FILES);
+    found
+}
+
+/// Qwen Code's: its QWEN.md and AGENTS.md here, above up to the top of the
+/// Git repository, and in its own folder; its private QWEN.local.md for this
+/// project; and its skills.
+pub fn qwen_files(folder: &Path, own: &Path) -> Vec<AgentFile> {
+    let mut found = Vec::new();
+    let above = folder.ancestors().position(|d| d.join(".git").exists()).unwrap_or(0);
+    for (n, dir) in folder.ancestors().enumerate().take(above + 1) {
+        let whose = if n == 0 { "this project" } else { "a folder above it" };
+        for name in ["QWEN.md", "AGENTS.md", ".qwen/QWEN.local.md"] {
+            add(&mut found, "Instructions", whose, dir.join(name));
+        }
+    }
+    for name in ["QWEN.md", "AGENTS.md"] {
+        add(&mut found, "Instructions", "its own folder", own.join(name));
+    }
+    for (skills, whose) in crate::skill_files::roots("Qwen Code", folder, Some(own)) {
         let whose = if whose == crate::skill_files::THIS_PROJECT { "this project" } else { "its own folder" };
         folders_in(&skills).iter().for_each(|s| add(&mut found, "Skills", whose, s.join("SKILL.md")));
     }
@@ -1197,6 +1228,74 @@ pub fn copilot_servers(own: &Path, folder: &Path) -> Result<Vec<Server>, String>
     Ok(found)
 }
 
+/// The settings Qwen Code keeps in `dir`, which may hold comments; null where it has none.
+fn qwen_settings(dir: &Path) -> Result<Value, String> {
+    match std::fs::read_to_string(dir.join("settings.json")) {
+        Ok(text) => serde_json::from_str(&plain_json(&text)).map_err(|_| {
+            "Could not read Qwen Code's settings.json: it is not JSON Lillignode can read".into()
+        }),
+        Err(_) => Ok(Value::Null),
+    }
+}
+
+/// Qwen Code's extensions: each folder in `extensions` it installed, a linked
+/// one read where its link points. Whether one is on here is in
+/// `extension-enablement.json`: folders, `!` before one it is off in, `*`
+/// after one that counts for all inside it, the last that fits deciding.
+pub fn qwen_extensions(folder: &Path, own: &Path) -> Vec<Named> {
+    let dir = own.join("extensions");
+    let rules = json_file(&dir.join("extension-enablement.json")).ok().flatten().unwrap_or_default();
+    let here = format!("{}/", folder.display().to_string().replace('\\', "/"));
+    let on = |name: &str| {
+        let fits = |rule: &&str| {
+            let of = rule.trim_start_matches('!').replace('\\', "/");
+            of.strip_suffix('*').map_or(of == here, |inside| here.starts_with(inside))
+        };
+        let mut rules = rules[name]["overrides"].as_array().into_iter().flatten().filter_map(Value::as_str);
+        rules.rfind(fits).is_none_or(|rule| !rule.starts_with('!'))
+    };
+    let mut found: Vec<Named> = folders_in(&dir)
+        .iter()
+        .filter_map(|at| {
+            let link = json_file(&at.join(".qwen-extension-install.json")).ok().flatten().unwrap_or_default();
+            let at = match link["source"].as_str() {
+                Some(source) if link["type"] == "link" => PathBuf::from(source),
+                _ => at.clone(),
+            };
+            let manifest =
+                ["qwen-extension.json", "plugin.json"].iter().find_map(|m| json_file(&at.join(m)).ok()?)?;
+            let name = manifest["name"].as_str()?;
+            Some(Named {
+                name: shown_name(name),
+                whose: "its own folder",
+                what: if on(name) { "on" } else { "off" }.into(),
+                ..Named::default()
+            })
+        })
+        .collect();
+    found.truncate(MOST_FILES);
+    found
+}
+
+/// Qwen Code's tool servers, from its own settings and this project's
+/// `.qwen/settings.json` and `.mcp.json`.
+pub fn qwen_servers(own: &Path, folder: &Path) -> Result<Vec<Server>, String> {
+    let user = qwen_settings(own)?;
+    let project = qwen_settings(&folder.join(".qwen")).unwrap_or_default();
+    let shared = json_file(&folder.join(".mcp.json")).ok().flatten().unwrap_or_default();
+    let off = |name: &str| {
+        let lists = [&user, &project].map(|s| s["mcp"]["excluded"].as_array());
+        lists.into_iter().flatten().flatten().any(|o| o == name)
+    };
+    let mut found = Vec::new();
+    for (scope, file) in [("user", &user), ("project", &project), ("project", &shared)] {
+        for (name, entry) in entries(&file["mcpServers"]) {
+            found.push(server(name, scope, if off(name) { "off" } else { "on" }, entry));
+        }
+    }
+    Ok(found)
+}
+
 /// A JSON file, None where there is none or nothing is in it (Antigravity
 /// makes an empty `mcp_config.json` at its first start); Err says why it was
 /// not read.
@@ -1315,6 +1414,7 @@ pub fn own_servers(kind_name: &str, folder: &Path) -> Result<Vec<Server>, String
         }
         "OpenCode" => opencode_servers(&crate::abilities::OPENCODE.home().unwrap_or_default(), folder),
         "Copilot CLI" => copilot_servers(&crate::abilities::COPILOT_CLI.home().unwrap_or_default(), folder),
+        "Qwen Code" => qwen_servers(&crate::abilities::QWEN_CODE.home().unwrap_or_default(), folder),
         _ => Err("Lillignode does not know where this program keeps its servers".to_string()),
     }
 }
@@ -1331,6 +1431,7 @@ pub fn about(kind_name: &str, folder: &Path) -> Value {
         "Antigravity" => "its mcp_config.json and this project's .agents/mcp_config.json",
         "OpenCode" => "its opencode.json and this project's",
         "Copilot CLI" => "its mcp-config.json, and this project's .mcp.json and .github/mcp.json",
+        "Qwen Code" => "its settings.json, and this project's .qwen/settings.json and .mcp.json",
         _ => "",
     };
     let servers = own_servers(kind_name, folder);
@@ -1352,6 +1453,7 @@ pub fn about(kind_name: &str, folder: &Path) -> Value {
             ("Antigravity", Some(own)) => antigravity_plugins(folder, own).iter().map(|n| serde_json::json!({ "name": n.name, "state": n.what })).collect::<Vec<_>>(),
             ("OpenCode", Some(own)) => opencode_plugins(folder, own).iter().map(|n| serde_json::json!({ "name": n.name, "state": n.what })).collect::<Vec<_>>(),
             ("Copilot CLI", Some(own)) => copilot_plugins(own).iter().map(|n| serde_json::json!({ "name": n.name, "state": n.what })).collect::<Vec<_>>(),
+            ("Qwen Code", Some(own)) => qwen_extensions(folder, own).iter().map(|n| serde_json::json!({ "name": n.name, "state": n.what })).collect::<Vec<_>>(),
             ("Grok Build", Some(own)) => grok_plugins(folder, own).iter().map(|n| serde_json::json!({ "name": n.name, "state": n.what })).collect::<Vec<_>>(),
             _ => Vec::new(),
         },
@@ -1460,6 +1562,18 @@ pub fn hooks(kind_name: &str, folder: &Path, own: &Path) -> Vec<Named> {
                 ".claude/settings.json",
             ] {
                 hook_events(&mut found, "this project", false, json(&folder.join(file)));
+            }
+        }
+        // The hooks in its settings; "disabled" there is a list of names, not an event.
+        "Qwen Code" => {
+            for (whose, dir) in
+                [("its own folder", own.to_path_buf()), ("this project", folder.join(".qwen"))]
+            {
+                let mut settings = qwen_settings(&dir).unwrap_or_default();
+                if let Some(events) = settings["hooks"].as_object_mut() {
+                    events.remove("disabled");
+                }
+                hook_events(&mut found, whose, false, Some(settings["hooks"].take()));
             }
         }
         // Its hooks.json and the [hooks] tables of its config.toml, in its own
@@ -1966,8 +2080,8 @@ fn program(entry: &Value) -> String {
     if let Some(program) = transport["command"][0].as_str() {
         return program_name(&format!("\"{program}\""));
     }
-    // Antigravity's own `mcp add` writes "serverUrl".
-    if let Some(url) = transport["url"].as_str().or(transport["serverUrl"].as_str()) {
+    // Antigravity's own `mcp add` writes "serverUrl", and Qwen Code's "httpUrl".
+    if let Some(url) = ["url", "serverUrl", "httpUrl"].iter().find_map(|k| transport[*k].as_str()) {
         return web_host(url);
     }
     "unknown".to_string()
@@ -2826,6 +2940,91 @@ mod tests {
         assert_eq!(files, want.map(|(whose, path)| (whose, PathBuf::from(path))));
 
         write(own.join("mcp-config.json"), "{ no");
+        assert!(servers().is_err(), "not read is said, never shown as none");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn qwens_setup_is_read_from_its_own_files_and_the_projects() {
+        let dir = scratch("qwen");
+        let (own, top) = (dir.join("own"), dir.join("repo"));
+        let work = top.join("work");
+        let write = |file: PathBuf, text: &str| {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        };
+        // As Qwen Code 0.31.0's own commands write them.
+        write(
+            own.join("settings.json"),
+            r#"{ // mine
+                "model": {"name": "qwen4-coder"}, "mcp": {"excluded": ["local"]},
+                "mcpServers": {"docs": {"httpUrl": "https://docs.example/mcp?key=secret"}, "local": {"command": "npx", "args": ["secret"]}},
+                "hooks": {"disabled": ["x"], "PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "secret"}]}]}, }"#,
+        );
+        write(
+            work.join(".qwen/settings.json"),
+            r#"{"mcpServers":{"here":{"command":"tool","args":["arg"]}}}"#,
+        );
+        write(work.join(".mcp.json"), r#"{"mcpServers":{"shared":{"command":"other"}}}"#);
+        let servers = || {
+            let all = qwen_servers(&own, &work)?;
+            let line = |s: &Server| format!("{} {} {} {}", s.name, s.scope, s.state, s.program);
+            Ok::<_, String>(all.iter().map(line).collect::<Vec<_>>())
+        };
+        let want = [
+            "docs user on docs.example",
+            "local user off npx",
+            "here project on tool",
+            "shared project on other",
+        ];
+        assert_eq!(servers().unwrap(), want);
+        let shown =
+            |all: Vec<Named>| all.iter().map(|n| format!("{}: {}", n.name, n.what)).collect::<Vec<_>>();
+        assert_eq!(shown(hooks("Qwen Code", &work, &own)), ["PreToolUse: runs 1 command"]);
+
+        let slashed = |p: &Path| p.display().to_string().replace('\\', "/");
+        let extensions = own.join("extensions");
+        for name in ["everywhere", "here", "elsewhere", "again"] {
+            let manifest = serde_json::json!({ "name": name, "version": "1.0.0" }).to_string();
+            write(extensions.join(name).join("qwen-extension.json"), &manifest);
+        }
+        write(dir.join("source/qwen-extension.json"), r#"{"name":"linked"}"#);
+        let link = serde_json::json!({ "source": dir.join("source"), "type": "link" }).to_string();
+        write(extensions.join("linked/.qwen-extension-install.json"), &link);
+        let rules = serde_json::json!({
+            "everywhere": { "overrides": [format!("!{}/*", slashed(&dir))] },
+            "here": { "overrides": [format!("!{}/", slashed(&work))] },
+            "elsewhere": { "overrides": [format!("!{}/", slashed(&top))] },
+            "again": { "overrides": [format!("!{}/*", slashed(&dir)), format!("{}/", slashed(&work))] },
+        });
+        write(extensions.join("extension-enablement.json"), &rules.to_string());
+        let want = ["again: on", "elsewhere: on", "everywhere: off", "here: off", "linked: on"];
+        assert_eq!(shown(qwen_extensions(&work, &own)), want);
+
+        std::fs::create_dir_all(top.join(".git")).unwrap();
+        for file in [
+            "AGENTS.md",
+            "repo/QWEN.md",
+            "repo/work/AGENTS.md",
+            "repo/work/.qwen/QWEN.local.md",
+            "own/QWEN.md",
+            "repo/work/.agents/skills/tidy/SKILL.md",
+        ] {
+            write(dir.join(file), "x");
+        }
+        let files = qwen_files(&work, &own);
+        let files: Vec<_> =
+            files.iter().map(|f| (f.whose, f.path.strip_prefix(&dir).unwrap().to_owned())).collect();
+        let want = [
+            ("this project", "repo/work/AGENTS.md"),
+            ("this project", "repo/work/.qwen/QWEN.local.md"),
+            ("a folder above it", "repo/QWEN.md"),
+            ("its own folder", "own/QWEN.md"),
+            ("this project", "repo/work/.agents/skills/tidy/SKILL.md"),
+        ];
+        assert_eq!(files, want.map(|(whose, path)| (whose, PathBuf::from(path))));
+
+        write(own.join("settings.json"), "{ no");
         assert!(servers().is_err(), "not read is said, never shown as none");
         let _ = std::fs::remove_dir_all(dir);
     }
