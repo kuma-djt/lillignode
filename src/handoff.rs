@@ -355,8 +355,8 @@ fn card_from(text: &str, now: SystemTime) -> Result<Card, String> {
         seat_proof: v["seat_proof"].as_str().filter(|p| p.len() == 64).map(|p| (p.to_string(), signed(&v))),
         extra: match &v["extra"] {
             Value::Null => None,
-            // Only a card for the person carries more than its words.
-            _ if !to.trim().eq_ignore_ascii_case("you") => {
+            // Between agents, only which of the lead's steps it is for.
+            extra if !to.trim().eq_ignore_ascii_case("you") && extra["step"].is_null() => {
                 return Err(format!(
                     "a hand-off for {} was refused: only a card for the person carries more than words",
                     clip(to)
@@ -382,7 +382,16 @@ pub const MOST_TO_START: usize = 6;
 /// a path; waits: whether it waits on the person), `options` (2 to 4, at
 /// most one `recommended`; `wait`: the sender waits for the choice), or
 /// `start` (1 to 6 agents, each a known kind and a model name or none).
+/// `steps` is no card but the lead's step list (see `steps`). A hand-off
+/// between agents may carry `step`, and finished work too: which of the
+/// lead's steps it is for.
 pub fn checked_extra(extra: &Value) -> Result<Value, String> {
+    if !extra["steps"].is_null() {
+        return Ok(json!({ "steps": crate::steps::checked(&extra["steps"])? }));
+    }
+    if !extra["step"].is_null() {
+        return Ok(json!({ "step": crate::steps::checked_number(&extra["step"])? }));
+    }
     let text = |v: &Value, most: usize, what: &str| -> Result<Option<String>, String> {
         match v {
             Value::Null => Ok(None),
@@ -402,6 +411,9 @@ pub fn checked_extra(extra: &Value) -> Result<Value, String> {
         }
         if let Some(p) = text(&f["path"], 300, "path")? {
             out.insert("path".into(), Value::String(p));
+        }
+        if !f["step"].is_null() {
+            out.insert("step".into(), json!(crate::steps::checked_number(&f["step"])?));
         }
         out.insert("waits".into(), Value::Bool(f["waits"].as_bool().unwrap_or(true)));
         return Ok(json!({ "finished": out }));

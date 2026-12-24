@@ -2328,7 +2328,7 @@
         li.append(h("span", "", s.name), h("span", "grow"), h("span", "d", s.scope + " · " + s.state + " · " + s.program));
         out.push(li);
       }
-      out.push(h("p", "d", "For each run Lillignode starts, it adds lillignode (list_crew, propose_hand_off, raise_card): " + a.kit + "."));
+      out.push(h("p", "d", "For each run Lillignode starts, it adds lillignode (list_crew, propose_hand_off, raise_card, propose_agents, lay_out_steps): " + a.kit + "."));
       if (a.clash) out.push(h("p", "d", "Your " + a.agent + " already has a server named lillignode; Lillignode's own is added for its runs as well, under the same name."));
       out.push(h("p", "d", "Read from " + a.read_from + "."));
       for (const f of a.files || []) out.push(h("p", "d mono", "Read: " + f));
@@ -3557,7 +3557,7 @@
       // Lillignode's own crew tools: allowed for this run only, where the agent can be told so.
       if (teams && teams.connector) {
         const prog = progOfRuns(a.runs) || progOfName(a.label);
-        if (prog === "ring" || prog === "hex") free.append(h("div", "rule", a.label + " Lillignode's crew tools (list_crew, propose_hand_off, raise_card, propose_agents), this run only: each makes nothing happen until you press a card's button"));
+        if (prog === "ring" || prog === "hex") free.append(h("div", "rule", a.label + " Lillignode's crew tools (list_crew, propose_hand_off, raise_card, propose_agents, lay_out_steps), this run only: each makes nothing happen until you press a card's button"));
         else if (prog === "prompt") own.append(h("div", "rule d", a.label + ": Lillignode's crew tools ask, as its own settings say (no way to allow them for one run)"));
         // Claude Code's own background service runs it, not Lillignode, so it is given no seat key.
         if (teams.untied === "claude-code" && prog === "ring") own.append(h("div", "rule d", a.label + ": its proposals are not tied to its seat, since it runs under Claude Code's own background service. They still wait for you"));

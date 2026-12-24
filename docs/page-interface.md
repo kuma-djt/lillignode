@@ -57,6 +57,7 @@ The page lives at `http://127.0.0.1:<port>/<word>/`. The word is new at each sta
 | `handoffs` | the hand-offs, or null where the settings turn them off: `token`, `cards`, `crew` |
 | `token`, `cards` | the token hand-off buttons carry, and the cards; see "Hand-offs" |
 | `crew`, `lead` | each agent's label and whether it is its crew's lead |
+| `plans` | each project's steps, as its lead listed them |
 | `background` | Claude Code's background sessions, or null |
 | `crew_talk` | messages between agents, or null where it is off: `bounds` and `talks` |
 | `bounds`, `messages`, `turns`, `no_progress` | how many messages, turns in a row and turns with no progress are let through |
@@ -175,6 +176,20 @@ History is sent on a stream only when it changed, and at most once a second. Bet
 | `read_from` | where the model in use is read |
 | `windows`, `tokens` | where plan limits and tokens are read, or null |
 | `inventory`, `id` | what the hub lists for it: each list's `id` and the program's own `command` for it |
+
+### The lead's steps
+
+A lead can list its steps before it starts. The page shows them as the plan. The list starts nothing and waits for nothing.
+
+<!-- names: keys src/page.rs fn plan_json -->
+
+| Field | What it is |
+| --- | --- |
+| `folder_path`, `by`, `at` | the project, the lead that wrote the list, and when it was first written |
+| `steps`, `words` | the steps in order, and what each says |
+| `state` | `open`, `done`, or `dropped` when the lead left it out of a later list |
+| `handed`, `card`, `to` | the hand-offs that name the step, and the agent each is for |
+| `done`, `record` | whether that agent has finished it, and the card of the record that says so. On a step, `record` is the lead's own |
 
 ### Background sessions
 
@@ -497,7 +512,7 @@ Lillignode's window attaches to its background host over a named pipe or a socke
 
 ## The connector
 
-The connector gives an agent four tools over MCP (JSON-RPC, a line at a time, on standard input and output). It types into no agent and starts none: each tool but `list_crew` only puts a card in front of the user.
+The connector gives an agent five tools over MCP (JSON-RPC, a line at a time, on standard input and output). It types into no agent and starts none: `list_crew` reads, `lay_out_steps` shows the lead's steps as the plan, and each other tool only puts a card in front of the user.
 
 <!-- names: args src/connector.rs fn tools -->
 
@@ -509,6 +524,8 @@ The connector gives an agent four tools over MCP (JSON-RPC, a line at a time, on
 | `options`, `recommended`, `wait` | its choices, which one is recommended (from 0), and whether to wait for the answer |
 | `finished`, `asked`, `why`, `changed`, `before`, `after`, `checked`, `path`, `waits` | finished work, and whether the user must accept it |
 | `propose_agents`, `agents`, `model`, `why` | ask the user to start more agents |
+| `lay_out_steps`, `steps` | the lead's steps, 2 to 12, each one line of at most 120 characters |
+| `step` | on a hand-off or finished work: the number of the lead's step it is for |
 
 <!-- names: asks src/connector.rs fn answer -->
 
@@ -530,7 +547,7 @@ The connector gives an agent four tools over MCP (JSON-RPC, a line at a time, on
 
 | A proposal's file | What it is |
 | --- | --- |
-| `version`, `to`, `from`, `words`, `extra` | what the tool was given; `extra` is `options`, `finished` or `start` |
+| `version`, `to`, `from`, `words`, `extra` | what the tool was given; `extra` is `options`, `finished`, `start`, `step` or `steps` |
 | `seat_proof` | proof of which agent made it; never the agent's key |
 
 ## The Board's program

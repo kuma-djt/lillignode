@@ -149,6 +149,8 @@ pub struct StateCopy {
     pub background: Option<crate::background::BgList>,
     /// The hand-offs, oldest first, when the settings allow them.
     pub handoffs: Option<Vec<HandoffCopy>>,
+    /// The leads' step lists, one for each project that has one.
+    pub plans: Vec<crate::steps::Plan>,
     /// Each project's crew talk, and the bounds, when the settings turn it on.
     pub crew_talk: Option<Vec<TalkCopy>>,
     pub crew_bounds: Option<crate::crew_talk::Bounds>,
@@ -381,6 +383,7 @@ mod tests {
                 helper: None,
                 background: None,
                 handoffs: None,
+                plans: Vec::new(),
                 crew_talk: None,
                 crew_bounds: None,
             },

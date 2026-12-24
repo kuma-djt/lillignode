@@ -45,6 +45,7 @@ const ENGINE: &[&str] = &[
     "snapshot",
     "state",
     "status",
+    "steps",
     "supervisor",
     "terminal",
     "workspace",

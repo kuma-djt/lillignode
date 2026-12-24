@@ -2193,6 +2193,8 @@ fn state_json(
             "cards": cards.iter().map(handoff_json).collect::<Vec<_>>(),
             "crew": state.agents.iter().map(|a| json!({ "label": a.label, "lead": a.lead })).collect::<Vec<_>>(),
         })),
+        // Each project's steps as its lead listed them, for the plan.
+        "plans": state.plans.iter().map(plan_json).collect::<Vec<_>>(),
         // Claude Code's own background sessions, only where the settings
         // ask for them: as its list last said.
         "background": state.background.as_ref().map(background_json),
@@ -2246,6 +2248,21 @@ fn handoff_json(h: &crate::snapshot::HandoffCopy) -> Value {
         // What the person answered on it, kept by Lillignode.
         "answer": c.answer,
         "openable": h.openable,
+    })
+}
+
+/// One lead's step list as the page reads it.
+fn plan_json(p: &crate::steps::Plan) -> Value {
+    json!({
+        "folder_path": p.folder.display().to_string(),
+        "by": p.by,
+        "at": p.at,
+        "steps": p.steps.iter().map(|s| json!({
+            "words": s.words,
+            "state": s.state.slug(),
+            "handed": s.handed.iter().map(|h| json!({ "card": h.card, "to": h.to, "done": h.done, "record": h.record })).collect::<Vec<_>>(),
+            "record": s.record,
+        })).collect::<Vec<_>>(),
     })
 }
 
@@ -2558,6 +2575,7 @@ mod tests {
                 settings_problem: None,
                 helper: None,
                 background: None,
+                plans: Vec::new(),
                 handoffs: None,
                 crew_talk: None,
                 crew_bounds: None,

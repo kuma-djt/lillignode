@@ -785,6 +785,11 @@ pub struct Engine<B: AgentBackend> {
     /// beside the workspace proposals are read from.
     handoffs: Option<(crate::handoff::Cards, std::path::PathBuf)>,
     handoffs_read_at: Option<std::time::Instant>,
+    /// The leads' step lists, and as they were last kept for the next start.
+    plans: Vec<crate::steps::Plan>,
+    plans_kept: Vec<crate::steps::Plan>,
+    /// When the person last sent each agent something from the page.
+    spoke_at: std::collections::HashMap<AgentKey, SystemTime>,
     /// The cards as last kept for the next start, and when (see `keep_cards`).
     kept: Option<(String, std::time::Instant)>,
     /// Cards kept at the last quit that came through their sender's own
@@ -909,6 +914,9 @@ impl<B: AgentBackend> Engine<B> {
             background: None,
             handoffs: None,
             handoffs_read_at: None,
+            plans: Vec::new(),
+            plans_kept: Vec::new(),
+            spoke_at: std::collections::HashMap::new(),
             kept: None,
             kept_tied: std::collections::HashSet::new(),
             enter_due: Vec::new(),
@@ -2194,6 +2202,8 @@ impl<B: AgentBackend> Engine<B> {
             }
             cards.cards.push(card);
         }
+        self.plans = crate::steps::read(&state);
+        self.plans_kept = self.plans.clone();
         self.handoffs = Some((cards, state));
     }
 
@@ -2747,6 +2757,7 @@ impl<B: AgentBackend> Engine<B> {
             self.handoffs_read_at = Some(clock);
             let state = state.clone();
             for found in crate::handoff::take_in(&state, now) {
+                let mut listed = false;
                 let added = found.and_then(|mut card| {
                     card.to = self.lead_meant(&card.to, card.from.as_deref());
                     if let Some(why) = self.helper_refuses(&card) {
@@ -2791,10 +2802,20 @@ impl<B: AgentBackend> Engine<B> {
                         card.to = now;
                     }
                     let (id, to, from) = (card.id.clone(), card.to.clone(), card.from.clone());
+                    if card.extra.as_ref().is_some_and(|x| x["steps"].is_array()) {
+                        listed = true;
+                        return self.take_steps(&card, now).map(|()| (id, to, from));
+                    }
+                    let step = self.step_named(&mut card);
                     let Some((cards, _)) = &mut self.handoffs else { return Err("hand-offs are off".into()) };
-                    cards.add(card).map(|()| (id, to, from))
+                    cards.add(card.clone())?;
+                    if let Some(step) = step {
+                        self.note_step(step, &card);
+                    }
+                    Ok((id, to, from))
                 });
                 match added {
+                    Ok(_) if listed => {}
                     Ok((card, to, from)) => {
                         self.say(Event::HandoffProposed { card: card.clone(), to, from });
                         self.crew_take_in(&card, now);
@@ -2802,6 +2823,7 @@ impl<B: AgentBackend> Engine<B> {
                     Err(why) => self.say(Event::HandoffRefused { why }),
                 }
             }
+            self.tend_steps(&state);
         }
         let approved: Vec<(String, String, String, Option<String>, u64)> = match &self.handoffs {
             Some((cards, _)) => cards
@@ -2854,6 +2876,170 @@ impl<B: AgentBackend> Engine<B> {
         }
         if let Some((cards, _)) = &mut self.handoffs {
             cards.finished();
+        }
+    }
+
+    /// The lead that sent `card`, if it came from a lead's own seat, and the
+    /// folder of the project it leads.
+    fn leads_card(&self, card: &crate::handoff::Card) -> Option<(AgentKey, std::path::PathBuf)> {
+        let from = card.from.as_deref()?;
+        let agent = self.handoff_target(from)?;
+        if !self.ws.seat_tied(from, card.seat_key.as_deref()) || !self.ws.is_lead(agent) {
+            return None;
+        }
+        Some((agent, self.ws.by_key(agent)?.saved.folder.clone()))
+    }
+
+    /// Takes in a step list. Only a project's lead has one, sent from its own seat.
+    fn take_steps(&mut self, card: &crate::handoff::Card, now: SystemTime) -> Result<(), String> {
+        let Some((lead, folder)) = self.leads_card(card) else {
+            let from = card.from.as_deref().unwrap_or("an agent it does not name");
+            return Err(format!(
+                "a step list from {from} was refused: only a project's lead lists its steps, and the plan is as it was"
+            ));
+        };
+        let words = crate::steps::checked(&card.extra.as_ref().unwrap_or_default()["steps"])?;
+        let by = self.ws.by_key(lead).map(Entry::label).unwrap_or_default();
+        let old = self.plans.iter().position(|p| p.folder == folder).map(|i| self.plans.remove(i));
+        let fresh = old
+            .as_ref()
+            .is_some_and(|p| self.spoke_at.get(&lead).is_some_and(|at| crate::steps::millis(*at) > p.at));
+        self.plans.push(crate::steps::Plan::revised(
+            old,
+            &folder,
+            &by,
+            words,
+            crate::steps::millis(now),
+            fresh,
+        ));
+        Ok(())
+    }
+
+    /// Takes the step's number off a hand-off or a finished record: which
+    /// project's step it is, if it is the lead's own card.
+    fn step_named(&self, card: &mut crate::handoff::Card) -> Option<(std::path::PathBuf, usize)> {
+        let record = card.extra.as_ref().is_some_and(|x| x["finished"].is_object());
+        let number = if record {
+            card.extra.as_ref()?["finished"]["step"].as_u64()
+        } else {
+            let number = card.extra.as_ref()?["step"].as_u64()?;
+            card.extra = None;
+            Some(number)
+        }?;
+        Some((self.leads_card(card)?.1, number as usize))
+    }
+
+    /// Ties the lead's card to the step it names. A number no step has ties it to none.
+    fn note_step(&mut self, (folder, number): (std::path::PathBuf, usize), card: &crate::handoff::Card) {
+        let Some(step) = self.plans.iter_mut().find(|p| p.folder == folder).and_then(|p| p.numbered(number))
+        else {
+            return;
+        };
+        if card.extra.is_some() {
+            step.record = Some(card.id.clone());
+        } else {
+            step.state = crate::steps::StepState::Open;
+            step.handed.push(crate::steps::Handed {
+                card: card.id.clone(),
+                to: card.to.clone(),
+                at: None,
+                record: None,
+                done: false,
+            });
+        }
+    }
+
+    /// Crosses off the steps finished since the last look, and keeps the lists when they changed.
+    fn tend_steps(&mut self, state: &std::path::Path) {
+        use crate::handoff::{Card, CardState};
+        use crate::steps::{millis, StepState};
+        let mut plans = std::mem::take(&mut self.plans);
+        let cards: &[Card] = self.handoffs.as_ref().map_or(&[], |(c, _)| &c.cards);
+        let find = |id: &str| cards.iter().find(|c| c.id == id);
+        let from = |c: &Card| c.from.as_deref().and_then(|f| self.handoff_target(f));
+        let sent = |c: &Card| match &c.state {
+            CardState::Sent { at, .. } => Some(millis(*at)),
+            _ => None,
+        };
+        let sent_back = |c: &Card| c.answer.as_deref() == Some("send-back");
+        // A record counts once nothing on it waits for the person.
+        let finished = |c: &Card| {
+            c.state == CardState::Dismissed
+                && !sent_back(c)
+                && c.extra.as_ref().is_some_and(|x| x["finished"].is_object())
+        };
+        for plan in &mut plans {
+            let lead = self.ws.lead_of(&plan.folder);
+            for step in plan.steps.iter_mut().filter(|s| s.state != StepState::Dropped) {
+                step.handed.retain(|h| match find(&h.card) {
+                    Some(c) => h.done || c.state != CardState::Dismissed,
+                    None => h.at.is_some(),
+                });
+                let mut again = false;
+                for h in &mut step.handed {
+                    if h.record.as_deref().and_then(find).is_some_and(sent_back) {
+                        (h.record, h.done, again) = (None, false, true);
+                    }
+                    h.at = h.at.or_else(|| find(&h.card).and_then(sent));
+                    let (Some(at), Some(agent)) = (h.at, self.handoff_target(&h.to)) else { continue };
+                    if let Some(e) = self.ws.by_key(agent) {
+                        h.to = e.label();
+                    }
+                    if h.done {
+                        continue;
+                    }
+                    // Up to the next hand-off the agent was given, a record is about this one.
+                    let next = cards
+                        .iter()
+                        .filter(|c| self.handoff_target(&c.to) == Some(agent))
+                        .filter_map(sent)
+                        .filter(|t| *t > at)
+                        .min();
+                    let its = |c: &&Card| from(c) == Some(agent) && millis(c.made_at) >= at;
+                    let record = cards
+                        .iter()
+                        .filter(its)
+                        .find(|c| finished(c) && next.is_none_or(|n| millis(c.made_at) < n));
+                    // Words back to the lead are its answer, once it is not still at work: until then it may only
+                    // have asked something, unless it was given something new since.
+                    let busy = self.ws.by_key(agent).is_some_and(|e| {
+                        e.needs_you().is_some()
+                            || matches!(
+                                e.own_status(),
+                                Some(
+                                    AgentStatus::Starting
+                                        | AgentStatus::Working
+                                        | AgentStatus::WorkingQuiet(_)
+                                )
+                            )
+                    });
+                    let answered = cards.iter().filter(its).any(|c| {
+                        let since = |t: u64| t > millis(c.made_at);
+                        lead.is_some()
+                            && self.handoff_target(&c.to) == lead
+                            && sent(c).is_some()
+                            && (!busy
+                                || next.is_some_and(since)
+                                || self.spoke_at.get(&agent).is_some_and(|t| since(millis(*t))))
+                    });
+                    h.record = record.map(|c| c.id.clone());
+                    h.done = record.is_some() || answered;
+                }
+                let own = step.record.as_deref().and_then(find);
+                if own.is_some_and(sent_back) {
+                    (step.record, again) = (None, true);
+                }
+                let handed = !step.handed.is_empty() && step.handed.iter().all(|h| h.done);
+                if handed || own.is_some_and(finished) {
+                    step.state = StepState::Done;
+                } else if again {
+                    step.state = StepState::Open;
+                }
+            }
+        }
+        self.plans = plans;
+        if self.plans != self.plans_kept && crate::steps::write(state, &self.plans).is_ok() {
+            self.plans_kept = self.plans.clone();
         }
     }
 
@@ -3298,6 +3484,7 @@ impl<B: AgentBackend> Engine<B> {
                     })
                     .collect()
             }),
+            plans: self.plans.clone(),
             crew_talk: self.crew.as_ref().map(|crew| {
                 let mut all: Vec<crate::snapshot::TalkCopy> = crew
                     .talks
@@ -3872,6 +4059,9 @@ impl<B: AgentBackend> Engine<B> {
             Err(done) => return done,
         };
         self.note_goal(agent, &words);
+        if !self.handing {
+            self.spoke_at.insert(agent, SystemTime::now());
+        }
         // What was sent is kept for the lead's work, in memory only.
         let kept = self.sent_from_page.entry(agent).or_default();
         kept.push((words, SystemTime::now()));
@@ -8239,6 +8429,170 @@ mod crew_tests {
         assert!(typed_to(&sent, 2).is_empty(), "b is at work: nothing is typed into it");
         let held = e.copy(SystemTime::now()).agent(key_of(&e, "b")).unwrap().held.clone();
         assert!(held.iter().any(|l| l.contains("has finished your hand-off")), "{held:?}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// Sends a proposal carrying `extra` from `from`'s own connector and takes
+    /// it in. Returns why it was refused, if it was.
+    fn carry(
+        e: &mut Engine<Fake>,
+        root: &std::path::Path,
+        from: &str,
+        to: &str,
+        extra: serde_json::Value,
+    ) -> Option<String> {
+        carry_as(e, root, from, &format!("key-{from}"), to, extra)
+    }
+
+    fn carry_as(
+        e: &mut Engine<Fake>,
+        root: &std::path::Path,
+        from: &str,
+        key: &str,
+        to: &str,
+        extra: serde_json::Value,
+    ) -> Option<String> {
+        e.take_events();
+        crate::handoff::propose_with(root, to, Some(from), Some(key), "Do: it", Some(&extra)).unwrap();
+        look(e);
+        e.take_events().into_iter().find_map(|ev| match ev {
+            Event::HandoffRefused { why } => Some(why),
+            _ => None,
+        })
+    }
+
+    /// Looks at the hand-offs now, however lately it did.
+    fn look(e: &mut Engine<Fake>) {
+        e.handoffs_read_at = None;
+        e.tend_handoffs(SystemTime::now(), Instant::now());
+    }
+
+    /// The newest card, as if approved and sent.
+    fn send_newest(e: &mut Engine<Fake>) {
+        let card = e.handoffs.as_mut().unwrap().0.cards.last_mut().unwrap();
+        card.state = crate::handoff::CardState::Sent { at: SystemTime::now(), to_label: "sent".into() };
+        look(e);
+    }
+
+    fn steps_of(e: &Engine<Fake>) -> Vec<String> {
+        e.copy(SystemTime::now())
+            .plans
+            .iter()
+            .flat_map(|p| p.steps.iter().map(|s| format!("{} {}", s.words, s.state.slug())))
+            .collect()
+    }
+
+    #[test]
+    fn only_a_projects_lead_lists_its_steps_and_only_from_its_own_seat() {
+        let (mut e, _sent, root) = crew_of(&["a", "b"], None);
+        e.ws.toggle_lead(key_of(&e, "a"));
+        assert_eq!(
+            carry(&mut e, &root, "a", "you", serde_json::json!({ "steps": ["Find it", "Fix it"] })),
+            None
+        );
+        let list = ["Find it open", "Fix it open"];
+        assert_eq!(steps_of(&e), list);
+        assert!(e.handoffs.as_ref().unwrap().0.cards.is_empty(), "a list is no card");
+        let other = serde_json::json!({ "steps": ["Mine", "All mine"] });
+        for (from, key) in [("b", "key-b"), ("a", "key-b")] {
+            let why = carry_as(&mut e, &root, from, key, "you", other.clone()).expect("refused");
+            assert!(why.contains("only a project's lead lists its steps"), "{why}");
+            assert_eq!(steps_of(&e), list, "the plan is as it was");
+        }
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A step is crossed off by an answer or a record, never because its agent stopped, and stays
+    /// crossed off after a quit and a start.
+    #[test]
+    fn a_step_is_crossed_off_when_its_agent_says_so_and_stays_so_after_a_start() {
+        let (mut e, _sent, root) = crew_of(&["a", "b"], None);
+        e.ws.toggle_lead(key_of(&e, "a"));
+        let steps = serde_json::json!({ "steps": ["Find it", "Fix it", "Test it", "Ship it"] });
+        carry(&mut e, &root, "a", "you", steps);
+        let done = |e: &Engine<Fake>| steps_of(e).iter().map(|s| s.ends_with(" done")).collect::<Vec<_>>();
+        let b_reports = |e: &mut Engine<Fake>, state: &str| {
+            e.ws.handle(AgentEvent::Output(
+                AgentId(2),
+                format!("\x1b]7501;state={state}\x1b\\").into_bytes(),
+            ));
+            look(e);
+        };
+
+        // Handed out, worked on, and only stopped: not finished.
+        carry(&mut e, &root, "a", "b", serde_json::json!({ "step": 2 }));
+        send_newest(&mut e);
+        b_reports(&mut e, "working");
+        b_reports(&mut e, "idle");
+        assert_eq!(done(&e), [false; 4], "stopping is not finishing");
+        // Words back while it still works may be a question. Once it stops, they were its answer.
+        std::thread::sleep(Duration::from_millis(5));
+        b_reports(&mut e, "working");
+        propose(&mut e, &root, "b", "a", "Fixed", 0);
+        send_newest(&mut e);
+        assert_eq!(done(&e), [false; 4], "still at work");
+        b_reports(&mut e, "idle");
+        assert_eq!(done(&e), [false, true, false, false]);
+
+        // A record from the agent it was handed to. One that waits counts once it is accepted, and
+        // no longer when it is sent back.
+        std::thread::sleep(Duration::from_millis(5));
+        carry(&mut e, &root, "a", "b", serde_json::json!({ "step": 3 }));
+        send_newest(&mut e);
+        std::thread::sleep(Duration::from_millis(5));
+        carry(&mut e, &root, "b", "you", serde_json::json!({ "finished": { "waits": true } }));
+        assert_eq!(done(&e), [false, true, false, false], "waits for the person");
+        let card = e.handoffs.as_ref().unwrap().0.cards.last().unwrap().clone();
+        for (action, crossed) in [("accept", true), ("send-back", false)] {
+            e.card_reply(&card.id, &card.check(), action, None, "").unwrap();
+            look(&mut e);
+            assert_eq!(done(&e), [false, true, crossed, false], "{action}");
+        }
+
+        // The lead's own record names its step; another agent's number is not the lead's word.
+        let record = |n: u8| serde_json::json!({ "finished": { "step": n, "waits": false } });
+        carry(&mut e, &root, "a", "you", record(1));
+        let b_names_four = record(4);
+        assert_eq!(done(&e), [true, true, false, false]);
+        carry(&mut e, &root, "b", "you", b_names_four);
+        assert!(!done(&e)[3], "only the lead's number counts");
+        // A number the list lacks ties the hand-off to no step, and it is still a card.
+        let before = steps_of(&e);
+        carry(&mut e, &root, "a", "b", serde_json::json!({ "step": 9 }));
+        assert_eq!(steps_of(&e), before);
+        assert_eq!(e.handoffs.as_ref().unwrap().0.cards.last().unwrap().to, "b");
+
+        let was = steps_of(&e);
+        drop(e);
+        let (mut e, _sent, other) = crew_of(&["a", "b"], None);
+        e.allow_handoffs(root.clone());
+        look(&mut e);
+        assert_eq!(steps_of(&e), was, "the same after a start");
+        for folder in [root, other] {
+            let _ = std::fs::remove_dir_all(folder);
+        }
+    }
+
+    /// The person's words from the page start a new plan at the lead's next list; an agent's do not.
+    #[test]
+    fn a_list_after_the_persons_words_starts_a_new_plan() {
+        let (mut e, _sent, root) = crew_of(&["a", "b"], None);
+        let a = key_of(&e, "a");
+        e.ws.toggle_lead(a);
+        let list = |e: &mut Engine<Fake>, words: [&str; 2]| {
+            std::thread::sleep(Duration::from_millis(5));
+            carry(e, &root, "a", "you", serde_json::json!({ "steps": words }));
+        };
+        list(&mut e, ["Find it", "Fix it"]);
+        std::thread::sleep(Duration::from_millis(5));
+        e.handing = true;
+        let _ = e.type_from_page(a, "Words from b".into(), vec![], false).unwrap();
+        e.handing = false;
+        list(&mut e, ["Fix it", "Test it"]);
+        assert_eq!(steps_of(&e), ["Find it dropped", "Fix it open", "Test it open"]);
+        let _ = e.type_from_page(a, "Now paint it".into(), vec![], false).unwrap();
+        list(&mut e, ["Paint it", "Dry it"]);
+        assert_eq!(steps_of(&e), ["Paint it open", "Dry it open"]);
         let _ = std::fs::remove_dir_all(root);
     }
 

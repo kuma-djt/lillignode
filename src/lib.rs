@@ -40,6 +40,7 @@ pub mod skill_switch;
 pub mod snapshot;
 pub mod state;
 pub mod status;
+pub mod steps;
 pub mod supervisor;
 pub mod teams;
 pub mod terminal;
