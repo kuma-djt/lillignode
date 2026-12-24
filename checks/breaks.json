@@ -270,5 +270,13 @@
     "with": "format!(\"{}{}\", &words[..start], &rest[rest.find(\"\\nDone when: \").unwrap_or(rest.len())..])",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib what_a_hand_off_forbids_does_not_wait_for_the_person"
+  },
+  {
+    "proves": "keeper",
+    "file": "src/next.js",
+    "find": "if (amiss) add(",
+    "with": "if (false) add(",
+    "build": "cargo build --release --locked",
+    "run": "node checks/page/next-check.mjs target/break keeper"
   }
 ]

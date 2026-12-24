@@ -1621,6 +1621,15 @@ await test("about3: on the hub, a section's button opens its card and types noth
     && after.sent.length === 1 && after.sent[0].text === "/hooks" && !/hub/.test(after.path) && after.hash === "" && !after.home && shown === "tr";
   return [good, JSON.stringify({ ...r, after, shown })];
 });
+await test("keeper: a program that keeps the Board says on the page that it stopped, what it refused, and who reports through it", async () => {
+  const r = await ev(`(async () => { const real = window.fetch;
+    const card = { id: 'k1', kind: 'decide', tier: 'now', status: 'queued', title: 'Ship it?', raised_by: 'ops', actions: [] };
+    const adapter = { name: 'Keeper', stopped: 'Keeper stopped.', problem: null, board_quiet_secs: 90, reporting: [{ agent: 'ops', line: 'deployed' }], actions: [{ card: 'k1', state: 'refused', words: 'Refused by Keeper: closed.' }] };
+    window.fetch = (u, o) => u === 'board' ? Promise.resolve(new Response(JSON.stringify({ board: { decide: [card], yours: [], know: [], adapter } }))) : real(u, o);
+    const words = () => document.getElementById('board').textContent; const has = () => ['Keeper stopped.', 'until Keeper is heard from again', 'ops, through Keeper: deployed', 'Refused by Keeper: closed.'].map((w) => words().includes(w));
+    try { for (let i = 0; i < 40 && has().includes(false); i++) await new Promise((d) => setTimeout(d, 150)); return { has: has(), words: words().slice(0, 300) }; } finally { window.fetch = real; } })()`);
+  return [!r.has.includes(false), JSON.stringify(r)];
+});
 // ---------- a skill, opened, edited and copied from the hub ----------
 // tr's tidy skill (made by the about check above) opens beside its list; on a phone it is the screen, with Back.
 const TIDY = join(ROOT, "w2", ".claude", "skills", "tidy", "SKILL.md");
