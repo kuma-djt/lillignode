@@ -26,7 +26,7 @@ export function madeUp() {
     running: true, front: made === 1, lead: false, helper_of: null, state, words: "", needs_you: false, needs: null, question: null, ...more,
   });
   let agents = [
-    agent("planner", "shop", "Claude Code", "Opus", "idle", { lead: true, asked: [{ words: "The cart and the receipt show different totals. Find out why and fix it.", at: Date.now() - 900000 }], to_come: ["Run every check once more", "Write down what was changed"] }),
+    agent("planner", "shop", "Claude Code", "Opus", "idle", { lead: true, asked: [{ words: "The cart and the receipt show different totals. Find out why and fix it.", at: Date.now() - 900000 }] }),
     agent("tests", "shop", "Claude Code", "Sonnet", "needs-you", { helper_of: "planner", needs_you: true, needs: "permission", question: question(ASK) }),
     agent("reader", "shop", "Claude Code", "Haiku", "done", { helper_of: "planner" }),
     agent("checkout", "shop", "Codex", "GPT", "working"),
@@ -51,6 +51,17 @@ export function madeUp() {
     card("h4", "planner (shop)", "writer (handbook)", "Do: Say on the returns page that a refund uses the receipt's total.\nDone when: The page says it in one sentence.", "waiting", 2),
     card("d1", "writer (handbook)", "you", "How long does a refund take?\nI left it blank on the returns page. I could not find it anywhere.", "waiting", 5, { extra: { options: ["Up to 5 days", "Up to 10 days", "Leave it blank"], recommended: 2 } }),
   ];
+  // The planner's own list. A step nothing was handed out for is still to come.
+  const listed = (words, card, to, state = "open") => ({ words, state, record: null, handed: card ? [{ card, to, done: state === "done", record: null }] : [] });
+  let list = [
+    listed("List every place that adds up money", "h1", "reader (shop)", "done"),
+    listed("Find where the totals part, and fix it", "h2", "checkout (shop)"),
+    listed("Add a check that the cart and the receipt agree", "h3", "tests (shop)"),
+    listed("Ask the shop's bank how it rounds", null, null, "dropped"),
+    listed("Say on the returns page which total a refund uses", "h4", "writer (handbook)"),
+    listed("Run every check once more"),
+    listed("Write down what was changed"),
+  ];
   let lines = [
     { card: "h1", from: "planner (shop)", to: "reader (shop)", words: "List every place that adds up money.", at: ago(14), held: false, dropped: false },
     { card: "m1", from: "reader (shop)", to: "planner (shop)", words: "Four places. Only total.ts rounds before it adds.", at: ago(9), held: false, dropped: false },
@@ -63,7 +74,7 @@ export function madeUp() {
   }));
   let now = { state: null, screens: {}, lostAt: null };
   const readers = new Set();
-  const tell = () => { now = { state: { run: "1", typing: "made up", kinds: KINDS, agents, hub: hub(), handoffs: { token: "made up", cards }, crew_talk: { talks: [{ folder: "~/shop", held: null, lines }] } }, screens: screens(), lostAt: null }; for (const r of readers) r(); };
+  const tell = () => { now = { state: { run: "1", typing: "made up", kinds: KINDS, agents, hub: hub(), handoffs: { token: "made up", cards }, plans: [{ folder_path: "~/shop", by: "planner (shop)", at: ago(14.5), steps: list }], crew_talk: { talks: [{ folder: "~/shop", held: null, lines }] } }, screens: screens(), lostAt: null }; for (const r of readers) r(); };
   const set = (key, part) => { agents = agents.map((a) => (a.key === key ? { ...a, ...part } : a)); };
   const say = (key, ...lines) => wrote.set(key, [...wrote.get(key), ...lines]);
   const later = (ms, what) => setTimeout(() => { what(); tell(); }, ms);
@@ -74,13 +85,15 @@ export function madeUp() {
     const from = agents.find((a) => a.name === name), at = Date.now(), id = "a" + at;
     if (!cards.some((c) => c.sent_to === from.label)) return;
     cards = [...cards, card(id, from.label, "planner (shop)", words, "sent", 0)];
+    list = list.map((s) => (s.handed.some((h) => h.to === from.label) ? { ...s, state: "done", handed: s.handed.map((h) => ({ ...h, done: true })) } : s));
     lines = [...lines, { card: id, from: from.label, to: "planner (shop)", words, at, held: false, dropped: false }];
     later(2500, () => {
-      const planner = agents.find((a) => a.name === "planner"), [next, ...rest] = planner.to_come, to = agents.find((a) => a.name === "reader");
+      const planner = agents.find((a) => a.name === "planner"), next = list.find((s) => s.state === "open" && !s.handed.length), to = agents.find((a) => a.name === "reader");
       if (!next || agents.some((a) => a.folder === "shop" && ["working", "needs-you"].includes(a.state))) return;
-      set(planner.key, { to_come: rest });
-      cards = [...cards, card("n" + Date.now(), planner.label, to.label, "Do: " + next, "sent", 0)];
-      say(to.key, [], line("> " + next, { b: 1 }));
+      const mine = "n" + Date.now();
+      list = list.map((s) => (s === next ? listed(s.words, mine, to.label) : s));
+      cards = [...cards, card(mine, planner.label, to.label, "Do: " + next.words, "sent", 0)];
+      say(to.key, [], line("> " + next.words, { b: 1 }));
       set(to.key, { state: "working" });
       later(8000, () => { say(to.key, line("Done.", GREEN)); set(to.key, { state: "done" }); report("reader", "That is done."); });
     });

@@ -131,7 +131,7 @@ h1+.tools{margin-left:auto}
 .step .node{margin:0}
 .step .badge{background:var(--surface-2)}
 .step .what{display:flex;justify-content:space-between;gap:var(--s4)}
-.step.idle .what{color:var(--muted)}
+.step.idle .what,.step.dropped .what{color:var(--muted)}
 .step.done .what>span{color:var(--muted);text-decoration:line-through}
 .who{flex:none;align-self:start;color:var(--muted)}
 .who:hover{color:var(--text)}

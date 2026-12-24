@@ -37,7 +37,7 @@ export const Plan = memo(({ state, plan, choose, hand, handle, folded, fold, too
   const [busy, setBusy] = useState(false);
   const [said, setSaid] = useState("");
   const body = useRef(null);
-  const steps = plan.flatMap((p) => p.steps), needs = needing(plan), done = steps.filter((s) => s.state === "done").length;
+  const steps = plan.flatMap((p) => p.steps), needs = needing(plan), done = steps.filter((s) => s.state === "done").length, of = steps.filter((s) => s.state !== "dropped").length;
 
   // A press just after the steps changed is not taken: another button may have come under the pointer.
   const sign = steps.filter((s) => s.state === "need").map((s) => s.id).join(), since = useRef({ sign, at: 0 });
@@ -56,16 +56,16 @@ export const Plan = memo(({ state, plan, choose, hand, handle, folded, fold, too
       <svg width="10" height="16" viewBox="0 0 10 16" fill="currentColor" aria-hidden="true">{[3, 8, 13].flatMap((y) => [2, 8].map((x) => <circle key={x + "," + y} cx={x} cy={y} r="1.25" />))}</svg>
     </button>
   );
-  const far = `${done} of ${steps.length} done` + (needs ? `, ${needs} need${needs === 1 ? "s" : ""} you` : "");
+  const far = `${done} of ${of} done` + (needs ? `, ${needs} need${needs === 1 ? "s" : ""} you` : "");
   if (folded) {
     return (
       <header className="strip">
         {grip}
         <h1 className="gone">Plan</h1>
         <button type="button" className="signs" onClick={fold} aria-label={"Open the plan: " + far} title={"Open the plan: " + far}>
-          <b>{done}/{steps.length}</b>
+          <b>{done}/{of}</b>
           {needs > 0 && <b className="count">{needs}</b>}
-          {plan.map((p) => <span key={p.key}>{p.steps.map((s) => <Sign key={s.id} step={s} />)}</span>)}
+          {plan.map((p) => <span key={p.key}>{p.steps.filter((s) => s.state !== "dropped").map((s) => <Sign key={s.id} step={s} />)}</span>)}
         </button>
       </header>
     );
@@ -83,14 +83,15 @@ export const Plan = memo(({ state, plan, choose, hand, handle, folded, fold, too
         {said && <p className="quiet" role="status">{said}</p>}
         {plan.map((p) => (
           <section key={p.key} aria-label={p.name}>
-            <h2><span>{p.goal ? line(p.goal) : p.name}</span><span className="far">{p.done} of {p.steps.length}</span></h2>
+            <h2><span>{p.goal ? line(p.goal) : p.name}</span><span className="far">{p.done} of {p.of}</span></h2>
+            {p.by && <p className="quiet">Listed by {p.by}</p>}
             <ol>
               {p.steps.map((s) => (
                 <li key={s.id} className={"step " + s.state} data-step={s.state} title={s.word}>
                   <Sign step={s} />
                   <div>
                     <p className="what"><span>{s.card && s.card.id === s.id ? plain(s.words).split("\n")[0] : line(s.words)}</span>{s.agent && <button type="button" className="who" onClick={() => choose(s.agent)} title={`${s.agent.name}: ${s.word}`}>{s.agent.name}</button>}</p>
-                    <span className="gone">{s.word}</span>
+                    <span className={s.state === "dropped" ? "quiet" : "gone"}>{s.word}</span>
                     {s.state === "need" && <Needed step={s} act={act} busy={busy} can={!!(state.handoffs && state.handoffs.token) && !lost} choose={choose} />}
                   </div>
                 </li>

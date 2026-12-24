@@ -1,6 +1,7 @@
 // The plan as steps, worked out from Lillignode's state: what was asked in each project, what was handed out for
-// it, and which of that is finished. A step is crossed off only when its agent said so: a record of finished
-// work, or an answer to whoever gave it the step. An agent that only stopped working has not finished it.
+// it, and which of that is finished. A lead's own list comes first, in its order, where it made one. A step is
+// crossed off only when its agent said so: a record of finished work, or an answer to whoever gave it the step.
+// An agent that only stopped working has not finished it.
 import { stateOf, WORD } from "./signs.jsx";
 
 export const forYou = (c) => c.to.trim().toLowerCase() === "you";
@@ -8,7 +9,10 @@ const open = (c) => c.state === "waiting" || c.state === "not-sent";
 const names = (said, a) => !!said && (said === a.label || said === a.name || said.startsWith(a.name + " ("));
 const agentIn = (agents, said) => agents.find((a) => a.label === said) || agents.find((a) => names(said, a));
 
-export function progress({ agents, handoffs }) {
+// Which of several hand-offs for one step says most about where it stands.
+const first = ["need", "start", "work", "idle"];
+
+export function progress({ agents, handoffs, plans = [] }) {
   const cards = [...(handoffs ? handoffs.cards : [])].sort((a, b) => a.made_at - b.made_at);
   const by = new Map(cards.map((c) => [c, agentIn(agents, c.from)]));
   const to = new Map(cards.map((c) => [c, forYou(c) ? null : agentIn(agents, c.sent_to || c.to_label) || agentIn(agents, c.to)]));
@@ -19,11 +23,18 @@ export function progress({ agents, handoffs }) {
   const handed = cards.filter((c) => !forYou(c) && !answers.includes(c) && c.state !== "dismissed");
   const used = new Set();
 
+  // Where an agent stands that has not said its step is finished.
+  const standing = (agent) => {
+    if (!agent) return { agent, state: "unknown", word: "Its agent is gone" };
+    const state = stateOf(agent);
+    if (state === "need") return { agent, state, word: WORD.need, asks: agent };
+    return state === "done" || state === "idle" ? { agent, state: "idle", word: "Stopped, and has not said it is finished" } : { agent, state, word: WORD[state] };
+  };
   const step = (c) => {
     const agent = to.get(c), it = { id: c.id, words: c.words, agent, at: c.made_at };
     if (open(c)) return { ...it, state: "need", word: "Waits for you", card: c };
     if (c.state !== "sent") return { ...it, state: "start", word: "Going" };
-    if (!agent) return { ...it, state: "unknown", word: "Its agent is gone" };
+    if (!agent) return { ...it, ...standing(agent) };
     // Up to the next step the same agent was given, a record is about this one.
     const next = handed.find((n) => n !== c && to.get(n) === agent && n.state === "sent" && n.sent_at > c.sent_at);
     const record = records.find((r) => by.get(r) === agent && r.made_at >= c.sent_at && !(next && r.made_at >= next.sent_at));
@@ -35,8 +46,7 @@ export function progress({ agents, handoffs }) {
     // An agent still at work may only have asked something, unless it was given something new since.
     const since = answer && ((next && next.sent_at > answer.made_at) || (agent.asked || []).some((q) => q.at > answer.made_at));
     if (answer && (since || !["work", "need", "start"].includes(state))) return { ...it, state: "done", word: "Answered" };
-    if (state === "need") return { ...it, state, word: WORD.need, asks: agent };
-    return state === "done" || state === "idle" ? { ...it, state: "idle", word: "Stopped, and has not said it is finished" } : { ...it, state, word: WORD[state] };
+    return { ...it, ...standing(agent) };
   };
 
   const projects = new Map();
@@ -44,7 +54,25 @@ export function progress({ agents, handoffs }) {
     const key = agent ? agent.folder_path : "";
     projects.set(key, [...(projects.get(key) || []), s]);
   };
-  for (const c of handed) add(by.get(c), step(c));
+  const named = new Set();
+  for (const p of plans) {
+    projects.set(p.folder_path, p.steps.map((s) => {
+      const it = { id: p.folder_path + ":" + s.words, words: s.words, at: p.at, agent: null, listed: true };
+      const card = (id) => { const c = cards.find((o) => o.id === id); if (c) { named.add(c); used.add(c); } return c; };
+      const record = card(s.record);
+      const each = s.handed.map((h) => {
+        card(h.record);
+        const c = card(h.card);
+        return h.done ? { agent: agentIn(agents, h.to), state: "done" } : c ? step(c) : standing(agentIn(agents, h.to));
+      });
+      if (s.state === "dropped") return { ...it, state: "dropped", word: "Dropped" };
+      if (s.state === "done") return { ...it, agent: each.length ? each.at(-1).agent : by.get(record) || null, state: "done", word: "Done" };
+      if (record && open(record)) return { ...it, agent: by.get(record), state: "need", word: "Check it", card: record };
+      const one = first.map((state) => each.find((e) => e.state === state)).find(Boolean) || each.find((e) => e.state !== "done") || each[0];
+      return one ? { ...one, ...it, agent: one.agent } : { ...it, state: "idle", word: "Still to come" };
+    }));
+  }
+  for (const c of handed) if (!named.has(c)) add(by.get(c), step(c));
   for (const c of cards) {
     if (!forYou(c) || used.has(c)) continue;
     const it = { id: c.id, words: c.words, agent: by.get(c), at: c.made_at }, record = c.extra && c.extra.finished;
@@ -54,8 +82,6 @@ export function progress({ agents, handoffs }) {
   const told = [...projects.values()].flat();
   for (const a of agents) {
     if (stateOf(a) === "need" && !told.some((s) => s.asks === a)) add(a, { id: "ask-" + a.key, words: (a.question && a.question.text) || a.words || WORD.need, agent: a, at: a.needs_you_since || Infinity, state: "need", word: WORD.need, asks: a });
-    // What a lead says is still to be handed out, in its order.
-    for (const [i, words] of (a.to_come || []).entries()) add(a, { id: `come-${a.key}-${i}`, words, agent: null, at: Infinity, state: "idle", word: "Still to come" });
   }
   // By project, in the list's order. What was asked last, of those with a step after it, is the goal.
   return [...new Set([...agents.map((a) => a.folder_path), ""])].filter((key) => projects.has(key)).map((key) => {
@@ -63,9 +89,15 @@ export function progress({ agents, handoffs }) {
     const steps = projects.get(key).sort((a, b) => (a.at === b.at ? 0 : a.at - b.at));
     // What another agent handed the lead is among what it was asked, and is nobody's goal.
     const asked = ((lead && lead.asked) || []).filter((q) => !cards.some((c) => c.words.startsWith(q.words)));
-    const goal = asked.filter((q) => steps.some((s) => s.at >= q.at && s.at !== Infinity)).at(-1);
-    const now = goal ? steps.filter((s) => s.at >= goal.at || s.state !== "done") : steps;
-    return { key, name: here.length ? here[0].folder : "Sender not known", goal: goal ? goal.words : null, steps: now, done: now.filter((s) => s.state === "done").length };
+    const list = plans.find((p) => p.folder_path === key);
+    const goal = asked.filter((q) => (list ? q.at <= list.at : steps.some((s) => s.at >= q.at && s.at !== Infinity))).at(-1);
+    const now = goal ? steps.filter((s) => s.listed || s.at >= goal.at || s.state !== "done") : steps;
+    return {
+      key, name: here.length ? here[0].folder : "Sender not known", goal: goal ? goal.words : null, steps: now,
+      done: now.filter((s) => s.state === "done").length, of: now.filter((s) => s.state !== "dropped").length,
+      // Said when the lead is not, or no longer, the one that wrote the list.
+      by: list && !(lead && lead.label === list.by) ? list.by : null,
+    };
   });
 }
 export const needing = (plan) => plan.flatMap((p) => p.steps).filter((s) => s.state === "need").length;

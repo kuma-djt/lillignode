@@ -7,7 +7,7 @@
 // or in NODE_PATH; nothing here installs it. HOLD=1 leaves it running and prints the address.
 // FRESH=<a copy of this repository> takes the page's files from there, not from the program: for trying a change quickly.
 import { execFileSync, spawn } from "node:child_process";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -540,6 +540,50 @@ const checks = {
     await p.context().close();
     return [/^Enter starts it\. Your agents run on this computer/.test(first[0]) && first[1] && free[1] && kinds.join() === "Claude Code,Codex,Grok Build: Set up" && /^Codex is not signed in/.test(held[0]) && held[1] && early === 0 && asked.length === 1 && shows === "claude" && made === "claude leads,codex",
       JSON.stringify({ first, free: free[1], kinds, held, early, asked: asked.length, shows, made })];
+  },
+  // The lead's own list, sent through its own connector: its order, with each step still to come. A hand-off that
+  // names a step lights that one, and it is crossed off when its agent answers, not when it was sent. A dropped
+  // step stays, says so, and is not counted.
+  async steps() {
+    const p = await open(); await ready(p);
+    const { state } = await (await fetch(url.replace(/\/?$/, "/state"))).json(), lead = state.agents.find((a) => a.name === "claude"), kit = at("state", "kit");
+    const servers = readdirSync(kit).filter((f) => /^claude-mcp-.*\.json$/.test(f)).map((f) => JSON.parse(readFileSync(join(kit, f), "utf8")).mcpServers.lillignode);
+    const server = servers.find((x) => x.args.includes(lead.label)); let runs = 0;
+    const post = (what, body) => fetch(url.replace(/\/?$/, "/" + what), { method: "POST", headers: { "Content-Type": "application/json", Origin: new URL(url).origin }, body: JSON.stringify(body) }).then((r) => r.json());
+    // The stand-in runs what a RUN file names from inside itself, as Claude Code starts its tools: only so is its seat known.
+    const tool = async (name, args) => {
+      const file = at("run-" + ++runs + ".json"), call = [{ jsonrpc: "2.0", id: 0, method: "initialize", params: { protocolVersion: "2025-06-18" } }, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }];
+      writeFileSync(file, JSON.stringify({ command: server.command, args: server.args, input: call.map((l) => JSON.stringify(l) + "\n").join("") }));
+      await post("send", { token: state.typing, run: state.run, agent: lead.key, text: "RUN " + file, agreed: true });
+      for (let i = 0; i < 80; i++) { await sleep(100); const said = existsSync(file + ".out") ? readFileSync(file + ".out", "utf8").split("\n").filter(Boolean) : []; if (said.length === 2) return JSON.parse(said[1]).result.content[0].text; }
+      return "no answer";
+    };
+    const here = p.locator('.plan section[aria-label="tide-table-2"]'), reads = () => here.locator(".step").evaluateAll((l) => l.map((e) => e.querySelector(".what span").textContent + ": " + e.dataset.step));
+    const until = async (want) => { for (let i = 0; i < 80; i++) { if ((await reads()).join() === want.join()) return true; await sleep(100); } return false; };
+    const said = await tool("lay_out_steps", { steps: ["Find the tides", "Draw the table", "Check the times"] });
+    const listed = await until(["Find the tides: idle", "Draw the table: idle", "Check the times: idle"]);
+    await tool("propose_hand_off", { to: "codex", words: "Draw it.", step: 2 });
+    const waits = await until(["Find the tides: idle", "Draw the table: need", "Check the times: idle"]), exact = await here.locator(".words").innerText();
+    await sleep(900); await here.locator(".btn.pri").click();
+    const kept = () => JSON.parse(readFileSync(at("state", "steps.json"), "utf8"))[0].steps, soon = async (what) => { for (let i = 0; i < 200; i++) { if (what()) return true; await sleep(100); } return false; };
+    const sent = await soon(() => kept()[1].handed[0].at) && kept()[1].state === "open" && (await reads())[1] !== "Draw the table: done";
+    handOff("codex", "claude", "It is drawn."); await sleep(100);
+    await p.locator(".step", { hasText: "It is drawn." }).locator(".btn.pri").waitFor({ timeout: 8000 }); await sleep(900);
+    await p.locator(".step", { hasText: "It is drawn." }).locator(".btn.pri").click();
+    // A Codex that reports nothing counts as starting for its first fifteen seconds, and an agent still starting has not answered.
+    const file = await soon(() => kept().map((s) => s.state).join() === "open,done,open"), crossed = await until(["Find the tides: idle", "Draw the table: done", "Check the times: idle"]);
+    await tool("raise_card", { kind: "result", title: "Tides", words: "Found.", finished: { asked: "tides", waits: false, step: 1 } });
+    const own = await until(["Find the tides: done", "Draw the table: done", "Check the times: idle"]);
+    await settled(p); await shot(p, "steps");
+    await p.context().close();
+    const q = await open(undefined, (o) => o.addInitScript(() => {
+      const read = JSON.parse; // the last step as the program sends one the lead left out
+      JSON.parse = (t) => { const v = read(t); for (const l of (v && v.state && v.state.plans) || []) l.steps.at(-1).state = "dropped"; return v; };
+    }));
+    await ready(q);
+    const gone = q.locator(".step.dropped"), dropped = await gone.locator(".quiet").innerText() + ", " + await q.locator('.plan section[aria-label="tide-table-2"] .far').innerText();
+    await settled(q); await shot(q, "steps-dropped"); await q.context().close();
+    return [dropped === "Dropped, 2 of 2" && /1\. Find the tides/.test(said) && listed && waits && exact === "Draw it." && sent && file && crossed && own, JSON.stringify({ said: said.slice(0, 40), listed, waits, exact, sent, crossed, file, own, dropped })];
   },
   // From a project's tile an agent is added to it, under its lead when asked. The words wait in its message box:
   // they are not sent.
