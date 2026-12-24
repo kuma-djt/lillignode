@@ -763,36 +763,120 @@ pub fn opencode_session(kit: &Path, seat: &SavedAgent) -> Result<Session, String
     })
 }
 
-/// The Antigravity conversation a seat is on. It cannot be given an id, and
-/// writes each message's in its `history.jsonl`, with the folder it was sent
-/// in: the one named there since the seat was started, or, where nothing was
-/// sent since, the one it was asked to continue. With more than one, whose is
-/// whose is not known. `shared`: another Antigravity has the same folder.
-pub fn antigravity_conversation(home: &Path, seat: &SavedAgent, shared: bool) -> Result<String, String> {
+/// The conversation an Antigravity or a Kimi Code seat is on. Neither can be
+/// given an id: it is the one conversation in the seat's folder that something
+/// was said in since the seat was started, or, where there is none, the one it
+/// was asked to continue. With more than one, whose is whose is not known.
+/// `shared`: another agent of its kind has the same folder.
+pub fn found_conversation(
+    home: &Path,
+    kind_name: &str,
+    seat: &SavedAgent,
+    shared: bool,
+) -> Result<String, String> {
     if shared {
-        return Err(
-            "another Antigravity works in this folder, so whose conversation is whose is not known".into()
-        );
+        return Err(format!(
+            "another {kind_name} works in this folder, so whose conversation is whose is not known"
+        ));
     }
-    let since = crate::workspace::started_at(seat)
-        .ok_or("Lillignode did not keep when this Antigravity started, so which conversation is its own is not known")?;
+    let since = crate::workspace::started_at(seat).ok_or_else(|| {
+        format!("Lillignode did not keep when this {kind_name} started, so which conversation is its own is not known")
+    })?;
     let folder = folded(&seat.folder.display().to_string());
+    let mut ids = match kind_name {
+        "Kimi Code" => kimi_conversations(home, &folder, since),
+        _ => antigravity_conversations(home, &folder, since),
+    };
+    ids.sort();
+    ids.dedup();
+    match (ids.pop(), ids.is_empty()) {
+        (Some(id), true) => Ok(id),
+        (Some(_), false) => Err(format!("this {kind_name} has had more than one conversation in this folder since it started, so which it is on is not known")),
+        (None, _) => seat.conversation.clone().ok_or_else(|| format!("nothing has been said to this {kind_name} yet")),
+    }
+}
+
+/// What the conversation of such a seat says of itself.
+pub fn found_session(
+    home: &Path,
+    kind_name: &str,
+    seat: &SavedAgent,
+    shared: bool,
+) -> Result<Session, String> {
+    let id = found_conversation(home, kind_name, seat, shared)?;
+    match kind_name {
+        "Kimi Code" => kimi_session(home, &id),
+        _ => antigravity_session(home, &id),
+    }
+}
+
+/// Antigravity writes each message's conversation in its `history.jsonl`,
+/// with the folder it was sent in.
+fn antigravity_conversations(home: &Path, folder: &str, since: u64) -> Vec<String> {
     let history = tail(&home.join("antigravity-cli").join("history.jsonl")).unwrap_or_default();
-    let mut ids: Vec<String> = history
+    history
         .lines()
         .filter_map(|l| serde_json::from_str::<Value>(l).ok())
         .filter(|v| when(&v["timestamp"]).is_some_and(|at| at >= since))
         .filter(|v| v["workspace"].as_str().is_some_and(|at| folded(at) == folder))
         .filter_map(|v| v["conversationId"].as_str().map(String::from))
         .filter(|id| crate::workspace::is_conversation_id(id))
-        .collect();
-    ids.sort();
-    ids.dedup();
-    match (ids.pop(), ids.is_empty()) {
-        (Some(id), true) => Ok(id),
-        (Some(_), false) => Err("this Antigravity has had more than one conversation in this folder since it started, so which it is on is not known".into()),
-        (None, _) => seat.conversation.clone().ok_or_else(|| "nothing has been said to this Antigravity yet".into()),
+        .collect()
+}
+
+/// Kimi Code lists its conversations in `session_index.jsonl`, each with its
+/// folder and where it is kept: (its id, its folder, where it is kept).
+fn kimi_index(home: &Path) -> Vec<(String, String, PathBuf)> {
+    let index = tail(&home.join("session_index.jsonl")).unwrap_or_default();
+    let read = |l: &str| {
+        let v: Value = serde_json::from_str(l).ok()?;
+        let id = crate::abilities::from_kimi_id(v["sessionId"].as_str()?)?;
+        Some((id, folded(v["workDir"].as_str()?), PathBuf::from(v["sessionDir"].as_str()?)))
+    };
+    index.lines().filter_map(read).collect()
+}
+
+/// A Kimi Code conversation's own `state.json` says when it last went on.
+fn kimi_conversations(home: &Path, folder: &str, since: u64) -> Vec<String> {
+    let went_on = |dir: &Path| {
+        let state = std::fs::read_to_string(dir.join("state.json")).ok()?;
+        when(&serde_json::from_str::<Value>(&state).ok()?["updatedAt"])
+    };
+    kimi_index(home)
+        .into_iter()
+        .filter(|(_, at, dir)| at == folder && went_on(dir).is_some_and(|at| at >= since))
+        .map(|(id, ..)| id)
+        .collect()
+}
+
+/// Reads the Kimi Code conversation `id` from its own record, one entry a
+/// line. Err says why there is nothing to read.
+pub fn kimi_session(home: &Path, id: &str) -> Result<Session, String> {
+    let listed = kimi_index(home).into_iter().rev().find(|(listed, ..)| listed == id);
+    let (.., dir) = listed.ok_or("Kimi Code's list of conversations does not have this one")?;
+    let file = dir.join("agents").join("main").join("wire.jsonl");
+    if file.metadata().is_ok_and(|m| m.len() > SESSION_MOST) {
+        return Err("Kimi Code's record of this conversation is too long to read every few seconds".into());
     }
+    let text = std::fs::read_to_string(file)
+        .map_err(|_| "Kimi Code has written no record of this conversation yet")?;
+    let mut read = Session::default();
+    // The other entries are words, passed over unread.
+    let answers = text.lines().filter(|l| l.contains("\"usage.record\"") || l.contains("\"turn.ended\""));
+    for entry in answers.filter_map(|l| serde_json::from_str::<Value>(l).ok()) {
+        let model = match entry["type"].as_str() {
+            Some("usage.record") => {
+                let counted = ["inputOther", "output", "inputCacheRead", "inputCacheCreation"];
+                read.tokens += counted.iter().filter_map(|k| entry["usage"][k].as_u64()).sum::<u64>();
+                // The name it takes a model by. One set by its environment has none: "__kimi_env_model__".
+                entry["model"].as_str().filter(|m| !m.starts_with("__"))
+            }
+            Some("turn.ended") if read.model.is_none() => entry["replyModel"]["model"].as_str(),
+            _ => None,
+        };
+        read.model = model.map(String::from).or(read.model);
+    }
+    Ok(read)
 }
 
 /// Reads the Antigravity conversation `id` from its own transcript, one step a
@@ -1158,6 +1242,7 @@ fn inventory_in(
             ("plugins", Some(own)) if kind_name == "OpenCode" => Ok(named(s::opencode_plugins(folder, own))),
             ("plugins", Some(own)) if kind_name == "Copilot CLI" => Ok(named(s::copilot_plugins(own))),
             ("plugins", Some(own)) if kind_name == "Qwen Code" => Ok(named(s::qwen_extensions(folder, own))),
+            ("plugins", Some(own)) if kind_name == "Kimi Code" => Ok(named(s::kimi_plugins(own))),
             ("plugins", Some(own)) => Ok(match kind_name {
                 "Codex" => s::codex_plugins(own),
                 _ => s::claude_plugins(own),
@@ -1185,6 +1270,7 @@ fn inventory_in(
                 ("OpenCode", Some(own)) => s::opencode_servers(own, folder),
                 ("Copilot CLI", Some(own)) => s::copilot_servers(own, folder),
                 ("Qwen Code", Some(own)) => s::qwen_servers(own, folder),
+                ("Kimi Code", Some(own)) => s::kimi_servers(own, folder),
                 _ => s::own_servers(kind_name, folder),
             }
             .map(|list| {
@@ -1825,6 +1911,66 @@ mod tests {
     }
 
     #[test]
+    fn a_kimis_conversation_is_found_in_its_list_and_never_guessed() {
+        let home = temp("kimi");
+        let (a, b) = ("11111111-2222-4333-8444-555555555555", "22222222-2222-4333-8444-555555555555");
+        let mut seat = SavedAgent {
+            name: "Kimi Code".into(),
+            command: "kimi".into(),
+            kind: None,
+            args: vec![],
+            folder: "/home/me/work".into(),
+            conversation: None,
+            other: Default::default(),
+        };
+        seat.other.insert(crate::workspace::STARTED_AT.into(), 1_798_080_000_u64.into());
+        let on = |seat: &SavedAgent, shared| found_conversation(&home, "Kimi Code", seat, shared);
+        assert!(on(&seat, false).is_err(), "nothing said yet");
+        // As Kimi Code 2.11.0 writes them.
+        let listed = |all: &[(&str, &str, u64)]| {
+            let line = |(id, folder, at): &(&str, &str, u64)| {
+                let dir = home.join("sessions").join(id);
+                std::fs::create_dir_all(dir.join("agents/main")).unwrap();
+                std::fs::write(dir.join("state.json"), format!(r#"{{"updatedAt":{at}}}"#)).unwrap();
+                serde_json::json!({ "sessionId": format!("session_{id}"), "sessionDir": dir, "workDir": folder }).to_string()
+            };
+            let lines: Vec<String> = all.iter().map(line).collect();
+            std::fs::write(home.join("session_index.jsonl"), lines.join("\n")).unwrap();
+        };
+        let (before, after) = (1_798_079_999_000, 1_798_080_111_949);
+        listed(&[(a, "/home/me/work", after), (b, "/home/me/work", before)]);
+        assert_eq!(on(&seat, false).as_deref(), Ok(a));
+        assert!(on(&seat, true).is_err(), "two in one folder: whose is not known");
+        listed(&[(a, "/home/me/work", after), (b, "/home/me/other", after)]);
+        assert_eq!(on(&seat, false).as_deref(), Ok(a));
+        listed(&[(a, "/home/me/work", after), (b, "/home/me/work", after)]);
+        assert!(on(&seat, false).is_err(), "a second one since it started: never a guess");
+        // Asked to go on with one and nothing said since: that one.
+        listed(&[(a, "/home/me/work", before), (b, "/home/me/work", before)]);
+        seat.conversation = Some(b.into());
+        assert_eq!(on(&seat, false).as_deref(), Ok(b));
+
+        assert!(kimi_session(&home, a).is_err(), "nothing written yet is Unknown, never zero");
+        let record = |lines: &[&str]| {
+            std::fs::write(home.join("sessions").join(a).join("agents/main/wire.jsonl"), lines.join("\n"))
+                .unwrap();
+            let read = kimi_session(&home, a).unwrap();
+            (read.model, read.tokens)
+        };
+        let used = r#"{"type":"usage.record","model":"kimi-code/k3","usage":{"inputOther":70,"output":10,"inputCacheRead":30,"inputCacheCreation":5}}"#;
+        let ended = r#"{"type":"turn.ended","replyModel":{"provider":"managed:kimi-code","model":"k3"}}"#;
+        let said = r#"{"type":"user","text":"\"usage.record\"","usage":{"output":9000}}"#;
+        assert_eq!(
+            record(&[used, ended, said, used, r#"{"type":"usage.record","us"#]),
+            (Some("kimi-code/k3".into()), 230)
+        );
+        // A model its environment sets has no name of its own there.
+        let named = used.replace("kimi-code/k3", "__kimi_env_model__");
+        assert_eq!(record(&[&named, ended]), (Some("k3".into()), 115));
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    #[test]
     fn an_opencodes_figures_are_those_its_add_on_kept_of_this_conversation() {
         let kit = temp("opencode");
         let mut seat = SavedAgent {
@@ -1863,7 +2009,8 @@ mod tests {
             other: Default::default(),
         };
         seat.other.insert(crate::workspace::STARTED_AT.into(), 1_798_080_000_u64.into());
-        assert!(antigravity_conversation(&home, &seat, false).is_err(), "nothing said yet");
+        let on = |seat: &SavedAgent, shared| found_conversation(&home, "Antigravity", seat, shared);
+        assert!(on(&seat, false).is_err(), "nothing said yet");
         std::fs::create_dir_all(home.join("antigravity-cli")).unwrap();
         let history = |lines: &[(u64, &str, Option<&str>)]| {
             let lines: Vec<String> = lines
@@ -1880,18 +2027,15 @@ mod tests {
             [(1_798_080_111_949, "/home/me/work", None), (1_798_080_111_949, "/home/me/work", Some(a))];
         let earlier = (1_798_079_999_000, "/home/me/work", Some(b));
         history(&[earlier, first[0], first[1], (1_798_080_200_000, "/home/me/other", Some(b))]);
-        assert_eq!(antigravity_conversation(&home, &seat, false).as_deref(), Ok(a));
-        assert!(
-            antigravity_conversation(&home, &seat, true).is_err(),
-            "two in one folder: whose is not known"
-        );
+        assert_eq!(on(&seat, false).as_deref(), Ok(a));
+        assert!(on(&seat, true).is_err(), "two in one folder: whose is not known");
         // Asked to go on with one and nothing said since: that one.
         seat.conversation = Some(b.into());
         history(&[earlier]);
-        assert_eq!(antigravity_conversation(&home, &seat, false).as_deref(), Ok(b));
+        assert_eq!(on(&seat, false).as_deref(), Ok(b));
         // A second conversation begun since it started: never a guess.
         history(&[first[1], (1_798_080_300_000, "/home/me/work", Some(b))]);
-        assert!(antigravity_conversation(&home, &seat, false).is_err());
+        assert!(on(&seat, false).is_err());
 
         assert!(antigravity_session(&home, a).is_err(), "nothing yet is Unknown, never zero");
         let logs = home.join("antigravity-cli/brain").join(a).join(".system_generated/logs");

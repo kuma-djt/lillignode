@@ -95,7 +95,7 @@ writeFileSync(join(STATE, "teams.json"), JSON.stringify({ teams: [{ name: "Trio"
 // Lillignode asks each agent it finds whether it is signed in: a folder holding a real one is left off PATH.
 const folders = process.env.PATH.split(delimiter).filter(Boolean);
 const holds = (dir, name) => ["", ".exe", ".cmd", ".bat"].some((end) => existsSync(join(dir, name + end)));
-const env = { ...process.env, PATH: folders.filter((dir) => !["claude", "codex", "grok", "pi", "agy", "opencode", "copilot", "qwen"].some((name) => holds(dir, name))).join(delimiter) };
+const env = { ...process.env, PATH: folders.filter((dir) => !["claude", "codex", "grok", "pi", "agy", "opencode", "copilot", "qwen", "kimi"].some((name) => holds(dir, name))).join(delimiter) };
 const holder = spawn(join(BUILT, "examples", "page_hold" + EXT), [PROGRAM, ROOT], { env, stdio: ["pipe", "pipe", "inherit"] });
 let said = "";
 holder.stdout.on("data", (d) => { said += d; });
@@ -2513,7 +2513,7 @@ await test("setup: a Set up tile names its agent, says how to set it up, and Che
   const off = (first.tiles || []).find((k) => k.setup);
   if (!off) return [first.button && !first.error ? null : false, "no Set up tile: every agent Lillignode knows was found on this machine, so this cannot be checked here. " + JSON.stringify(first)];
   const name = off.text.replace(/Set up$/, "");
-  const command = { "Codex": "codex", "Grok Build": "grok", "Claude Code": "claude", "Pi": "pi", "Antigravity": "agy", "OpenCode": "opencode", "Copilot CLI": "copilot", "Qwen Code": "qwen" }[name];
+  const command = { "Codex": "codex", "Grok Build": "grok", "Claude Code": "claude", "Pi": "pi", "Antigravity": "agy", "OpenCode": "opencode", "Copilot CLI": "copilot", "Qwen Code": "qwen", "Kimi Code": "kimi" }[name];
   if (!command) return [false, name + "'s command is missing from the list above"];
   // Check again reads this machine's own PATH afresh, so it would find, and ask, the real one.
   if (folders.some((dir) => holds(dir, command))) return [null, name + " is installed on this machine, so Check again would find the real one"];

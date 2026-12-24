@@ -211,6 +211,9 @@ fn model_unread(e: &Entry) -> String {
         }
         Some(Reader::CopilotRecord) => "Copilot CLI writes it down at its first message".into(),
         Some(Reader::QwenRecord) => "Qwen Code writes it down with its first answer".into(),
+        Some(Reader::KimiRecord) => {
+            "Kimi Code names it on its own last line and, after its first answer, in its record".into()
+        }
         Some(Reader::OpenCodeAddOn) => {
             "OpenCode names it under its message box; it is known here after its first answer".into()
         }
@@ -2058,12 +2061,11 @@ impl<B: AgentBackend> Engine<B> {
                     .as_deref()
                     .and_then(|id| crate::hub::pi_session(&home, id).ok()?.model)
                     .map(|m| (m, "its session file")),
-                (Some(Reader::AntigravityTranscript), Some(home)) => {
-                    crate::hub::antigravity_conversation(&home, &e.saved, self.ws.shares_folder(e))
-                        .and_then(|id| crate::hub::antigravity_session(&home, &id))
+                (Some(Reader::AntigravityTranscript | Reader::KimiRecord), Some(home)) => {
+                    crate::hub::found_session(&home, row.name, &e.saved, self.ws.shares_folder(e))
                         .ok()
                         .and_then(|s| s.model)
-                        .map(|m| (m, "its transcript"))
+                        .map(|m| (m, "its record of this conversation"))
                 }
                 (Some(Reader::CopilotRecord), Some(home)) => {
                     let id = e.saved.conversation.as_deref().unwrap_or_default();
@@ -2112,9 +2114,8 @@ impl<B: AgentBackend> Engine<B> {
                     let id = e.saved.conversation.as_deref().unwrap_or_default();
                     crate::hub::pi_session(&home, id).map(|s| s.tokens)
                 }
-                (Some(Reader::AntigravityTranscript), Some(home)) => {
-                    crate::hub::antigravity_conversation(&home, &e.saved, self.ws.shares_folder(e))
-                        .and_then(|id| crate::hub::antigravity_session(&home, &id))
+                (Some(Reader::AntigravityTranscript | Reader::KimiRecord), Some(home)) => {
+                    crate::hub::found_session(&home, row.name, &e.saved, self.ws.shares_folder(e))
                         .map(|s| s.tokens)
                 }
                 (Some(Reader::CopilotRecord), Some(home)) => {

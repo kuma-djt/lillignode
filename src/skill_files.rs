@@ -75,14 +75,22 @@ pub fn roots(kind_name: &str, folder: &Path, own: Option<&Path>) -> Vec<(PathBuf
         // Copilot CLI reads all three; a copy goes to the first.
         "Copilot CLI" => &[".github", ".agents", ".claude"],
         "Qwen Code" => &[".qwen", ".agents"],
+        "Kimi Code" => &[".kimi-code", ".agents"],
         _ => return Vec::new(),
     };
+    // Kimi Code reads a project's at its top only.
+    let folder = if kind_name == "Kimi Code" { top_of(folder) } else { folder };
     let mut found: Vec<(PathBuf, &str)> =
         project.iter().map(|p| (folder.join(p).join("skills"), THIS_PROJECT)).collect();
     if let Some(own) = own {
         found.push((own.join("skills"), EVERYWHERE));
     }
     found
+}
+
+/// The top of the Git repository `folder` is in, or `folder` where it is in none.
+pub fn top_of(folder: &Path) -> &Path {
+    folder.ancestors().find(|d| d.join(".git").exists()).unwrap_or(folder)
 }
 
 /// Which other agents read the folder the skill `dir` is in ("Grok Build and

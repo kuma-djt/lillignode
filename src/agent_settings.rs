@@ -102,6 +102,7 @@ pub fn sign_in(kind_name: &str, withheld: &[String]) -> Option<String> {
         "Antigravity" => ("agy", &["login", "--status"]),
         // Without --standalone it would leave a service of its own running.
         "OpenCode" => ("opencode", &["auth", "list", "--standalone"]),
+        "Kimi Code" => ("kimi", &["provider", "list"]),
         _ => return None,
     };
     let stamp = (kind_name == "Pi").then(pi_stamp);
@@ -194,6 +195,17 @@ pub(crate) fn read_sign_in(kind_name: &str, text: &str) -> Option<String> {
                 }
                 _ => signed_in_to(lines.filter_map(|l| l.split_once("  ")).map(|(s, _)| s)),
             }
+        }
+        // Each service it has a sign-in or a key for, on a line with its type.
+        "Kimi Code" => {
+            if text.lines().any(|l| l.trim() == crate::guide::KIMI_SIGNED_OUT) {
+                return Some(crate::guide::NOT_SIGNED_IN.into());
+            }
+            signed_in_to(text.lines().filter_map(|l| l.split_once("  type=")).map(|(s, _)| match s {
+                "managed:kimi-code" => "Kimi Code",
+                "__kimi_env__" => "the service its environment names",
+                s => s,
+            }))
         }
         // "Signed in as " goes on with an email, which is not kept.
         "Antigravity" => text.lines().map(str::trim).find_map(|line| match line {
@@ -337,10 +349,10 @@ pub fn same_model(runs: &str, asked: &str) -> bool {
 /// The options an agent is started with, set to start it on `model`: any
 /// model it was given before (`--model x`, `-m x`, `--model=x`, Codex's
 /// `-c model=x`) taken out, then `--model <model>`, which Claude Code,
-/// Codex, Grok Build, Pi, Antigravity, Copilot CLI and Qwen Code each take.
+/// Codex, Grok Build, Pi, Antigravity, Copilot CLI, Qwen Code and Kimi Code each take.
 /// Refused for another kind, and for a name its program would not take as one:
 /// Claude Code's are its own short names or a full id; any other is letters,
-/// digits, `.`, `-` and `_`, and for Pi and Qwen Code `/`, `:` and `@` too.
+/// digits, `.`, `-` and `_`, and for Pi, Qwen Code and Kimi Code `/`, `:` and `@` too.
 /// Where the program lists the models its sign-in can use (`listed_models`),
 /// only one of those, by the id it takes: its shown name ("GPT-6.3-Astra") is
 /// taken as that id ("gpt-6.3-astra").
@@ -376,7 +388,7 @@ pub fn with_model(
             c.is_ascii_alphanumeric()
                 || matches!(c, '.' | '-' | '_')
                 // Pi's name the service first: "openrouter/qwen/qwen3-coder:free".
-                || (matches!(kind_name, "Pi" | "Qwen Code") && matches!(c, '/' | ':' | '@'))
+                || (matches!(kind_name, "Pi" | "Qwen Code" | "Kimi Code") && matches!(c, '/' | ':' | '@'))
         });
     // A kind with short names of its own takes those, or a full id that
     // begins with its program's name ("claude-opus-5-5").
@@ -409,7 +421,8 @@ pub fn with_model(
 /// The models a program lists for its own sign-in, as (the id it takes, the
 /// name it shows), from the file it keeps them in: Codex's
 /// `models_cache.json` (those it lists, not those it hides) and Grok Build's
-/// `agent-host/models_cache.json` (but "default"). Pi and Antigravity are asked. None where no list is read:
+/// `agent-host/models_cache.json` (but "default"), and Kimi Code's settings
+/// file. Pi and Antigravity are asked. None where no list is read:
 /// another program, no file, or a file of another shape. Read again only
 /// when the file changes. Tests read no program's own folder.
 pub fn listed_models(kind_name: &str) -> Option<Vec<(String, String)>> {
@@ -422,10 +435,13 @@ pub fn listed_models(kind_name: &str) -> Option<Vec<(String, String)>> {
         return ANTIGRAVITY_MODELS.lock().ok().map(|m| m.clone()).filter(|m| !m.is_empty());
     }
     let file = match kind_name {
-        "Codex" | "Grok Build" if !cfg!(test) => crate::abilities::named(kind_name).home()?,
+        _ if cfg!(test) => return None,
+        "Codex" => "models_cache.json",
+        "Grok Build" => "agent-host/models_cache.json",
+        "Kimi Code" => "config.toml",
         _ => return None,
-    }
-    .join(if kind_name == "Codex" { "models_cache.json" } else { "agent-host/models_cache.json" });
+    };
+    let file = crate::abilities::named(kind_name).home()?.join(file);
     let changed = std::fs::metadata(&file).and_then(|m| m.modified()).ok()?;
     let mut seen = SEEN.lock().ok()?;
     let seen = seen.get_or_insert_with(Default::default);
@@ -447,6 +463,17 @@ pub fn listed_id(kind_name: &str, shown: String) -> String {
 
 /// The models a program's own model file lists (see `listed_models`).
 fn models_in(kind_name: &str, text: &str) -> Option<Vec<(String, String)>> {
+    if kind_name == "Kimi Code" {
+        // Each under the name it takes the model by.
+        let models = toml::from_str::<toml::Table>(text).ok()?.remove("models")?;
+        let named = |(id, m): (&String, &toml::Value)| {
+            let id = clean_model(id)?;
+            let name = m.get("display_name").and_then(|n| n.as_str()).and_then(clean_model);
+            Some((id.clone(), name.unwrap_or(id)))
+        };
+        let list: Vec<_> = models.as_table()?.iter().filter_map(named).collect();
+        return (!list.is_empty()).then_some(list);
+    }
     let v: Value = serde_json::from_str(text).ok()?;
     let rows: Vec<&Value> = match &v["models"] {
         Value::Array(rows) => rows.iter().collect(),
@@ -549,6 +576,10 @@ pub fn model_of(kind_name: &str, args: &[String], folder: &Path) -> Option<(Stri
             let set = |dir: &Path| clean_model(qwen_settings(dir).ok()?["model"]["name"].as_str()?);
             return set(&folder.join(".qwen")).or_else(|| set(&own)).map(|m| (m, "its settings file"));
         }
+        "Kimi Code" => {
+            let settings = codex_table(&own_folder(kind_name)?.join("config.toml"))?;
+            return clean_model(settings.get("default_model")?.as_str()?).map(|m| (m, "its settings file"));
+        }
         "OpenCode" => {
             // The setting nearest the folder wins.
             let set = opencode_settings(&own_folder(kind_name)?, folder).ok()?;
@@ -639,6 +670,7 @@ pub fn agent_files(kind_name: &str, folder: &Path) -> Vec<AgentFile> {
         "OpenCode" => opencode_files(folder, &own_folder(kind_name).unwrap_or_default()),
         "Copilot CLI" => copilot_files(folder, &own_folder(kind_name).unwrap_or_default()),
         "Qwen Code" => qwen_files(folder, &own_folder(kind_name).unwrap_or_default()),
+        "Kimi Code" => kimi_files(folder, &own_folder(kind_name).unwrap_or_default()),
         _ => {
             let mut found = Vec::new();
             up_from(folder, &["AGENTS.md"], &mut found);
@@ -691,7 +723,7 @@ pub fn copilot_files(folder: &Path, own: &Path) -> Vec<AgentFile> {
     const NAMES: [&str; 5] =
         [".github/copilot-instructions.md", "AGENTS.md", "CLAUDE.md", ".claude/CLAUDE.md", "GEMINI.md"];
     let mut found = Vec::new();
-    let top = folder.ancestors().find(|d| d.join(".git").exists()).unwrap_or(folder);
+    let top = crate::skill_files::top_of(folder);
     for (whose, dir) in [("this project", folder), ("a folder above it", top)] {
         NAMES.iter().for_each(|name| add(&mut found, "Instructions", whose, dir.join(name)));
         for file in files_in(&dir.join(".github").join("instructions"), "md") {
@@ -714,18 +746,34 @@ pub fn copilot_files(folder: &Path, own: &Path) -> Vec<AgentFile> {
 /// Git repository, and in its own folder; its private QWEN.local.md for this
 /// project; and its skills.
 pub fn qwen_files(folder: &Path, own: &Path) -> Vec<AgentFile> {
+    let here = ["QWEN.md", "AGENTS.md", ".qwen/QWEN.local.md"];
+    repository_files("Qwen Code", &here, &["QWEN.md", "AGENTS.md"], folder, own)
+}
+
+/// Kimi Code's: its AGENTS.md here, above up to the top of the Git repository
+/// (in `.kimi-code` too), and in its own folder; and its skills.
+pub fn kimi_files(folder: &Path, own: &Path) -> Vec<AgentFile> {
+    repository_files("Kimi Code", &[".kimi-code/AGENTS.md", "AGENTS.md"], &["AGENTS.md"], folder, own)
+}
+
+/// The instructions of a kind that reads files named `here` in `folder` and
+/// above it, up to the top of the Git repository, and those named `owned` in
+/// its own folder; and its skills.
+fn repository_files(
+    kind_name: &str,
+    here: &[&str],
+    owned: &[&str],
+    folder: &Path,
+    own: &Path,
+) -> Vec<AgentFile> {
     let mut found = Vec::new();
-    let above = folder.ancestors().position(|d| d.join(".git").exists()).unwrap_or(0);
-    for (n, dir) in folder.ancestors().enumerate().take(above + 1) {
-        let whose = if n == 0 { "this project" } else { "a folder above it" };
-        for name in ["QWEN.md", "AGENTS.md", ".qwen/QWEN.local.md"] {
-            add(&mut found, "Instructions", whose, dir.join(name));
-        }
+    let top = crate::skill_files::top_of(folder);
+    for dir in folder.ancestors().take_while(|d| d.starts_with(top)) {
+        let whose = if dir == folder { "this project" } else { "a folder above it" };
+        here.iter().for_each(|name| add(&mut found, "Instructions", whose, dir.join(name)));
     }
-    for name in ["QWEN.md", "AGENTS.md"] {
-        add(&mut found, "Instructions", "its own folder", own.join(name));
-    }
-    for (skills, whose) in crate::skill_files::roots("Qwen Code", folder, Some(own)) {
+    owned.iter().for_each(|name| add(&mut found, "Instructions", "its own folder", own.join(name)));
+    for (skills, whose) in crate::skill_files::roots(kind_name, folder, Some(own)) {
         let whose = if whose == crate::skill_files::THIS_PROJECT { "this project" } else { "its own folder" };
         folders_in(&skills).iter().for_each(|s| add(&mut found, "Skills", whose, s.join("SKILL.md")));
     }
@@ -1296,6 +1344,54 @@ pub fn qwen_servers(own: &Path, folder: &Path) -> Result<Vec<Server>, String> {
     Ok(found)
 }
 
+/// Kimi Code's plugins, from its list of those it installed.
+pub fn kimi_plugins(own: &Path) -> Vec<Named> {
+    let list = json_file(&own.join("plugins").join("installed.json")).ok().flatten().unwrap_or_default();
+    let plugin = |p: &Value| {
+        Some(Named {
+            name: shown_name(p["id"].as_str()?),
+            whose: "its own folder",
+            what: if p["enabled"] == false { "off" } else { "on" }.into(),
+            ..Named::default()
+        })
+    };
+    list["plugins"].as_array().into_iter().flatten().filter_map(plugin).take(MOST_FILES).collect()
+}
+
+/// Kimi Code's tool servers, from its own `mcp.json`, the `.mcp.json` at the
+/// top of the project and the project's `.kimi-code/mcp.json`. A later file
+/// may hold only what it changes of a server an earlier one names.
+pub fn kimi_servers(own: &Path, folder: &Path) -> Result<Vec<Server>, String> {
+    let user = json_file(&own.join("mcp.json"))
+        .map_err(|why| format!("Could not read Kimi Code's mcp.json: {why}"))?
+        .unwrap_or_default();
+    let top = crate::skill_files::top_of(folder);
+    let mut found: Vec<Server> = Vec::new();
+    for (scope, file) in [
+        ("user", user),
+        ("project", json_file(&top.join(".mcp.json")).ok().flatten().unwrap_or_default()),
+        ("project", json_file(&folder.join(".kimi-code/mcp.json")).ok().flatten().unwrap_or_default()),
+    ] {
+        for (name, entry) in entries(&file["mcpServers"]) {
+            let there = found.iter().position(|s| s.name == plain(name));
+            let whole = entry["command"].is_string() || entry["url"].is_string();
+            let state = if entry["enabled"] == false { "off" } else { "on" };
+            match there {
+                Some(n) if !whole => {
+                    if entry["enabled"].is_boolean() {
+                        found[n].state = state.into();
+                    }
+                }
+                there => {
+                    there.map(|n| found.remove(n));
+                    found.push(server(name, scope, state, entry));
+                }
+            }
+        }
+    }
+    Ok(found)
+}
+
 /// A JSON file, None where there is none or nothing is in it (Antigravity
 /// makes an empty `mcp_config.json` at its first start); Err says why it was
 /// not read.
@@ -1415,6 +1511,7 @@ pub fn own_servers(kind_name: &str, folder: &Path) -> Result<Vec<Server>, String
         "OpenCode" => opencode_servers(&crate::abilities::OPENCODE.home().unwrap_or_default(), folder),
         "Copilot CLI" => copilot_servers(&crate::abilities::COPILOT_CLI.home().unwrap_or_default(), folder),
         "Qwen Code" => qwen_servers(&crate::abilities::QWEN_CODE.home().unwrap_or_default(), folder),
+        "Kimi Code" => kimi_servers(&crate::abilities::KIMI_CODE.home().unwrap_or_default(), folder),
         _ => Err("Lillignode does not know where this program keeps its servers".to_string()),
     }
 }
@@ -1432,6 +1529,7 @@ pub fn about(kind_name: &str, folder: &Path) -> Value {
         "OpenCode" => "its opencode.json and this project's",
         "Copilot CLI" => "its mcp-config.json, and this project's .mcp.json and .github/mcp.json",
         "Qwen Code" => "its settings.json, and this project's .qwen/settings.json and .mcp.json",
+        "Kimi Code" => "its mcp.json, and this project's .mcp.json and .kimi-code/mcp.json",
         _ => "",
     };
     let servers = own_servers(kind_name, folder);
@@ -1453,6 +1551,7 @@ pub fn about(kind_name: &str, folder: &Path) -> Value {
             ("Antigravity", Some(own)) => antigravity_plugins(folder, own).iter().map(|n| serde_json::json!({ "name": n.name, "state": n.what })).collect::<Vec<_>>(),
             ("OpenCode", Some(own)) => opencode_plugins(folder, own).iter().map(|n| serde_json::json!({ "name": n.name, "state": n.what })).collect::<Vec<_>>(),
             ("Copilot CLI", Some(own)) => copilot_plugins(own).iter().map(|n| serde_json::json!({ "name": n.name, "state": n.what })).collect::<Vec<_>>(),
+            ("Kimi Code", Some(own)) => kimi_plugins(own).iter().map(|n| serde_json::json!({ "name": n.name, "state": n.what })).collect::<Vec<_>>(),
             ("Qwen Code", Some(own)) => qwen_extensions(folder, own).iter().map(|n| serde_json::json!({ "name": n.name, "state": n.what })).collect::<Vec<_>>(),
             ("Grok Build", Some(own)) => grok_plugins(folder, own).iter().map(|n| serde_json::json!({ "name": n.name, "state": n.what })).collect::<Vec<_>>(),
             _ => Vec::new(),
@@ -1574,6 +1673,21 @@ pub fn hooks(kind_name: &str, folder: &Path, own: &Path) -> Vec<Named> {
                     events.remove("disabled");
                 }
                 hook_events(&mut found, whose, false, Some(settings["hooks"].take()));
+            }
+        }
+        // A list in its settings, each entry naming the event it runs at.
+        "Kimi Code" => {
+            let hooks = codex_table(&own.join("config.toml")).and_then(|mut t| t.remove("hooks"));
+            let list = hooks.as_ref().and_then(|h| h.as_array()).into_iter().flatten();
+            let mut events: Vec<_> = list.filter_map(|h| h.get("event")?.as_str()).collect();
+            events.sort();
+            for same in events.chunk_by(|a, b| a == b) {
+                let what = match same.len() {
+                    1 => "runs 1 command".to_string(),
+                    n => format!("runs {n} commands"),
+                };
+                let name = shown_name(same[0]);
+                found.push(Named { name, whose: "its own folder", what, ..Named::default() });
             }
         }
         // Its hooks.json and the [hooks] tables of its config.toml, in its own
@@ -3027,6 +3141,114 @@ mod tests {
         write(own.join("settings.json"), "{ no");
         assert!(servers().is_err(), "not read is said, never shown as none");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn kimis_setup_is_read_from_its_own_files_and_the_projects() {
+        let dir = scratch("kimi");
+        let (own, top) = (dir.join("own"), dir.join("repo"));
+        let work = top.join("work");
+        let write = |file: &str, text: &str| {
+            let file = dir.join(file);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        };
+        std::fs::create_dir_all(top.join(".git")).unwrap();
+        // As Kimi Code 2.11.0 reads them.
+        write(
+            "own/mcp.json",
+            r#"{"mcpServers":{"docs":{"url":"https://docs.example/mcp?key=secret"},"local":{"command":"npx","args":["secret"]},"old":{"command":"a"},"idle":{"command":"b","enabled":false}}}"#,
+        );
+        write("repo/.mcp.json", r#"{"mcpServers":{"shared":{"command":"tool"},"old":{"command":"new"}}}"#);
+        write(
+            "repo/work/.kimi-code/mcp.json",
+            r#"{"//":"x","mcpServers":{"local":{"enabled":false},"docs":{"deferred":true}}}"#,
+        );
+        let servers = || {
+            let all = kimi_servers(&own, &work)?;
+            let line = |s: &Server| format!("{} {} {} {}", s.name, s.scope, s.state, s.program);
+            Ok::<_, String>(all.iter().map(line).collect::<Vec<_>>())
+        };
+        let want = [
+            "docs user on docs.example",
+            "idle user off b",
+            "local user off npx",
+            "old project on new",
+            "shared project on tool",
+        ];
+        assert_eq!(servers().unwrap(), want);
+
+        let settings = r#"
+            default_model = "kimi-code/k3"
+            [providers.x]
+            api_key = "secret"
+            [models."kimi-code/k3"]
+            display_name = "K3"
+            [models."x/other"]
+            model = "other"
+            [[hooks]]
+            event = "PreToolUse"
+            command = "secret"
+            [[hooks]]
+            event = "Stop"
+            command = "secret"
+            [[hooks]]
+            event = "PreToolUse"
+            command = "secret"
+        "#;
+        write("own/config.toml", settings);
+        let shown =
+            |all: Vec<Named>| all.iter().map(|n| format!("{}: {}", n.name, n.what)).collect::<Vec<_>>();
+        assert_eq!(
+            shown(hooks("Kimi Code", &work, &own)),
+            ["PreToolUse: runs 2 commands", "Stop: runs 1 command"]
+        );
+        let models = models_in("Kimi Code", settings).unwrap();
+        assert_eq!(
+            models,
+            [("kimi-code/k3", "K3"), ("x/other", "x/other")].map(|(a, b)| (a.into(), b.into()))
+        );
+        assert_eq!(with_model("Kimi Code", &[], "k3", Some(&models)).unwrap(), ["--model", "kimi-code/k3"]);
+        write(
+            "own/plugins/installed.json",
+            r#"{"version":1,"plugins":[{"id":"a","enabled":true},{"id":"b","enabled":false}]}"#,
+        );
+        assert_eq!(shown(kimi_plugins(&own)), ["a: on", "b: off"]);
+
+        for file in [
+            "AGENTS.md",
+            "repo/AGENTS.md",
+            "repo/work/.kimi-code/AGENTS.md",
+            "own/AGENTS.md",
+            "repo/.agents/skills/tidy/SKILL.md",
+            "repo/work/.agents/skills/unread/SKILL.md",
+        ] {
+            write(file, "x");
+        }
+        let files = kimi_files(&work, &own);
+        let files: Vec<_> =
+            files.iter().map(|f| (f.whose, f.path.strip_prefix(&dir).unwrap().to_owned())).collect();
+        let want = [
+            ("this project", "repo/work/.kimi-code/AGENTS.md"),
+            ("a folder above it", "repo/AGENTS.md"),
+            ("its own folder", "own/AGENTS.md"),
+            ("this project", "repo/.agents/skills/tidy/SKILL.md"),
+        ];
+        assert_eq!(files, want.map(|(whose, path)| (whose, PathBuf::from(path))));
+
+        write("own/mcp.json", "{ no");
+        assert!(servers().is_err(), "not read is said, never shown as none");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn kimis_sign_in_is_the_services_it_lists() {
+        // As Kimi Code 2.11.0 prints them.
+        let said = |text: &str| read_sign_in("Kimi Code", text);
+        let listed = "(node:1) ExperimentalWarning: SQLite  is new\nmanaged:kimi-code  type=kimi  models=1  source=inline\nopenai  type=openai  models=0  source=inline\n\nDefault model: kimi-code/k3\n";
+        assert_eq!(said(listed).unwrap(), "signed in to Kimi Code, openai");
+        assert_eq!(said("No providers configured.\n").unwrap(), crate::guide::NOT_SIGNED_IN);
+        assert_eq!(said("error: unknown command 'provider'\n"), None);
     }
 
     #[test]

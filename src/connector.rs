@@ -678,7 +678,7 @@ fn crew_brief(crew: &Value, seat: Option<&str>) -> Option<String> {
 
 /// What an agent is started with so its own MCP client starts the
 /// connector. Claude Code, Copilot CLI and Qwen Code are given a file in Lillignode's own kit folder,
-/// for this run only; Codex, Grok Build and Antigravity a project file in their
+/// for this run only; Codex, Grok Build, Antigravity and Kimi Code a project file in their
 /// own working folder (Codex reads it once the folder is trusted; a `-c` option
 /// would start Codex without its shared background server); Pi and OpenCode are
 /// told by what they are given for the run. Nothing goes into the person's own
@@ -739,12 +739,24 @@ fn project_file(exe: &str, connector: &[String], approve: bool) -> String {
 fn antigravity_file(exe: &str, connector: &[String]) -> String {
     let tools: serde_json::Map<_, _> =
         ALLOWED_PER_LAUNCH.iter().map(|t| (t.to_string(), json!({ "eager": true }))).collect();
+    marked_file(json!({ "lillignode": { "command": exe, "args": connector, "tools": tools } }))
+}
+
+/// A project's file of tool servers in JSON, marked as Lillignode's. JSON has
+/// no comments: a name the program does not know is passed over.
+fn marked_file(servers: Value) -> String {
     let file = json!({
-        // JSON has no comments: a name Antigravity does not know is passed over.
         "//": "Written by Lillignode so the agent in this folder can reach its crew. Lillignode reads nothing from this file; delete it to stop that.",
-        "mcpServers": { "lillignode": { "command": exe, "args": connector, "tools": tools } },
+        "mcpServers": servers,
     });
     format!("{file:#}\n")
+}
+
+/// The same for Kimi Code. With `deferred` off it shows the tools from the
+/// start, instead of finding them by a search.
+fn kimi_file(exe: &str, connector: &[String]) -> String {
+    let server = json!({ "command": exe, "args": connector, "deferred": false });
+    marked_file(json!({ "lillignode": server }))
 }
 
 /// Whether a project file's text is one Lillignode wrote: its header comes first.
@@ -989,6 +1001,10 @@ pub fn attach(
         _ if program == "agy" => Ok(Attach::ProjectFile {
             path: folder.join(".agents").join("mcp_config.json"),
             text: antigravity_file(&exe_s, &connector()?),
+        }),
+        _ if program == "kimi" => Ok(Attach::ProjectFile {
+            path: folder.join(".kimi-code").join("mcp.json"),
+            text: kimi_file(&exe_s, &connector()?),
         }),
         _ if matches!(&*program, "pi" | "opencode") => {
             Ok(Attach::AddOn { command: exe_s, args: connector()? })
@@ -1468,6 +1484,17 @@ Report: y"
         for tool in ALLOWED_PER_LAUNCH {
             assert_eq!(server["tools"][tool]["eager"], true, "{tool}");
         }
+        // So is Kimi Code's.
+        let Ok(Attach::ProjectFile { path: kimis, text: kimi }) =
+            attach("program", "kimi", &s, "k (w)", k, exe, &s.join("kit"))
+        else {
+            panic!()
+        };
+        assert_eq!(kimis, s.join(".kimi-code").join("mcp.json"));
+        let read: Value = serde_json::from_str(&kimi).unwrap();
+        let server = &read["mcpServers"]["lillignode"];
+        assert_eq!((&server["args"][2], &server["deferred"]), (&json!("k (w)"), &json!(false)));
+        assert!(is_ours(&kimi));
         write_project_file(&path, &text).unwrap();
         write_project_file(&path, &text.replace("a (w)", "b (w)")).expect("its own is written over");
         std::fs::write(&path, r#"{"mcpServers":{}}"#).unwrap();
