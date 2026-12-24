@@ -2705,7 +2705,7 @@ await test("skillswitch: a skill is turned off and on behind a card, its folder 
   await ev(`location.reload()`); await until(`!!${rowNamed("tidy")} && !!document.querySelector('.pane .phead .sw')`); out.atOnce = await switchSeen("tidy");
   await hubAt(390, q); await pressSwitch("tidy"); out.phone = await switchSeen("tidy"); await picture("skill-off-390.png");
   await backToPage();
-  const good = /Turn off tidy/.test(out.card.card) && /From[\s\S]*tidy[\s\S]*To[\s\S]*held/.test(out.card.card) && /Grok Build reads this folder too/.test(out.card.card) && /next turn/.test(out.card.card) && out.card.tag === "This project" && out.untouched && out.cancelled
+  const good = /Turn off tidy/.test(out.card.card) && /From[\s\S]*tidy[\s\S]*To[\s\S]*held/.test(out.card.card) && /Grok Build and Copilot CLI also read this folder/.test(out.card.card) && /next turn/.test(out.card.card) && out.card.tag === "This project" && out.untouched && out.cancelled
     && out.went && out.gone && [out.off, out.later, out.again].every((x) => x.row && x.on === "false" && x.word && x.pane === "false") && /Turned off tidy/.test(out.off.receipt)
     && out.back && out.on.on === "true" && !out.on.word && out.returned === "Tidy skill.\n" && out.undone && there() && out.atOnce.on === "true" && out.atOnce.pane === "true" && /Turn off tidy/.test(out.phone.card) && !out.phone.wide;
   return [good, JSON.stringify(out)];
@@ -2748,7 +2748,7 @@ await test("skillmake: a new skill is typed, reviewed as a whole file and made, 
   out.phoneMade = await pressFor("Make it", `!!document.querySelector('.pane .ptext')`) && existsSync(every); await pressFor("Undo", `!document.querySelector('.pane')`); out.everyGone = !existsSync(every);
   await backToPage();
   const good = out.empty.focus === "INPUT" && /\*$/.test(out.empty.where[0]) && (out.empty.where.length > 2 || out.empty.where[0] === "This project*") && out.empty.where.at(-1) === "Everywhere" && /letters, digits/.test(out.refused.why) && [out.kept, out.again].every((x) => x.name === "check-links" && x.says === says) && out.kept.focus === "TEXTAREA" && !out.kept.why
-    && /Make check-links/.test(out.card.card) && out.card.tag === "This project" && /next turn/.test(out.card.card) && /Grok Build and Copilot CLI read this folder too/.test(out.card.card) && out.untouched
+    && /Make check-links/.test(out.card.card) && out.card.tag === "This project" && /next turn/.test(out.card.card) && /Grok Build and Copilot CLI also read this folder/.test(out.card.card) && out.untouched
     && out.made && out.file === '---\nname: check-links\ndescription: "Use before a release: check each link."\n---\n\n' + says && out.listed && out.undone && out.unlisted
     && out.phone.where.at(-1) === "Everywhere*" && out.phoneCard.tag === "Everywhere" && !out.phone.wide && !out.phoneCard.wide && out.phoneMade && out.everyGone;
   return [good, JSON.stringify(out)];

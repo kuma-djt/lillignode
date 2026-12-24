@@ -395,19 +395,22 @@ fn planned(at: Seat, id: &str, on: bool) -> Result<(Skill, Planned), String> {
 }
 
 /// When a switch reaches a seat, and what else it touches, for the card.
-fn notes(at: Seat, s: &Skill, on: bool) -> (String, Vec<String>) {
+fn notes(at: Seat, s: &Skill, p: &Planned, on: bool) -> (String, Vec<String>) {
     let (kind, name) = (at.kind, own_name(s));
-    match by_setting(kind) {
-        Some(_) => (
+    match p {
+        Planned::Setting { .. } => (
             format!("{kind} reads this file when it starts. One that is running may go on as it is until its next start."),
             vec![
                 "This file is for every project, not this one alone.".into(),
                 format!("It goes by name: every {kind} skill named {name} is turned {}.", if on { "on" } else { "off" }),
             ],
         ),
-        None => (
+        Planned::Move { from, to } => (
             format!("from {kind}'s {}. A conversation that has used the skill keeps what it read.", crate::skill_files::takes_effect(kind)),
-            vec![format!("Grok Build reads this folder too, so this turns it {} there as well.", if on { "on" } else { "off" })],
+            crate::skill_files::also_read(kind, at.folder, if on { to } else { from })
+                .map(|r| format!("{r}, so this turns it {} there as well.", if on { "on" } else { "off" }))
+                .into_iter()
+                .collect(),
         ),
     }
 }
@@ -417,7 +420,7 @@ pub fn plan(at: Seat, id: &str, on: bool) -> Value {
     match planned(at, id, on) {
         Err(problem) => json!({ "problem": problem }),
         Ok((s, p)) => {
-            let (when, notes) = notes(at, &s, on);
+            let (when, notes) = notes(at, &s, &p, on);
             let mut card = json!({ "name": s.name, "on": on, "when": when, "notes": notes });
             match p {
                 Planned::Setting { file, text, change } => {
@@ -442,6 +445,7 @@ pub fn plan(at: Seat, id: &str, on: bool) -> Value {
 pub fn switch(at: Seat, id: &str, on: bool, was: &str) -> Value {
     let done = (|| {
         let (s, p) = planned(at, id, on)?;
+        let (when, _) = notes(at, &s, &p, on);
         let (receipt, dir) = receipt_dir(&at.backups()?, &s.name)?;
         let mut kept = Kept {
             what: String::new(),
@@ -486,7 +490,7 @@ pub fn switch(at: Seat, id: &str, on: bool, was: &str) -> Value {
             keep(&dir, &kept)?;
         }
         Ok(
-            json!({ "receipt": receipt, "name": s.name, "on": on, "id": crate::skill_files::id_of(&kept.path), "when": notes(at, &s, on).0 }),
+            json!({ "receipt": receipt, "name": s.name, "on": on, "id": crate::skill_files::id_of(&kept.path), "when": when }),
         )
     })();
     done.unwrap_or_else(|problem: String| json!({ "problem": problem }))
@@ -631,8 +635,14 @@ mod tests {
         std::fs::write(dir.join("scripts").join("run.sh"), "echo\n").unwrap();
         let id = list(at)[0].id.clone();
         let card = plan(at, &id, false);
-        assert!(card["notes"][0].as_str().unwrap().contains("Grok Build") && dir.exists(), "{card}");
+        let note = |on: &str| {
+            json!([format!(
+                "Grok Build and Copilot CLI also read this folder, so this turns it {on} there as well."
+            )])
+        };
+        assert!(card["notes"] == note("off") && dir.exists(), "{card}");
         let off = switch(at, &id, false, "");
+        assert_eq!(plan(at, off["id"].as_str().unwrap(), true)["notes"], note("on"));
         assert!(!dir.exists(), "{off}");
         let listed = &list(at)[0];
         assert!(
