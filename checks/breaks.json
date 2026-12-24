@@ -200,6 +200,14 @@
     "run": "node checks/page/next-check.mjs target/break hubacts"
   },
   {
+    "proves": "a_web_page_opens_in_the_chosen_browser_by_its_own_command",
+    "file": "src/desktop.rs",
+    "find": "if flag == \"--single-argument\" {",
+    "with": "if flag.is_empty() {",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_web_page_opens_in_the_chosen_browser_by_its_own_command"
+  },
+  {
     "proves": "standing_instructions_are_not_sent_again_to_one_still_running_nor_into_a_line_being_typed",
     "file": "src/engine.rs",
     "find": "|| self.keys_later.iter().any(|k| k.0 == agent)\n            || self.ws.has_draft(agent);",
