@@ -6,7 +6,7 @@
   "checks/page/guess-check.mjs": 9,
   "checks/page/handoff-check.mjs": 9,
   "checks/page/looks-check.mjs": 10,
-  "checks/page/next-check.mjs": 222,
+  "checks/page/next-check.mjs": 221,
   "checks/page/notify-check.mjs": 16,
   "checks/page/phone-check.mjs": 21,
   "checks/page/teams-check.mjs": 14,

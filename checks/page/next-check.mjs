@@ -1747,7 +1747,12 @@ await test("skillcopy: a plain copy is one press with Undo; Everywhere and a ski
 
 
 const view = async (w) => { await send("Emulation.setDeviceMetricsOverride", { width: w, height: 900, deviceScaleFactor: 1, mobile: w < 768 }); await sleep(700); };
-const openProj = async (key) => { await ev(`(() => { for (const id of ['review', 'help']) { const e = document.getElementById(id); if (e) e.hidden = true; } document.getElementById('brand').click(); })()`); await sleep(800); await ev(`window.__homeTo = ${JSON.stringify(key)}; window.__leaveHome(); window.__homeTo = null`); await sleep(900); };
+// Home is waited for before its tile is pressed, and the project after: on a busy machine either is drawn later than a fixed wait.
+const openProj = async (key) => { await ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); for (const id of ['review', 'help']) { const e = document.getElementById(id); if (e) e.hidden = true; }
+  document.getElementById('brand').click(); const st = document.getElementById('start'), k = ${JSON.stringify(key)};
+  for (let i = 0; i < 100 && (st.hidden || ![...st.querySelectorAll('.ptile')].some((x) => x.dataset.key === k)); i++) await wait(100);
+  window.__homeTo = k; window.__leaveHome(); window.__homeTo = null;
+  for (let i = 0; i < 100 && !st.hidden; i++) await wait(100); })()`); await sleep(900); };
 const keyOf = (dir) => keyFor(join(ROOT, dir));
 
 // A crew hand-off card with its longest button: no card scrolls sideways, at any width; buttons stack down.
