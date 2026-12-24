@@ -467,7 +467,7 @@ Lillignode's window attaches to its background host over a named pipe or a socke
 | --- | --- |
 | `hello`, `key` | first: its version and the key |
 | `ticket`, `seat`, `command`, `folder` | ask for the pass that ties an agent's tools to it |
-| `start`, `seat`, `command`, `args`, `folder`, `rows`, `cols` | start an agent, or take back one that still runs |
+| `start`, `seat`, `command`, `args`, `folder`, `env`, `rows`, `cols` | start an agent, or take back one that still runs; `env` is the variables set for it alone |
 | `prove`, `seat`, `id`, `text`, `proof` | ask whether a proposal came from that agent |
 | `send`, `b` | bytes to an agent, base64 |
 | `resize`, `rows`, `cols` | an agent's new size |
@@ -479,7 +479,7 @@ Lillignode's window attaches to its background host over a named pipe or a socke
 | The host reads | What it is |
 | --- | --- |
 | `hello`, `key` | the first line, or the window is let go |
-| `start`, `seat`, `command`, `args`, `folder`, `rows`, `cols` | as above |
+| `start`, `seat`, `command`, `args`, `folder`, `env`, `rows`, `cols` | as above |
 | `ticket`, `prove`, `id`, `text`, `proof` | as above |
 | `send`, `b`, `resize`, `close` | as above |
 | `stop` | end every agent and the host |
@@ -488,7 +488,7 @@ Lillignode's window attaches to its background host over a named pipe or a socke
 
 | The host sends | What it is |
 | --- | --- |
-| `welcome`, `running`, `ties`, `ties_why` | the answer to `hello`: its version, how many agents run, whether agents can be tied, and why not |
+| `welcome`, `running`, `env`, `ties`, `ties_why` | the answer to `hello`: its version, how many agents run, whether it takes `env` at a start, whether agents can be tied, and why not |
 | `busy` | another window is attached |
 | `ticket`, `pipe`, `is`, `mark`, `asks`, `no` | the pass: its pipe and value, the agent's mark, whether it still must be claimed, and why there is none |
 | `started`, `id`, `back`, `args` | an agent runs: its number, whether it ran already, and with what |
@@ -502,7 +502,7 @@ Lillignode's window attaches to its background host over a named pipe or a socke
 
 | The window reads | What it is |
 | --- | --- |
-| `welcome`, `busy`, `running`, `ties`, `ties_why` | the answer to `hello` |
+| `welcome`, `busy`, `running`, `env`, `ties`, `ties_why` | the answer to `hello` |
 | `started`, `id`, `back`, `args`, `mark` | the answer to `start` |
 | `refused`, `why`, `kind` | why it did not start |
 | `pipe`, `is`, `asks`, `no` | the answer to `ticket` |

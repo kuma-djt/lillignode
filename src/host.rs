@@ -38,11 +38,12 @@
 //!
 //!   window: {"hello":1,"key":"..."}
 //!           {"ticket":6,"seat":"cc (w)","command":"codex","folder":"C:/w"}
-//!           {"start":7,"seat":"cc (w)","command":"codex","args":[],"folder":"C:/w","rows":40,"cols":120}
+//!           {"start":7,"seat":"cc (w)","command":"codex","args":[],"folder":"C:/w","env":[["NAME","value"]],"rows":40,"cols":120}
 //!           {"prove":8,"seat":"cc (w)","id":"...","text":"...","proof":"<hex>"}
 //!           {"send":3,"b":"<base64>"}   {"resize":3,"rows":40,"cols":120}   {"close":3}
 //!           {"stop":"all"}
-//!   host:   {"welcome":1,"running":2,"ties":1}   (or "ties":0 and "ties_why")
+//!   host:   {"welcome":1,"running":2,"env":1,"ties":1}   (env: a start may set variables;
+//!               or "ties":0 and "ties_why")
 //!           {"ticket":6,"pipe":"...","is":"<ticket>","mark":"<launch mark>","asks":true}   (asks: it tells
 //!               the window when this seat's connector asks for its key; false for a seat given
 //!               back running, whose connector asked when it started)
@@ -283,8 +284,10 @@ pub fn serve(state: &Path, withheld: Vec<String>, given: Vec<(String, String)>) 
                 }
                 let running = held.len();
                 let welcome = match &ties.desk {
-                    Ok(_) => json!({ "welcome": VERSION, "running": running, "ties": 1 }),
-                    Err(why) => json!({ "welcome": VERSION, "running": running, "ties": 0, "ties_why": why }),
+                    Ok(_) => json!({ "welcome": VERSION, "running": running, "env": 1, "ties": 1 }),
+                    Err(why) => {
+                        json!({ "welcome": VERSION, "running": running, "env": 1, "ties": 0, "ties_why": why })
+                    }
                 };
                 window = Some(conn);
                 window_number = number;
@@ -481,6 +484,7 @@ fn handle(
                 .map(|a| a.iter().filter_map(|s| s.as_str().map(String::from)).collect())
                 .unwrap_or_default(),
             folder: PathBuf::from(v["folder"].as_str().unwrap_or_default()),
+            env: serde_json::from_value(v["env"].clone()).unwrap_or_default(),
         };
         let row = seat.as_ref().and_then(|s| ties.seats.get(s));
         // For a seat, an agent that is another seat's launch is never given back.

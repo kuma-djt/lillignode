@@ -31,6 +31,7 @@ fn output_waits_with_the_agent_past_a_limit_and_none_of_it_is_lost() {
         command: command.into(),
         args: args.iter().map(ToString::to_string).collect(),
         folder: dir.clone(),
+        env: vec![],
     };
 
     let (tx, rx) = mpsc::channel::<AgentEvent>();

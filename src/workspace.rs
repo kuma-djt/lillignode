@@ -825,6 +825,7 @@ impl<B: AgentBackend> Workspace<B> {
             command: saved.command.clone(),
             args: launch_args(saved, conversation),
             folder: saved.folder.clone(),
+            env: Vec::new(),
         };
         let seat = seat_of(saved);
         if let (Some((exe, kit)), AgentKind::ClaudeCode) = (&self.status_line, kind_of(saved)) {
@@ -933,6 +934,7 @@ impl<B: AgentBackend> Workspace<B> {
             command: saved.command.clone(),
             args: vec!["attach".into(), id.to_string()],
             folder: saved.folder.clone(),
+            env: Vec::new(),
         };
         if let Some(id) = session_of(saved).map(str::to_string) {
             match supervisor.still_there(&id) {
