@@ -402,12 +402,15 @@ fn launch_args(saved: &SavedAgent, conversation: Conversation) -> Vec<String> {
 /// Codex's option to start its tools itself, not from its shared background program.
 const NO_DAEMON: &str = "--no-daemon";
 
-/// Whether this Codex takes `--no-daemon`, read from its own help. An older
-/// Codex that does not would refuse to start with it.
-fn takes_no_daemon(command: &str) -> bool {
-    crate::local::resolve_command(command)
-        .and_then(|program| crate::guide::ask(&program, &["--help"], &[], Duration::from_secs(5)).ok())
-        .is_some_and(|(_, help)| help.contains(NO_DAEMON))
+/// Whether this Codex takes `--no-daemon`, read from its own help, which is
+/// asked for without the variables named in `withheld`. An older Codex that
+/// does not would refuse to start with it. None: it did not say in time.
+fn takes_no_daemon(command: &str, withheld: &[String]) -> Option<bool> {
+    let program = crate::local::resolve_command(command)?;
+    match crate::guide::ask(&program, &["--help"], withheld, Duration::from_secs(5)) {
+        Ok((true, help)) => Some(help.contains(NO_DAEMON)),
+        _ => None,
+    }
 }
 
 /// A saved agent's row in the table of abilities.
@@ -584,6 +587,8 @@ pub struct Workspace<B: AgentBackend> {
     key_waits: std::collections::HashMap<String, Option<Instant>>,
     /// Whether each Codex command takes `--no-daemon`, asked once a run.
     own_tools: std::collections::HashMap<String, bool>,
+    /// The variables no agent is given, nor a program asked about itself.
+    pub withheld: Vec<String>,
     /// The seat being started under the background host with a ticket.
     starting_seat: Option<String>,
 }
@@ -634,6 +639,7 @@ impl<B: AgentBackend> Workspace<B> {
             starting_seat: None,
             key_waits: std::collections::HashMap::new(),
             own_tools: std::collections::HashMap::new(),
+            withheld: Vec::new(),
         }
     }
 
@@ -648,6 +654,19 @@ impl<B: AgentBackend> Workspace<B> {
 
     pub fn attach_kit(&mut self, exe: PathBuf, kit: PathBuf) {
         self.kit = Some((exe, kit));
+    }
+
+    /// Whether the Codex `command` names can start its tools itself. Kept
+    /// only once it answered: one slow to start is asked again next time.
+    fn starts_own_tools(&mut self, command: &str) -> bool {
+        if let Some(known) = self.own_tools.get(command) {
+            return *known;
+        }
+        let said = takes_no_daemon(command, &self.withheld);
+        if let Some(takes_it) = said {
+            self.own_tools.insert(command.to_string(), takes_it);
+        }
+        said == Some(true)
     }
 
     /// Where each connector started from now on asks for its seat's key.
@@ -825,11 +844,9 @@ impl<B: AgentBackend> Workspace<B> {
             // shares between its sessions. A connector started there is not
             // inside this seat's agent, so it is refused its key and every
             // hand-off the seat proposes waits for the person.
-            let takes_it = *self
-                .own_tools
-                .entry(saved.command.clone())
-                .or_insert_with(|| !cfg!(test) && takes_no_daemon(&saved.command));
-            if takes_it {
+            // A test's agent is asked nothing: the program may be a real one.
+            let asked = !cfg!(test) || self.own_tools.contains_key(&saved.command);
+            if asked && self.starts_own_tools(&saved.command) {
                 plain.args.push(NO_DAEMON.into());
             }
         }
@@ -3233,6 +3250,29 @@ mod tests {
             "nothing to tie without the connector"
         );
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A Codex too slow to say what it takes is asked again at the next start, not taken for an older
+    /// one for the rest of the run; and it is asked without the variables no agent is given.
+    #[cfg(unix)]
+    #[test]
+    fn a_codex_that_did_not_answer_is_asked_again() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = crate::Scratch::new("lg-asked-again");
+        let program = dir.join("codex");
+        let says = |script: &str| {
+            std::fs::write(&program, format!("#!/bin/sh\n{script}\n")).unwrap();
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        let mut ws = Workspace::new(Fake::default(), SIZE);
+        ws.withheld = vec!["HOME".into()];
+        let command = program.display().to_string();
+        says("exit 1");
+        assert!(!ws.starts_own_tools(&command));
+        says("[ -z \"$HOME\" ] && echo --no-daemon");
+        assert!(ws.starts_own_tools(&command), "asked again, and it answered");
+        says("exit 1");
+        assert!(ws.starts_own_tools(&command), "an answer is kept");
     }
 
     #[test]

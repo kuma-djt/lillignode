@@ -688,6 +688,7 @@ impl<B: AgentBackend> App<B> {
         // The connector, before any agent is started, so restored agents are given it too.
         if let (Ok(dir), true) = (&state_dir, config.connector && config.handoffs) {
             if let Ok(exe) = std::env::current_exe() {
+                engine.ws.withheld = config.withheld_from_agents();
                 engine.use_connector(dir.clone(), exe);
             }
         }
