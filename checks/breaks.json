@@ -176,6 +176,30 @@
     "run": "cargo test --locked --lib a_renamed_seat_is_still_proven_under_its_old_name"
   },
   {
+    "proves": "hubacts",
+    "file": "src/hub.js",
+    "find": " acts.dataset.for = pick;",
+    "with": "",
+    "build": "cargo build --release --locked",
+    "run": "node checks/page/next-check.mjs target/break hubacts"
+  },
+  {
+    "proves": "hubacts",
+    "file": "src/hub.js",
+    "find": " b.dataset.check = q.check;",
+    "with": "",
+    "build": "cargo build --release --locked",
+    "run": "node checks/page/next-check.mjs target/break hubacts"
+  },
+  {
+    "proves": "hubacts",
+    "file": "src/hub.js",
+    "find": " b.dataset.for = one.key;",
+    "with": "",
+    "build": "cargo build --release --locked",
+    "run": "node checks/page/next-check.mjs target/break hubacts"
+  },
+  {
     "proves": "standing_instructions_are_not_sent_again_to_one_still_running_nor_into_a_line_being_typed",
     "file": "src/engine.rs",
     "find": "|| self.keys_later.iter().any(|k| k.0 == agent)\n            || self.ws.has_draft(agent);",

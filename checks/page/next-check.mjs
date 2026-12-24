@@ -1854,7 +1854,7 @@ const PATCH = `(() => { const P = () => JSON.parse(sessionStorage.getItem('patch
       if (p.table) d.kinds = [...p.table, ...(d.kinds || [])];
       if (p.hub && d.hub) { const at = (v) => (typeof v === 'number' && Math.abs(v) < 1e11 ? d.taken_at + v : v);
         const plans = (p.hub.plans || []).map((x) => Object.assign({}, x, { as_of: at(x.as_of), windows: (x.windows || []).map((w) => Object.assign({}, w, { resets_at: at(w.resets_at) })) }));
-        const key = (n) => (d.agents.find((a) => a.name === n) || {}).key;
+        const key = (n) => (typeof n === 'number' ? n : (d.agents.find((a) => a.name === n) || {}).key);
         Object.assign(d.hub, { plans, cost_on: p.hub.cost_on ?? d.hub.cost_on, projects: p.hub.projects || d.hub.projects,
           inventories: p.hub.inventories ? p.hub.inventories.map((i) => ({ agent: key(i.agent), sections: i.sections })) : d.hub.inventories }); } } if (d) window.__more(d, p);
       return new Response(JSON.stringify(g), { status: 200, headers: { 'Content-Type': 'application/json' } }); });
@@ -2924,6 +2924,51 @@ await test("pebble: a fourth kind added as a row is drawn and offered what its r
     && r.buttons.includes("Switch now") && r.buttons.includes("At its next start") && /types \/use and the model/.test(r.help)
     && r.sections.includes("inv-skills") && !r.sections.some((x) => /inv-(servers|hooks|plugins)/.test(x)) && (r.cmds.length === 0 || JSON.stringify(r.cmds) === '["/skills"]');
   return [good, JSON.stringify(r)];
+});
+// A redraw keeps the parts that look the same, and a kept button must still act on what is shown now: the
+// model picked since, the question that took the place of one with the same words, and the agent now in
+// view, though another has the same name. What a press sends is caught here and reaches no agent.
+await test("hubacts: a button the redraw kept sends the model, the question and the agent shown now", async () => {
+  const pebble = { kind_name: "Pebble", model: "large", model_name: "large", name: "twin", running: true };
+  const asks = (check) => ({ needs_you: true, state: "needs-you", question: { certain: true, text: "Run it?", context: [], check,
+    choices: [{ key: "1", typed: "1", label: "Yes", marked: true }, { key: "2", typed: "2", label: "No", marked: false }] } });
+  const has = (agent, name) => ({ agent, sections: [{ id: "skills", title: "Skills", read_from: "its skills folders", problem: null, count: 1, items: [{ name, whose: "this project", what: "" }] }] });
+  const agents = await ev(`fetch('state', { cache: 'no-store' }).then((r) => r.json()).then((g) => g.state.agents)`);
+  const key = (name) => agents.find((a) => a.name === name).key;
+  const stage = { table: [PEBBLE], agents: { b: pebble, "claude-2": pebble, ask: { kind_name: "Pebble", ...asks("first") } },
+    hub: { cost_on: true, plans: [], projects: [], inventories: [has(key("b"), "from-b"), has(key("claude-2"), "from-other")] } };
+  await ev(`sessionStorage.setItem('patch', ${JSON.stringify(JSON.stringify(stage))})`);
+  await hubAt(1400, "?tab=Pebble");
+  const later = JSON.stringify({ ...stage, agents: { ...stage.agents, ask: { kind_name: "Pebble", ...asks("second") } } });
+  const r = await ev(`(async () => { const until = async (what) => { for (let i = 0; i < 300; i++) { const got = what(); if (got) return got; await new Promise((d) => setTimeout(d, 50)); } throw new Error('never came: ' + what); };
+    const out = { sent: [] }, real = window.fetch; try {
+    window.fetch = (path, init) => { if (path !== 'send') return real(path, init); out.sent.push(JSON.parse(init.body)); return Promise.resolve(new Response(JSON.stringify({ outcome: 'sent', words: '' }), { status: 200 })); };
+    const seats = (name) => [...document.querySelectorAll('.seat')].filter((x) => x.querySelector('.nm').textContent === name);
+    const button = (words) => [...document.querySelectorAll('.under .btn')].find((b) => b.textContent === words);
+    seats('twin')[0].querySelector('button.mchip').click();
+    const small = await until(() => [...document.querySelectorAll('.under .opt')].find((o) => o.querySelector('.n').textContent === 'small'));
+    small.click(); await until(() => document.querySelector('.under .opt[aria-checked=true] .n').textContent === 'small');
+    button('At its next start').click();
+    await until(() => out.sent.length === 1 && !document.querySelector('.under'));
+    [...seats('ask')[0].querySelectorAll('.btn')].find((b) => b.textContent === 'Answer').click();
+    await until(() => button('Yes'));
+    sessionStorage.setItem('patch', ${JSON.stringify(later)});
+    let reads = 0; const count = window.fetch; window.fetch = (path, init) => { if (String(path).startsWith('state')) reads++; return count(path, init); };
+    await until(() => reads >= 2);
+    button('Yes').click(); await until(() => out.sent.length === 2);
+    out.cards = [];
+    for (const seat of [0, 1]) {
+      seats('twin')[seat].querySelector('.pickme').click();
+      await until(() => seats('twin')[seat].classList.contains('on'));
+      (await until(() => document.querySelector('[data-id="cmd:skills"]'))).click();
+      out.cards.push(await until(() => { const m = /from-(b|other)/.exec((document.querySelector('[role=dialog]') || {}).innerText || ''); return m && m[0]; }));
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await until(() => document.querySelector('[role=dialog]').hidden);
+    }
+    } catch (e) { out.error = String(e); } window.fetch = real; return out; })()`);
+  await ev(`sessionStorage.removeItem('patch')`); await backToPage();
+  const [model, answer] = r.sent;
+  return [!r.error && model.next_model === "small" && answer.answer === "1" && answer.check === "second" && r.cards.join() === "from-b,from-other",
+    JSON.stringify({ ...r, sent: r.sent.map(({ token, ...rest }) => rest) })];
 });
 // Codex lists the models its sign-in can use: the hub offers those by the names Codex shows, marks the one it runs
 // by that name, and picks it by its id. With no list read, the typed name starts empty: the name an agent shows
