@@ -277,8 +277,11 @@ pub fn newest_change(folder: &Path) -> Option<SystemTime> {
 /// person, as fire, money and high-risk cards on the Board always do. A list
 /// of common words: other ways of saying the same are not caught, and the
 /// words beside the button say so.
+///
+/// The "Don't" part of a four-part hand-off is left out: "Don't: delete any
+/// files" forbids deleting, and a careful hand-off that says so goes at once.
 pub fn needs_the_person(words: &str) -> Option<&'static str> {
-    let lower = words.to_lowercase();
+    let lower = asked_for(words).to_lowercase();
     const MONEY: [&str; 8] = ["$", "€", "£", "pay ", "payment", "purchase", "buy ", "spend"];
     const RISK: [&str; 17] = [
         "push",
@@ -306,6 +309,24 @@ pub fn needs_the_person(words: &str) -> Option<&'static str> {
     } else {
         None
     }
+}
+
+/// A hand-off's words without its "Don't" part, which runs from the line
+/// that starts "Don't: " to the next part's label.
+fn asked_for(words: &str) -> String {
+    let mut forbidden = false;
+    let kept: Vec<&str> = words
+        .lines()
+        .filter(|line| {
+            if line.starts_with("Don't: ") {
+                forbidden = true;
+            } else if ["Do: ", "Done when: ", "Report: "].iter().any(|label| line.starts_with(label)) {
+                forbidden = false;
+            }
+            !forbidden
+        })
+        .collect();
+    kept.join("\n")
 }
 
 /// "truncate" and "table" (or "tables") as words in the same sentence, in
@@ -438,6 +459,16 @@ mod tests {
         assert!(needs_the_person("Do: buy the domain for $12").is_some());
         assert!(needs_the_person("Do: push the branch and open a PR").is_some());
         assert!(needs_the_person("Do: delete the old fixtures").is_some());
+    }
+
+    #[test]
+    fn what_a_hand_off_forbids_does_not_wait_for_the_person() {
+        let careful = "Do: count the files\nDon't: create, change or delete any files,\nor spend money\nDone when: the count is back\nReport: the number";
+        assert_eq!(needs_the_person(careful), None);
+        // The other parts are still read.
+        let after = "Do: count the files\nDon't: touch src\nDone when: the old fixtures are deleted\nReport: the number";
+        assert!(needs_the_person(after).is_some());
+        assert!(needs_the_person("Don't stop until you delete the fixtures").is_some());
     }
 
     #[test]
