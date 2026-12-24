@@ -459,6 +459,9 @@ pub struct Restored {
 /// starting it again cannot help.
 /// Where an agent's saved record keeps the name of the agent it helps.
 pub const HELPER_OF: &str = "helper_of";
+
+/// The projects, by folder, whose hand-offs the person approves one by one.
+const ASK_FIRST: &str = "ask_first";
 /// Where the record keeps an agent's standing instructions.
 pub const INSTRUCTIONS: &str = "instructions";
 /// The longest standing instructions may be, in characters.
@@ -541,7 +544,7 @@ pub struct Workspace<B: AgentBackend> {
     /// told. A warning only: nothing is stopped or held.
     cost_warning: Option<u64>,
     /// Lines of the saved workspace this Lillignode does not know, saved
-    /// back as they were read.
+    /// back as they were read, and `ASK_FIRST`, read where it stands.
     saved_other: serde_json::Map<String, serde_json::Value>,
     /// Each crew's lead: a crew is the agents working in one folder, and
     /// each has at most one lead, by its name and folder, which together
@@ -981,6 +984,24 @@ impl<B: AgentBackend> Workspace<B> {
     pub fn lead_of(&self, folder: &std::path::Path) -> Option<AgentKey> {
         let (name, folder) = self.leads.iter().find(|(_, f)| f == folder)?;
         self.entries.iter().find(|e| e.name() == *name && e.saved.folder == *folder).map(Entry::key)
+    }
+
+    /// Whether the person approves each hand-off in this project first.
+    pub fn asks_first(&self, folder: &Path) -> bool {
+        self.ask_first_folders().any(|f| f == folder)
+    }
+
+    /// Sets or clears that; it is saved with the workspace.
+    pub fn ask_first(&mut self, folder: &Path, ask: bool) {
+        let mut all: Vec<PathBuf> = self.ask_first_folders().filter(|f| f != folder).collect();
+        all.extend(ask.then(|| folder.to_path_buf()));
+        let all: Vec<_> = all.iter().map(|f| f.to_string_lossy()).collect();
+        self.saved_other.insert(ASK_FIRST.into(), serde_json::json!(all));
+    }
+
+    fn ask_first_folders(&self) -> impl Iterator<Item = PathBuf> + '_ {
+        let all = self.saved_other.get(ASK_FIRST).and_then(|v| v.as_array());
+        all.into_iter().flatten().filter_map(|f| f.as_str()).map(PathBuf::from)
     }
 
     /// Whether this agent leads its crew.

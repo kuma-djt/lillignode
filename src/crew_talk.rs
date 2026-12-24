@@ -76,11 +76,6 @@ pub struct Talk {
     /// The newest change seen in the folder when the last message was passed.
     seen_change: Option<SystemTime>,
     pub held: Option<Held>,
-    /// Hand-offs between this project's agents go at once, without a card to
-    /// approve. On at first: the person directs the crew, and is not asked
-    /// again for each message. Off once they ask to approve each, or press
-    /// Stop on a held talk's card.
-    pub auto: bool,
     /// Every crew message, as a line on the Board, the newest last: the
     /// last `KEEP_LINES` only, and how many came before them.
     pub lines: Vec<Line>,
@@ -119,7 +114,6 @@ impl Talk {
             quiet: 0,
             seen_change: None,
             held: None,
-            auto: true,
             lines: Vec::new(),
             earlier: 0,
             held_cards: Vec::new(),

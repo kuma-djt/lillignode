@@ -1237,10 +1237,11 @@ impl<B: AgentBackend> Engine<B> {
             return;
         }
         let Some((from, to, folder, agent)) = self.crew_pair(&card) else { return };
+        let asks_first = self.ws.asks_first(&folder);
         let crew = self.crew.as_mut().expect("checked");
         let bounds = crew.bounds;
         let talk = crew.talks.entry(folder.clone()).or_insert_with(|| crate::crew_talk::Talk::new(&bounds));
-        if !talk.auto || crate::crew_talk::needs_the_person(&card.words).is_some() {
+        if asks_first || crate::crew_talk::needs_the_person(&card.words).is_some() {
             return;
         }
         let newest = crate::crew_talk::newest_change(&folder);
@@ -1308,9 +1309,13 @@ impl<B: AgentBackend> Engine<B> {
         self.say(Event::HandoffProposed { card: id, to: crate::connector::TO_YOU.into(), from: None });
     }
 
-    /// Passes what a project's talk held, as the bounds now allow.
+    /// Passes what a project's talk held, as the bounds now allow. Where the
+    /// person approves each hand-off first, what was held waits for them.
     fn release_held(&mut self, folder: &std::path::Path, now: SystemTime) {
         use crate::handoff::CardState;
+        if self.ws.asks_first(folder) {
+            return;
+        }
         let Some(crew) = self.crew.as_mut() else { return };
         let Some(talk) = crew.talks.get_mut(folder) else { return };
         let ids = std::mem::take(&mut talk.held_cards);
@@ -1380,7 +1385,9 @@ impl<B: AgentBackend> Engine<B> {
         let folder = self.folder_shown(folder_shown).ok_or("no agent works in that folder")?;
         let crew = self.crew.as_mut().ok_or("crew talk is off in the settings")?;
         let bounds = crew.bounds;
-        crew.talks.entry(folder).or_insert_with(|| crate::crew_talk::Talk::new(&bounds)).auto = !ask;
+        crew.talks.entry(folder.clone()).or_insert_with(|| crate::crew_talk::Talk::new(&bounds));
+        self.ws.ask_first(&folder, ask);
+        self.changed();
         Ok(if ask {
             "You approve each hand-off in this project from now on.".into()
         } else {
@@ -1410,7 +1417,8 @@ impl<B: AgentBackend> Engine<B> {
         if action == "keep-going" {
             talk.keep_going(&bounds);
             self.release_held(&folder, SystemTime::now());
-            return Ok("Keep going: the held message is passed, and the bound counts again from here.".into());
+            let held = if self.ws.asks_first(&folder) { "waits for your yes" } else { "is passed" };
+            return Ok(format!("Keep going: the held message {held}, and the bound counts again from here."));
         }
         let held = std::mem::take(&mut talk.held_cards);
         // Their lines say what became of them: dropped, never sent.
@@ -1419,7 +1427,6 @@ impl<B: AgentBackend> Engine<B> {
             l.dropped = true;
         }
         if action == "stop" {
-            talk.auto = false;
             talk.held = None;
         } else {
             talk.keep_going(&bounds);
@@ -1432,6 +1439,8 @@ impl<B: AgentBackend> Engine<B> {
             }
         }
         if action == "stop" {
+            self.ws.ask_first(&folder, true);
+            self.changed();
             return Ok(
                 "Stopped: the held message was not sent, and hand-offs in this project ask you again.".into(),
             );
@@ -3321,7 +3330,7 @@ impl<B: AgentBackend> Engine<B> {
                         quiet: t.quiet(),
                         held: t.held.as_ref().map(|h| h.words(&crew.bounds, t.limit)),
                         tripped: t.held.as_ref().is_some_and(crate::crew_talk::Held::is_bound),
-                        auto: t.auto,
+                        auto: !self.ws.asks_first(folder),
                         lines: t.lines.clone(),
                         earlier: t.earlier,
                     })
@@ -8368,6 +8377,29 @@ mod crew_tests {
         e.crew_ask(&work(&root), false).unwrap();
         let free = propose(&mut e, &root, "b", "a", "Do: fix what the review found", 4).unwrap();
         assert!(passed(&e, &free.id), "at once again");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// "Ask me first" is kept with the workspace, so a quit does not turn it off; and a message held
+    /// before it was asked for waits for the person once the talk goes on.
+    #[test]
+    fn ask_me_first_outlives_a_quit_and_holds_what_was_held_before_it() {
+        let (mut e, _, root) = crew_of(&["a", "b"], Some(Bounds::default()));
+        let mut last = None;
+        for i in 0..5 {
+            let (from, to) = if i % 2 == 0 { ("a", "b") } else { ("b", "a") };
+            last = propose(&mut e, &root, from, to, &format!("Do: reply {i}"), i);
+        }
+        let held = last.unwrap();
+        assert!(!passed(&e, &held.id), "the fifth in a row is held");
+        e.crew_ask(&work(&root), true).unwrap();
+        let card = talk_cards(&e).pop().unwrap();
+        e.card_reply(&card.id, &card.check(), "keep-going", None, "").unwrap();
+        assert!(!passed(&e, &held.id), "it waits for the person's yes");
+
+        let mut again = Workspace::new(Fake::default(), Size { rows: 24, cols: 80 });
+        again.restore(e.ws.to_saved());
+        assert!(again.asks_first(&root.join("work")));
         let _ = std::fs::remove_dir_all(root);
     }
 
