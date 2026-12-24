@@ -6700,6 +6700,21 @@ mod tests {
         assert_eq!(e.notes.as_ref().unwrap().waiting.len(), 1, "kept");
     }
 
+    /// A Grok Build saved with an option that names its conversation is given no second one, which it
+    /// would refuse to start with.
+    #[test]
+    fn an_agent_whose_own_options_name_its_conversation_is_given_no_other() {
+        let mut first = Workspace::new(Fake::default(), Size { rows: 24, cols: 80 });
+        first.start_new("grok", Vec::new(), AgentKind::Program, std::env::temp_dir()).unwrap();
+        let mut saved = first.to_saved();
+        saved.agents[0].args = vec!["--resume".into(), "abc".into()];
+        saved.agents[0].conversation = None;
+        let fake = Fake::default();
+        let started = fake.started.clone();
+        Workspace::new(fake, Size { rows: 24, cols: 80 }).restore(saved);
+        assert_eq!(started.borrow().as_slice(), [["--resume", "abc"]]);
+    }
+
     #[test]
     fn a_line_from_the_page_is_not_entered_into_an_agent_that_is_asking() {
         // A menu the agent waits on, its question too far above to read: as a folder trust question.

@@ -1320,7 +1320,12 @@ impl<B: AgentBackend> Workspace<B> {
         let keeps_conversations = row.keeps_conversations();
         let continuing = row.resume != crate::abilities::Resume::Never && saved.conversation.is_some();
         // An entry that will be refused is not given a conversation either.
-        if keeps_conversations && saved.conversation.is_none() && not_as_written(&saved).is_none() {
+        // Nor is one whose own options name a conversation (a Grok Build saved by an older Lillignode).
+        if keeps_conversations
+            && saved.conversation.is_none()
+            && not_as_written(&saved).is_none()
+            && !saved.args.iter().any(|a| names_a_conversation(a))
+        {
             // Saved before conversations were tracked: begin tracking now.
             saved.conversation = Some(new_conversation_id());
         }
