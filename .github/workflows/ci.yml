@@ -60,6 +60,9 @@ jobs:
       - name: Format
         if: runner.os == 'Linux'
         run: cargo fmt --check
+      - name: What Pi is made to ask about
+        if: runner.os == 'Linux'
+        run: node checks/pi-add-on.mjs
       - name: Release build
         run: cargo build --release --all-targets --locked
       # Downloads the pinned package from Microsoft's Windows Terminal
