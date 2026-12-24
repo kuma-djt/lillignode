@@ -2575,8 +2575,9 @@ mod tests {
         let word: &'static str = Box::leak(word_now(&served.word).into_boxed_str());
         let at = At { address: served.address, word };
         // The token is in no page file: it comes only with the data.
-        for path in ["/", "/page.js", "/page.css"] {
-            assert!(!get(at, path).contains("\"typing\":"), "{path}");
+        for path in ["/", "/next.js", "/next.css", "/signs.js"] {
+            let file = get(at, path);
+            assert!(file.starts_with("HTTP/1.1 200") && !file.contains("\"typing\":"), "{path}");
         }
         publisher.publish(published(1));
         let state = get(at, "/state");
