@@ -66,9 +66,9 @@ To change the menu keys, put this in the settings file (see --where):
   {{ \"menu_keys\": [\"ctrl+q\", \"f12\"] }}
 Allowed: ctrl+letter, alt+letter, f1 to f12.
 
-To see what each Claude Code conversation has used, add \"cost\": true to that
-file. It is experimental and off unless you ask. Lillignode then reads Claude
-Code's own record of each conversation on this machine, and changes nothing.
+What each Claude Code conversation has used is shown while the page's hub is on;
+\"cost\": false turns that off. It is experimental. Lillignode reads Claude Code's
+own record of each conversation on this machine, and changes nothing.
 
 The page shows your agents in a browser on this machine only, at
 http://127.0.0.1:7501/ (set \"page_port\" for another port) and a random word.
@@ -86,15 +86,21 @@ On with the page unless you set them to false:
   \"page_can_turn_off\"  a button that stops every agent and Lillignode, after
                     asking (on where the page can type)
   \"page_settings\"   show the tool servers each agent of yours has (read only)
-  \"handoffs\"        an agent can propose passing work to another; nothing is
-                    typed until you approve its card on the page
+  \"handoffs\"        an agent can pass work to another: at once inside one
+                    project while crew talk is on, otherwise on a card you
+                    approve on the page
   \"connector\"       each agent Lillignode starts gets tools to list its crew
                     and propose hand-offs, for that start only
-  \"crew_talk\"       agents know their project's goal and crew, may pass
-                    hand-offs without asking once you say so, and are held at
+  \"crew_talk\"       agents know their project's goal and crew, pass
+                    hand-offs inside it at once unless you choose
+                    \"Ask me first\", and are held at
                     \"crew_messages\" (20), \"crew_turns_in_a_row\" (4) and
                     \"crew_no_progress\" (6)
-  \"page_look\"       \"next\", the 0.4 look; \"cards\", \"soft\", \"bold\" or
+  \"hub\"             Your setup on the page: what is left on each plan, each
+                    agent's model, skills, hooks and tool servers. Claude Code
+                    agents get its status line in place of yours.
+                    \"hub_edits\" set false makes its skills read only
+  \"page_look\"       \"next\", projects and crews; \"cards\", \"soft\", \"bold\" or
                     \"plain\" for the 0.3 page
 
 Off unless you add them:
