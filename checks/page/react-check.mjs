@@ -41,7 +41,7 @@ writeFileSync(at("state", "workspace.json"), JSON.stringify({ version: 1, focuse
   agent("writer", "docs", ["echo"]),
   agent("reader", "docs", ["echo"], { kind: "codex" }),
 ] }));
-writeFileSync(at("state", "teams.json"), JSON.stringify({ teams: [{ name: "Pair", agents: ["first", "second"].map((n) => agent(n, "work", ["echo"])) }] }));
+writeFileSync(at("state", "teams.json"), JSON.stringify({ teams: [{ name: "Pair", agents: [["first", "echo"], ["second", "claude-trust"]].map(([n, mode]) => agent(n, "work", [mode])) }] }));
 // Claude Code is signed in on this computer. Codex is not, until its own sign-in is let through.
 writeFileSync(at("bin", "claude.sign-in"), '{"loggedIn": true, "authMethod": "claude.ai"}');
 writeFileSync(at("bin", "codex.sign-in"), "Not logged in");
@@ -538,7 +538,7 @@ const checks = {
     await settled(p); await shot(p, "home-started");
     const made = await p.locator('section[aria-label="tide-table-2"] [data-agent]').evaluateAll((l) => l.map((e) => e.dataset.agent + (e.querySelector(".cap") ? " leads" : "")).join());
     await p.context().close();
-    return [/^Enter starts it\. Your agents run on this computer/.test(first[0]) && first[1] && free[1] && kinds.join() === "Claude Code,Codex,Grok Build: Set up,Pi: Set up" && /^Codex is not signed in/.test(held[0]) && held[1] && early === 0 && asked.length === 1 && shows === "claude" && made === "claude leads,codex",
+    return [/^Enter starts it\. Your agents run on this computer/.test(first[0]) && first[1] && free[1] && kinds.join() === "Claude Code,Codex,Grok Build: Set up,Pi: Set up,Antigravity: Set up" && /^Codex is not signed in/.test(held[0]) && held[1] && early === 0 && asked.length === 1 && shows === "claude" && made === "claude leads,codex",
       JSON.stringify({ first, free: free[1], kinds, held, early, asked: asked.length, shows, made })];
   },
   // The lead's own list, sent through its own connector: its order, with each step still to come. A hand-off that
@@ -619,8 +619,17 @@ const checks = {
     await p.click(".as-saved .btn.pri");
     await p.waitForSelector('.pane.front h1:text-is("first")', { timeout: 20000 });
     const both = await row(p, "second").count();
+    // One that has stopped says so, and Start again starts it. "No, exit" stops this one.
+    await row(p, "second").click(); await p.waitForSelector('.pane.front h1:text-is("second")');
+    const button = (name) => p.locator(".pane.front").getByRole("button", { name }), again = button("Start again");
+    await button("No, exit").waitFor({ timeout: 15000 });
+    const early = await again.count();
+    await button("No, exit").click(); await again.waitFor({ timeout: 15000 });
+    const stopped = await p.locator(".pane.front .asked").innerText();
+    await again.click(); await button("No, exit").waitFor({ timeout: 15000 });
+    const back = early === 0 && /^second/.test(stopped) && await again.count() === 0;
     await p.context().close();
-    return [/file/.test(no) && typed === at("a-file") && kept === at("elsewhere") && lines.length === 2 && lines.every((l) => /standin\S* echo$/.test(l)) && both === 1, JSON.stringify({ no, kept: kept === at("elsewhere"), lines: lines.length, both })];
+    return [/file/.test(no) && typed === at("a-file") && kept === at("elsewhere") && lines.length === 2 && lines.every((l) => /standin\S* (echo|claude-trust)$/.test(l)) && both === 1 && back, JSON.stringify({ no, stopped, back, kept: kept === at("elsewhere"), lines: lines.length, both })];
   },
   // Set up, from Home's list of agents: a program that is not here is installed only when asked, what it prints is
   // shown, and a check that does not find it says so. The answers are made up, so that nothing is installed.

@@ -15,7 +15,7 @@ function Question({ agent, answer, busy }) {
         {q && q.context.length > 0 && <pre className="about">{q.context.join("\n")}</pre>}
         {q && q.certain
           ? <div className="acts">{q.choices.map((c) => <button key={c.key} type="button" disabled={busy} className={"btn " + (c.marked ? "pri" : "sec")} title={c.detail || undefined} onClick={() => answer({ answer: c.key, check: q.check })}>{c.label}</button>)}</div>
-          : <p className="quiet">Lillignode could not read its options with certainty. Answer with a message below.</p>}
+          : <p className="quiet">Lillignode could not read its options with certainty. Answer it in its pane in Lillignode's window; nothing is typed there until you do.</p>}
       </div>
     </section>
   );
@@ -58,6 +58,15 @@ export const Pane = memo(({ agent, screen, canType, source, handle, pane, many, 
       </header>
       <Screen screen={screen} name={agent.name} />
       <Question agent={agent} answer={act} busy={busy || !canType} />
+      {!agent.running && (
+        <section className="ask" aria-label={agent.name + " has stopped"}>
+          <Drawn className="sign" svg={SIGN[state]} />
+          <div>
+            <p className="asked">{agent.name + (agent.words ? ": " + agent.words : " has stopped.")}</p>
+            <div className="acts"><button type="button" className="btn pri" disabled={busy || !canType} onClick={() => act({ again: true })}>Start again</button></div>
+          </div>
+        </section>
+      )}
       <Message agent={agent} source={source} canType={canType} act={act} busy={busy} said={busy ? "Sending." : heard ? heard.words : ""} agree={!busy && heard && heard.outcome === "ask"} forget={() => setHeard(null)} />
     </>
   );
