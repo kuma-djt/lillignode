@@ -19,13 +19,13 @@ No other file opens, accepts or looks up a network connection, and the program u
 
 Lillignode starts these programs; what they do on the network is their own, under their own settings:
 
-- **Your agents** (Claude Code, Codex, Grok Build, Pi, anything you start), each with the account it already has.
+- **Your agents** (Claude Code, Codex, Grok Build, Pi, Antigravity, anything you start), each with the account it already has.
 - **A Board adapter and a helper**, only if your settings name them.
 - **`claude agents --json --all`**, every 3 seconds, only with `"claude_background"`.
 - **`claude --bg`, `claude attach`, `claude stop`**, only with `"claude_supervisor"`.
-- **The guided setup's checks** (`claude --version`, `claude auth status`, `codex --version`, `codex login status`, `grok version`, `grok models`, `pi --version`, `pi --offline --list-models`), only when you press `c` there. A sign-in status command may ask its own service.
-- **The page's look at who is signed in** (`claude auth status`, `codex login status`, `grok models`, `pi --offline --list-models`), while the page is open.
-- **An agent's own sign-in** (`claude auth login`, `codex login`, `grok login --oauth`), only when you press Sign in on the page. It opens its maker's page in your browser and talks to that service itself. `"page_can_sign_in": false` turns it off.
+- **The guided setup's checks** (`claude --version`, `claude auth status`, `codex --version`, `codex login status`, `grok version`, `grok models`, `pi --version`, `pi --offline --list-models`, `agy --version`, `agy login --status`, `agy models`), only when you press `c` there. A sign-in status command may ask its own service.
+- **The page's look at who is signed in** (`claude auth status`, `codex login status`, `grok models`, `pi --offline --list-models`, `agy login --status`, and `agy models` once it is signed in), while the page is open.
+- **An agent's own sign-in** (`claude auth login`, `codex login`, `grok login --oauth`, `agy login`), only when you press Sign in on the page. It opens its maker's page in your browser and talks to that service itself. `"page_can_sign_in": false` turns it off.
 
 <!-- The check reads these lines; keep their form: file, then call. -->
 <!-- allow: src/page.rs listen_alone -->
