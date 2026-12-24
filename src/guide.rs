@@ -147,6 +147,23 @@ pub const AGENTS: &[GuideAgent] = &[
         check_installed: &["--version"],
         check_signed_in: Some(&["login", "--status"]),
     },
+    GuideAgent {
+        name: "OpenCode",
+        command: "opencode",
+        what: "An open source coding agent that runs models from many services. It runs in your terminal as opencode.",
+        docs: "opencode.ai/docs",
+        install_windows: &["npm install -g @opencode/cli@latest"],
+        install_unix: &["curl -fsSL https://opencode.ai/v2/install | bash"],
+        sign_in: &[
+            "Type opencode in a terminal, then /connect, and choose whose models to use. Some open your browser",
+            "to sign in with a plan you have; others take an API key, in OpenCode's own way. It stays with OpenCode.",
+        ],
+        // It must be told which service, and only its own screen lists them.
+        sign_in_args: &[],
+        account: "an account or an API key with at least one service whose models it runs",
+        check_installed: &["--version"],
+        check_signed_in: Some(&["auth", "list", "--standalone"]),
+    },
 ];
 
 /// What a check found, in words a person reads.
@@ -256,6 +273,15 @@ pub fn check(agent: &GuideAgent, resolve: impl Fn(&str) -> Option<PathBuf>, with
                     }
                 })
             }
+            Ok((_, said)) if agent.name == "OpenCode" => {
+                crate::agent_settings::read_sign_in(agent.name, &said).map(|read| {
+                    if read.starts_with("signed in") {
+                        Ok(())
+                    } else {
+                        Err(read)
+                    }
+                })
+            }
             Ok((true, _)) => Some(Ok(())),
             Ok((false, said)) | Err(said) => Some(Err(said)),
         },
@@ -305,7 +331,7 @@ mod tests {
 
     #[test]
     fn every_agent_has_every_step_and_none_asks_for_a_key_here() {
-        assert_eq!(AGENTS.len(), 5);
+        assert_eq!(AGENTS.len(), 6);
         for a in AGENTS {
             assert!(
                 !a.install_windows.is_empty() && !a.install_unix.is_empty() && !a.sign_in.is_empty(),

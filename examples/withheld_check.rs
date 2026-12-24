@@ -19,8 +19,16 @@ use owned::*;
 const KEY: &str = "LG_CHECK_SERVICE_KEY";
 
 /// The commands Lillignode runs for itself, as each stand-in notes them.
-const ASKED: [&str; 7] =
-    ["claude auth", "codex login", "grok models", "pi --offline", "agy login", "claude agents", "grok mcp"];
+const ASKED: [&str; 8] = [
+    "claude auth",
+    "codex login",
+    "grok models",
+    "pi --offline",
+    "agy login",
+    "opencode auth",
+    "claude agents",
+    "grok mcp",
+];
 
 fn main() {
     println!("What is withheld reaches none of the agents' own commands");
@@ -28,7 +36,7 @@ fn main() {
     // One note for each command: two that end at once cannot both write to one file on Windows.
     let notes = sb.root.join("seen");
     std::fs::create_dir(&notes).unwrap();
-    for name in ["claude", "codex", "grok", "pi", "agy"] {
+    for name in ["claude", "codex", "grok", "pi", "agy", "opencode"] {
         if cfg!(windows) {
             let text = format!(
                 "@if defined {KEY} (echo {name} %1 HANDED>>\"{0}\\{name}-%1\") else (echo {name} %1 clean>>\"{0}\\{name}-%1\")\r\n@echo []\r\n",

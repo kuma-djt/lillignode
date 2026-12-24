@@ -2,35 +2,11 @@
 //
 // Pi runs every command its model asks for. With this it asks you first when
 // a command deletes, throws changes away or pushes, and it refuses such a
-// command where there is no screen to ask on. It goes by the words of the
-// command: what a script does once it runs is not seen here, and a command
-// you type yourself is not asked about.
+// command where there is no screen to ask on. A command you type yourself is
+// not asked about.
 //
-// Lillignode writes CREW above this: its connector for this seat, or null.
-
-const word = (names) => new RegExp(`(?<=^|[\\s;&|(){}"'\`\\\\/])(${names})(\\.exe)?(?=$|[\\s;&|(){}"'\`])`, "i");
-// The first sign found names what is asked, so pushing comes before the rest.
-const SIGNS = [
-  ["push", /\b(git|hg|docker|podman)\b[^;&|\n]*(?<!\bstash)\spush(?=$|[\s;&|)"'`])/i],
-  ["delete something", word("rm|rmdir|unlink|shred|del|erase|rd|ri|remove-item")],
-  ["delete something", /\s--?delete\b/i],
-  ["delete something", /\s(-X|--request|-Method)[\s=]*["']?delete\b/i],
-  ["delete something", /\bgh\s[^;&|\n]*\bdelete\b/i],
-  ["throw changes away", /\bgit\b[^;&|\n]*\s(clean|restore)\b/i],
-  ["throw changes away", /\bgit\b[^;&|\n]*\sreset\b[^;&|\n]*\s--hard\b/i],
-  ["throw changes away", /\bgit\b[^;&|\n]*\scheckout\b[^;&|\n]*\s(--|\.|-f|--force)(?=\s|$)/i],
-  ["throw changes away", /\bgit\b[^;&|\n]*\sbranch\b[^;&|\n]*\s-[a-z]*d/i],
-  ["throw changes away", /\bgit\b[^;&|\n]*\sstash\s+(drop|clear)\b/i],
-];
-
-/** What a command would do that is asked about first, and where in it; null for any other. */
-export function risk(command) {
-  for (const [does, sign] of SIGNS) {
-    const found = sign.exec(command);
-    if (found) return { does, at: found.index };
-  }
-  return null;
-}
+// Lillignode writes two things above this: risk.js, which says what a command
+// would do, and CREW, its connector for this seat, or null.
 
 /** A command on one line, or the part of a long one around `at`. */
 export function shown(command, at) {

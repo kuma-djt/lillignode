@@ -71,6 +71,7 @@ pub fn roots(kind_name: &str, folder: &Path, own: Option<&Path>) -> Vec<(PathBuf
         "Grok Build" => &[".grok"],
         "Pi" => &[".pi"],
         "Antigravity" => &[".agents"],
+        "OpenCode" => &[".opencode"],
         _ => return Vec::new(),
     };
     let mut found: Vec<(PathBuf, &str)> =

@@ -100,6 +100,8 @@ pub fn sign_in(kind_name: &str, withheld: &[String]) -> Option<String> {
         "Grok Build" => ("grok", &["models"]),
         "Pi" => ("pi", &["--offline", "--list-models"]),
         "Antigravity" => ("agy", &["login", "--status"]),
+        // Without --standalone it would leave a service of its own running.
+        "OpenCode" => ("opencode", &["auth", "list", "--standalone"]),
         _ => return None,
     };
     let stamp = (kind_name == "Pi").then(pi_stamp);
@@ -175,19 +177,22 @@ pub(crate) fn read_sign_in(kind_name: &str, text: &str) -> Option<String> {
             if text.lines().any(|l| l.trim().starts_with(crate::guide::PI_SIGNED_OUT)) {
                 return Some(crate::guide::NOT_SIGNED_IN.into());
             }
-            let mut services: Vec<String> = pi_models(text)
-                .iter()
-                .filter_map(|m| m.split_once('/'))
-                .map(|(s, _)| s.to_string())
-                .collect();
-            services.dedup();
-            let more = services.len().saturating_sub(3);
-            services.truncate(3);
-            let named = services.join(", ");
-            match (named.is_empty(), more) {
-                (true, _) => None,
-                (_, 0) => Some(format!("signed in to {named}")),
-                _ => Some(format!("signed in to {named} and {more} more")),
+            let models = pi_models(text);
+            signed_in_to(models.iter().filter_map(|m| m.split_once('/')).map(|(s, _)| s))
+        }
+        // Each service on a line, then what an account there is called, which is not kept.
+        "OpenCode" => {
+            let lines = text.lines().map(str::trim);
+            match lines.clone().find(|l| !l.is_empty())? {
+                // Not "not signed in", which holds Start back: it needs no account to run.
+                "No authenticated integrations" => {
+                    Some("with no account: it runs its free models, or one its settings name".into())
+                }
+                // What OpenCode 1 answers: how the command is used.
+                "opencode auth list" => {
+                    Some("an older OpenCode, which will not start here: Lillignode needs OpenCode 2".into())
+                }
+                _ => signed_in_to(lines.filter_map(|l| l.split_once("  ")).map(|(s, _)| s)),
             }
         }
         // "Signed in as " goes on with an email, which is not kept.
@@ -199,6 +204,20 @@ pub(crate) fn read_sign_in(kind_name: &str, text: &str) -> Option<String> {
             _ => line.starts_with("Signed in as ").then(|| "signed in".into()),
         }),
         _ => None,
+    }
+}
+
+/// "signed in to a, b, c and 2 more"; None for no service.
+fn signed_in_to<'a>(services: impl Iterator<Item = &'a str>) -> Option<String> {
+    let mut services: Vec<String> = services.map(shown_name).collect();
+    services.dedup();
+    let more = services.len().saturating_sub(3);
+    services.truncate(3);
+    let named = services.join(", ");
+    match (named.is_empty(), more) {
+        (true, _) => None,
+        (_, 0) => Some(format!("signed in to {named}")),
+        _ => Some(format!("signed in to {named} and {more} more")),
     }
 }
 
@@ -519,6 +538,12 @@ pub fn model_of(kind_name: &str, args: &[String], folder: &Path) -> Option<(Stri
             let settings = json_file(&own_folder(kind_name)?.join(ANTIGRAVITY_SETTINGS)).ok()??;
             return clean_model(settings["model"].as_str()?).map(|m| (m, "its settings file"));
         }
+        "OpenCode" => {
+            // The setting nearest the folder wins.
+            let set = opencode_settings(&own_folder(kind_name)?, folder).ok()?;
+            let model = set.iter().rev().find_map(|(_, file)| file["model"].as_str())?;
+            return clean_model(model).map(|m| (m, "its settings file"));
+        }
         "Pi" => {
             let settings = json_file(&own_folder(kind_name)?.join("settings.json")).ok()??;
             let (from, model) = (settings["defaultProvider"].as_str()?, settings["defaultModel"].as_str()?);
@@ -600,6 +625,7 @@ pub fn agent_files(kind_name: &str, folder: &Path) -> Vec<AgentFile> {
             found
         }
         "Antigravity" => antigravity_files(folder, &own_folder(kind_name).unwrap_or_default()),
+        "OpenCode" => opencode_files(folder, &own_folder(kind_name).unwrap_or_default()),
         _ => {
             let mut found = Vec::new();
             up_from(folder, &["AGENTS.md"], &mut found);
@@ -619,6 +645,25 @@ pub fn antigravity_files(folder: &Path, own: &Path) -> Vec<AgentFile> {
         add(&mut found, "Instructions", "its own folder", dir.join("GEMINI.md"));
     }
     for (whose, base) in [("this project", folder.join(".agents")), ("its own folder", own.to_path_buf())] {
+        for skill in folders_in(&base.join("skills")) {
+            add(&mut found, "Skills", whose, skill.join("SKILL.md"));
+        }
+    }
+    found.truncate(MOST_FILES);
+    found
+}
+
+/// OpenCode's: in this folder and each above it AGENTS.md, or CLAUDE.md where
+/// there is none; its own AGENTS.md; and its skills.
+pub fn opencode_files(folder: &Path, own: &Path) -> Vec<AgentFile> {
+    let mut found = Vec::new();
+    for (n, dir) in folder.ancestors().enumerate() {
+        let whose = if n == 0 { "this project" } else { "a folder above it" };
+        let name = if dir.join("AGENTS.md").is_file() { "AGENTS.md" } else { "CLAUDE.md" };
+        add(&mut found, "Instructions", whose, dir.join(name));
+    }
+    add(&mut found, "Instructions", "its own folder", own.join("AGENTS.md"));
+    for (whose, base) in [("this project", folder.join(".opencode")), ("its own folder", own.to_path_buf())] {
         for skill in folders_in(&base.join("skills")) {
             add(&mut found, "Skills", whose, skill.join("SKILL.md"));
         }
@@ -957,6 +1002,114 @@ pub fn pi_plugins(folder: &Path, own: &Path) -> Vec<Named> {
     found
 }
 
+/// `text` without the comments and trailing commas OpenCode's settings may
+/// hold: plain JSON.
+pub fn plain_json(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text.chars().peekable();
+    let mut in_string = false;
+    while let Some(c) = rest.next() {
+        match c {
+            '\\' if in_string => {
+                out.push(c);
+                out.extend(rest.next());
+                continue;
+            }
+            '"' => in_string = !in_string,
+            '/' if !in_string && rest.peek() == Some(&'/') => {
+                while rest.next_if(|c| *c != '\n').is_some() {}
+                continue;
+            }
+            '/' if !in_string && rest.peek() == Some(&'*') => {
+                rest.next();
+                while rest.next().is_some_and(|c| c != '*' || rest.peek() != Some(&'/')) {}
+                rest.next();
+                continue;
+            }
+            '}' | ']' if !in_string => {
+                let kept = out.trim_end().len();
+                if out[..kept].ends_with(',') {
+                    out.truncate(kept - 1);
+                }
+            }
+            _ => {}
+        }
+        out.push(c);
+    }
+    out
+}
+
+/// OpenCode's settings files, the last winning: its own, then this project's
+/// and those of the folders above it, those in a `.opencode` folder last.
+/// Each with whose it is. Err: one of its own that
+/// cannot be read; a project's is passed over, as OpenCode does.
+fn opencode_settings(own: &Path, folder: &Path) -> Result<Vec<(&'static str, Value)>, String> {
+    let above: Vec<&Path> = folder.ancestors().collect();
+    let mut places = vec![("its own folder", own.to_path_buf())];
+    places.extend(above.iter().rev().map(|d| ("this project", d.to_path_buf())));
+    places.extend(above.iter().rev().map(|d| ("this project", d.join(".opencode"))));
+    let mut found = Vec::new();
+    for (whose, dir) in places {
+        for name in ["opencode.json", "opencode.jsonc"] {
+            let Ok(text) = std::fs::read_to_string(dir.join(name)) else { continue };
+            match serde_json::from_str(&plain_json(&text)) {
+                Ok(file) => found.push((whose, file)),
+                Err(_) if whose == "its own folder" => {
+                    return Err(format!(
+                        "Could not read OpenCode's {name}: it is not JSON Lillignode can read"
+                    ))
+                }
+                Err(_) => {}
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// OpenCode's plugins: those its settings name, and what is in the `plugins`
+/// folder of its own folder and of each `.opencode`.
+pub fn opencode_plugins(folder: &Path, own: &Path) -> Vec<Named> {
+    let mut found = Vec::new();
+    let mut add = |name: &str, whose, what: &str| {
+        found.push(Named { name: shown_name(name), whose, what: what.into(), ..Named::default() })
+    };
+    for (whose, file) in opencode_settings(own, folder).unwrap_or_default() {
+        for plugin in file["plugins"].as_array().into_iter().flatten() {
+            if let Some(name) = plugin.as_str().or(plugin["package"].as_str()) {
+                add(name, whose, "named in its settings");
+            }
+        }
+    }
+    let projects = folder.ancestors().map(|d| ("this project", d.join(".opencode")));
+    for (whose, dir) in std::iter::once(("its own folder", own.to_path_buf())).chain(projects) {
+        let mut files: Vec<_> = std::fs::read_dir(dir.join("plugins"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        files.sort();
+        files.iter().for_each(|f| add(&f.to_string_lossy(), whose, "in its plugins folder"));
+    }
+    found.truncate(MOST_FILES);
+    found
+}
+
+/// OpenCode's tool servers. One named again nearer the folder takes the
+/// place of the one before it.
+pub fn opencode_servers(own: &Path, folder: &Path) -> Result<Vec<Server>, String> {
+    let mut found: Vec<Server> = Vec::new();
+    for (whose, file) in opencode_settings(own, folder)? {
+        for (name, entry) in entries(&file["mcp"]["servers"]) {
+            let scope = if whose == "its own folder" { "user" } else { "project" };
+            let one = server(name, scope, if entry["disabled"] == true { "off" } else { "on" }, entry);
+            found.retain(|s| s.name != one.name);
+            found.push(one);
+        }
+    }
+    Ok(found)
+}
+
 /// A JSON file, None where there is none or nothing is in it (Antigravity
 /// makes an empty `mcp_config.json` at its first start); Err says why it was
 /// not read.
@@ -1073,6 +1226,7 @@ pub fn own_servers(kind_name: &str, folder: &Path) -> Result<Vec<Server>, String
         "Antigravity" => {
             antigravity_servers(&crate::abilities::ANTIGRAVITY.home().unwrap_or_default(), folder)
         }
+        "OpenCode" => opencode_servers(&crate::abilities::OPENCODE.home().unwrap_or_default(), folder),
         _ => Err("Lillignode does not know where this program keeps its servers".to_string()),
     }
 }
@@ -1087,6 +1241,7 @@ pub fn about(kind_name: &str, folder: &Path) -> Value {
         "Grok Build" => "its settings file and this project's .grok/config.toml",
         "Pi" => "its mcp.json and this project's .pi/mcp.json",
         "Antigravity" => "its mcp_config.json and this project's .agents/mcp_config.json",
+        "OpenCode" => "its opencode.json and this project's",
         _ => "",
     };
     let servers = own_servers(kind_name, folder);
@@ -1106,6 +1261,7 @@ pub fn about(kind_name: &str, folder: &Path) -> Value {
             ("Codex", Some(own)) => codex_plugins(own).iter().map(|(n, s)| serde_json::json!({ "name": n, "state": s })).collect::<Vec<_>>(),
             ("Pi", Some(own)) => pi_plugins(folder, own).iter().map(|n| serde_json::json!({ "name": n.name, "state": n.what })).collect::<Vec<_>>(),
             ("Antigravity", Some(own)) => antigravity_plugins(folder, own).iter().map(|n| serde_json::json!({ "name": n.name, "state": n.what })).collect::<Vec<_>>(),
+            ("OpenCode", Some(own)) => opencode_plugins(folder, own).iter().map(|n| serde_json::json!({ "name": n.name, "state": n.what })).collect::<Vec<_>>(),
             ("Grok Build", Some(own)) => grok_plugins(folder, own).iter().map(|n| serde_json::json!({ "name": n.name, "state": n.what })).collect::<Vec<_>>(),
             _ => Vec::new(),
         },
@@ -1691,6 +1847,10 @@ fn program(entry: &Value) -> String {
     let transport = if entry["transport"].is_object() { &entry["transport"] } else { entry };
     if let Some(command) = transport["command"].as_str() {
         return program_name(command);
+    }
+    // OpenCode's is a list, the program first.
+    if let Some(program) = transport["command"][0].as_str() {
+        return program_name(&format!("\"{program}\""));
     }
     // Antigravity's own `mcp add` writes "serverUrl".
     if let Some(url) = transport["url"].as_str().or(transport["serverUrl"].as_str()) {
@@ -2468,6 +2628,79 @@ mod tests {
         );
         let args = with_model("Antigravity", &[], "Gemini 4 Carbon (Low)", Some(&list)).unwrap();
         assert_eq!(args, ["--model", "gemini-4-carbon-low"]);
+    }
+
+    #[test]
+    fn opencodes_sign_in_names_its_services_and_no_account() {
+        let said = |text: &str| read_sign_in("OpenCode", text);
+        // As OpenCode 2.6.7 prints them.
+        let list = "Anthropic  ANTHROPIC_API_KEY   environment\nGitHub Copilot  me@example.com   oauth\n";
+        assert_eq!(said(list).as_deref(), Some("signed in to Anthropic, GitHub Copilot"));
+        assert!(said("No authenticated integrations\n").unwrap().starts_with("with no account"));
+        // As OpenCode 1.19.6 answers.
+        let older = "opencode auth list\n\nlist providers and credentials\n\nOptions:\n  -h, --help        show help\n";
+        assert!(said(older).unwrap().contains("needs OpenCode 2"));
+        assert_eq!(said("Could not reach the service.\n"), None);
+    }
+
+    #[test]
+    fn opencodes_setup_is_read_from_every_place_it_reads_the_nearest_last() {
+        let dir = scratch("opencode");
+        let (own, work) = (dir.join("own"), dir.join("up").join("work"));
+        for d in [own.join("plugins"), work.join(".opencode"), work.join(".opencode/skills/tidy")] {
+            std::fs::create_dir_all(d).unwrap();
+        }
+        // With the comments and trailing commas it takes.
+        let user = r#"{
+            // "model": "no/one",
+            "model": "some/big", /* and " one */
+            "plugins": ["acme//x,}", {"package": "two", "options": {}},],
+            "mcp": {"servers": {
+                "docs": {"type": "remote", "url": "https://docs.example/mcp?key=secret"},
+                "local": {"type": "local", "command": ["C:\\\\Program Files\\\\n\\\\npx.cmd", "-y", "secret"]},
+            },},
+        }"#;
+        std::fs::write(own.join("opencode.jsonc"), user.replace("\\\\", "\\")).unwrap();
+        std::fs::write(own.join("plugins/mine.ts"), "").unwrap();
+        std::fs::write(
+            dir.join("up/opencode.json"),
+            r#"{"mcp":{"servers":{"docs":{"disabled":true,"url":"https://up.example"}}}}"#,
+        )
+        .unwrap();
+        std::fs::write(work.join(".opencode/opencode.json"), r#"{"model":"near/small"}"#).unwrap();
+
+        let models: Vec<_> = opencode_settings(&own, &work)
+            .unwrap()
+            .iter()
+            .map(|(_, f)| f["model"].as_str().map(String::from))
+            .collect();
+        assert_eq!(models, [Some("some/big".to_string()), None, Some("near/small".into())]);
+        let servers: Vec<_> = opencode_servers(&own, &work)
+            .unwrap()
+            .into_iter()
+            .map(|s| format!("{} {} {} {}", s.name, s.scope, s.state, s.program))
+            .collect();
+        assert_eq!(servers, ["local user on npx.cmd", "docs project off up.example"]);
+        let plugins: Vec<_> = opencode_plugins(&work, &own).into_iter().map(|p| p.name).collect();
+        assert_eq!(plugins, ["acme//x,}", "two", "mine.ts"]);
+
+        // CLAUDE.md only where there is no AGENTS.md beside it.
+        for file in [
+            work.join("AGENTS.md"),
+            work.join("CLAUDE.md"),
+            dir.join("up/CLAUDE.md"),
+            work.join(".opencode/skills/tidy/SKILL.md"),
+        ] {
+            std::fs::write(file, "x").unwrap();
+        }
+        let files = opencode_files(&work, &own);
+        let files: Vec<_> = files.iter().map(|f| f.path.strip_prefix(&dir).unwrap().to_owned()).collect();
+        let want = ["up/work/AGENTS.md", "up/CLAUDE.md", "up/work/.opencode/skills/tidy/SKILL.md"];
+        assert_eq!(files, want.map(PathBuf::from));
+
+        std::fs::write(own.join("opencode.jsonc"), "{ no").unwrap();
+        assert!(opencode_servers(&own, &work).is_err(), "not read is said, never shown as none");
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

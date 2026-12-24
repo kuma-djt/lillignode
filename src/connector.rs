@@ -142,7 +142,7 @@ fn tools() -> Value {
                 "type": "object",
                 "properties": {
                     "agents": { "type": "array", "description": "1 to 6 agents.", "items": { "type": "object", "properties": {
-                        "kind": { "type": "string", "enum": ["Claude Code", "Codex", "Grok Build", "Pi", "Antigravity"] },
+                        "kind": { "type": "string", "enum": crate::handoff::start_kinds() },
                         "model": { "type": "string", "description": "A model name, or leave it out for the agent's own default." }
                     }, "required": ["kind"], "additionalProperties": false } },
                     "why": { "type": "string", "description": "Why, in a line or two. At most 600 characters." }
@@ -680,15 +680,16 @@ fn crew_brief(crew: &Value, seat: Option<&str>) -> Option<String> {
 /// connector. Claude Code is given a file in Lillignode's own kit folder,
 /// for this run only; Codex, Grok Build and Antigravity a project file in their
 /// own working folder (Codex reads it once the folder is trusted; a `-c` option
-/// would start Codex without its shared background server); Pi is told by
-/// the add-on it is given for the run. Nothing goes into the person's own
+/// would start Codex without its shared background server); Pi and OpenCode are
+/// told by what they are given for the run. Nothing goes into the person's own
 /// agent settings.
 pub enum Attach {
     /// Extra arguments for the agent's command.
     Args(Vec<String>),
     /// A file Lillignode writes in the agent's working folder.
     ProjectFile { path: PathBuf, text: String },
-    /// A command and its arguments, for the add-on Pi is given (`pi_add_on`).
+    /// A command and its arguments, for what Pi or OpenCode is given for the
+    /// run (`pi_add_on`, `opencode_add_on`).
     AddOn { command: String, args: Vec<String> },
     /// Nothing: Lillignode does not know how to attach it to this program.
     None,
@@ -842,11 +843,78 @@ pub fn pi_add_on(
         return Err(format!("Lillignode's folder ({}) has %, &, ^, ! or a quote in its path", kit.display()));
     }
     let crew = crew.map(|(command, args)| json!({ "command": command, "args": args }));
-    let text = format!("const CREW = {};\n{}", json!(crew), include_str!("pi-add-on.js"));
+    let text = format!(
+        "const CREW = {};\n{}",
+        json!(crew),
+        concat!(include_str!("risk.js"), include_str!("pi-add-on.js"))
+    );
     std::fs::create_dir_all(kit)
         .and_then(|()| crate::private::write_whole(kit, &name, &text))
         .map_err(|e| format!("its add-on could not be written ({e})"))?;
     Ok(vec!["--extension".into(), file])
+}
+
+/// The variable OpenCode reads settings for one run from.
+pub const OPENCODE_SETTINGS: &str = "OPENCODE_CONFIG_CONTENT";
+
+/// Where an OpenCode seat's add-on keeps its model and tokens.
+pub fn opencode_figures(kit: &Path, seat: &str) -> PathBuf {
+    kit.join(format!("opencode-{}.json", crate::handoff::check(seat)))
+}
+
+/// Writes the add-on every OpenCode is started with into the kit folder, and
+/// says what else to start it with: settings for this run, added to any the
+/// person gives by the same variable (`theirs`). The add-on has OpenCode ask
+/// before it deletes or pushes, and keeps the seat's figures. The settings
+/// name the connector too, where there is one.
+pub fn opencode_add_on(
+    saved: &crate::state::SavedAgent,
+    seat: &str,
+    crew: Option<(String, Vec<String>)>,
+    kit: &Path,
+    theirs: Option<String>,
+) -> Result<(String, String), String> {
+    if saved.args.iter().any(|a| a.split('=').next() == Some("--server")) {
+        return Err(
+            "Lillignode cannot give its add-on to an OpenCode that runs on a server (--server)".into()
+        );
+    }
+    let mut settings: Value = match theirs.filter(|t| !t.trim().is_empty()) {
+        Some(text) => serde_json::from_str(&crate::agent_settings::plain_json(&text))
+            .ok()
+            .filter(|v: &Value| {
+                let made_or_absent = |at: &str| v.pointer(at).is_none_or(Value::is_object);
+                v.is_object() && made_or_absent("/mcp") && made_or_absent("/mcp/servers")
+            })
+            .ok_or_else(|| format!("{OPENCODE_SETTINGS} is set to something Lillignode cannot read"))?,
+        None => json!({}),
+    };
+    let dir = kit.join("opencode-add-on");
+    let files = [
+        (
+            "package.json",
+            r#"{"name":"lillignode","version":"0.0.0","type":"module","exports":{"./server":"./index.js"}}"#,
+        ),
+        ("index.js", concat!(include_str!("risk.js"), include_str!("opencode-add-on.js"))),
+    ];
+    std::fs::create_dir_all(&dir)
+        .and_then(|()| {
+            files.iter().try_for_each(|(name, text)| crate::private::write_whole(&dir, name, text))
+        })
+        .map_err(|e| format!("its add-on could not be written ({e})"))?;
+
+    let conversation = crate::abilities::opencode_id(saved.conversation.as_deref().unwrap_or_default());
+    let options = json!({ "conversation": conversation, "figures": opencode_figures(kit, seat) });
+    let mut plugins = settings["plugins"].as_array().cloned().unwrap_or_default();
+    plugins.push(json!({ "package": dir, "options": options }));
+    settings["plugins"] = plugins.into();
+    if let Some((command, args)) = crew {
+        let command: Vec<String> = std::iter::once(command).chain(args).collect();
+        // Not `codemode`: each tool is then shown to the model by its own name.
+        let server = json!({ "type": "local", "command": command, "codemode": false });
+        settings["mcp"]["servers"]["lillignode"] = server;
+    }
+    Ok((OPENCODE_SETTINGS.into(), settings.to_string()))
 }
 
 pub fn attach(
@@ -903,7 +971,9 @@ pub fn attach(
             path: folder.join(".agents").join("mcp_config.json"),
             text: antigravity_file(&exe_s, &connector()?),
         }),
-        _ if program == "pi" => Ok(Attach::AddOn { command: exe_s, args: connector()? }),
+        _ if matches!(&*program, "pi" | "opencode") => {
+            Ok(Attach::AddOn { command: exe_s, args: connector()? })
+        }
         _ => Ok(Attach::None),
     }
 }

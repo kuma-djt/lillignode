@@ -63,6 +63,7 @@ export const Pane = memo(({ agent, screen, canType, source, handle, pane, many, 
           <Drawn className="sign" svg={SIGN[state]} />
           <div>
             <p className="asked">{agent.name + (agent.words ? ": " + agent.words : " has stopped.")}</p>
+            {agent.program_note && <p>{agent.program_note}</p>}
             <div className="acts"><button type="button" className="btn pri" disabled={busy || !canType} onClick={() => act({ again: true })}>Start again</button></div>
           </div>
         </section>

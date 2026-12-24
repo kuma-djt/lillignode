@@ -674,6 +674,30 @@ pub fn pi_session(home: &Path, id: &str) -> Result<Session, String> {
     Ok(read)
 }
 
+/// Reads what the add-on of an OpenCode seat keeps of its conversation
+/// (`src/opencode-add-on.js`). Err says why there is nothing to read.
+pub fn opencode_session(kit: &Path, seat: &SavedAgent) -> Result<Session, String> {
+    let id = crate::abilities::opencode_id(seat.conversation.as_deref().unwrap_or_default());
+    let file = crate::connector::opencode_figures(kit, &crate::workspace::seat_of(seat));
+    let said = std::fs::read_to_string(file).ok().and_then(|t| serde_json::from_str::<Value>(&t).ok());
+    // The file may still be of an earlier conversation in the same seat.
+    let said = said
+        .filter(|s| s["conversation"] == id.as_str())
+        .ok_or("nothing is known of this OpenCode's conversation yet: it is after its first answer")?;
+    let (model, tokens) = (&said["model"], &said["tokens"]);
+    let counted = [
+        &tokens["input"],
+        &tokens["output"],
+        &tokens["reasoning"],
+        &tokens["cache"]["read"],
+        &tokens["cache"]["write"],
+    ];
+    Ok(Session {
+        model: model["providerID"].as_str().zip(model["id"].as_str()).map(|(from, m)| format!("{from}/{m}")),
+        tokens: counted.iter().filter_map(|n| n.as_u64()).sum(),
+    })
+}
+
 /// The Antigravity conversation a seat is on. It cannot be given an id, and
 /// writes each message's in its `history.jsonl`, with the folder it was sent
 /// in: the one named there since the seat was started, or, where nothing was
@@ -1066,6 +1090,7 @@ fn inventory_in(
             ("plugins", Some(own)) if kind_name == "Antigravity" => {
                 Ok(named(s::antigravity_plugins(folder, own)))
             }
+            ("plugins", Some(own)) if kind_name == "OpenCode" => Ok(named(s::opencode_plugins(folder, own))),
             ("plugins", Some(own)) => Ok(match kind_name {
                 "Codex" => s::codex_plugins(own),
                 _ => s::claude_plugins(own),
@@ -1090,6 +1115,7 @@ fn inventory_in(
                 ("Grok Build", Some(own)) => s::grok(own, folder),
                 ("Pi", Some(own)) => s::pi_servers(own, folder),
                 ("Antigravity", Some(own)) => s::antigravity_servers(own, folder),
+                ("OpenCode", Some(own)) => s::opencode_servers(own, folder),
                 _ => s::own_servers(kind_name, folder),
             }
             .map(|list| {
@@ -1683,6 +1709,31 @@ mod tests {
         assert_eq!((read.model.as_deref(), read.tokens), (Some("openrouter/qwen/coder"), 40));
         assert!(pi_session(&home, "../x").is_err(), "only an id Lillignode could have given");
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn an_opencodes_figures_are_those_its_add_on_kept_of_this_conversation() {
+        let kit = temp("opencode");
+        let mut seat = SavedAgent {
+            name: "OpenCode".into(),
+            command: "opencode".into(),
+            kind: None,
+            args: vec![],
+            folder: "/home/me/work".into(),
+            conversation: Some("11111111-2222-4333-8444-555555555555".into()),
+            other: Default::default(),
+        };
+        assert!(opencode_session(&kit, &seat).is_err(), "nothing kept yet");
+        // As the add-on wrote it with OpenCode 2.6.7.
+        let kept = r#"{"conversation":"ses_11111111222243338444555555555555","model":{"id":"big","providerID":"some","variant":"default"},"tokens":{"input":140,"output":20,"reasoning":5,"cache":{"read":60,"write":7}}}"#;
+        let file = crate::connector::opencode_figures(&kit, &crate::workspace::seat_of(&seat));
+        std::fs::write(&file, kept).unwrap();
+        let read = opencode_session(&kit, &seat).unwrap();
+        assert_eq!((read.model.as_deref(), read.tokens), (Some("some/big"), 232));
+        // The seat has begun another conversation: those figures are not its own.
+        seat.conversation = Some("22222222-2222-4333-8444-555555555555".into());
+        assert!(opencode_session(&kit, &seat).is_err());
+        let _ = std::fs::remove_dir_all(kit);
     }
 
     #[test]

@@ -2307,6 +2307,9 @@ fn agent_json(agent: &AgentCopy, front: bool) -> Value {
     let words = agent.status.as_ref().map_or_else(|| agent.program.text(), AgentStatus::text);
     let program_note = match &agent.program {
         Status::Running => None,
+        Status::Exited(e) if !e.clean() && agent.kind_name == "OpenCode" => {
+            Some(format!("Its program has ended with an error. {}", crate::abilities::NEEDS_OPENCODE_2))
+        }
         Status::Exited(_) => Some("Its program has ended. This is its last screen.".to_string()),
         Status::NotStarted(why) => Some(format!("It was not started: {why}.")),
     };

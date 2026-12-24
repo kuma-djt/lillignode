@@ -147,6 +147,15 @@ fn would_answer(e: &Entry, typed: &str) -> bool {
         }) || crate::question::asks(&screen))
 }
 
+/// The question on this text of an agent's screen. OpenCode's is read from
+/// the screen itself, as only a colour says which of its options is chosen.
+fn read_question(e: &Entry, screen: &str) -> crate::question::Question {
+    let panel = (e.row().name == crate::abilities::OPENCODE.name)
+        .then(|| crate::question::in_panel(e.term.screen()))
+        .flatten();
+    panel.unwrap_or_else(|| crate::question::read(screen))
+}
+
 /// `asking_question`, for this text of its screen.
 fn question_on(e: &Entry, screen: &str) -> Option<crate::question::Question> {
     if !e.is_running() {
@@ -155,7 +164,7 @@ fn question_on(e: &Entry, screen: &str) -> Option<crate::question::Question> {
     if let Some(why) = e.track.could_not_run() {
         return Some(crate::question::could_not_run(e.kind().shown_name(&e.saved.command), why));
     }
-    let q = crate::question::read(screen);
+    let q = read_question(e, screen);
     // A folder trust question is a program's own start question: it waits on
     // the person though it reports nothing, when its menu has a cursor or keys
     // of its own. A program that reports is taken at its word, and the same
@@ -199,6 +208,9 @@ fn model_unread(e: &Entry) -> String {
         }
         Some(Reader::AntigravityTranscript) => {
             "Antigravity names it on its own last line and, after its first answer, in its transcript".into()
+        }
+        Some(Reader::OpenCodeAddOn) => {
+            "OpenCode names it under its message box; it is known here after its first answer".into()
         }
         Some(Reader::StatusLine) => {
             "Claude Code names it after its first answer; /status in its pane shows it now".into()
@@ -2051,6 +2063,10 @@ impl<B: AgentBackend> Engine<B> {
                         .and_then(|s| s.model)
                         .map(|m| (m, "its transcript"))
                 }
+                (Some(Reader::OpenCodeAddOn), _) => crate::hub::opencode_session(&hub.kit, &e.saved)
+                    .ok()
+                    .and_then(|s| s.model)
+                    .map(|m| (m, "its add-on")),
                 _ => None,
             };
             if let Some(m) = model {
@@ -2088,6 +2104,9 @@ impl<B: AgentBackend> Engine<B> {
                     crate::hub::antigravity_conversation(&home, &e.saved, self.ws.shares_folder(e))
                         .and_then(|id| crate::hub::antigravity_session(&home, &id))
                         .map(|s| s.tokens)
+                }
+                (Some(Reader::OpenCodeAddOn), _) => {
+                    crate::hub::opencode_session(&hub.kit, &e.saved).map(|s| s.tokens)
                 }
                 _ => continue,
             };
@@ -4180,7 +4199,7 @@ impl<B: AgentBackend> Engine<B> {
                 self.trust_moving.push(m);
                 continue;
             }
-            let q = crate::question::read(&entry.term.screen().contents());
+            let q = read_question(entry, &entry.term.screen().contents());
             let yes_there = q.choices.get(m.yes).is_some_and(|c| c.marked);
             if !q.certain || q.about != Some(crate::question::TRUST_FOLDER) || !q.by_arrows || !yes_there {
                 let why = "its question changed while Lillignode was moving to Yes; Enter was not pressed"
@@ -4209,7 +4228,7 @@ impl<B: AgentBackend> Engine<B> {
                 continue;
             }
             let at = q.cursor.unwrap_or(0);
-            if self.move_cursor(m.agent, at, m.yes) {
+            if self.move_cursor(m.agent, &q, at, m.yes) {
                 self.trust_moving.push(TrustMove { tries: m.tries + 1, next: clock + TRUST_MOVE_WAIT, ..m });
             } else {
                 let why = "it could not be typed to".to_string();
@@ -4221,7 +4240,7 @@ impl<B: AgentBackend> Engine<B> {
             let Some(entry) = self.ws.by_key(agent) else { continue };
             let label = entry.label();
             let still = entry.is_running()
-                && crate::question::read(&entry.term.screen().contents()).about
+                && read_question(entry, &entry.term.screen().contents()).about
                     == Some(crate::question::TRUST_FOLDER);
             let typing = self.keys_later.iter().any(|k| k.0 == agent);
             if !entry.is_running() {
@@ -4310,7 +4329,7 @@ impl<B: AgentBackend> Engine<B> {
                         let why = "it could not be typed to".to_string();
                         self.say(Event::TrustNotAnswered { agent, label, why });
                     }
-                } else if self.move_cursor(agent, at, yes_at) {
+                } else if self.move_cursor(agent, &q, at, yes_at) {
                     self.trust_moving.push(TrustMove {
                         agent,
                         folder,
@@ -4348,7 +4367,7 @@ impl<B: AgentBackend> Engine<B> {
                 self.choice_moving.push(m);
                 continue;
             }
-            let q = crate::question::read(&entry.term.screen().contents());
+            let q = read_question(entry, &entry.term.screen().contents());
             let same = q.certain && q.by_arrows && q.choices.get(m.to).is_some_and(|c| c.label == m.words);
             if !same {
                 let why = "its question changed while Lillignode was moving to it; Enter was not pressed"
@@ -4373,7 +4392,7 @@ impl<B: AgentBackend> Engine<B> {
                 continue;
             }
             let at = q.cursor.unwrap_or(0);
-            if self.move_cursor(m.agent, at, m.to) {
+            if self.move_cursor(m.agent, &q, at, m.to) {
                 self.choice_moving.push(ChoiceMove {
                     tries: m.tries + 1,
                     next: clock + TRUST_MOVE_WAIT,
@@ -4386,11 +4405,16 @@ impl<B: AgentBackend> Engine<B> {
         }
     }
 
-    /// Moves a menu's cursor from option `from` to option `to` with the
-    /// arrow keys, one press at a time, and nothing else: no Enter.
-    fn move_cursor(&mut self, agent: AgentKey, from: usize, to: usize) -> bool {
-        let arrow: &[u8] = if to > from { b"\x1b[B" } else { b"\x1b[A" };
-        let presses: Vec<Vec<u8>> = vec![arrow.to_vec(); from.abs_diff(to)];
+    /// Moves the cursor of the menu `q` from option `from` to option `to`
+    /// with the arrow keys, one press at a time, and nothing else: no Enter.
+    fn move_cursor(
+        &mut self,
+        agent: AgentKey,
+        q: &crate::question::Question,
+        from: usize,
+        to: usize,
+    ) -> bool {
+        let presses = crate::question::arrows(from, to, q.across);
         presses.is_empty() || self.type_choice(agent, &presses)
     }
 
@@ -4439,7 +4463,7 @@ impl<B: AgentBackend> Engine<B> {
             self.choice_moving.retain(|m| m.agent != agent);
             let typed_ok = if at == to {
                 self.ws.send_to(agent, b"\r")
-            } else if self.move_cursor(agent, at, to) {
+            } else if self.move_cursor(agent, &q, at, to) {
                 let next = std::time::Instant::now() + TRUST_MOVE_WAIT;
                 self.choice_moving.push(ChoiceMove { agent, to, words: words.clone(), tries: 1, next });
                 true

@@ -538,7 +538,7 @@ const checks = {
     await settled(p); await shot(p, "home-started");
     const made = await p.locator('section[aria-label="tide-table-2"] [data-agent]').evaluateAll((l) => l.map((e) => e.dataset.agent + (e.querySelector(".cap") ? " leads" : "")).join());
     await p.context().close();
-    return [/^Enter starts it\. Your agents run on this computer/.test(first[0]) && first[1] && free[1] && kinds.join() === "Claude Code,Codex,Grok Build: Set up,Pi: Set up,Antigravity: Set up" && /^Codex is not signed in/.test(held[0]) && held[1] && early === 0 && asked.length === 1 && shows === "claude" && made === "claude leads,codex",
+    return [/^Enter starts it\. Your agents run on this computer/.test(first[0]) && first[1] && free[1] && kinds.join() === "Claude Code,Codex,Grok Build: Set up,Pi: Set up,Antigravity: Set up,OpenCode: Set up" && /^Codex is not signed in/.test(held[0]) && held[1] && early === 0 && asked.length === 1 && shows === "claude" && made === "claude leads,codex",
       JSON.stringify({ first, free: free[1], kinds, held, early, asked: asked.length, shows, made })];
   },
   // The lead's own list, sent through its own connector: its order, with each step still to come. A hand-off that
@@ -625,9 +625,9 @@ const checks = {
     await button("No, exit").waitFor({ timeout: 15000 });
     const early = await again.count();
     await button("No, exit").click(); await again.waitFor({ timeout: 15000 });
-    const stopped = await p.locator(".pane.front .asked").innerText();
+    const stopped = await p.locator(".pane.front .ask").innerText();
     await again.click(); await button("No, exit").waitFor({ timeout: 15000 });
-    const back = early === 0 && /^second/.test(stopped) && await again.count() === 0;
+    const back = early === 0 && /^second[^]*Its program has ended/.test(stopped) && await again.count() === 0;
     await p.context().close();
     return [/file/.test(no) && typed === at("a-file") && kept === at("elsewhere") && lines.length === 2 && lines.every((l) => /standin\S* (echo|claude-trust)$/.test(l)) && both === 1 && back, JSON.stringify({ no, stopped, back, kept: kept === at("elsewhere"), lines: lines.length, both })];
   },

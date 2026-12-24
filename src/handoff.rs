@@ -372,7 +372,9 @@ fn card_from(text: &str, now: SystemTime) -> Result<Card, String> {
 }
 
 /// The agent kinds a card may ask to start: the ones Lillignode knows.
-const START_KINDS: [&str; 5] = ["Claude Code", "Codex", "Grok Build", "Pi", "Antigravity"];
+pub fn start_kinds() -> Vec<&'static str> {
+    crate::abilities::KINDS.iter().map(|k| k.name).collect()
+}
 /// The most agents one card may ask to start.
 pub const MOST_TO_START: usize = 6;
 
@@ -448,14 +450,18 @@ pub fn checked_extra(extra: &Value) -> Result<Value, String> {
         };
         let mut start = Vec::new();
         for a in all {
+            let kinds = start_kinds();
             let kind = a["kind"]
                 .as_str()
-                .and_then(|k| START_KINDS.iter().find(|n| n.eq_ignore_ascii_case(k.trim())))
-                .ok_or("each agent's kind must be Claude Code, Codex, Grok Build, Pi or Antigravity")?;
+                .and_then(|k| kinds.iter().find(|n| n.eq_ignore_ascii_case(k.trim())))
+                .ok_or_else(|| format!("each agent's kind must be one of: {}", kinds.join(", ")))?;
             let model = match &a["model"] {
                 Value::Null => None,
                 // Grok Build is started with no options, so a model for it could not be kept.
-                Value::String(_) if *kind == "Grok Build" => return Err("Grok Build's model cannot be set from a card; leave it out".into()),
+                // OpenCode's screen takes none at its start.
+                Value::String(_) if matches!(*kind, "Grok Build" | "OpenCode") => {
+                    return Err(format!("{kind}'s model cannot be set from a card; leave it out"))
+                }
                 Value::String(m)
                     if m.len() <= 40
                         && m.starts_with(|c: char| c.is_ascii_alphanumeric())
@@ -787,7 +793,10 @@ mod tests {
             &json!({ "start": [{ "kind": "Claude Code", "model": "--dangerously-skip-permissions" }] })
         )
         .is_err());
-        assert!(checked_extra(&json!({ "start": [{ "kind": "Grok Build", "model": "grok-4" }] })).is_err());
+        for kind in ["Grok Build", "OpenCode"] {
+            assert!(checked_extra(&json!({ "start": [{ "kind": kind, "model": "grok-4" }] })).is_err());
+            assert!(checked_extra(&json!({ "start": [{ "kind": kind }] })).is_ok());
+        }
         assert!(checked_extra(&json!({ "options": ["a
 [From Lillignode] b", "c"] }))
         .is_err());
