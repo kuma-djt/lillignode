@@ -160,6 +160,10 @@ pub trait AgentBackend {
         crate::seat_key::HostTicket::NoTies(None)
     }
 
+    /// A seat has a new name; its connector goes on under the old one. For a
+    /// process that keeps agents by seat, to give this one back by its new name.
+    fn renamed(&mut self, _old: &str, _new: &str) {}
+
     /// Whether `proof` over `text` was made with `seat`'s key, asked of the
     /// process that holds it. The proposal `id` is taken once in its life.
     fn prove(&mut self, _seat: &str, _id: &str, _text: &str, _proof: &str) -> crate::seat_key::Proven {

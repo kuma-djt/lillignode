@@ -112,12 +112,36 @@
     "run": "cargo test --locked --lib nothing_is_written_to_the_settings_of_every_project"
   },
   {
+    "proves": "a_renamed_agent_is_called_by_its_new_name_everywhere_and_its_old_name_still_reaches_it",
+    "file": "src/workspace.rs",
+    "find": "|| self.was_called(candidate, &shown, None)",
+    "with": "",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_renamed_agent_is_called_by_its_new_name_everywhere_and_its_old_name_still_reaches_it"
+  },
+  {
+    "proves": "a_renamed_seat_is_still_proven_under_its_old_name",
+    "file": "src/host.rs",
+    "find": "let now = self.renamed.get(seat).map(String::as_str);",
+    "with": "let now: Option<&str> = None;",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_renamed_seat_is_still_proven_under_its_old_name"
+  },
+  {
     "proves": "each_agent_is_attached_for_its_run_and_a_persons_file_is_never_overwritten",
     "file": "src/connector.rs",
     "find": "match std::fs::read(path) {",
     "with": "match std::fs::read_to_string(path).map(String::into_bytes).or(std::fs::read(\"\")) {",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib each_agent_is_attached_for_its_run_and_a_persons_file_is_never_overwritten"
+  },
+  {
+    "proves": "a_codex_seat_whose_connector_never_asked_for_its_key_is_said_once_at_its_prompt",
+    "file": "src/workspace.rs",
+    "find": "if let Some(ready) = self.key_waits.remove(&old_label) {",
+    "with": "if let Some(ready) = self.key_waits.remove(\"\") {",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_codex_seat_whose_connector_never_asked_for_its_key_is_said_once_at_its_prompt"
   },
   {
     "proves": "two_agents_of_a_kind_in_one_folder_keep_their_own_seats",

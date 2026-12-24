@@ -7837,6 +7837,12 @@ mod crew_tests {
         let (a, c) = (e.handoff_target("a").unwrap(), e.handoff_target("c").unwrap());
         e.toggle_lead(a);
         e.mark_helper(c, "a");
+        // A helper of another project's agent of the same name is that one's still.
+        let far = root.join("far");
+        std::fs::create_dir_all(&far).unwrap();
+        e.start_new("d", Vec::new(), AgentKind::Program, far).unwrap();
+        let d = key_of(&e, "d");
+        e.mark_helper(d, "a");
         for bad in ["B", "lead", "You", "x (y)", "  ", "two\nlines"] {
             assert!(e.rename(a, bad).is_err(), "{bad:?} refused");
         }
@@ -7844,6 +7850,11 @@ mod crew_tests {
 
         let said = e.rename(a, " planner ").unwrap();
         assert!(said.starts_with("Renamed a to planner."), "{said}");
+        assert_eq!(e.ws.by_key(d).unwrap().saved.other[crate::workspace::HELPER_OF], "a");
+        // Its connector still signs as a, so no other agent here may be called that.
+        assert!(e.rename(c, "a").unwrap_err().contains("was called a before"));
+        e.start_new("a", Vec::new(), AgentKind::Program, root.join("work")).unwrap();
+        assert_ne!(e.ws.entries().last().unwrap().name(), "a");
         let card = |e: &Engine<Fake>, id: &str| {
             e.handoffs.as_ref().unwrap().0.cards.iter().find(|x| x.id == id).cloned().unwrap()
         };

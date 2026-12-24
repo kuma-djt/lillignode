@@ -457,6 +457,10 @@ impl AgentBackend for RemoteAgents {
         }
     }
 
+    fn renamed(&mut self, old: &str, new: &str) {
+        let _ = self.say(json!({ "renamed": old, "to": new }));
+    }
+
     fn prove(&mut self, seat: &str, id: &str, text: &str, proof: &str) -> Proven {
         if self.ties.is_err() {
             return Proven::No;
@@ -562,6 +566,11 @@ impl<E: From<AgentEvent> + Send + 'static> AgentBackend for Agents<E> {
         match self {
             Agents::Here(a) => a.ticket(seat, command, folder),
             Agents::Host(a) => a.ticket(seat, command, folder),
+        }
+    }
+    fn renamed(&mut self, old: &str, new: &str) {
+        if let Agents::Host(a) = self {
+            a.renamed(old, new)
         }
     }
     fn prove(&mut self, seat: &str, id: &str, text: &str, proof: &str) -> Proven {

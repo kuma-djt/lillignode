@@ -697,6 +697,8 @@ impl<B: AgentBackend> Workspace<B> {
         let mut asks = self.backend.key_asks();
         asks.extend(self.key_desk.iter().flat_map(|d| d.take_asks()));
         for (seat, refused) in asks {
+            // A seat renamed since its start still asks under the name it had.
+            let seat = self.renamed_from(&seat).map_or(seat, |(_, now)| now);
             self.key_waits.remove(&seat);
             if refused {
                 self.untied.push((seat, Untied::Refused));
@@ -1090,13 +1092,20 @@ impl<B: AgentBackend> Workspace<B> {
         {
             return Err(format!("another agent in {shown} is called {new}"));
         }
+        if self.was_called(new, &shown, Some(agent)) {
+            return Err(format!(
+                "another agent open in {shown} was called {new} before, and its messages still come under that name"
+            ));
+        }
         for (name, f) in &mut self.leads {
             if *name == old_name && *f == folder {
                 *name = new.to_string();
             }
         }
         for e in &mut self.entries {
-            if e.saved.other.get(HELPER_OF).and_then(|v| v.as_str()) == Some(old_name.as_str()) {
+            if e.saved.folder == folder
+                && e.saved.other.get(HELPER_OF).and_then(|v| v.as_str()) == Some(old_name.as_str())
+            {
                 e.saved.other.insert(HELPER_OF.into(), serde_json::Value::String(new.to_string()));
             }
         }
@@ -1105,10 +1114,24 @@ impl<B: AgentBackend> Workspace<B> {
         let new_label = entry.label();
         // A card its connector proves under the old name is tied to it under the new one too.
         if let Some(mark) = self.seat_marks.get(&old_label).cloned() {
-            self.seat_marks.insert(new_label, mark);
+            self.seat_marks.insert(new_label.clone(), mark);
         }
+        if let Some(ready) = self.key_waits.remove(&old_label) {
+            self.key_waits.insert(new_label.clone(), ready);
+        }
+        self.backend.renamed(&old_label, &new_label);
         self.former.push((agent, old_label.clone(), old_name.clone()));
         Ok((old_label, old_name))
+    }
+
+    /// Whether an open agent but `not` had this name before, in a folder shown
+    /// as `shown`: its connector still signs with it, so no other may take it.
+    fn was_called(&self, name: &str, shown: &str, not: Option<AgentKey>) -> bool {
+        self.former.iter().any(|(key, _, old)| {
+            Some(*key) != not
+                && old.eq_ignore_ascii_case(name)
+                && self.by_key(*key).is_some_and(|e| e.folder_name() == shown)
+        })
     }
 
     /// The open agent a former label or name means, for a name no open agent
@@ -1210,6 +1233,7 @@ impl<B: AgentBackend> Workspace<B> {
         let shown = folder_name(folder);
         let taken = |candidate: &str| {
             self.entries.iter().any(|e| e.saved.name == candidate && e.folder_name() == shown)
+                || self.was_called(candidate, &shown, None)
         };
         if !taken(name) {
             return name.to_string();
@@ -3184,7 +3208,10 @@ mod tests {
         for seat in ["Codex (web)", "Codex (api)"] {
             ws.key_waits.insert(seat.into(), None);
         }
-        let web = ws.entries[0].key();
+        let (web, api) = (ws.entries[0].key(), ws.entries[1].key());
+        // Renamed while waited on: still waited on, and each ask, under the old name, is its own.
+        ws.rename(web, "front").unwrap();
+        ws.rename(api, "back").unwrap();
         assert!(ws.without_connector(Duration::ZERO).is_empty(), "still starting: not at its prompt");
         codex_says(&mut ws, 1, "state=idle:app=codex");
         codex_says(&mut ws, 2, "state=idle:app=codex");
@@ -3192,9 +3219,9 @@ mod tests {
         let ticket = desk.issue("Codex (api)", "key");
         assert!(crate::seat_key::fetch(desk.name(), &ticket).is_err(), "this test is not inside the agent");
         ws.take_key_asks();
-        assert_eq!(ws.without_connector(Duration::ZERO), [(web, "Codex (web)".to_string())]);
+        assert_eq!(ws.without_connector(Duration::ZERO), [(web, "front (web)".to_string())]);
         assert!(ws.without_connector(Duration::ZERO).is_empty(), "said once");
-        assert_eq!(ws.untied, [("Codex (api)".to_string(), Untied::Refused)], "its refusal is still said");
+        assert_eq!(ws.untied, [("back (api)".to_string(), Untied::Refused)], "its refusal is still said");
     }
 
     /// Only a seat given its connector is waited on: one whose folder holds
