@@ -716,6 +716,8 @@ fn menu_footer(line: &str) -> bool {
         || t.starts_with("enter to select")
         || t.starts_with("↑/↓ to")
         || t.starts_with("↑↓ to")
+        // Pi 1.11.0's.
+        || t.starts_with("↑↓ navigate")
 }
 
 /// A menu with no numbers, near the bottom: its first and last line and
@@ -724,7 +726,8 @@ fn menu_footer(line: &str) -> bool {
 /// other option's words starting in the same column as that one's.
 fn arrow_menu(lines: &[&str]) -> Option<(usize, usize, usize)> {
     let last_text = lines.iter().rposition(|l| !plain(l).is_empty())?;
-    let footer = (last_text.saturating_sub(3)..=last_text).rev().find(|i| menu_footer(lines[*i]))?;
+    // Pi keeps a blank line, a rule, its folder and its usage under it.
+    let footer = (last_text.saturating_sub(4)..=last_text).rev().find(|i| menu_footer(lines[*i]))?;
     // Up from the footer, past blank lines, to the block of options.
     let end = (0..footer).rev().find(|i| !plain(lines[*i]).is_empty())?;
     if footer - end > 3 {
@@ -777,14 +780,9 @@ fn read_arrow_menu(lines: &[&str], (first, end, at): (usize, usize, usize)) -> O
     } else {
         line
     };
-    let context: Vec<String> = lines[q_at.saturating_sub(6)..q_at]
-        .iter()
-        .chain(lines[q_at + 1..first].iter())
-        .map(|l| plain(l))
-        .filter(|l| !l.is_empty() && !l.chars().all(|c| "─╌━═-_~ ".contains(c)))
-        .take(8)
-        .map(|l| cut(&l))
-        .collect();
+    let mut context = context_above(lines, q_at);
+    context.extend(context_of(&lines[q_at + 1..first]));
+    context.truncate(8);
     let cursor = at - first;
     let yes: Vec<usize> =
         labels.iter().enumerate().filter(|(_, l)| is_one_time_yes(l)).map(|(i, _)| i).collect();
@@ -797,7 +795,8 @@ fn read_arrow_menu(lines: &[&str], (first, end, at): (usize, usize, usize)) -> O
             label: label.clone(),
             detail: None,
             marked: yes.len() == 1 && yes[0] == i,
-            stops_asking: stops_asking(label),
+            // "This session only" to a trust question lasts, and stops no later ask.
+            stops_asking: if trust.is_some() { None } else { stops_asking(label) },
         })
         .collect();
     let text = cut(&text);
@@ -903,11 +902,12 @@ fn read_letter_menu(lines: &[&str], last_text: usize) -> Option<Question> {
 /// they name, when one is written out in full.
 fn trust_asked(above: &[&str], choices: &[(u32, String, usize)]) -> Option<(usize, Option<String>)> {
     // Its Yes may come first or after its No (Claude Code 2.1.332 puts "No, exit" first). Codex
-    // 0.178.0's Yes is "Trust and continue" and its No "Back to Agent Command Center".
+    // 0.178.0's Yes is "Trust and continue" and its No "Back to Agent Command Center"; Pi
+    // 1.11.0's five are three to trust and two that "Do not trust".
     let starts =
         |words: &[&str]| choices.iter().any(|c| words.iter().any(|w| c.1.to_lowercase().starts_with(w)));
-    let (yes, no) = (starts(&["yes", "trust"]), starts(&["no", "back"]));
-    if !yes || !no || choices.len() > 3 {
+    let (yes, no) = (starts(&["yes", "trust"]), starts(&["no", "back", "do not"]));
+    if !yes || !no || choices.len() > 5 {
         return None;
     }
     let at = above.iter().position(|l| {
@@ -1400,5 +1400,62 @@ mod tests {
         ] {
             assert!(button_question(line).is_none(), "{line}");
         }
+    }
+
+    /// Pi 1.11.0 asking what Lillignode's add-on asks, over its folder and usage lines.
+    const PI_ASKS: &str = "\
+ The heading of an earlier answer\n
+ $ rm old.txt
+────────────────────────────────────────────────────────────
+ rm old.txt
+\u{20}
+ This would delete something. Run it?
+
+ → No
+   Yes
+
+ ↑↓ navigate  enter select  escape/ctrl+c cancel
+
+────────────────────────────────────────────────────────────
+/home/me/work
+↑10 ↓2 0.0%/128k (auto)                    (madeup) made-up
+";
+
+    #[test]
+    fn pis_question_is_read_with_the_command_it_is_about() {
+        let q = read(PI_ASKS);
+        assert!(q.certain && q.by_arrows, "{q:?}");
+        assert_eq!(q.text, "This would delete something. Run it?");
+        assert_eq!(q.context, ["rm old.txt"], "nothing from the conversation above its rule");
+        assert_eq!(q.choices.iter().map(|c| c.label.as_str()).collect::<Vec<_>>(), ["No", "Yes"]);
+        assert_eq!(q.choices.iter().filter(|c| c.marked).map(|c| &*c.label).collect::<Vec<_>>(), ["Yes"]);
+        assert_eq!(q.choices[0].typed, [b"\r".to_vec()], "a stray Enter refuses");
+    }
+
+    #[test]
+    fn pis_trust_question_is_read_with_its_folder_and_its_five_answers() {
+        let q = read(
+            "\
+────────────────────────────────────────
+ Trust project folder?
+ /home/me/work
+
+ This allows pi to load .pi settings and resources, install missing project packages, and execute project extensions.
+
+ → Trust
+   Trust parent folder (/home/me)
+   Trust (this session only)
+   Do not trust
+   Do not trust (this session only)
+
+ ↑↓ navigate  enter select  escape/ctrl+c cancel
+
+────────────────────────────────────────
+",
+        );
+        assert!(q.certain, "{q:?}");
+        assert_eq!((q.about, q.folder.as_deref()), (Some(TRUST_FOLDER), Some("/home/me/work")));
+        assert_eq!(q.choices.len(), 5);
+        assert!(q.choices.iter().all(|c| !c.marked && c.stops_asking.is_none()), "{q:?}");
     }
 }
