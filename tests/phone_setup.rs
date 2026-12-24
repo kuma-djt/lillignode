@@ -41,13 +41,14 @@ fn phone(dir: &Scratch, told: &Arc<Mutex<Vec<Told>>>) -> Phone {
 /// A computer where Tailscale is as `so` says: over a new, signed-in one.
 fn stand(name: &str, so: Value) -> Stand {
     let dir = Scratch::new(name);
-    let built = std::env::current_exe().unwrap();
-    let example = if cfg!(windows) { "tailscale_standin.exe" } else { "tailscale_standin" };
-    let built = built.ancestors().nth(2).unwrap().join("examples").join(example);
-    assert!(
-        built.is_file(),
-        "build the examples first: `cargo build --examples`, or `cargo test` for everything"
-    );
+    let name = if cfg!(windows) { "tailscale_standin.exe" } else { "tailscale_standin" };
+    // Beside the tests' own folder, which is not at the same depth in every cargo.
+    let built = std::env::current_exe()
+        .unwrap()
+        .ancestors()
+        .map(|dir| dir.join("examples").join(name))
+        .find(|at| at.is_file())
+        .expect("build the examples first: `cargo build --examples`, or `cargo test` for everything");
     // A link where there are links: a program just copied can still be busy when it is first run.
     #[cfg(unix)]
     std::os::unix::fs::symlink(built, command(&dir)).unwrap();
