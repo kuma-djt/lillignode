@@ -674,6 +674,41 @@ pub fn pi_session(home: &Path, id: &str) -> Result<Session, String> {
     Ok(read)
 }
 
+/// Reads the Copilot CLI conversation `id` from the record Copilot CLI keeps of
+/// it, one event a line. Err says why there is nothing to read.
+pub fn copilot_session(home: &Path, id: &str) -> Result<Session, String> {
+    if !crate::workspace::is_conversation_id(id) {
+        return Err("Lillignode gave this Copilot CLI no conversation id".into());
+    }
+    let file = home.join("session-state").join(id).join("events.jsonl");
+    if file.metadata().is_ok_and(|m| m.len() > SESSION_MOST) {
+        return Err("Copilot CLI's record of this conversation is too long to read every few seconds".into());
+    }
+    let text = std::fs::read_to_string(file).map_err(|_| {
+        "Copilot CLI has written nothing for this conversation yet: it does after its first message"
+    })?;
+    let mut read = Session::default();
+    // Most of a record is words and what commands printed, passed over unread.
+    let figures = ["\"session.start\"", "\"session.model_change\"", "\"session.usage_record\""];
+    let lines = text.lines().filter(|l| figures.iter().any(|f| l.contains(f)));
+    for event in lines.filter_map(|l| serde_json::from_str::<Value>(l).ok()) {
+        let data = &event["data"];
+        let named = match event["type"].as_str() {
+            Some("session.start") => &data["selectedModel"],
+            Some("session.model_change") => &data["newModel"],
+            Some("session.usage_record") => {
+                // What it read from a cache is counted in its input.
+                let count = |of: &str| data["usage"][of].as_u64().unwrap_or(0);
+                read.tokens += count("inputTokens") + count("outputTokens");
+                continue;
+            }
+            _ => continue,
+        };
+        read.model = named.as_str().map(String::from).or(read.model);
+    }
+    Ok(read)
+}
+
 /// Reads what the add-on of an OpenCode seat keeps of its conversation
 /// (`src/opencode-add-on.js`). Err says why there is nothing to read.
 pub fn opencode_session(kit: &Path, seat: &SavedAgent) -> Result<Session, String> {
@@ -1091,6 +1126,7 @@ fn inventory_in(
                 Ok(named(s::antigravity_plugins(folder, own)))
             }
             ("plugins", Some(own)) if kind_name == "OpenCode" => Ok(named(s::opencode_plugins(folder, own))),
+            ("plugins", Some(own)) if kind_name == "Copilot CLI" => Ok(named(s::copilot_plugins(own))),
             ("plugins", Some(own)) => Ok(match kind_name {
                 "Codex" => s::codex_plugins(own),
                 _ => s::claude_plugins(own),
@@ -1116,6 +1152,7 @@ fn inventory_in(
                 ("Pi", Some(own)) => s::pi_servers(own, folder),
                 ("Antigravity", Some(own)) => s::antigravity_servers(own, folder),
                 ("OpenCode", Some(own)) => s::opencode_servers(own, folder),
+                ("Copilot CLI", Some(own)) => s::copilot_servers(own, folder),
                 _ => s::own_servers(kind_name, folder),
             }
             .map(|list| {
@@ -1709,6 +1746,29 @@ mod tests {
         assert_eq!((read.model.as_deref(), read.tokens), (Some("openrouter/qwen/coder"), 40));
         assert!(pi_session(&home, "../x").is_err(), "only an id Lillignode could have given");
         let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn a_copilots_model_and_tokens_are_read_from_its_own_record() {
+        let home = temp("copilot");
+        let id = "11111111-2222-4333-8444-555555555555";
+        assert!(copilot_session(&home, id).is_err(), "nothing written yet is Unknown, never zero");
+        assert!(copilot_session(&home, "../x").is_err());
+        let dir = home.join("session-state").join(id);
+        std::fs::create_dir_all(&dir).unwrap();
+        // As Copilot CLI 1.0.129 writes them.
+        let record = [
+            r#"{"type":"session.start","data":{"sessionId":"x","selectedModel":"first"}}"#,
+            r#"{"type":"session.model_change","data":{"newModel":"second","previousModel":"first"}}"#,
+            r#"{"type":"user.message","data":{"content":"\"session.model_change\" {\"newModel\":\"no\"}"}}"#,
+            r#"{"type":"session.usage_record","data":{"usage":{"model":"side","inputTokens":100,"outputTokens":10,"cacheReadTokens":30,"cacheWriteTokens":0}}}"#,
+            r#"{"type":"session.usage_record","data":{"usage":{"model":"second","inputTokens":200,"outputTokens":5,"cacheReadTokens":0,"cacheWriteTokens":0}}}"#,
+            r#"{"type":"session.usage_rec"#,
+        ];
+        std::fs::write(dir.join("events.jsonl"), record.join("\n")).unwrap();
+        let read = copilot_session(&home, id).unwrap();
+        assert_eq!((read.model.as_deref(), read.tokens), (Some("second"), 315));
+        let _ = std::fs::remove_dir_all(home);
     }
 
     #[test]

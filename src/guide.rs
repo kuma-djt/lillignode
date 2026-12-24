@@ -164,6 +164,23 @@ pub const AGENTS: &[GuideAgent] = &[
         check_installed: &["--version"],
         check_signed_in: Some(&["auth", "list", "--standalone"]),
     },
+    GuideAgent {
+        name: "Copilot CLI",
+        command: "copilot",
+        what: "GitHub's coding agent. It runs in your terminal as copilot.",
+        docs: "docs.github.com/copilot/how-tos/copilot-cli",
+        install_windows: &["npm install -g @github/copilot"],
+        install_unix: &["npm install -g @github/copilot"],
+        sign_in: &[
+            "Type copilot in a terminal, then /login. Your browser opens; sign in with your GitHub account.",
+        ],
+        // It has no command that says whether it is signed in, so signing in
+        // from the page could replace a sign-in that works.
+        sign_in_args: &[],
+        account: "a GitHub account with a Copilot plan",
+        check_installed: &["--version"],
+        check_signed_in: None,
+    },
 ];
 
 /// What a check found, in words a person reads.
@@ -331,7 +348,7 @@ mod tests {
 
     #[test]
     fn every_agent_has_every_step_and_none_asks_for_a_key_here() {
-        assert_eq!(AGENTS.len(), 6);
+        assert_eq!(AGENTS.len(), 7);
         for a in AGENTS {
             assert!(
                 !a.install_windows.is_empty() && !a.install_unix.is_empty() && !a.sign_in.is_empty(),

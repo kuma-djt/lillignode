@@ -327,8 +327,8 @@ fn kind_is_known(saved: &SavedAgent) -> bool {
     }
 }
 
-/// True for an option by which Claude Code, Pi, Antigravity or OpenCode would be told which
-/// conversation to use. Lillignode tells it that itself.
+/// True for an option by which Claude Code, Pi, Antigravity, OpenCode or Copilot CLI would be
+/// told which conversation to use. Lillignode tells it that itself.
 fn names_a_conversation(arg: &str) -> bool {
     let flag = arg.split('=').next().unwrap_or(arg);
     [
@@ -341,6 +341,7 @@ fn names_a_conversation(arg: &str) -> bool {
         "--fork",
         "--no-session",
         "--conversation",
+        "--connect",
     ]
     .contains(&flag)
 }
@@ -2095,7 +2096,7 @@ mod tests {
             }
             // Only `claude`, `pi` and `agy` are found, and the one program given by
             // a full path in the test of names.
-            if !["claude", "pi", "agy", "opencode"].contains(&&*spec.command)
+            if !["claude", "pi", "agy", "opencode", "copilot"].contains(&&*spec.command)
                 && !spec.command.ends_with("tell.cmd")
             {
                 return Err(StartError::CommandNotFound(spec.command.clone()));
@@ -3339,6 +3340,20 @@ mod tests {
             assert!(ws.kit_problems[0].1.contains("does not ask before it deletes or pushes"));
         }
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Copilot CLI begins and continues a conversation by the same option.
+    #[test]
+    fn a_copilot_goes_on_with_its_conversation_and_is_told_which_only_by_lillignode() {
+        let mut ws = Workspace::new(Fake::default(), SIZE);
+        let mut saved = agent("copilot", "web");
+        saved.conversation = Some(ID.into());
+        for how in [Conversation::New, Conversation::Continue] {
+            let (spec, _) = ws.spec_for(&mut saved.clone(), how).unwrap();
+            assert_eq!(spec.args, ["--session-id", ID]);
+        }
+        let typed = |arg: &str| ws.start_problem("copilot", &[arg.into()], AgentKind::Program);
+        assert!(typed("--resume=x").is_some() && typed("--connect").is_some() && typed("--yolo").is_none());
     }
 
     /// So does OpenCode: what has it ask is in the settings it is given for the run.

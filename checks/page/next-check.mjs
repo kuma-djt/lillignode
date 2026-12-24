@@ -95,7 +95,7 @@ writeFileSync(join(STATE, "teams.json"), JSON.stringify({ teams: [{ name: "Trio"
 // Lillignode asks each agent it finds whether it is signed in: a folder holding a real one is left off PATH.
 const folders = process.env.PATH.split(delimiter).filter(Boolean);
 const holds = (dir, name) => ["", ".exe", ".cmd", ".bat"].some((end) => existsSync(join(dir, name + end)));
-const env = { ...process.env, PATH: folders.filter((dir) => !["claude", "codex", "grok", "pi", "agy", "opencode"].some((name) => holds(dir, name))).join(delimiter) };
+const env = { ...process.env, PATH: folders.filter((dir) => !["claude", "codex", "grok", "pi", "agy", "opencode", "copilot"].some((name) => holds(dir, name))).join(delimiter) };
 const holder = spawn(join(BUILT, "examples", "page_hold" + EXT), [PROGRAM, ROOT], { env, stdio: ["pipe", "pipe", "inherit"] });
 let said = "";
 holder.stdout.on("data", (d) => { said += d; });
@@ -2513,7 +2513,7 @@ await test("setup: a Set up tile names its agent, says how to set it up, and Che
   const off = (first.tiles || []).find((k) => k.setup);
   if (!off) return [first.button && !first.error ? null : false, "no Set up tile: every agent Lillignode knows was found on this machine, so this cannot be checked here. " + JSON.stringify(first)];
   const name = off.text.replace(/Set up$/, "");
-  const command = { "Codex": "codex", "Grok Build": "grok", "Claude Code": "claude", "Pi": "pi", "Antigravity": "agy", "OpenCode": "opencode" }[name];
+  const command = { "Codex": "codex", "Grok Build": "grok", "Claude Code": "claude", "Pi": "pi", "Antigravity": "agy", "OpenCode": "opencode", "Copilot CLI": "copilot" }[name];
   if (!command) return [false, name + "'s command is missing from the list above"];
   // Check again reads this machine's own PATH afresh, so it would find, and ask, the real one.
   if (folders.some((dir) => holds(dir, command))) return [null, name + " is installed on this machine, so Check again would find the real one"];
@@ -2748,7 +2748,7 @@ await test("skillmake: a new skill is typed, reviewed as a whole file and made, 
   out.phoneMade = await pressFor("Make it", `!!document.querySelector('.pane .ptext')`) && existsSync(every); await pressFor("Undo", `!document.querySelector('.pane')`); out.everyGone = !existsSync(every);
   await backToPage();
   const good = out.empty.focus === "INPUT" && /\*$/.test(out.empty.where[0]) && (out.empty.where.length > 2 || out.empty.where[0] === "This project*") && out.empty.where.at(-1) === "Everywhere" && /letters, digits/.test(out.refused.why) && [out.kept, out.again].every((x) => x.name === "check-links" && x.says === says) && out.kept.focus === "TEXTAREA" && !out.kept.why
-    && /Make check-links/.test(out.card.card) && out.card.tag === "This project" && /next turn/.test(out.card.card) && /Grok Build reads this folder too/.test(out.card.card) && out.untouched
+    && /Make check-links/.test(out.card.card) && out.card.tag === "This project" && /next turn/.test(out.card.card) && /Grok Build and Copilot CLI read this folder too/.test(out.card.card) && out.untouched
     && out.made && out.file === '---\nname: check-links\ndescription: "Use before a release: check each link."\n---\n\n' + says && out.listed && out.undone && out.unlisted
     && out.phone.where.at(-1) === "Everywhere*" && out.phoneCard.tag === "Everywhere" && !out.phone.wide && !out.phoneCard.wide && out.phoneMade && out.everyGone;
   return [good, JSON.stringify(out)];

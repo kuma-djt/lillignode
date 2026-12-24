@@ -209,6 +209,7 @@ fn model_unread(e: &Entry) -> String {
         Some(Reader::AntigravityTranscript) => {
             "Antigravity names it on its own last line and, after its first answer, in its transcript".into()
         }
+        Some(Reader::CopilotRecord) => "Copilot CLI writes it down at its first message".into(),
         Some(Reader::OpenCodeAddOn) => {
             "OpenCode names it under its message box; it is known here after its first answer".into()
         }
@@ -2063,6 +2064,11 @@ impl<B: AgentBackend> Engine<B> {
                         .and_then(|s| s.model)
                         .map(|m| (m, "its transcript"))
                 }
+                (Some(Reader::CopilotRecord), Some(home)) => {
+                    let id = e.saved.conversation.as_deref().unwrap_or_default();
+                    let read = crate::hub::copilot_session(&home, id).ok();
+                    read.and_then(|s| s.model).map(|m| (m, "its record of this conversation"))
+                }
                 (Some(Reader::OpenCodeAddOn), _) => crate::hub::opencode_session(&hub.kit, &e.saved)
                     .ok()
                     .and_then(|s| s.model)
@@ -2104,6 +2110,10 @@ impl<B: AgentBackend> Engine<B> {
                     crate::hub::antigravity_conversation(&home, &e.saved, self.ws.shares_folder(e))
                         .and_then(|id| crate::hub::antigravity_session(&home, &id))
                         .map(|s| s.tokens)
+                }
+                (Some(Reader::CopilotRecord), Some(home)) => {
+                    let id = e.saved.conversation.as_deref().unwrap_or_default();
+                    crate::hub::copilot_session(&home, id).map(|s| s.tokens)
                 }
                 (Some(Reader::OpenCodeAddOn), _) => {
                     crate::hub::opencode_session(&hub.kit, &e.saved).map(|s| s.tokens)

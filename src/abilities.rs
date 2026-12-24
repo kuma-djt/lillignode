@@ -43,6 +43,8 @@ pub enum Reader {
     GrokSessions,
     /// Pi's own session files.
     PiSessions,
+    /// Copilot CLI's own record of a conversation.
+    CopilotRecord,
     /// Antigravity's own transcript of a conversation.
     AntigravityTranscript,
     /// The file Lillignode's add-on for OpenCode keeps a seat's figures in.
@@ -56,6 +58,7 @@ impl Reader {
             Reader::StatusLine => "its status line, in a seat Lillignode started",
             Reader::ClaudeRecord => "its own record of the conversation",
             Reader::CodexSessions | Reader::PiSessions => "its own session files",
+            Reader::CopilotRecord => "its own record of the conversation",
             Reader::AntigravityTranscript => "its own transcript of the conversation",
             Reader::OpenCodeAddOn => "Lillignode's add-on, in a seat Lillignode started",
             Reader::GrokLog => "its own log",
@@ -301,6 +304,38 @@ pub const OPENCODE: Kind = Kind {
     banner: false,
 };
 
+pub const COPILOT_CLI: Kind = Kind {
+    name: "Copilot CLI",
+    saved_as: None,
+    command: "copilot",
+    shape: "pentagon",
+    vendor: Some("GitHub"),
+    logs_turns: false,
+    questions: true,
+    model_at_start: Some("--model"),
+    model_names: &[],
+    // Its /model is a picker.
+    model_live: None,
+    // One option does both: it goes on with the conversation of that id, or begins it.
+    resume: Resume::Given { new: "--session-id", again: "--session-id" },
+    windows: None,
+    model_runs: Some(Reader::CopilotRecord),
+    tokens: Some(Reader::CopilotRecord),
+    per_use: &[],
+    home: Some(("COPILOT_HOME", ".copilot")),
+    inventory: &[
+        ("skills", Some("/skills")),
+        ("plugins", Some("/plugin")),
+        ("hooks", None),
+        ("tasks", None),
+        ("servers", Some("/mcp")),
+    ],
+    skill_mark: Some("/"),
+    settles_before_enter: false,
+    login: Some("/login"),
+    banner: false,
+};
+
 /// Any program Lillignode has no row for: nothing offered.
 pub const PROGRAM: Kind = Kind {
     name: "program",
@@ -327,7 +362,7 @@ pub const PROGRAM: Kind = Kind {
 };
 
 /// Every kind Lillignode has a row for.
-pub const KINDS: &[Kind] = &[CLAUDE_CODE, CODEX, GROK_BUILD, PI, ANTIGRAVITY, OPENCODE];
+pub const KINDS: &[Kind] = &[CLAUDE_CODE, CODEX, GROK_BUILD, PI, ANTIGRAVITY, OPENCODE, COPILOT_CLI];
 
 /// A kind of thing a program has none of its own of, and why: drawn as
 /// that, never as a gap in what Lillignode reads.
@@ -360,6 +395,22 @@ const KEPT_UNREAD: &[(&str, &str, &str)] = &[
     ),
     ("Antigravity", "plugins", "Antigravity also has plugins built into it. They are not in this list."),
     ("Antigravity", "tasks", "Antigravity can schedule work of its own, which Lillignode does not read."),
+    (
+        "Copilot CLI",
+        "skills",
+        "Copilot CLI also reads skills in ~/.agents/skills, those built into it, those its plugins bring, and those in folders you add. They are not in this list: /skills in its pane shows them all, and which are off.",
+    ),
+    (
+        "Copilot CLI",
+        "plugins",
+        "Copilot CLI also has plugins built into it. They are not in this list: /plugin in its pane shows them all.",
+    ),
+    ("Copilot CLI", "hooks", "Copilot CLI runs a project's hooks only once you trust the folder there."),
+    (
+        "Copilot CLI",
+        "tasks",
+        "Copilot CLI keeps the prompts it runs on a schedule (/every and /after) inside its conversation, which Lillignode does not read for them.",
+    ),
 ];
 
 /// The words a table of notes holds for one program's section, if any.
