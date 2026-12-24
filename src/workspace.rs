@@ -729,6 +729,11 @@ impl<B: AgentBackend> Workspace<B> {
         late
     }
 
+    /// Whether this start gave back an agent that was already running.
+    pub fn gave_back(&self, id: AgentId) -> bool {
+        self.backend.was_running(id)
+    }
+
     /// Hands a program to the backend, and keeps what its start says.
     fn start_spec(&mut self, saved: &mut SavedAgent, spec: &AgentSpec) -> Result<AgentId, StartError> {
         use crate::abilities::Reader;

@@ -544,6 +544,8 @@ const FOR_INFORMATION: &str = "[From Lillignode, for your information; this note
 /// Set between Lillignode's held notes and the person's message, so a note
 /// cannot be read as covering what the person asks.
 const PERSON_FOLLOWS: &str = "[End of Lillignode's note. The person's own message follows.]";
+/// The same before a hand-off, whose words are another agent's.
+const HAND_OFF_FOLLOWS: &str = "[End of Lillignode's note.]";
 
 /// How long the screen must be still after a paste before its Enter.
 const ENTER_SETTLED: std::time::Duration = std::time::Duration::from_millis(500);
@@ -1687,8 +1689,9 @@ impl<B: AgentBackend> Engine<B> {
                 .find(|e| e.key().number() == agent)
                 .map(Entry::label)
                 .unwrap_or_default();
-            if self.send_handoff(agent, &label, line).is_ok() {
-                typed_to.push(agent);
+            match self.send_handoff(agent, &label, line.clone()) {
+                Ok(_) => typed_to.push(agent),
+                Err(_) => keep.push((agent, line, at)),
             }
         }
         if let Some(notes) = self.notes.as_mut() {
@@ -3847,8 +3850,9 @@ impl<B: AgentBackend> Engine<B> {
             }
             _ => None,
         };
+        let follows = if self.handing { HAND_OFF_FOLLOWS } else { PERSON_FOLLOWS };
         let text = match &notes_held {
-            Some((lines, joint)) => format!("{}{joint}{PERSON_FOLLOWS}{joint}{text}", lines.join(joint)),
+            Some((lines, joint)) => format!("{}{joint}{follows}{joint}{text}", lines.join(joint)),
             None => text,
         };
         let typed = text.clone();
@@ -4294,7 +4298,8 @@ impl<B: AgentBackend> Engine<B> {
             || self.trust_sent.iter().any(|t| t.0 == agent)
             || self.trust_moving.iter().any(|t| t.agent == agent)
             || self.choice_moving.iter().any(|t| t.agent == agent)
-            || self.keys_later.iter().any(|k| k.0 == agent);
+            || self.keys_later.iter().any(|k| k.0 == agent)
+            || self.ws.has_draft(agent);
         if busy || !e.is_running() || would_answer(e, "") {
             return false;
         }
@@ -4321,7 +4326,8 @@ impl<B: AgentBackend> Engine<B> {
                 continue;
             }
             self.instructed.push((e.key(), id));
-            if let Some(words) = e.instructions().filter(|_| !e.begun()) {
+            // One given back still running was sent them when it first started.
+            if let Some(words) = e.instructions().filter(|_| !e.begun() && !self.ws.gave_back(id)) {
                 due.push((e.key(), words.to_string()));
             }
         }
@@ -4876,11 +4882,16 @@ mod tests {
         pub(super) sent: Sent,
         /// The options each start was given, in order.
         pub(super) started: std::rc::Rc<std::cell::RefCell<Vec<Vec<String>>>>,
+        /// Every agent asked for is given back still running.
+        pub(super) back: bool,
     }
 
     pub(super) type Sent = std::rc::Rc<std::cell::RefCell<Vec<(u32, String)>>>;
 
     impl AgentBackend for Fake {
+        fn was_running(&self, _: AgentId) -> bool {
+            self.back
+        }
         fn start(&mut self, spec: &AgentSpec, _: Size) -> Result<AgentId, StartError> {
             self.started.borrow_mut().push(spec.args.clone());
             self.next += 1;
@@ -6632,6 +6643,54 @@ mod tests {
         let _ = std::fs::remove_dir_all(work);
     }
 
+    /// One given back still running had them when it first started; and one the person is typing into
+    /// is not sent them until that line is sent.
+    #[test]
+    fn standing_instructions_are_not_sent_again_to_one_still_running_nor_into_a_line_being_typed() {
+        let work = std::env::temp_dir().join(format!("lillignode-given-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&work).unwrap();
+        for (back, typing) in [(true, false), (false, true), (false, false)] {
+            let mut first = Workspace::new(Fake::default(), Size { rows: 24, cols: 80 });
+            first.start_new("claude", Vec::new(), AgentKind::ClaudeCode, work.clone()).unwrap();
+            let mut saved = first.to_saved();
+            saved.agents[0].other.insert("instructions".into(), "Answer in French.".into());
+            saved.agents[0].conversation = None;
+            let fake = Fake { back, ..Fake::default() };
+            let sent = fake.sent.clone();
+            let mut ws = Workspace::new(fake, Size { rows: 24, cols: 80 });
+            ws.restore(saved);
+            let mut e = Engine::new(ws);
+            e.settle();
+            e.ws.handle(AgentEvent::Output(AgentId(1), b"\x1b[?2004h\x1b]7501;state=idle\x1b\\> ".to_vec()));
+            if typing {
+                e.ws.send_to_focused(b"half a thou");
+            }
+            e.settle();
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            e.settle();
+            let typed: String = got(&sent).into_iter().map(|(_, s)| s).collect();
+            assert_eq!(typed.contains("French"), !back && !typing, "back {back}, typing {typing}: {typed:?}");
+        }
+        let _ = std::fs::remove_dir_all(work);
+    }
+
+    /// A note that could not be typed, since a question came up on that screen, waits its turn again.
+    #[test]
+    fn a_note_that_could_not_be_typed_is_kept() {
+        let (mut e, sent) = engine_and_sent(&["state=idle"]);
+        e.tell_senders();
+        e.ws.handle(AgentEvent::Output(
+            AgentId(1),
+            b"\x1b[2J\x1b[HDo you want to proceed?\r\n\xe2\x9d\xaf 1. Yes\r\n  2. No\r\n".to_vec(),
+        ));
+        let now = std::time::Instant::now();
+        let agent = key(&e, 0).number();
+        e.notes.as_mut().unwrap().waiting.push((agent, "the note".into(), now));
+        e.tend_notes(now);
+        assert!(got(&sent).is_empty(), "not into its question");
+        assert_eq!(e.notes.as_ref().unwrap().waiting.len(), 1, "kept");
+    }
+
     #[test]
     fn a_line_from_the_page_is_not_entered_into_an_agent_that_is_asking() {
         // A menu the agent waits on, its question too far above to read: as a folder trust question.
@@ -8309,6 +8368,24 @@ mod crew_tests {
         e.crew_ask(&work(&root), false).unwrap();
         let free = propose(&mut e, &root, "b", "a", "Do: fix what the review found", 4).unwrap();
         assert!(passed(&e, &free.id), "at once again");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A hand-off that goes with a held note is another agent's words: the note's end does not say the
+    /// person's follow.
+    #[test]
+    fn a_note_before_a_hand_off_does_not_call_it_the_persons_message() {
+        let (mut e, sent, root) = crew_of(&["a", "b"], Some(Bounds::default()));
+        e.tend_crew();
+        e.start_new("c", Vec::new(), AgentKind::Program, root.join("work")).unwrap();
+        e.tend_crew();
+        e.tend_notes(Instant::now());
+        e.tend_notes(Instant::now());
+        let card = propose(&mut e, &root, "a", "b", "Do: write the parser tests", 1).unwrap();
+        assert!(passed(&e, &card.id));
+        let to_b = typed_to(&sent, 2).join("\n");
+        assert!(to_b.contains("joined the crew") && to_b.contains("[End of Lillignode's note.]"), "{to_b}");
+        assert!(!to_b.contains("person's own message"), "{to_b}");
         let _ = std::fs::remove_dir_all(root);
     }
 

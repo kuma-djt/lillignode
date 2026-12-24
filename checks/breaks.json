@@ -112,6 +112,30 @@
     "run": "cargo test --locked --lib nothing_is_written_to_the_settings_of_every_project"
   },
   {
+    "proves": "standing_instructions_are_not_sent_again_to_one_still_running_nor_into_a_line_being_typed",
+    "file": "src/engine.rs",
+    "find": "!e.begun() && !self.ws.gave_back(id)",
+    "with": "!e.begun()",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib standing_instructions_are_not_sent_again_to_one_still_running_nor_into_a_line_being_typed"
+  },
+  {
+    "proves": "a_note_that_could_not_be_typed_is_kept",
+    "file": "src/engine.rs",
+    "find": "Err(_) => keep.push((agent, line, at)),",
+    "with": "Err(_) => {}",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_note_that_could_not_be_typed_is_kept"
+  },
+  {
+    "proves": "a_note_before_a_hand_off_does_not_call_it_the_persons_message",
+    "file": "src/engine.rs",
+    "find": "let follows = if self.handing {",
+    "with": "let follows = if false {",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_note_before_a_hand_off_does_not_call_it_the_persons_message"
+  },
+  {
     "proves": "a_renamed_agent_is_called_by_its_new_name_everywhere_and_its_old_name_still_reaches_it",
     "file": "src/workspace.rs",
     "find": "|| self.was_called(candidate, &shown, None)",
@@ -126,6 +150,14 @@
     "with": "let now: Option<&str> = None;",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib a_renamed_seat_is_still_proven_under_its_old_name"
+  },
+  {
+    "proves": "standing_instructions_are_not_sent_again_to_one_still_running_nor_into_a_line_being_typed",
+    "file": "src/engine.rs",
+    "find": "|| self.keys_later.iter().any(|k| k.0 == agent)\n            || self.ws.has_draft(agent);",
+    "with": "|| self.keys_later.iter().any(|k| k.0 == agent);",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib standing_instructions_are_not_sent_again_to_one_still_running_nor_into_a_line_being_typed"
   },
   {
     "proves": "each_agent_is_attached_for_its_run_and_a_persons_file_is_never_overwritten",
