@@ -302,5 +302,13 @@
     "with": "if (false) add(",
     "build": "cargo build --release --locked",
     "run": "node checks/page/next-check.mjs target/break keeper"
+  },
+  {
+    "proves": "off:",
+    "file": "src/next.js",
+    "find": "turnedOff = true; // from the press",
+    "with": "// from the press",
+    "build": "cargo build --release --locked",
+    "run": "node checks/page/next-check.mjs target/break off:"
   }
 ]
