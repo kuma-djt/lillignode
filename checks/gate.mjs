@@ -37,9 +37,10 @@ function waits() {
 
 // A check that looks for a part of the page the page no longer has checks nothing, and passes or fails
 // for no reason. Every part a browser check names by its id must still be in the page's own files.
+// So must the line each entry of breaks.json takes out.
 function stale() {
   const page = readdirSync(join(ROOT, "src")).filter((f) => /\.(js|html|css|rs)$/.test(f)).map((f) => read("src/" + f)).join("\n");
-  const wrong = [];
+  const wrong = json("breaks.json").filter((b) => !once(b, unix(read(b.file)))).map(outOfDate);
   for (const file of readdirSync(join(ROOT, "checks/page")).filter((f) => f.endsWith(".mjs"))) {
     const text = read("checks/page/" + file);
     const ids = new Set([...text.matchAll(/getElementById\(['"]([\w-]+)['"]\)|querySelector(?:All)?\(['"`]#([\w-]+)/g)].map((m) => m[1] || m[2]));
@@ -70,14 +71,19 @@ function changed(base) {
   return [...names];
 }
 
+// Windows checks files out with its own line endings, and a line to take out may be more than one.
+const unix = (text) => text.replaceAll("\r\n", "\n");
+const once = (b, text) => text.split(b.find).length === 2;
+const outOfDate = (b) => `${b.proves}: its line is not in ${b.file} exactly once, so breaks.json is out of date.`;
+
 // A check that cannot fail proves nothing. Each entry names a check, the one line its fix lives on, and
 // that line broken. The line is broken, the program is built, the check is run, and it must fail.
 function breaks(only) {
   const wrong = [];
   for (const b of json("breaks.json").filter((x) => !only || x.proves === only)) {
-    const whole = read(b.file);
-    if (whole.split(b.find).length !== 2) { wrong.push(`${b.proves}: its line is not in ${b.file} exactly once, so breaks.json is out of date.`); continue; }
-    writeFileSync(join(ROOT, b.file), whole.replace(b.find, () => b.with));
+    const whole = read(b.file), text = unix(whole);
+    if (!once(b, text)) { wrong.push(outOfDate(b)); continue; }
+    writeFileSync(join(ROOT, b.file), text.replace(b.find, () => b.with));
     // It must still build: a check that fails because nothing compiled has shown nothing.
     const ran = (command) => spawnSync(command, { cwd: ROOT, shell: true, stdio: "ignore" }).status === 0;
     let built, passed;

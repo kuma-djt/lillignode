@@ -57,9 +57,9 @@
   },
   {
     "proves": "atonce",
-    "file": "src/crew_talk.rs",
-    "find": "            auto: true,",
-    "with": "            auto: false,",
+    "file": "src/engine.rs",
+    "find": "if asks_first || crate::crew_talk::needs_the_person(&card.words).is_some() {",
+    "with": "if true || asks_first {",
     "build": "cargo build --release --locked",
     "run": "node checks/page/next-check.mjs target/break atonce"
   },
@@ -154,8 +154,8 @@
   {
     "proves": "a_finished_records_file_is_opened_only_inside_its_agents_folder_and_never_a_program",
     "file": "src/engine.rs",
-    "find": "folder.extension().is_some() || folder.join(\"Contents\").exists()",
-    "with": "folder.as_os_str().is_empty()",
+    "find": "ending.is_some_and(|c| !c.is_ascii_digit()) || folder.join(\"Contents\").exists()",
+    "with": "ending.is_none() && folder.as_os_str().is_empty()",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib a_finished_records_file_is_opened_only_inside_its_agents_folder_and_never_a_program"
   },
