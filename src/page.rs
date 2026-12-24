@@ -306,6 +306,20 @@ pub struct Ways {
     /// A skill's file, opened from the hub, and, where the page may send,
     /// edited and copied (`skill_files::answer`).
     pub skills: Option<SkillDoor>,
+    /// Setting a phone up to use this page, and the phones using it now.
+    pub phone: Option<Phoning>,
+}
+
+/// What the page asks of phone access: an action and what goes with it (a
+/// name or a PIN); what comes back is the whole picture or a refusal.
+pub type AskPhone = Arc<dyn Fn(&str, &str) -> Result<serde_json::Value, String> + Send + Sync>;
+
+/// Phone access, and whether it is on with how many phones let in now. The
+/// second is said with every state, so that a phone is never in unseen.
+#[derive(Clone)]
+pub struct Phoning {
+    pub ask: AskPhone,
+    pub visits: Arc<dyn Fn() -> (bool, usize) + Send + Sync>,
 }
 
 /// An agent's kind and folder, and what the hub asks of one of its skills.
@@ -466,6 +480,7 @@ impl From<Option<Typing>> for Ways {
             projects: None,
             about: None,
             skills: None,
+            phone: None,
         }
     }
 }
@@ -646,6 +661,12 @@ impl Served {
         format!("http://127.0.0.1:{}/{}/", self.address.port(), word_now(&self.word))
     }
 
+    /// The page's port, and the word in its address whenever that is asked for.
+    pub fn place(&self) -> crate::phone_door::PageAt {
+        let (port, word) = (self.address.port(), self.word.clone());
+        Arc::new(move || (port, word_now(&word)))
+    }
+
     /// Make a new word and answer only under it from now on: the address
     /// before stops working at once, for pages already open too. The new
     /// word is kept for the next start; returns why, if it could not be.
@@ -708,6 +729,7 @@ struct Serving {
     about: Option<About>,
     hub: bool,
     skills: Option<SkillDoor>,
+    phone: Option<Phoning>,
     /// True while a folder dialog is open: one at a time.
     choosing: AtomicBool,
     /// Agents' pictures, from the `faces` folder beside the workspace.
@@ -831,6 +853,7 @@ pub fn serve(
         about,
         hub,
         skills,
+        phone,
     } = ways.into();
     let sends = typing.is_some()
         || acting.is_some()
@@ -887,6 +910,7 @@ pub fn serve(
         about,
         hub,
         skills,
+        phone,
         choosing: AtomicBool::new(false),
         faces: Mutex::new(crate::faces::Faces::beside(folder)),
     });
@@ -1213,6 +1237,9 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
         {
             return take_set_up(stream, &request.body, setup, token);
         }
+        if let (Some(token), Some("phone"), Some(phone)) = (token, rest, &serving.phone) {
+            return take_phone(stream, &request.body, phone, token);
+        }
         if let (Some(token), Some("signin"), Some(signing_in)) = (token, rest, &serving.signing_in) {
             return take_sign_in(stream, &request.body, signing_in, token);
         }
@@ -1311,15 +1338,7 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
                 }
             }
             let tokens = serving.tokens(token);
-            state_once(
-                stream,
-                latest.map(|(_, published)| published),
-                agent,
-                &request.query,
-                tokens,
-                serving.notify,
-                &serving.faces,
-            )
+            state_once(stream, latest.map(|(_, published)| published), agent, &request.query, tokens, serving)
         }
         "stream" => stream_states(stream, serving, &word, &request.query),
         // An agent's About page: what it can call and the files it reads, read only.
@@ -1380,6 +1399,13 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
                 Err(why) => refuse(stream, "404 Not Found", &why),
             }
         }
+        // Phone access: where setting it up stands. Read only; acting is a POST.
+        "phone" if serving.phone.is_some() => {
+            match (serving.phone.as_ref().expect("checked").ask)("status", "") {
+                Ok(v) => send(stream, "200 OK", "application/json", &v.to_string()),
+                Err(why) => refuse(stream, "404 Not Found", &why),
+            }
+        }
         // The saved teams, read again at each request, and, where the
         // settings allow starting one from here, the token a start carries.
         "teams" => {
@@ -1407,6 +1433,7 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
             shown["starting"] = json!(serving.starting.as_ref().and(token));
             shown["turning_off"] = json!(serving.turning_off.as_ref().and(token));
             shown["signing_in"] = json!(serving.signing_in.as_ref().and(token));
+            shown["phone"] = json!(serving.phone.as_ref().and(token));
             shown["connector"] = json!(serving.connector);
             // Lillignode's own connector tools, listed once on the ? page.
             shown["connector_tools"] = if serving.connector {
@@ -1808,6 +1835,29 @@ fn take_set_up(stream: &TcpStream, body: &[u8], setup: &SettingUp, token: &str) 
     }
 }
 
+/// What the page sends for phone access, and nothing else.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PhoneBody {
+    token: String,
+    action: String,
+    #[serde(default)]
+    value: String,
+}
+
+fn take_phone(stream: &TcpStream, body: &[u8], phone: &Phoning, token: &str) -> std::io::Result<()> {
+    let Ok(sent) = serde_json::from_slice::<PhoneBody>(body) else {
+        return refuse(stream, "400 Bad Request", "The request could not be read.");
+    };
+    if !same(&sent.token, token) {
+        return refuse(stream, "403 Forbidden", STALE);
+    }
+    match (phone.ask)(&sent.action, &sent.value) {
+        Ok(v) => send(stream, "200 OK", "application/json", &v.to_string()),
+        Err(why) => refuse(stream, "409 Conflict", &why),
+    }
+}
+
 /// Signing in to an agent, asked with the same three things as setting one
 /// up. Says back where the sign-in stands, or why nothing was started.
 fn take_sign_in(stream: &TcpStream, body: &[u8], signing_in: &SigningIn, token: &str) -> std::io::Result<()> {
@@ -2033,8 +2083,7 @@ fn state_once(
     agent: Option<u64>,
     query: &str,
     tokens: Tokens,
-    notify: bool,
-    faces: &Mutex<crate::faces::Faces>,
+    serving: &Serving,
 ) -> std::io::Result<()> {
     {
         match published {
@@ -2042,7 +2091,7 @@ fn state_once(
                 let after = after_in(query, &published);
                 let body = json!({
                     "at": millis(published.state.taken_at),
-                    "state": state_json(&published, agent, after, tokens, notify, faces),
+                    "state": state_json(&published, agent, after, tokens, serving),
                 });
                 send(stream, "200 OK", "application/json", &body.to_string())
             }
@@ -2087,7 +2136,7 @@ fn stream_states(mut stream: &TcpStream, serving: &Serving, word: &str, query: &
                 count = newer;
                 let at = millis(published.state.taken_at);
                 let from = after.unwrap_or_else(|| after_in(query, &published));
-                let mut state = state_json(&published, agent, from, tokens, serving.notify, &serving.faces);
+                let mut state = state_json(&published, agent, from, tokens, serving);
                 waiting =
                     hold_history(&mut state, &mut history_sent, Instant::now()).then(|| published.clone());
                 after = Some(from.max(published.state.as_of));
@@ -2131,14 +2180,13 @@ fn state_json(
     agent: Option<u64>,
     after: u64,
     tokens: Tokens,
-    notify: bool,
-    faces: &Mutex<crate::faces::Faces>,
+    serving: &Serving,
 ) -> Value {
     let state = &published.state;
     // The folder is read with no lock held, so a slow file holds up no
     // other request.
-    crate::faces::refresh(faces);
-    let faces = faces.lock().unwrap_or_else(|p| p.into_inner());
+    crate::faces::refresh(&serving.faces);
+    let faces = serving.faces.lock().unwrap_or_else(|p| p.into_inner());
     let agents: Vec<Value> = state
         .agents
         .iter()
@@ -2185,7 +2233,9 @@ fn state_json(
         "helper": state.helper.as_ref().map(|(name, stopped)| json!({ "name": name, "stopped": stopped })),
         // The page may offer its reader a notification when an agent comes
         // to need them: only where the settings say so.
-        "notify": notify,
+        "notify": serving.notify,
+        // Whether phones are let in, and how many are in now.
+        "phone": serving.phone.as_ref().map(|phone| (phone.visits)()).map(|(on, visits)| json!({ "on": on, "visits": visits })),
         "taken_at": millis(state.taken_at),
         // The hand-offs, where the settings allow them, with the token their
         // buttons must carry.
@@ -3652,6 +3702,7 @@ mod tests {
                 projects: None,
                 about: None,
                 skills: None,
+                phone: None,
                 hub: false,
             },
         )
@@ -3839,6 +3890,7 @@ mod tests {
                         projects: None,
                         about: None,
                         skills: None,
+                        phone: None,
                         hub: false,
                     },
                 )

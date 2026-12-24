@@ -9,12 +9,14 @@
 import { execFileSync, spawn } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { createServer } from "node:net";
+import { createServer as web, request } from "node:http";
+import { createServer as secure } from "node:https";
+import { connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const { chromium } = createRequire(import.meta.url)("playwright");
+const { chromium, devices } = createRequire(import.meta.url)("playwright");
 const EXT = process.platform === "win32" ? ".exe" : "";
 const repo = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const source = process.env.FRESH;
@@ -42,6 +44,10 @@ writeFileSync(at("state", "workspace.json"), JSON.stringify({ version: 1, focuse
   agent("reader", "docs", ["echo"], { kind: "codex" }),
 ] }));
 writeFileSync(at("state", "teams.json"), JSON.stringify({ teams: [{ name: "Pair", agents: [["first", "echo"], ["second", "claude-trust"]].map(([n, mode]) => agent(n, "work", [mode])) }] }));
+// A stand-in for Tailscale, on PATH like the real one. What is so of it is in the file beside it.
+copyFileSync(join(built, "examples", "tailscale_standin" + EXT), at("bin", "tailscale" + EXT));
+const tailscale = (so) => writeFileSync(at("bin", "tailscale.json"), JSON.stringify({ name: "desktop-1a2b3c", person: "me@example.com", ...so }));
+tailscale({ state: "NeedsLogin" });
 // Claude Code is signed in on this computer. Codex is not, until its own sign-in is let through.
 writeFileSync(at("bin", "claude.sign-in"), '{"loggedIn": true, "authMethod": "claude.ai"}');
 writeFileSync(at("bin", "codex.sign-in"), "Not logged in");
@@ -51,7 +57,7 @@ const own = "not-a-real-codex-home"; // where page_hold points Codex's settings
 for (const [d, name] of [["docs/.agents/skills/rules", "page-rules"], [own + "/skills/tidy", "tidy"], [own + "/skills/asleep", "asleep"]]) { mkdirSync(at(d), { recursive: true }); writeFileSync(at(d, "SKILL.md"), `---\nname: ${name}\ndescription: x\n---\n`); }
 writeFileSync(at(own, "config.toml"), `[[skills.config]]\nname = "asleep"\nenabled = false\n\n[mcp_servers.issues]\ncommand = "none"\n`);
 // The agents' real programs are left off PATH, and their settings folder is a throwaway one.
-const env = { ...process.env, CLAUDE_CONFIG_DIR: at("claude"), PATH: ["/usr/bin", "/bin", ...(EXT ? process.env.PATH.split(delimiter) : [])].join(delimiter) };
+const env = { ...process.env, CLAUDE_CONFIG_DIR: at("claude"), PATH: [at("bin"), "/usr/bin", "/bin", ...(EXT ? process.env.PATH.split(delimiter) : [])].join(delimiter) };
 const holder = spawn(join(built, "examples", "page_hold" + EXT), [at("bin", "lillignode" + EXT), root], { env, stdio: ["pipe", "pipe", "inherit"] });
 let printed = "";
 holder.stdout.on("data", (d) => { printed += d; });
@@ -126,6 +132,23 @@ const raise = (seat, card) => execFileSync(join(built, "lillignode" + EXT), ["co
 ].map((l) => JSON.stringify(l) + "\n").join("") });
 // Clicks the plan open or closed. The checks of the agents' own panes run without it.
 const plan = async (page) => { await planButton(page).click(); await settled(page); };
+// A phone's browser, and the secure address in front of `door`: what Tailscale does there is done here, with a certificate made for this run.
+async function byPhone(door) {
+  const host = "my-computer.tail1.ts.net", [key, cert] = [at("key.pem"), at("cert.pem")];
+  execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=" + host, "-keyout", key, "-out", cert], { stdio: "ignore" });
+  const front = secure({ key: readFileSync(key), cert: readFileSync(cert) }, (asked, answer) => {
+    const on = request(door + asked.url, { method: asked.method, headers: { ...asked.headers, "tailscale-user-login": "me@example.com" } }, (said) => { answer.writeHead(said.statusCode, said.headers); said.on("error", () => answer.destroy()); said.pipe(answer); });
+    on.on("error", () => (answer.headersSent ? answer.destroy() : answer.writeHead(502).end())); asked.pipe(on); answer.on("close", () => on.destroy());
+  });
+  await new Promise((done) => front.listen(0, "127.0.0.1", done));
+  // The name leads here whatever the browser is after, so nothing of this leaves the computer.
+  const way = web().on("connect", (_, from) => { const to = connect(front.address().port, "127.0.0.1", () => { from.write("HTTP/1.1 200 OK\r\n\r\n"); from.pipe(to).pipe(from); }); to.on("error", () => from.destroy()); from.on("error", () => to.destroy()); });
+  await new Promise((done) => way.listen(0, "127.0.0.1", done));
+  const phone = await chromium.launch({ proxy: { server: "http://127.0.0.1:" + way.address().port } });
+  const page = await (await phone.newContext({ ...devices["iPhone 13"], ignoreHTTPSErrors: true })).newPage();
+  page.setDefaultTimeout(15000); await page.goto("https://" + host + "/");
+  return { page, close: async () => { await phone.close(); front.closeAllConnections(); front.close(); way.close(); } };
+}
 const shot = (page, name) => page.screenshot({ path: join(pictures, name + ".png") });
 const near = (a, b, by = 2) => Math.abs(a - b) <= by;
 // Takes the pane by its header and moves it over a point of the work area, given as parts of it.
@@ -709,6 +732,41 @@ const checks = {
     const back = await p.locator("text=Back to your agents").count(), off = await p.locator('.maker [type="submit"]').isDisabled();
     await p.context().close();
     return [back === 0 && off, "Home stands alone, and Start is off: " + off];
+  },
+  // A phone is set up from the page, one step at a time and at the person's own pace: the page goes on by itself
+  // when the outside part is done, reads out what is refused, and ends a visit and the whole way in.
+  async phone() {
+    const p = await open(), out = {}, press = (name) => p.getByRole("button", { name, exact: true }).click();
+    const stepIs = (words) => p.waitForSelector(`.phone li.now:has(h2:has-text("${words}"))`, { timeout: 15000 });
+    await ready(p); await p.click('[aria-label="Home"]'); await press("Use Lillignode from your phone");
+    await stepIs("Sign in"); await press("Sign in");
+    out.signIn = await p.getByRole("link", { name: "Open Tailscale's sign-in page" }).getAttribute("href");
+    tailscale({ state: "Running" }); await stepIs("Name this computer");
+    out.list = /public list/.test(await p.locator(".phone li.now").innerText()); await settled(p); await shot(p, "phone-name");
+    await press("Use this name"); await stepIs("Pick a PIN");
+    await p.fill('.phone input[type="password"]', "123456"); await press("Turn on phone access"); out.easy = await p.locator('.phone [role="alert"]').innerText();
+    await p.fill('.phone input[type="password"]', "402917"); await press("Turn on phone access"); await stepIs("Allow the secure address");
+    out.allow = await p.getByRole("link", { name: "Open Tailscale's page" }).getAttribute("href");
+    const so = { state: "Running", name: "my-computer", https: true };
+    tailscale(so); await stepIs("Connect your phone"); await p.waitForSelector('.phone .code[aria-label*="App Store"]'); await settled(p); await shot(p, "phone-app");
+    out.untold = await p.evaluate(() => fetch("phone", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: "made up", action: "end-visits" }) }).then((r) => r.status));
+    tailscale({ ...so, phone: "iOS" }); await p.waitForSelector('.phone .code[aria-label*="https://my-computer.tail1.ts.net/"]', { timeout: 15000 });
+    // The phone: a browser at the secure address, which here is this check's own, passed on as Tailscale does it.
+    const phone = await byPhone(readFileSync(at("bin", "tailscale.serving"), "utf8").split(" ")[2]), far = phone.page;
+    await far.fill("input", "111111"); await far.keyboard.press("Enter"); await far.waitForSelector("text=not right"); out.wrong = await far.locator(".rail").count();
+    await far.fill("input", "402917"); await far.keyboard.press("Enter"); await far.waitForSelector(".pane .line"); out.agents = await far.locator("[data-agent]").count();
+    await settled(far); await shot(far, "phone-itself");
+    await far.click('[aria-label="Home"]'); await far.waitForSelector(".maker"); out.own = await far.getByText("Phone access is on").count();
+    await p.waitForSelector("text=1 phone visit is open."); await settled(p); await shot(p, "phone-in");
+    await press("Close"); out.line = await p.waitForSelector(".bar:has-text('A phone is using this page.')").then(() => true);
+    await press("See or end it"); await press("End every phone visit"); await p.waitForSelector("text=No phone is in now.");
+    out.ended = await far.waitForSelector(".bar[role=alert]").then(() => true); await far.reload(); out.asked = await far.locator("input").count();
+    await press("Turn off phone access"); await p.waitForSelector(".phone section", { state: "detached" });
+    out.off = (await far.reload()).status();
+    await phone.close(); await p.context().close();
+    // The two refusals, of the easy PIN and of the made-up token, are not faults.
+    for (const code of ["409", "403"]) { const no = errors.findIndex((e) => e.includes(code)); if (no >= 0) errors.splice(no, 1); }
+    return [out.signIn.startsWith("https://login.tailscale.com/") && out.list && /too easy/.test(out.easy) && out.allow.startsWith("https://login.tailscale.com/") && out.untold === 403 && out.wrong === 0 && out.agents === 6 && out.own === 0 && out.line && out.ended && out.asked === 1 && out.off === 403, JSON.stringify(out)];
   },
   async quiet() { return [errors.length === 0, errors.length ? errors.join(" | ") : "no error in the browser's console"]; },
 };

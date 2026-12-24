@@ -80,7 +80,7 @@ function Member({ one, lead, canLead, change, first, drop }) {
 }
 
 // Home: one box that says what to build, where, and who does it; under it the projects and the saved setups.
-export const Home = memo(({ source, state, lost, open, started, back, setUp }) => {
+export const Home = memo(({ source, state, lost, open, started, back, setUp, byPhone }) => {
   const [teams, read] = useTeams(source);
   const [{ words, place: chosen, crew: picked, helps }, setForm] = useState(kept);
   const [sheet, setSheet] = useState(null), [check, setCheck] = useState(null), [own, setOwn] = useState(() => new Set());
@@ -174,6 +174,7 @@ export const Home = memo(({ source, state, lost, open, started, back, setUp }) =
         {list.length > 0 && <section aria-label="Projects"><h2>Projects</h2><div className="tiles">{list.map((p) => <Tile key={p.key} p={p} open={open} add={() => { form({ place: { how: "project", key: p.key } }); box.current.focus(); }} can={!!token} />)}</div></section>}
         {teams && teams.teams.length > 0 && <section aria-label="Saved setups"><h2>Saved setups</h2>{teams.teams.map((t) => <Saved key={t.name} team={t} token={token} state={state} go={go} use={() => { setCrew(crewFrom(t, state)); box.current.focus(); }} />)}</section>}
         {teams && teams.problem && <p className="note">{teams.problem}</p>}
+        {byPhone && <button type="button" className="btn sec" onClick={byPhone}>{state.phone.on ? "Phone access is on" : "Use Lillignode from your phone"}</button>}
         {back && <button type="button" className="btn qui" onClick={back}>Back to your agents</button>}
       </div>
     </div>

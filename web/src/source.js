@@ -102,6 +102,9 @@ export function lillignode() {
     // Installing a program with its maker's own line: without `action`, where that stands; else "run", "stop" or
     // "check". Answers what it printed and its `state`, or {problem}.
     setup: (token, agent, action) => ask("setup" + (action ? "" : "?agent=" + encodeURIComponent(agent)), action && { token, agent, action }),
+    // Using this page from a phone: without `action`, where setting that up stands; else one step of it, with the
+    // name or PIN it needs. Answers the whole picture, or {problem} with no `step`.
+    phone: (token, action, value = "") => ask("phone", action && { token, action, value }),
     // One skill's text, and what can be done to it (docs/page-interface.md).
     skill: (agent, id) => ask("skill?agent=" + agent + "&id=" + id),
     skillDo: (what) => (now.state.typing ? ask("skill", { token: now.state.typing, ...what }) : Promise.resolve({ problem: "This page may not change files, so nothing was changed. \"page_can_type\" is off in Lillignode's settings." })),

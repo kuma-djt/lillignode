@@ -30,6 +30,7 @@ The page lives at `http://127.0.0.1:<port>/<word>/`. The word is new at each sta
 | `skill` | one skill, opened to read |
 | `setup` | where setting up one agent stands |
 | `tabs` | the order of the hub's tabs |
+| `phone` | where setting a phone up stands, when `page_phone` is on; see "A phone" |
 
 ## The state
 
@@ -54,6 +55,8 @@ The page lives at `http://127.0.0.1:<port>/<word>/`. The word is new at each sta
 | `helper` | the helper that the settings name, `name` and `stopped`, or null |
 | `name`, `stopped` | the helper's name, and why it stopped |
 | `notify` | whether the page may offer notifications |
+| `phone` | phone access, or null where `page_phone` is off: `on`, and how many `visits` are open now |
+| `on`, `visits` | the two of them |
 | `handoffs` | the hand-offs, or null where the settings turn them off: `token`, `cards`, `crew` |
 | `token`, `cards` | the token hand-off buttons carry, and the cards; see "Hand-offs" |
 | `crew`, `lead` | each agent's label and whether it is its crew's lead |
@@ -279,7 +282,7 @@ The Board (`GET board`) answers `{board, adapter, acting_off}`; the two tables a
 | `agents`, `label`, `runs`, `folder`, `folder_path` | in a team, each agent; outside it, each program Lillignode knows, with the next row |
 | `found`, `sign_in`, `plan`, `signing_in`, `own_screen`, `what`, `install`, `docs` | whether the program is installed, how it is signed in and on what plan, where a sign-in from here stands, whether it signs in on its own screen only, and how to get it |
 | `problem` | why the teams could not be read |
-| `starting`, `turning_off`, `signing_in` | a token when that may be done from here, or null |
+| `starting`, `turning_off`, `signing_in`, `phone` | a token when that may be done from here, or null |
 | `connector`, `connector_tools`, `tell_sender`, `untied` | whether agents have the crew's tools, which, whether a sender hears back, and why messages are not tied to agents |
 | `projects`, `projects_folder`, `trust_new_folders`, `browse` | the projects known, where new ones go, whether their folders are trusted, and whether a folder can be picked in the system's own dialog |
 | `about` | whether About is offered |
@@ -323,6 +326,33 @@ The Board (`GET board`) answers `{board, adapter, acting_off}`; the two tables a
 | `to_kind`, `path`, `tag`, `files` | for which agent, where it goes, and what is copied |
 | `asks`, `taken`, `reads_it`, `takes_effect` | what the user must agree to first, whether the name is taken, whether that agent already reads it, and when it takes effect |
 
+## A phone
+
+With `page_phone` on, a phone reaches this page through Tailscale and a door of Lillignode's own that asks for a PIN. The phone gets the same page and the same data. It may send `send`, `act`, `start`, `project`, `handoff`, `seat`, `skill`, `attach` and `tabs`; everything else, and `GET phone`, is refused there and is done at the computer.
+
+<!-- names: keys src/phone_setup.rs fn picture -->
+
+| Phone field | What it is |
+| --- | --- |
+| `step` | the step it stands at (next table) |
+| `on`, `visits`, `shut_for` | whether phones are let in, how many visits are open, and for how many minutes no new one is let in after five wrong PINs |
+| `system`, `install` | this computer's system, and Tailscale's own install line where there is one |
+| `denied`, `allow` | whether Tailscale takes orders only from an administrator, and the line that changes it |
+| `name`, `address`, `other_port` | this computer's name in Tailscale, the address for the phone, and whether it is not the usual one because that was in use |
+| `signing_in`, `sign_in_at`, `approve_at`, `consent_at` | whether a sign-in is going on, and Tailscale's own pages: for it, for approving this computer, and for allowing the secure address |
+| `phone` | whether a phone is on the same Tailscale account; null when Tailscale does not say |
+| `app_code`, `open_code` | codes for a phone's camera, each `{size, path}`: Tailscale in the App Store, and the address |
+| `problem` | what went wrong, in words, or null |
+
+<!-- names: says src/phone_setup.rs fn picture -->
+
+| Step | What it is |
+| --- | --- |
+| `get`, `open` | Tailscale is not installed, or does not answer |
+| `sign-in`, `connect`, `approve` | not signed in, signed in but off, or waiting for its admin |
+| `name`, `pin` | the name to agree to, then the PIN to pick |
+| `opening`, `secure`, `phone` | asking for the secure address, waiting for the user to allow it, or ready for the phone |
+
 ## The page: sending
 
 Each is a POST of JSON with the page's own Origin and the token named above. An unknown field is refused. Most answer `{outcome, words}`: `sent`, `ask` (say `words`, then send again with `agreed`), or `refused`.
@@ -339,6 +369,7 @@ Each is a POST of JSON with the page's own Origin and the token named above. An 
 | `seat` | change one agent: its name, its instructions, its crew's lead, or taking it out; the same body as `handoff` |
 | `setup`, `signin` | install or sign in an agent, with the program's own commands |
 | `skill`, `tabs` | work on a skill; keep the order of the tabs |
+| `phone` | one step of setting a phone up, or ending its visits; answers what `GET phone` does, or a refusal in words |
 | `off` | turn Lillignode off |
 
 <!-- names: fields src/page.rs struct SendBody -->
@@ -422,6 +453,20 @@ Each is a POST of JSON with the page's own Origin and the token named above. An 
 | `setup` action | What it is |
 | --- | --- |
 | `status`, `run`, `stop`, `check` | where it stands, run the next step, stop it, or look for the program again |
+
+<!-- names: fields src/page.rs struct PhoneBody -->
+
+| `phone` | What it is |
+| --- | --- |
+| `token`, `action`, `value` | the token, a word from the next table, and the name or PIN it needs |
+
+<!-- names: words src/phone_setup.rs fn handle -->
+
+| `phone` action | What it is |
+| --- | --- |
+| `status`, `check` | where it stands; look for Tailscale again |
+| `sign-in`, `name` | sign this computer in to Tailscale, or turn it on; agree to its name, or give another |
+| `turn-on`, `turn-off`, `end-visits` | let phones in with this PIN (a new one ends every visit), close the way in, or only end the visits |
 
 <!-- names: fields src/page.rs struct ProjectBody + fields src/page.rs struct FolderBody + fields src/page.rs struct OffBody + fields src/page.rs struct Tabs -->
 

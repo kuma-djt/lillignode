@@ -23,6 +23,7 @@ Only the latest release and the `main` branch. There are no back-ported fixes.
 - Typing or a paste reaching an agent, or being submitted to it, when the user did not intend it.
 - Lillignode reading, writing or starting something outside what the README says it touches.
 - Text from an agent's output or from a file Lillignode reads (a saved workspace, a settings file, a Claude Code conversation record) being able to draw over Lillignode's own screen, run a command, or name a file it should not.
+- Anyone reaching the page through phone access without both your Tailscale sign-in and your PIN, or a phone doing something the README says is done only at the computer.
 - A key, token or conversation content ending up on disk or leaving the machine through Lillignode.
 - The Windows packaging script accepting a file that is not the pinned, Microsoft-signed one.
 

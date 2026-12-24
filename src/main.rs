@@ -37,6 +37,8 @@ enum Msg {
     TurnOff(page::TurnOff),
     /// Something done to a hand-off on the page.
     Handed(page::Handed),
+    /// A phone was let in, or too many wrong PINs shut the door to new ones.
+    Phone(lillignode::phone_door::Told),
 }
 
 impl From<AgentEvent> for Msg {
@@ -83,6 +85,9 @@ On with the page unless you set them to false:
   \"page_can_start\"  start projects and saved setups from the page
   \"page_can_sign_in\"  a button that starts an agent's own sign-in, in your
                     browser (on where the page can start agents)
+  \"page_phone\"      a button that sets your phone up to use the page, through
+                    Tailscale; no phone is let in until you do (on where the
+                    page can start agents)
   \"page_can_turn_off\"  a button that stops every agent and Lillignode, after
                     asking (on where the page can type)
   \"page_settings\"   show the tool servers each agent of yours has (read only)
@@ -704,6 +709,16 @@ fn main() -> ExitCode {
     } else {
         (page::SignIns::default(), None)
     };
+    // Using the page from a phone: nothing runs or listens until the person sets one up.
+    let phone = app.config.page_phone.then(|| {
+        let tx = tx.clone();
+        std::sync::Arc::new(lillignode::phone_setup::Phone::new(
+            lillignode::phone_setup::find,
+            page_folder.as_deref(),
+            app.config.withheld_from_agents(),
+            move |told| drop(tx.send(Msg::Phone(told))),
+        ))
+    });
     let publisher = app.config.page.then(snapshot::channel).and_then(|(publisher, reader)| {
         let typing = app.config.page_can_type.then(|| {
             let tx = tx.clone();
@@ -758,6 +773,13 @@ fn main() -> ExitCode {
             pass
         });
         let ways = page::Ways {
+            phone: phone.clone().map(|phone| page::Phoning {
+                visits: {
+                    let phone = phone.clone();
+                    std::sync::Arc::new(move || phone.visits())
+                },
+                ask: std::sync::Arc::new(move |action: &str, value: &str| phone.handle(action, value)),
+            }),
             seating,
             typing,
             acting,
@@ -891,6 +913,9 @@ fn main() -> ExitCode {
         };
         match page::serve(reader, app.config.page_port, page_folder.as_deref(), ways) {
             Ok(served) => {
+                if let Some(phone) = &phone {
+                    phone.begin(served.place());
+                }
                 app.page_serving(served);
                 Some(publisher)
             }
@@ -1032,6 +1057,7 @@ fn main() -> ExitCode {
                     let (outcome, words) = app.turn_off_from_page(&ask.run);
                     let _ = ask.answer.send(page::TypedAnswer { outcome, words });
                 }
+                Msg::Phone(told) => app.phone_told(told),
                 Msg::Handed(handed) if handed.asked.elapsed() > page::ANSWER_WITHIN => {}
                 Msg::Handed(handed) => {
                     let (outcome, words) = app.handed_from_page(&handed);
@@ -1085,6 +1111,10 @@ fn main() -> ExitCode {
     // A sign-in nobody finished does not go on waiting without Lillignode.
     if let Some(sign_ins) = &page_sign_ins {
         sign_ins.close();
+    }
+    // Nor does a phone's way in.
+    if let Some(phone) = &phone {
+        phone.close();
     }
     // The Board's adapter ends with Lillignode; anything still inside its
     // ten seconds to undo is not sent.
@@ -1165,6 +1195,7 @@ mod tests {
             "page_can_act",
             "page_can_start",
             "page_can_sign_in",
+            "page_phone",
             "page_settings",
             "tell_sender",
             "crew_talk",

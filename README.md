@@ -201,6 +201,7 @@ With no settings file, Lillignode also serves a page for a browser on this machi
 | Turning Lillignode off from the page | `"page_can_turn_off": false` |
 | Starting projects, agents and saved setups from the page | `"page_can_start": false` |
 | Signing in to an agent from the page | `"page_can_sign_in": false` |
+| The button that sets your phone up (no phone is let in until you do) | `"page_phone": false` |
 | Each agent's tool servers, shown read only | `"page_settings": false` |
 | Hand-offs between agents, on your approval | `"handoffs": false` |
 | The connector: tools each agent gets to list its crew and propose hand-offs | `"connector": false` |
@@ -223,8 +224,20 @@ Acting on a Board's cards, notifications, telling an agent what became of its ha
 - **Read only, if you say so.** With `"page_can_type": false` the page can ask Lillignode for nothing and type nothing. Choosing an agent on the page changes only what the page shows.
 - **It says how fresh it is.** The header says when the page last heard from Lillignode, and says so plainly when it has lost contact; what is on the page then is marked as old, and it keeps trying.
 - **The header** is the name, one dot with when Lillignode was last heard, how many cards wait on the Board, and `?`. What the page can do (read, type, act, start teams, a helper) is said in a note on the first visit, kept in your browser so it is said once, and behind `?` after that.
+- **From your phone, away from the computer** (with `"page_look": "react"`): Home has a **Use Lillignode from your phone** button. It takes you through it one step at a time: Tailscale on this computer, a name for the computer, a PIN, and two codes for the phone's camera. See [From your phone](#from-your-phone-you-set-it-up-page_phone-false-takes-the-button-away).
 - **On a phone** the page is one thing at a time: the agents, one agent (its terminal above, the message box at the bottom), or the Board. Tabs at the bottom switch between Agents and the Board, with the count of cards to act on beside "Board".
 - **Who can read it.** It listens on this machine only, never on the network, and on Windows no other program may listen on its port beside it, and answers only at its address with the word: anything else gets nothing of the page. Anyone with the address can read every agent's name, folder, status and screen; a page on another web site cannot. It is the one way an agent's screen leaves Lillignode's own window; `"page": false` turns it off. The word is in your browser's history and in a file of yours, so a program running as you can find it. A page left open while Lillignode is closed keeps asking for its address: a program on this machine that took the port meanwhile would be told the word. If you think it has got out, the menu key, then `w`.
+
+### From your phone (you set it up; `"page_phone": false` takes the button away)
+
+Your phone reaches this computer through [Tailscale](https://tailscale.com), a private network between your own devices, made by a separate company. Its free plan is for non-commercial use. With `"page_look": "react"`, Home has **Use Lillignode from your phone**, which takes you through it: get Tailscale and sign in, agree to a name for this computer, pick a PIN, allow a secure address, then scan two codes with the phone, one for Tailscale's app and one for Lillignode. A step that is done already is passed over.
+
+- **Who can come in.** Only a device signed in to your own Tailscale account, and only with the PIN (6 to 12 digits). Five wrong PINs stop new visits for 15 minutes, then for longer each time, up to a day. **Whoever has both can tell your agents to do anything on this computer.**
+- **You see it.** Lillignode's window says when a phone is let in, and the page on the computer says so while it is. **End every phone visit** ends them at once, open pages too. A visit also ends after 30 minutes without a press, and after 12 hours.
+- **What a phone cannot do.** Sign an agent in, set an agent up, open a folder window, turn Lillignode off, or change phone access. Those are done at the computer.
+- **It works while Lillignode runs and the computer is awake.** Closing Lillignode closes the way in, and the next start opens it again until you press **Turn off phone access**. If Lillignode is killed on macOS, Tailscale can go on answering at that address, with nothing behind it, until its own command is stopped.
+- **The computer's name goes on a public list.** A secure address needs a certificate, and every certificate's name is public. Pick a name that says nothing about you.
+- **Tailscale stays Tailscale's.** Lillignode runs its command for each step you press, never sees your password, keeps no account name, and leaves alone anything it already shares. Turning phone access off does not remove Tailscale.
 
 ### Typing to an agent from the page (on with the page; `"page_can_type": false` turns it off)
 
@@ -358,7 +371,7 @@ The first screen, before any agent is open, has the gnome at the top, then lower
 
 The page's look is `"next"`, the 0.4 page with projects and crews. `"page_look"` can name the 0.3 page instead: `"cards"`, `"soft"`, `"bold"` or `"plain"`. Those are the 0.3 page, without the 0.4 Home and its projects.
 
-All are optional, and a change takes effect the next time Lillignode is started. `billing` does nothing without `cost`, and `cost_warning_tokens` without it is reported as a mistake; so is turning on `page_can_type`, `page_can_act`, `page_can_start`, `page_can_sign_in`, `page_can_turn_off`, `page_notify` or `board_adapter`, or setting `page_port`, with `"page": false`; and `handoffs` on with typing off, `connector` on with hand-offs off, or `crew_talk` on with the connector off. `helper`, `claude_background` and `keep_running` do not need the page. A Lillignode older than the page does not know `"page"` and treats it as a mistake in the file.
+All are optional, and a change takes effect the next time Lillignode is started. `billing` does nothing without `cost`, and `cost_warning_tokens` without it is reported as a mistake; so is turning on `page_can_type`, `page_can_act`, `page_can_start`, `page_can_sign_in`, `page_phone`, `page_can_turn_off`, `page_notify` or `board_adapter`, or setting `page_port`, with `"page": false`; and `handoffs` on with typing off, `connector` on with hand-offs off, or `crew_talk` on with the connector off. `helper`, `claude_background` and `keep_running` do not need the page. A Lillignode older than the page does not know `"page"` and treats it as a mistake in the file.
 
 **The file is strict.** One mistake in it and none of it is used: every setting is at its default until it is fixed. Lillignode changes the file only to keep where new projects go, when you choose it, and leaves the rest of the file as you wrote it. It tells you when it starts, beginning with how to fix it ("To fix your settings file: ...") and naming the line and column where it can.
 
@@ -614,7 +627,8 @@ These are known and not yet fixed. Please do not report them as security problem
 - It saves which agents are open, their folders, and their conversation ids. It never saves what an agent printed.
 - Only if you switch cost on, it reads Claude Code's own record of each conversation it started, read-only, and keeps only the token counts and the model name.
 - It does not change Claude Code's settings.
-- Only if you switch the page on, it listens on this machine (127.0.0.1) and shows agents' status and screens to a browser here that has its address. It opens no port otherwise. While the page only shows, it keeps one small file of its own, the word in that address; while it can type, act or start teams, the word is new each start and kept nowhere. Only if you also switch typing on can text be sent to an agent from the page, and only with starting on can the page start a saved team.
+- Only if you switch the page on, it listens on this machine (127.0.0.1) and shows agents' status and screens to a browser here that has its address. It opens no port otherwise, except for a phone you set up (next line). While the page only shows, it keeps one small file of its own, the word in that address; while it can type, act or start teams, the word is new each start and kept nowhere. Only if you also switch typing on can text be sent to an agent from the page, and only with starting on can the page start a saved team.
+- Only if you turn phone access on, a second port of this machine alone asks for your PIN and passes a phone on to the page, and Tailscale's own program makes that port reachable from devices signed in to your Tailscale account. `phone.json` beside the workspace keeps that it is on and a salted hash of the PIN, never the PIN.
 - It keeps `teams.json` beside the workspace once you save a team; with acting on, the Board's outbox (`board-outbox.jsonl`) and what waits (`board-sent.json`), both readable by you alone.
 - It reads pictures from a `faces` folder beside the workspace only if you make one.
 - Only if you switch `handoffs` on, it reads proposals from a `handoffs` folder beside the workspace, and types the words of a card you approved into the agent it names.

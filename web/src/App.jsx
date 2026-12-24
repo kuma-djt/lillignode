@@ -4,6 +4,7 @@ import { Home } from "./Home.jsx";
 import { agentPanes, boxes, close, half, held, idOf, keepLayout, LEAST, leaves, makeRoom, MOST, MOST_PANES, PLAN, put, readLayout, setShare, showIn, sideAt, SIDES, withPlan } from "./layout.js";
 import { draftFor } from "./Message.jsx";
 import { Pane, Tool } from "./Pane.jsx";
+import { ON_A_PHONE, Phone } from "./Phone.jsx";
 import { Plan } from "./Plan.jsx";
 import { needing, progress } from "./progress.js";
 import { Rail } from "./Rail.jsx";
@@ -22,7 +23,7 @@ function glide(el, was) {
 }
 
 const WORDS = { left: "the left", right: "the right", top: "the top", bottom: "the bottom" };
-const HOME = { home: true };
+const HOME = { home: true }, BY_PHONE = { phone: true };
 const GAP = 8, LEAST_WIDE = 260, LEAST_HIGH = 170, WINDOW_EDGE = 40;
 const middle = (r) => [r.left + r.width / 2, r.top + r.height / 2];
 const css = ({ x, y, w, h }) => ({ left: `calc(${x * 100}% + ${GAP / 2}px)`, top: `calc(${y * 100}% + ${GAP / 2}px)`, width: `calc(${w * 100}% - ${GAP}px)`, height: `calc(${h * 100}% - ${GAP}px)` });
@@ -190,6 +191,7 @@ export function App({ source }) {
   const foldPlan = useCallback(() => change({ planFolded: !now.current.layout.planFolded }), [change]);
   const goHome = useCallback(() => setOver(HOME), []);
   const setUp = useCallback((kind) => setOver({ setup: true, kind }), []);
+  const byPhone = useCallback(() => setOver(BY_PHONE), []);
   const leave = useCallback(() => setOver(null), []);
   const does = useMemo(() => ({
     room: (pane) => { const made = makeRoom(now.current.tree, pane); setFront(made.pane); change({ tree: made.tree }); },
@@ -281,7 +283,9 @@ export function App({ source }) {
         <main>
           {lostAt !== null && <p className="bar" role="alert">Lost contact with Lillignode. This is what it last showed. Trying again every two seconds.</p>}
           {note && <p className="bar" role="status">{note}<button type="button" className="btn qui" onClick={() => setNote("")}>OK</button></p>}
-          {layer === HOME && <Home source={source} state={state} lost={lostAt !== null} open={show} started={started} back={agents.length ? leave : null} setUp={setUp} />}
+          {state && state.phone && state.phone.visits > 0 && !ON_A_PHONE && layer !== BY_PHONE && <p className="bar" role="status">A phone is using this page.<button type="button" className="btn qui" onClick={byPhone}>See or end it</button></p>}
+          {layer === HOME && <Home source={source} state={state} lost={lostAt !== null} open={show} started={started} back={agents.length ? leave : null} setUp={setUp} byPhone={state.phone && !ON_A_PHONE ? byPhone : null} />}
+          {layer === BY_PHONE && <Phone source={source} close={leave} />}
           {layer && layer.setup && <Setup key={layer.kind} source={source} state={state} lost={lostAt !== null} kind={layer.kind} open={show} close={leave} />}
           <div inert={!!layer} className={"area" + (many ? " many" : "")} ref={area}>
             {places.map((p) => <Place key={p.id} {...p} />)}

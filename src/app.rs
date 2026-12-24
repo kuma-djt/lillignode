@@ -1239,6 +1239,18 @@ impl<B: AgentBackend> App<B> {
         self.notice = Some(format!("From the page: {words}"));
     }
 
+    /// What happened at the door a phone comes through, said in the bar: a
+    /// phone that was let in is never a surprise.
+    pub fn phone_told(&mut self, told: crate::phone_door::Told) {
+        use crate::phone_door::Told;
+        self.notice = Some(match told {
+            Told::LetIn => "A phone was let in with your PIN. Not yours? End its visit on the page.".to_string(),
+            Told::Shut(minutes) => format!(
+                "Five wrong PINs from a phone. No new phone is let in for {minutes} minutes. Nothing was changed."
+            ),
+        });
+    }
+
     /// The first screen is shown: with no agents, and at every start until
     /// Enter or Tab goes to the agents or a new one starts.
     pub fn on_home(&self) -> bool {
@@ -10037,5 +10049,15 @@ Cost",
         let text = app.status_report_text();
         assert!(text.contains("Lillignode reads cost only for Claude Code."), "{text}");
         assert_eq!(app.engine.ws.focused().unwrap().cost(), Cost::Unknown(WhyNot::NotClaudeCode));
+    }
+
+    #[test]
+    fn a_phone_let_in_or_kept_out_is_said_in_the_window() {
+        use crate::phone_door::Told;
+        let mut app = app_with_claude_agents(1);
+        app.phone_told(Told::LetIn);
+        assert!(app.notice.as_deref().unwrap().starts_with("A phone was let in with your PIN."));
+        app.phone_told(Told::Shut(15));
+        assert!(app.notice.as_deref().unwrap().contains("for 15 minutes"));
     }
 }
