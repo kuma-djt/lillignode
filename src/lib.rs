@@ -28,6 +28,8 @@ pub mod lead_gnomes;
 pub mod local;
 pub mod look;
 pub mod page;
+pub mod phone_door;
+pub mod phone_setup;
 pub mod private;
 pub mod projects;
 pub mod question;

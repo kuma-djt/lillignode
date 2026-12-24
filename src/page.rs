@@ -1140,7 +1140,7 @@ fn refuse(stream: &TcpStream, status: &str, why: &str) -> std::io::Result<()> {
 /// Closed with bytes still unread, the connection is reset, and the asker
 /// can lose the answer already written. So: say nothing more, then read
 /// and drop what is left, at most a little and for at most a moment.
-fn close_unread(mut stream: &TcpStream) {
+pub(crate) fn close_unread(mut stream: &TcpStream) {
     const MOST: usize = 4 * MAX_BODY;
     let _ = stream.shutdown(std::net::Shutdown::Write);
     let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
@@ -1165,7 +1165,7 @@ const NOTHING: &str =
 
 /// True when `given` is `wanted`, compared so that how long it takes says
 /// nothing about how much of it was right.
-fn same(given: &str, wanted: &str) -> bool {
+pub(crate) fn same(given: &str, wanted: &str) -> bool {
     given.len() == wanted.len() && given.bytes().zip(wanted.bytes()).fold(0u8, |d, (a, b)| d | (a ^ b)) == 0
 }
 

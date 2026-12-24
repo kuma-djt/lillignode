@@ -10,6 +10,8 @@ Lillignode sends nothing about you or your use anywhere: no telemetry, no crash 
 |---|---|---|
 | `src/page.rs` | `listen_alone` | The page listens on 127.0.0.1 only, at `page_port` (7501 unless set). Only with `"page": true`. |
 | `src/page.rs` | `TcpListener::bind` | The same listener, on systems other than Windows (Windows uses its own call to keep the port to itself). |
+| `src/phone_door.rs` | `listen_alone` | The door a phone comes through listens on 127.0.0.1 only, on a port the system picks. Only while phone access is on, which you turn on from the page. Tailscale, not Lillignode, is what a phone reaches. |
+| `src/phone_door.rs` | `TcpStream::connect` | What a phone asked, passed on to Lillignode's own page on 127.0.0.1. |
 
 The background host (`"keep_running": true`) and its window talk over a named pipe on Windows and a local socket on macOS and Linux, which are not network connections.
 
@@ -26,7 +28,10 @@ Lillignode starts these programs; what they do on the network is their own, unde
 - **The guided setup's checks** (`claude --version`, `claude auth status`, `codex --version`, `codex login status`, `grok version`, `grok models`, `pi --version`, `pi --offline --list-models`, `agy --version`, `agy login --status`, `agy models`), only when you press `c` there. A sign-in status command may ask its own service.
 - **The page's look at who is signed in** (`claude auth status`, `codex login status`, `grok models`, `pi --offline --list-models`, `agy login --status`, and `agy models` once it is signed in), while the page is open.
 - **An agent's own sign-in** (`claude auth login`, `codex login`, `grok login --oauth`, `agy login`), only when you press Sign in on the page. It opens its maker's page in your browser and talks to that service itself. `"page_can_sign_in": false` turns it off.
+- **Tailscale's own command**, only for using Lillignode from a phone. `tailscale status --json` runs while that screen is open and while phone access is on. `tailscale up`, `tailscale set --hostname=` and `tailscale serve` run when you press the button for each; `serve` runs again by itself when Lillignode starts, while phone access stays on. Tailscale is a separate program with its own account and its own network use. `"page_phone": false` turns all of it off.
 
 <!-- The check reads these lines; keep their form: file, then call. -->
 <!-- allow: src/page.rs listen_alone -->
 <!-- allow: src/page.rs TcpListener::bind -->
+<!-- allow: src/phone_door.rs listen_alone -->
+<!-- allow: src/phone_door.rs TcpStream::connect -->

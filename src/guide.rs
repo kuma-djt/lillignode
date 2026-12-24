@@ -180,14 +180,21 @@ pub(crate) fn ask(
     withheld: &[String],
     within: Duration,
 ) -> Result<(bool, String), String> {
-    use std::io::Read;
     let mut cmd = Command::new(program);
     crate::private::as_an_agent(&mut cmd, withheld);
-    cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.args(args);
     let home = crate::agent_settings::home();
     if home.is_dir() {
         cmd.current_dir(home);
     }
+    answered(cmd, within)
+}
+
+/// Runs a command that only answers a question, with no window and nothing
+/// typed into it: whether it ended well, and what it printed.
+pub(crate) fn answered(mut cmd: Command, within: Duration) -> Result<(bool, String), String> {
+    use std::io::Read;
+    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;

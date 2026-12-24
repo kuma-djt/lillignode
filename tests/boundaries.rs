@@ -36,6 +36,7 @@ const ENGINE: &[&str] = &[
     "question",
     "lead_gnomes",
     "local",
+    "phone_setup",
     "remote",
     "seat_key",
     "setup",
@@ -56,7 +57,8 @@ const FACE: &[&str] = &["app", "desktop", "fit", "input", "keys", "look", "main"
 
 /// Reads the engine's published copies and nothing else: the page, and
 /// the Board it reads from a file.
-const READER: &[&str] = &["adapter", "attached", "board", "faces", "page", "private", "projects", "teams"];
+const READER: &[&str] =
+    &["adapter", "attached", "board", "faces", "page", "phone_door", "private", "projects", "teams"];
 
 /// What a reader may not name outside its tests: the engine and what it
 /// holds, the running agents, the saved workspace, the terminal face, and
