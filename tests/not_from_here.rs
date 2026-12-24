@@ -76,7 +76,7 @@ mod a_launcher {
         let (tx, rx) = std::sync::mpsc::channel::<AgentEvent>();
         let mut agents = lillignode::local::LocalAgents::new(tx);
         let folder = file.parent().unwrap().to_path_buf();
-        let spec = AgentSpec { command: file.display().to_string(), args: vec![], folder };
+        let spec = AgentSpec { command: file.display().to_string(), args: vec![], folder, env: vec![] };
         let id = agents.start(&spec, Size { rows: 24, cols: 80 }).unwrap();
         let mut term = lillignode::terminal::Terminal::new(24, 80);
         let end = Instant::now() + Duration::from_secs(15);

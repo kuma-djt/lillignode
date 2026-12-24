@@ -45,6 +45,8 @@ pub enum Reader {
     PiSessions,
     /// Antigravity's own transcript of a conversation.
     AntigravityTranscript,
+    /// The file Lillignode's add-on for OpenCode keeps a seat's figures in.
+    OpenCodeAddOn,
 }
 
 impl Reader {
@@ -55,6 +57,7 @@ impl Reader {
             Reader::ClaudeRecord => "its own record of the conversation",
             Reader::CodexSessions | Reader::PiSessions => "its own session files",
             Reader::AntigravityTranscript => "its own transcript of the conversation",
+            Reader::OpenCodeAddOn => "Lillignode's add-on, in a seat Lillignode started",
             Reader::GrokLog => "its own log",
             Reader::GrokSessions => "its own usage file or log for the conversation",
         }
@@ -271,6 +274,33 @@ pub const ANTIGRAVITY: Kind = Kind {
     banner: false,
 };
 
+pub const OPENCODE: Kind = Kind {
+    name: "OpenCode",
+    saved_as: None,
+    command: "opencode",
+    shape: "square",
+    // Its models come from whichever services the person signed in to.
+    vendor: None,
+    logs_turns: false,
+    questions: true,
+    // Its screen takes no model as an option, and its /models is a picker.
+    model_at_start: None,
+    model_names: &[],
+    model_live: None,
+    // One option does both: it goes on with the conversation of that id, or begins it.
+    resume: Resume::Given { new: "--session", again: "--session" },
+    windows: None,
+    model_runs: Some(Reader::OpenCodeAddOn),
+    tokens: Some(Reader::OpenCodeAddOn),
+    per_use: &[],
+    home: Some(("OPENCODE_CONFIG_DIR", ".config/opencode")),
+    inventory: &[("skills", Some("/skills")), ("plugins", None), ("servers", Some("/mcps"))],
+    skill_mark: Some("/"),
+    settles_before_enter: false,
+    login: Some("/connect"),
+    banner: false,
+};
+
 /// Any program Lillignode has no row for: nothing offered.
 pub const PROGRAM: Kind = Kind {
     name: "program",
@@ -297,13 +327,15 @@ pub const PROGRAM: Kind = Kind {
 };
 
 /// Every kind Lillignode has a row for.
-pub const KINDS: &[Kind] = &[CLAUDE_CODE, CODEX, GROK_BUILD, PI, ANTIGRAVITY];
+pub const KINDS: &[Kind] = &[CLAUDE_CODE, CODEX, GROK_BUILD, PI, ANTIGRAVITY, OPENCODE];
 
 /// A kind of thing a program has none of its own of, and why: drawn as
 /// that, never as a gap in what Lillignode reads.
 const NONE_OF_ITS_OWN: &[(&str, &str, &str)] = &[
     ("Codex", "tasks", "Codex's command line has no scheduled tasks of its own: the ChatGPT app runs them."),
     ("Pi", "tasks", "Pi has no scheduled tasks of its own."),
+    ("OpenCode", "tasks", "OpenCode has no scheduled tasks of its own."),
+    ("OpenCode", "hooks", "OpenCode has no hooks of its own: its plugins do that work."),
     ("Pi", "hooks", "Pi has no hooks of its own: its plugins, which it calls extensions, do that work."),
 ];
 
@@ -320,6 +352,11 @@ const KEPT_UNREAD: &[(&str, &str, &str)] = &[
         "Antigravity",
         "skills",
         "Antigravity also reads skills built into it, those its plugins bring, and those in other folders of its own and in ~/.agents/skills. They are not in this list: /skills in its pane shows them all.",
+    ),
+    (
+        "OpenCode",
+        "skills",
+        "OpenCode also reads skills in .claude/skills and .agents/skills folders, those built into it, and those its settings name. They are not in this list: /skills in its pane shows them all.",
     ),
     ("Antigravity", "plugins", "Antigravity also has plugins built into it. They are not in this list."),
     ("Antigravity", "tasks", "Antigravity can schedule work of its own, which Lillignode does not read."),
@@ -389,6 +426,15 @@ pub fn read_as(kind: AgentKind, command: &str) -> &'static Kind {
     by_file.unwrap_or_else(|| of(kind, command))
 }
 
+/// Said where an OpenCode ends with an error: OpenCode 1 does not know what
+/// it is started with, and ends at once.
+pub const NEEDS_OPENCODE_2: &str = "Lillignode needs OpenCode 2: opencode --version says which this is.";
+
+/// A conversation's id as OpenCode takes one: its own ids begin with "ses_".
+pub fn opencode_id(id: &str) -> String {
+    format!("ses_{}", id.replace('-', ""))
+}
+
 impl Kind {
     /// Whether it is given a conversation id when it begins.
     pub fn keeps_conversations(&self) -> bool {
@@ -398,10 +444,11 @@ impl Kind {
     /// What to add to its options to begin the conversation `id` or to
     /// continue it: (before its options, after them).
     pub fn conversation_args(&self, id: &str, continuing: bool) -> (Vec<String>, Vec<String>) {
+        let id = if self.name == OPENCODE.name { opencode_id(id) } else { id.to_string() };
         match (self.resume, continuing) {
-            (Resume::Given { new, .. }, false) => (vec![], vec![new.into(), id.into()]),
-            (Resume::Given { again, .. }, true) => (vec![], vec![again.into(), id.into()]),
-            (Resume::Found { word }, true) => (vec![word.into(), id.into()], vec![]),
+            (Resume::Given { new, .. }, false) => (vec![], vec![new.into(), id]),
+            (Resume::Given { again, .. }, true) => (vec![], vec![again.into(), id]),
+            (Resume::Found { word }, true) => (vec![word.into(), id], vec![]),
             _ => (vec![], vec![]),
         }
     }
@@ -519,6 +566,7 @@ pub mod tests {
         assert_eq!(of(AgentKind::Program, r"C:\tools\GROK.EXE").name, "Grok Build");
         assert_eq!(of(AgentKind::Program, "/usr/bin/pi").name, "Pi");
         assert_eq!(of(AgentKind::Program, r"C:\tools\agy.exe").name, "Antigravity");
+        assert_eq!(of(AgentKind::Program, r"C:\npm\opencode.cmd").name, "OpenCode");
         assert_eq!(of(AgentKind::Program, "aider").name, "program");
         // Saved as a plain program, claude stays one: its row is for its own kind.
         assert_eq!(of(AgentKind::Program, "claude").name, "program");
@@ -583,6 +631,12 @@ pub mod tests {
         // Pi begins and goes on by the same option.
         assert_eq!(PI.conversation_args("abc", false).1, ["--session-id", "abc"]);
         assert_eq!(PI.conversation_args("abc", true).1, ["--session-id", "abc"]);
+        // OpenCode too, by an id written its own way.
+        let id = "11111111-2222-4333-8444-555555555555";
+        for continuing in [false, true] {
+            let given = OPENCODE.conversation_args(id, continuing).1;
+            assert_eq!(given, ["--session", "ses_11111111222243338444555555555555"]);
+        }
         // Codex is given no id when it begins; found later, it comes first.
         assert_eq!(CODEX.conversation_args("abc", false), (none.clone(), none.clone()));
         assert_eq!(CODEX.conversation_args("abc", true), (vec!["resume".into(), "abc".into()], none.clone()));

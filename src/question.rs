@@ -84,6 +84,10 @@ pub struct Question {
     /// once this is the option it means to choose.
     #[serde(skip)]
     pub cursor: Option<usize>,
+    /// Whether that menu's options stand side by side, so that its cursor
+    /// moves left and right and not up and down.
+    #[serde(skip)]
+    pub across: bool,
 }
 
 /// A line without the box an agent draws around it.
@@ -131,10 +135,21 @@ fn cursor_on(l: &str) -> bool {
     l.trim_start_matches(['│', '|', '┃', ' ']).starts_with(['>', '›', '❯', '→', '▶'])
 }
 
+/// The arrow presses that move a menu's cursor from option `from` to option
+/// `to`, and nothing else. `across`: its options stand side by side.
+pub fn arrows(from: usize, to: usize, across: bool) -> Vec<Vec<u8>> {
+    let arrow: &[u8] = match (to > from, across) {
+        (true, false) => b"\x1b[B",
+        (false, false) => b"\x1b[A",
+        (true, true) => b"\x1b[C",
+        (false, true) => b"\x1b[D",
+    };
+    vec![arrow.to_vec(); from.abs_diff(to)]
+}
+
 /// The keys that choose the `i`th option of a menu from its cursor: arrows to it, then Enter.
-fn arrows_then_enter(i: usize, cursor: usize) -> Vec<Vec<u8>> {
-    let arrow: &[u8] = if i > cursor { b"\x1b[B" } else { b"\x1b[A" };
-    let mut typed = vec![arrow.to_vec(); i.abs_diff(cursor)];
+fn arrows_then_enter(i: usize, cursor: usize, across: bool) -> Vec<Vec<u8>> {
+    let mut typed = arrows(cursor, i, across);
     typed.push(b"\r".to_vec());
     typed
 }
@@ -210,6 +225,7 @@ pub fn asked_at_turn_end(screen: &str) -> Option<Question> {
         folder: None,
         by_arrows: false,
         cursor: None,
+        across: false,
     })
 }
 
@@ -295,6 +311,7 @@ fn read_radio_menu(lines: &[&str]) -> Option<Question> {
         folder: None,
         by_arrows: false,
         cursor: None,
+        across: false,
     })
 }
 
@@ -356,7 +373,7 @@ fn is_one_time_yes(label: &str) -> bool {
     let head = head.strip_suffix(')').and_then(|h| h.rsplit_once(" (")).map_or(head, |(h, _)| h).trim();
     matches!(
         head.trim_end_matches(['.', '!']),
-        "yes" | "allow" | "yes, proceed" | "yes, i trust this folder" | "yes, run command"
+        "yes" | "allow" | "allow once" | "yes, proceed" | "yes, i trust this folder" | "yes, run command"
     )
 }
 
@@ -364,9 +381,9 @@ fn cut(s: &str) -> String {
     s.chars().take(TEXT_MAX).collect()
 }
 
-/// The question on `screen` (its text, line by line), if the agent shows one.
-pub fn read(screen: &str) -> Question {
-    let unreadable = || Question {
+/// A question that could not be read: the person answers it in the agent's pane.
+fn unreadable() -> Question {
+    Question {
         certain: false,
         text: String::new(),
         context: Vec::new(),
@@ -376,7 +393,12 @@ pub fn read(screen: &str) -> Question {
         folder: None,
         by_arrows: false,
         cursor: None,
-    };
+        across: false,
+    }
+}
+
+/// The question on `screen` (its text, line by line), if the agent shows one.
+pub fn read(screen: &str) -> Question {
     let lines: Vec<&str> = screen.lines().collect();
     let last_text = lines.iter().rposition(|l| !plain(l).is_empty()).unwrap_or(0);
     if let Some(menu) = arrow_menu(&lines) {
@@ -535,7 +557,7 @@ pub fn read(screen: &str) -> Question {
         choices = choices
             .into_iter()
             .enumerate()
-            .map(|(i, c)| Choice { typed: arrows_then_enter(i, cursor), ..c })
+            .map(|(i, c)| Choice { typed: arrows_then_enter(i, cursor, false), ..c })
             .collect();
     }
     let check = if certain { check_of(&context, &text, &choices) } else { String::new() };
@@ -549,6 +571,7 @@ pub fn read(screen: &str) -> Question {
         folder,
         by_arrows: cursor.is_some(),
         cursor,
+        across: false,
     }
 }
 
@@ -653,6 +676,7 @@ pub fn button_question(screen: &str) -> Option<Question> {
         folder: None,
         by_arrows: false,
         cursor: None,
+        across: false,
     })
 }
 
@@ -683,6 +707,95 @@ fn buttons(line: &str) -> Option<(String, Vec<String>)> {
     let gap = rest.chars().rev().take_while(|c| *c == ' ').count();
     let text = plain(rest);
     (labels.len() >= 2 && gap >= 2 && text.chars().any(char::is_alphabetic)).then_some((text, labels))
+}
+
+/// The options OpenCode gives before an action. It leaves out the second
+/// where there is nothing it could allow from now on.
+const PERMISSION: [&str; 3] = ["Allow once", "Always allow", "Reject"];
+
+/// The rows OpenCode's permission panel is at its tallest. What it asks about
+/// is cut off below that, with nothing to say so.
+const PANEL_MOST: usize = 15;
+
+/// The question OpenCode asks, in the panel at the foot of its conversation:
+/// None where it shows no such panel.
+///
+/// It is read from the cells of the screen. Its options before an action
+/// stand side by side, and only their colour says which one is chosen: the
+/// one filled with the colour of the panel's own edge. A panel at its tallest
+/// may hide part of what it asks about, so it is answered in the agent's pane.
+pub fn in_panel(screen: &vt100::Screen) -> Option<Question> {
+    const EDGE: &str = "┃";
+    let (rows, cols) = screen.size();
+    let (rows, cols) = (rows.get(), cols.get());
+    let line = |row, from, to: u16| screen.contents_between(row, from, row, to);
+    let foot = (0..rows).rev().find(|r| {
+        let l = line(*r, 0, cols);
+        l.contains(EDGE) && (l.contains("enter confirm") || l.contains("enter submit"))
+    })?;
+    let left = (0..cols).find(|c| screen.cell(foot, *c).is_some_and(|c| c.contents() == EDGE))?;
+    let edge = screen.cell(foot, left)?.fgcolor();
+    let is_edge =
+        |r: &u16| screen.cell(*r, left).is_some_and(|c| c.contents() == EDGE && c.fgcolor() == edge);
+    let top = (0..=foot).rev().take_while(is_edge).last()?;
+    let end = (foot..rows).take_while(is_edge).last()?;
+    // A list of its files may stand to the right of the panel, on another ground.
+    let ground = screen.cell(foot, left + 1)?.bgcolor();
+    let right = (left..cols).rev().find(|c| screen.cell(foot, *c).is_some_and(|c| c.bgcolor() == ground))?;
+    let lines: Vec<String> = (top..=end).map(|r| line(r, left + 1, right + 1)).collect();
+
+    if !lines.iter().any(|l| l.trim() == "△ Permission required") {
+        // Its own questions: a number answers one that stands alone, and only
+        // moves on in a form of several.
+        let alone = lines.iter().any(|l| l.contains("select  enter submit"));
+        return Some(if alone { read(&lines.join("\n")) } else { unreadable() });
+    }
+    let read = || {
+        let title = lines.iter().position(|l| !l.trim().is_empty())?;
+        let at = lines.iter().rposition(|l| l.trim_start().starts_with(PERMISSION[0]))?;
+        let mut labels = Vec::new();
+        let mut chosen = Vec::new();
+        for label in PERMISSION {
+            let Some(before) = lines[at].find(label) else { continue };
+            let col = left + 1 + lines[at][..before].chars().count() as u16;
+            if screen.cell(top + at as u16, col)?.bgcolor() == edge {
+                chosen.push(labels.len());
+            }
+            labels.push(label);
+        }
+        let [cursor] = chosen[..] else { return None };
+        if labels.last() != PERMISSION.last() || lines.len() >= PANEL_MOST {
+            return None;
+        }
+        let body: Vec<&str> = lines[title + 1..at].iter().map(String::as_str).collect();
+        let (text, context) = ("Permission required".to_string(), context_of(&body));
+        let choices: Vec<Choice> = labels
+            .iter()
+            .enumerate()
+            .map(|(i, label)| Choice {
+                key: (i + 1).to_string(),
+                typed: arrows_then_enter(i, cursor, true),
+                label: label.to_string(),
+                detail: None,
+                marked: is_one_time_yes(label),
+                stops_asking: stops_asking(label),
+            })
+            .collect();
+        let check = check_of(&context, &text, &choices);
+        let cursor = Some(cursor);
+        Some(Question {
+            certain: true,
+            text,
+            context,
+            choices,
+            check,
+            by_arrows: true,
+            cursor,
+            across: true,
+            ..unreadable()
+        })
+    };
+    Some(read().unwrap_or_else(unreadable))
 }
 
 /// The marks an agent puts before the option its cursor is on.
@@ -800,7 +913,7 @@ fn read_arrow_menu(lines: &[&str], (first, end, at): (usize, usize, usize)) -> O
         .enumerate()
         .map(|(i, label)| Choice {
             key: (i + 1).to_string(),
-            typed: arrows_then_enter(i, cursor),
+            typed: arrows_then_enter(i, cursor, false),
             label: label.clone(),
             detail: None,
             marked: yes.len() == 1 && yes[0] == i,
@@ -824,6 +937,7 @@ fn read_arrow_menu(lines: &[&str], (first, end, at): (usize, usize, usize)) -> O
         folder: trust.and_then(|(_, f)| f),
         by_arrows: true,
         cursor: Some(cursor),
+        across: false,
     })
 }
 
@@ -902,6 +1016,7 @@ fn read_letter_menu(lines: &[&str], last_text: usize) -> Option<Question> {
         folder,
         by_arrows: false,
         cursor: None,
+        across: false,
     })
 }
 
@@ -955,6 +1070,7 @@ pub fn could_not_run(name: &str, why: &str) -> Question {
         folder: None,
         by_arrows: false,
         cursor: None,
+        across: false,
     }
 }
 
@@ -1544,5 +1660,117 @@ Terms of Service & Data Use
 ",
         );
         assert!(!terms.certain && terms.choices.is_empty(), "{terms:?}");
+    }
+
+    fn parser(rows: u16, cols: u16) -> vt100::Parser {
+        let nz = |n| std::num::NonZeroU16::new(n).unwrap();
+        vt100::Parser::new(nz(rows), nz(cols), 0)
+    }
+
+    /// OpenCode 2.6.7's panel, as it draws it: `chosen` is filled with the
+    /// colour of the edge, and a list of files stands to the right.
+    fn opencode(body: &[&str], options: &[&str], chosen: usize) -> vt100::Parser {
+        opencode_at(body, options, chosen, false)
+    }
+
+    fn opencode_at(body: &[&str], options: &[&str], chosen: usize, narrow: bool) -> vt100::Parser {
+        let mut p = parser(40, 120);
+        let mut row = |inner: &str| {
+            let text = format!("  \x1b[38;2;35;52;75m┃\x1b[39;48;2;32;32;32m  {inner}\x1b[48;2;32;32;32m\x1b[100G \x1b[48;2;20;20;20m work/file.rs\x1b[0m\r\n");
+            p.process(text.as_bytes());
+        };
+        row("");
+        row("△ Permission required");
+        row("");
+        body.iter().for_each(|l| row(l));
+        row("");
+        row("");
+        let options: Vec<String> = options
+            .iter()
+            .enumerate()
+            .map(|(i, o)| {
+                if i == chosen {
+                    format!("\x1b[48;2;35;52;75m {o} \x1b[48;2;32;32;32m")
+                } else {
+                    format!(" {o} ")
+                }
+            })
+            .collect();
+        // In a narrow window the keys stand on a line of their own.
+        if narrow {
+            row(&options.join(" "));
+            row("ctrl+f fullscreen  ⇆ select  enter confirm");
+        } else {
+            row(&format!("{}     ctrl+f fullscreen  ⇆ select  enter confirm", options.join(" ")));
+        }
+        row("");
+        p
+    }
+
+    #[test]
+    fn opencodes_permission_panel_is_read_with_the_option_its_colour_shows() {
+        for (chosen, narrow) in [(0, false), (1, false), (2, false), (1, true)] {
+            let drawn = opencode_at(&["$ rm old.txt"], &PERMISSION, chosen, narrow);
+            let q = in_panel(drawn.screen()).unwrap();
+            assert!(q.certain && q.by_arrows && q.across, "{q:?}");
+            assert_eq!((q.text.as_str(), q.cursor), ("Permission required", Some(chosen)));
+            assert_eq!(q.context, ["$ rm old.txt"], "and nothing of the list beside it");
+            let read: Vec<_> =
+                q.choices.iter().map(|c| (c.label.as_str(), c.marked, c.stops_asking)).collect();
+            let want = [
+                ("Allow once", true, None),
+                ("Always allow", false, Some("always")),
+                ("Reject", false, None),
+            ];
+            assert_eq!(read, want);
+        }
+        let q = in_panel(opencode(&["$ x"], &PERMISSION, 0).screen()).unwrap();
+        assert_eq!(q.choices[2].typed, [b"\x1b[C".to_vec(), b"\x1b[C".to_vec(), b"\r".to_vec()]);
+        let two = in_panel(opencode(&["$ x"], &["Allow once", "Reject"], 1).screen()).unwrap();
+        assert_eq!((two.choices.len(), two.cursor), (2, Some(1)));
+        assert_eq!(two.choices[0].typed, [b"\x1b[D".to_vec(), b"\r".to_vec()]);
+    }
+
+    #[test]
+    fn an_opencode_panel_that_is_not_all_seen_is_answered_in_its_pane() {
+        let seen = |body: &[&str], options: &[&str], chosen| {
+            in_panel(opencode(body, options, chosen).screen()).unwrap().certain
+        };
+        assert!(seen(&["$ x"; 7], &PERMISSION, 0));
+        assert!(!seen(&["$ x"; 8], &PERMISSION, 0), "at its tallest, the rest of the command may be cut off");
+        assert!(!seen(&["$ x"], &PERMISSION, 9), "no option is seen chosen");
+        assert!(!seen(&["$ x"], &["Allow once", "Always allow"], 0), "no option it could be refused by");
+        let mut p = parser(20, 80);
+        p.process("  ┃  Build · Some Model\r\n".as_bytes());
+        assert!(in_panel(p.screen()).is_none(), "its message box asks nothing");
+    }
+
+    #[test]
+    fn a_question_of_opencodes_own_is_answered_by_its_number_only_when_it_stands_alone() {
+        let ask = |foot: &str| {
+            let mut p = parser(30, 80);
+            for l in [
+                "Questions",
+                "",
+                "Which colour?",
+                "",
+                "1. Red",
+                "   Warm",
+                "2. Blue",
+                "   Cold",
+                "3. Type your own answer",
+                "",
+                foot,
+            ] {
+                p.process(format!("  \x1b[34m┃\x1b[0m  {l}\r\n").as_bytes());
+            }
+            in_panel(p.screen()).unwrap()
+        };
+        let q = ask("↑↓ select  enter submit  esc dismiss");
+        assert!(q.certain && !q.by_arrows, "{q:?}");
+        assert_eq!((q.text.as_str(), q.choices.len()), ("Which colour?", 3));
+        assert_eq!((q.choices[1].label.as_str(), q.choices[1].detail.as_deref()), ("Blue", Some("Cold")));
+        assert_eq!(q.choices[1].typed, [b"2".to_vec()]);
+        assert!(!ask("⇆ tab  enter submit  esc dismiss").certain, "one of several");
     }
 }

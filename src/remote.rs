@@ -50,6 +50,9 @@ pub struct RemoteAgents {
     /// Whether the host holds seats' keys ("ties" in its welcome), and why
     /// not when it said so. A host from before ties says nothing.
     ties: Result<(), Option<String>>,
+    /// Whether the host sets the variables an agent is to be started with
+    /// ("env" in its welcome). One from before 0.6 would pass over them.
+    sets_env: bool,
     /// The seat the next start is for: the one a ticket was last given for.
     seat_next: Option<String>,
     /// Agents given back running whose connector holds no key their seat's
@@ -229,6 +232,7 @@ impl RemoteAgents {
             warning: None,
             host_gone: false,
             ties,
+            sets_env: welcome["env"] == 1,
             seat_next: None,
             untied_back: HashSet::new(),
             key_asks,
@@ -321,13 +325,21 @@ impl AgentBackend for RemoteAgents {
         if self.host_gone {
             return Err(StartError::Failed("the background host has ended".into()));
         }
+        // What such an agent is given matters: OpenCode's has it ask before it deletes.
+        if !spec.env.is_empty() && !self.sets_env {
+            return Err(StartError::Refused(
+                "The background agents were started by an older Lillignode, which cannot start this one \
+                 with what it needs. Quit and stop the background agents (Shift+Q), then start it again"
+                    .into(),
+            ));
+        }
         let _busy = self.room.while_busy();
         let request = self.next_request;
         self.next_request += 1;
         let seat = self.seat_next.take();
         let mut asked = json!({
             "start": request, "command": spec.command, "args": spec.args,
-            "folder": spec.folder, "rows": size.rows, "cols": size.cols,
+            "folder": spec.folder, "env": spec.env, "rows": size.rows, "cols": size.cols,
         });
         if let Some(seat) = &seat {
             asked["seat"] = json!(seat);
@@ -599,10 +611,15 @@ mod tests {
             command: "cmd".into(),
             args: vec!["/c".into(), "ping -n 5 127.0.0.1 >NUL".into()],
             folder: std::env::temp_dir(),
+            env: vec![],
         };
         #[cfg(unix)]
-        let spec =
-            AgentSpec { command: "sleep".into(), args: vec!["5".into()], folder: std::env::temp_dir() };
+        let spec = AgentSpec {
+            command: "sleep".into(),
+            args: vec!["5".into()],
+            folder: std::env::temp_dir(),
+            env: vec![],
+        };
         let id = agents.start(&spec, Size { rows: 24, cols: 80 }).unwrap();
         assert!(agents.pid(id).is_some_and(|p| p != std::process::id()));
         agents.close(id);
@@ -616,6 +633,11 @@ mod tests {
     fn agent_helper() {
         let Ok(dir) = std::env::var("LG_TEST_AGENT_DIR") else { return };
         let dir = PathBuf::from(dir);
+        assert_eq!(
+            std::env::var("LG_TEST_SET").as_deref(),
+            Ok("yes"),
+            "set for this agent, through the host"
+        );
         let given = std::fs::read_to_string(dir.join("ticket")).unwrap();
         let (pipe, ticket) = given.split_once('\n').unwrap();
         let said = match crate::seat_key::fetch(pipe, ticket.trim()) {
@@ -691,7 +713,12 @@ mod tests {
         #[cfg(unix)]
         let (command, args) =
             ("sh".to_string(), vec!["-c".into(), "\"$0\" remote::tests::agent_helper --exact; :".into(), me]);
-        AgentSpec { command, args, folder: dir.to_path_buf() }
+        AgentSpec {
+            command,
+            args,
+            folder: dir.to_path_buf(),
+            env: vec![("LG_TEST_SET".into(), "yes".into())],
+        }
     }
 
     /// The ticket's pipe and ticket, where the helper reads them.
@@ -802,6 +829,7 @@ mod tests {
             command: std::env::current_exe().unwrap().display().to_string(),
             args: vec!["remote::tests::chatty_helper".into(), "--exact".into(), "--nocapture".into()],
             folder: dir.to_path_buf(),
+            env: vec![],
         }
     }
 
@@ -1005,5 +1033,9 @@ mod tests {
         let a = Address { door: door.name().into(), key: "k".into(), pid: 0 };
         let mut w = window(&a).ok().expect("the window attaches");
         assert_eq!(w.ticket(SEAT, "x", Path::new(".")), HostTicket::NoTies(None));
+        // Nor does it set variables: an agent that needs one is not started without it.
+        let needs = AgentSpec { env: vec![("A".into(), "b".into())], ..chatty(&dir) };
+        let why = w.start(&needs, Size { rows: 24, cols: 80 }).unwrap_err();
+        assert!(matches!(&why, StartError::Refused(w) if w.contains("Shift+Q")), "{why}");
     }
 }

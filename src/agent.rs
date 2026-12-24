@@ -21,6 +21,8 @@ pub struct AgentSpec {
     pub args: Vec<String>,
     /// The folder the agent works in.
     pub folder: PathBuf,
+    /// Variables set for this agent alone, over those it would have.
+    pub env: Vec<(String, String)>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -905,7 +905,12 @@ impl<B: AgentBackend> App<B> {
                             )
                         })
                         .unwrap_or_default();
-                    format!("{label} stopped with an error (exit code {}). {still_here}{chosen}", exit.code)
+                    let opencode = self.engine.ws.by_key(agent).is_some_and(|e| e.row().name == "OpenCode");
+                    let needs = if opencode { format!(" {}", crate::abilities::NEEDS_OPENCODE_2) } else { String::new() };
+                    format!(
+                        "{label} stopped with an error (exit code {}). {still_here}{chosen}{needs}",
+                        exit.code
+                    )
                 }
                 Event::StartedNewConversation { label, .. } => {
                     format!(
@@ -7768,10 +7773,7 @@ Cost",
             "{text}"
         );
         assert!(text.contains(&folder) && text.contains("). Esc stops."), "{text}");
-        assert!(
-            text.contains("g sets up Claude Code, Codex, Grok Build, Pi or Antigravity, step by step."),
-            "{text}"
-        );
+        assert!(text.contains("g sets up Claude Code, Codex or another agent, step by step."), "{text}");
         assert!(!text.contains("Found on this machine"), "not looked for: nothing said: {text}");
         assert!(!text.contains("No settings file"), "{text}");
         app.found_agents = Some(vec![("claude", "Claude Code"), ("codex", "Codex")]);
@@ -7787,10 +7789,7 @@ Cost",
             "{text}"
         );
         // The guided setup is offered in the same words whether an agent was found or not.
-        assert!(
-            text.contains("g sets up Claude Code, Codex, Grok Build, Pi or Antigravity, step by step."),
-            "{text}"
-        );
+        assert!(text.contains("g sets up Claude Code, Codex or another agent, step by step."), "{text}");
         assert!(!text.contains("n asks the agent"), "{text}");
         app.found_agents = Some(vec![("codex", "Codex")]);
         let text = words(&app);
@@ -9349,6 +9348,14 @@ Cost",
         assert!(notice.contains("keeps at most 64 agents"), "{notice}");
         assert!(!notice.contains("Correct the folder"), "{notice}");
         assert!(app.bar().starts_with("Start it as a plain program? y / n / k"), "{}", app.bar());
+    }
+
+    #[test]
+    fn an_opencode_that_ends_with_an_error_says_which_version_is_needed() {
+        let mut app = app_with_claude_agents(0);
+        app.engine.ws.start_new("opencode", vec![], AgentKind::Program, std::env::temp_dir()).unwrap();
+        app.on_agent_event(AgentEvent::Exited(AgentId(1), crate::agent::Exit { code: 1 }));
+        assert!(app.notice.clone().unwrap().ends_with(crate::abilities::NEEDS_OPENCODE_2));
     }
 
     #[test]

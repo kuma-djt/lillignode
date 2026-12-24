@@ -1,10 +1,14 @@
-// What Pi is made to ask about: src/pi-add-on.js, the add-on Lillignode
-// starts every Pi with, given commands and answers. No Pi, no build and no
-// browser: `node checks/pi-add-on.mjs`.
-import { readFileSync } from "node:fs";
+// What Pi and OpenCode are made to ask about: the add-ons Lillignode starts
+// each of them with (src/risk.js, then src/pi-add-on.js or
+// src/opencode-add-on.js), given commands and answers. No agent, no build and
+// no browser: `node checks/add-ons.mjs`.
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 
-const source = readFileSync(new URL("../src/pi-add-on.js", import.meta.url), "utf8");
-const load = (crew) => import("data:text/javascript," + encodeURIComponent(`const CREW = ${JSON.stringify(crew)};\n${source}`));
+const source = (name) => readFileSync(new URL(`../src/${name}`, import.meta.url), "utf8");
+const load = (crew, addOn = "pi-add-on.js") =>
+  import("data:text/javascript," + encodeURIComponent(`const CREW = ${JSON.stringify(crew)};\n${source("risk.js")}${source(addOn)}`));
 const { default: addOn, risk, shown } = await load(null);
 let wrong = 0;
 const is = (what, got, want) => {
@@ -66,6 +70,48 @@ const { default: withCrew } = await load(crew);
 is("the connector", started(withCrew).servers, [["lillignode", { ...crew, exposure: "direct" }]]);
 is("a Pi that takes no servers still asks", typeof started(withCrew, { registerMcpServer: undefined }).tool_call, "function");
 
+// Loaded as OpenCode loads it: what it asks about, and the figures it keeps.
+const { default: openCode } = await load(null, "opencode-add-on.js");
+const kept = mkdtempSync(join(tmpdir(), "lillignode-add-ons-"));
+const figures = join(kept, "figures.json");
+let decide;
+const happened = [];
+let wake;
+const say = (event) => (happened.push(event), wake?.());
+const tokens = { input: 1 };
+const end = await openCode.setup({
+  options: { conversation: "ses_mine", figures },
+  permission: { hook: async (name, f) => name === "evaluate" && (decide = f) },
+  session: { get: async ({ sessionID }) => ({ id: sessionID, title: "words", model: { id: "m" }, tokens }) },
+  event: {
+    async *subscribe({ signal }) {
+      while (!signal.aborted) {
+        while (happened.length) yield happened.shift();
+        await new Promise((r) => (wake = r));
+      }
+    },
+  },
+});
+const decided = (effect, action, ...resources) => {
+  const event = { action, resources, effect };
+  decide(event);
+  return [event.effect, event.message ?? null];
+};
+is("OpenCode: ls", decided("allow", "shell", "ls"), ["allow", null]);
+is("OpenCode: rm", decided("allow", "shell", "ls", "rm a"), ["ask", "This would delete something."]);
+is("OpenCode: what its settings refuse", decided("deny", "shell", "rm a"), ["deny", null]);
+is("OpenCode: a file named rm", decided("allow", "read", "rm"), ["allow", null]);
+const file = async () => (await new Promise((r) => setTimeout(r, 50)), JSON.parse(readFileSync(figures, "utf8")));
+say({ data: { sessionID: "ses_mine" } });
+is("OpenCode: its figures and no words", await file(), { conversation: "ses_mine", model: { id: "m" }, tokens: { input: 1 } });
+tokens.input = 2;
+say({ data: { sessionID: "ses_other" } });
+is("OpenCode: another conversation", (await file()).tokens.input, 1);
+say({ data: { sessionID: "ses_mine" } });
+is("OpenCode: figures again", (await file()).tokens.input, 2);
+end();
+rmSync(kept, { recursive: true });
+
 const count = Object.values(ASKED).flat().length + NOT_ASKED.length;
-console.log(wrong ? `${wrong} wrong` : `${count} commands and 10 answers, 0 wrong`);
+console.log(wrong ? `${wrong} wrong` : `${count} commands and 17 answers, 0 wrong`);
 process.exit(wrong ? 1 : 0);

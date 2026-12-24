@@ -327,7 +327,7 @@ fn kind_is_known(saved: &SavedAgent) -> bool {
     }
 }
 
-/// True for an option by which Claude Code, Pi or Antigravity would be told which
+/// True for an option by which Claude Code, Pi, Antigravity or OpenCode would be told which
 /// conversation to use. Lillignode tells it that itself.
 fn names_a_conversation(arg: &str) -> bool {
     let flag = arg.split('=').next().unwrap_or(arg);
@@ -825,6 +825,7 @@ impl<B: AgentBackend> Workspace<B> {
             command: saved.command.clone(),
             args: launch_args(saved, conversation),
             folder: saved.folder.clone(),
+            env: Vec::new(),
         };
         let seat = seat_of(saved);
         if let (Some((exe, kit)), AgentKind::ClaudeCode) = (&self.status_line, kind_of(saved)) {
@@ -917,12 +918,25 @@ impl<B: AgentBackend> Workspace<B> {
                 self.key_waits.insert(seat.clone(), None);
             }
         }
-        if let Some(dir) = self.add_ons.as_ref().filter(|_| row_of(saved).name == "Pi") {
-            match crate::connector::pi_add_on(&saved.command, &seat, crew, dir) {
-                Ok(more) => plain.args.extend(more),
-                Err(why) => self
-                    .kit_problems
-                    .push((seat, format!("{why}, so it does not ask before it deletes or pushes either"))),
+        if let Some(dir) = &self.add_ons {
+            let given = match row_of(saved).name {
+                "Pi" => crate::connector::pi_add_on(&saved.command, &seat, crew, dir)
+                    .map(|more| plain.args.extend(more)),
+                "OpenCode" => {
+                    let theirs = std::env::var(crate::connector::OPENCODE_SETTINGS).ok();
+                    crate::connector::opencode_add_on(saved, &seat, crew, dir, theirs).map(|settings| {
+                        // Its own server for this run: one shared with others would not be given these.
+                        if !plain.args.iter().any(|a| a == "--standalone") {
+                            plain.args.push("--standalone".into());
+                        }
+                        plain.env.push(settings);
+                    })
+                }
+                _ => Ok(()),
+            };
+            if let Err(why) = given {
+                self.kit_problems
+                    .push((seat, format!("{why}, so it does not ask before it deletes or pushes either")));
             }
         }
         let Some(supervisor) = self.supervisor.clone().filter(|_| kind_of(saved) == AgentKind::ClaudeCode)
@@ -933,6 +947,7 @@ impl<B: AgentBackend> Workspace<B> {
             command: saved.command.clone(),
             args: vec!["attach".into(), id.to_string()],
             folder: saved.folder.clone(),
+            env: Vec::new(),
         };
         if let Some(id) = session_of(saved).map(str::to_string) {
             match supervisor.still_there(&id) {
@@ -1383,7 +1398,8 @@ impl<B: AgentBackend> Workspace<B> {
     /// started. `start_new` refuses for the same reasons.
     pub fn start_problem(&self, command: &str, args: &[String], kind: AgentKind) -> Option<String> {
         if crate::abilities::of(kind, command).conversation_is_an_option() {
-            if let Some(arg) = args.iter().find(|a| names_a_conversation(a)) {
+            let opencode = crate::abilities::of(kind, command).name == "OpenCode";
+            if let Some(arg) = args.iter().find(|a| names_a_conversation(a) || (opencode && *a == "-s")) {
                 // The option's name, without a value joined to it: the
                 // sentence is short enough to fit a narrow window whole.
                 let arg = arg.split_once('=').map_or(arg.as_str(), |(name, _)| name);
@@ -2079,7 +2095,9 @@ mod tests {
             }
             // Only `claude`, `pi` and `agy` are found, and the one program given by
             // a full path in the test of names.
-            if !["claude", "pi", "agy"].contains(&&*spec.command) && !spec.command.ends_with("tell.cmd") {
+            if !["claude", "pi", "agy", "opencode"].contains(&&*spec.command)
+                && !spec.command.ends_with("tell.cmd")
+            {
                 return Err(StartError::CommandNotFound(spec.command.clone()));
             }
             self.next += 1;
@@ -3313,11 +3331,56 @@ mod tests {
             assert_eq!(text.lines().next().unwrap().contains("\"connector\",\"--seat\""), connector);
         }
         // Where it cannot be written, the start says what that means.
-        let mut ws = Workspace::new(Fake::default(), SIZE);
         std::fs::write(dir.join("a-file"), "").unwrap();
-        ws.keep_add_ons_in(dir.join("a-file"));
-        ws.restore(saved(vec![agent("pi", "web")], Some(0)));
-        assert!(ws.kit_problems[0].1.contains("does not ask before it deletes or pushes"));
+        for program in ["pi", "opencode"] {
+            let mut ws = Workspace::new(Fake::default(), SIZE);
+            ws.keep_add_ons_in(dir.join("a-file"));
+            ws.restore(saved(vec![agent(program, "web")], Some(0)));
+            assert!(ws.kit_problems[0].1.contains("does not ask before it deletes or pushes"));
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// So does OpenCode: what has it ask is in the settings it is given for the run.
+    #[test]
+    fn every_opencode_is_started_with_the_settings_that_have_it_ask_first() {
+        let dir = std::env::temp_dir().join(format!("lillignode-opencode-{}", uuid::Uuid::new_v4().simple()));
+        let kit = dir.join("kit");
+        let mut oc = agent("opencode", "web");
+        oc.conversation = Some(ID.into());
+        let mut ws = Workspace::new(Fake::default(), SIZE);
+        ws.keep_add_ons_in(kit.clone());
+        ws.attach_kit(dir.join("lillignode.exe"), kit.clone());
+        let (spec, _) = ws.spec_for(&mut oc.clone(), Conversation::New).unwrap();
+        let id = crate::abilities::opencode_id(ID);
+        assert_eq!(spec.args, ["--session", id.as_str(), "--standalone"]);
+        let [(name, settings)] = &spec.env[..] else { panic!("{:?}", spec.env) };
+        assert_eq!(name, "OPENCODE_CONFIG_CONTENT");
+        let settings: serde_json::Value = serde_json::from_str(settings).unwrap();
+        let add_on = &settings["plugins"][0];
+        assert_eq!(add_on["options"]["conversation"], id);
+        let text = std::fs::read_to_string(Path::new(add_on["package"].as_str().unwrap()).join("index.js"));
+        assert!(text.unwrap().contains("event.effect = \"ask\""), "it asks");
+        assert_eq!(settings["mcp"]["servers"]["lillignode"]["command"][1], "connector");
+
+        // What the person gives by that variable is kept.
+        let crew = || Some(("lillignode".to_string(), vec![]));
+        let given =
+            |theirs: &str| crate::connector::opencode_add_on(&oc, "s", crew(), &kit, Some(theirs.into()));
+        let theirs = r#"{"model": "a/b", "plugins": ["mine"], "mcp": {"servers": {"docs": {}}}, /* so */}"#;
+        let both: serde_json::Value = serde_json::from_str(&given(theirs).unwrap().1).unwrap();
+        assert_eq!((both["model"].as_str(), both["plugins"][0].as_str()), (Some("a/b"), Some("mine")));
+        assert_eq!(both["plugins"].as_array().unwrap().len(), 2);
+        assert_eq!(both["mcp"]["servers"].as_object().unwrap().len(), 2);
+        assert!(given("{ no").is_err() && given(r#"{"mcp": 1}"#).is_err());
+
+        // On a server the add-on would not be read: said, never passed over.
+        oc.args = vec!["--server=http://127.0.0.1:1".into()];
+        let (spec, _) = ws.spec_for(&mut oc, Conversation::New).unwrap();
+        assert!(spec.env.is_empty() && !spec.args.contains(&"--standalone".to_string()));
+        assert!(ws.kit_problems[0].1.contains("--server"), "{:?}", ws.kit_problems);
+        let typed = |arg: &str| ws.start_problem("opencode", &[arg.into()], AgentKind::Program);
+        assert!(typed("-s").is_some() && typed("--session").is_some() && typed("--auto").is_none());
         let _ = std::fs::remove_dir_all(dir);
     }
 

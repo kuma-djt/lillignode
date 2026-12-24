@@ -527,6 +527,9 @@ impl<E: From<AgentEvent> + Send + 'static> AgentBackend for LocalAgents<E> {
         for (name, value) in self.given.iter().chain(program_env.iter()) {
             cmd.env(name, value);
         }
+        for (name, value) in &spec.env {
+            cmd.env(name, value);
+        }
         cmd.cwd(&spec.folder);
         let mut child = pair.slave.spawn_command(cmd).map_err(|e| failed(&e))?;
         // The agent holds its own end now; keeping ours open would stop the

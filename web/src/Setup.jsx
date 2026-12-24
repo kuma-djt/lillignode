@@ -19,7 +19,7 @@ export const Setup = memo(({ source, state, lost, kind: first, open, close }) =>
   const known = teams ? teams.agents : [], names = [...new Set([...known.map((k) => k.name), ...state.agents.map((a) => a.kind_name)])];
   const kind = picked || state.agents[0]?.kind_name || known.find((k) => k.found)?.name || names[0], row = known.find((k) => k.name === kind);
   const agents = state.agents.filter((a) => a.kind_name === kind), one = skill && agents.find((a) => a.key === skill.agent);
-  const word = (k) => (!k ? "" : !k.found ? "Not on this computer" : signedOut(k) ? "Not signed in" : k.sign_in ? "Signed in" : "");
+  const word = (k) => (!k ? "" : !k.found ? "Not on this computer" : signedOut(k) ? "Not signed in" : /^signed in/.test(k.sign_in || "") ? "Signed in" : "");
   const pick = (k) => { setPicked(k); setSkill(null); };
   const changed = (next, flip) => {
     if (flip) { flips = [...flips, { ...flip, at: state.hub ? state.hub.read_at : 0 }]; setSkill({ ...skill, id: flip.id, how: "read" }); }
