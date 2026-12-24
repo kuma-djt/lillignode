@@ -27,15 +27,13 @@ pub enum AgentKind {
     Program,
 }
 
-/// The agent programs Lillignode knows by name, in the order they are
-/// offered: each command and what it is called.
-pub const KNOWN: &[(&str, &str)] = &[("claude", "Claude Code"), ("codex", "Codex")];
-
-/// Which of the agents Lillignode knows by name are on this machine:
-/// those `resolve` finds a program for. Given the same lookup Lillignode
+/// Which of the agents Lillignode has a row for (`abilities::KINDS`) are on
+/// this machine, each by its command and what it is called: those `resolve`
+/// finds a program for. Given the same lookup Lillignode
 /// starts programs with, "found" means "would start". Nothing is run.
 pub fn found(resolve: impl Fn(&str) -> Option<std::path::PathBuf>) -> Vec<(&'static str, &'static str)> {
-    KNOWN.iter().copied().filter(|(command, _)| resolve(command).is_some()).collect()
+    let known = crate::abilities::KINDS.iter().map(|k| (k.command, k.name));
+    known.filter(|(command, _)| resolve(command).is_some()).collect()
 }
 
 impl AgentKind {
@@ -168,6 +166,7 @@ mod tests {
         };
         assert_eq!(found(only(&["claude"])), [("claude", "Claude Code")]);
         assert_eq!(found(only(&["codex", "claude"])), [("claude", "Claude Code"), ("codex", "Codex")]);
+        assert_eq!(found(only(&["grok"])), [("grok", "Grok Build")]);
         assert!(found(only(&["claudette"])).is_empty());
     }
 

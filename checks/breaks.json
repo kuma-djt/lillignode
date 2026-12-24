@@ -288,6 +288,14 @@
     "run": "cargo test --locked --lib the_agent_in_front_is_renamed_given_instructions_and_removed_from_one_place"
   },
   {
+    "proves": "the_known_agents_found_are_those_the_lookup_finds",
+    "file": "src/kind.rs",
+    "find": "crate::abilities::KINDS.iter().map(",
+    "with": "crate::abilities::KINDS.iter().take(2).map(",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib the_known_agents_found_are_those_the_lookup_finds"
+  },
+  {
     "proves": "keeper",
     "file": "src/next.js",
     "find": "if (amiss) add(",
