@@ -184,6 +184,14 @@
     "run": "cargo test --locked --lib standing_instructions_are_not_sent_again_to_one_still_running_nor_into_a_line_being_typed"
   },
   {
+    "proves": "codex_options_are_read_when_its_command_wraps",
+    "file": "src/question.rs",
+    "find": "if certain { context_above(&lines, q_at) } else { Vec::new() };\n    context.extend(context_of(&lines[q_at + 1..first]));",
+    "with": "if certain { context_above(&lines, q_at) } else { Vec::new() };\n    context.extend(context_of(if certain { &[] } else { &lines[q_at + 1..first] }));",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib codex_options_are_read_when_its_command_wraps"
+  },
+  {
     "proves": "each_agent_is_attached_for_its_run_and_a_persons_file_is_never_overwritten",
     "file": "src/connector.rs",
     "find": "match std::fs::read(path) {",

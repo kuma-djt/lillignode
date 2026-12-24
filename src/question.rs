@@ -484,9 +484,10 @@ pub fn read(screen: &str) -> Question {
             .unwrap_or(line),
         (_, line) => line,
     };
-    // For a heading, what it asks about is the lines under it.
-    let context =
-        if certain { context_above(lines.as_slice(), q_at) } else { context_of(&lines[q_at + 1..first]) };
+    // What it asks about: the lines over a question and those between it and its options, as Codex
+    // puts its command under its reason. For a heading, only the lines under it.
+    let mut context = if certain { context_above(&lines, q_at) } else { Vec::new() };
+    context.extend(context_of(&lines[q_at + 1..first]));
     let yes: Vec<usize> =
         choices.iter().enumerate().filter(|(_, c)| is_one_time_yes(&c.1)).map(|(i, _)| i).collect();
     let mut choices: Vec<Choice> = choices
@@ -882,15 +883,13 @@ fn read_letter_menu(lines: &[&str], last_text: usize) -> Option<Question> {
         })
         .collect();
     let folder = trust.as_ref().and_then(|(_, f)| f.clone());
-    let check = crate::handoff::check(&format!(
-        "{}\n{text}\n{}",
-        folder.as_deref().unwrap_or_default(),
-        choices.iter().map(|c| format!("{}={}", c.key, c.label)).collect::<Vec<_>>().join("\n")
-    ));
+    let mut context = context_above(lines, q_at);
+    context.extend(context_of(&lines[q_at + 1..first]));
+    let check = check_of(&context, &text, &choices);
     Some(Question {
         certain: true,
         text,
-        context: Vec::new(),
+        context,
         choices,
         check,
         about: trust.as_ref().map(|_| TRUST_FOLDER),
@@ -980,6 +979,12 @@ mod tests {
         );
         assert_eq!(again.stops_asking, Some("session"));
         assert_eq!(q.choices[2].label, "No, and tell Codex what to do differently (esc)");
+        // Its reason ends with a question mark, so it is what is asked; the command under it is shown
+        // too, and an answer to one command is not one to another.
+        assert!(q.context.iter().any(|l| l.starts_with("$ Set-Content")), "{:?}", q.context);
+        let other =
+            read(&CODEX_WRAPPED.replace("$ Set-Content -Path probe-wrap.txt", "$ Remove-Item -Path C:/w"));
+        assert!(other.certain && other.choices == q.choices && other.check != q.check);
         // Its reason, when Codex words it without a question mark: the question over the
         // wrapped command is still found.
         let plain_reason = CODEX_WRAPPED.replace("completion marker?", "completion marker.");
