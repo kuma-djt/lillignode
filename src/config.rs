@@ -509,7 +509,7 @@ fn parse(text: &str) -> Result<Config, String> {
         Some(true) if !config.hub => {
             return Err("add \"hub\": true, or take out \"hub_edits\", which needs it".to_string());
         }
-        on => on.unwrap_or(config.hub),
+        on => on.unwrap_or(true) && config.hub && config.page_can_type,
     };
     config.page_notify = match file.page_notify {
         Some(true) if !config.page => {
@@ -1146,6 +1146,9 @@ mod tests {
         assert!(parse(r#"{"hub": true}"#).unwrap().hub_edits && !on.hub_edits);
         assert!(!parse(r#"{"hub": true, "hub_edits": false}"#).unwrap().hub_edits);
         assert!(parse(r#"{"hub_edits": true}"#).unwrap_err().contains("\"hub_edits\""));
+        // A page that cannot type changes no skill either.
+        assert!(!parse(r#"{"hub": true, "page_can_type": false}"#).unwrap().hub_edits);
+        assert!(!parse(r#"{"hub": true, "page_can_type": false, "hub_edits": true}"#).unwrap().hub_edits);
         assert_eq!(parse(r#"{"page": true, "page_port": 8123}"#).unwrap().page_port, 8123);
         assert_eq!(parse(r#"{"page_port": 8123}"#).unwrap().page_port, 8123, "the page is on by default");
         // Signing in from the page: where it can start agents, unless said otherwise.

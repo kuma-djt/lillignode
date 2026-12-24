@@ -192,6 +192,14 @@
     "run": "cargo test --locked --lib each_agent_is_attached_for_its_run_and_a_persons_file_is_never_overwritten"
   },
   {
+    "proves": "the_page_is_on_unless_switched_off_and_its_port_must_be_usable",
+    "file": "src/config.rs",
+    "find": "on.unwrap_or(true) && config.hub && config.page_can_type",
+    "with": "on.unwrap_or(true) && config.hub",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib the_page_is_on_unless_switched_off_and_its_port_must_be_usable"
+  },
+  {
     "proves": "a_codex_seat_whose_connector_never_asked_for_its_key_is_said_once_at_its_prompt",
     "file": "src/workspace.rs",
     "find": "if let Some(ready) = self.key_waits.remove(&old_label) {",
