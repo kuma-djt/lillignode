@@ -3496,6 +3496,8 @@ await test("off: the button at the top turns everything off, after asking, and t
     out.still = (await fetch('state', { cache: 'no-store' })).ok;
     b.click(); await wait(200); } catch (e) { out.error = String(e); } return out; })()`);
   await picture("off-asks.png");
+  // The answer is held back, so the page loses contact before it hears that Lillignode is off.
+  await ev(`{ const ask = window.fetch; window.fetch = (path, how) => ask(path, how).then((r) => path === 'off' ? new Promise((d) => setTimeout(() => d(r), 1500)) : r); }`);
   await ev(`[...document.querySelectorAll('#help button')].find((x) => x.textContent === 'Turn off').click()`);
   for (let i = 0; i < 80 && !(r.bar = await ev(`(() => { const l = document.getElementById('lost'); return l.hidden ? '' : l.textContent; })()`)); i++) await sleep(250);
   for (let i = 0; i < 80 && !r.gone; i++) { r.gone = await fetch(await ev("location.origin")).then(() => false, () => true); if (!r.gone) await sleep(250); }
