@@ -232,6 +232,14 @@
     "run": "cargo test --locked --lib each_agent_is_attached_for_its_run_and_a_persons_file_is_never_overwritten"
   },
   {
+    "proves": "a_page_that_may_start_teams_keeps_a_new_word_nowhere_either",
+    "file": "src/page.rs",
+    "find": "match (&self.folder, self.token.is_some()) {",
+    "with": "match (&self.folder, self.can_type || self.can_act || self.can_start) {",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_page_that_may_start_teams_keeps_a_new_word_nowhere_either"
+  },
+  {
     "proves": "the_page_is_on_unless_switched_off_and_its_port_must_be_usable",
     "file": "src/config.rs",
     "find": "on.unwrap_or(true) && config.hub && config.page_can_type",

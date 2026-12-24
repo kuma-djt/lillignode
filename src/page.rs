@@ -645,7 +645,7 @@ impl Served {
     /// with it: whoever had the old address has nothing left that works.
     pub fn change_word(&mut self) -> Option<String> {
         let word = new_word();
-        self.word_not_kept = match (&self.folder, self.can_type || self.can_act || self.can_start) {
+        self.word_not_kept = match (&self.folder, self.token.is_some()) {
             (_, true) => None,
             (Some(folder), false) => keep_word(folder, &word).err(),
             (None, false) => Some("Lillignode has nowhere to save".to_string()),
@@ -3401,6 +3401,18 @@ mod tests {
         assert_eq!(one.change_word(), None);
         assert_ne!(word_now(&one.word), first);
         assert_eq!(read_word(&folder).as_deref(), Some(kept.as_str()), "the new word was not written");
+        // Nor does one that may only hand off, or only turn Lillignode off.
+        let handing: Handing = Arc::new(|_: Handed| false);
+        let turning_off: TurningOff = Arc::new(|_: TurnOff| false);
+        for ways in [
+            Ways { handing: Some(handing), ..Ways::default() },
+            Ways { turning_off: Some(turning_off), ..Ways::default() },
+        ] {
+            let (_p, reader) = channel();
+            let mut one = serve(reader, 0, Some(&folder), ways).unwrap();
+            one.change_word();
+            assert_eq!(read_word(&folder).as_deref(), Some(kept.as_str()), "the new word was not written");
+        }
     }
 
     #[test]
