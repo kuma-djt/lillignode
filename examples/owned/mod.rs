@@ -433,8 +433,8 @@ pub fn sandbox(tag: &str) -> (Sandbox, PathBuf) {
     (sb, standin)
 }
 
-/// The settings these checks were written for: in 0.4 the page and the crew
-/// are on with no settings file, so each check's settings file is given, as
+/// The settings these checks were written for: in 0.4 the page and the crew,
+/// and in 0.5 the hub, are on with no settings file, so each check's settings file is given, as
 /// lines of its own, every setting it does not name at its 0.3 value. What a
 /// check names is kept; a file that cannot be read is left as it is, for the
 /// checks of a damaged file. A plain download's defaults are checked by
@@ -448,8 +448,9 @@ pub fn settled_before_0_4(state: &Path) {
         },
         Err(_) => serde_json::Map::new(),
     };
-    let before: [(&str, serde_json::Value); 8] = [
+    let before: [(&str, serde_json::Value); 9] = [
         ("page", false.into()),
+        ("hub", false.into()),
         ("page_can_type", false.into()),
         ("page_can_start", false.into()),
         ("page_settings", false.into()),

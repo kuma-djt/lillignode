@@ -7933,14 +7933,15 @@ Cost",
     fn a_settings_mistake_leads_with_its_fix_and_is_never_cut_before_it() {
         let dir = std::env::temp_dir().join(format!("lillignode-test-settings-fix-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join(crate::config::FILE), r#"{"cost_warning_tokens": 500000}"#).unwrap();
+        std::fs::write(dir.join(crate::config::FILE), r#"{"cost": false, "cost_warning_tokens": 500000}"#)
+            .unwrap();
         let (config, problem) = crate::config::load(&dir);
         std::fs::remove_dir_all(&dir).ok();
         let fix = "Settings not used; to fix: add \"cost\": true, or take out \"cost_warning_tokens\", which needs it.";
         assert!(problem.as_deref().unwrap().starts_with(fix), "{problem:?}");
         // It says what the defaults leave on and off, as they are.
         let said = problem.as_deref().unwrap();
-        let defaults = "the page is on, at port 7501, the agent hub is off, and tokens are not read";
+        let defaults = "the page is on, at port 7501, the agent hub is on, and tokens are read";
         assert!(said.contains(defaults), "{said}");
         let mut app = App::launch(
             Fake::default(),
