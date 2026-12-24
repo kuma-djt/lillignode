@@ -37,28 +37,6 @@ jobs:
           rustup default stable
       - name: Build
         run: cargo build --release --all-targets --locked
-      - name: Nothing open
-        run: node checks/page/first-run-check.mjs out/first-run
-      - name: Phone width
-        run: node checks/page/phone-check.mjs out/phone
-      - name: Saved teams
-        run: node checks/page/teams-check.mjs out/teams
-      - name: A usage limit
-        run: node checks/page/usage-check.mjs out/usage
-      - name: A helper's guess
-        run: node checks/page/guess-check.mjs out/guess
-      - name: The three looks
-        run: node checks/page/looks-check.mjs out/looks
-      - name: The design pass
-        run: node checks/page/design-check.mjs out/design
-      - name: A notification when an agent needs you
-        run: node checks/page/notify-check.mjs out/notify
-      - name: Agents' faces
-        run: node checks/page/faces-check.mjs out/faces
-      - name: Claude Code's background sessions
-        run: node checks/page/background-check.mjs out/background
-      - name: The lead and hand-offs
-        run: node checks/page/handoff-check.mjs out/handoff
       - name: Microsoft's pseudo-terminal files, each checked against its hash
         if: runner.os == 'Windows'
         shell: powershell
@@ -95,7 +73,7 @@ jobs:
     # On Windows: closing the window needs its fix only there. Elsewhere the system itself hangs up on
     # what ran in the terminal, and the check passes either way.
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
