@@ -19,7 +19,7 @@ use serde::Serialize;
 const MOST_OPTIONS: usize = 9;
 /// How far up from its first option the question may be.
 const QUESTION_WITHIN: usize = 8;
-/// How near the bottom of the screen's text the options must end.
+/// How many lines of text may stand under the options.
 const NEAR_BOTTOM: usize = 12;
 /// The longest option or question kept.
 const TEXT_MAX: usize = 300;
@@ -94,7 +94,8 @@ pub struct Question {
 fn plain(line: &str) -> String {
     line.trim()
         .trim_start_matches(['│', '|', '┃', '>', '›', '❯', '→', '▶', '●', ' '])
-        .trim_end_matches(['│', '|', '┃', ' '])
+        // Qwen Code draws a scroll bar over the last column for a moment.
+        .trim_end_matches(['│', '|', '┃', '█', ' '])
         .trim()
         .chars()
         .filter(|c| !c.is_control())
@@ -166,7 +167,7 @@ pub fn asks(screen: &str) -> bool {
         return true;
     }
     let Some(end) = lines.iter().rposition(|l| option(l).is_some()) else { return false };
-    if last_text.saturating_sub(end) > NEAR_BOTTOM {
+    if texts(&lines[end + 1..]) > NEAR_BOTTOM {
         return false;
     }
     let from = end.saturating_sub(MOST_OPTIONS * 2);
@@ -338,6 +339,12 @@ fn carried_on(lines: &[&str]) -> Option<usize> {
     None
 }
 
+/// How many of these lines hold text. Qwen Code keeps a line at the foot of
+/// its window, with empty rows between it and its options.
+fn texts(lines: &[&str]) -> usize {
+    lines.iter().filter(|l| !plain(l).is_empty()).count()
+}
+
 fn indent(line: &str) -> usize {
     line.chars().take_while(|c| *c == ' ' || *c == '│' || *c == '|').count()
 }
@@ -373,7 +380,13 @@ fn is_one_time_yes(label: &str) -> bool {
     let head = head.strip_suffix(')').and_then(|h| h.rsplit_once(" (")).map_or(head, |(h, _)| h).trim();
     matches!(
         head.trim_end_matches(['.', '!']),
-        "yes" | "allow" | "allow once" | "yes, proceed" | "yes, i trust this folder" | "yes, run command"
+        "yes"
+            | "allow"
+            | "allow once"
+            | "yes, allow once"
+            | "yes, proceed"
+            | "yes, i trust this folder"
+            | "yes, run command"
     )
 }
 
@@ -412,7 +425,7 @@ pub fn read(screen: &str) -> Question {
     }
     // The last option line on the screen, then its block upward from there.
     let Some(end) = lines.iter().rposition(|l| option(l).is_some()) else { return unreadable() };
-    if last_text.saturating_sub(end) > NEAR_BOTTOM {
+    if texts(&lines[end + 1..]) > NEAR_BOTTOM {
         return unreadable();
     }
     // Walk up: options, and lines that carry on the option above them.
@@ -510,6 +523,9 @@ pub fn read(screen: &str) -> Question {
             .unwrap_or(line),
         (_, line) => line,
     };
+    if in_part(&lines, q_at) {
+        return unreadable();
+    }
     // For a heading, what it asks about is the lines under it.
     let context =
         if certain { context_above(lines.as_slice(), q_at) } else { context_of(&lines[q_at + 1..first]) };
@@ -584,8 +600,13 @@ pub fn read(screen: &str) -> Question {
 /// agent draws over its question (what is above that rule is its
 /// conversation, the person's own words among it). Where a box of its own
 /// stands just over the question, as Copilot CLI draws a command, it is what
-/// is in that box, whole.
+/// is in that box, whole; and where Qwen Code opens the question with a line
+/// of its own, all between the two. Lines left out above the six are shown as "…".
 fn context_above(lines: &[&str], q_at: usize) -> Vec<String> {
+    if let Some(at) = opened_at(lines, q_at) {
+        let end = lines[at..q_at].iter().position(|l| plain(l).is_empty()).unwrap_or(0);
+        return context_of(&lines[at + end..q_at]);
+    }
     let over = lines[..q_at].iter().rposition(|l| !plain(l).is_empty()).unwrap_or(0);
     if plain(lines[over]).starts_with('╰') {
         // Its top is at the same column: one further in is part of the command.
@@ -595,8 +616,31 @@ fn context_above(lines: &[&str], q_at: usize) -> Vec<String> {
         return context_of(&lines[top..over]);
     }
     let from = q_at.saturating_sub(6);
-    let top = (from..q_at).rev().find(|i| is_rule(lines[*i])).map_or(from, |at| at + 1);
-    context_of(&lines[top..q_at])
+    let rule = (from..q_at).rev().find(|i| is_rule(lines[*i]));
+    let mut context = context_of(&lines[rule.map_or(from, |at| at + 1)..q_at]);
+    let goes_on = |at: usize| !plain(lines[at]).is_empty() && !is_rule(lines[at]);
+    if rule.is_none() && from > 0 && goes_on(from) && goes_on(from - 1) {
+        context.insert(0, "…".into());
+    }
+    context
+}
+
+/// The line Qwen Code opens a question with ("? Shell rm old.txt ←"): it is
+/// less far in than the question and than anything between them, so nothing in
+/// a command can pass for it.
+fn opened_at(lines: &[&str], q_at: usize) -> Option<usize> {
+    lines[..q_at].iter().rposition(|l| {
+        indent(l) < indent(lines[q_at]) && plain(l).starts_with("? ") && plain(l).ends_with('←')
+    })
+}
+
+/// Whether Qwen Code shows only part of what the question at `q_at` is about:
+/// it says so just over the question, or the line that opens the question is
+/// above the screen.
+fn in_part(lines: &[&str], q_at: usize) -> bool {
+    let over = lines[..q_at].iter().map(|l| plain(l)).rfind(|l| !l.is_empty()).unwrap_or_default();
+    (over.starts_with("... ") && over.ends_with(" hidden ..."))
+        || (plain(lines[q_at]).starts_with("Allow execution of") && opened_at(lines, q_at).is_none())
 }
 
 /// These lines as the agent shows them, without the rules a box is drawn with.
@@ -1733,6 +1777,61 @@ Terms of Service & Data Use
             (q.text.as_str(), labels),
             ("Which colour?", vec!["Red", "Blue", "Other (type your answer)"])
         );
+    }
+
+    /// Qwen Code 0.31.0 before the command `body`, as it draws it at the foot of a tall window.
+    fn qwen_asks(body: &[&str]) -> String {
+        let mut lines = vec!["  > an earlier message".to_string(), String::new()];
+        lines.extend(body.iter().enumerate().map(|(i, l)| match i {
+            0 => format!("  ? Shell {l}   ←"),
+            _ => format!("    {l}"),
+        }));
+        lines.push(String::new());
+        lines.extend(body.iter().map(|l| format!("     {l}   █")));
+        let menu = ["", "   Allow execution of: 'rm'?", "", "   › 1. Yes, allow once"];
+        lines.extend(menu.map(String::from));
+        lines.push("     2. Switch to Default Mode and allow once (recommended)".into());
+        lines.push("     3. No, suggest changes (esc)   █".into());
+        lines.extend(std::iter::repeat_n(String::new(), 30));
+        lines.push("  ⠏ Waiting for user confirmation...".into());
+        lines.join("\n")
+    }
+
+    #[test]
+    fn qwen_is_asked_with_its_whole_command_however_far_above_the_foot_it_is() {
+        let long: Vec<String> = (0..12).map(|i| format!("echo {i}")).collect();
+        let mut body: Vec<&str> = long.iter().map(String::as_str).collect();
+        // A line of the command that looks like the one a question opens with hides nothing above it.
+        body[9] = "? Shell ls ←";
+        body.push("rm old.txt");
+        let q = read(&qwen_asks(&body));
+        assert_eq!(q.context, body);
+        let labels: Vec<_> = q.choices.iter().map(|c| (c.label.as_str(), c.marked)).collect();
+        let want = [
+            ("Yes, allow once", true),
+            ("Switch to Default Mode and allow once (recommended)", false),
+            ("No, suggest changes (esc)", false),
+        ];
+        assert!(q.certain && labels == want, "{q:?}");
+    }
+
+    #[test]
+    fn a_command_qwen_shows_only_part_of_is_answered_in_its_pane() {
+        assert!(!read(&qwen_asks(&["echo 1", "... last 40 lines hidden ..."])).certain);
+        let whole = qwen_asks(&["echo 1", "rm old.txt"]);
+        assert!(read(&whole).certain);
+        let scrolled = whole.lines().skip(3).collect::<Vec<_>>().join("\n");
+        assert!(!read(&scrolled).certain);
+    }
+
+    #[test]
+    fn a_question_with_more_above_it_than_is_shown_says_so() {
+        let screen = |lines: usize| {
+            let above: Vec<String> = (0..lines).map(|i| format!("  line {i}")).collect();
+            format!("{}\n  Run it?\n  1. Yes\n  2. No\n", above.join("\n"))
+        };
+        assert_eq!(read(&screen(6)).context[0], "line 0");
+        assert_eq!(read(&screen(9)).context[..2], ["…", "line 3"]);
     }
 
     /// OpenCode 2.6.7's panel, as it draws it: `chosen` is filled with the
