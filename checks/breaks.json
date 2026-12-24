@@ -262,5 +262,13 @@
     "with": "let was = if ended && false { \"\" } else { &was };",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib two_agents_of_a_kind_in_one_folder_keep_their_own_seats"
+  },
+  {
+    "proves": "what_a_hand_off_forbids_does_not_wait_for_the_person",
+    "file": "src/crew_talk.rs",
+    "find": "format!(\"{}{}\", &words[..start], &rest[end..])",
+    "with": "format!(\"{}{}\", &words[..start], &rest[rest.find(\"\\nDone when: \").unwrap_or(rest.len())..])",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib what_a_hand_off_forbids_does_not_wait_for_the_person"
   }
 ]

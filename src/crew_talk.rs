@@ -272,8 +272,8 @@ pub fn newest_change(folder: &Path) -> Option<SystemTime> {
 /// of common words: other ways of saying the same are not caught, and the
 /// words beside the button say so.
 ///
-/// The "Don't" part of a four-part hand-off is left out: "Don't: delete any
-/// files" forbids deleting, and a careful hand-off that says so goes at once.
+/// What the "Don't" part of a four-part hand-off forbids is left out: "Don't:
+/// delete any files" is no ask to delete, so that hand-off goes at once.
 pub fn needs_the_person(words: &str) -> Option<&'static str> {
     let lower = asked_for(words).to_lowercase();
     const MONEY: [&str; 8] = ["$", "€", "£", "pay ", "payment", "purchase", "buy ", "spend"];
@@ -305,22 +305,22 @@ pub fn needs_the_person(words: &str) -> Option<&'static str> {
     }
 }
 
-/// A hand-off's words without its "Don't" part, which runs from the line
-/// that starts "Don't: " to the next part's label.
+/// A hand-off's words without what its "Don't" part forbids: the first
+/// sentence after "Don't: ", up to the next part's label. A sentence after it
+/// can ask for something ("Don't: touch src. Delete the rest."), so it is read.
 fn asked_for(words: &str) -> String {
-    let mut forbidden = false;
-    let kept: Vec<&str> = words
-        .lines()
-        .filter(|line| {
-            if line.starts_with("Don't: ") {
-                forbidden = true;
-            } else if ["Do: ", "Done when: ", "Report: "].iter().any(|label| line.starts_with(label)) {
-                forbidden = false;
-            }
-            !forbidden
-        })
-        .collect();
-    kept.join("\n")
+    let start = if words.starts_with("Don't: ") { Some(0) } else { words.find("\nDon't: ") };
+    let Some(start) = start else { return words.to_string() };
+    let rest = &words[start + 1..];
+    let ends = |(at, mark): (usize, &str)| {
+        let after = &rest[at + mark.len()..];
+        match mark {
+            "\n" => ["\n", "Do: ", "Done when: ", "Report: "].iter().any(|next| after.starts_with(next)),
+            _ => after.starts_with(char::is_whitespace),
+        }
+    };
+    let end = rest.match_indices(['.', '!', '?', ';', '\n']).find(|m| ends(*m)).map_or(rest.len(), |m| m.0);
+    format!("{}{}", &words[..start], &rest[end..])
 }
 
 /// "truncate" and "table" (or "tables") as words in the same sentence, in
@@ -463,6 +463,12 @@ mod tests {
         let after = "Do: count the files\nDon't: touch src\nDone when: the old fixtures are deleted\nReport: the number";
         assert!(needs_the_person(after).is_some());
         assert!(needs_the_person("Don't stop until you delete the fixtures").is_some());
+        // Nor is what comes after the sentence that forbids.
+        for more in ["Don't: touch src. Delete the rest.", "Do: tidy up\nDon't: touch src;\ndelete the rest"]
+        {
+            assert!(needs_the_person(more).is_some(), "{more}");
+        }
+        assert!(needs_the_person("Don't: touch src\n\nPush it to main").is_some());
     }
 
     #[test]
