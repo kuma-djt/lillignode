@@ -536,7 +536,8 @@ pub fn read(screen: &str) -> Question {
     let folder = trust.as_ref().and_then(|(_, folder)| folder.clone());
     // A trust menu whose footer says Enter continues (Codex 0.178.0's): its number only moves the
     // cursor, so it is chosen as a menu with no numbers is, arrows from its cursor then Enter, which
-    // is pressed only once the cursor is seen on it.
+    // is pressed only once the cursor is seen on it. So is every menu of Copilot CLI, whose "No, and
+    // tell Copilot what to do differently" is a box to type in: a number pressed there is typed.
     let marks: Vec<usize> = lines[first..=end]
         .iter()
         .filter(|l| option(l).is_some())
@@ -544,13 +545,17 @@ pub fn read(screen: &str) -> Question {
         .filter(|(_, l)| cursor_on(l))
         .map(|(i, _)| i)
         .collect();
-    let enter_continues = lines[end + 1..]
-        .iter()
-        .map(|l| plain(l).to_lowercase())
-        .find(|l| !l.is_empty())
-        .is_some_and(|l| l.starts_with("enter continue"));
+    let footer = lines[end + 1..].iter().map(|l| plain(l).to_lowercase()).find(|l| !l.is_empty());
+    let footer = footer.unwrap_or_default();
+    // Copilot CLI shows only part of what it asks about, and says it can be scrolled.
+    if footer.starts_with("↑/↓ to navigate · pgup") {
+        return unreadable();
+    }
+    let enter_continues = trust.is_some() && footer.starts_with("enter continue");
     let cursor = match marks.as_slice() {
-        [at] if certain && trust.is_some() && enter_continues => Some(*at),
+        [at] if certain && (enter_continues || footer.starts_with("↑/↓ to navigate · enter")) => {
+            Some(*at)
+        }
         _ => None,
     };
     if let Some(cursor) = cursor {
@@ -577,8 +582,18 @@ pub fn read(screen: &str) -> Question {
 
 /// What a question asks about: up to six lines above it, up to the rule the
 /// agent draws over its question (what is above that rule is its
-/// conversation, the person's own words among it).
+/// conversation, the person's own words among it). Where a box of its own
+/// stands just over the question, as Copilot CLI draws a command, it is what
+/// is in that box, whole.
 fn context_above(lines: &[&str], q_at: usize) -> Vec<String> {
+    let over = lines[..q_at].iter().rposition(|l| !plain(l).is_empty()).unwrap_or(0);
+    if plain(lines[over]).starts_with('╰') {
+        // Its top is at the same column: one further in is part of the command.
+        let edge = |l: &str, corner| l.chars().position(|c| c == corner);
+        let left = edge(lines[over], '╰');
+        let top = lines[..over].iter().rposition(|l| edge(l, '╭') == left).map_or(0, |at| at + 1);
+        return context_of(&lines[top..over]);
+    }
     let from = q_at.saturating_sub(6);
     let top = (from..q_at).rev().find(|i| is_rule(lines[*i])).map_or(from, |at| at + 1);
     context_of(&lines[top..q_at])
@@ -603,9 +618,11 @@ fn check_of(context: &[String], text: &str, choices: &[Choice]) -> String {
     ))
 }
 
-/// A line that is only a rule or a box's edge: nothing in it to read.
+/// A line that is only a rule or a box's top or bottom: nothing in it to
+/// read. An empty line between a box's sides is not one.
 fn is_rule(line: &str) -> bool {
-    line.chars().any(|c| !c.is_whitespace()) && line.chars().all(|c| "─╌━═-_~╭╮╰╯│|┃ ".contains(c))
+    let line = plain(line);
+    !line.is_empty() && line.chars().all(|c| "─╌━═-_~╭╮╰╯ ".contains(c))
 }
 
 /// The first line of the lines just over a menu's options, set apart by a
@@ -840,6 +857,8 @@ fn menu_footer(line: &str) -> bool {
         || t.starts_with("↑↓ navigate")
         // Antigravity CLI 1.6.3's.
         || t.starts_with("↑/↓ navigate")
+        // Copilot CLI 1.0.129's, under a question of its own.
+        || t.starts_with("↑/↓ select")
 }
 
 /// A menu with no numbers, near the bottom: its first and last line and
@@ -1665,6 +1684,55 @@ Terms of Service & Data Use
     fn parser(rows: u16, cols: u16) -> vt100::Parser {
         let nz = |n| std::num::NonZeroU16::new(n).unwrap();
         vt100::Parser::new(nz(rows), nz(cols), 0)
+    }
+
+    /// Copilot CLI 1.0.129 before a command, as it draws it, its cursor on option `at`.
+    fn copilot_asks(body: &[&str], at: usize, footer: &str) -> String {
+        let options = [
+            "1. Yes",
+            "2. Yes, and don't ask again for `rm` in this directory (/home/me/work)",
+            "3. No, and tell Copilot what to do differently (Esc to stop)",
+        ];
+        let mut lines: Vec<String> = ["made up", "────"].iter().chain(body).map(|l| l.to_string()).collect();
+        lines.extend(["", "Do you want to run this command?", ""].map(String::from));
+        lines.extend(
+            options.iter().enumerate().map(|(i, o)| format!("{} {o}", if i == at { "❯" } else { " " })),
+        );
+        lines.extend(["", footer].map(String::from));
+        let lines: Vec<String> = lines.iter().map(|l| format!("│ {l:<90} │")).collect();
+        format!(" ❯ remove it\n\n╭────╮\n{}\n╰────╯\n", lines.join("\n"))
+    }
+
+    #[test]
+    fn copilot_is_asked_with_its_whole_command_and_answered_with_the_arrows() {
+        let whole = "↑/↓ to navigate · enter to select · esc to cancel";
+        let mut long: Vec<String> = (0..9).map(|i| format!("│ echo {i}   │")).collect();
+        // A box drawn by the command itself hides nothing above it.
+        long[7] = "│ ╭────╮   │".into();
+        let mut body = vec!["╭────╮"];
+        body.extend(long.iter().map(String::as_str));
+        body.extend(["│ rm old.txt   │", "╰────╯"]);
+        let q = read(&copilot_asks(&body, 0, whole));
+        assert_eq!((q.context[0].as_str(), q.context.last().unwrap().as_str()), ("echo 0", "rm old.txt"));
+        assert!(q.certain && q.by_arrows && q.choices[0].marked);
+        // A number pressed while its cursor is on No is typed as what to do differently.
+        let q = read(&copilot_asks(&body, 2, whole));
+        assert_eq!(q.choices[0].typed, [b"\x1b[A".to_vec(), b"\x1b[A".to_vec(), b"\r".to_vec()]);
+
+        // A command it shows only part of is answered in its own pane, wherever that is scrolled to.
+        let part = "↑/↓ to navigate · pgup/pgdn to scroll · enter to select · esc to cancel";
+        assert!(!read(&copilot_asks(&body, 0, part)).certain);
+    }
+
+    #[test]
+    fn a_question_of_copilots_own_is_read() {
+        let screen = "────\n Copilot needs information.\n\n Which colour?\n\n colour:\n ❯ Red\n   Blue\n   Other (type your answer)\n\n ↑/↓ select · enter accept · ctrl+d decline · esc cancel\n────\n";
+        let q = read(screen);
+        let labels: Vec<_> = q.choices.iter().map(|c| c.label.as_str()).collect();
+        assert_eq!(
+            (q.text.as_str(), labels),
+            ("Which colour?", vec!["Red", "Blue", "Other (type your answer)"])
+        );
     }
 
     /// OpenCode 2.6.7's panel, as it draws it: `chosen` is filled with the

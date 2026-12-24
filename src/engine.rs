@@ -4202,6 +4202,11 @@ impl<B: AgentBackend> Engine<B> {
             let q = read_question(entry, &entry.term.screen().contents());
             let yes_there = q.choices.get(m.yes).is_some_and(|c| c.marked);
             if !q.certain || q.about != Some(crate::question::TRUST_FOLDER) || !q.by_arrows || !yes_there {
+                // It may be half drawn: it is looked at again until its cursor should have moved.
+                if clock < m.next {
+                    self.trust_moving.push(m);
+                    continue;
+                }
                 let why = "its question changed while Lillignode was moving to Yes; Enter was not pressed"
                     .to_string();
                 self.say(Event::TrustNotAnswered { agent: m.agent, label, why });
@@ -4370,6 +4375,11 @@ impl<B: AgentBackend> Engine<B> {
             let q = read_question(entry, &entry.term.screen().contents());
             let same = q.certain && q.by_arrows && q.choices.get(m.to).is_some_and(|c| c.label == m.words);
             if !same {
+                // It may be half drawn: it is looked at again until its cursor should have moved.
+                if clock < m.next {
+                    self.choice_moving.push(m);
+                    continue;
+                }
                 let why = "its question changed while Lillignode was moving to it; Enter was not pressed"
                     .to_string();
                 self.say(Event::ChoiceNotPressed { agent: m.agent, label, words, why });
@@ -6644,6 +6654,9 @@ mod tests {
         std::thread::sleep(KEY_GAP + std::time::Duration::from_millis(50));
         e.settle();
         assert_eq!(got(&sent), std::slice::from_ref(&down), "Down alone, never Enter on No");
+        e.ws.handle(AgentEvent::Output(AgentId(1), b"\x1b[2J\x1b[HDo you".to_vec()));
+        e.settle();
+        assert_eq!(got(&sent), std::slice::from_ref(&down), "nothing at a screen half drawn");
         e.ws.handle(AgentEvent::Output(AgentId(1), on_yes_332(&made)));
         e.settle();
         assert_eq!(got(&sent), [down.clone(), enter.clone()], "Enter once the cursor is seen on Yes");
@@ -6711,6 +6724,9 @@ mod tests {
         still();
         e.settle();
         assert_eq!(got(&sent), std::slice::from_ref(&down));
+        e.ws.handle(AgentEvent::Output(AgentId(1), b"\x1b[2J\x1b[HDo you".to_vec()));
+        e.settle();
+        assert_eq!(got(&sent), std::slice::from_ref(&down), "nothing at a screen half drawn");
         e.ws.handle(AgentEvent::Output(AgentId(1), on_yes_332(&made)));
         e.settle();
         assert_eq!(got(&sent), [down.clone(), enter.clone()], "Enter once the cursor is seen on Yes");
