@@ -366,5 +366,13 @@
     "with": "if (false) return",
     "build": "node --check checks/merge.mjs",
     "run": "node --test --test-name-pattern=\"a pull request that changed while it was being checked does not merge\" checks/gate.test.mjs"
+  },
+  {
+    "proves": "off:",
+    "file": "src/next.js",
+    "find": "turnedOff = true; // from the press",
+    "with": "// from the press",
+    "build": "cargo build --release --locked",
+    "run": "node checks/page/next-check.mjs target/break off:"
   }
 ]

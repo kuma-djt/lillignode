@@ -2279,9 +2279,10 @@
     const acts = h("div", "acts");
     const yes = btn("Turn off", "pri", () => {
       yes.disabled = true; why.hidden = true;
+      turnedOff = true; // from the press: contact can be lost before the answer is heard
       post("off", { token: teams.turning_off, run: String(state ? state.run : "") }).then((heard) => {
-        if (heard.outcome === "sent") { turnedOff = true; closeHelp(); if (stream) stream.close(); lost(); return; }
-        yes.disabled = false; why.textContent = heard.words; why.hidden = false;
+        if (heard.outcome === "sent") { closeHelp(); lost(); return; }
+        turnedOff = false; draw(); yes.disabled = false; why.textContent = heard.words; why.hidden = false;
       });
     });
     const no = btn("Keep it running", "sec", closeHelp);
