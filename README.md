@@ -11,11 +11,11 @@ The name is said "Lilli-node": the g is silent, as in gnome.
 ## What v0.4 does
 
 - **The page and the crew are on.** With no settings file, Lillignode serves a page on this machine for your browser: your projects, each with its own agents and its Board, every agent's terminal, and a box to type to it. Agents in a project can propose hand-offs to each other and talk within limits. Each of these is a setting you can turn off. See [The page and the crew](#the-page-and-the-crew-on-in-04).
-- **Several agents in one window.** Claude Code, Codex, Grok Build, Pi, Antigravity, OpenCode, Copilot CLI, Qwen Code or any other command-line agent. Each has its own folder and its own screen. One agent is in front and takes your typing; the sidebar lists the rest.
+- **Several agents in one window.** Claude Code, Codex, Grok Build, Pi, Antigravity, OpenCode, Copilot CLI, Qwen Code, Kimi Code or any other command-line agent. Each has its own folder and its own screen. One agent is in front and takes your typing; the sidebar lists the rest.
 - **Hop between them.** Press the menu key (Ctrl+Q or F12), then Tab.
 - **See what each one is doing.** The sidebar shows Starting, Working, Needs you, Done, Idle or Error, as the agent itself reports it. Claude Code and Codex CLI report; so can any other program (see [Status](#status)). When Lillignode cannot tell, it says Unknown. It never guesses at a status itself; a helper you name may offer a guess, shown as one (see [A helper's guess](#a-helpers-guess-off-unless-you-name-one)).
 - **Two side by side, when you want.** Menu key, then `v`: the agent in front on the left, the next one beside it, each half the width. `v` again goes back to one. See [Two side by side](#two-side-by-side).
-- **Come back to where you were.** Quit and start again: the same agents reopen in the same folders, and Claude Code, Pi, Antigravity, OpenCode, Copilot CLI and Qwen Code continue their conversations. Any other agent, Codex included, is started again and begins a new conversation; Lillignode says which.
+- **Come back to where you were.** Quit and start again: the same agents reopen in the same folders, and Claude Code, Pi, Antigravity, OpenCode, Copilot CLI, Qwen Code and Kimi Code continue their conversations. Any other agent, Codex included, is started again and begins a new conversation; Lillignode says which.
 - **Read back what scrolled away.** The last 5,000 lines per agent, with Shift+PgUp.
 - **Paste safely.** A multi-line paste reaches the agent as one paste, never as a string of Enter presses. Control characters are left out, and you are told when they were (in Windows Terminal the terminal removes them first, so you are not told: see Known limits). Where a paste has to be sent as typed keys, its tabs are sent as spaces.
 - **Saved teams.** Save the agents open now under a name and start them again by it (menu key, then `t`), or from the page.
@@ -96,11 +96,11 @@ To use Lillignode as a terminal program only, as in 0.3, put `{ "page": false }`
 
 ## New to coding agents: the guided setup
 
-On the first screen (or the menu key, then `g`), **g** opens a guided setup for Claude Code, Codex, Grok Build, Pi, Antigravity, OpenCode, Copilot CLI or Qwen Code (`1` to `8`): what to type to install it, where to sign in, and a check Lillignode runs itself (`c`), which looks for the program and asks its own version and, where it can say, whether it is signed in (`claude auth status`, `codex login status`). `n` then starts it. You sign in inside the agent's own program, on your own plan or key; Lillignode never asks for, keeps or sees a key or password. After installing, open a new terminal: one opened before the install does not see the new program.
+On the first screen (or the menu key, then `g`), **g** opens a guided setup for Claude Code, Codex, Grok Build, Pi, Antigravity, OpenCode, Copilot CLI, Qwen Code or Kimi Code (`1` to `9`): what to type to install it, where to sign in, and a check Lillignode runs itself (`c`), which looks for the program and asks its own version and, where it can say, whether it is signed in (`claude auth status`, `codex login status`). `n` then starts it. You sign in inside the agent's own program, on your own plan or key; Lillignode never asks for, keeps or sees a key or password. After installing, open a new terminal: one opened before the install does not see the new program.
 
 On the page, Add to the crew shows an agent that is not on this computer by its name with Set up under it. Pressing it shows what the agent is, its maker's install line and a link to its instructions, and **Check again**, which looks for it again the way a new terminal would, so Lillignode need not be restarted.
 
-**Signing in from the page.** Where an agent says it is not signed in, the page and the hub show a **Sign in** button beside it: on Home, in a new project, in Add to the crew, on its card and on its seat. Pressing it runs the agent's own sign-in (`claude auth login`, `codex login`, `grok login --oauth`, `agy login`), which opens its maker's page in your browser. The page then says it is waiting for you there, with **Cancel**; that you are signed in, and Start turns on by itself; or that it did not finish, with **Try again**. Pi signs in on its own screen only, so the page sends you there, to type `/login`. OpenCode does too, with `/connect`; it can also run with no account, so nothing waits for its sign-in. Copilot CLI and Qwen Code have no command that says whether they are signed in: the page says so, and you sign in on their own screens, with `/login` and `/auth`. A sign-in nobody finishes is ended after ten minutes, and one still waiting is ended when Lillignode closes or its window is closed.
+**Signing in from the page.** Where an agent says it is not signed in, the page and the hub show a **Sign in** button beside it: on Home, in a new project, in Add to the crew, on its card and on its seat. Pressing it runs the agent's own sign-in (`claude auth login`, `codex login`, `grok login --oauth`, `agy login`), which opens its maker's page in your browser. The page then says it is waiting for you there, with **Cancel**; that you are signed in, and Start turns on by itself; or that it did not finish, with **Try again**. Pi signs in on its own screen only, so the page sends you there, to type `/login`. Kimi Code does too, with `/login`. So does OpenCode, with `/connect`; it can also run with no account, so nothing waits for its sign-in. Copilot CLI and Qwen Code have no command that says whether they are signed in: the page says so, and you sign in on their own screens, with `/login` and `/auth`. A sign-in nobody finishes is ended after ten minutes, and one still waiting is ended when Lillignode closes or its window is closed.
 
 - **Lillignode sees no part of it.** No password, key, code or link reaches it: whatever the command prints is thrown away. Afterwards it asks the agent's own status command, and takes from the answer only whether you are signed in, how, and the plan, never who you are.
 - **A sign-in that works is never replaced.** The agent is asked again at the press, and nothing is started unless it says it is not signed in.
@@ -415,7 +415,7 @@ Any program that speaks those lines can be the helper, including a small languag
 
 **Hand-offs** pass work from one agent to another, on your yes. They are on while the page can type; `"handoffs": false` turns them off.
 
-- **An agent proposes one by running a command**, the same for Claude Code, Codex, Grok Build, Pi, Antigravity, OpenCode, Copilot CLI, Qwen Code or anything else that can run one:
+- **An agent proposes one by running a command**, the same for Claude Code, Codex, Grok Build, Pi, Antigravity, OpenCode, Copilot CLI, Qwen Code, Kimi Code or anything else that can run one:
   `lillignode handoff --to "Codex (api)" --from "Claude Code (web)" --text "Write the tests for parse.rs"`
   (`--text -` reads the words from standard input; `--to lead` names the lead; `lillignode crew` lists the names.) The command writes one file into `handoffs` beside the workspace and ends. It types into no agent. While hand-offs are on, every agent is started with `LILLIGNODE_EXE`, `LILLIGNODE_STATE_DIR` and Lillignode's folder first on its `PATH`, so the command is found.
 - **Each becomes a card on the page:** who it is to, who it *says* it is from, and the exact words that will be typed, shown whole. You can also propose one yourself there.
@@ -489,6 +489,7 @@ Three levels of evidence, strongest first. Everything checked by hand was on Win
 | OpenCode 2.6.7 | Idle, Working, Needs you before a command and at a question of its own | **Checked by a scripted run** of the real program with a made-up model, December 2026 |
 | Copilot CLI 1.0.129 | Idle, Working, Needs you before a command and at a question of its own, Done. Idle at its trust question, which the page shows all the same | **Checked by a scripted run** of the real program with a made-up model, December 2026 |
 | Qwen Code 0.31.0 | Idle, Working, Needs you before a command and at a question of its own, Done | **Checked by a scripted run** of the real program with a made-up model, December 2026 |
+| Kimi Code 2.11.0 | Idle, Working, Needs you at its trust question, before a command and at a question of its own, Done | **Checked by a scripted run** of the real program with a made-up model, December 2026 |
 | A program that prints a report itself | Needs you with one bell, Done | **Checked by hand,** with reports printed from PowerShell |
 | omp 18.8.7 and later | Not run in Lillignode | **Checked by source:** the code that sends the reports was read in its public repository |
 | Gemini CLI 0.68.0, Cursor's CLI (build of 2026-11-13) | Unknown: each was started once, by script, and sent nothing | **Checked by a scripted run** |
@@ -633,6 +634,25 @@ What to watch for:
 
 **Checked by a scripted run** of the real Qwen Code 0.31.0 on Linux with a made-up model. Not checked: a real account, a real model, Windows, macOS.
 
+## Kimi Code
+
+Start Moonshot AI's [Kimi Code](https://github.com/MoonshotAI/kimi-code) like any agent: press `n`, type `kimi`, then the folder. A program whose file is named `kimi` is taken for Kimi Code. Sign in on its own screen, with `/login`.
+
+What Kimi Code gets:
+
+- **Status and questions.** It reports its own status. Whether it trusts the folder, its question before a command, and its own questions with a list of answers can be answered on the page.
+- **Its conversation, continued.** Kimi Code cannot be told which conversation to begin, so Lillignode finds it in Kimi Code's own list. With two Kimi Code agents in one folder, or more than one conversation since it started, Lillignode cannot tell which is whose. It then starts a new one and says so.
+- **Its model and tokens,** read from its own record of the conversation.
+- **The crew's tools,** through a file Lillignode writes in the agent's folder, `.kimi-code/mcp.json`. A file of yours by that name is left alone, and a notice says the agent has no crew tools.
+
+What to watch for:
+
+- **It asks before it uses a crew tool,** as it does before a command. Its answer "Approve for this session" stops it asking for the rest of the session.
+- **Its trust question names a tool server.** That is the crew's: Kimi Code uses the file only in a folder you trust.
+- **A long command is answered in its pane.** Kimi Code shows only part of a command that does not fit, so the page does not offer Yes for one.
+
+**Checked by a scripted run** of the real Kimi Code 2.11.0 on Linux with a made-up model. Not checked: a real account, a real model, Windows, macOS.
+
 ## Known limits in 0.4
 
 These are known and not yet fixed. Please do not report them as security problems.
@@ -662,7 +682,7 @@ These are known and not yet fixed. Please do not report them as security problem
 ## Other limits
 
 - **Windows 11 is the system checked by hand.** Use Windows Terminal (see above).
-- **Claude Code is the one agent with cost.** Its conversation continues, as do Pi's, Antigravity's, OpenCode's, Copilot CLI's and Qwen Code's. Status is for any program that reports it; see [Status](#status).
+- **Claude Code is the one agent with cost.** Its conversation continues, as do Pi's, Antigravity's, OpenCode's, Copilot CLI's, Qwen Code's and Kimi Code's. Status is for any program that reports it; see [Status](#status).
 - **Codex has status only.** See [Codex](#codex) for what that leaves out and what to watch for.
 - **If `CLAUDE_CODE_DISABLE_TERMINAL_TITLE` is set where you start Lillignode,** Claude Code does not report status and every Claude Code agent shows Unknown. Lillignode leaves your setting alone.
 - **Agents stop when you quit.** They reopen next time. Lillignode asks before quitting only while an agent may be in the middle of something.
