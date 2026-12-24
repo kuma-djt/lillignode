@@ -9,7 +9,8 @@
 //!
 //! The commands are those in each vendor's own docs on 2026-12-07; the
 //! sign-in commands, those in each program's own help on 2026-12-22 (Claude
-//! Code 2.1.355, Codex 0.179.0, Grok Build 2.0.25).
+//! Code 2.1.355, Codex 0.179.0, Grok Build 2.0.25). Pi's are those in the
+//! docs that come with Pi 1.11.0.
 
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -30,7 +31,8 @@ pub struct GuideAgent {
     /// How the person signs in: in the agent's own program.
     pub sign_in: &'static [&'static str],
     /// What its command is given to sign in through the browser, as the page's
-    /// Sign in button runs it (`sign_in.rs`).
+    /// Sign in button runs it (`sign_in.rs`). Empty: it is signed in to on its
+    /// own screen only.
     pub sign_in_args: &'static [&'static str],
     /// What it needs: an account or a plan.
     pub account: &'static str,
@@ -43,6 +45,15 @@ pub struct GuideAgent {
 /// How Grok Build's `models` begins when it is signed out. It has no status
 /// command of its own, and `models` ends as a success either way.
 pub const GROK_SIGNED_OUT: &str = "You are not authenticated.";
+
+/// Whether `agent` is signed in to on its own screen only, and not from the page.
+pub fn own_screen_only(agent: &str) -> bool {
+    AGENTS.iter().any(|a| a.name == agent && a.sign_in_args.is_empty())
+}
+
+/// How Pi's `--list-models` begins when it is signed in to nothing. It ends as
+/// a success either way.
+pub const PI_SIGNED_OUT: &str = "No models available.";
 
 /// What Lillignode says of an agent whose own status command says it is not
 /// signed in.
@@ -102,6 +113,23 @@ pub const AGENTS: &[GuideAgent] = &[
         account: "an xAI account to sign in with, or an xAI API key",
         check_installed: &["version"],
         check_signed_in: Some(&["models"]),
+    },
+    GuideAgent {
+        name: "Pi",
+        command: "pi",
+        what: "An open source coding agent that runs models from many services. It runs in your terminal as pi.",
+        docs: "pi.dev",
+        install_windows: &["irm https://pi.dev/install.ps1 | iex"],
+        install_unix: &["curl -fsSL https://pi.dev/install.sh | sh"],
+        sign_in: &[
+            "Type pi in a terminal, then /login, and choose whose models to use. Some open your browser to sign",
+            "in with a plan you have; others take an API key, in Pi's own way. It stays with Pi.",
+        ],
+        // It must be told which service, and only its own screen lists them.
+        sign_in_args: &[],
+        account: "an account or an API key with at least one service whose models it runs",
+        check_installed: &["--version"],
+        check_signed_in: Some(&["--offline", "--list-models"]),
     },
 ];
 
@@ -202,8 +230,8 @@ pub fn check(agent: &GuideAgent, resolve: impl Fn(&str) -> Option<PathBuf>, with
     };
     let signed_in = match (&installed, agent.check_signed_in) {
         (Ok(_), Some(args)) => match run(&program, args, withheld) {
-            // Grok Build ends well either way: its words decide, if known.
-            Ok((true, said)) if agent.name == "Grok Build" => {
+            // These end well either way: their words decide, if known.
+            Ok((true, said)) if matches!(agent.name, "Grok Build" | "Pi") => {
                 crate::agent_settings::read_sign_in(agent.name, &said).map(|read| {
                     if read == NOT_SIGNED_IN {
                         Err(said)
@@ -261,7 +289,7 @@ mod tests {
 
     #[test]
     fn every_agent_has_every_step_and_none_asks_for_a_key_here() {
-        assert_eq!(AGENTS.len(), 3);
+        assert_eq!(AGENTS.len(), 4);
         for a in AGENTS {
             assert!(
                 !a.install_windows.is_empty() && !a.install_unix.is_empty() && !a.sign_in.is_empty(),

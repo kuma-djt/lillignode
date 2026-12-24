@@ -80,10 +80,11 @@ impl Session {
         cmd.cwd(&sb.work);
         cmd.env_remove(lillignode::status::OFF_SWITCH);
         cmd.env_remove("TERM_PROGRAM");
-        // Codex's and Grok Build's homes, where Lillignode reads their models and skills: never the real ones,
+        // Codex's, Grok Build's and Pi's homes, where Lillignode reads their models and skills: never the real ones,
         // unless a check names its own.
         cmd.env("CODEX_HOME", sb.root.join("not-a-real-codex-home"));
         cmd.env("GROK_HOME", sb.root.join("not-a-real-grok-home"));
+        cmd.env("PI_CODING_AGENT_DIR", sb.root.join("not-a-real-pi-home"));
         for (key, value) in env {
             cmd.env(key, value);
         }

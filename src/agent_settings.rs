@@ -98,12 +98,17 @@ pub fn sign_in(kind_name: &str, withheld: &[String]) -> Option<String> {
         "Claude Code" => ("claude", &["auth", "status", "--json"]),
         "Codex" => ("codex", &["login", "status"]),
         "Grok Build" => ("grok", &["models"]),
+        "Pi" => ("pi", &["--offline", "--list-models"]),
         _ => return None,
     };
+    let stamp = (kind_name == "Pi").then(pi_stamp);
     let (program, _) = crate::local::resolve_program(command)?;
     // At most fifteen seconds; then it is left unsaid.
     let within = std::time::Duration::from_secs(15);
     let (_, text) = crate::guide::ask(&program, args, withheld, within).ok()?;
+    if let (Some(stamp), Ok(mut kept)) = (stamp, PI_MODELS.lock()) {
+        *kept = Some(PiModels { stamp, withheld: withheld.to_vec(), list: pi_models(&text) });
+    }
     read_sign_in(kind_name, &text)
 }
 
@@ -158,8 +163,70 @@ pub(crate) fn read_sign_in(kind_name: &str, text: &str) -> Option<String> {
             let key = line == "You are using XAI_API_KEY." || line.ends_with(" is using its own API key.");
             key.then(|| "signed in using an API key".into())
         }),
+        // The services whose models it lists: those it has a sign-in or a key for.
+        "Pi" => {
+            if text.lines().any(|l| l.trim().starts_with(crate::guide::PI_SIGNED_OUT)) {
+                return Some(crate::guide::NOT_SIGNED_IN.into());
+            }
+            let mut services: Vec<String> = pi_models(text)
+                .iter()
+                .filter_map(|m| m.split_once('/'))
+                .map(|(s, _)| s.to_string())
+                .collect();
+            services.dedup();
+            let more = services.len().saturating_sub(3);
+            services.truncate(3);
+            let named = services.join(", ");
+            match (named.is_empty(), more) {
+                (true, _) => None,
+                (_, 0) => Some(format!("signed in to {named}")),
+                _ => Some(format!("signed in to {named} and {more} more")),
+            }
+        }
         _ => None,
     }
+}
+
+/// The models Pi last listed, and what it was asked with.
+struct PiModels {
+    stamp: PiStamp,
+    withheld: Vec<String>,
+    list: Vec<String>,
+}
+
+/// When the files that decide which models Pi can use last changed.
+type PiStamp = [Option<std::time::SystemTime>; 2];
+
+static PI_MODELS: std::sync::Mutex<Option<PiModels>> = std::sync::Mutex::new(None);
+
+/// Only when each was written is looked at: `auth.json` holds keys and is never opened.
+fn pi_stamp() -> PiStamp {
+    let own = crate::abilities::PI.home().unwrap_or_default();
+    ["auth.json", "models.json"].map(|f| std::fs::metadata(own.join(f)).and_then(|m| m.modified()).ok())
+}
+
+/// The models in what `pi --list-models` prints, a table under a heading,
+/// each as Pi's `--model` takes it: `deepseek/deepseek-v4-pro`.
+fn pi_models(text: &str) -> Vec<String> {
+    let mut rows = text.lines().map(|l| l.split_whitespace().take(2).collect::<Vec<_>>());
+    if !rows.any(|r| r == ["provider", "model"]) {
+        return Vec::new();
+    }
+    rows.filter(|r| r.len() == 2).map(|r| r.join("/")).collect()
+}
+
+/// The models Pi listed when its sign-in was last asked for. Asked again, in
+/// the background, once a sign-in or a model was added since.
+fn pi_listed() -> Option<Vec<(String, String)>> {
+    let mut kept = PI_MODELS.lock().ok()?;
+    let kept = kept.as_mut()?;
+    let now = pi_stamp();
+    if kept.stamp != now {
+        kept.stamp = now;
+        let withheld = kept.withheld.clone();
+        std::thread::spawn(move || sign_in("Pi", &withheld));
+    }
+    (!kept.list.is_empty()).then(|| kept.list.iter().map(|m| (m.clone(), m.clone())).collect())
 }
 
 /// The model names Claude Code's own `--model` takes as short names (its
@@ -218,16 +285,16 @@ pub fn model_in_args(args: &[String]) -> Option<String> {
 pub fn same_model(runs: &str, asked: &str) -> bool {
     let runs = runs.trim_end_matches("[1m]");
     let asked = asked.trim_end_matches("[1m]");
-    runs == asked || runs.starts_with(&format!("claude-{asked}-"))
+    runs == asked || runs.starts_with(&format!("claude-{asked}-")) || runs.ends_with(&format!("/{asked}"))
 }
 
 /// The options an agent is started with, set to start it on `model`: any
 /// model it was given before (`--model x`, `-m x`, `--model=x`, Codex's
 /// `-c model=x`) taken out, then `--model <model>`, which Claude Code,
-/// Codex and Grok Build each take. Refused for another kind, and for a
+/// Codex, Grok Build and Pi each take. Refused for another kind, and for a
 /// name its program would not take as one: Claude Code's are its own short
-/// names or a full id; any other is letters, digits, `.`, `-` and `_`. Where
-/// the program lists the models its sign-in can use (`listed_models`), only
+/// names or a full id; any other is letters, digits, `.`, `-` and `_`, and for
+/// Pi `/`, `:` and `@` too. Where the program lists the models its sign-in can use (`listed_models`), only
 /// one of those, by the id it takes: its shown name ("GPT-6.3-Astra") is
 /// taken as that id ("gpt-6.3-astra").
 pub fn with_model(
@@ -256,9 +323,14 @@ pub fn with_model(
         None => model,
     };
     let plain = !model.is_empty()
-        && model.len() <= 60
+        && model.len() <= MODEL_MOST
         && !model.starts_with('-')
-        && model.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_'));
+        && model.chars().all(|c| {
+            c.is_ascii_alphanumeric()
+                || matches!(c, '.' | '-' | '_')
+                // Pi's name the service first: "openrouter/qwen/qwen3-coder:free".
+                || (kind_name == "Pi" && matches!(c, '/' | ':' | '@'))
+        });
     // A kind with short names of its own takes those, or a full id that
     // begins with its program's name ("claude-opus-5-5").
     let named_ok = row.model_names.is_empty()
@@ -290,12 +362,15 @@ pub fn with_model(
 /// The models a program lists for its own sign-in, as (the id it takes, the
 /// name it shows), from the file it keeps them in: Codex's
 /// `models_cache.json` (those it lists, not those it hides) and Grok Build's
-/// `agent-host/models_cache.json` (but "default"). None where no list is read:
+/// `agent-host/models_cache.json` (but "default"). Pi is asked (`pi_listed`). None where no list is read:
 /// another program, no file, or a file of another shape. Read again only
 /// when the file changes. Tests read no program's own folder.
 pub fn listed_models(kind_name: &str) -> Option<Vec<(String, String)>> {
     type Seen = std::collections::HashMap<PathBuf, (std::time::SystemTime, Option<Vec<(String, String)>>)>;
     static SEEN: std::sync::Mutex<Option<Seen>> = std::sync::Mutex::new(None);
+    if kind_name == "Pi" {
+        return pi_listed();
+    }
     let file = match kind_name {
         "Codex" | "Grok Build" if !cfg!(test) => crate::abilities::named(kind_name).home()?,
         _ => return None,
@@ -358,8 +433,12 @@ pub fn model_kind<'a>(shown: &'a str, command: &str) -> &'a str {
         .map_or(shown, |k| k.name)
 }
 
+/// The longest model name kept.
+const MODEL_MOST: usize = 100;
+
 fn clean_model(v: &str) -> Option<String> {
-    let v: String = v.trim().trim_matches(['"', '\'']).chars().filter(|c| !c.is_control()).take(60).collect();
+    let v = v.trim().trim_matches(['"', '\'']);
+    let v: String = v.chars().filter(|c| !c.is_control()).take(MODEL_MOST).collect();
     (!v.is_empty()).then_some(v)
 }
 
@@ -406,6 +485,11 @@ pub fn model_of(kind_name: &str, args: &[String], folder: &Path) -> Option<(Stri
         "Grok Build" => {
             (env_dir("GROK_HOME").unwrap_or_else(|| home().join(".grok")).join("config.toml"), false)
         }
+        "Pi" => {
+            let settings = json_file(&own_folder(kind_name)?.join("settings.json")).ok()??;
+            let (from, model) = (settings["defaultProvider"].as_str()?, settings["defaultModel"].as_str()?);
+            return clean_model(&format!("{from}/{model}")).map(|m| (m, "its settings file"));
+        }
         _ => return None,
     };
     let text = std::fs::read_to_string(&file).ok()?;
@@ -444,6 +528,9 @@ pub fn claude_project_name(folder: &Path) -> String {
     folder.display().to_string().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect()
 }
 
+/// The rule files Pi reads, here and above and in its own folder.
+const PI_RULES: &[&str] = &["AGENTS.override.md", "AGENTS.md", "CLAUDE.md"];
+
 /// The files an agent of this kind reads, in `folder` (and the folders above
 /// it, for instructions) and in its own settings folder. Only files there now.
 pub fn agent_files(kind_name: &str, folder: &Path) -> Vec<AgentFile> {
@@ -461,6 +548,20 @@ pub fn agent_files(kind_name: &str, folder: &Path) -> Vec<AgentFile> {
             Some(own) => grok_files(folder, &own),
             None => Vec::new(),
         },
+        "Pi" => {
+            let mut found = Vec::new();
+            up_from(folder, PI_RULES, &mut found);
+            let own = own_folder(kind_name).unwrap_or_default();
+            for name in PI_RULES {
+                add(&mut found, "Instructions", "its own folder", own.join(name));
+            }
+            for (whose, base) in [("this project", folder.join(".pi")), ("its own folder", own)] {
+                for skill in folders_in(&base.join("skills")) {
+                    add(&mut found, "Skills", whose, skill.join("SKILL.md"));
+                }
+            }
+            found
+        }
         _ => {
             let mut found = Vec::new();
             up_from(folder, &["AGENTS.md"], &mut found);
@@ -764,6 +865,83 @@ fn grok_trusts(own: &Path, folder: &Path) -> bool {
     trusts(codex_table(&own.join("trusted_folders.toml")).as_ref(), "folders", "trusted", true.into(), folder)
 }
 
+/// What Pi calls extensions: the files and folders in its own `extensions` and
+/// this project's, and the packages its settings name. Pi loads a project's
+/// only once it trusts the folder.
+pub fn pi_plugins(folder: &Path, own: &Path) -> Vec<Named> {
+    let mut found = Vec::new();
+    for (whose, dir) in [("its own folder", own.to_path_buf()), ("this project", folder.join(".pi"))] {
+        let waits_for_trust = whose == "this project" && !pi_trusts(own, folder);
+        let mut add = |name: &str, what: &str| {
+            found.push(Named {
+                name: shown_name(name),
+                whose,
+                what: what.into(),
+                waits_for_trust,
+                ..Named::default()
+            })
+        };
+        let mut files: Vec<_> = std::fs::read_dir(dir.join("extensions"))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.file_name())
+            .collect();
+        files.sort();
+        files.iter().for_each(|f| add(&f.to_string_lossy(), "an extension"));
+        let settings = json_file(&dir.join("settings.json")).ok().flatten().unwrap_or_default();
+        for package in settings["packages"].as_array().into_iter().flatten() {
+            if let Some(name) = package.as_str().or(package["source"].as_str()) {
+                add(name, "a package");
+            }
+        }
+    }
+    found.truncate(MOST_FILES);
+    found
+}
+
+/// A JSON file, None where there is none; Err says why it was not read.
+fn json_file(path: &Path) -> Result<Option<Value>, String> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => {
+            serde_json::from_str(&text).map(Some).map_err(|_| "it is not JSON Lillignode can read".into())
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(format!("it could not be opened ({})", e.kind())),
+    }
+}
+
+/// Whether Pi's `trust.json` trusts `folder`: the nearest folder it names,
+/// from this one up, decides, and its `defaultProjectTrust` where none does.
+fn pi_trusts(own: &Path, folder: &Path) -> bool {
+    let read = |name| json_file(&own.join(name)).ok().flatten().unwrap_or_default();
+    let said = read("trust.json");
+    let nearest = folder.ancestors().find_map(|dir| {
+        entries(&said).into_iter().find(|(at, _)| same_folder(at, dir)).and_then(|(_, v)| v.as_bool())
+    });
+    nearest.unwrap_or_else(|| read("settings.json")["defaultProjectTrust"] == "always")
+}
+
+/// Pi's tool servers: its own `mcp.json`, and this project's `.pi/mcp.json`,
+/// which Pi reads only once it trusts the folder.
+pub fn pi_servers(own: &Path, folder: &Path) -> Result<Vec<Server>, String> {
+    let user =
+        json_file(&own.join("mcp.json")).map_err(|why| format!("Could not read Pi's mcp.json: {why}"))?;
+    let project = json_file(&folder.join(".pi").join("mcp.json")).unwrap_or(None);
+    let mut found = Vec::new();
+    for (scope, file) in [("user", user), ("project", project)] {
+        for (name, entry) in entries(&file.unwrap_or_default()["mcpServers"]) {
+            let state = match () {
+                _ if entry["enabled"].as_bool() == Some(false) => "off",
+                _ if scope == "project" && !pi_trusts(own, folder) => "waits for your approval",
+                _ => "on",
+            };
+            found.push(server(name, scope, state, entry));
+        }
+    }
+    Ok(found)
+}
+
 /// An agent's tool servers as its own files list them; Err says why not.
 pub fn own_servers(kind_name: &str, folder: &Path) -> Result<Vec<Server>, String> {
     match kind_name {
@@ -773,6 +951,7 @@ pub fn own_servers(kind_name: &str, folder: &Path) -> Result<Vec<Server>, String
             Some(own) => grok(&own, folder),
             None => Err("Lillignode does not know where Grok Build keeps its settings".to_string()),
         },
+        "Pi" => pi_servers(&crate::abilities::PI.home().unwrap_or_default(), folder),
         _ => Err("Lillignode does not know where this program keeps its servers".to_string()),
     }
 }
@@ -785,6 +964,7 @@ pub fn about(kind_name: &str, folder: &Path) -> Value {
         "Claude Code" => "its settings file and this project's .mcp.json",
         "Codex" => "its settings file",
         "Grok Build" => "its settings file and this project's .grok/config.toml",
+        "Pi" => "its mcp.json and this project's .pi/mcp.json",
         _ => "",
     };
     let servers = own_servers(kind_name, folder);
@@ -802,6 +982,7 @@ pub fn about(kind_name: &str, folder: &Path) -> Value {
         "plugins": match (kind_name, &own) {
             ("Claude Code", Some(own)) => claude_plugins(own).iter().map(|(n, s)| serde_json::json!({ "name": n, "state": s })).collect::<Vec<_>>(),
             ("Codex", Some(own)) => codex_plugins(own).iter().map(|(n, s)| serde_json::json!({ "name": n, "state": s })).collect::<Vec<_>>(),
+            ("Pi", Some(own)) => pi_plugins(folder, own).iter().map(|n| serde_json::json!({ "name": n.name, "state": n.what })).collect::<Vec<_>>(),
             ("Grok Build", Some(own)) => grok_plugins(folder, own).iter().map(|n| serde_json::json!({ "name": n.name, "state": n.what })).collect::<Vec<_>>(),
             _ => Vec::new(),
         },
@@ -2098,6 +2279,70 @@ mod tests {
         assert_eq!(grok("You are logged in with someone@example.com.").as_deref(), Some("signed in"));
         assert_eq!(grok("Could not reach the service."), None);
         assert_eq!(grok("You are using XAI_API_KEY.").as_deref(), Some("signed in using an API key"));
+    }
+
+    #[test]
+    fn pis_sign_ins_and_models_are_its_own_list() {
+        // As Pi 1.11.0 prints them.
+        let out = "No models available. Use /login to log into a provider via OAuth or API key. See:\n  docs/providers.md\n";
+        assert_eq!(read_sign_in("Pi", out).as_deref(), Some("not signed in"));
+        let list = "provider    model            context  max-out  thinking  images\n\
+                    deepseek    v4               128K     16.4K    yes       no\n\
+                    openrouter  qwen/coder:free  256K     32K      no        no\n";
+        assert_eq!(read_sign_in("Pi", list).as_deref(), Some("signed in to deepseek, openrouter"));
+        assert_eq!(pi_models(list), ["deepseek/v4", "openrouter/qwen/coder:free"]);
+        assert_eq!(
+            read_sign_in("Pi", "Could not reach the service.\n"),
+            None,
+            "words not known are no answer"
+        );
+        // Its names hold what no other program's do, and go to it whole.
+        let model = "openrouter/qwen/coder:free";
+        assert_eq!(with_model("Pi", &[], model, None).unwrap(), ["--model", model]);
+        assert!(with_model("Codex", &[], model, None).is_err());
+        assert!(with_model("Pi", &[], "x y", None).is_err());
+        assert!(same_model(model, "qwen/coder:free") && !same_model(model, "coder"));
+    }
+
+    #[test]
+    fn pis_servers_and_plugins_are_its_files_and_a_projects_wait_for_its_trust() {
+        let dir = scratch("pi");
+        let (own, project) = (dir.join("own"), dir.join("work"));
+        let write = |path: PathBuf, text: &str| {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        assert_eq!(pi_servers(&own, &project).unwrap().len(), 0);
+        write(
+            own.join("mcp.json"),
+            r#"{"mcpServers":{"mine":{"command":"a"},"off":{"command":"b","enabled":false}}}"#,
+        );
+        write(project.join(".pi").join("mcp.json"), r#"{"mcpServers":{"theirs":{"url":"https://x"}}}"#);
+        write(own.join("extensions").join("hello.ts"), "");
+        write(own.join("settings.json"), r#"{"packages":["npm:one",{"source":"npm:two"}]}"#);
+        write(project.join(".pi").join("extensions").join("there.ts"), "");
+        let servers = || {
+            let read = pi_servers(&own, &project).unwrap();
+            read.iter().map(|s| format!("{} {}", s.name, s.state)).collect::<Vec<_>>()
+        };
+        let plugins = || {
+            let read = pi_plugins(&project, &own);
+            read.iter().map(|n| format!("{} {}", n.name, n.waits_for_trust)).collect::<Vec<_>>()
+        };
+        assert_eq!(servers(), ["mine on", "off off", "theirs waits for your approval"]);
+        assert_eq!(plugins(), ["hello.ts false", "npm:one false", "npm:two false", "there.ts true"]);
+        // The nearest folder it was told of decides.
+        let said = |folders: &[(&Path, bool)]| {
+            let map: serde_json::Map<_, _> =
+                folders.iter().map(|(f, yes)| (f.display().to_string(), Value::Bool(*yes))).collect();
+            write(own.join("trust.json"), &Value::Object(map).to_string());
+        };
+        said(&[(&dir, true), (&project, false)]);
+        assert_eq!(servers()[2], "theirs waits for your approval");
+        said(&[(&dir, true)]);
+        assert_eq!((servers()[2].as_str(), plugins()[3].as_str()), ("theirs on", "there.ts false"));
+        write(own.join("mcp.json"), "{");
+        assert!(pi_servers(&own, &project).is_err(), "a file it cannot read is said, never none");
     }
 
     #[test]

@@ -20,6 +20,7 @@ window.LG_SIGNS = (() => {
     ring: '<svg width="11" height="11" viewBox="0 0 12 12" fill="none"><circle cx="6" cy="6" r="4" stroke="currentColor" stroke-width="1.6"/><circle cx="6" cy="6" r="1.3" fill="currentColor"/></svg>',
     hex: '<svg width="11" height="11" viewBox="0 0 12 12" fill="none"><path d="M6 1.3 10.2 3.7v4.6L6 10.7 1.8 8.3V3.7z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>',
     prompt: '<svg width="11" height="11" viewBox="0 0 12 12" fill="none"><path d="M2 3.5 5 6 2 8.5M6.5 9h4" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    diamond: '<svg width="11" height="11" viewBox="0 0 12 12" fill="none"><path d="M6 1.4 10.6 6 6 10.6 1.4 6z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>',
     spark: '<svg width="11" height="11" viewBox="0 0 12 12" fill="none"><path d="M6 1.5v9M1.5 6h9M2.9 2.9l6.2 6.2M9.1 2.9 2.9 9.1" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>',
   };
   const HAT = (w = 11) => `<svg class="hat" width="${w}" height="${w}" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 10.2C3 7 4.6 3.6 7.4 1.6c.9-.6 2 .1 1.6 1.1L7.2 6.4 9.6 10.2z" fill="${C.copper}"/><rect x="0.6" y="9.4" width="10.8" height="2" rx="1" fill="${C.copper}"/></svg>`;
@@ -229,6 +230,7 @@ window.LG_SIGNS = (() => {
   // The agent's own sign-in, started by a press here and finished on its maker's page in the browser.
   // Lillignode sees none of it: this shows only where it stands, and that agent's own word on whether it
   // is signed in. A code to paste back goes in the agent's own screen, never in a box here.
+  // `k.own_screen`: an agent that signs in on its own screen only.
   // `o`: the page's token (none: the settings keep signing in off the page); `own`, the way to the
   // agent's own screen, if there is one; `tiny` buttons; `redraw`, and `changed` to read and draw again.
   // Why a press started nothing is said in its place, until the next press or until that sign-in moves on.
@@ -257,7 +259,7 @@ window.LG_SIGNS = (() => {
       if (b) b.focus({ preventScroll: true });
     });
     const ownScreen = (act) => button("Use its own screen", "qui", act);
-    if (!o.token) {
+    if (!o.token || k.own_screen) {
       box.append(el("p", "d", "Sign in to " + k.name + (o.own ? " on its own screen" : " in a terminal") + "; this page sees it by itself once you have."));
       if (o.own) { const acts = el("div", "acts", ""); acts.append(ownScreen(o.own)); box.append(acts); }
       return box;

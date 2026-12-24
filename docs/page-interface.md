@@ -277,7 +277,7 @@ The Board (`GET board`) answers `{board, adapter, acting_off}`; the two tables a
 | --- | --- |
 | `teams`, `name`, `shown`, `lead`, `first_message` | a saved team; `shown` goes back with a start, so that only the team shown is started |
 | `agents`, `label`, `runs`, `folder`, `folder_path` | in a team, each agent; outside it, each program Lillignode knows, with the next row |
-| `found`, `sign_in`, `plan`, `signing_in`, `what`, `install`, `docs` | whether the program is installed, how it is signed in and on what plan, where a sign-in from here stands, and how to get it |
+| `found`, `sign_in`, `plan`, `signing_in`, `own_screen`, `what`, `install`, `docs` | whether the program is installed, how it is signed in and on what plan, where a sign-in from here stands, whether it signs in on its own screen only, and how to get it |
 | `problem` | why the teams could not be read |
 | `starting`, `turning_off`, `signing_in` | a token when that may be done from here, or null |
 | `connector`, `connector_tools`, `tell_sender`, `untied` | whether agents have the crew's tools, which, whether a sender hears back, and why messages are not tied to agents |

@@ -340,13 +340,13 @@ fn own_name(s: &Skill) -> String {
         .unwrap_or_else(|| s.name.clone())
 }
 
-/// What a person types to call a skill, after its program's mark. Codex and
-/// Grok Build go by the name in its file, Claude Code by its folder's.
+/// What a person types to call a skill, after its program's mark. Claude
+/// Code goes by its folder's name, any other by the name in its file.
 pub fn called(kind: &str, s: &Skill) -> String {
-    if by_setting(kind).is_some() {
-        own_name(s)
-    } else {
+    if kind == "Claude Code" {
         s.name.clone()
+    } else {
+        own_name(s)
     }
 }
 

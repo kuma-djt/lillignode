@@ -41,6 +41,8 @@ pub enum Reader {
     GrokLog,
     /// Grok Build's own per-conversation usage file.
     GrokSessions,
+    /// Pi's own session files.
+    PiSessions,
 }
 
 impl Reader {
@@ -49,7 +51,7 @@ impl Reader {
         match self {
             Reader::StatusLine => "its status line, in a seat Lillignode started",
             Reader::ClaudeRecord => "its own record of the conversation",
-            Reader::CodexSessions => "its own session files",
+            Reader::CodexSessions | Reader::PiSessions => "its own session files",
             Reader::GrokLog => "its own log",
             Reader::GrokSessions => "its own usage file or log for the conversation",
         }
@@ -207,6 +209,33 @@ pub const GROK_BUILD: Kind = Kind {
     banner: false,
 };
 
+pub const PI: Kind = Kind {
+    name: "Pi",
+    saved_as: None,
+    command: "pi",
+    shape: "diamond",
+    // Its models come from whichever services the person signed in to.
+    vendor: None,
+    logs_turns: false,
+    questions: true,
+    model_at_start: Some("--model"),
+    model_names: &[],
+    // Its /model is a picker.
+    model_live: None,
+    // One option does both: it goes on with the conversation of that id, or begins it.
+    resume: Resume::Given { new: "--session-id", again: "--session-id" },
+    windows: None,
+    model_runs: Some(Reader::PiSessions),
+    tokens: Some(Reader::PiSessions),
+    per_use: &[],
+    home: Some(("PI_CODING_AGENT_DIR", ".pi/agent")),
+    inventory: &[("skills", None), ("plugins", None), ("servers", Some("/mcp"))],
+    skill_mark: Some("/skill:"),
+    settles_before_enter: false,
+    login: Some("/login"),
+    banner: false,
+};
+
 /// Any program Lillignode has no row for: nothing offered.
 pub const PROGRAM: Kind = Kind {
     name: "program",
@@ -233,23 +262,26 @@ pub const PROGRAM: Kind = Kind {
 };
 
 /// Every kind Lillignode has a row for.
-pub const KINDS: &[Kind] = &[CLAUDE_CODE, CODEX, GROK_BUILD];
+pub const KINDS: &[Kind] = &[CLAUDE_CODE, CODEX, GROK_BUILD, PI];
 
 /// A kind of thing a program has none of its own of, and why: drawn as
 /// that, never as a gap in what Lillignode reads.
-const NONE_OF_ITS_OWN: &[(&str, &str, &str)] = &[(
-    "Codex",
-    "tasks",
-    "Codex's command line has no scheduled tasks of its own: the ChatGPT app runs them.",
-)];
+const NONE_OF_ITS_OWN: &[(&str, &str, &str)] = &[
+    ("Codex", "tasks", "Codex's command line has no scheduled tasks of its own: the ChatGPT app runs them."),
+    ("Pi", "tasks", "Pi has no scheduled tasks of its own."),
+    ("Pi", "hooks", "Pi has no hooks of its own: its plugins, which it calls extensions, do that work."),
+];
 
 /// A kind of thing a program has, kept where Lillignode cannot read it, and
 /// why: drawn beside what is read, so a list is never taken as all of them.
-const KEPT_UNREAD: &[(&str, &str, &str)] = &[(
-    "Grok Build",
-    "tasks",
-    "Grok Build keeps its own scheduled tasks (/loop) inside its background service, in no file Lillignode reads: Ctrl+G in its pane lists them.",
-)];
+const KEPT_UNREAD: &[(&str, &str, &str)] = &[
+    (
+        "Grok Build",
+        "tasks",
+        "Grok Build keeps its own scheduled tasks (/loop) inside its background service, in no file Lillignode reads: Ctrl+G in its pane lists them.",
+    ),
+    ("Pi", "skills", "Pi also reads skills in .agents/skills folders, and those its plugins bring. They are not in this list."),
+];
 
 /// The words a table of notes holds for one program's section, if any.
 fn note(table: &[(&str, &str, &'static str)], kind_name: &str, section: &str) -> Option<&'static str> {
@@ -437,6 +469,7 @@ pub mod tests {
         assert_eq!(of(AgentKind::ClaudeCode, "cc.cmd").name, "Claude Code");
         assert_eq!(of(AgentKind::Codex, "codex").name, "Codex");
         assert_eq!(of(AgentKind::Program, r"C:\tools\GROK.EXE").name, "Grok Build");
+        assert_eq!(of(AgentKind::Program, "/usr/bin/pi").name, "Pi");
         assert_eq!(of(AgentKind::Program, "aider").name, "program");
         // Saved as a plain program, claude stays one: its row is for its own kind.
         assert_eq!(of(AgentKind::Program, "claude").name, "program");
@@ -460,7 +493,11 @@ pub mod tests {
         assert_eq!(v["shape"], "spark");
         assert_eq!(v["login"], Value::Null, "no sign-in command: nothing typed");
         let all = table_json(&table);
-        assert_eq!(all.as_array().unwrap().len(), 5, "three, the fourth, and the plain program");
+        assert_eq!(
+            all.as_array().unwrap().len(),
+            KINDS.len() + 2,
+            "the made-up one and the plain program too"
+        );
         assert!(all.as_array().unwrap().iter().any(|k| k["name"] == "Pebble"));
         // Without its row it is a plain program, offered nothing.
         assert_eq!(row_in(KINDS, AgentKind::Program, "pebble").name, "program");
@@ -494,6 +531,9 @@ pub mod tests {
             (none.clone(), vec!["--resume".into(), "abc".into()])
         );
         assert_eq!(GROK_BUILD.conversation_args("abc", true).1, ["--resume", "abc"]);
+        // Pi begins and goes on by the same option.
+        assert_eq!(PI.conversation_args("abc", false).1, ["--session-id", "abc"]);
+        assert_eq!(PI.conversation_args("abc", true).1, ["--session-id", "abc"]);
         // Codex is given no id when it begins; found later, it comes first.
         assert_eq!(CODEX.conversation_args("abc", false), (none.clone(), none.clone()));
         assert_eq!(CODEX.conversation_args("abc", true), (vec!["resume".into(), "abc".into()], none.clone()));

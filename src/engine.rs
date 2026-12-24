@@ -2035,6 +2035,12 @@ impl<B: AgentBackend> Engine<B> {
                             .flatten()
                             .map(|m| (m, "its log"))
                     }),
+                (Some(Reader::PiSessions), Some(home)) => e
+                    .saved
+                    .conversation
+                    .as_deref()
+                    .and_then(|id| crate::hub::pi_session(&home, id).ok()?.model)
+                    .map(|m| (m, "its session file")),
                 _ => None,
             };
             if let Some(m) = model {
@@ -2064,6 +2070,10 @@ impl<B: AgentBackend> Engine<B> {
                     Some(id) => crate::hub::grok_tokens(&home, id),
                     None => Err(crate::hub::NO_GROK_ID.into()),
                 },
+                (Some(Reader::PiSessions), Some(home)) => {
+                    let id = e.saved.conversation.as_deref().unwrap_or_default();
+                    crate::hub::pi_session(&home, id).map(|s| s.tokens)
+                }
                 _ => continue,
             };
             hub.tokens.insert(e.key(), got);

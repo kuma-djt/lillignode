@@ -628,6 +628,52 @@ pub fn grok_tokens(home: &Path, id: &str) -> Result<u64, String> {
         .ok_or_else(|| "Grok Build's usage file was not in the shape Lillignode reads".to_string())
 }
 
+/// What one Pi conversation says of itself.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct PiSession {
+    /// The model it runs, as Pi's `--model` takes it; None before the first.
+    pub model: Option<String>,
+    /// Every token it has run, those read from a cache among them.
+    pub tokens: u64,
+}
+
+/// The longest session file read.
+const PI_SESSION_MOST: u64 = 64 * 1024 * 1024;
+
+/// Reads the Pi conversation `id` from the file Pi keeps it in:
+/// `sessions/<its folder>/<when>_<id>.jsonl`, one entry a line. Err says why
+/// there is nothing to read.
+pub fn pi_session(home: &Path, id: &str) -> Result<PiSession, String> {
+    if !crate::workspace::is_conversation_id(id) {
+        return Err("Lillignode gave this Pi no conversation id".into());
+    }
+    let ending = format!("_{id}.jsonl");
+    let folders = std::fs::read_dir(home.join("sessions")).into_iter().flatten().flatten();
+    let file = folders
+        .flat_map(|d| std::fs::read_dir(d.path()).into_iter().flatten().flatten())
+        .find(|f| f.file_name().to_string_lossy().ends_with(&ending))
+        .ok_or("Pi has written nothing for this conversation yet: it does after its first answer")?;
+    if file.metadata().is_ok_and(|m| m.len() > PI_SESSION_MOST) {
+        return Err("Pi's session file for this conversation is too long to read every few seconds".into());
+    }
+    let text = std::fs::read_to_string(file.path()).map_err(|_| "Pi's session file could not be read")?;
+    let mut read = PiSession::default();
+    // Most of a session is words and pictures, passed over unread.
+    let figures = text.lines().filter(|l| l.contains("\"totalTokens\"") || l.contains("\"model_change\""));
+    for entry in figures.filter_map(|l| serde_json::from_str::<Value>(l).ok()) {
+        // An answer keeps its figures inside its message; other entries hold them themselves.
+        let said = if entry["type"] == "message" { &entry["message"] } else { &entry };
+        let model = said["model"].as_str().or(said["modelId"].as_str());
+        // A side job's model ("usage") is not the one the conversation runs on.
+        if let (Some(from), Some(model), false) = (said["provider"].as_str(), model, entry["type"] == "usage")
+        {
+            read.model = Some(format!("{from}/{model}"));
+        }
+        read.tokens += said["usage"]["totalTokens"].as_u64().unwrap_or(0);
+    }
+    Ok(read)
+}
+
 /// The model Grok Build 1 last said it runs: its log's newest
 /// `model changed` line, which it writes when it starts and on a change.
 /// A line from before `since`, when the seat started, is not its own.
@@ -960,6 +1006,7 @@ fn inventory_in(
         }
         match (id, own.as_deref()) {
             ("plugins", Some(own)) if kind_name == "Grok Build" => Ok(named(s::grok_plugins(folder, own))),
+            ("plugins", Some(own)) if kind_name == "Pi" => Ok(named(s::pi_plugins(folder, own))),
             ("plugins", Some(own)) => Ok(match kind_name {
                 "Codex" => s::codex_plugins(own),
                 _ => s::claude_plugins(own),
@@ -982,6 +1029,7 @@ fn inventory_in(
             ("servers", own) => match (kind_name, own) {
                 // Read from the own folder given, as the other sections are.
                 ("Grok Build", Some(own)) => s::grok(own, folder),
+                ("Pi", Some(own)) => s::pi_servers(own, folder),
                 _ => s::own_servers(kind_name, folder),
             }
             .map(|list| {
@@ -1544,6 +1592,37 @@ mod tests {
             "another box"
         );
         assert_eq!(grok_screen_model("It runs Grok 4.7 (high) now\n"), None, "words of its own reply");
+    }
+
+    #[test]
+    fn a_pi_conversations_model_and_tokens_are_its_own_session_files() {
+        let home = temp("pi-session");
+        let id = "11111111-2222-4333-8444-555555555555";
+        assert!(pi_session(&home, id).is_err(), "nothing yet is Unknown, never zero");
+        let dir = home.join("sessions").join("--home-me-work--");
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = |id: &str| dir.join(format!("2026-12-24T02-20-28-520Z_{id}.jsonl"));
+        std::fs::write(
+            file("22222222-2222-4333-8444-555555555555"),
+            r#"{"type":"message","message":{"provider":"x","model":"y","usage":{"totalTokens":9}}}"#,
+        )
+        .unwrap();
+        assert!(pi_session(&home, id).is_err(), "another conversation's is not read");
+        // As Pi 1.11.0 writes them, shortened.
+        let lines = [
+            r#"{"type":"session","version":3,"id":"11111111-2222-4333-8444-555555555555"}"#,
+            r#"{"type":"model_change","id":"1ef2503d","parentId":null,"provider":"deepseek","modelId":"v4"}"#,
+            r#"{"type":"message","message":{"role":"user","content":[{"type":"text","text":"\"totalTokens\" 7"}]}}"#,
+            r#"{"type":"message","message":{"role":"assistant","provider":"deepseek","model":"v4","usage":{"input":10,"totalTokens":12}}}"#,
+            r#"{"type":"model_change","id":"2","provider":"openrouter","modelId":"qwen/coder"}"#,
+            r#"{"type":"message","message":{"role":"assistant","provider":"openrouter","model":"qwen/coder","usage":{"totalTokens":23}}}"#,
+            r#"{"type":"usage","provider":"other","model":"small","usage":{"totalTokens":5}}"#,
+        ];
+        std::fs::write(file(id), lines.join("\n")).unwrap();
+        let read = pi_session(&home, id).unwrap();
+        assert_eq!((read.model.as_deref(), read.tokens), (Some("openrouter/qwen/coder"), 40));
+        assert!(pi_session(&home, "../x").is_err(), "only an id Lillignode could have given");
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]

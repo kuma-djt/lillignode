@@ -1444,6 +1444,7 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
                     let stands = serving.signing_in.as_ref().and_then(|s| s(a.name, "status").ok());
                     let plan = said.as_deref().and_then(crate::guide::plan_named);
                     json!({ "name": a.name, "found": a.found, "sign_in": said, "plan": plan, "signing_in": stands,
+                        "own_screen": crate::guide::own_screen_only(a.name),
                         "what": a.what, "install": a.install, "docs": a.docs })
                 })
                 .collect::<Vec<_>>());

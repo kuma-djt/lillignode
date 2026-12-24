@@ -95,7 +95,7 @@ writeFileSync(join(STATE, "teams.json"), JSON.stringify({ teams: [{ name: "Trio"
 // Lillignode asks each agent it finds whether it is signed in: a folder holding a real one is left off PATH.
 const folders = process.env.PATH.split(delimiter).filter(Boolean);
 const holds = (dir, name) => ["", ".exe", ".cmd", ".bat"].some((end) => existsSync(join(dir, name + end)));
-const env = { ...process.env, PATH: folders.filter((dir) => !["claude", "codex", "grok"].some((name) => holds(dir, name))).join(delimiter) };
+const env = { ...process.env, PATH: folders.filter((dir) => !["claude", "codex", "grok", "pi"].some((name) => holds(dir, name))).join(delimiter) };
 const holder = spawn(join(BUILT, "examples", "page_hold" + EXT), [PROGRAM, ROOT], { env, stdio: ["pipe", "pipe", "inherit"] });
 let said = "";
 holder.stdout.on("data", (d) => { said += d; });

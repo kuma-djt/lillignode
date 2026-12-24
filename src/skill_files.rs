@@ -69,6 +69,7 @@ pub fn roots(kind_name: &str, folder: &Path, own: Option<&Path>) -> Vec<(PathBuf
         // Codex reads both; a copy goes to the first.
         "Codex" => &[".agents", ".codex"],
         "Grok Build" => &[".grok"],
+        "Pi" => &[".pi"],
         _ => return Vec::new(),
     };
     let mut found: Vec<(PathBuf, &str)> =

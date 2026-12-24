@@ -108,6 +108,9 @@ impl PageSignIns {
             .iter()
             .find(|a| a.name == agent)
             .ok_or_else(|| format!("{agent} is not an agent Lillignode knows how to sign in to."))?;
+        if action == "start" && known.sign_in_args.is_empty() {
+            return Err(format!("{agent} is signed in to on its own screen. Nothing was started."));
+        }
         match action {
             "status" => {}
             "start" => self.start(known)?,

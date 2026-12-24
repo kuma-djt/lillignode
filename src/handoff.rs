@@ -372,7 +372,7 @@ fn card_from(text: &str, now: SystemTime) -> Result<Card, String> {
 }
 
 /// The agent kinds a card may ask to start: the ones Lillignode knows.
-const START_KINDS: [&str; 3] = ["Claude Code", "Codex", "Grok Build"];
+const START_KINDS: [&str; 4] = ["Claude Code", "Codex", "Grok Build", "Pi"];
 /// The most agents one card may ask to start.
 pub const MOST_TO_START: usize = 6;
 
@@ -451,7 +451,7 @@ pub fn checked_extra(extra: &Value) -> Result<Value, String> {
             let kind = a["kind"]
                 .as_str()
                 .and_then(|k| START_KINDS.iter().find(|n| n.eq_ignore_ascii_case(k.trim())))
-                .ok_or("each agent's kind must be Claude Code, Codex or Grok Build")?;
+                .ok_or("each agent's kind must be Claude Code, Codex, Grok Build or Pi")?;
             let model = match &a["model"] {
                 Value::Null => None,
                 // Grok Build is started with no options, so a model for it could not be kept.
@@ -459,11 +459,11 @@ pub fn checked_extra(extra: &Value) -> Result<Value, String> {
                 Value::String(m)
                     if m.len() <= 40
                         && m.starts_with(|c: char| c.is_ascii_alphanumeric())
-                        && m.chars().all(|c| c.is_ascii_alphanumeric() || "._-:".contains(c)) =>
+                        && m.chars().all(|c| c.is_ascii_alphanumeric() || "._-:/".contains(c)) =>
                 {
                     Some(m.clone())
                 }
-                _ => return Err("a model is a name of at most 40 letters, digits, . _ - or :, starting with a letter or digit".into()),
+                _ => return Err("a model is a name of at most 40 letters, digits, . _ - : or /, starting with a letter or digit".into()),
             };
             start.push(json!({ "kind": kind, "model": model }));
         }
