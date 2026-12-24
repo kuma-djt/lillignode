@@ -372,7 +372,7 @@ fn card_from(text: &str, now: SystemTime) -> Result<Card, String> {
 }
 
 /// The agent kinds a card may ask to start: the ones Lillignode knows.
-const START_KINDS: [&str; 4] = ["Claude Code", "Codex", "Grok Build", "Pi"];
+const START_KINDS: [&str; 5] = ["Claude Code", "Codex", "Grok Build", "Pi", "Antigravity"];
 /// The most agents one card may ask to start.
 pub const MOST_TO_START: usize = 6;
 
@@ -451,7 +451,7 @@ pub fn checked_extra(extra: &Value) -> Result<Value, String> {
             let kind = a["kind"]
                 .as_str()
                 .and_then(|k| START_KINDS.iter().find(|n| n.eq_ignore_ascii_case(k.trim())))
-                .ok_or("each agent's kind must be Claude Code, Codex, Grok Build or Pi")?;
+                .ok_or("each agent's kind must be Claude Code, Codex, Grok Build, Pi or Antigravity")?;
             let model = match &a["model"] {
                 Value::Null => None,
                 // Grok Build is started with no options, so a model for it could not be kept.

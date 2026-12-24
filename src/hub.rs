@@ -628,22 +628,22 @@ pub fn grok_tokens(home: &Path, id: &str) -> Result<u64, String> {
         .ok_or_else(|| "Grok Build's usage file was not in the shape Lillignode reads".to_string())
 }
 
-/// What one Pi conversation says of itself.
+/// What a program's own file for one conversation says of it.
 #[derive(Debug, Default, PartialEq, Eq)]
-pub struct PiSession {
-    /// The model it runs, as Pi's `--model` takes it; None before the first.
+pub struct Session {
+    /// The model it runs, as its program's `--model` takes it; None before the first.
     pub model: Option<String>,
     /// Every token it has run, those read from a cache among them.
     pub tokens: u64,
 }
 
 /// The longest session file read.
-const PI_SESSION_MOST: u64 = 64 * 1024 * 1024;
+const SESSION_MOST: u64 = 64 * 1024 * 1024;
 
 /// Reads the Pi conversation `id` from the file Pi keeps it in:
 /// `sessions/<its folder>/<when>_<id>.jsonl`, one entry a line. Err says why
 /// there is nothing to read.
-pub fn pi_session(home: &Path, id: &str) -> Result<PiSession, String> {
+pub fn pi_session(home: &Path, id: &str) -> Result<Session, String> {
     if !crate::workspace::is_conversation_id(id) {
         return Err("Lillignode gave this Pi no conversation id".into());
     }
@@ -653,11 +653,11 @@ pub fn pi_session(home: &Path, id: &str) -> Result<PiSession, String> {
         .flat_map(|d| std::fs::read_dir(d.path()).into_iter().flatten().flatten())
         .find(|f| f.file_name().to_string_lossy().ends_with(&ending))
         .ok_or("Pi has written nothing for this conversation yet: it does after its first answer")?;
-    if file.metadata().is_ok_and(|m| m.len() > PI_SESSION_MOST) {
+    if file.metadata().is_ok_and(|m| m.len() > SESSION_MOST) {
         return Err("Pi's session file for this conversation is too long to read every few seconds".into());
     }
     let text = std::fs::read_to_string(file.path()).map_err(|_| "Pi's session file could not be read")?;
-    let mut read = PiSession::default();
+    let mut read = Session::default();
     // Most of a session is words and pictures, passed over unread.
     let figures = text.lines().filter(|l| l.contains("\"totalTokens\"") || l.contains("\"model_change\""));
     for entry in figures.filter_map(|l| serde_json::from_str::<Value>(l).ok()) {
@@ -670,6 +670,62 @@ pub fn pi_session(home: &Path, id: &str) -> Result<PiSession, String> {
             read.model = Some(format!("{from}/{model}"));
         }
         read.tokens += said["usage"]["totalTokens"].as_u64().unwrap_or(0);
+    }
+    Ok(read)
+}
+
+/// The Antigravity conversation a seat is on. It cannot be given an id, and
+/// writes each message's in its `history.jsonl`, with the folder it was sent
+/// in: the one named there since the seat was started, or, where nothing was
+/// sent since, the one it was asked to continue. With more than one, whose is
+/// whose is not known. `shared`: another Antigravity has the same folder.
+pub fn antigravity_conversation(home: &Path, seat: &SavedAgent, shared: bool) -> Result<String, String> {
+    if shared {
+        return Err(
+            "another Antigravity works in this folder, so whose conversation is whose is not known".into()
+        );
+    }
+    let since = crate::workspace::started_at(seat)
+        .ok_or("Lillignode did not keep when this Antigravity started, so which conversation is its own is not known")?;
+    let folder = folded(&seat.folder.display().to_string());
+    let history = tail(&home.join("antigravity-cli").join("history.jsonl")).unwrap_or_default();
+    let mut ids: Vec<String> = history
+        .lines()
+        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
+        .filter(|v| when(&v["timestamp"]).is_some_and(|at| at >= since))
+        .filter(|v| v["workspace"].as_str().is_some_and(|at| folded(at) == folder))
+        .filter_map(|v| v["conversationId"].as_str().map(String::from))
+        .filter(|id| crate::workspace::is_conversation_id(id))
+        .collect();
+    ids.sort();
+    ids.dedup();
+    match (ids.pop(), ids.is_empty()) {
+        (Some(id), true) => Ok(id),
+        (Some(_), false) => Err("this Antigravity has had more than one conversation in this folder since it started, so which it is on is not known".into()),
+        (None, _) => seat.conversation.clone().ok_or_else(|| "nothing has been said to this Antigravity yet".into()),
+    }
+}
+
+/// Reads the Antigravity conversation `id` from its own transcript, one step a
+/// line. Err says why there is nothing to read.
+pub fn antigravity_session(home: &Path, id: &str) -> Result<Session, String> {
+    let file = home.join("antigravity-cli/brain").join(id).join(".system_generated/logs/transcript.jsonl");
+    if file.metadata().is_ok_and(|m| m.len() > SESSION_MOST) {
+        return Err(
+            "Antigravity's transcript of this conversation is too long to read every few seconds".into()
+        );
+    }
+    let text = std::fs::read_to_string(file)
+        .map_err(|_| "Antigravity has written no transcript of this conversation yet")?;
+    let mut read = Session::default();
+    // The other steps are words, passed over unread.
+    let answers = text.lines().filter(|l| l.contains("\"output_tokens\""));
+    for step in
+        answers.filter_map(|l| serde_json::from_str::<Value>(l).ok()).filter(|s| s["source"] == "MODEL")
+    {
+        read.model = step["model"].as_str().map(String::from).or(read.model);
+        let counted = ["input_tokens", "cache_read_tokens", "output_tokens"];
+        read.tokens += counted.iter().filter_map(|k| step[k].as_u64()).sum::<u64>();
     }
     Ok(read)
 }
@@ -1007,6 +1063,9 @@ fn inventory_in(
         match (id, own.as_deref()) {
             ("plugins", Some(own)) if kind_name == "Grok Build" => Ok(named(s::grok_plugins(folder, own))),
             ("plugins", Some(own)) if kind_name == "Pi" => Ok(named(s::pi_plugins(folder, own))),
+            ("plugins", Some(own)) if kind_name == "Antigravity" => {
+                Ok(named(s::antigravity_plugins(folder, own)))
+            }
             ("plugins", Some(own)) => Ok(match kind_name {
                 "Codex" => s::codex_plugins(own),
                 _ => s::claude_plugins(own),
@@ -1030,6 +1089,7 @@ fn inventory_in(
                 // Read from the own folder given, as the other sections are.
                 ("Grok Build", Some(own)) => s::grok(own, folder),
                 ("Pi", Some(own)) => s::pi_servers(own, folder),
+                ("Antigravity", Some(own)) => s::antigravity_servers(own, folder),
                 _ => s::own_servers(kind_name, folder),
             }
             .map(|list| {
@@ -1622,6 +1682,64 @@ mod tests {
         let read = pi_session(&home, id).unwrap();
         assert_eq!((read.model.as_deref(), read.tokens), (Some("openrouter/qwen/coder"), 40));
         assert!(pi_session(&home, "../x").is_err(), "only an id Lillignode could have given");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn an_antigravitys_conversation_is_the_one_named_in_its_folder_since_it_started() {
+        let home = temp("antigravity");
+        let (a, b) = ("11111111-2222-4333-8444-555555555555", "22222222-2222-4333-8444-555555555555");
+        let mut seat = SavedAgent {
+            name: "Antigravity".into(),
+            command: "agy".into(),
+            kind: None,
+            args: vec![],
+            folder: "/home/me/work".into(),
+            conversation: None,
+            other: Default::default(),
+        };
+        seat.other.insert(crate::workspace::STARTED_AT.into(), 1_798_080_000_u64.into());
+        assert!(antigravity_conversation(&home, &seat, false).is_err(), "nothing said yet");
+        std::fs::create_dir_all(home.join("antigravity-cli")).unwrap();
+        let history = |lines: &[(u64, &str, Option<&str>)]| {
+            let lines: Vec<String> = lines
+                .iter()
+                .map(|(at, folder, id)| {
+                    let id = id.map(|id| format!(r#","conversationId":"{id}""#)).unwrap_or_default();
+                    format!(r#"{{"display":"hello","timestamp":{at},"workspace":"{folder}"{id}}}"#)
+                })
+                .collect();
+            std::fs::write(home.join("antigravity-cli/history.jsonl"), lines.join("\n")).unwrap();
+        };
+        // As Antigravity CLI 1.6.3 writes a first message: twice, and named the second time.
+        let first =
+            [(1_798_080_111_949, "/home/me/work", None), (1_798_080_111_949, "/home/me/work", Some(a))];
+        let earlier = (1_798_079_999_000, "/home/me/work", Some(b));
+        history(&[earlier, first[0], first[1], (1_798_080_200_000, "/home/me/other", Some(b))]);
+        assert_eq!(antigravity_conversation(&home, &seat, false).as_deref(), Ok(a));
+        assert!(
+            antigravity_conversation(&home, &seat, true).is_err(),
+            "two in one folder: whose is not known"
+        );
+        // Asked to go on with one and nothing said since: that one.
+        seat.conversation = Some(b.into());
+        history(&[earlier]);
+        assert_eq!(antigravity_conversation(&home, &seat, false).as_deref(), Ok(b));
+        // A second conversation begun since it started: never a guess.
+        history(&[first[1], (1_798_080_300_000, "/home/me/work", Some(b))]);
+        assert!(antigravity_conversation(&home, &seat, false).is_err());
+
+        assert!(antigravity_session(&home, a).is_err(), "nothing yet is Unknown, never zero");
+        let logs = home.join("antigravity-cli/brain").join(a).join(".system_generated/logs");
+        std::fs::create_dir_all(&logs).unwrap();
+        let lines = [
+            r#"{"step_index":0,"source":"USER_EXPLICIT","type":"USER_INPUT","content":"\"output_tokens\":9"}"#,
+            r#"{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","model":"gemini-4-neon-high","input_tokens":70,"cache_read_tokens":30,"output_tokens":10,"content":"Hello."}"#,
+            r#"{"step_index":2,"source":"MODEL","type":"PLANNER_RESPONSE","model":"gemini-4-carbon-low","input_tokens":5,"cache_read_tokens":0,"output_tokens":1}"#,
+        ];
+        std::fs::write(logs.join("transcript.jsonl"), lines.join("\n")).unwrap();
+        let read = antigravity_session(&home, a).unwrap();
+        assert_eq!((read.model.as_deref(), read.tokens), (Some("gemini-4-carbon-low"), 116));
         let _ = std::fs::remove_dir_all(&home);
     }
 

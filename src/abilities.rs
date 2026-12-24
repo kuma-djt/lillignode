@@ -43,6 +43,8 @@ pub enum Reader {
     GrokSessions,
     /// Pi's own session files.
     PiSessions,
+    /// Antigravity's own transcript of a conversation.
+    AntigravityTranscript,
 }
 
 impl Reader {
@@ -52,6 +54,7 @@ impl Reader {
             Reader::StatusLine => "its status line, in a seat Lillignode started",
             Reader::ClaudeRecord => "its own record of the conversation",
             Reader::CodexSessions | Reader::PiSessions => "its own session files",
+            Reader::AntigravityTranscript => "its own transcript of the conversation",
             Reader::GrokLog => "its own log",
             Reader::GrokSessions => "its own usage file or log for the conversation",
         }
@@ -236,6 +239,38 @@ pub const PI: Kind = Kind {
     banner: false,
 };
 
+pub const ANTIGRAVITY: Kind = Kind {
+    name: "Antigravity",
+    saved_as: None,
+    command: "agy",
+    shape: "triangle",
+    vendor: Some("Google"),
+    logs_turns: false,
+    questions: true,
+    model_at_start: Some("--model"),
+    model_names: &[],
+    // Its /model is a picker.
+    model_live: None,
+    resume: Resume::Found { word: "--conversation" },
+    windows: None,
+    model_runs: Some(Reader::AntigravityTranscript),
+    tokens: Some(Reader::AntigravityTranscript),
+    per_use: &[],
+    // No variable moves it: it is always under home.
+    home: Some(("", ".gemini")),
+    inventory: &[
+        ("skills", Some("/skills")),
+        ("plugins", None),
+        ("hooks", Some("/hooks")),
+        ("tasks", None),
+        ("servers", Some("/mcp")),
+    ],
+    skill_mark: Some("/"),
+    settles_before_enter: false,
+    login: None,
+    banner: false,
+};
+
 /// Any program Lillignode has no row for: nothing offered.
 pub const PROGRAM: Kind = Kind {
     name: "program",
@@ -262,7 +297,7 @@ pub const PROGRAM: Kind = Kind {
 };
 
 /// Every kind Lillignode has a row for.
-pub const KINDS: &[Kind] = &[CLAUDE_CODE, CODEX, GROK_BUILD, PI];
+pub const KINDS: &[Kind] = &[CLAUDE_CODE, CODEX, GROK_BUILD, PI, ANTIGRAVITY];
 
 /// A kind of thing a program has none of its own of, and why: drawn as
 /// that, never as a gap in what Lillignode reads.
@@ -281,6 +316,13 @@ const KEPT_UNREAD: &[(&str, &str, &str)] = &[
         "Grok Build keeps its own scheduled tasks (/loop) inside its background service, in no file Lillignode reads: Ctrl+G in its pane lists them.",
     ),
     ("Pi", "skills", "Pi also reads skills in .agents/skills folders, and those its plugins bring. They are not in this list."),
+    (
+        "Antigravity",
+        "skills",
+        "Antigravity also reads skills built into it, those its plugins bring, and those in other folders of its own and in ~/.agents/skills. They are not in this list: /skills in its pane shows them all.",
+    ),
+    ("Antigravity", "plugins", "Antigravity also has plugins built into it. They are not in this list."),
+    ("Antigravity", "tasks", "Antigravity can schedule work of its own, which Lillignode does not read."),
 ];
 
 /// The words a table of notes holds for one program's section, if any.
@@ -362,6 +404,12 @@ impl Kind {
             (Resume::Found { word }, true) => (vec![word.into(), id.into()], vec![]),
             _ => (vec![], vec![]),
         }
+    }
+
+    /// Whether an option of its own names a conversation, so that one typed
+    /// by the person would stand against the one Lillignode gives.
+    pub fn conversation_is_an_option(&self) -> bool {
+        self.keeps_conversations() || matches!(self.resume, Resume::Found { word } if word.starts_with("--"))
     }
 
     /// `args` without what differs between an agent's first start and a later
@@ -470,6 +518,7 @@ pub mod tests {
         assert_eq!(of(AgentKind::Codex, "codex").name, "Codex");
         assert_eq!(of(AgentKind::Program, r"C:\tools\GROK.EXE").name, "Grok Build");
         assert_eq!(of(AgentKind::Program, "/usr/bin/pi").name, "Pi");
+        assert_eq!(of(AgentKind::Program, r"C:\tools\agy.exe").name, "Antigravity");
         assert_eq!(of(AgentKind::Program, "aider").name, "program");
         // Saved as a plain program, claude stays one: its row is for its own kind.
         assert_eq!(of(AgentKind::Program, "claude").name, "program");
@@ -537,6 +586,10 @@ pub mod tests {
         // Codex is given no id when it begins; found later, it comes first.
         assert_eq!(CODEX.conversation_args("abc", false), (none.clone(), none.clone()));
         assert_eq!(CODEX.conversation_args("abc", true), (vec!["resume".into(), "abc".into()], none.clone()));
+        assert_eq!(ANTIGRAVITY.conversation_args("abc", false), (none.clone(), none.clone()));
+        assert_eq!(ANTIGRAVITY.conversation_args("abc", true).0, ["--conversation", "abc"]);
+        // Codex's -c is a setting, not a conversation.
+        assert!(ANTIGRAVITY.conversation_is_an_option() && !CODEX.conversation_is_an_option());
         assert!(
             !CODEX.keeps_conversations()
                 && CLAUDE_CODE.keeps_conversations()

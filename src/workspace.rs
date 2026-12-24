@@ -327,12 +327,27 @@ fn kind_is_known(saved: &SavedAgent) -> bool {
     }
 }
 
-/// True for an option by which Claude Code or Pi would be told which
+/// True for an option by which Claude Code, Pi or Antigravity would be told which
 /// conversation to use. Lillignode tells it that itself.
 fn names_a_conversation(arg: &str) -> bool {
     let flag = arg.split('=').next().unwrap_or(arg);
-    ["--session-id", "--resume", "-r", "--continue", "-c", "--session", "--fork", "--no-session"]
-        .contains(&flag)
+    [
+        "--session-id",
+        "--resume",
+        "-r",
+        "--continue",
+        "-c",
+        "--session",
+        "--fork",
+        "--no-session",
+        "--conversation",
+    ]
+    .contains(&flag)
+}
+
+/// Whether any of `others` is of the same program as `saved`, in the same folder.
+fn shares_folder<'a>(saved: &SavedAgent, mut others: impl Iterator<Item = &'a SavedAgent>) -> bool {
+    others.any(|o| o.folder == saved.folder && row_of(o).name == row_of(saved).name)
 }
 
 /// Options typed at the new-agent form, split into the arguments a program
@@ -542,6 +557,8 @@ pub struct Workspace<B: AgentBackend> {
     kit: Option<(PathBuf, PathBuf)>,
     /// Where the add-on each Pi is started with is kept.
     add_ons: Option<PathBuf>,
+    /// Antigravity's own folder, where its conversations are looked for.
+    antigravity_home: Option<PathBuf>,
     /// Lillignode's program and kit folder, when each Claude Code it starts
     /// is given the hub's status line for that run.
     status_line: Option<(PathBuf, PathBuf)>,
@@ -612,6 +629,7 @@ impl<B: AgentBackend> Workspace<B> {
             supervisor: None,
             kit: None,
             add_ons: None,
+            antigravity_home: crate::abilities::ANTIGRAVITY.home(),
             status_line: None,
             kit_problems: Vec::new(),
             untied: Vec::new(),
@@ -711,7 +729,10 @@ impl<B: AgentBackend> Workspace<B> {
             std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
         let started = self.backend.start(spec, self.size);
         self.after_start(saved, spec, started.as_ref().ok().copied());
-        let dated = matches!(row_of(saved).model_runs, Some(Reader::CodexSessions | Reader::GrokLog));
+        let dated = matches!(
+            row_of(saved).model_runs,
+            Some(Reader::CodexSessions | Reader::GrokLog | Reader::AntigravityTranscript)
+        );
         if dated && started.as_ref().is_ok_and(|id| !self.backend.was_running(*id)) {
             saved.other.insert(STARTED_AT.into(), at.into());
         }
@@ -1278,11 +1299,43 @@ impl<B: AgentBackend> Workspace<B> {
         self.backend.keeps_running()
     }
 
+    /// Whether another agent of the same program has `entry`'s folder.
+    pub fn shares_folder(&self, entry: &Entry) -> bool {
+        let others = self.entries.iter().filter(|o| o.key != entry.key).map(|o| &o.saved);
+        shares_folder(&entry.saved, others)
+    }
+
+    /// Whether an agent will be asked to go on with its conversation when it
+    /// is started again.
+    pub fn goes_on_next_time(&self, entry: &Entry) -> bool {
+        entry.row().keeps_conversations()
+            || self.conversation_of(&entry.saved, self.shares_folder(entry)).is_some()
+    }
+
+    /// The conversation a saved agent is on. Antigravity cannot be given its
+    /// id, so it is looked for in Antigravity's own files.
+    fn conversation_of(&self, saved: &SavedAgent, shared: bool) -> Option<String> {
+        if row_of(saved).name != crate::abilities::ANTIGRAVITY.name {
+            return saved.conversation.clone();
+        }
+        crate::hub::antigravity_conversation(self.antigravity_home.as_deref()?, saved, shared).ok()
+    }
+
     /// Reopen every saved agent. Each one ends up Running or NotStarted with
     /// its reason; none is skipped.
     pub fn restore(&mut self, saved: SavedWorkspace) -> RestoreReport {
         let mut report = RestoreReport::default();
-        for mut agent in saved.agents {
+        let found: Vec<_> = saved
+            .agents
+            .iter()
+            .enumerate()
+            .map(|(n, a)| {
+                let others = saved.agents.iter().enumerate().filter(|(o, _)| *o != n).map(|(_, o)| o);
+                self.conversation_of(a, shares_folder(a, others))
+            })
+            .collect();
+        for (mut agent, conversation) in saved.agents.into_iter().zip(found) {
+            agent.conversation = conversation;
             // A workspace saved before names were numbered may hold twins.
             agent.name = self.distinct_name(&agent.name, &agent.folder);
             let key = self.new_key();
@@ -1329,7 +1382,7 @@ impl<B: AgentBackend> Workspace<B> {
     /// kind, worded for someone who has just typed them, or None. Nothing is
     /// started. `start_new` refuses for the same reasons.
     pub fn start_problem(&self, command: &str, args: &[String], kind: AgentKind) -> Option<String> {
-        if crate::abilities::of(kind, command).keeps_conversations() {
+        if crate::abilities::of(kind, command).conversation_is_an_option() {
             if let Some(arg) = args.iter().find(|a| names_a_conversation(a)) {
                 // The option's name, without a value joined to it: the
                 // sentence is short enough to fit a narrow window whole.
@@ -1450,6 +1503,7 @@ impl<B: AgentBackend> Workspace<B> {
             // so it starts a new one rather than ask to continue nothing.
             saved.conversation = None;
         }
+        saved.conversation = self.conversation_of(&saved, self.shares_folder(entry));
         // Started again, it is still the same agent.
         let (mut entry, continuing) = self.open(entry.key, saved);
         if entry.saved.conversation == conversation {
@@ -1725,7 +1779,7 @@ impl<B: AgentBackend> Workspace<B> {
                 // example, nothing was ever said in it). Start a new one
                 // rather than leave a dead agent.
                 let mut saved = entry.saved.clone();
-                saved.conversation = Some(new_conversation_id());
+                saved.conversation = row_of(&saved).keeps_conversations().then(new_conversation_id);
                 let (status, id) = self.try_start(&mut saved, Conversation::New);
                 let entry = &mut self.entries[index];
                 match status {
@@ -2023,9 +2077,9 @@ mod tests {
             if spec.folder.to_string_lossy().contains("gone") {
                 return Err(StartError::FolderMissing(spec.folder.clone()));
             }
-            // Only `claude` and `pi` are found, and the one program given by
+            // Only `claude`, `pi` and `agy` are found, and the one program given by
             // a full path in the test of names.
-            if !["claude", "pi"].contains(&&*spec.command) && !spec.command.ends_with("tell.cmd") {
+            if !["claude", "pi", "agy"].contains(&&*spec.command) && !spec.command.ends_with("tell.cmd") {
                 return Err(StartError::CommandNotFound(spec.command.clone()));
             }
             self.next += 1;
@@ -3194,6 +3248,47 @@ mod tests {
         assert_eq!(ws.kit_problems.len(), 1, "{:?}", ws.kit_problems);
         assert_eq!(ws.key_waits.keys().collect::<Vec<_>>(), ["Codex (fresh)"], "{:?}", ws.kit_problems);
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Antigravity cannot be given a conversation's id. It is found in its
+    /// own files each time it is started again, and never guessed.
+    #[test]
+    fn an_antigravity_goes_on_with_the_conversation_its_own_files_name() {
+        let home = std::env::temp_dir().join(format!("lillignode-agy-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(home.join("antigravity-cli")).unwrap();
+        let seat = |name: &str, folder: &str| {
+            let mut a = agent("agy", folder);
+            a.name = name.into();
+            a.other.insert(STARTED_AT.into(), 1_798_080_000_u64.into());
+            a
+        };
+        let said = serde_json::json!({ "timestamp": 1_798_080_111_949_u64, "workspace": root("web"), "conversationId": ID });
+        std::fs::write(home.join("antigravity-cli/history.jsonl"), said.to_string()).unwrap();
+        let opened = |agents: Vec<SavedAgent>| {
+            let mut ws = Workspace::new(Fake::default(), SIZE);
+            ws.antigravity_home = Some(home.clone());
+            let report = ws.restore(saved(agents, Some(0)));
+            (ws, report.restored.iter().map(|r| r.continuing).collect::<Vec<_>>())
+        };
+        let (mut ws, continuing) = opened(vec![seat("a", "web"), seat("b", "api")]);
+        assert_eq!(continuing, [true, false], "nothing was said in the other folder");
+        assert_eq!(log(&ws), [format!("start 1 --conversation {ID}"), "start 2 ".to_string()]);
+        let on: Vec<bool> = ws.entries().iter().map(|e| ws.goes_on_next_time(e)).collect();
+        assert_eq!(on, [true, false]);
+        // When it started is kept: only what is said from then on is this agent's own.
+        assert!(started_at(&ws.entries()[1].saved).is_some_and(|at| at != 1_798_080_000));
+        // That conversation is not there after all: a new one, with no made-up id kept for it.
+        ws.handle(AgentEvent::Exited(AgentId(1), Exit { code: 1 }));
+        assert_eq!(log(&ws).last().unwrap(), "start 3 ");
+        assert_eq!(ws.to_saved().agents[0].conversation, None);
+
+        let (ws, continuing) = opened(vec![seat("a", "web"), seat("b", "web")]);
+        assert_eq!(continuing, [false, false], "two in one folder: whose is whose is not known");
+        assert_eq!(log(&ws), ["start 1 ", "start 2 "]);
+        // One typed at the start would stand against the one found.
+        let typed = ws.start_problem("agy", &["--conversation=x".into()], AgentKind::Program);
+        assert!(typed.unwrap().starts_with("Take out --conversation:"));
+        let _ = std::fs::remove_dir_all(home);
     }
 
     /// Pi runs every command its model asks for: the add-on that has it ask

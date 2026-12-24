@@ -70,6 +70,7 @@ pub fn roots(kind_name: &str, folder: &Path, own: Option<&Path>) -> Vec<(PathBuf
         "Codex" => &[".agents", ".codex"],
         "Grok Build" => &[".grok"],
         "Pi" => &[".pi"],
+        "Antigravity" => &[".agents"],
         _ => return Vec::new(),
     };
     let mut found: Vec<(PathBuf, &str)> =
@@ -476,6 +477,12 @@ pub fn make(at: Seat, name: &str, says: &str, everywhere: bool, only_plan: bool)
                 }
                 ("Grok Build", false) => {
                     json!(["Grok Build reads a project's skills only once you trust the folder there."])
+                }
+                ("Codex", false) => {
+                    json!(["Antigravity reads this folder too, so it gets the skill as well."])
+                }
+                ("Antigravity", false) => {
+                    json!(["Codex reads this folder too, so it gets the skill as well."])
                 }
                 _ => json!([]),
             };

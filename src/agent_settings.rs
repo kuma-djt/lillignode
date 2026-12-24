@@ -99,6 +99,7 @@ pub fn sign_in(kind_name: &str, withheld: &[String]) -> Option<String> {
         "Codex" => ("codex", &["login", "status"]),
         "Grok Build" => ("grok", &["models"]),
         "Pi" => ("pi", &["--offline", "--list-models"]),
+        "Antigravity" => ("agy", &["login", "--status"]),
         _ => return None,
     };
     let stamp = (kind_name == "Pi").then(pi_stamp);
@@ -109,7 +110,13 @@ pub fn sign_in(kind_name: &str, withheld: &[String]) -> Option<String> {
     if let (Some(stamp), Ok(mut kept)) = (stamp, PI_MODELS.lock()) {
         *kept = Some(PiModels { stamp, withheld: withheld.to_vec(), list: pi_models(&text) });
     }
-    read_sign_in(kind_name, &text)
+    let said = read_sign_in(kind_name, &text);
+    if kind_name == "Antigravity" && said.as_deref().is_some_and(|s| s != crate::guide::NOT_SIGNED_IN) {
+        if let Ok((true, text)) = crate::guide::ask(&program, &["models"], withheld, within) {
+            *ANTIGRAVITY_MODELS.lock().ok()? = antigravity_models(&text);
+        }
+    }
+    said
 }
 
 /// The words for what a sign-in status command printed (see `sign_in`).
@@ -183,8 +190,28 @@ pub(crate) fn read_sign_in(kind_name: &str, text: &str) -> Option<String> {
                 _ => Some(format!("signed in to {named} and {more} more")),
             }
         }
+        // "Signed in as " goes on with an email, which is not kept.
+        "Antigravity" => text.lines().map(str::trim).find_map(|line| match line {
+            _ if line.starts_with("Error: not signed in") => Some(crate::guide::NOT_SIGNED_IN.into()),
+            _ if line.starts_with("Signed in via Gemini API key") => {
+                Some("signed in using an API key".into())
+            }
+            _ => line.starts_with("Signed in as ").then(|| "signed in".into()),
+        }),
         _ => None,
     }
+}
+
+/// The models Antigravity listed when its sign-in was last asked for.
+static ANTIGRAVITY_MODELS: std::sync::Mutex<Vec<(String, String)>> = std::sync::Mutex::new(Vec::new());
+
+/// The models in what `agy models` prints, each a line of the id its
+/// `--model` takes, a tab, and the name it shows.
+fn antigravity_models(text: &str) -> Vec<(String, String)> {
+    text.lines()
+        .filter_map(|l| l.split_once('\t'))
+        .map(|(id, n)| (id.trim().into(), n.trim().into()))
+        .collect()
 }
 
 /// The models Pi last listed, and what it was asked with.
@@ -291,7 +318,7 @@ pub fn same_model(runs: &str, asked: &str) -> bool {
 /// The options an agent is started with, set to start it on `model`: any
 /// model it was given before (`--model x`, `-m x`, `--model=x`, Codex's
 /// `-c model=x`) taken out, then `--model <model>`, which Claude Code,
-/// Codex, Grok Build and Pi each take. Refused for another kind, and for a
+/// Codex, Grok Build, Pi and Antigravity each take. Refused for another kind, and for a
 /// name its program would not take as one: Claude Code's are its own short
 /// names or a full id; any other is letters, digits, `.`, `-` and `_`, and for
 /// Pi `/`, `:` and `@` too. Where the program lists the models its sign-in can use (`listed_models`), only
@@ -362,7 +389,7 @@ pub fn with_model(
 /// The models a program lists for its own sign-in, as (the id it takes, the
 /// name it shows), from the file it keeps them in: Codex's
 /// `models_cache.json` (those it lists, not those it hides) and Grok Build's
-/// `agent-host/models_cache.json` (but "default"). Pi is asked (`pi_listed`). None where no list is read:
+/// `agent-host/models_cache.json` (but "default"). Pi and Antigravity are asked. None where no list is read:
 /// another program, no file, or a file of another shape. Read again only
 /// when the file changes. Tests read no program's own folder.
 pub fn listed_models(kind_name: &str) -> Option<Vec<(String, String)>> {
@@ -370,6 +397,9 @@ pub fn listed_models(kind_name: &str) -> Option<Vec<(String, String)>> {
     static SEEN: std::sync::Mutex<Option<Seen>> = std::sync::Mutex::new(None);
     if kind_name == "Pi" {
         return pi_listed();
+    }
+    if kind_name == "Antigravity" {
+        return ANTIGRAVITY_MODELS.lock().ok().map(|m| m.clone()).filter(|m| !m.is_empty());
     }
     let file = match kind_name {
         "Codex" | "Grok Build" if !cfg!(test) => crate::abilities::named(kind_name).home()?,
@@ -485,6 +515,10 @@ pub fn model_of(kind_name: &str, args: &[String], folder: &Path) -> Option<(Stri
         "Grok Build" => {
             (env_dir("GROK_HOME").unwrap_or_else(|| home().join(".grok")).join("config.toml"), false)
         }
+        "Antigravity" => {
+            let settings = json_file(&own_folder(kind_name)?.join(ANTIGRAVITY_SETTINGS)).ok()??;
+            return clean_model(settings["model"].as_str()?).map(|m| (m, "its settings file"));
+        }
         "Pi" => {
             let settings = json_file(&own_folder(kind_name)?.join("settings.json")).ok()??;
             let (from, model) = (settings["defaultProvider"].as_str()?, settings["defaultModel"].as_str()?);
@@ -531,6 +565,9 @@ pub fn claude_project_name(folder: &Path) -> String {
 /// The rule files Pi reads, here and above and in its own folder.
 const PI_RULES: &[&str] = &["AGENTS.override.md", "AGENTS.md", "CLAUDE.md"];
 
+/// Antigravity's settings, in its own folder.
+const ANTIGRAVITY_SETTINGS: &str = "antigravity-cli/settings.json";
+
 /// The files an agent of this kind reads, in `folder` (and the folders above
 /// it, for instructions) and in its own settings folder. Only files there now.
 pub fn agent_files(kind_name: &str, folder: &Path) -> Vec<AgentFile> {
@@ -562,12 +599,32 @@ pub fn agent_files(kind_name: &str, folder: &Path) -> Vec<AgentFile> {
             }
             found
         }
+        "Antigravity" => antigravity_files(folder, &own_folder(kind_name).unwrap_or_default()),
         _ => {
             let mut found = Vec::new();
             up_from(folder, &["AGENTS.md"], &mut found);
             found
         }
     }
+}
+
+/// Antigravity's: AGENTS.md and GEMINI.md here, above, and in its own folder
+/// and that one's `config`, this project's .agents/AGENTS.md, and its skills.
+pub fn antigravity_files(folder: &Path, own: &Path) -> Vec<AgentFile> {
+    let mut found = Vec::new();
+    up_from(folder, &["AGENTS.md", "GEMINI.md"], &mut found);
+    add(&mut found, "Instructions", "this project", folder.join(".agents").join("AGENTS.md"));
+    for dir in [own.to_path_buf(), own.join("config")] {
+        add(&mut found, "Instructions", "its own folder", dir.join("AGENTS.md"));
+        add(&mut found, "Instructions", "its own folder", dir.join("GEMINI.md"));
+    }
+    for (whose, base) in [("this project", folder.join(".agents")), ("its own folder", own.to_path_buf())] {
+        for skill in folders_in(&base.join("skills")) {
+            add(&mut found, "Skills", whose, skill.join("SKILL.md"));
+        }
+    }
+    found.truncate(MOST_FILES);
+    found
 }
 
 /// Grok Build's: its rule files here and above (AGENTS.md, AGENT.md and
@@ -900,9 +957,12 @@ pub fn pi_plugins(folder: &Path, own: &Path) -> Vec<Named> {
     found
 }
 
-/// A JSON file, None where there is none; Err says why it was not read.
+/// A JSON file, None where there is none or nothing is in it (Antigravity
+/// makes an empty `mcp_config.json` at its first start); Err says why it was
+/// not read.
 fn json_file(path: &Path) -> Result<Option<Value>, String> {
     match std::fs::read_to_string(path) {
+        Ok(text) if text.trim().is_empty() => Ok(None),
         Ok(text) => {
             serde_json::from_str(&text).map(Some).map_err(|_| "it is not JSON Lillignode can read".into())
         }
@@ -942,6 +1002,64 @@ pub fn pi_servers(own: &Path, folder: &Path) -> Result<Vec<Server>, String> {
     Ok(found)
 }
 
+/// Whether Antigravity's settings trust `folder`. It asks again in a folder
+/// under one it trusts.
+fn antigravity_trusts(own: &Path, folder: &Path) -> bool {
+    let settings = json_file(&own.join(ANTIGRAVITY_SETTINGS)).ok().flatten().unwrap_or_default();
+    let trusted = settings["trustedWorkspaces"].as_array().into_iter().flatten();
+    trusted.filter_map(Value::as_str).any(|at| same_folder(at, folder))
+}
+
+/// Where Antigravity keeps what it is given: its own `config` folder, and
+/// this project's `.agents`, which it reads only once it trusts the folder.
+/// With each, whether that trust is still waited for.
+fn antigravity_places(own: &Path, folder: &Path) -> [(&'static str, PathBuf, bool); 2] {
+    let waits = !antigravity_trusts(own, folder);
+    [("its own folder", own.join("config"), false), ("this project", folder.join(".agents"), waits)]
+}
+
+/// Antigravity's plugins: each folder in `plugins` that holds a
+/// `plugin.json`. Its `config.json` says which are on, and the plugin's own
+/// file where that does not.
+pub fn antigravity_plugins(folder: &Path, own: &Path) -> Vec<Named> {
+    let config = json_file(&own.join("config").join("config.json")).ok().flatten().unwrap_or_default();
+    let mut found = Vec::new();
+    for (whose, dir, waits_for_trust) in antigravity_places(own, folder) {
+        for plugin in folders_in(&dir.join("plugins")) {
+            let Ok(Some(about)) = json_file(&plugin.join("plugin.json")) else { continue };
+            let name = plugin.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let name = about["name"].as_str().unwrap_or(&name);
+            let on = config["plugins"][name]["enabled"].as_bool();
+            let what = if on.unwrap_or(about["disabled"] != true) { "on" } else { "off" };
+            let (name, what) = (shown_name(name), what.into());
+            found.push(Named { name, whose, what, waits_for_trust, ..Named::default() });
+        }
+    }
+    found.truncate(MOST_FILES);
+    found
+}
+
+/// Antigravity's tool servers, from its own `mcp_config.json` and this project's.
+pub fn antigravity_servers(own: &Path, folder: &Path) -> Result<Vec<Server>, String> {
+    let mut found = Vec::new();
+    for (whose, dir, waits) in antigravity_places(own, folder) {
+        let user = whose == "its own folder";
+        let file = match json_file(&dir.join("mcp_config.json")) {
+            Err(why) if user => return Err(format!("Could not read Antigravity's mcp_config.json: {why}")),
+            read => read.unwrap_or(None).unwrap_or_default(),
+        };
+        for (name, entry) in entries(&file["mcpServers"]) {
+            let state = match () {
+                _ if entry["disabled"] == true => "off",
+                _ if waits => "waits for your approval",
+                _ => "on",
+            };
+            found.push(server(name, if user { "user" } else { "project" }, state, entry));
+        }
+    }
+    Ok(found)
+}
+
 /// An agent's tool servers as its own files list them; Err says why not.
 pub fn own_servers(kind_name: &str, folder: &Path) -> Result<Vec<Server>, String> {
     match kind_name {
@@ -952,6 +1070,9 @@ pub fn own_servers(kind_name: &str, folder: &Path) -> Result<Vec<Server>, String
             None => Err("Lillignode does not know where Grok Build keeps its settings".to_string()),
         },
         "Pi" => pi_servers(&crate::abilities::PI.home().unwrap_or_default(), folder),
+        "Antigravity" => {
+            antigravity_servers(&crate::abilities::ANTIGRAVITY.home().unwrap_or_default(), folder)
+        }
         _ => Err("Lillignode does not know where this program keeps its servers".to_string()),
     }
 }
@@ -965,6 +1086,7 @@ pub fn about(kind_name: &str, folder: &Path) -> Value {
         "Codex" => "its settings file",
         "Grok Build" => "its settings file and this project's .grok/config.toml",
         "Pi" => "its mcp.json and this project's .pi/mcp.json",
+        "Antigravity" => "its mcp_config.json and this project's .agents/mcp_config.json",
         _ => "",
     };
     let servers = own_servers(kind_name, folder);
@@ -983,6 +1105,7 @@ pub fn about(kind_name: &str, folder: &Path) -> Value {
             ("Claude Code", Some(own)) => claude_plugins(own).iter().map(|(n, s)| serde_json::json!({ "name": n, "state": s })).collect::<Vec<_>>(),
             ("Codex", Some(own)) => codex_plugins(own).iter().map(|(n, s)| serde_json::json!({ "name": n, "state": s })).collect::<Vec<_>>(),
             ("Pi", Some(own)) => pi_plugins(folder, own).iter().map(|n| serde_json::json!({ "name": n.name, "state": n.what })).collect::<Vec<_>>(),
+            ("Antigravity", Some(own)) => antigravity_plugins(folder, own).iter().map(|n| serde_json::json!({ "name": n.name, "state": n.what })).collect::<Vec<_>>(),
             ("Grok Build", Some(own)) => grok_plugins(folder, own).iter().map(|n| serde_json::json!({ "name": n.name, "state": n.what })).collect::<Vec<_>>(),
             _ => Vec::new(),
         },
@@ -1096,6 +1219,28 @@ pub fn hooks(kind_name: &str, folder: &Path, own: &Path) -> Vec<Named> {
                 hook_events(&mut found, whose, waits, json(&dir.join("hooks.json")));
                 let inline = codex_table(&dir.join("config.toml")).and_then(|mut t| t.remove("hooks"));
                 hook_events(&mut found, whose, waits, inline.and_then(|h| serde_json::to_value(h).ok()));
+            }
+        }
+        // Each hook has a name of its own over the events it runs at.
+        "Antigravity" => {
+            for (whose, dir, waits_for_trust) in antigravity_places(own, folder) {
+                let file = json_file(&dir.join("hooks.json")).ok().flatten().unwrap_or_default();
+                for (name, hook) in entries(&file) {
+                    let events: Vec<_> = entries(hook).into_iter().filter(|(_, v)| v.is_array()).collect();
+                    let at = events.iter().map(|(event, _)| *event).collect::<Vec<_>>().join(", ");
+                    let what = if hook["enabled"] == false {
+                        "off".into()
+                    } else {
+                        format!("runs at {}", shown_name(&at))
+                    };
+                    found.push(Named {
+                        name: shown_name(name),
+                        whose,
+                        what,
+                        waits_for_trust,
+                        ..Named::default()
+                    });
+                }
             }
         }
         _ => {}
@@ -1547,7 +1692,8 @@ fn program(entry: &Value) -> String {
     if let Some(command) = transport["command"].as_str() {
         return program_name(command);
     }
-    if let Some(url) = transport["url"].as_str() {
+    // Antigravity's own `mcp add` writes "serverUrl".
+    if let Some(url) = transport["url"].as_str().or(transport["serverUrl"].as_str()) {
         return web_host(url);
     }
     "unknown".to_string()
@@ -2302,6 +2448,89 @@ mod tests {
         assert!(with_model("Codex", &[], model, None).is_err());
         assert!(with_model("Pi", &[], "x y", None).is_err());
         assert!(same_model(model, "qwen/coder:free") && !same_model(model, "coder"));
+    }
+
+    #[test]
+    fn antigravitys_sign_in_keeps_no_email_and_its_models_are_by_the_id_it_takes() {
+        let said = |text: &str| read_sign_in("Antigravity", text);
+        assert_eq!(
+            said("Error: not signed in; run 'antigravity login' to sign in\n").as_deref(),
+            Some("not signed in")
+        );
+        assert_eq!(said("Signed in as me@example.com (Google AI Pro)\n").as_deref(), Some("signed in"));
+        assert_eq!(
+            said("Signed in via Gemini API key (GEMINI_API_KEY).\n").as_deref(),
+            Some("signed in using an API key")
+        );
+        assert_eq!(said("Something new.\n"), None, "words not known are left unsaid");
+        let list = antigravity_models(
+            "Fetching available models...\ngemini-4-neon-high\tGemini 4 Neon (High)\ngemini-4-carbon-low\tGemini 4 Carbon (Low)\n",
+        );
+        let args = with_model("Antigravity", &[], "Gemini 4 Carbon (Low)", Some(&list)).unwrap();
+        assert_eq!(args, ["--model", "gemini-4-carbon-low"]);
+    }
+
+    #[test]
+    fn antigravitys_setup_is_its_own_files_and_a_projects_waits_for_its_trust() {
+        let dir = scratch("antigravity");
+        let (own, work) = (dir.join("home"), dir.join("work"));
+        let put = |file: PathBuf, text: &str| {
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, text).unwrap();
+        };
+        // As Antigravity's own `mcp add` and `mcp disable` write them.
+        put(
+            own.join("config/mcp_config.json"),
+            r#"{"mcpServers":{"one":{"command":"/bin/echo","args":["SECRET"],"disabled":true},"two":{"disabled":false,"serverUrl":"https://x.example/mcp?key=SECRET"}}}"#,
+        );
+        put(work.join(".agents/mcp_config.json"), r#"{"mcpServers":{"three":{"command":"three"}}}"#);
+        put(own.join("config/config.json"), r#"{"plugins":{"mine":{"enabled":false}}}"#);
+        put(own.join("config/plugins/mine/plugin.json"), r#"{"name":"mine"}"#);
+        put(own.join("config/plugins/quiet/plugin.json"), r#"{"disabled":true}"#);
+        put(own.join("config/plugins/no-manifest/readme.md"), "");
+        put(work.join(".agents/plugins/theirs/plugin.json"), "{}");
+        put(
+            work.join(".agents/hooks.json"),
+            r#"{"gate":{"PreToolUse":[{"matcher":"run_command","hooks":[{"command":"SECRET"}]}],"Stop":[{"command":"x"}]},"old":{"enabled":false,"Stop":[]}}"#,
+        );
+        let servers = || -> Vec<String> {
+            let all = antigravity_servers(&own, &work).unwrap();
+            all.iter().map(|s| [&*s.name, &*s.scope, &*s.state, &*s.program].join(" ")).collect()
+        };
+        assert_eq!(
+            servers(),
+            ["one user off echo", "two user on x.example", "three project waits for your approval three"]
+        );
+        let shown = |list: Vec<Named>| -> Vec<String> {
+            list.iter().map(|n| format!("{} {} {} {}", n.name, n.whose, n.what, n.waits_for_trust)).collect()
+        };
+        assert_eq!(
+            shown(antigravity_plugins(&work, &own)),
+            [
+                "mine its own folder off false",
+                "quiet its own folder off false",
+                "theirs this project on true"
+            ]
+        );
+        assert_eq!(
+            shown(hooks("Antigravity", &work, &own)),
+            ["gate this project runs at PreToolUse, Stop true", "old this project off true"]
+        );
+        // It asks again in a folder under one it trusts.
+        let trust = |folder: &Path| {
+            put(
+                own.join(ANTIGRAVITY_SETTINGS),
+                &serde_json::json!({ "trustedWorkspaces": [folder] }).to_string(),
+            )
+        };
+        trust(&dir);
+        assert!(servers()[2].contains("waits"), "{:?}", servers());
+        trust(&work);
+        assert_eq!(servers()[2], "three project on three");
+        put(own.join("config/mcp_config.json"), "");
+        assert_eq!(servers().len(), 1, "empty, as Antigravity makes it at its first start: none");
+        put(own.join("config/mcp_config.json"), "{");
+        assert!(antigravity_servers(&own, &work).is_err(), "not read is said, never shown as none");
     }
 
     #[test]

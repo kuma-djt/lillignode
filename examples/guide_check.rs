@@ -40,7 +40,10 @@ fn main() {
     };
     let began = Instant::now();
     let mut s = Session::start_with(&sb, &sb.state, &env);
-    s.expect("the first screen offers the guided setup", "g sets up Claude Code, Codex, Grok Build or Pi");
+    s.expect(
+        "the first screen offers the guided setup",
+        "g sets up Claude Code, Codex, Grok Build, Pi or Antigravity",
+    );
     save(&s, "first-screen");
     steps.push(("Lillignode opens on the first screen", began.elapsed()));
 

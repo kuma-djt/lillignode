@@ -708,7 +708,7 @@ fn first_agent_lines<B: AgentBackend>(app: &App<B>, p: Palette) -> Vec<Line<'sta
 fn guided_setup_line(p: Palette) -> Line<'static> {
     Line::from(vec![
         Span::styled("g", p.key()),
-        Span::raw(" sets up Claude Code, Codex, Grok Build or Pi, step by step."),
+        Span::raw(" sets up Claude Code, Codex, Grok Build, Pi or Antigravity, step by step."),
     ])
 }
 

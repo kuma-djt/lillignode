@@ -142,7 +142,7 @@ fn tools() -> Value {
                 "type": "object",
                 "properties": {
                     "agents": { "type": "array", "description": "1 to 6 agents.", "items": { "type": "object", "properties": {
-                        "kind": { "type": "string", "enum": ["Claude Code", "Codex", "Grok Build", "Pi"] },
+                        "kind": { "type": "string", "enum": ["Claude Code", "Codex", "Grok Build", "Pi", "Antigravity"] },
                         "model": { "type": "string", "description": "A model name, or leave it out for the agent's own default." }
                     }, "required": ["kind"], "additionalProperties": false } },
                     "why": { "type": "string", "description": "Why, in a line or two. At most 600 characters." }
@@ -678,8 +678,8 @@ fn crew_brief(crew: &Value, seat: Option<&str>) -> Option<String> {
 
 /// What an agent is started with so its own MCP client starts the
 /// connector. Claude Code is given a file in Lillignode's own kit folder,
-/// for this run only; Codex and Grok Build a project file in their own
-/// working folder (Codex reads it once the folder is trusted; a `-c` option
+/// for this run only; Codex, Grok Build and Antigravity a project file in their
+/// own working folder (Codex reads it once the folder is trusted; a `-c` option
 /// would start Codex without its shared background server); Pi is told by
 /// the add-on it is given for the run. Nothing goes into the person's own
 /// agent settings.
@@ -731,6 +731,26 @@ fn project_file(exe: &str, connector: &[String], approve: bool) -> String {
         }
     }
     text
+}
+
+/// The same for Antigravity, in JSON. `eager` shows it each tool by name:
+/// it only finds the others by a search.
+fn antigravity_file(exe: &str, connector: &[String]) -> String {
+    let tools: serde_json::Map<_, _> =
+        ALLOWED_PER_LAUNCH.iter().map(|t| (t.to_string(), json!({ "eager": true }))).collect();
+    let file = json!({
+        // JSON has no comments: a name Antigravity does not know is passed over.
+        "//": "Written by Lillignode so the agent in this folder can reach its crew. Lillignode reads nothing from this file; delete it to stop that.",
+        "mcpServers": { "lillignode": { "command": exe, "args": connector, "tools": tools } },
+    });
+    format!("{file:#}\n")
+}
+
+/// Whether a project file's text is one Lillignode wrote: its header comes first.
+pub fn is_ours(text: &str) -> bool {
+    ["# ", "{\n  \"//\": \""]
+        .iter()
+        .any(|start| text.strip_prefix(start).is_some_and(|rest| rest.starts_with("Written by Lillignode")))
 }
 
 /// Where a connector asks for its seat's key: Lillignode's key pipe and
@@ -879,6 +899,10 @@ pub fn attach(
             path: folder.join(".grok").join("config.toml"),
             text: project_file(&exe_s, &connector()?, false),
         }),
+        _ if program == "agy" => Ok(Attach::ProjectFile {
+            path: folder.join(".agents").join("mcp_config.json"),
+            text: antigravity_file(&exe_s, &connector()?),
+        }),
         _ if program == "pi" => Ok(Attach::AddOn { command: exe_s, args: connector()? }),
         _ => Ok(Attach::None),
     }
@@ -897,7 +921,7 @@ pub fn write_project_file(path: &Path, text: &str) -> Result<(), String> {
         if there == text {
             return Ok(());
         }
-        if !there.starts_with("# Written by Lillignode") {
+        if !is_ours(&there) {
             return Err(format!(
                 "{} is already there and is not Lillignode's; it was left as it is. To give this agent \
                  its crew tools, move that file aside and start the agent again",
@@ -1342,6 +1366,23 @@ Report: y"
             }
             assert!(!text.contains("t1"), "the ticket is not in the project's folder");
         }
+        // Antigravity's is JSON, marked as Lillignode's in a name Antigravity passes over.
+        let Ok(Attach::ProjectFile { path, text }) =
+            attach("program", "C:/x/agy.exe", &s, "a (w)", k, exe, &s.join("kit"))
+        else {
+            panic!()
+        };
+        assert_eq!(path, s.join(".agents").join("mcp_config.json"));
+        let read: Value = serde_json::from_str(&text).unwrap();
+        let server = &read["mcpServers"]["lillignode"];
+        assert_eq!((&server["command"], &server["args"][2]), (&json!(exe), &json!("a (w)")));
+        for tool in ALLOWED_PER_LAUNCH {
+            assert_eq!(server["tools"][tool]["eager"], true, "{tool}");
+        }
+        write_project_file(&path, &text).unwrap();
+        write_project_file(&path, &text.replace("a (w)", "b (w)")).expect("its own is written over");
+        std::fs::write(&path, r#"{"mcpServers":{}}"#).unwrap();
+        assert!(write_project_file(&path, &text).is_err(), "the person's own file is left alone");
         let Ok(Attach::ProjectFile { path, text }) =
             attach("program", "C:/x/grok.cmd", &s, "g (w)", k, exe, &s.join("kit"))
         else {

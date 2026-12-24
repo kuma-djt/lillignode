@@ -131,6 +131,22 @@ pub const AGENTS: &[GuideAgent] = &[
         check_installed: &["--version"],
         check_signed_in: Some(&["--offline", "--list-models"]),
     },
+    GuideAgent {
+        name: "Antigravity",
+        command: "agy",
+        what: "Google's coding agent, which runs Gemini. It runs in your terminal as agy.",
+        docs: "antigravity.google/docs/cli/overview",
+        install_windows: &["irm https://antigravity.google/cli/install.ps1 | iex"],
+        install_unix: &["curl -fsSL https://antigravity.google/cli/install.sh | bash"],
+        sign_in: &[
+            "Type agy login in a terminal. It opens your browser to sign in with Google. The first time you type",
+            "agy, it asks for your agreement to Google's terms, on its own screen.",
+        ],
+        sign_in_args: &["login"],
+        account: "a Google account that can use Antigravity, or a Gemini API key set in Antigravity's own way",
+        check_installed: &["--version"],
+        check_signed_in: Some(&["login", "--status"]),
+    },
 ];
 
 /// What a check found, in words a person reads.
@@ -289,7 +305,7 @@ mod tests {
 
     #[test]
     fn every_agent_has_every_step_and_none_asks_for_a_key_here() {
-        assert_eq!(AGENTS.len(), 4);
+        assert_eq!(AGENTS.len(), 5);
         for a in AGENTS {
             assert!(
                 !a.install_windows.is_empty() && !a.install_unix.is_empty() && !a.sign_in.is_empty(),

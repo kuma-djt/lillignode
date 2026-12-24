@@ -197,6 +197,9 @@ fn model_unread(e: &Entry) -> String {
         Some(Reader::GrokLog) => {
             "Grok Build names it on the edge of its message box, which its screen does not show now, and in its log after its first answer".into()
         }
+        Some(Reader::AntigravityTranscript) => {
+            "Antigravity names it on its own last line and, after its first answer, in its transcript".into()
+        }
         Some(Reader::StatusLine) => {
             "Claude Code names it after its first answer; /status in its pane shows it now".into()
         }
@@ -2041,6 +2044,13 @@ impl<B: AgentBackend> Engine<B> {
                     .as_deref()
                     .and_then(|id| crate::hub::pi_session(&home, id).ok()?.model)
                     .map(|m| (m, "its session file")),
+                (Some(Reader::AntigravityTranscript), Some(home)) => {
+                    crate::hub::antigravity_conversation(&home, &e.saved, self.ws.shares_folder(e))
+                        .and_then(|id| crate::hub::antigravity_session(&home, &id))
+                        .ok()
+                        .and_then(|s| s.model)
+                        .map(|m| (m, "its transcript"))
+                }
                 _ => None,
             };
             if let Some(m) = model {
@@ -2073,6 +2083,11 @@ impl<B: AgentBackend> Engine<B> {
                 (Some(Reader::PiSessions), Some(home)) => {
                     let id = e.saved.conversation.as_deref().unwrap_or_default();
                     crate::hub::pi_session(&home, id).map(|s| s.tokens)
+                }
+                (Some(Reader::AntigravityTranscript), Some(home)) => {
+                    crate::hub::antigravity_conversation(&home, &e.saved, self.ws.shares_folder(e))
+                        .and_then(|id| crate::hub::antigravity_session(&home, &id))
+                        .map(|s| s.tokens)
                 }
                 _ => continue,
             };
@@ -4775,9 +4790,9 @@ impl<B: AgentBackend> Engine<B> {
 
     /// Start an agent again now on `model`, stopping it first if it runs:
     /// Switch now, for a kind that cannot take a model while it runs. Its
-    /// conversation is continued where its program can be asked to; a
-    /// conversation Codex cannot be given at its start is found in its own
-    /// session file for the folder, while no other Codex works there. The
+    /// conversation is continued where its program can be asked to; Codex's,
+    /// which it cannot be given at its start, is found in its own session file
+    /// for the folder, while no other Codex works there. The
     /// words say which happened. Nothing is written to the agent's settings.
     pub fn start_on_model(&mut self, agent: AgentKey, model: &str) -> Result<String, String> {
         if self.question.is_some() {
@@ -4789,8 +4804,8 @@ impl<B: AgentBackend> Engine<B> {
         let entry = self.ws.by_key(agent).ok_or("That agent is no longer open. Nothing was changed.")?;
         let row = crate::abilities::read_as(entry.kind(), &entry.saved.command);
         let (seat, begun) = (entry.saved.clone(), entry.begun());
-        if let (crate::abilities::Resume::Found { .. }, None, Some(home)) =
-            (row.resume, &entry.saved.conversation, row.home())
+        if let (Some(Reader::CodexSessions), None, Some(home)) =
+            (row.tokens, &entry.saved.conversation, row.home())
         {
             let alone = self
                 .ws
@@ -4924,7 +4939,7 @@ impl<B: AgentBackend> Engine<B> {
         self.ws
             .entries()
             .iter()
-            .filter(|e| e.is_running() && !e.row().keeps_conversations())
+            .filter(|e| e.is_running() && !self.ws.goes_on_next_time(e))
             .map(Entry::label)
             .collect()
     }
