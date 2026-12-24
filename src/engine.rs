@@ -2358,13 +2358,16 @@ impl<B: AgentBackend> Engine<B> {
                 sender.label()
             ));
         }
-        // A folder opens as a folder. A file opens only if it is of a kind
-        // known to be safe; for any other, its folder is shown.
-        if file.is_file() && !safe_to_open(&file) {
-            let folder = file.parent().map(std::path::Path::to_path_buf).unwrap_or(folder);
-            return Ok(ToOpen::ItsFolder { folder, file });
+        // A folder opens as a folder, but one a Mac may run as a program. A
+        // file opens only if it is of a kind known to be safe; for any other,
+        // the folder it is in is shown.
+        let safe = |f: &std::path::Path| f == folder || !may_be_a_program(f);
+        let itself = if file.is_dir() { safe(&file) } else { safe_to_open(&file) };
+        if itself {
+            return Ok(ToOpen::Itself(file));
         }
-        Ok(ToOpen::Itself(file))
+        let holds = file.ancestors().skip(1).find(|f| safe(f)).unwrap_or(&folder).to_path_buf();
+        Ok(ToOpen::ItsFolder { folder: holds, file })
     }
 
     /// The person's reply to a card an agent raised for them: a choice among
@@ -4840,6 +4843,14 @@ fn safe_to_open(file: &std::path::Path) -> bool {
     LOOK.contains(&ext.as_str())
 }
 
+/// Whether opening this folder could run it: a Mac keeps a program as a
+/// folder with an ending to its name ("Tool.app") and a "Contents" in it. An
+/// ending that starts with a digit is a version's ("v0.5.0").
+fn may_be_a_program(folder: &std::path::Path) -> bool {
+    let ending = folder.extension().and_then(|e| e.to_string_lossy().chars().next());
+    ending.is_some_and(|c| !c.is_ascii_digit()) || folder.join("Contents").exists()
+}
+
 /// Whether a card came through its sender's own connector: proposed through
 /// that seat's connector with this launch's key, or so when it was kept at
 /// the last quit.
@@ -5669,6 +5680,31 @@ mod tests {
             let said = e.finished_file(&id, &check).unwrap_err();
             assert!(said.contains(why), "{path}: {said}");
         }
+        // On a Mac a program is a folder: one named so, or holding what one holds, is not opened. The
+        // nearest folder over it that is not one is.
+        std::fs::create_dir_all(folder.join("src").join("Tool.app").join("Contents")).unwrap();
+        std::fs::write(folder.join("src").join("Tool.app").join("Contents").join("a.sh"), "x").unwrap();
+        for path in ["src/Tool.app", "src/Tool.app/Contents", "src/Tool.app/Contents/a.sh"] {
+            let (id, check) = record(&mut e, path, true);
+            let got = e.finished_file(&id, &check).unwrap();
+            if path.ends_with("Contents") {
+                assert_eq!(got, ToOpen::Itself(src.join("Tool.app").join("Contents")), "{path}");
+            } else if path.ends_with(".app") {
+                assert!(
+                    matches!(&got, ToOpen::ItsFolder { folder, .. } if *folder == src),
+                    "{path}: {got:?}"
+                );
+            } else {
+                assert!(
+                    matches!(&got, ToOpen::ItsFolder { folder, .. } if folder.ends_with("Contents")),
+                    "{path}: {got:?}"
+                );
+            }
+        }
+        // An ending that is a version's makes no program of a folder.
+        std::fs::create_dir_all(folder.join("v0.5.0")).unwrap();
+        let (id, check) = record(&mut e, "v0.5.0", true);
+        assert!(matches!(e.finished_file(&id, &check).unwrap(), ToOpen::Itself(_)));
         // A folder inside the agent's folder opens as a folder.
         let (id, check) = record(&mut e, "src", true);
         assert_eq!(e.finished_file(&id, &check).unwrap(), ToOpen::Itself(src.clone()));

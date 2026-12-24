@@ -152,6 +152,14 @@
     "run": "cargo test --locked --lib a_note_before_a_hand_off_does_not_call_it_the_persons_message"
   },
   {
+    "proves": "a_finished_records_file_is_opened_only_inside_its_agents_folder_and_never_a_program",
+    "file": "src/engine.rs",
+    "find": "folder.extension().is_some() || folder.join(\"Contents\").exists()",
+    "with": "folder.as_os_str().is_empty()",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_finished_records_file_is_opened_only_inside_its_agents_folder_and_never_a_program"
+  },
+  {
     "proves": "a_renamed_agent_is_called_by_its_new_name_everywhere_and_its_old_name_still_reaches_it",
     "file": "src/workspace.rs",
     "find": "|| self.was_called(candidate, &shown, None)",
