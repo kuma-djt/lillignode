@@ -4,10 +4,11 @@ import { About } from "./About.jsx";
 import { Away } from "./Away.jsx";
 import { Home } from "./Home.jsx";
 import { agentPanes, boxes, close, half, held, idOf, isAgent, isMod, keepLayout, LEAST, leaves, makeRoom, MOST, MOST_PANES, PLAN, put, readLayout, renamed, setShare, showIn, sideAt, SIDES, withPane, withPlan } from "./layout.js";
+import { LOOK, lookBy } from "./looks.js";
 import { draftFor } from "./Message.jsx";
 import { Mod } from "./Mod.jsx";
 import { Mods, Notice } from "./Mods.jsx";
-import { paneOf, settle } from "./mods.js";
+import { lookOf, paneOf, settle } from "./mods.js";
 import { tell } from "./notify.js";
 import { Pane, Tool } from "./Pane.jsx";
 import { Plan } from "./Plan.jsx";
@@ -212,13 +213,16 @@ export function App({ source }) {
 
   // What the mods that are on ask for: their panes and layouts, as soon as they are saved, and their look.
   const mods = useMods(source, !!state), modsOn = useMemo(() => mods.list.filter((m) => m.on), [mods.list]);
+  const own = lookBy(layout.look || "");
+  // Locked, a look changes how the panes are drawn and leaves them where they are.
+  const wear = useCallback((id) => { const { locked, mods: placed } = now.current.layout, { layout: spec } = lookBy(id); change({ look: id, ...(locked && { mods: { ...placed, [LOOK]: spec ? JSON.stringify(spec) : "" } }) }); }, [change]);
   const modsRead = mods.box !== undefined && mods.box !== null;
   useEffect(() => {
-    if (!modsRead || !state) return;
-    const has = { ...now.current.layout, tree: now.current.tree }, next = settle(has, modsOn);
+    if (!state) return;
+    const has = { ...now.current.layout, tree: now.current.tree }, next = settle(has, [...(own.id ? [{ id: LOOK, layout: own.layout }] : []), ...modsOn], modsRead);
     if (next !== has) change(next);
-  }, [modsOn, modsRead, !state, layout.locked, change]);
-  const look = useMemo(() => Object.assign({}, ...modsOn.map((m) => m.tokens)), [modsOn]);
+  }, [own, modsOn, modsRead, !state, layout.locked, change]);
+  const look = useMemo(() => Object.assign({}, lookOf(own.look).values, ...modsOn.map((m) => m.tokens)), [own, modsOn]);
   useLayoutEffect(() => {
     const on = document.documentElement.style;
     for (const [name, value] of Object.entries(look)) on.setProperty(name, value);
@@ -343,7 +347,7 @@ export function App({ source }) {
     <DndContext sensors={sensors} collisionDetection={over} autoScroll={false} accessibility={SAY}
       onDragStart={(e) => setDrag(dragged(e.active.id))} onDragOver={(e) => setTo(e.over ? e.over.id : null)}
       onDragEnd={(e) => drop(e, e.over && e.over.id)} onDragCancel={(e) => drop(e, null)}>
-      <div className={"app" + (layout.folded ? " folded" : "") + (layout.top ? " top" : "") + (layout.locked ? " locked" : "")}>
+      <div className={"app" + (layout.folded ? " folded" : "") + (layout.top ? " top" : "") + (layout.locked ? " locked" : "") + (own.id && " look-" + own.id)}>
         <Rail agents={agents} cards={cards.current} layer={layer} goHome={goHome} setUp={setUp} about={about} openMods={openMods} locked={!!layout.locked} lock={lock} front={layer ? null : at.agent} shown={shown} choose={choose} folded={layout.folded} fold={fold} top={layout.top} lift={lift} plan={plan} planned={PHONE.matches ? at.agent === PLAN : panes.some((p) => p.agent === PLAN)} waits={needing(steps)} />
         <main>
           {lostAt !== null && off && <p className="bar" role="status">Lillignode is off. To start it again, run lillignode in a terminal.</p>}
@@ -355,7 +359,7 @@ export function App({ source }) {
             <p key={m.id} className="bar" role="status"><span><b>{m.name}</b> is a draft. The page changes each time it is saved.{(m.problem || (mods.broken[m.id] && mods.broken[m.id].check === m.saved && mods.broken[m.id].words)) && <span className="quiet"> The newest save does not work yet, so you see the one before.</span>}</span>
               <span className="acts"><button type="button" className="btn sec" onClick={lock}>{layout.locked ? "Unlock the layout" : "Lock the layout"}</button><button type="button" className="btn qui" disabled={!!m.problem} onClick={() => mods.act({ action: "keep", id: m.id })}>Keep it</button><button type="button" className="btn qui" onClick={() => mods.act({ action: "off", id: m.id })}>Turn it off</button></span></p>
           ))}
-          {layer && layer.mods && <Mods source={source} state={state} lost={lostAt !== null} mods={mods} go={startIn} close={leave} show={showMod} />}
+          {layer && layer.mods && <Mods source={source} state={state} lost={lostAt !== null} mods={mods} go={startIn} close={leave} show={showMod} look={own.id} wear={wear} />}
           {layer && layer.about && <About source={source} state={state} lost={lostAt !== null} close={leave} off={turnOff} />}
           {layer === HOME && <Home source={source} state={state} lost={lostAt !== null} open={show} started={started} back={agents.length ? leave : null} setUp={setUp} />}
           {layer && layer.setup && <Setup key={layer.kind} source={source} state={state} lost={lostAt !== null} kind={layer.kind} open={show} close={leave} />}

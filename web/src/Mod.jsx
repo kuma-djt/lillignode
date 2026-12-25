@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useState } from "react";
-import { answerTo, shownTo } from "./mods.js";
+import { answerTo, buttonOf, shownTo } from "./mods.js";
 import { Grip } from "./Pane.jsx";
 import { line } from "./Plan.jsx";
 
@@ -73,7 +73,7 @@ export const Mod = memo(({ mod, box, state, cards, plan, look, handle, tools, do
       if (!sends) return;
       // A press elsewhere on the page a moment ago may be the one the browser counts, so then it is asked.
       if (Date.now() - typedAt > PRESS_LASTS) answer(sends);
-      else setAsks({ sends, answer: what.answer, words: line(Object.values(cards).flat().find((c) => c.id === what.card).words) });
+      else { const card = Object.values(cards).flat().find((c) => c.id === what.card); setAsks({ sends, answer: buttonOf(card, what.answer), words: line(card.words) }); }
     }
   };
   const frames = [...new Set([shows, mod.check])];

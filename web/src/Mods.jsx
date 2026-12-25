@@ -1,5 +1,6 @@
 import { memo, useEffect, useState } from "react";
 import { firstCrew, member, nameFrom, nextName } from "./home.js";
+import { LOOKS } from "./looks.js";
 import { WANTS } from "./mods.js";
 import { Toggle } from "./Skill.jsx";
 import { useTeams } from "./useTeams.js";
@@ -18,7 +19,7 @@ export function Notice({ mod, yes, no, news }) {
 }
 
 // Every mod here, a way to have an agent make one, and the ones to get.
-export const Mods = memo(({ source, state, lost, mods, go, close, show }) => {
+export const Mods = memo(({ source, state, lost, mods, go, close, show, look: worn, wear }) => {
   const { list, act, read } = mods;
   const [asked, setAsked] = useState(null), [said, setSaid] = useState(""), [shelf, setShelf] = useState(null), [busy, setBusy] = useState("");
   useEffect(() => { read(); }, [read]);
@@ -38,6 +39,17 @@ export const Mods = memo(({ source, state, lost, mods, go, close, show }) => {
     <div className="home whole">
       <div className="mid">
         <header className="top-line"><h1>Mods</h1><button type="button" className="btn qui" onClick={close}>Done</button></header>
+        <section>
+          <h2>Look</h2>
+          <div className="looks" role="radiogroup" aria-label="Look">
+            {LOOKS.map((l) => (
+              <button key={l.id} type="button" role="radio" aria-checked={worn === l.id} data-look={l.id || "standard"} onClick={() => wear(l.id)}>
+                <span className="mini" aria-hidden="true"><i /><i /><i /></span><b>{l.name}</b><span className="quiet">{l.about}</span>
+              </button>
+            ))}
+          </div>
+          <p className="note">An agent's own screen stays as it draws it. The rest of the page changes around it.</p>
+        </section>
         {lost ? <p className="note">Lillignode does not answer, so nothing here can be changed.</p> : mods.problem ? <p className="note">{mods.problem}</p> : (
           <>
             <Make source={source} state={state} list={list} act={act} go={go} />

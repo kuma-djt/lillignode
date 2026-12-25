@@ -876,6 +876,22 @@ const checks = {
     await p.context().close();
     return [before === 0 && offered.join() === "Tally" && arrived === "false" && panes === 0 && notice.length === 1 && /^See your agents/.test(notice[0]) && /changed since/.test(changed[0]) && changed[1] === 0 && aside && got && typed[0] === "tally: Counts your agents." && /turned off/.test(typed[1]) && typed.slice(2).every((t) => t.startsWith("refused")), JSON.stringify({ typed, before, offered, arrived, notice, changed, aside })];
   },
+  // Each look that comes with the page changes how it is drawn and which panes are there. The one before, and its
+  // panes, come back; a locked layout keeps its panes in any look.
+  async looks() {
+    const p = await open(); await ready(p);
+    const seen = async () => p.evaluate(() => { const c = getComputedStyle(document.querySelector(".pane .btn")); const wide = [...document.querySelectorAll(".ask")].every((e) => e.scrollWidth <= e.clientWidth); return { wide, font: /mono/i.test(c.fontFamily), round: c.borderTopLeftRadius, panes: [...document.querySelectorAll("[data-pane]")].map((e) => e.querySelector("h1").textContent).sort().join() }; });
+    const wear = async (id) => { await p.click('.foot [aria-label="Mods"]'); await p.click(`[data-look="${id}"]`); await settled(p); if (id === "terminal") await shot(p, "look-picker"); await p.click("text=Done"); await settled(p); const now = await seen(); await shot(p, "look-" + id); return now; };
+    await p.locator('.pane [aria-label="Make room beside it"]').first().click(); await p.locator(".rail .row:not(.seen)").first().click(); await settled(p);
+    const first = await seen(), terminal = await wear("terminal"), chat = await wear("chat"), project = await wear("project");
+    await p.reload(); await ready(p); await settled(p);
+    const kept = await seen(), back = await wear("standard");
+    const lock = p.locator('.foot [aria-label="Lock the layout"]'); await lock.click(); const held = await wear("chat"); await lock.click(); await settled(p); const free = await seen();
+    await p.context().close();
+    const n = (x) => x.panes.split(",").length;
+    return [[first, terminal, chat, project, held].every((x) => x.wide) && n(first) === 3 && terminal.font && terminal.round === "0px" && terminal.panes === first.panes && n(chat) === 1 && !chat.font && chat.panes !== "Plan" && n(project) === 2 && /Plan/.test(project.panes) && JSON.stringify(kept) === JSON.stringify(project)
+      && JSON.stringify(back) === JSON.stringify(first) && held.panes === first.panes && held.round === chat.round && free.panes === first.panes, JSON.stringify({ first, terminal, chat, project, kept, back, held, free })];
+  },
   // A mod that tries every way out reaches nothing, learns nothing it was not shown, and can do nothing by itself.
   // The same tries from a page with no box do arrive, or the check could not fail.
   async box() {
@@ -997,7 +1013,7 @@ const checks = {
     const waits = await inside.getByText("Answer").count(); await p.locator('.pane [role="alert"]').getByRole("button", { name: "Yes" }).click();
     const gone = await inside.getByText("no card").waitFor({ timeout: 5000 }).then(() => true, () => false);
     await p.click('.foot [aria-label="Mods"]'); await p.locator('[data-mod="presser"]').getByText("Take out").click(); await p.locator('[data-mod="presser"]').waitFor({ state: "detached" }); await p.context().close();
-    return [same && words.includes("FROM A MOD") && !words.join().includes("TWICE") && /PRESSED/.test(asked) && waits === 1 && gone, JSON.stringify({ same, words, asked, waits, gone })];
+    return [same && words.includes("FROM A MOD") && !words.join().includes("TWICE") && /PRESSED.*with "(Got it|Do not send)"/.test(asked) && waits === 1 && gone, JSON.stringify({ same, words, asked, waits, gone })];
   },
   async quiet() { return [errors.length === 0, errors.length ? errors.join(" | ") : "no error in the browser's console"]; },
   // Turning Lillignode off is asked first, says who is still at work, and the page then says it is off, not lost.

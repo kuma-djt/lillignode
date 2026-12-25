@@ -1,6 +1,7 @@
 // What a mod may show and change, worked out before anything is drawn: the look and the layout it asks for, what
 // its pane is told, and what a press in it does. docs/mods.md says the same to whoever writes one.
 import { agentPanes, close, isMod, leaves, LEAST, MOST, MOST_PANES, PLAN, withPane } from "./layout.js";
+import { LOOK } from "./looks.js";
 import { forYou } from "./progress.js";
 import { stateOf } from "./signs.jsx";
 
@@ -71,13 +72,14 @@ function treeOf(spec, id, tree) {
   return others.reduce((t, l) => withPane(t, l.agent), build(spec));
 }
 
-// The layout with every mod that is on in its place, and none that is off. `layout.mods` holds the ones placed
+// The layout with every mod that is on in its place, and none that is off. A look the person chose counts as one. `layout.mods` holds the ones placed
 // already, each with the layout it asked for then: a pane the person closed since stays closed, and one they
-// moved stays there until the mod asks for something new. Locked, nothing moves.
-export function settle(layout, on) {
+// moved stays there until the mod asks for something new. Locked, nothing moves. Until the mods here are `known`,
+// none is taken for one that is off.
+export function settle(layout, on, known = true) {
   const placed = layout.mods || {};
   let next = layout;
-  for (const id of Object.keys(placed).filter((p) => !on.some((m) => m.id === p))) {
+  for (const id of Object.keys(placed).filter((p) => (known || p === LOOK) && !on.some((m) => m.id === p))) {
     const { [id]: gone, ...mods } = next.mods, back = next.before && next.before.by === id ? next.before : null;
     const tree = (back || next).tree, pane = leaves(tree).find((l) => l.agent === paneOf(id));
     next = { ...next, mods, tree: pane ? close(tree, pane.pane) : tree, ...(back && { top: back.top, before: null }) };
@@ -88,6 +90,8 @@ export function settle(layout, on) {
     if (placed[m.id] === spec) continue;
     const mods = { ...next.mods, [m.id]: spec };
     if (spec) next = { ...next, mods, before: { by: m.id, tree: (next.before || next).tree, top: (next.before || next).top }, tree: treeOf(m.layout, m.id, next.tree), ...(m.layout.agents && { top: m.layout.agents === "top" }) };
+    // It asked for a layout before and no longer does: the one from before that comes back.
+    else if (next.before && next.before.by === m.id) next = { ...next, mods, tree: next.before.tree, top: next.before.top, before: null };
     else next = { ...next, mods, tree: m.pane && !leaves(next.tree).some((l) => l.agent === paneOf(m.id)) ? withPane(next.tree, paneOf(m.id)) : next.tree };
   }
   return next;
@@ -114,6 +118,9 @@ function answersOf(c) {
   if (!forYou(c)) return { approve: {}, dismiss: {} };
   return x.options ? Object.fromEntries(x.options.map((o, i) => [o, { action: "choose", choice: i }])) : { dismiss: {} };
 }
+// An answer in the words of the card's own button.
+const BUTTON = { approve: "Send it", accept: "Accept it", "send-back": "Send it back", "keep-going": "Keep going", stop: "Stop" };
+export const buttonOf = (card, answer) => (answer === "dismiss" ? (forYou(card) ? "Got it" : "Do not send") : BUTTON[answer] || answer);
 const cardIn = (cards, id) => Object.values(cards).flat().find((c) => c.id === id);
 export function answerTo(cards, id, answer) {
   const c = cardIn(cards, id), all = c ? answersOf(c) : {};
