@@ -31,6 +31,8 @@ const REMOVED: &str = "removed";
 /// Which mods are on, and what the person agreed to for each.
 const RECORD: &str = "mods.json";
 /// Where the page writes what is wrong with a draft, for the agent writing it.
+/// The files a mod is made of.
+const FILES: [&str; 3] = ["mod.json", "mod.js", "mod.css"];
 const PROBLEM: &str = "problem.txt";
 
 /// The most of one file that is read.
@@ -155,6 +157,29 @@ fn own_file(folder: &Path, name: &str) -> Result<Option<String>, String> {
     std::fs::read_to_string(&path).map(Some).map_err(|e| format!("{name} could not be read ({e})."))
 }
 
+/// Moves a draft's own files to a folder of their own. The draft's folder
+/// stays: the agent writing it works in there, and Windows moves no folder
+/// that a program works in.
+fn move_draft(from: &Path, to: &Path) -> Result<(), String> {
+    let copied = std::fs::create_dir_all(to).map_err(|e| e.to_string()).and_then(|()| {
+        for name in FILES {
+            if let Some(text) = own_file(from, name)? {
+                std::fs::write(to.join(name), text).map_err(|e| e.to_string())?;
+            }
+        }
+        Ok(())
+    });
+    if let Err(why) = copied {
+        // Only ever what was written just now.
+        let _ = std::fs::remove_dir_all(to);
+        return Err(format!("Its files could not be moved ({why}). Nothing was changed."));
+    }
+    for name in FILES {
+        let _ = std::fs::remove_file(from.join(name));
+    }
+    Ok(())
+}
+
 fn read_mod(folder: &Path) -> Found {
     let mut found = Found {
         manifest: Manifest::default(),
@@ -276,10 +301,12 @@ impl Mods {
                 "on": agreed.on && !waits && (draft || found.problem.is_none()),
             })
         };
+        let nothing = crate::skill_files::sum((None::<String>, None::<String>, ""));
         json!({
             "box": self.word,
             "folder": crate::agent_settings::shown_path(&self.folder.join(FOLDER)),
-            "mods": self.ids().into_iter().map(one).collect::<Vec<_>>(),
+            // Where a draft was kept or taken out, only the folder its agent works in is left.
+            "mods": self.ids().into_iter().map(one).filter(|m| m["draft"] != true || m["on"] == true || m["check"] != nothing).collect::<Vec<_>>(),
         })
     }
 
@@ -366,7 +393,7 @@ impl Mods {
         }
         let id = format!("drafts/{name}");
         let at = self.place(&id).ok_or("That name cannot be used.")?;
-        if at.exists() || self.place(name).is_some_and(|kept| kept.exists()) {
+        if at.join("mod.json").exists() || self.place(name).is_some_and(|kept| kept.exists()) {
             return Err(format!("There is already a mod named \"{name}\". Nothing was changed."));
         }
         let manifest = Manifest {
@@ -407,7 +434,7 @@ impl Mods {
         if to.exists() {
             return Err(format!("There is already a mod named \"{name}\", so this one stays a draft."));
         }
-        std::fs::rename(&from, &to).map_err(|e| format!("It could not be moved out of drafts ({e})."))?;
+        move_draft(&from, &to)?;
         self.change(|record| {
             let agreed = record.remove(id).unwrap_or_default();
             record.insert(name.to_string(), Agreed { check: found.check, ..agreed });
@@ -423,9 +450,13 @@ impl Mods {
         let name = at.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let free = (1..).map(|n| removed.join(format!("{name}-{n}"))).find(|to| !to.exists());
         let to = free.ok_or("There is no room for it.")?;
-        std::fs::create_dir_all(&removed)
-            .and_then(|()| std::fs::rename(at, &to))
-            .map_err(|e| format!("Its folder could not be moved ({e}). Nothing was changed."))?;
+        if at.parent().is_some_and(|folder| folder.ends_with(DRAFTS)) {
+            move_draft(at, &to)?;
+        } else {
+            std::fs::create_dir_all(&removed)
+                .and_then(|()| std::fs::rename(at, &to))
+                .map_err(|e| format!("Its folder could not be moved ({e}). Nothing was changed."))?;
+        }
         Ok(to)
     }
 
@@ -513,7 +544,7 @@ impl Mods {
         );
         let got = (|| {
             std::fs::create_dir_all(&now).map_err(|e| format!("There is nowhere to put it ({e})."))?;
-            for name in ["mod.json", "mod.js", "mod.css"] {
+            for name in FILES {
                 if files.as_array().is_some_and(|files| files.iter().any(|f| f == name)) {
                     let text = self.fetch(&format!("mods/{id}/{name}"))?;
                     std::fs::write(now.join(name), text)
@@ -609,12 +640,18 @@ mod tests {
         // Kept, any change turns it off.
         assert_eq!(act(&mods, "keep", id, &Value::Null)["outcome"], "sent");
         assert_eq!(one(&mods, "counter")["on"], true);
+        // Its agent goes on in the folder it works in, which is no mod any more and may become one again.
+        assert!(at.join("AGENTS.md").exists() && one(&mods, id).is_null());
         std::fs::write(folder.join(FOLDER).join("counter").join("mod.js"), "3").unwrap();
         assert_eq!(one(&mods, "counter")["on"], false);
 
         // Taken out, its files are still there.
         assert_eq!(act(&mods, "remove", "counter", &Value::Null)["outcome"], "sent");
         assert!(folder.join(FOLDER).join(REMOVED).join("counter-1").join("mod.js").exists());
+        assert_eq!(act(&mods, "make", "counter", &Value::Null)["outcome"], "sent");
+        assert_eq!(act(&mods, "remove", id, &Value::Null)["outcome"], "sent");
+        assert!(folder.join(FOLDER).join(REMOVED).join("counter-2").join("mod.js").exists());
+        assert!(at.exists() && one(&mods, id).is_null());
         std::fs::remove_dir_all(folder).unwrap();
     }
 

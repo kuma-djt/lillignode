@@ -7,6 +7,9 @@ import { line } from "./Plan.jsx";
 const ONE_PRESS = 1000;
 // How long a browser counts a press as the person's, wherever on the page it was.
 const PRESS_LASTS = 5000;
+// How often, 20 ms apart, an ask is looked at again: it can get here before the browser says it was pressed.
+const LOOKS = 5;
+const TOUCH = matchMedia("(hover: none)");
 let typedAt = 0, tabAt = 0, at = null; // the page's own last press, last Tab, and what the keyboard was in last
 for (const kind of ["pointerdown", "keydown"]) addEventListener(kind, (e) => { typedAt = Date.now(); if (e.key === "Tab") tabAt = typedAt; }, true);
 addEventListener("focusin", (e) => { if (e.target.tagName !== "IFRAME") at = e.target; });
@@ -15,6 +18,7 @@ addEventListener("focusin", (e) => { if (e.target.tagName !== "IFRAME") at = e.t
 // through the port it is handed once, and all it asks for comes back through it. `ask` decides what is done.
 function Frame({ src, shown, tell, hidden, name }) {
   const frame = useRef(null), port = useRef(null), latest = useRef(shown), entered = useRef(false);
+  const cover = useRef(null), over = useRef(false);
   const [left, setLeft] = useState(false);
   latest.current = shown;
   const say = useRef(tell);
@@ -22,18 +26,24 @@ function Frame({ src, shown, tell, hidden, name }) {
   useEffect(() => { if (port.current) port.current.postMessage(shown); }, [shown]);
   useEffect(() => () => { if (port.current) port.current.close(); }, []);
 
+  // Whether the pointer is over the frame. Chrome keeps that to the frame, so a cover over it hears the pointer
+  // arrive, and lets it through from then on, until it is somewhere else on the page.
+  const enter = (is) => { over.current = is; if (cover.current) cover.current.style.pointerEvents = is ? "none" : ""; };
+
   // The keyboard goes into a frame only when the person goes there. One that takes it gives it back.
   useEffect(() => {
     const was = (e) => { if (e.target !== frame.current) entered.current = false; };
     // Once the browser is done moving it: until then it would only be moved on again.
     const blur = () => setTimeout(() => {
       if (!frame.current || document.activeElement !== frame.current) return;
-      if (frame.current.matches(":hover") || Date.now() - tabAt < 500) entered.current = true;
+      if (over.current || Date.now() - tabAt < 500 || (TOUCH.matches && navigator.userActivation.isActive)) entered.current = true;
       else if (at && at.isConnected) at.focus();
       else frame.current.blur();
     });
+    const out = (e) => { if (e.target !== cover.current && e.target !== frame.current) enter(false); };
+    addEventListener("pointerover", out);
     addEventListener("focusin", was); addEventListener("blur", blur);
-    return () => { removeEventListener("focusin", was); removeEventListener("blur", blur); };
+    return () => { removeEventListener("pointerover", out); removeEventListener("focusin", was); removeEventListener("blur", blur); };
   }, []);
 
   const load = () => {
@@ -41,12 +51,19 @@ function Frame({ src, shown, tell, hidden, name }) {
     if (port.current) { port.current.close(); setLeft(true); say.current({ problem: "It tried to go to another address." }, false); return; }
     const { port1, port2 } = new MessageChannel();
     port.current = port1;
-    port1.onmessage = ({ data }) => say.current(data && typeof data === "object" ? data : {}, entered.current && document.activeElement === frame.current && navigator.userActivation.isActive);
+    // One after the other, so that the first thing a press asks for is the one it gets.
+    const pressed = () => entered.current && document.activeElement === frame.current && navigator.userActivation.isActive;
+    const hear = async (what) => {
+      for (let i = 0; what.ask && i < LOOKS && !pressed(); i++) await new Promise((done) => { setTimeout(done, 20); });
+      say.current(what, pressed());
+    };
+    let heard = Promise.resolve();
+    port1.onmessage = ({ data }) => { heard = heard.then(() => hear(data && typeof data === "object" ? data : {})); };
     frame.current.contentWindow.postMessage("lillignode", "*", [port2]);
     port1.postMessage(latest.current);
   };
   if (left) return <p className="quiet stopped">It tried to go to another address, so it was stopped.</p>;
-  return <iframe ref={frame} title={name} src={src} sandbox="allow-scripts" referrerPolicy="no-referrer" className={hidden ? "coming" : undefined} inert={hidden} onLoad={load} />;
+  return <><iframe ref={frame} title={name} src={src} sandbox="allow-scripts" referrerPolicy="no-referrer" className={hidden ? "coming" : undefined} inert={hidden} onLoad={load} />{!hidden && <div className="cover" ref={cover} onPointerEnter={() => enter(true)} />}</>;
 }
 
 // A mod's pane. A draft's next version comes in behind the one shown and takes its place once it works.

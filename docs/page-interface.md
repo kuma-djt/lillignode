@@ -17,7 +17,7 @@ The page lives at `http://127.0.0.1:<port>/<word>/`. The word is new at each sta
 | `./` | the page itself |
 | `page.css`, `page.js`, `look.css` | the page's own files, by the look the settings name |
 | `next.css`, `next.js`, `tokens.css`, `signs.js` | the `next` look's files; `signs.js` holds the status signs, words and gnome that both the page and the hub draw with |
-| `react.css`, `react.js`, `react-start.js` | the `react` look's files; `next` is then the page to go back to |
+| `react.css`, `react.js`, `react-start.js`, `icon.svg` | the `react` look's files; `next` is then the page to go back to |
 | `gnome-tile.txt`, `gnome-screen.txt` | the gnome's drawings |
 | `hub`, `hub.js`, `hub.css` | the agent hub, when `hub` is on |
 | `scene/`, `face/` | pictures, by the name the data gave |

@@ -139,7 +139,7 @@ h1+.tools{margin-left:auto}
 .who:hover{color:var(--text)}
 .step .words{white-space:pre-wrap;max-height:180px;overflow:auto}
 .step .acts{margin-top:var(--s2)}
-.step .btn{height:auto;min-height:30px;padding-block:5px;white-space:normal;text-align:left}
+.step .btn{flex:0 1 auto;height:auto;min-height:30px;padding-block:5px;white-space:normal;text-align:left}
 .step a.btn{color:inherit;text-decoration:none}
 .plan>.quiet,.plan details{padding:var(--s3) var(--s4)}
 .plan summary{color:var(--muted);cursor:pointer}
@@ -460,6 +460,8 @@ article:has(>.mod) .tools{margin-left:auto}
 .mod{position:relative;flex:1;min-height:0}
 .mod iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:var(--ground)}
 .mod .coming{visibility:hidden}
+.mod .cover{position:absolute;inset:0}
+@media (hover:none){.mod .cover{display:none}}
 .mod .stopped,.said{padding:var(--s2) var(--s4)}
 .pane>.notice{flex:none;padding:var(--s2) var(--s4) var(--s4);border-bottom:1px solid var(--line)}
 .notice ul{margin:var(--s2) 0;padding-left:var(--s4)}
