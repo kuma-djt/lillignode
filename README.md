@@ -4,7 +4,7 @@ Lillignode runs several AI coding agents at once, in one terminal window and on 
 
 The name is said "Lilli-node": the g is silent, as in gnome.
 
-![A project on Lillignode's page: its two agents on the left, one agent's terminal in the middle, and its Board on the right with a result card](assets/project-board.jpg)
+![A project on Lillignode's page: a Claude Code, a Codex and a Grok Build agent on the left, Claude Code's terminal in the middle with the notes Codex sent it, and the project's Board and Crew talk on the right](assets/project-board.jpg)
 
 **Status: v0.5, rough.** Built and tested on Windows 11. A download is offered for macOS (Apple silicon and Intel): it passes its automated checks there, and one tester has run it by hand on a Mac. There is no Linux download. Expect sharp edges.
 
@@ -233,6 +233,8 @@ Acting on a Board's cards, notifications, telling an agent what became of its ha
 ### Your setup, the hub
 
 On with the page; `"hub": false` turns it off. The page has a second view, Your setup, with a tab for each agent program. It shows:
+
+![Your setup: a tab each for Claude Code, Codex and Grok Build with what is left on its plan, then the Claude Code agent's model, skills, plugins, hooks, scheduled tasks and tool servers](assets/your-setup.jpg)
 
 - **What is left on each plan,** where the program itself has written it on this machine: Claude Code's status line, Codex's session files, Grok Build's log. A figure that cannot be read says why, never zero.
 - **Tokens for each project and agent,** read from the same record as [Cost](#cost-experimental), unless `"cost": false`.
