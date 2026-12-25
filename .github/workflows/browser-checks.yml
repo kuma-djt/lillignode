@@ -63,6 +63,14 @@ jobs:
         run: node checks/page/next-check.mjs out/next
       - name: The current page, with an agent at its update menu, and a Codex and a Grok Build by name
         run: node checks/page/next-check.mjs out/next-menu menu,skillkinds
+      - name: The React page
+        run: node checks/page/react-check.mjs out/react
+      - name: The built React page is what its source builds
+        if: runner.os == 'Linux'
+        run: |
+          npm ci --ignore-scripts --prefix web
+          (cd web && npx vite build)
+          git diff --exit-code --stat -- web/dist
       - name: Keep the pictures
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
