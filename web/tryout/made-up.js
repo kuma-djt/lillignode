@@ -74,7 +74,7 @@ export function madeUp() {
   }));
   let now = { state: null, screens: {}, lostAt: null };
   const readers = new Set();
-  const tell = () => { now = { state: { run: "1", typing: "made up", kinds: KINDS, agents, hub: hub(), handoffs: { token: "made up", cards }, plans: [{ folder_path: "~/shop", by: "planner (shop)", at: ago(14.5), steps: list }], crew_talk: { talks: [{ folder: "~/shop", held: null, lines }] } }, screens: screens(), lostAt: null }; for (const r of readers) r(); };
+  const tell = () => { now = { state: { run: "1", typing: "made up", kinds: KINDS, agents, hub: hub(), handoffs: { token: "made up", cards }, plans: [{ folder_path: "~/shop", by: "planner (shop)", at: ago(14.5), steps: list }], crew_talk: { bounds: { turns: 6, no_progress: 4 }, talks: [{ folder: "~/shop", held: null, count: lines.length, limit: 40, in_a_row: null, quiet: 0, lines }] } }, screens: screens(), lostAt: null }; for (const r of readers) r(); };
   const set = (key, part) => { agents = agents.map((a) => (a.key === key ? { ...a, ...part } : a)); };
   const say = (key, ...lines) => wrote.set(key, [...wrote.get(key), ...lines]);
   const later = (ms, what) => setTimeout(() => { what(); tell(); }, ms);
@@ -173,6 +173,41 @@ export function madeUp() {
     return { outcome: "sent", words: members.length === 1 ? "Started " + members[0].name + "." : "Started " + members.length + " agents." };
   };
 
+  // A mod's agent saves its draft a few times, and the page changes at each save. A made-up mod has a look and a
+  // layout alone: its own pane needs Lillignode, which serves it.
+  let mods = [];
+  const SAVES = [
+    [2500, "Saved mod.json: a calmer ground", { look: { "--ground": "#12151A", "--deep": "#0D1014" } }],
+    [5000, "Saved mod.json: the agent wide, the plan beside it", { layout: { row: ["agent", "plan"], shares: [0.7, 0.3] } }],
+    [7500, "Saved mod.json: a second agent under the plan", { layout: { row: ["agent", { col: ["plan", "agent"], shares: [0.4, 0.6] }], shares: [0.6, 0.4] } }],
+    [10000, "Saved mod.json: rounder, with larger words", { look: { "--ground": "#12151A", "--deep": "#0D1014", "--r-md": "14px", "--r-lg": "18px", "--t-md": "14px" } }],
+  ];
+  const write = (id) => {
+    const save = (part) => { mods = mods.map((m) => (m.id === id ? { ...m, ...part, check: m.check + "+" } : m)); };
+    for (const [ms, words, part] of SAVES) later(ms, () => { const by = agents.find((a) => a.folder === id.split("/")[1]); if (by) say(by.key, line(words, GREEN)); save(part); });
+  };
+  const mod = async ({ action, id }) => {
+    const turn = (part) => { mods = mods.map((m) => (m.id === id ? { ...m, ...part } : m)); return { outcome: "sent", words: "" }; };
+    if (action === "make") {
+      mods = [...mods, { id: "drafts/" + id, name: id, about: "", by: "", version: "", draft: true, on: true, waits: false, pane: false, problem: null, look: null, layout: null, wants: [], new: [], check: "1" }];
+      write("drafts/" + id);
+      return { outcome: "sent", words: "", folder: "~/.lillignode/mods/drafts/" + id };
+    }
+    if (action === "on" || action === "off") return turn({ on: action === "on" });
+    if (action === "keep") return turn({ id: id.replace("drafts/", ""), draft: false });
+    if (action === "remove") { mods = mods.filter((m) => m.id !== id); return { outcome: "sent", words: "Taken out." }; }
+    return action === "shelf" ? { outcome: "refused", words: "This try-out reaches nothing, so there are no mods to get here." } : { outcome: "sent", words: "" };
+  };
+  const seat = async (action, { key }, words) => {
+    const one = agents.find((a) => a.key === key);
+    if (action === "remove-ask") return { outcome: "sent", words: `Take out ${one.name}? Its files stay.` };
+    if (action === "remove") agents = agents.filter((a) => a.key !== key);
+    if (action === "rename") set(key, { name: words, label: `${words} (${one.folder})` });
+    if (action === "instructions") set(key, { instructions: words });
+    tell();
+    return { outcome: "sent", words: "Done." };
+  };
+
   tell();
   setInterval(() => {
     ticks++;
@@ -188,7 +223,10 @@ export function madeUp() {
     get: () => now,
     subscribe: (r) => { readers.add(r); return () => readers.delete(r); },
     show: (keys) => { shown = keys; tell(); },
-    teams, start, setup, skillDo,
+    teams, start, setup, skillDo, mod, seat,
+    mods: async () => ({ mods, box: "none", folder: "~/.lillignode/mods", problem: null }),
+    servers: async () => ({ problem: "This try-out has no settings to read." }),
+    off: async () => ({ outcome: "refused", words: "This try-out has nothing to turn off." }),
     skill: async (_, id) => ({ ...skills.get(id) }),
     file: async () => ({ text: "Round once, at the end.\nEvery fix comes with a check." }),
     project: async (_, name) => ({ folder: home + "/" + name, exists: name === "garden-log", problem: null }),
