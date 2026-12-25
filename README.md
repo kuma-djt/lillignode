@@ -582,7 +582,7 @@ What Antigravity gets:
 
 What to watch for:
 
-- **The first message after each start does not have the crew's tools.** Antigravity starts its tool servers at that message and does not wait for them. They are there from the second message on.
+- **Its `/mcp` panel opens and closes once after each start.** Antigravity starts its tool servers only with its first message, too late for that message to have the crew's tools. So once it is at its prompt with nothing on its line, Lillignode opens that panel, which starts them, and closes it. If you type at that moment, what you type goes into the panel.
 - **Its first-run screens are yours to answer** in Lillignode's window: the colours, and Google's terms with a box about sharing what you write. Lillignode shows Needs you there and types nothing.
 
 **Checked by a scripted run** of the real Antigravity CLI 1.6.3 on Linux with a made-up model. Not checked: a real sign-in, a real model, Windows, macOS.

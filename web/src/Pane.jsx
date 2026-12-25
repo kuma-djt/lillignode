@@ -40,6 +40,13 @@ function Waiting({ agent, cards, hand, can }) {
   );
 }
 
+// What a pane is dragged by. On a small screen, the way back out of it; or nothing.
+export const Grip = ({ handle, label, back }) => (back ? <Tool label="Back to your agents" d="M10 3 5 8l5 5" onClick={back} /> : handle &&
+  <button type="button" className="grip" {...handle} aria-label={label} title="Drag to move this pane">
+    <svg width="10" height="16" viewBox="0 0 10 16" fill="currentColor" aria-hidden="true">{[3, 8, 13].flatMap((y) => [2, 8].map((x) => <circle key={x + "," + y} cx={x} cy={y} r="1.25" />))}</svg>
+  </button>
+);
+
 // A pane's own button: a sign, its words on hover and for a screen reader.
 export const Tool = ({ label, d, onClick }) => (
   <button type="button" className="btn qui tool" aria-label={label} title={label} onClick={onClick}>
@@ -69,9 +76,7 @@ export const Pane = memo(({ agent, cards, canHand, screen, canType, source, setU
   return (
     <>
       <header>
-        {back ? <Tool label="Back to your agents" d="M10 3 5 8l5 5" onClick={back} /> : <button type="button" className="grip" {...handle} aria-label={"Move " + agent.name + "'s pane"} title="Drag to move this pane">
-          <svg width="10" height="16" viewBox="0 0 10 16" fill="currentColor" aria-hidden="true">{[3, 8, 13].flatMap((y) => [2, 8].map((x) => <circle key={x + "," + y} cx={x} cy={y} r="1.25" />))}</svg>
-        </button>}
+        <Grip handle={handle} label={"Move " + agent.name + "'s pane"} back={back} />
         <h1>{agent.name}</h1>
         <span className="quiet where">{agent.folder}</span>
         <span className="state"><Drawn className="sign" svg={SIGN[state]} />{WORD[state]}</span>

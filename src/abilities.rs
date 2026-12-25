@@ -612,6 +612,14 @@ impl Kind {
         }
     }
 
+    /// How to have this agent start its tool servers before its first
+    /// message, where it starts them only with that message and so has none
+    /// of them for it: what to type, what its menu then says, and the title
+    /// of the panel that opens. Seen in Antigravity CLI 1.6.3.
+    pub fn starts_tools_by(&self) -> Option<[&'static str; 3]> {
+        (self.name == ANTIGRAVITY.name).then_some(["/mcp", "/mcp  Manage MCP servers", "MCP Servers"])
+    }
+
     /// Whether an option of its own names a conversation, so that one typed
     /// by the person would stand against the one Lillignode gives.
     pub fn conversation_is_an_option(&self) -> bool {

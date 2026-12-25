@@ -2,7 +2,7 @@ import { memo, useCallback, useEffect, useState } from "react";
 import { useTeams } from "./useTeams.js";
 
 // Whether this page is itself open on a phone: Lillignode answers this computer at 127.0.0.1 alone.
-export const ON_A_PHONE = !["127.0.0.1", "localhost", ""].includes(location.hostname);
+export const ON_A_PHONE = location.pathname.startsWith("/page/");
 
 const EVERY = 1500;
 const STEPS = ["Get Tailscale", "Sign in", "Name this computer", "Pick a PIN", "Allow the secure address", "Connect your phone"];

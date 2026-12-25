@@ -1,9 +1,10 @@
 import { memo, useRef, useState } from "react";
 import { Card, plain, useHand } from "./Card.jsx";
+import { Grip } from "./Pane.jsx";
 import { forYou, needing } from "./progress.js";
 import { Node, progOf } from "./signs.jsx";
 
-const line = (words) => plain(words).split("\n")[0].replace(/^(Do|Result): /, "");
+export const line = (words) => plain(words).split("\n")[0].replace(/^(Do|Result): /, "");
 const Sign = ({ step: s }) => <Node state={s.state} shape={s.agent ? progOf(s.agent) : null} small lead={false} />;
 
 // What the agents of one project said to each other, and Pause, which holds every message there until Resume.
@@ -31,11 +32,7 @@ export const Plan = memo(({ state, plan, choose, hand, handle, folded, fold, too
   const can = !!(state.handoffs && state.handoffs.token) && !lost;
   const next = () => body.current.querySelector(".step.need").scrollIntoView({ block: "center", behavior: "smooth" });
 
-  const grip = handle && (
-    <button type="button" className="grip" {...handle} aria-label="Move the plan" title="Drag to move the plan">
-      <svg width="10" height="16" viewBox="0 0 10 16" fill="currentColor" aria-hidden="true">{[3, 8, 13].flatMap((y) => [2, 8].map((x) => <circle key={x + "," + y} cx={x} cy={y} r="1.25" />))}</svg>
-    </button>
-  );
+  const grip = <Grip handle={handle} label="Move the plan" />;
   const far = `${done} of ${of} done` + (needs ? `, ${needs} need${needs === 1 ? "s" : ""} you` : "");
   if (folded) {
     return (

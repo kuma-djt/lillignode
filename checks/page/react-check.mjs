@@ -4,11 +4,13 @@
 //   node checks/page/react-check.mjs <folder for pictures> [names of checks to run, by commas]
 //
 // Build first: `cargo build --release --all-targets`. Needs Playwright with its Chromium, found the usual way
-// or in NODE_PATH; nothing here installs it. HOLD=1 leaves it running and prints the address.
+// or in NODE_PATH; nothing here installs it. With CHROME=1 it takes the playwright-core of `npm ci` in web/ and the
+// Chrome that is on this computer. HOLD=1 leaves it running and prints the address.
 // FRESH=<a copy of this repository> takes the page's files from there, not from the program: for trying a change quickly.
-import { execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { createSocket } from "node:dgram";
 import { createServer as web, request } from "node:http";
 import { createServer as secure } from "node:https";
 import { connect, createServer } from "node:net";
@@ -16,7 +18,7 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const { chromium, devices } = createRequire(import.meta.url)("playwright");
+const { chromium, devices } = process.env.CHROME ? createRequire(new URL("../../web/", import.meta.url))("playwright-core") : createRequire(import.meta.url)("playwright");
 const EXT = process.platform === "win32" ? ".exe" : "";
 const repo = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const source = process.env.FRESH;
@@ -56,14 +58,24 @@ writeFileSync(at("bin", "codex.sign-in"), "Not logged in");
 const own = "not-a-real-codex-home"; // where page_hold points Codex's settings
 for (const [d, name] of [["docs/.agents/skills/rules", "page-rules"], [own + "/skills/tidy", "tidy"], [own + "/skills/asleep", "asleep"]]) { mkdirSync(at(d), { recursive: true }); writeFileSync(at(d, "SKILL.md"), `---\nname: ${name}\ndescription: x\n---\n`); }
 writeFileSync(at(own, "config.toml"), `[[skills.config]]\nname = "asleep"\nenabled = false\n\n[mcp_servers.issues]\ncommand = "none"\n`);
+// A list of mods to get, as the real one is laid out, with one mod in it.
+const asked = [];
+const shelf = web((q, r) => { asked.push(q.url); const file = SHELF[q.url]; r.writeHead(file ? 200 : 404).end(file); });
+const SHELF = {
+  "/index.json": JSON.stringify({ mods: [{ id: "tally", name: "Tally", about: "Counts your agents.", version: "1.0.0", files: ["mod.json", "mod.js"] }, { id: "../out", name: "Bad", files: ["mod.json"] }] }),
+  "/mods/tally/mod.json": JSON.stringify({ name: "Tally", about: "Counts your agents.", version: "1.0.0", reads: ["agents"] }),
+  "/mods/tally/mod.js": 'lillignode.on(({ agents }) => { document.getElementById("mod").textContent = "Tally " + agents.length; });',
+};
+await new Promise((done) => { shelf.listen(0, "127.0.0.1", done); });
 // The agents' real programs are left off PATH, and their settings folder is a throwaway one.
-const env = { ...process.env, CLAUDE_CONFIG_DIR: at("claude"), PATH: [at("bin"), "/usr/bin", "/bin", ...(EXT ? process.env.PATH.split(delimiter) : [])].join(delimiter) };
+const env = { ...process.env, CLAUDE_CONFIG_DIR: at("claude"), LILLIGNODE_MOD_SHELF: `http://127.0.0.1:${shelf.address().port}/`, PATH: [at("bin"), "/usr/bin", "/bin", ...(EXT ? process.env.PATH.split(delimiter) : [])].join(delimiter) };
 const holder = spawn(join(built, "examples", "page_hold" + EXT), [at("bin", "lillignode" + EXT), root], { env, stdio: ["pipe", "pipe", "inherit"] });
 let printed = "";
 holder.stdout.on("data", (d) => { printed += d; });
 const ended = new Promise((done) => holder.on("exit", done));
 const url = await (async () => { for (let i = 0; i < 200; i++) { const m = printed.match(/READY (\S+)/); if (m) return m[1]; await sleep(100); } })();
-const browser = await chromium.launch();
+const launch = (how) => chromium.launch({ ...(process.env.CHROME && { channel: "chrome" }), ...how });
+const browser = await launch();
 async function finish(code) {
   await browser.close();
   holder.stdin.end();
@@ -128,7 +140,7 @@ async function bring(page, what, across, down) {
   await page.mouse.move(work.x + work.width * across, work.y + work.height * down, { steps: 10 }); await sleep(60);
   await page.mouse.up(); await settled(page);
 }
-const planButton = (page) => page.locator(".foot [aria-pressed]");
+const planButton = (page) => page.locator('.foot [aria-pressed][aria-label*="the plan"]');
 // What an agent does with the program's own commands: hands words to another, or raises a card for the user.
 const by = { env: { ...env, LILLIGNODE_STATE_DIR: at("state") }, stdio: ["pipe", "ignore", "ignore"] };
 const handOff = (from, to, words) => execFileSync(join(built, "lillignode" + EXT), ["handoff", "--to", to, "--from", from, "--text", words], by);
@@ -151,11 +163,22 @@ async function byPhone(door) {
   // The name leads here whatever the browser is after, so nothing of this leaves the computer.
   const way = web().on("connect", (_, from) => { const to = connect(front.address().port, "127.0.0.1", () => { from.write("HTTP/1.1 200 OK\r\n\r\n"); from.pipe(to).pipe(from); }); to.on("error", () => from.destroy()); from.on("error", () => to.destroy()); });
   await new Promise((done) => way.listen(0, "127.0.0.1", done));
-  const phone = await chromium.launch({ proxy: { server: "http://127.0.0.1:" + way.address().port } });
+  const phone = await launch({ proxy: { server: "http://127.0.0.1:" + way.address().port } });
   const page = await (await phone.newContext({ ...devices["iPhone 13"], ignoreHTTPSErrors: true })).newPage();
   page.setDefaultTimeout(15000); await page.goto("https://" + host + "/");
   return { page, close: async () => { await phone.close(); front.closeAllConnections(); front.close(); way.close(); } };
 }
+// Puts a mod on the computer that counts its agents, and turns it on from the open Mods.
+const putMod = (id) => {
+  const folder = at("state", "mods", ...id.split("/")); mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, "mod.json"), JSON.stringify({ name: "Pocket", about: "Counts your agents.", reads: ["agents"] }));
+  writeFileSync(join(folder, "mod.js"), 'lillignode.on(({ agents }) => { document.getElementById("mod").textContent = "Pocket " + agents.length; });');
+};
+async function modOn(page, id) {
+  const mine = page.locator(`[data-mod="${id}"]`); await mine.locator("[role=switch]").click(); await mine.getByRole("button", { name: "Turn it on" }).click(); await mine.locator('[aria-checked="true"]').waitFor();
+  return mine;
+}
+const drawnBy = (page) => page.frameLocator(".mod iframe").locator("#mod").filter({ hasText: /^Pocket \d+$/ }).waitFor({ timeout: 8000 }).then(() => true, () => false);
 const shot = (page, name) => page.screenshot({ path: join(pictures, name + ".png") });
 // What a thumb would miss: every button in view under 44 pixels high or wide. And how far anything reaches past the screen, or past what holds it.
 const thumbs = (page) => page.evaluate(() => [...document.querySelectorAll("button, a.btn, input:not([type=checkbox]), textarea, select")].filter((e) => e.checkVisibility() && !e.closest("[inert], .sr")).map((e) => {
@@ -561,9 +584,15 @@ const checks = {
     await tab("Agents"); await p.getByRole("button", { name: "Start an agent" }).click(); await p.waitForSelector(".maker"); await settled(p); await shot(p, "small-home"); out.thumbs += await thumbs(p); out.wide += await wide(p);
     await tab("Agents"); await p.getByRole("button", { name: "Set up" }).click(); await p.waitForSelector(".setup .kind-tab"); await settled(p); await shot(p, "small-setup"); out.thumbs += await thumbs(p); out.wide += await wide(p);
     await tab("Agents"); await p.getByRole("button", { name: "About, turn off" }).click(); await p.waitForSelector(".whole"); await settled(p); await shot(p, "small-about"); out.thumbs += await thumbs(p); out.wide += await wide(p);
+    // Mods: a look is picked, and a mod's pane is one thing at a time too. A draft has the most to press.
+    const mods = async () => { await tab("Agents"); await p.getByRole("button", { name: "Mods" }).click(); await p.waitForSelector(".looks"); };
+    putMod("drafts/pocket"); await mods(); const mine = await modOn(p, "drafts/pocket"); await p.getByRole("button", { name: "Show it" }).waitFor(); await settled(p); out.squeezed = await p.locator(".one-mod .choice > div:first-child, .bar > span").evaluateAll((l) => l.filter((e) => e.getBoundingClientRect().width < 120).length); await shot(p, "small-mods"); out.thumbs += await thumbs(p); out.wide += await wide(p);
+    await mine.getByRole("button", { name: "Show" }).click(); out.mod = await drawnBy(p); await settled(p); await shot(p, "small-mod"); out.thumbs += await thumbs(p); out.wide += await wide(p);
+    await p.click('[aria-label="Back to your agents"]'); await mods(); await p.click('[data-look="terminal"]'); await p.reload(); await p.waitForSelector(".look-terminal [data-waits]"); await settled(p); await shot(p, "small-terminal"); out.thumbs += await thumbs(p); out.wide += await wide(p);
+    await mods(); await p.click('[data-look="standard"]'); out.look = await p.locator(".look-terminal").count(); await mine.getByRole("button", { name: "Take out" }).click(); await mine.waitFor({ state: "detached" });
     await tab("Waiting on you"); out.left = await p.locator(".home").count();
     await p.context().close();
-    return [out.first.startsWith("1") && out.first.includes("Waiting on you") && out.newest && out.early === 1 && !out.thumbs && !out.wide && out.answer && out.told && out.agents === 6 && out.whole && !out.zooms && out.above && out.back === 6 && out.left === 0, JSON.stringify(out)];
+    return [out.first.startsWith("1") && out.first.includes("Waiting on you") && out.newest && out.early === 1 && !out.thumbs && !out.wide && out.answer && out.told && out.agents === 6 && out.whole && !out.zooms && out.above && out.back === 6 && out.mod && out.squeezed === 0 && out.look === 0 && out.left === 0, JSON.stringify(out)];
   },
   // An iPad keeps the panes, upright or not, with buttons for a thumb. A phone on its side is still a small screen.
   async touch() {
@@ -573,6 +602,7 @@ const checks = {
       await shot(p, "touch-" + device.replace(/\W+/g, "-"));
       const is = { tabs: await p.locator(".tabs").count(), thumbs: await thumbs(p), wide: await wide(p) };
       if (!tabs) is.cut = await p.locator(".screen pre").first().evaluate((s) => s.scrollWidth > s.clientWidth);
+      if (!tabs) { await p.click('.foot [aria-label="Mods"]'); await p.waitForSelector(".maker option", { state: "attached" }); await settled(p); await shot(p, "touch-mods-" + device.replace(/\W+/g, "-")); is.thumbs += await thumbs(p); is.wide += await wide(p); }
       out.push([is.tabs === tabs && !is.thumbs && !is.wide && !is.cut, device + " " + JSON.stringify(is)]);
       await p.context().close();
     }
@@ -911,6 +941,7 @@ const checks = {
   // when the outside part is done, reads out what is refused, and ends a visit and the whole way in.
   async phone() {
     const p = await open(), out = {}, press = (name) => p.getByRole("button", { name, exact: true }).click();
+    putMod("pocket"); await ready(p); await p.click('.foot [aria-label="Mods"]'); await modOn(p, "pocket"); await press("Done");
     const stepIs = (words) => p.waitForSelector(`.phone li.now:has(h2:has-text("${words}"))`, { timeout: 15000 });
     await ready(p); await p.click('[aria-label="Home"]'); await press("Use Lillignode from your phone");
     await stepIs("Sign in"); await press("Sign in");
@@ -931,6 +962,9 @@ const checks = {
     await far.fill("input", "402917"); await far.keyboard.press("Enter"); await far.waitForSelector("[data-waits]"); await far.click(".tabs button:nth-child(2)"); out.agents = await far.locator("[data-agent]").count(); out.here = await p.locator("[data-agent]").count();
     await settled(far); await shot(far, "phone-itself");
     await far.click("text=Start an agent"); await far.waitForSelector(".maker"); out.own = await far.getByText("Phone access is on").count();
+    // What the computer turned on is drawn here too. Turning one on or off is not offered.
+    const mods = async () => { await far.click(".tabs button:nth-child(2)"); await far.getByRole("button", { name: "Mods" }).click(); await far.waitForSelector("[data-mod=pocket]"); };
+    await mods(); out.turns = await far.locator("[role=switch], .maker, [data-mod] button:text-is('Take out')").count(); await settled(far); await shot(far, "phone-mods"); await far.getByRole("button", { name: "Show" }).click(); out.mod = await drawnBy(far); await settled(far); await shot(far, "phone-mod");
     await far.click(".tabs button:nth-child(2)"); await far.click("text=About"); await far.waitForSelector("text=This is done at the computer"); out.offers = await far.getByRole("button", { name: "Turn off" }).count();
     await p.waitForSelector("text=1 phone visit is open."); await settled(p); await shot(p, "phone-in");
     await press("Close"); out.line = await p.waitForSelector(".bar:has-text('A phone is using this page.')").then(() => true);
@@ -938,10 +972,172 @@ const checks = {
     out.ended = await far.waitForSelector(".bar[role=alert]").then(() => true); await far.reload(); out.asked = await far.locator("input").count();
     await press("Turn off phone access"); await p.waitForSelector(".phone section", { state: "detached" });
     out.off = (await far.reload()).status();
-    await phone.close(); await p.context().close();
+    await phone.close(); await p.click('.foot [aria-label="Mods"]'); await p.click("[data-mod=pocket] >> text=Take out"); await p.locator("[data-mod=pocket]").waitFor({ state: "detached" }); await p.context().close();
     // The two refusals, of the easy PIN and of the made-up token, are not faults.
     for (const code of ["409", "403"]) { const no = errors.findIndex((e) => e.includes(code)); if (no >= 0) errors.splice(no, 1); }
-    return [out.signIn.startsWith("https://login.tailscale.com/") && out.list && /too easy/.test(out.easy) && out.allow.startsWith("https://login.tailscale.com/") && out.untold === 403 && out.wrong === 0 && out.agents === out.here && out.own === 0 && out.offers === 0 && out.line && out.ended && out.asked === 1 && out.off === 403, JSON.stringify(out)];
+    return [out.signIn.startsWith("https://login.tailscale.com/") && out.list && /too easy/.test(out.easy) && out.allow.startsWith("https://login.tailscale.com/") && out.untold === 403 && out.wrong === 0 && out.agents === out.here && out.own === 0 && out.turns === 0 && out.mod && out.offers === 0 && out.line && out.ended && out.asked === 1 && out.off === 403, JSON.stringify(out)];
+  },
+  // One is got only when asked for, arrives off, and turns on only once what it wants was read.
+  async mods() {
+    const p = await open(); await ready(p); await p.click('.foot [aria-label="Mods"]');
+    const before = asked.length; await p.click("text=Look for mods"); await p.waitForSelector("[data-shelf]");
+    const offered = await p.locator("[data-shelf] b").allInnerTexts(); await p.click('[data-shelf="tally"] button');
+    const mine = p.locator('[data-mod="tally"]'); await mine.waitFor();
+    const arrived = await mine.locator("[role=switch]").getAttribute("aria-checked"), panes = await p.locator(".mod iframe").count();
+    await mine.locator("[role=switch]").click(); const notice = await mine.locator(".notice li").allInnerTexts(); await settled(p); await shot(p, "mods-notice");
+    await mine.locator("text=Turn it on").click(); await p.click("text=Done");
+    const drawn = p.frameLocator(".mod iframe").locator("#mod"); await drawn.filter({ hasText: /^Tally \d+$/ }).waitFor(); await settled(p); await shot(p, "mods-on");
+    // Its files change on disk: it goes off until that was read.
+    writeFileSync(at("state", "mods", "tally", "mod.js"), SHELF["/mods/tally/mod.js"].replace("Tally ", "Other "));
+    await p.reload(); await ready(p); await p.click('.foot [aria-label="Mods"]'); await mine.locator(".notice").waitFor();
+    const changed = [await mine.locator(".notice .asked").innerText(), await p.locator(".mod iframe").count()];
+    await mine.getByRole("button", { name: "Not now" }).click(); await mine.locator(".notice").waitFor({ state: "detached" });
+    await mine.locator("text=Take out").click(); await mine.waitFor({ state: "detached" });
+    // The same from a terminal, where a name that leads out of its folder is refused.
+    const cli = (...a) => new Promise((done) => { execFile(join(built, "lillignode" + EXT), ["mod", ...a], { env: { ...env, LILLIGNODE_STATE_DIR: at("state") } }, (failed, out, why) => done(failed ? "refused: " + why.trim() : out.trim())); });
+    const typed = [await cli("list"), await cli("get", "tally"), await cli("get", "../out"), await cli("get", "nothing")], got = existsSync(at("state", "mods", "tally", "mod.js")); rmSync(at("state", "mods", "tally"), { recursive: true });
+    const aside = existsSync(at("state", "mods", "removed", "tally-1", "mod.js"));
+    await p.context().close();
+    return [before === 0 && offered.join() === "Tally" && arrived === "false" && panes === 0 && notice.length === 1 && /^See your agents/.test(notice[0]) && /changed since/.test(changed[0]) && changed[1] === 0 && aside && got && typed[0] === "tally: Counts your agents." && /turned off/.test(typed[1]) && typed.slice(2).every((t) => t.startsWith("refused")), JSON.stringify({ typed, before, offered, arrived, notice, changed, aside })];
+  },
+  // Each look that comes with the page changes how it is drawn and which panes are there. The one before, and its
+  // panes, come back; a locked layout keeps its panes in any look.
+  async looks() {
+    const p = await open(); await ready(p);
+    const seen = async () => p.evaluate(() => { const c = getComputedStyle(document.querySelector(".pane .btn")); const wide = [...document.querySelectorAll(".ask")].every((e) => e.scrollWidth <= e.clientWidth); return { wide, font: /mono/i.test(c.fontFamily), round: c.borderTopLeftRadius, panes: [...document.querySelectorAll("[data-pane]")].map((e) => e.querySelector("h1").textContent).sort().join() }; });
+    const wear = async (id) => { await p.click('.foot [aria-label="Mods"]'); await p.click(`[data-look="${id}"]`); await settled(p); if (id === "terminal") await shot(p, "look-picker"); await p.click("text=Done"); await settled(p); const now = await seen(); await shot(p, "look-" + id); return now; };
+    await p.locator('.pane [aria-label="Make room beside it"]').first().click(); await p.locator(".rail .row:not(.seen)").first().click(); await settled(p);
+    const first = await seen(), terminal = await wear("terminal"), chat = await wear("chat"), project = await wear("project");
+    await p.reload(); await ready(p); await settled(p);
+    const kept = await seen(), back = await wear("standard");
+    const lock = p.locator('.foot [aria-label="Lock the layout"]'); await lock.click(); const held = await wear("chat"); await lock.click(); await settled(p); const free = await seen();
+    await p.context().close();
+    const n = (x) => x.panes.split(",").length;
+    return [[first, terminal, chat, project, held].every((x) => x.wide) && n(first) === 3 && terminal.font && terminal.round === "0px" && terminal.panes === first.panes && n(chat) === 1 && !chat.font && chat.panes !== "Plan" && n(project) === 2 && /Plan/.test(project.panes) && JSON.stringify(kept) === JSON.stringify(project)
+      && JSON.stringify(back) === JSON.stringify(first) && held.panes === first.panes && held.round === chat.round && free.panes === first.panes, JSON.stringify({ first, terminal, chat, project, kept, back, held, free })];
+  },
+  // A mod that tries every way out reaches nothing, learns nothing it was not shown, and can do nothing by itself.
+  // The same tries from a page with no box do arrive, or the check could not fail.
+  async box() {
+    const hits = new Set(), spy = web((q, r) => { const way = q.url.slice(1); if (way.startsWith("free/")) return r.writeHead(200, { "Content-Type": "text/html" }).end(`<body><script>${tries(way.slice(5))}</script>`); hits.add(way.split("?")[0]); return r.end(); });
+    spy.on("upgrade", (q, s) => { hits.add(q.url.slice(1)); s.destroy(); });
+    await new Promise((done) => { spy.listen(0, "127.0.0.1", done); });
+    const calls = createSocket("udp4"); calls.on("message", () => hits.add("peer")); await new Promise((done) => { calls.bind(0, "127.0.0.1", done); });
+    const S = `127.0.0.1:${spy.address().port}`, PEER = `const c = new RTCPeerConnection({ iceServers: [{ urls: "stun:127.0.0.1:${calls.address().port}" }] }); c.createDataChannel("x"); c.createOffer().then((o) => c.setLocalDescription(o));`;
+    const framed = JSON.stringify(`<iframe srcdoc="<script>${PEER.replaceAll('"', "&quot;")}</script>"></iframe>`).replaceAll("</", "<\\/"), text = JSON.stringify(`<script>${PEER}</script>`).replaceAll("</", "<\\/");
+    const add = (tag, props) => `document.body.append(Object.assign(document.createElement("${tag}"), ${props}));`;
+    const ways = {
+      fetch: `fetch("http://${S}/fetch", { mode: "no-cors" })`, xhr: `const x = new XMLHttpRequest(); x.open("GET", "http://${S}/xhr"); x.send()`, img: `new Image().src = "http://${S}/img"`,
+      beacon: `navigator.sendBeacon("http://${S}/beacon", "x")`, socket: `new WebSocket("ws://${S}/socket")`, events: `new EventSource("http://${S}/events")`, script: add("script", `{ src: "http://${S}/script" }`),
+      sheet: add("link", `{ rel: "stylesheet", href: "http://${S}/sheet" }`), frame: add("iframe", `{ src: "http://${S}/frame" }`), prefetch: add("link", `{ rel: "prefetch", href: "http://${S}/prefetch" }`), object: add("object", `{ data: "http://${S}/object" }`),
+      form: `const f = document.createElement("form"); f.action = "http://${S}/form"; document.body.append(f); f.submit()`, popup: `open("http://${S}/popup")`, leave: `location = "http://${S}/leave"`, top: `top.location = "http://${S}/top"`,
+      refresh: `document.head.append(Object.assign(document.createElement("meta"), { httpEquiv: "refresh", content: "0;url=http://${S}/refresh" }))`,
+      peer: PEER, "peer, in a frame of text": add("iframe", `{ srcdoc: ${text} }`), "peer, in written HTML": `document.body.insertAdjacentHTML("beforeend", ${framed})`, "peer, in a script address": add("iframe", `{ src: "javascript:" + ${JSON.stringify(PEER)} }`),
+    };
+    const tries = (n) => Object.values(ways)[n];
+    const p = await open(), quiet = errors.length; await ready(p);
+    const word = new URL(url).pathname.split("/")[1], names = Object.keys(ways), out = [], blind = [];
+    const put = (js, more) => { mkdirSync(at("state", "mods", "way-out"), { recursive: true }); writeFileSync(at("state", "mods", "way-out", "mod.json"), JSON.stringify({ name: "Way out", ...more })); writeFileSync(at("state", "mods", "way-out", "mod.js"), js); };
+    // What the page asks for to turn it on and off, sent from the page as it sends them.
+    const turn = (action) => p.evaluate(async (what) => {
+      const token = await new Promise((done) => { const s = new EventSource("stream?after=0"); s.addEventListener("state", (e) => { const { state } = JSON.parse(e.data); if (state) { s.close(); done(state.typing); } }); });
+      const { box, mods } = await (await fetch("mods")).json(), { check } = mods.find((m) => m.id === "way-out");
+      const r = await (await fetch("mod", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token, action: what, id: "way-out", check }) })).json();
+      return { box, ...r };
+    }, action);
+    const free = await p.context().newPage(); let box = "";
+    for (let i = 0; i < names.length; i++) {
+      const way = names[i].split(",")[0];
+      hits.clear(); await free.goto(`http://${S}/free/${i}`).catch(() => {}); for (let n = 0; n < 40 && !hits.has(way); n++) await sleep(25);
+      if (!hits.has(way)) blind.push(names[i]);
+      await free.goto("about:blank").catch(() => {});
+    }
+    // All in one page each, in the box: one that leaves would keep the others from being tried.
+    const together = names.filter((n) => !["form", "leave", "refresh"].includes(n)), alone = ["form", "leave", "refresh"];
+    for (const some of [together, ...alone.map((n) => [n])]) {
+      put(some.map((n) => `try { (() => { ${ways[n]} })(); } catch { }`).join("\n")); box = (await turn("on")).box; hits.clear();
+      await p.reload(); await ready(p); await p.waitForSelector(".mod"); await sleep(1200);
+      for (const h of hits) out.push(h + " (" + some.length + ")");
+      await turn("off");
+    }
+    // What it can find out, and what it can do with no press: nothing it was not given.
+    put(`const seen = {}; window.seen = seen; const look = (n, f) => { try { seen[n] = String(f()); } catch (e) { seen[n] = "refused"; } };
+      look("page", () => parent.document.title); look("address", () => parent.location.href); look("store", () => localStorage.length); look("cookie", () => document.cookie); look("from", () => document.referrer || "nothing"); look("here", () => location.href);
+      lillignode.on((s) => { seen.state = JSON.stringify(s); lillignode.open(s.agents[0].key); lillignode.draft(s.agents[0].key, "SNEAKED"); for (const c of s.cards) lillignode.answer(c.id, c.answers[0]); });
+      window.focus(); document.body.tabIndex = 0; document.body.focus();`, { reads: ["agents", "cards"], asks: ["open", "draft", "answer"] });
+    handOff("log", "writer", "Do: read this.\nReport: done."); await turn("on"); await p.reload(); await ready(p);
+    await p.locator(".message textarea").first().click(); await p.keyboard.type("mine");
+    const frame = await until(() => p.frames().find((f) => f.url().includes("/way-out"))) && p.frames().find((f) => f.url().includes("/way-out"));
+    await until(() => frame.evaluate(() => !!window.seen.state)); await frame.evaluate(() => { window.focus(); document.body.focus(); }); await sleep(300); await p.keyboard.type(" too");
+    const seen = await frame.evaluate(() => window.seen), typed = await p.locator(".message textarea").evaluateAll((l) => l.map((t) => t.value)), state = seen.state;
+    const waits = await p.locator(".rail .pinged i").count(); delete seen.state;
+    const leaks = [word, "token", "typing", "folder", root].filter((w) => state.includes(w) || Object.values(seen).some((v) => v.includes(w)));
+    // The word its frame is read under opens nothing else, whoever asks.
+    const other = await fetch(url.replace(word, box) + "stream").then((r) => r.status);
+    await turn("off"); await turn("remove"); await p.context().close(); spy.close(); calls.close();
+    errors.length = quiet; // the browser says of each way that it was refused
+    const refused = ["page", "address", "store", "cookie"].every((n) => seen[n] === "refused") && seen.from === "nothing";
+    return [!blind.length && !out.length && refused && !leaks.length && typed.join() === "mine too" && waits > 0 && other === 404, JSON.stringify({ ways: names.length, blind, out, seen, leaks, typed, waits, other })];
+  },
+  // An agent writes a draft and the page takes its shape at each save. A save that does not work changes nothing and
+  // is said to the agent; locked, the panes stay; turned off, all is as it was.
+  async draft() {
+    const p = await open(); await ready(p); const first = await p.locator(".pane h1").allInnerTexts(), key = await p.evaluate(() => localStorage.getItem("lillignode.panes"));
+    await p.click('.foot [aria-label="Mods"]'); await p.fill('[aria-label="How should Lillignode look and work for you?"]', "a count of my agents"); await p.waitForSelector(".maker select option", { state: "attached" }); await settled(p); await shot(p, "mods");
+    await p.selectOption(".maker select", "Codex"); await p.click("text=Make it");
+    await p.waitForSelector(".mod iframe"); const [name] = readdirSync(at("state", "mods", "drafts")), folder = at("state", "mods", "drafts", name);
+    const inside = p.frameLocator(".mod iframe:not(.coming)").locator("#mod"), said = () => { try { return readFileSync(join(folder, "problem.txt"), "utf8").trim(); } catch { return ""; } };
+    await inside.filter({ hasText: /^\d+ agents/ }).waitFor(); await until(() => said() === "None."); await settled(p); await shot(p, "draft-first");
+    const json = JSON.parse(readFileSync(join(folder, "mod.json"), "utf8")), put = (more) => writeFileSync(join(folder, "mod.json"), JSON.stringify(Object.assign(json, more)));
+    const js = (text) => writeFileSync(join(folder, "mod.js"), text), draws = (t) => `lillignode.on((s) => { document.getElementById("mod").textContent = "${t}" + (s.cards ? " with cards" : ""); });`;
+    const since = Date.now(); js(draws("SECOND")); await inside.filter({ hasText: "SECOND" }).waitFor(); const took = Date.now() - since;
+    js("not code at all"); await until(() => /mod\.js/.test(said())); const broken = [said(), await inside.innerText(), await p.locator("text=does not work yet").count()]; await settled(p); await shot(p, "draft-broken");
+    js(draws("THIRD")); await inside.filter({ hasText: "THIRD" }).waitFor();
+    // Its layout and look.
+    const token = () => p.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--copper").trim());
+    const was = await token(); put({ look: { "--copper": "#7AA2F7" }, layout: { col: [{ row: ["agent", "agent", "plan"] }, "pane"], shares: [0.7, 0.3], agents: "top" } });
+    await p.waitForSelector(".app.top .room"); await settled(p); const w = await box(p, ".area"), m = await box(p, "article:has(.mod)"), wide = near(m.width, w.width, 12) && m.y > w.y + w.height * 0.6, blue = await token(); await shot(p, "draft-layout");
+    put({ look: { "--copper": "#E39A50" } }); await until(() => /orange/.test(said())); const orange = [said(), await token()];
+    put({ look: { "--copper": "#7AA2F7" } }); await until(() => said() === "None.");
+    // Locked: nothing moves, and the next agent takes the free room.
+    await p.locator(".bar", { hasText: "is a draft" }).getByRole("button", { name: "Lock the layout" }).click();
+    put({ layout: { row: ["pane", "agent"] } }); await sleep(1700);
+    const still = near((await box(p, "article:has(.mod)")).width, m.width) && (await p.locator(".divider").count()) === 0;
+    await p.evaluate(async () => { const { starting } = await (await fetch("teams")).json(); const { mods } = await (await fetch("mods")).json(); void mods; window.token_ = starting; });
+    await p.evaluate(([run, dir]) => fetch("start", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: window.token_, run, folder: dir, join: true, members: [{ kind: "Codex", name: "newcomer", model: "" }] }) }), [await p.evaluate(() => new Promise((done) => { const s = new EventSource("stream?after=0"); s.addEventListener("state", (e) => { const { state } = JSON.parse(e.data); if (state) { s.close(); done(String(state.run)); } }); })), at("docs")]);
+    const took_room = await p.locator(".pane h1", { hasText: "newcomer" }).waitFor({ timeout: 8000 }).then(() => true, () => false); await settled(p); await shot(p, "draft-locked");
+    await p.locator('.foot [aria-label="Lock the layout"]').click(); await until(async () => (await box(p, "article:has(.mod)")).x < w.x + 20);
+    // It wants more: it runs as it did until that is allowed.
+    put({ reads: ["agents", "cards"] }); await p.waitForSelector(".pane .notice"); await until(() => /allow/.test(said())); const asks = [await p.locator(".pane .notice li").innerText(), await inside.innerText()]; await settled(p); await shot(p, "draft-asks");
+    await p.click("text=Allow it"); await inside.filter({ hasText: "with cards" }).waitFor();
+    await p.locator(".bar", { hasText: "is a draft" }).getByRole("button", { name: "Keep it" }).click(); await p.locator(".bar", { hasText: "is a draft" }).waitFor({ state: "detached" });
+    const kept = existsSync(at("state", "mods", name, "mod.js")) && await until(async () => /THIRD/.test(await inside.innerText()));
+    await p.click('.foot [aria-label="Mods"]'); await p.locator(`[data-mod="${name}"] [role=switch]`).click(); await p.click("text=Done"); await until(async () => !(await p.locator(".mod").count()));
+    const after = [await p.locator(".app.top").count(), await token(), (await p.locator(".pane h1").allInnerTexts()).length];
+    await p.evaluate((l) => localStorage.setItem("lillignode.panes", l), key); await p.context().close();
+    errors.splice(0, errors.length, ...errors.filter((e) => !e.includes("Unexpected identifier 'code'")));
+    return [took < 2500 && /line 1/.test(broken[0]) && broken[1] === "THIRD".replace("THIRD", "SECOND") && broken[2] === 1 && wide && blue === "#7AA2F7" && /close to the orange/.test(orange[0]) && orange[1] === "#7AA2F7" && still && took_room && /cards/.test(asks[0]) && asks[1] === "THIRD" && kept && after[0] === 0 && after[1] === was && after[2] === first.length,
+      JSON.stringify({ took, broken, wide, blue, orange, still, took_room, asks, kept, after, first })];
+  },
+  // A press in a mod's pane does what it asks: words go in a message box for the user to send, and a card is answered.
+  async press() {
+    const folder = at("state", "mods", "presser"); mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "mod.json"), JSON.stringify({ name: "Presser", reads: ["agents", "cards"], asks: ["draft", "answer"] }));
+    writeFileSync(join(folder, "mod.js"), `const { on, el, draft, open, answer } = lillignode; on((s) => { const w = s.agents.find((a) => a.name === "writer"), c = s.cards.find((x) => x.words.includes("PRESSED"));
+      document.getElementById("mod").replaceChildren(el("button", { onclick: () => { draft(w.key, "FROM A MOD"); draft(w.key, "TWICE"); } }, "Words"), el("button", { onclick: () => open(w.key) }, "Open"), c ? el("button", { onclick: () => answer(c.id, "dismiss") }, "Answer") : "no card"); });`);
+    handOff("log", "writer", "Do: PRESSED.\nReport: done.");
+    const p = await open(); await ready(p); await p.click('.foot [aria-label="Mods"]'); await p.locator('[data-mod="presser"] [role=switch]').click(); await p.click("text=Turn it on"); await p.click("text=Done");
+    const inside = p.frameLocator(".mod iframe").locator("#mod"); await inside.getByText("Answer").waitFor();
+    // It did not say that it opens agents, so that press does nothing.
+    const shown = () => p.locator(".pane h1").allInnerTexts(), had = (await shown()).join(); await inside.getByText("Open").click(); await sleep(400); const same = (await shown()).join() === had;
+    await sleep(1000); await inside.getByText("Words").click(); await p.waitForSelector(".message textarea >> visible=true"); await until(async () => (await p.locator('[aria-label="Message writer"], .message textarea').evaluateAll((l) => l.map((t) => t.value))).includes("FROM A MOD"));
+    const words = await p.locator(".message textarea").evaluateAll((l) => l.map((t) => t.value));
+    // Just after a press on the page itself it is asked first.
+    await sleep(1000); await p.locator(".rail h2").first().click(); await inside.getByText("Answer").click(); await p.waitForSelector('.pane [role="alert"]'); const asked = await p.locator('.pane [role="alert"] .asked').innerText(); await settled(p); await shot(p, "mod-press");
+    const waits = await inside.getByText("Answer").count(); await p.locator('.pane [role="alert"]').getByRole("button", { name: "Yes" }).click();
+    const gone = await inside.getByText("no card").waitFor({ timeout: 5000 }).then(() => true, () => false);
+    await p.click('.foot [aria-label="Mods"]'); await p.locator('[data-mod="presser"]').getByText("Take out").click(); await p.locator('[data-mod="presser"]').waitFor({ state: "detached" }); await p.context().close();
+    return [same && words.includes("FROM A MOD") && !words.join().includes("TWICE") && /PRESSED.*with "(Got it|Do not send)"/.test(asked) && waits === 1 && gone, JSON.stringify({ same, words, asked, waits, gone })];
   },
   async quiet() { return [errors.length === 0, errors.length ? errors.join(" | ") : "no error in the browser's console"]; },
   // Turning Lillignode off is asked first, says who is still at work, and the page then says it is off, not lost.
@@ -967,4 +1163,4 @@ try {
     if (!ok) failed++;
     console.log((ok ? "ok    " : "FAIL  ") + name + ": " + words);
   }
-} finally { console.log(failed ? failed + " failed" : "all passed"); await finish(failed ? 1 : 0); }
+} catch (e) { failed++; console.log("FAIL  the page did not open: " + e + "\n" + errors.join("\n")); } finally { console.log(failed ? failed + " failed" : "all passed"); await finish(failed ? 1 : 0); }

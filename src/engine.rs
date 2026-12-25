@@ -650,6 +650,22 @@ const TRUST_MOVE_WAIT: std::time::Duration = std::time::Duration::from_millis(80
 /// and leaves the question on its card. Enter is never pressed until the
 /// screen shows the cursor on Yes.
 const TRUST_MOVE_TRIES: u32 = 5;
+/// How far an agent is in starting its tool servers (`Kind::starts_tools_by`).
+/// Each key waits until its screen shows what the one before it did.
+#[derive(Clone, Copy, PartialEq)]
+enum ToolsFirst {
+    /// The command is on its line, since then.
+    Typed(std::time::Instant),
+    /// Enter was pressed: its panel shows each server as it starts.
+    Opened(std::time::Instant),
+    /// Esc was pressed. What is typed next waits until the panel has gone.
+    Closed(std::time::Instant),
+    /// Done, or given up: it is as the agent does it by itself.
+    Over,
+}
+/// How long each of those steps may take.
+const TOOLS_WITHIN: std::time::Duration = std::time::Duration::from_secs(5);
+
 /// How long a project's first message waits for its lead to be ready.
 const FIRST_SEND_WITHIN: std::time::Duration = std::time::Duration::from_secs(180);
 /// With no status report, how long its screen must have been still.
@@ -891,6 +907,8 @@ pub struct Engine<B: AgentBackend> {
     /// numbers is chosen by arrows and then Enter, which an agent may read
     /// wrongly if they arrive together.
     keys_later: Vec<(AgentKey, Vec<u8>, std::time::Instant)>,
+    /// Agents having their tool servers started, by process, and how far that is.
+    tools_first: Vec<(AgentKey, crate::agent::AgentId, ToolsFirst)>,
     /// Trust questions Lillignode chose Yes in, until when it waits to see
     /// the question go before saying it was answered.
     trust_sent: Vec<(AgentKey, PathBuf, std::time::Instant)>,
@@ -973,6 +991,7 @@ impl<B: AgentBackend> Engine<B> {
             outbox_written: Vec::new(),
             trust_new: Vec::new(),
             keys_later: Vec::new(),
+            tools_first: Vec::new(),
             trust_sent: Vec::new(),
             trust_moving: Vec::new(),
             choice_moving: Vec::new(),
@@ -3246,6 +3265,7 @@ impl<B: AgentBackend> Engine<B> {
         self.tend_trust(std::time::Instant::now());
         self.tend_choices(std::time::Instant::now());
         self.tend_keys(std::time::Instant::now());
+        self.tend_tools(std::time::Instant::now());
         self.tend_instructions();
         self.tend_first_sends(std::time::Instant::now());
         self.ws.take_key_asks();
@@ -4073,6 +4093,10 @@ impl<B: AgentBackend> Engine<B> {
         if self.ws.by_key(agent).is_some_and(|e| would_answer(e, "")) {
             return Err(Refused::AgentAsking);
         }
+        // Its panel is open for a moment: a message now would go into it.
+        if self.starting_tools(agent) {
+            return Err(Refused::AgentAsking);
+        }
         // Lillignode's own window may be asking something, or holding a paste
         // of its own: the page is not held up by it, and it is left as it was.
         let window = (self.question.take(), self.held.take());
@@ -4556,7 +4580,8 @@ impl<B: AgentBackend> Engine<B> {
             || self.trust_sent.iter().any(|t| t.0 == agent)
             || self.trust_moving.iter().any(|t| t.agent == agent)
             || self.choice_moving.iter().any(|t| t.agent == agent)
-            || self.keys_later.iter().any(|k| k.0 == agent);
+            || self.keys_later.iter().any(|k| k.0 == agent)
+            || self.starting_tools(agent);
         if busy || !e.is_running() || would_answer(e, "") {
             return false;
         }
@@ -4612,6 +4637,62 @@ impl<B: AgentBackend> Engine<B> {
                  it is not sent them now."
             ),
         })
+    }
+
+    fn starting_tools(&self, agent: AgentKey) -> bool {
+        self.tools_first.iter().any(|t| t.0 == agent && t.2 != ToolsFirst::Over)
+    }
+
+    /// An agent that would have no crew tools for its first message is made
+    /// to start them once it is at its prompt, with nothing on its line. Its
+    /// panel is opened and closed again; nothing is said to its model.
+    fn tend_tools(&mut self, clock: std::time::Instant) {
+        if self.connector.is_none() {
+            return;
+        }
+        let running: Vec<_> = self
+            .ws
+            .entries()
+            .iter()
+            .filter(|e| e.is_running())
+            .filter_map(|e| Some((e.key(), e.process()?, e.row().starts_tools_by()?)))
+            .collect();
+        self.tools_first.retain(|t| running.iter().any(|r| (r.0, r.1) == (t.0, t.1)));
+        for (agent, process, [command, offered, panel]) in running {
+            let Some(e) = self.ws.by_key(agent) else { continue };
+            let screen = e.term.screen().contents();
+            let shows = |words: &str| screen.lines().any(|l| l.contains(words));
+            let now = self.tools_first.iter().position(|t| t.0 == agent);
+            let (keys, next): (&[u8], _) = match now.map(|at| self.tools_first[at].2) {
+                None if screen.lines().any(|l| l.trim() == ">") && self.ready_for_first(agent) => {
+                    (command.as_bytes(), ToolsFirst::Typed(clock))
+                }
+                Some(ToolsFirst::Typed(_)) if shows(offered) => (b"\r", ToolsFirst::Opened(clock)),
+                // Its menu never came, so what was typed is taken off its line again.
+                Some(ToolsFirst::Typed(at)) if clock >= at + TOOLS_WITHIN => {
+                    (&[0x7f; 8][..command.len()], ToolsFirst::Over)
+                }
+                Some(ToolsFirst::Opened(at))
+                    if shows(panel)
+                        && (["\u{2713} lillignode", "\u{2717} lillignode"].iter().any(|s| shows(s))
+                            || clock >= at + TOOLS_WITHIN) =>
+                {
+                    (b"\x1b", ToolsFirst::Closed(clock))
+                }
+                Some(ToolsFirst::Opened(at)) if clock >= at + TOOLS_WITHIN => (b"", ToolsFirst::Over),
+                Some(ToolsFirst::Closed(at)) if !shows(panel) || clock >= at + TOOLS_WITHIN => {
+                    (b"", ToolsFirst::Over)
+                }
+                _ => continue,
+            };
+            if !keys.is_empty() {
+                self.ws.send_to(agent, keys);
+            }
+            match now {
+                Some(at) => self.tools_first[at].2 = next,
+                None => self.tools_first.push((agent, process, next)),
+            }
+        }
     }
 
     fn tend_first_sends(&mut self, clock: std::time::Instant) {
@@ -6800,6 +6881,41 @@ mod tests {
         e.start_again(a).unwrap();
         assert!(!e.trusting(a));
         let _ = std::fs::remove_dir_all(base);
+    }
+
+    #[test]
+    fn an_antigravity_has_its_tool_servers_started_before_its_first_message() {
+        let run = |connector: bool, screens: &[&str]| -> (Vec<String>, bool) {
+            let fake = Fake::default();
+            let sent = fake.sent.clone();
+            let mut ws = Workspace::new(fake, Size { rows: 30, cols: 120 });
+            ws.start_new("agy", Vec::new(), AgentKind::Program, std::env::temp_dir()).unwrap();
+            let mut e = Engine::new(ws);
+            e.connector = connector.then(|| std::env::temp_dir().join("lillignode-no-such-folder"));
+            let a = key(&e, 0);
+            e.send_when_ready(a, "Build it".into());
+            for s in screens {
+                let drawn = format!("\x1b]7501;state=idle\x1b\\\x1b[2J\x1b[H{}", s.replace('\n', "\r\n"));
+                e.ws.handle(AgentEvent::Output(AgentId(1), drawn.into_bytes()));
+                e.tend_tools(std::time::Instant::now());
+                e.tend_first_sends(std::time::Instant::now());
+            }
+            (got(&sent).into_iter().map(|(_, s)| s).collect(), e.first_waiting(a))
+        };
+        // As Antigravity CLI 1.6.3 draws each step.
+        let prompt = "\n>\n? for shortcuts";
+        let menu = "\n> /mcp\n> /mcp  Manage MCP servers\n  enter Select";
+        let panel = "\n>\nMCP Servers\n>  \u{2026} lillignode  connecting\n esc Exit";
+        let up = "\n>\nMCP Servers\n>  \u{2713} lillignode  Tools: raise_card\n esc Exit";
+        // Each key waits for what the one before it did, and the message for the panel to be gone.
+        assert_eq!(run(true, &[prompt, prompt]), (vec!["/mcp".into()], true));
+        assert_eq!(run(true, &[prompt, menu, panel]), (vec!["/mcp".into(), "\r".into()], true));
+        assert_eq!(run(true, &[prompt, menu, up, up]).0, ["/mcp", "\r", "\x1b"]);
+        let (typed, waits) = run(true, &[prompt, menu, up, prompt, prompt]);
+        assert!(typed[..3] == ["/mcp", "\r", "\x1b"] && typed[3].contains("Build it") && !waits, "{typed:?}");
+        // Something on its line already, or no crew tools here: left alone.
+        assert!(!run(true, &["\n> half a thought\n"]).0.iter().any(|t| t.contains("/mcp")));
+        assert!(run(false, &[prompt]).0[0].contains("Build it"));
     }
 
     #[test]

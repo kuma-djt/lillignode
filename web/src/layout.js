@@ -2,7 +2,7 @@
 //
 // The work area is a tree. A leaf is a pane, {pane, agent}: `pane` is its own number and `agent` whose it is,
 // or null for free room. A split is {dir, share, a, b}: `a` stands left of `b` ("row") or over it ("col"), and
-// takes `share` of the two. The plan is a pane too, with PLAN for its agent. Everything here takes a tree and gives a new one.
+// takes `share` of the two. A layout that is `locked` keeps its panes where they are. The plan is a pane too, with PLAN for its agent. Everything here takes a tree and gives a new one.
 const KEY = "lillignode.panes";
 export const SIDES = ["fill", "left", "right", "top", "bottom"];
 export const LEAST = 0.15, MOST = 0.85;
@@ -10,12 +10,17 @@ export const LEAST = 0.15, MOST = 0.85;
 export const MOST_PANES = 4;
 // The plan is a pane like the others, but shows no agent. An agent's own name always has a "/" in it.
 export const PLAN = "plan";
-export const agentPanes = (t) => leaves(t).filter((l) => l.agent !== PLAN);
+// A mod's pane has "mod:" and the mod's id for its agent; an agent's own name starts with its folder.
+export const isMod = (id) => !!id && id.startsWith("mod:");
+export const isAgent = (id) => id !== PLAN && !isMod(id);
+export const agentPanes = (t) => leaves(t).filter((l) => isAgent(l.agent));
+// The tree with one more pane along its right side.
+export const withPane = (tree, agent) => ({ ...beside(tree, "right", { pane: unused(tree), agent }), share: 0.72 });
 // The tree with the plan along the right side, or without it.
 export function withPlan(tree) {
   const has = leaves(tree).find((l) => l.agent === PLAN);
   if (has) return close(tree, has.pane);
-  return { ...beside(tree, "right", { pane: unused(tree), agent: PLAN }), share: 0.72 };
+  return withPane(tree, PLAN);
 }
 // An upright iPad is too narrow for the words of the plan beside an agent.
 export const FIRST = { v: 2, top: false, folded: false, planFolded: innerWidth < 1000, tree: { dir: "row", share: 0.72, a: { pane: 1, agent: null }, b: { pane: 2, agent: PLAN } } };

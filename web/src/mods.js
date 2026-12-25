@@ -1,0 +1,137 @@
+// What a mod may show and change, worked out before anything is drawn: the look and the layout it asks for, what
+// its pane is told, and what a press in it does. docs/mods.md says the same to whoever writes one.
+import { agentPanes, close, isMod, leaves, LEAST, MOST, MOST_PANES, PLAN, withPane } from "./layout.js";
+import { LOOK } from "./looks.js";
+import { forYou } from "./progress.js";
+import { stateOf } from "./signs.jsx";
+
+// ---------- the look ----------
+const SIZES = { "--t-sm": [10, 20], "--t-md": [10, 20], "--t-lg": [10, 20], "--r-sm": [0, 24], "--r-md": [0, 24], "--r-lg": [0, 24] };
+const COLOURS = { "--ground": "#111214", "--deep": "#0C0D0E", "--text": "#ECECEE", "--copper": "#C17B3E" };
+const ORANGE = [227, 154, 85], TEAL = [79, 179, 165]; // "needs you" and "working", in tokens.css
+const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+const apart = (a, b) => Math.hypot(...a.map((v, i) => v - b[i]));
+const light = (c) => c.map((v) => (v / 255 <= 0.04045 ? v / 255 / 12.92 : ((v / 255 + 0.055) / 1.055) ** 2.4)).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0);
+const contrast = (a, b) => { const [x, y] = [light(a), light(b)].sort((p, q) => q - p); return (x + 0.05) / (y + 0.05); };
+
+// The tokens a look sets, as {values}, or why it is refused, as {wrong}.
+export function lookOf(look) {
+  const values = {};
+  for (const [name, value] of Object.entries(look || {})) {
+    const size = SIZES[name], px = size && /^(\d{1,2})px$/.exec(value);
+    if (size ? !px || px[1] < size[0] || px[1] > size[1] : name in COLOURS ? !/^#[0-9a-f]{6}$/i.test(value) : name === "--ui" || name === "--mono" ? !/^[\w "',.-]{1,200}$/.test(value) : true) {
+      return { wrong: size ? `"look": ${name} takes ${size[0]}px to ${size[1]}px.` : name in COLOURS ? `"look": ${name} takes a colour as #RRGGBB.` : name === "--ui" || name === "--mono" ? `"look": ${name} takes a list of font names.` : `"look" cannot set ${name}.` };
+    }
+    values[name] = value;
+  }
+  const c = Object.fromEntries(Object.entries(COLOURS).map(([name, first]) => [name, rgb(values[name] || first)]));
+  for (const name of Object.keys(values)) {
+    if (c[name] && apart(c[name], ORANGE) < 40) return { wrong: `"look": ${name} is too close to the orange that means "needs you".` };
+    if (c[name] && apart(c[name], TEAL) < 40) return { wrong: `"look": ${name} is too close to the teal that means "working".` };
+  }
+  for (const under of ["--ground", "--deep"]) {
+    if (contrast(c["--text"], c[under]) < 7) return { wrong: `"look": --text is hard to read on ${under}. They need a contrast of 7 to 1.` };
+    if (contrast(ORANGE, c[under]) < 4.5) return { wrong: `"look": ${under} is too light. The orange of "needs you" has to stand out on it.` };
+  }
+  // Every quiet shade is the text's colour at an opacity, and what floats is the ground, a little lighter.
+  if (values["--text"]) values["--rgb"] = c["--text"].join();
+  if (values["--ground"]) values["--surface-float"] = "#" + c["--ground"].map((v, i) => Math.round(v + (c["--text"][i] - v) * 0.03).toString(16).padStart(2, "0")).join("");
+  return { values };
+}
+
+// ---------- the layout ----------
+const PLACES = ["agent", "plan", "pane"];
+export const paneOf = (id) => "mod:" + id;
+
+// Why a mod's layout is refused, or "".
+export function layoutWrong(spec, hasPane) {
+  const count = { agent: 0, plan: 0, pane: 0 };
+  const wrong = (t) => {
+    if (typeof t === "string") { count[t]++; return PLACES.includes(t) ? "" : `"layout" does not know "${t.slice(0, 40)}". It takes "agent", "plan" and "pane".`; }
+    const list = t && (t.row || t.col);
+    if (!Array.isArray(list) || list.length < 2 || list.length > 6) return '"layout" needs a "row" or a "col" with 2 to 6 parts.';
+    if (t.shares && !(Array.isArray(t.shares) && t.shares.length === list.length && t.shares.every((s) => s > 0) && Math.abs(t.shares.reduce((a, b) => a + b, 0) - 1) < 0.02)) return '"shares" needs one number for each part, adding up to 1.';
+    return list.map(wrong).find(Boolean) || "";
+  };
+  if (!spec) return "";
+  return wrong(spec) || (count.agent < 1 || count.agent > MOST_PANES ? `"layout" needs 1 to ${MOST_PANES} places for an "agent".` : count.plan > 1 || count.pane > 1 ? '"layout" takes "plan" and "pane" once each.'
+    : count.pane && !hasPane ? '"layout" places a "pane", but there is no mod.js to draw it.' : spec.agents && !["side", "top"].includes(spec.agents) ? '"agents" takes "side" or "top".' : "");
+}
+
+// The panes a layout asks for: agents that have one now keep one, in order, and the rest is free room.
+function treeOf(spec, id, tree) {
+  const shown = agentPanes(tree).map((l) => l.agent).filter(Boolean), others = leaves(tree).filter((l) => isMod(l.agent) && l.agent !== paneOf(id));
+  let pane = 0;
+  const build = (t) => {
+    if (typeof t === "string") return { pane: ++pane, agent: t === "agent" ? shown.shift() || null : t === "plan" ? PLAN : paneOf(id) };
+    const list = t.row || t.col, dir = t.row ? "row" : "col", shares = t.shares || list.map(() => 1 / list.length);
+    // Three parts are one beside two, so a share is of what is left.
+    const from = (i, left) => (i === list.length - 1 ? build(list[i]) : { dir, share: Math.min(MOST, Math.max(LEAST, shares[i] / left)), a: build(list[i]), b: from(i + 1, left - shares[i]) });
+    return from(0, 1);
+  };
+  return others.reduce((t, l) => withPane(t, l.agent), build(spec));
+}
+
+// The layout with every mod that is on in its place, and none that is off. A look the person chose counts as one. `layout.mods` holds the ones placed
+// already, each with the layout it asked for then: a pane the person closed since stays closed, and one they
+// moved stays there until the mod asks for something new. Locked, nothing moves. Until the mods here are `known`,
+// none is taken for one that is off.
+export function settle(layout, on, known = true) {
+  const placed = layout.mods || {};
+  let next = layout;
+  for (const id of Object.keys(placed).filter((p) => (known || p === LOOK) && !on.some((m) => m.id === p))) {
+    const { [id]: gone, ...mods } = next.mods, back = next.before && next.before.by === id ? next.before : null;
+    const tree = (back || next).tree, pane = leaves(tree).find((l) => l.agent === paneOf(id));
+    next = { ...next, mods, tree: pane ? close(tree, pane.pane) : tree, ...(back && { top: back.top, before: null }) };
+  }
+  if (layout.locked) return next;
+  for (const m of on) {
+    const spec = m.layout ? JSON.stringify(m.layout) : "";
+    if (placed[m.id] === spec) continue;
+    const mods = { ...next.mods, [m.id]: spec };
+    if (spec) next = { ...next, mods, before: { by: m.id, tree: (next.before || next).tree, top: (next.before || next).top }, tree: treeOf(m.layout, m.id, next.tree), ...(m.layout.agents && { top: m.layout.agents === "top" }) };
+    // It asked for a layout before and no longer does: the one from before that comes back.
+    else if (next.before && next.before.by === m.id) next = { ...next, mods, tree: next.before.tree, top: next.before.top, before: null };
+    else next = { ...next, mods, tree: m.pane && !leaves(next.tree).some((l) => l.agent === paneOf(m.id)) ? withPane(next.tree, paneOf(m.id)) : next.tree };
+  }
+  return next;
+}
+
+// ---------- what a mod is told, and what it asks for ----------
+// What it wants, in the words of the notice.
+export const WANTS = {
+  "read agents": "See your agents: their names, what each is doing and what it asks",
+  "read cards": "See the cards that wait for you",
+  "read plan": "See each project's plan",
+  "ask open": "Show an agent, when you press something in it",
+  "ask draft": "Put words in an agent's message box, when you press something in it. You send them",
+  "ask answer": "Answer a card, when you press something in it",
+};
+
+// The answers a mod may give to a card, each with what it sends. Starting agents, opening a file and anything that
+// needs words are left to the card itself.
+function answersOf(c) {
+  const x = c.extra || {};
+  if (x.start) return {};
+  if (x.crew_talk) return { "keep-going": {}, stop: {} };
+  if (x.finished) return { accept: {}, "send-back": {} };
+  if (!forYou(c)) return { approve: {}, dismiss: {} };
+  return x.options ? Object.fromEntries(x.options.map((o, i) => [o, { action: "choose", choice: i }])) : { dismiss: {} };
+}
+// An answer in the words of the card's own button.
+const BUTTON = { approve: "Send it", accept: "Accept it", "send-back": "Send it back", "keep-going": "Keep going", stop: "Stop" };
+export const buttonOf = (card, answer) => (answer === "dismiss" ? (forYou(card) ? "Got it" : "Do not send") : BUTTON[answer] || answer);
+const cardIn = (cards, id) => Object.values(cards).flat().find((c) => c.id === id);
+export function answerTo(cards, id, answer) {
+  const c = cardIn(cards, id), all = c ? answersOf(c) : {};
+  return Object.hasOwn(all, answer) ? { action: answer, id, check: c.check, ...all[answer] } : null;
+}
+
+// What one mod is shown: only what it was allowed, field by field, so nothing new in the state gets out by itself.
+export function shownTo(mod, state, cards, plan) {
+  const may = (what) => mod.wants.includes("read " + what), out = {};
+  if (may("agents")) out.agents = state.agents.map((a) => ({ key: a.key, name: a.name, project: a.folder, kind: a.kind_name, state: stateOf(a), words: a.words || "", lead: !!a.lead, question: (a.question && a.question.text) || "" }));
+  if (may("cards")) out.cards = Object.entries(cards).flatMap(([key, list]) => list.map((c) => ({ id: c.id, agent: Number(key), title: c.words.split("\n")[0], words: c.words, answers: Object.keys(answersOf(c)) })));
+  if (may("plan")) out.plan = plan.map((p) => ({ project: p.name, goal: p.goal || "", done: p.done, of: p.of, steps: p.steps.map((s) => ({ words: s.words, state: s.state, agent: s.agent ? s.agent.key : null })) }));
+  return out;
+}
