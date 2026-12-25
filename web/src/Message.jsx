@@ -1,18 +1,21 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Add, callable } from "./Add.jsx";
 import { kindOf } from "./signs.jsx";
 
 const MOST_BYTES = 10 * 1024 * 1024, MOST_FILES = 10;
 const EMPTY = { text: "", files: [] };
-// What was typed or added and not sent, by agent, so that choosing another agent loses nothing.
-const drafts = new Map();
 let added = 0;
-// Words for an agent's message box, for the user to send. They go under what is there already.
-export const draftFor = (key, text) => {
+// What was typed or added and not sent, by agent, so that choosing another agent loses nothing. A box reads it from
+// here: a file may still be on its way when another agent is chosen, and arrive once this one is chosen again.
+const drafts = new Map(), boxes = new Set();
+const onDraft = (read) => { boxes.add(read); return () => boxes.delete(read); };
+const putDraft = (key, part) => {
   const d = drafts.get(key) || EMPTY;
-  drafts.set(key, { ...d, text: d.text ? d.text + "\n" + text : text });
-  dispatchEvent(new CustomEvent("drafted", { detail: key }));
+  drafts.set(key, { ...d, ...part(d) });
+  for (const read of boxes) read();
 };
+// Words for an agent's message box, for the user to send. They go under what is there already.
+export const draftFor = (key, text) => putDraft(key, (d) => ({ text: d.text ? d.text + "\n" + text : text }));
 
 const size = (n) => (n < 1024 ? n + " bytes" : n < 1048576 ? Math.round(n / 1024) + " KB" : (n / 1048576).toFixed(1) + " MB");
 const hasFiles = (e) => [...e.dataTransfer.types].includes("Files");
@@ -20,7 +23,7 @@ const hasFiles = (e) => [...e.dataTransfer.types].includes("Files");
 // The message box: words, files added to them, and the agent's own skills and tools to call. What is sent is
 // what the box shows, then the path of each file.
 export function Message({ agent, source, canType, act, busy, said, agree, forget }) {
-  const [draft, setDraft] = useState(() => drafts.get(agent.key) || EMPTY);
+  const draft = useSyncExternalStore(onDraft, () => drafts.get(agent.key) || EMPTY);
   const [menu, setMenu] = useState(null); // "add" from the button, "typed" from the mark, "left" once Escape left what was typed
   const [has, setHas] = useState(null);
   const [over, setOver] = useState(false);
@@ -29,14 +32,8 @@ export function Message({ agent, source, canType, act, busy, said, agree, forget
   const mark = kindOf(agent).skill_mark;
   const why = !canType ? "This page cannot type to your agents: \"page_can_type\" is off in Lillignode's settings." : !agent.running ? agent.name + " has stopped, so nothing can be sent to it." : null;
 
-  useEffect(() => {
-    const read = (e) => { if (e.detail === agent.key) setDraft(drafts.get(agent.key)); };
-    addEventListener("drafted", read);
-    return () => removeEventListener("drafted", read);
-  }, [agent.key]);
   useLayoutEffect(() => { const b = box.current; b.style.height = "0"; b.style.height = Math.min(140, b.scrollHeight) + "px"; }, [text]);
-  // Kept outside the box too: a file may still be on its way when another agent is chosen.
-  const change = (part) => { const d = drafts.get(agent.key) || EMPTY; const next = { ...d, ...part(d) }; drafts.set(agent.key, next); setDraft(next); };
+  const change = (part) => putDraft(agent.key, part);
   const open = (how) => { if (!menu) source.about(agent.key).then(setHas); setMenu(how); };
   const write = (t) => {
     change(() => ({ text: t }));
