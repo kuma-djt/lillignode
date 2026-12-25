@@ -55,6 +55,10 @@ pub fn own_screen_only(agent: &str) -> bool {
 /// a success either way.
 pub const PI_SIGNED_OUT: &str = "No models available.";
 
+/// What `kimi provider list` answers when it has no service to run on, as a
+/// success too.
+pub const KIMI_SIGNED_OUT: &str = "No providers configured.";
+
 /// What Lillignode says of an agent whose own status command says it is not
 /// signed in.
 pub const NOT_SIGNED_IN: &str = "not signed in";
@@ -164,6 +168,51 @@ pub const AGENTS: &[GuideAgent] = &[
         check_installed: &["--version"],
         check_signed_in: Some(&["auth", "list", "--standalone"]),
     },
+    GuideAgent {
+        name: "Copilot CLI",
+        command: "copilot",
+        what: "GitHub's coding agent. It runs in your terminal as copilot.",
+        docs: "docs.github.com/copilot/how-tos/copilot-cli",
+        install_windows: &["npm install -g @github/copilot"],
+        install_unix: &["npm install -g @github/copilot"],
+        sign_in: &[
+            "Type copilot in a terminal, then /login. Your browser opens; sign in with your GitHub account.",
+        ],
+        // It has no command that says whether it is signed in, so signing in
+        // from the page could replace a sign-in that works.
+        sign_in_args: &[],
+        account: "a GitHub account with a Copilot plan",
+        check_installed: &["--version"],
+        check_signed_in: None,
+    },
+    GuideAgent {
+        name: "Qwen Code",
+        command: "qwen",
+        what: "Alibaba's coding agent. It runs in your terminal as qwen.",
+        docs: "qwenlm.github.io/qwen-code-docs",
+        install_windows: &["npm install -g @qwen-code/qwen-code"],
+        install_unix: &["npm install -g @qwen-code/qwen-code"],
+        sign_in: &["Type qwen in a terminal. It asks which account or key to use; /auth asks again."],
+        // As Copilot CLI's: nothing says whether it is signed in.
+        sign_in_args: &[],
+        account: "a Qwen or Alibaba Cloud plan, or a key for a model service",
+        check_installed: &["--version"],
+        check_signed_in: None,
+    },
+    GuideAgent {
+        name: "Kimi Code",
+        command: "kimi",
+        what: "Moonshot AI's coding agent. It runs in your terminal as kimi.",
+        docs: "moonshotai.github.io/kimi-code",
+        install_windows: &["irm https://code.kimi.ai/kimi-code/install.ps1 | iex"],
+        install_unix: &["curl -fsSL https://code.kimi.ai/kimi-code/install.sh | bash"],
+        sign_in: &["Type kimi in a terminal, then /login, and choose a Kimi account or a key."],
+        // Its own `kimi login` prints a code to type in the browser, which the page does not show.
+        sign_in_args: &[],
+        account: "a Kimi account, or a key for a model service",
+        check_installed: &["--version"],
+        check_signed_in: Some(&["provider", "list"]),
+    },
 ];
 
 /// What a check found, in words a person reads.
@@ -271,7 +320,7 @@ pub fn check(agent: &GuideAgent, resolve: impl Fn(&str) -> Option<PathBuf>, with
     let signed_in = match (&installed, agent.check_signed_in) {
         (Ok(_), Some(args)) => match run(&program, args, withheld) {
             // These end well either way: their words decide, if known.
-            Ok((true, said)) if matches!(agent.name, "Grok Build" | "Pi") => {
+            Ok((true, said)) if matches!(agent.name, "Grok Build" | "Pi" | "Kimi Code") => {
                 crate::agent_settings::read_sign_in(agent.name, &said).map(|read| {
                     if read == NOT_SIGNED_IN {
                         Err(said)
@@ -338,7 +387,7 @@ mod tests {
 
     #[test]
     fn every_agent_has_every_step_and_none_asks_for_a_key_here() {
-        assert_eq!(AGENTS.len(), 6);
+        assert_eq!(AGENTS.len(), 9);
         for a in AGENTS {
             assert!(
                 !a.install_windows.is_empty() && !a.install_unix.is_empty() && !a.sign_in.is_empty(),

@@ -327,8 +327,8 @@ fn kind_is_known(saved: &SavedAgent) -> bool {
     }
 }
 
-/// True for an option by which Claude Code, Pi, Antigravity or OpenCode would be told which
-/// conversation to use. Lillignode tells it that itself.
+/// True for an option by which Claude Code, Pi, Antigravity, OpenCode, Copilot CLI, Qwen
+/// Code or Kimi Code would be told which conversation to use. Lillignode tells it that itself.
 fn names_a_conversation(arg: &str) -> bool {
     let flag = arg.split('=').next().unwrap_or(arg);
     [
@@ -338,9 +338,11 @@ fn names_a_conversation(arg: &str) -> bool {
         "--continue",
         "-c",
         "--session",
+        "-S",
         "--fork",
         "--no-session",
         "--conversation",
+        "--connect",
     ]
     .contains(&flag)
 }
@@ -557,8 +559,8 @@ pub struct Workspace<B: AgentBackend> {
     kit: Option<(PathBuf, PathBuf)>,
     /// Where the add-on each Pi is started with is kept.
     add_ons: Option<PathBuf>,
-    /// Antigravity's own folder, where its conversations are looked for.
-    antigravity_home: Option<PathBuf>,
+    /// Where conversations are looked for instead of a program's own folder, in a test.
+    home_read: Option<PathBuf>,
     /// Lillignode's program and kit folder, when each Claude Code it starts
     /// is given the hub's status line for that run.
     status_line: Option<(PathBuf, PathBuf)>,
@@ -629,7 +631,7 @@ impl<B: AgentBackend> Workspace<B> {
             supervisor: None,
             kit: None,
             add_ons: None,
-            antigravity_home: crate::abilities::ANTIGRAVITY.home(),
+            home_read: None,
             status_line: None,
             kit_problems: Vec::new(),
             untied: Vec::new(),
@@ -731,7 +733,9 @@ impl<B: AgentBackend> Workspace<B> {
         self.after_start(saved, spec, started.as_ref().ok().copied());
         let dated = matches!(
             row_of(saved).model_runs,
-            Some(Reader::CodexSessions | Reader::GrokLog | Reader::AntigravityTranscript)
+            Some(
+                Reader::CodexSessions | Reader::GrokLog | Reader::AntigravityTranscript | Reader::KimiRecord
+            )
         );
         if dated && started.as_ref().is_ok_and(|id| !self.backend.was_running(*id)) {
             saved.other.insert(STARTED_AT.into(), at.into());
@@ -1327,13 +1331,15 @@ impl<B: AgentBackend> Workspace<B> {
             || self.conversation_of(&entry.saved, self.shares_folder(entry)).is_some()
     }
 
-    /// The conversation a saved agent is on. Antigravity cannot be given its
-    /// id, so it is looked for in Antigravity's own files.
+    /// The conversation a saved agent is on. Antigravity and Kimi Code cannot
+    /// be given its id, so it is looked for in their own files.
     fn conversation_of(&self, saved: &SavedAgent, shared: bool) -> Option<String> {
-        if row_of(saved).name != crate::abilities::ANTIGRAVITY.name {
+        let row = row_of(saved);
+        if ![crate::abilities::ANTIGRAVITY.name, crate::abilities::KIMI_CODE.name].contains(&row.name) {
             return saved.conversation.clone();
         }
-        crate::hub::antigravity_conversation(self.antigravity_home.as_deref()?, saved, shared).ok()
+        let home = self.home_read.clone().or_else(|| row.home())?;
+        crate::hub::found_conversation(&home, row.name, saved, shared).ok()
     }
 
     /// Reopen every saved agent. Each one ends up Running or NotStarted with
@@ -2095,7 +2101,7 @@ mod tests {
             }
             // Only `claude`, `pi` and `agy` are found, and the one program given by
             // a full path in the test of names.
-            if !["claude", "pi", "agy", "opencode"].contains(&&*spec.command)
+            if !["claude", "pi", "agy", "opencode", "copilot", "qwen", "kimi"].contains(&&*spec.command)
                 && !spec.command.ends_with("tell.cmd")
             {
                 return Err(StartError::CommandNotFound(spec.command.clone()));
@@ -3284,7 +3290,7 @@ mod tests {
         std::fs::write(home.join("antigravity-cli/history.jsonl"), said.to_string()).unwrap();
         let opened = |agents: Vec<SavedAgent>| {
             let mut ws = Workspace::new(Fake::default(), SIZE);
-            ws.antigravity_home = Some(home.clone());
+            ws.home_read = Some(home.clone());
             let report = ws.restore(saved(agents, Some(0)));
             (ws, report.restored.iter().map(|r| r.continuing).collect::<Vec<_>>())
         };
@@ -3306,6 +3312,27 @@ mod tests {
         // One typed at the start would stand against the one found.
         let typed = ws.start_problem("agy", &["--conversation=x".into()], AgentKind::Program);
         assert!(typed.unwrap().starts_with("Take out --conversation:"));
+        let _ = std::fs::remove_dir_all(home);
+    }
+
+    /// Neither can Kimi Code, whose own ids begin with a word of its own.
+    #[test]
+    fn a_kimi_goes_on_with_the_conversation_its_own_list_names() {
+        let home = std::env::temp_dir().join(format!("lillignode-kimi-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join("state.json"), r#"{"updatedAt":1798080111949}"#).unwrap();
+        let listed = serde_json::json!({ "sessionId": format!("session_{ID}"), "sessionDir": home, "workDir": root("web") });
+        std::fs::write(home.join("session_index.jsonl"), listed.to_string()).unwrap();
+        let mut seat = agent("kimi", "web");
+        seat.other.insert(STARTED_AT.into(), 1_798_080_000_u64.into());
+        let mut ws = Workspace::new(Fake::default(), SIZE);
+        ws.home_read = Some(home.clone());
+        ws.restore(saved(vec![seat], Some(0)));
+        assert_eq!(log(&ws), [format!("start 1 --session session_{ID}")]);
+        assert_eq!(ws.to_saved().agents[0].conversation.as_deref(), Some(ID));
+        // When it started is kept, so its conversation is found the next time too.
+        assert!(started_at(&ws.entries()[0].saved).is_some_and(|at| at != 1_798_080_000));
+        assert!(ws.start_problem("kimi", &["-S".into(), "x".into()], AgentKind::Program).is_some());
         let _ = std::fs::remove_dir_all(home);
     }
 
@@ -3339,6 +3366,23 @@ mod tests {
             assert!(ws.kit_problems[0].1.contains("does not ask before it deletes or pushes"));
         }
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Copilot CLI begins and continues a conversation by the same option, Qwen Code by two.
+    #[test]
+    fn a_copilot_and_a_qwen_go_on_with_a_conversation_only_lillignode_names() {
+        let mut ws = Workspace::new(Fake::default(), SIZE);
+        for (command, again) in [("copilot", "--session-id"), ("qwen", "--resume")] {
+            let mut saved = agent(command, "web");
+            saved.conversation = Some(ID.into());
+            for (how, option) in [(Conversation::New, "--session-id"), (Conversation::Continue, again)] {
+                let (spec, _) = ws.spec_for(&mut saved.clone(), how).unwrap();
+                assert_eq!(spec.args, [option, ID]);
+            }
+            let typed = |arg: &str| ws.start_problem(command, &[arg.into()], AgentKind::Program);
+            assert!(typed("--resume=x").is_some() && typed("--connect").is_some());
+            assert!(typed("--yolo").is_none());
+        }
     }
 
     /// So does OpenCode: what has it ask is in the settings it is given for the run.

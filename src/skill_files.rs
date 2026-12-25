@@ -72,14 +72,44 @@ pub fn roots(kind_name: &str, folder: &Path, own: Option<&Path>) -> Vec<(PathBuf
         "Pi" => &[".pi"],
         "Antigravity" => &[".agents"],
         "OpenCode" => &[".opencode"],
+        // Copilot CLI reads all three; a copy goes to the first.
+        "Copilot CLI" => &[".github", ".agents", ".claude"],
+        "Qwen Code" => &[".qwen", ".agents"],
+        "Kimi Code" => &[".kimi-code", ".agents"],
         _ => return Vec::new(),
     };
+    // Kimi Code reads a project's at its top only.
+    let folder = if kind_name == "Kimi Code" { top_of(folder) } else { folder };
     let mut found: Vec<(PathBuf, &str)> =
         project.iter().map(|p| (folder.join(p).join("skills"), THIS_PROJECT)).collect();
     if let Some(own) = own {
         found.push((own.join("skills"), EVERYWHERE));
     }
     found
+}
+
+/// The top of the Git repository `folder` is in, or `folder` where it is in none.
+pub fn top_of(folder: &Path) -> &Path {
+    folder.ancestors().find(|d| d.join(".git").exists()).unwrap_or(folder)
+}
+
+/// Which other agents read the folder the skill `dir` is in ("Grok Build and
+/// Copilot CLI also read this folder"); None where no other does.
+pub fn also_read(kind_name: &str, folder: &Path, dir: &Path) -> Option<String> {
+    let at = dir.parent()?;
+    // Grok Build reads Claude Code's folders beside its own.
+    let claudes = at.ends_with(Path::new(".claude").join("skills"));
+    let others: Vec<&str> = crate::abilities::KINDS
+        .iter()
+        .map(|k| k.name)
+        .filter(|name| *name != kind_name)
+        .filter(|name| {
+            (*name == "Grok Build" && claudes) || roots(name, folder, None).iter().any(|(root, _)| root == at)
+        })
+        .collect();
+    let (last, rest) = others.split_last()?;
+    let names = if rest.is_empty() { last.to_string() } else { format!("{} and {last}", rest.join(", ")) };
+    Some(format!("{names} also read{} this folder", if rest.is_empty() { "s" } else { "" }))
 }
 
 /// The id the page names a skill by.
@@ -472,21 +502,11 @@ pub fn make(at: Seat, name: &str, says: &str, everywhere: bool, only_plan: bool)
         let mut card = json!({ "name": name, "tag": tag, "path": shown(&dir.join("SKILL.md")), "takes_effect": takes_effect(at.kind) });
         if only_plan {
             card["text"] = text.into();
-            card["notes"] = match (at.kind, everywhere) {
-                ("Claude Code", _) => {
-                    json!(["Grok Build reads this folder too, so it gets the skill as well."])
-                }
-                ("Grok Build", false) => {
-                    json!(["Grok Build reads a project's skills only once you trust the folder there."])
-                }
-                ("Codex", false) => {
-                    json!(["Antigravity reads this folder too, so it gets the skill as well."])
-                }
-                ("Antigravity", false) => {
-                    json!(["Codex reads this folder too, so it gets the skill as well."])
-                }
-                _ => json!([]),
-            };
+            let shared =
+                also_read(at.kind, at.folder, &dir).map(|r| format!("{r}, so the skill is there as well."));
+            let trust = (at.kind == "Grok Build" && !everywhere)
+                .then(|| "Grok Build reads a project's skills only once you trust the folder there.".into());
+            card["notes"] = json!(shared.into_iter().chain(trust).collect::<Vec<String>>());
         } else {
             card["receipt"] =
                 put_new(at, "make", name, &dir, &[("SKILL.md".into(), text.into_bytes())])?.into();
@@ -829,6 +849,21 @@ pub(crate) mod tests {
         // Not to its own kind, and not under a name that is a path.
         assert!(copy(here, &id, ("Claude Code", None), (false, None, true))["problem"].is_string());
         assert!(copy(here, &id, grok, (false, Some("../x"), true))["problem"].is_string());
+    }
+
+    #[test]
+    fn a_folder_other_agents_read_too_names_each_of_them_and_no_other() {
+        let folder = temp("shared");
+        let read =
+            |kind: &str, dir: &str| also_read(kind, &folder, &folder.join(dir).join("skills").join("ship"));
+        let said = read("Codex", ".agents").unwrap();
+        assert!(said.starts_with("Antigravity") && said.contains("Copilot CLI") && !said.contains("Codex"));
+        assert_eq!(read("Pi", ".pi"), None);
+        assert_eq!(read("OpenCode", ".opencode"), None);
+        // Everywhere: Grok Build reads Claude Code's own folder, and Copilot CLI does not.
+        let own = temp("home").join(".claude").join("skills").join("ship");
+        let said = also_read("Claude Code", &folder, &own);
+        assert_eq!(said.as_deref(), Some("Grok Build also reads this folder"));
     }
 
     #[test]

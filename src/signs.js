@@ -23,6 +23,9 @@ window.LG_SIGNS = (() => {
     diamond: '<svg width="11" height="11" viewBox="0 0 12 12" fill="none"><path d="M6 1.4 10.6 6 6 10.6 1.4 6z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>',
     triangle: '<svg width="11" height="11" viewBox="0 0 12 12" fill="none"><path d="M6 1.8 10.6 10H1.4z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>',
     square: '<svg width="11" height="11" viewBox="0 0 12 12" fill="none"><rect x="2" y="2" width="8" height="8" rx="1" stroke="currentColor" stroke-width="1.5"/></svg>',
+    pentagon: '<svg width="11" height="11" viewBox="0 0 12 12" fill="none"><path d="M6 1.5 10.6 4.9 8.8 10.3H3.2L1.4 4.9z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>',
+    star: '<svg width="11" height="11" viewBox="0 0 12 12" fill="none"><path d="M6 1.2 7.4 4.6 10.8 6 7.4 7.4 6 10.8 4.6 7.4 1.2 6 4.6 4.6z" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg>',
+    moon: '<svg width="11" height="11" viewBox="0 0 12 12" fill="none"><path d="M10.3 7.4A4.6 4.6 0 1 1 4.6 1.7a3.7 3.7 0 0 0 5.7 5.7z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg>',
     spark: '<svg width="11" height="11" viewBox="0 0 12 12" fill="none"><path d="M6 1.5v9M1.5 6h9M2.9 2.9l6.2 6.2M9.1 2.9 2.9 9.1" stroke="currentColor" stroke-width="1.3" stroke-linecap="round"/></svg>',
   };
   const HAT = (w = 11) => `<svg class="hat" width="${w}" height="${w}" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 10.2C3 7 4.6 3.6 7.4 1.6c.9-.6 2 .1 1.6 1.1L7.2 6.4 9.6 10.2z" fill="${C.copper}"/><rect x="0.6" y="9.4" width="10.8" height="2" rx="1" fill="${C.copper}"/></svg>`;

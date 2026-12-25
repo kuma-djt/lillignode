@@ -209,6 +209,11 @@ fn model_unread(e: &Entry) -> String {
         Some(Reader::AntigravityTranscript) => {
             "Antigravity names it on its own last line and, after its first answer, in its transcript".into()
         }
+        Some(Reader::CopilotRecord) => "Copilot CLI writes it down at its first message".into(),
+        Some(Reader::QwenRecord) => "Qwen Code writes it down with its first answer".into(),
+        Some(Reader::KimiRecord) => {
+            "Kimi Code names it on its own last line and, after its first answer, in its record".into()
+        }
         Some(Reader::OpenCodeAddOn) => {
             "OpenCode names it under its message box; it is known here after its first answer".into()
         }
@@ -2056,12 +2061,21 @@ impl<B: AgentBackend> Engine<B> {
                     .as_deref()
                     .and_then(|id| crate::hub::pi_session(&home, id).ok()?.model)
                     .map(|m| (m, "its session file")),
-                (Some(Reader::AntigravityTranscript), Some(home)) => {
-                    crate::hub::antigravity_conversation(&home, &e.saved, self.ws.shares_folder(e))
-                        .and_then(|id| crate::hub::antigravity_session(&home, &id))
+                (Some(Reader::AntigravityTranscript | Reader::KimiRecord), Some(home)) => {
+                    crate::hub::found_session(&home, row.name, &e.saved, self.ws.shares_folder(e))
                         .ok()
                         .and_then(|s| s.model)
-                        .map(|m| (m, "its transcript"))
+                        .map(|m| (m, "its record of this conversation"))
+                }
+                (Some(Reader::CopilotRecord), Some(home)) => {
+                    let id = e.saved.conversation.as_deref().unwrap_or_default();
+                    let read = crate::hub::copilot_session(&home, id).ok();
+                    read.and_then(|s| s.model).map(|m| (m, "its record of this conversation"))
+                }
+                (Some(Reader::QwenRecord), Some(home)) => {
+                    let id = e.saved.conversation.as_deref().unwrap_or_default();
+                    let read = crate::hub::qwen_session(&home, id).ok();
+                    read.and_then(|s| s.model).map(|m| (m, "its record of this conversation"))
                 }
                 (Some(Reader::OpenCodeAddOn), _) => crate::hub::opencode_session(&hub.kit, &e.saved)
                     .ok()
@@ -2100,10 +2114,17 @@ impl<B: AgentBackend> Engine<B> {
                     let id = e.saved.conversation.as_deref().unwrap_or_default();
                     crate::hub::pi_session(&home, id).map(|s| s.tokens)
                 }
-                (Some(Reader::AntigravityTranscript), Some(home)) => {
-                    crate::hub::antigravity_conversation(&home, &e.saved, self.ws.shares_folder(e))
-                        .and_then(|id| crate::hub::antigravity_session(&home, &id))
+                (Some(Reader::AntigravityTranscript | Reader::KimiRecord), Some(home)) => {
+                    crate::hub::found_session(&home, row.name, &e.saved, self.ws.shares_folder(e))
                         .map(|s| s.tokens)
+                }
+                (Some(Reader::CopilotRecord), Some(home)) => {
+                    let id = e.saved.conversation.as_deref().unwrap_or_default();
+                    crate::hub::copilot_session(&home, id).map(|s| s.tokens)
+                }
+                (Some(Reader::QwenRecord), Some(home)) => {
+                    let id = e.saved.conversation.as_deref().unwrap_or_default();
+                    crate::hub::qwen_session(&home, id).map(|s| s.tokens)
                 }
                 (Some(Reader::OpenCodeAddOn), _) => {
                     crate::hub::opencode_session(&hub.kit, &e.saved).map(|s| s.tokens)
@@ -4202,6 +4223,11 @@ impl<B: AgentBackend> Engine<B> {
             let q = read_question(entry, &entry.term.screen().contents());
             let yes_there = q.choices.get(m.yes).is_some_and(|c| c.marked);
             if !q.certain || q.about != Some(crate::question::TRUST_FOLDER) || !q.by_arrows || !yes_there {
+                // It may be half drawn: it is looked at again until its cursor should have moved.
+                if clock < m.next {
+                    self.trust_moving.push(m);
+                    continue;
+                }
                 let why = "its question changed while Lillignode was moving to Yes; Enter was not pressed"
                     .to_string();
                 self.say(Event::TrustNotAnswered { agent: m.agent, label, why });
@@ -4370,6 +4396,11 @@ impl<B: AgentBackend> Engine<B> {
             let q = read_question(entry, &entry.term.screen().contents());
             let same = q.certain && q.by_arrows && q.choices.get(m.to).is_some_and(|c| c.label == m.words);
             if !same {
+                // It may be half drawn: it is looked at again until its cursor should have moved.
+                if clock < m.next {
+                    self.choice_moving.push(m);
+                    continue;
+                }
                 let why = "its question changed while Lillignode was moving to it; Enter was not pressed"
                     .to_string();
                 self.say(Event::ChoiceNotPressed { agent: m.agent, label, words, why });
@@ -6644,6 +6675,9 @@ mod tests {
         std::thread::sleep(KEY_GAP + std::time::Duration::from_millis(50));
         e.settle();
         assert_eq!(got(&sent), std::slice::from_ref(&down), "Down alone, never Enter on No");
+        e.ws.handle(AgentEvent::Output(AgentId(1), b"\x1b[2J\x1b[HDo you".to_vec()));
+        e.settle();
+        assert_eq!(got(&sent), std::slice::from_ref(&down), "nothing at a screen half drawn");
         e.ws.handle(AgentEvent::Output(AgentId(1), on_yes_332(&made)));
         e.settle();
         assert_eq!(got(&sent), [down.clone(), enter.clone()], "Enter once the cursor is seen on Yes");
@@ -6711,6 +6745,9 @@ mod tests {
         still();
         e.settle();
         assert_eq!(got(&sent), std::slice::from_ref(&down));
+        e.ws.handle(AgentEvent::Output(AgentId(1), b"\x1b[2J\x1b[HDo you".to_vec()));
+        e.settle();
+        assert_eq!(got(&sent), std::slice::from_ref(&down), "nothing at a screen half drawn");
         e.ws.handle(AgentEvent::Output(AgentId(1), on_yes_332(&made)));
         e.settle();
         assert_eq!(got(&sent), [down.clone(), enter.clone()], "Enter once the cursor is seen on Yes");

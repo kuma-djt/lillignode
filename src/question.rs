@@ -19,7 +19,7 @@ use serde::Serialize;
 const MOST_OPTIONS: usize = 9;
 /// How far up from its first option the question may be.
 const QUESTION_WITHIN: usize = 8;
-/// How near the bottom of the screen's text the options must end.
+/// How many lines of text may stand under the options.
 const NEAR_BOTTOM: usize = 12;
 /// The longest option or question kept.
 const TEXT_MAX: usize = 300;
@@ -94,7 +94,8 @@ pub struct Question {
 fn plain(line: &str) -> String {
     line.trim()
         .trim_start_matches(['│', '|', '┃', '>', '›', '❯', '→', '▶', '●', ' '])
-        .trim_end_matches(['│', '|', '┃', ' '])
+        // Qwen Code draws a scroll bar over the last column for a moment.
+        .trim_end_matches(['│', '|', '┃', '█', ' '])
         .trim()
         .chars()
         .filter(|c| !c.is_control())
@@ -166,7 +167,7 @@ pub fn asks(screen: &str) -> bool {
         return true;
     }
     let Some(end) = lines.iter().rposition(|l| option(l).is_some()) else { return false };
-    if last_text.saturating_sub(end) > NEAR_BOTTOM {
+    if texts(&lines[end + 1..]) > NEAR_BOTTOM {
         return false;
     }
     let from = end.saturating_sub(MOST_OPTIONS * 2);
@@ -338,6 +339,12 @@ fn carried_on(lines: &[&str]) -> Option<usize> {
     None
 }
 
+/// How many of these lines hold text. Qwen Code keeps a line at the foot of
+/// its window, with empty rows between it and its options.
+fn texts(lines: &[&str]) -> usize {
+    lines.iter().filter(|l| !plain(l).is_empty()).count()
+}
+
 fn indent(line: &str) -> usize {
     line.chars().take_while(|c| *c == ' ' || *c == '│' || *c == '|').count()
 }
@@ -373,7 +380,14 @@ fn is_one_time_yes(label: &str) -> bool {
     let head = head.strip_suffix(')').and_then(|h| h.rsplit_once(" (")).map_or(head, |(h, _)| h).trim();
     matches!(
         head.trim_end_matches(['.', '!']),
-        "yes" | "allow" | "allow once" | "yes, proceed" | "yes, i trust this folder" | "yes, run command"
+        "yes"
+            | "allow"
+            | "allow once"
+            | "approve once"
+            | "yes, allow once"
+            | "yes, proceed"
+            | "yes, i trust this folder"
+            | "yes, run command"
     )
 }
 
@@ -404,6 +418,11 @@ pub fn read(screen: &str) -> Question {
     if let Some(menu) = arrow_menu(&lines) {
         return read_arrow_menu(&lines, menu).unwrap_or_else(unreadable);
     }
+    if let Some((numbered, most)) = numbered_in_brackets(&lines) {
+        let q = read(&numbered);
+        // With fewer than it says, the others are out of sight.
+        return if q.choices.len() == most { q } else { unreadable() };
+    }
     if let Some(q) = read_letter_menu(&lines, last_text) {
         return q;
     }
@@ -412,7 +431,7 @@ pub fn read(screen: &str) -> Question {
     }
     // The last option line on the screen, then its block upward from there.
     let Some(end) = lines.iter().rposition(|l| option(l).is_some()) else { return unreadable() };
-    if last_text.saturating_sub(end) > NEAR_BOTTOM {
+    if texts(&lines[end + 1..]) > NEAR_BOTTOM {
         return unreadable();
     }
     // Walk up: options, and lines that carry on the option above them.
@@ -476,6 +495,19 @@ pub fn read(screen: &str) -> Question {
     if choices.len() < 2 || choices.len() > MOST_OPTIONS || !numbered_from_one {
         return unreadable();
     }
+    let below: Vec<String> =
+        lines[end + 1..].iter().map(|l| plain(l).to_lowercase()).filter(|l| !l.is_empty()).collect();
+    let keys = |start: &str| below.iter().find(|l| l.starts_with(start));
+    // Kimi Code says there is more to scroll to, or takes a number typed now as words.
+    let kimi = keys("↑/↓ select · 1");
+    if kimi.is_some_and(|k| k.ends_with("scroll")) || keys("type feedback").is_some() {
+        return unreadable();
+    }
+    let heads = kimi.map(|_| headed_at(&lines[..first]));
+    if heads == Some(None) {
+        return unreadable();
+    }
+    let heads = heads.flatten();
     // A folder trust question: its words name trust and the folder, well above its options.
     let trust_from = first.saturating_sub(TRUST_WITHIN);
     let trust = trust_asked(&lines[trust_from..first], &choices);
@@ -490,7 +522,7 @@ pub fn read(screen: &str) -> Question {
         block -= 1;
     }
     let above = block.saturating_sub(QUESTION_WITHIN.saturating_sub(first - gap));
-    let q_at = (above..first).rev().find(|i| plain(lines[*i]).ends_with('?'));
+    let q_at = heads.or_else(|| (above..first).rev().find(|i| plain(lines[*i]).ends_with('?')));
     // With no line that asks, the heading over its options is shown as its words (Codex's update
     // menu), but the menu is not read with certainty: nothing in it is chosen for the person.
     let (q_at, certain) = match (q_at, &trust) {
@@ -510,9 +542,15 @@ pub fn read(screen: &str) -> Question {
             .unwrap_or(line),
         (_, line) => line,
     };
+    if in_part(&lines, q_at) {
+        return unreadable();
+    }
     // For a heading, what it asks about is the lines under it.
-    let context =
-        if certain { context_above(lines.as_slice(), q_at) } else { context_of(&lines[q_at + 1..first]) };
+    let context = if certain && heads.is_none() {
+        context_above(lines.as_slice(), q_at)
+    } else {
+        context_of(&lines[q_at + 1..first])
+    };
     let yes: Vec<usize> =
         choices.iter().enumerate().filter(|(_, c)| is_one_time_yes(&c.1)).map(|(i, _)| i).collect();
     let mut choices: Vec<Choice> = choices
@@ -536,7 +574,8 @@ pub fn read(screen: &str) -> Question {
     let folder = trust.as_ref().and_then(|(_, folder)| folder.clone());
     // A trust menu whose footer says Enter continues (Codex 0.178.0's): its number only moves the
     // cursor, so it is chosen as a menu with no numbers is, arrows from its cursor then Enter, which
-    // is pressed only once the cursor is seen on it.
+    // is pressed only once the cursor is seen on it. So is every menu of Copilot CLI, whose "No, and
+    // tell Copilot what to do differently" is a box to type in: a number pressed there is typed.
     let marks: Vec<usize> = lines[first..=end]
         .iter()
         .filter(|l| option(l).is_some())
@@ -544,13 +583,16 @@ pub fn read(screen: &str) -> Question {
         .filter(|(_, l)| cursor_on(l))
         .map(|(i, _)| i)
         .collect();
-    let enter_continues = lines[end + 1..]
-        .iter()
-        .map(|l| plain(l).to_lowercase())
-        .find(|l| !l.is_empty())
-        .is_some_and(|l| l.starts_with("enter continue"));
+    let footer = below.into_iter().next().unwrap_or_default();
+    // Copilot CLI shows only part of what it asks about, and says it can be scrolled.
+    if footer.starts_with("↑/↓ to navigate · pgup") {
+        return unreadable();
+    }
+    let enter_continues = trust.is_some() && footer.starts_with("enter continue");
     let cursor = match marks.as_slice() {
-        [at] if certain && trust.is_some() && enter_continues => Some(*at),
+        [at] if certain && (enter_continues || footer.starts_with("↑/↓ to navigate · enter")) => {
+            Some(*at)
+        }
         _ => None,
     };
     if let Some(cursor) = cursor {
@@ -575,13 +617,81 @@ pub fn read(screen: &str) -> Question {
     }
 }
 
+/// The line Kimi Code heads a question with ("▶ Run this command?"), under a
+/// rule that starts further out: nothing in a command, which is set further
+/// in, can pass for the two. What it asks about is all between this line and
+/// its options.
+fn headed_at(lines: &[&str]) -> Option<usize> {
+    (1..lines.len()).rev().find(|i| {
+        let (rule, head) = (lines[i - 1], lines[*i]);
+        is_rule(rule) && indent(rule) < indent(head) && head.trim_start().starts_with("▶ ")
+    })
+}
+
+/// A question Kimi Code asks in the model's words, with its options "[1] Red"
+/// numbered as others are, and how many it says there are.
+fn numbered_in_brackets(lines: &[&str]) -> Option<(String, usize)> {
+    let at = lines.iter().rposition(|l| plain(l).starts_with("↑↓ select  1"))?;
+    if texts(&lines[at + 1..]) > 1 {
+        return None;
+    }
+    let keys = plain(lines[at]);
+    let (numbers, _) = keys.strip_prefix("↑↓ select  ")?.split_once(' ')?;
+    let most = numbers.chars().last()?.to_digit(10)? as usize;
+    let numbered = |l: &&str| match l.split_once('[').and_then(|(b, r)| Some((b, r.split_once("] ")?))) {
+        Some((before, (n, label))) if plain(before).is_empty() && n.parse::<u8>().is_ok() => {
+            format!("{before}{n}. {label}")
+        }
+        _ => l.to_string(),
+    };
+    Some((lines[..at].iter().map(numbered).collect::<Vec<_>>().join("\n"), most))
+}
+
 /// What a question asks about: up to six lines above it, up to the rule the
 /// agent draws over its question (what is above that rule is its
-/// conversation, the person's own words among it).
+/// conversation, the person's own words among it). Where a box of its own
+/// stands just over the question, as Copilot CLI draws a command, it is what
+/// is in that box, whole; and where Qwen Code opens the question with a line
+/// of its own, all between the two. Lines left out above the six are shown as "…".
 fn context_above(lines: &[&str], q_at: usize) -> Vec<String> {
+    if let Some(at) = opened_at(lines, q_at) {
+        let end = lines[at..q_at].iter().position(|l| plain(l).is_empty()).unwrap_or(0);
+        return context_of(&lines[at + end..q_at]);
+    }
+    let over = lines[..q_at].iter().rposition(|l| !plain(l).is_empty()).unwrap_or(0);
+    if plain(lines[over]).starts_with('╰') {
+        // Its top is at the same column: one further in is part of the command.
+        let edge = |l: &str, corner| l.chars().position(|c| c == corner);
+        let left = edge(lines[over], '╰');
+        let top = lines[..over].iter().rposition(|l| edge(l, '╭') == left).map_or(0, |at| at + 1);
+        return context_of(&lines[top..over]);
+    }
     let from = q_at.saturating_sub(6);
-    let top = (from..q_at).rev().find(|i| is_rule(lines[*i])).map_or(from, |at| at + 1);
-    context_of(&lines[top..q_at])
+    let rule = (from..q_at).rev().find(|i| is_rule(lines[*i]));
+    let mut context = context_of(&lines[rule.map_or(from, |at| at + 1)..q_at]);
+    let goes_on = |at: usize| !plain(lines[at]).is_empty() && !is_rule(lines[at]);
+    if rule.is_none() && from > 0 && goes_on(from) && goes_on(from - 1) {
+        context.insert(0, "…".into());
+    }
+    context
+}
+
+/// The line Qwen Code opens a question with ("? Shell rm old.txt ←"): it is
+/// less far in than the question and than anything between them, so nothing in
+/// a command can pass for it.
+fn opened_at(lines: &[&str], q_at: usize) -> Option<usize> {
+    lines[..q_at].iter().rposition(|l| {
+        indent(l) < indent(lines[q_at]) && plain(l).starts_with("? ") && plain(l).ends_with('←')
+    })
+}
+
+/// Whether Qwen Code shows only part of what the question at `q_at` is about:
+/// it says so just over the question, or the line that opens the question is
+/// above the screen.
+fn in_part(lines: &[&str], q_at: usize) -> bool {
+    let over = lines[..q_at].iter().map(|l| plain(l)).rfind(|l| !l.is_empty()).unwrap_or_default();
+    (over.starts_with("... ") && over.ends_with(" hidden ..."))
+        || (plain(lines[q_at]).starts_with("Allow execution of") && opened_at(lines, q_at).is_none())
 }
 
 /// These lines as the agent shows them, without the rules a box is drawn with.
@@ -603,9 +713,11 @@ fn check_of(context: &[String], text: &str, choices: &[Choice]) -> String {
     ))
 }
 
-/// A line that is only a rule or a box's edge: nothing in it to read.
+/// A line that is only a rule or a box's top or bottom: nothing in it to
+/// read. An empty line between a box's sides is not one.
 fn is_rule(line: &str) -> bool {
-    line.chars().any(|c| !c.is_whitespace()) && line.chars().all(|c| "─╌━═-_~╭╮╰╯│|┃ ".contains(c))
+    let line = plain(line);
+    !line.is_empty() && line.chars().all(|c| "─╌━═-_~╭╮╰╯ ".contains(c))
 }
 
 /// The first line of the lines just over a menu's options, set apart by a
@@ -840,6 +952,22 @@ fn menu_footer(line: &str) -> bool {
         || t.starts_with("↑↓ navigate")
         // Antigravity CLI 1.6.3's.
         || t.starts_with("↑/↓ navigate")
+        // Copilot CLI 1.0.129's, under a question of its own.
+        || t.starts_with("↑/↓ select")
+}
+
+/// The keys Kimi Code 2.11.0 keeps over its trust question's options.
+const KEYS_OVER: &str = "↑↓ navigate · Enter select · Esc exit";
+
+/// Whether these lines end with Kimi Code's trust question, which keeps its
+/// keys over its options and a rule under them. Not where it shows only a part
+/// of what it would start.
+fn keys_over(lines: &[&str]) -> bool {
+    let Some((last, above)) = lines.split_last() else { return false };
+    let near = &above[above.len().saturating_sub(TRUST_WITHIN)..];
+    is_rule(last)
+        && near.iter().any(|l| plain(l) == KEYS_OVER)
+        && !near.iter().any(|l| plain(l).starts_with("←→ page"))
 }
 
 /// A menu with no numbers, near the bottom: its first and last line and
@@ -849,7 +977,8 @@ fn menu_footer(line: &str) -> bool {
 fn arrow_menu(lines: &[&str]) -> Option<(usize, usize, usize)> {
     let last_text = lines.iter().rposition(|l| !plain(l).is_empty())?;
     // Pi keeps a blank line, a rule, its folder and its usage under it.
-    let footer = (last_text.saturating_sub(4)..=last_text).rev().find(|i| menu_footer(lines[*i]))?;
+    let footer = (last_text.saturating_sub(4)..=last_text).rev().find(|i| menu_footer(lines[*i]));
+    let footer = footer.or_else(|| keys_over(&lines[..=last_text]).then_some(last_text))?;
     // Up from the footer, past blank lines, to the block of options.
     let end = (0..footer).rev().find(|i| !plain(lines[*i]).is_empty())?;
     if footer - end > 3 {
@@ -903,8 +1032,11 @@ fn read_arrow_menu(lines: &[&str], (first, end, at): (usize, usize, usize)) -> O
         line
     };
     let mut context = context_above(lines, q_at);
-    context.extend(context_of(&lines[q_at + 1..first]));
-    context.truncate(8);
+    context.extend(context_of(&lines[q_at + 1..first]).into_iter().filter(|l| l != KEYS_OVER));
+    if context.len() > 8 {
+        context.truncate(7);
+        context.push("…".into());
+    }
     let cursor = at - first;
     let yes: Vec<usize> =
         labels.iter().enumerate().filter(|(_, l)| is_one_time_yes(l)).map(|(i, _)| i).collect();
@@ -1027,10 +1159,10 @@ fn read_letter_menu(lines: &[&str], last_text: usize) -> Option<Question> {
 fn trust_asked(above: &[&str], choices: &[(u32, String, usize)]) -> Option<(usize, Option<String>)> {
     // Its Yes may come first or after its No (Claude Code 2.1.332 puts "No, exit" first). Codex
     // 0.178.0's Yes is "Trust and continue" and its No "Back to Agent Command Center"; Pi
-    // 1.11.0's five are three to trust and two that "Do not trust".
+    // 1.11.0's five are three to trust and two that "Do not trust"; Kimi Code 2.11.0's No is "Exit".
     let starts =
         |words: &[&str]| choices.iter().any(|c| words.iter().any(|w| c.1.to_lowercase().starts_with(w)));
-    let (yes, no) = (starts(&["yes", "trust"]), starts(&["no", "back", "do not"]));
+    let (yes, no) = (starts(&["yes", "trust"]), starts(&["no", "back", "do not", "exit"]));
     if !yes || !no || choices.len() > 5 {
         return None;
     }
@@ -1665,6 +1797,209 @@ Terms of Service & Data Use
     fn parser(rows: u16, cols: u16) -> vt100::Parser {
         let nz = |n| std::num::NonZeroU16::new(n).unwrap();
         vt100::Parser::new(nz(rows), nz(cols), 0)
+    }
+
+    /// Copilot CLI 1.0.129 before a command, as it draws it, its cursor on option `at`.
+    fn copilot_asks(body: &[&str], at: usize, footer: &str) -> String {
+        let options = [
+            "1. Yes",
+            "2. Yes, and don't ask again for `rm` in this directory (/home/me/work)",
+            "3. No, and tell Copilot what to do differently (Esc to stop)",
+        ];
+        let mut lines: Vec<String> = ["made up", "────"].iter().chain(body).map(|l| l.to_string()).collect();
+        lines.extend(["", "Do you want to run this command?", ""].map(String::from));
+        lines.extend(
+            options.iter().enumerate().map(|(i, o)| format!("{} {o}", if i == at { "❯" } else { " " })),
+        );
+        lines.extend(["", footer].map(String::from));
+        let lines: Vec<String> = lines.iter().map(|l| format!("│ {l:<90} │")).collect();
+        format!(" ❯ remove it\n\n╭────╮\n{}\n╰────╯\n", lines.join("\n"))
+    }
+
+    #[test]
+    fn copilot_is_asked_with_its_whole_command_and_answered_with_the_arrows() {
+        let whole = "↑/↓ to navigate · enter to select · esc to cancel";
+        let mut long: Vec<String> = (0..9).map(|i| format!("│ echo {i}   │")).collect();
+        // A box drawn by the command itself hides nothing above it.
+        long[7] = "│ ╭────╮   │".into();
+        let mut body = vec!["╭────╮"];
+        body.extend(long.iter().map(String::as_str));
+        body.extend(["│ rm old.txt   │", "╰────╯"]);
+        let q = read(&copilot_asks(&body, 0, whole));
+        assert_eq!((q.context[0].as_str(), q.context.last().unwrap().as_str()), ("echo 0", "rm old.txt"));
+        assert!(q.certain && q.by_arrows && q.choices[0].marked);
+        // A number pressed while its cursor is on No is typed as what to do differently.
+        let q = read(&copilot_asks(&body, 2, whole));
+        assert_eq!(q.choices[0].typed, [b"\x1b[A".to_vec(), b"\x1b[A".to_vec(), b"\r".to_vec()]);
+
+        // A command it shows only part of is answered in its own pane, wherever that is scrolled to.
+        let part = "↑/↓ to navigate · pgup/pgdn to scroll · enter to select · esc to cancel";
+        assert!(!read(&copilot_asks(&body, 0, part)).certain);
+    }
+
+    #[test]
+    fn a_question_of_copilots_own_is_read() {
+        let screen = "────\n Copilot needs information.\n\n Which colour?\n\n colour:\n ❯ Red\n   Blue\n   Other (type your answer)\n\n ↑/↓ select · enter accept · ctrl+d decline · esc cancel\n────\n";
+        let q = read(screen);
+        let labels: Vec<_> = q.choices.iter().map(|c| c.label.as_str()).collect();
+        assert_eq!(
+            (q.text.as_str(), labels),
+            ("Which colour?", vec!["Red", "Blue", "Other (type your answer)"])
+        );
+    }
+
+    /// Qwen Code 0.31.0 before the command `body`, as it draws it at the foot of a tall window.
+    fn qwen_asks(body: &[&str]) -> String {
+        let mut lines = vec!["  > an earlier message".to_string(), String::new()];
+        lines.extend(body.iter().enumerate().map(|(i, l)| match i {
+            0 => format!("  ? Shell {l}   ←"),
+            _ => format!("    {l}"),
+        }));
+        lines.push(String::new());
+        lines.extend(body.iter().map(|l| format!("     {l}   █")));
+        let menu = ["", "   Allow execution of: 'rm'?", "", "   › 1. Yes, allow once"];
+        lines.extend(menu.map(String::from));
+        lines.push("     2. Switch to Default Mode and allow once (recommended)".into());
+        lines.push("     3. No, suggest changes (esc)   █".into());
+        lines.extend(std::iter::repeat_n(String::new(), 30));
+        lines.push("  ⠏ Waiting for user confirmation...".into());
+        lines.join("\n")
+    }
+
+    #[test]
+    fn qwen_is_asked_with_its_whole_command_however_far_above_the_foot_it_is() {
+        let long: Vec<String> = (0..12).map(|i| format!("echo {i}")).collect();
+        let mut body: Vec<&str> = long.iter().map(String::as_str).collect();
+        // A line of the command that looks like the one a question opens with hides nothing above it.
+        body[9] = "? Shell ls ←";
+        body.push("rm old.txt");
+        let q = read(&qwen_asks(&body));
+        assert_eq!(q.context, body);
+        let labels: Vec<_> = q.choices.iter().map(|c| (c.label.as_str(), c.marked)).collect();
+        let want = [
+            ("Yes, allow once", true),
+            ("Switch to Default Mode and allow once (recommended)", false),
+            ("No, suggest changes (esc)", false),
+        ];
+        assert!(q.certain && labels == want, "{q:?}");
+    }
+
+    #[test]
+    fn a_command_qwen_shows_only_part_of_is_answered_in_its_pane() {
+        assert!(!read(&qwen_asks(&["echo 1", "... last 40 lines hidden ..."])).certain);
+        let whole = qwen_asks(&["echo 1", "rm old.txt"]);
+        assert!(read(&whole).certain);
+        let scrolled = whole.lines().skip(3).collect::<Vec<_>>().join("\n");
+        assert!(!read(&scrolled).certain);
+    }
+
+    /// Kimi Code 2.11.0 at the foot of its conversation, over the rule it ends with.
+    fn kimi(rows: &[&str]) -> String {
+        let rule = format!(" {}", "─".repeat(70));
+        let rows: Vec<String> = rows.iter().map(|r| format!("   {r}")).collect();
+        format!(" ❯ Shall we?\n\n   Running commands\n\n{rule}\n{}\n{rule}\n", rows.join("\n"))
+    }
+
+    const KIMI_KEYS: &str = "↑/↓ select · 1/2/3/4 choose · ↵ confirm";
+
+    fn kimi_command(command: &[&str], keys: &str) -> String {
+        let options = [
+            "",
+            "▶ 1. Approve once",
+            "  2. Approve for this session",
+            "  3. Reject",
+            "  4. Reject with feedback",
+        ];
+        kimi(&[&["▶ Run this command?", "", "cwd: /work"], command, &options, &["", keys]].concat())
+    }
+
+    #[test]
+    fn kimis_question_before_a_command_shows_all_that_stands_under_it() {
+        // A command cannot pass for the question, nor for the options.
+        let rule = "─".repeat(40);
+        // The end of a long line is drawn on a line of its own, with no "·".
+        let (line, end) = (format!("· {rule}"), format!("  {rule}"));
+        let command =
+            ["Dangerous: recursive delete", "$ rm -rf old.txt", &line, &end, "  ▶ Run it?", "· echo ok?"];
+        let q = read(&kimi_command(&command, KIMI_KEYS));
+        assert_eq!(q.text, "Run this command?");
+        assert_eq!(q.context[..4], ["cwd: /work", "Dangerous: recursive delete", "$ rm -rf old.txt", &line]);
+        assert_eq!(q.context.last().unwrap(), "· echo ok?");
+        let choices: Vec<_> =
+            q.choices.iter().map(|c| (c.label.as_str(), c.marked, c.stops_asking, c.typed[0][0])).collect();
+        let want = [
+            ("Approve once", true, None, b'1'),
+            ("Approve for this session", false, Some("session"), b'2'),
+            ("Reject", false, None, b'3'),
+            ("Reject with feedback", false, None, b'4'),
+        ];
+        assert!(q.certain && choices == want, "{q:?}");
+    }
+
+    #[test]
+    fn a_question_kimi_shows_only_part_of_is_answered_in_its_pane() {
+        let whole = kimi_command(&["$ rm old.txt"], &format!("{KIMI_KEYS} · ctrl+e preview"));
+        assert!(read(&whole).certain);
+        let more = kimi_command(&["$ rm old.txt   ┃"], &format!("{KIMI_KEYS} · shift+↑/↓ scroll"));
+        assert!(!read(&more).certain);
+        let headless = whole.lines().skip(6).collect::<Vec<_>>().join("\n");
+        assert!(!read(&headless).certain);
+        // A number typed here would be part of the words sent to it.
+        assert!(!read(&kimi_command(&["$ rm old.txt"], "Type feedback · ↵ submit.")).certain);
+    }
+
+    #[test]
+    fn kimis_own_questions_are_read_with_every_option() {
+        let asked = |options: &[&str], keys: &str| {
+            let head = ["question", "", " Colour    Submit", "", "? Which colour?", ""];
+            read(&kimi(&[&head, options, &["", keys]].concat()))
+        };
+        let options = ["→ [1] Red", "      Warm", "  [2] Blue", "      Cool", "  [3] Other"];
+        let keys = "↑↓ select  1-3 / ↵ choose  ←/→/tab switch  esc cancel";
+        let q = asked(&options, keys);
+        let choices: Vec<_> =
+            q.choices.iter().map(|c| (c.label.as_str(), c.detail.as_deref(), c.typed[0][0])).collect();
+        let want = [("Red", Some("Warm"), b'1'), ("Blue", Some("Cool"), b'2'), ("Other", None, b'3')];
+        assert!(q.certain && q.text == "? Which colour?" && choices == want, "{q:?}");
+        assert!(!asked(&options[..4], keys).certain, "its third option is out of sight");
+        assert!(!asked(&["→ [ ] Red", "  [✓] Blue"], "↑↓ select  1-2 / ↵ toggle  esc cancel").certain);
+        let last = asked(&["→ [1] Submit", "  [2] Cancel"], "↑↓ select  1/2 choose  ↵ confirm  esc cancel");
+        assert!(last.certain && last.choices.len() == 2, "{last:?}");
+    }
+
+    #[test]
+    fn kimis_trust_question_is_read_whole_or_not_at_all() {
+        let trust = |rows: &[&str]| {
+            let head = ["Trust this project?", "↑↓ navigate · Enter select · Esc exit", "", "/work", ""];
+            let foot = [
+                "",
+                "Tool approvals follow your permission settings.",
+                "",
+                "  ❯ Trust and continue",
+                "    Exit",
+            ];
+            read(&kimi(&[&head, rows, &foot].concat()))
+        };
+        let q = trust(&["Start 1 MCP server automatically", "  Config: .kimi-code/mcp.json"]);
+        assert_eq!((q.about, q.folder.as_deref(), q.cursor), (Some(TRUST_FOLDER), Some("/work"), Some(0)));
+        assert!(q.certain && q.text == "Trust this project?", "{q:?}");
+        let above = ["/work", "Start 1 MCP server automatically", "Config: .kimi-code/mcp.json"];
+        assert_eq!(q.context[..3], above, "not its keys, which are no part of the question");
+        let long = trust(&["one", "two", "three", "four", "five", "six", "seven"]);
+        assert_eq!((long.context.len(), long.context[7].as_str()), (8, "…"), "what is cut is shown as cut");
+        let labels: Vec<_> = q.choices.iter().map(|c| c.label.as_str()).collect();
+        assert_eq!(labels, ["Trust and continue", "Exit"]);
+        assert!(!trust(&["Start 9 MCP servers automatically", "←→ page · 1 / 2"]).certain);
+    }
+
+    #[test]
+    fn a_question_with_more_above_it_than_is_shown_says_so() {
+        let screen = |lines: usize| {
+            let above: Vec<String> = (0..lines).map(|i| format!("  line {i}")).collect();
+            format!("{}\n  Run it?\n  1. Yes\n  2. No\n", above.join("\n"))
+        };
+        assert_eq!(read(&screen(6)).context[0], "line 0");
+        assert_eq!(read(&screen(9)).context[..2], ["…", "line 3"]);
     }
 
     /// OpenCode 2.6.7's panel, as it draws it: `chosen` is filled with the

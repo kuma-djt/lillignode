@@ -95,7 +95,7 @@ writeFileSync(join(STATE, "teams.json"), JSON.stringify({ teams: [{ name: "Trio"
 // Lillignode asks each agent it finds whether it is signed in: a folder holding a real one is left off PATH.
 const folders = process.env.PATH.split(delimiter).filter(Boolean);
 const holds = (dir, name) => ["", ".exe", ".cmd", ".bat"].some((end) => existsSync(join(dir, name + end)));
-const env = { ...process.env, PATH: folders.filter((dir) => !["claude", "codex", "grok", "pi", "agy", "opencode"].some((name) => holds(dir, name))).join(delimiter) };
+const env = { ...process.env, PATH: folders.filter((dir) => !["claude", "codex", "grok", "pi", "agy", "opencode", "copilot", "qwen", "kimi"].some((name) => holds(dir, name))).join(delimiter) };
 const holder = spawn(join(BUILT, "examples", "page_hold" + EXT), [PROGRAM, ROOT], { env, stdio: ["pipe", "pipe", "inherit"] });
 let said = "";
 holder.stdout.on("data", (d) => { said += d; });
@@ -2513,7 +2513,7 @@ await test("setup: a Set up tile names its agent, says how to set it up, and Che
   const off = (first.tiles || []).find((k) => k.setup);
   if (!off) return [first.button && !first.error ? null : false, "no Set up tile: every agent Lillignode knows was found on this machine, so this cannot be checked here. " + JSON.stringify(first)];
   const name = off.text.replace(/Set up$/, "");
-  const command = { "Codex": "codex", "Grok Build": "grok", "Claude Code": "claude", "Pi": "pi", "Antigravity": "agy", "OpenCode": "opencode" }[name];
+  const command = { "Codex": "codex", "Grok Build": "grok", "Claude Code": "claude", "Pi": "pi", "Antigravity": "agy", "OpenCode": "opencode", "Copilot CLI": "copilot", "Qwen Code": "qwen", "Kimi Code": "kimi" }[name];
   if (!command) return [false, name + "'s command is missing from the list above"];
   // Check again reads this machine's own PATH afresh, so it would find, and ask, the real one.
   if (folders.some((dir) => holds(dir, command))) return [null, name + " is installed on this machine, so Check again would find the real one"];
@@ -2705,7 +2705,7 @@ await test("skillswitch: a skill is turned off and on behind a card, its folder 
   await ev(`location.reload()`); await until(`!!${rowNamed("tidy")} && !!document.querySelector('.pane .phead .sw')`); out.atOnce = await switchSeen("tidy");
   await hubAt(390, q); await pressSwitch("tidy"); out.phone = await switchSeen("tidy"); await picture("skill-off-390.png");
   await backToPage();
-  const good = /Turn off tidy/.test(out.card.card) && /From[\s\S]*tidy[\s\S]*To[\s\S]*held/.test(out.card.card) && /Grok Build reads this folder too/.test(out.card.card) && /next turn/.test(out.card.card) && out.card.tag === "This project" && out.untouched && out.cancelled
+  const good = /Turn off tidy/.test(out.card.card) && /From[\s\S]*tidy[\s\S]*To[\s\S]*held/.test(out.card.card) && /Grok Build and Copilot CLI also read this folder/.test(out.card.card) && /next turn/.test(out.card.card) && out.card.tag === "This project" && out.untouched && out.cancelled
     && out.went && out.gone && [out.off, out.later, out.again].every((x) => x.row && x.on === "false" && x.word && x.pane === "false") && /Turned off tidy/.test(out.off.receipt)
     && out.back && out.on.on === "true" && !out.on.word && out.returned === "Tidy skill.\n" && out.undone && there() && out.atOnce.on === "true" && out.atOnce.pane === "true" && /Turn off tidy/.test(out.phone.card) && !out.phone.wide;
   return [good, JSON.stringify(out)];
@@ -2748,7 +2748,7 @@ await test("skillmake: a new skill is typed, reviewed as a whole file and made, 
   out.phoneMade = await pressFor("Make it", `!!document.querySelector('.pane .ptext')`) && existsSync(every); await pressFor("Undo", `!document.querySelector('.pane')`); out.everyGone = !existsSync(every);
   await backToPage();
   const good = out.empty.focus === "INPUT" && /\*$/.test(out.empty.where[0]) && (out.empty.where.length > 2 || out.empty.where[0] === "This project*") && out.empty.where.at(-1) === "Everywhere" && /letters, digits/.test(out.refused.why) && [out.kept, out.again].every((x) => x.name === "check-links" && x.says === says) && out.kept.focus === "TEXTAREA" && !out.kept.why
-    && /Make check-links/.test(out.card.card) && out.card.tag === "This project" && /next turn/.test(out.card.card) && /Grok Build reads this folder too/.test(out.card.card) && out.untouched
+    && /Make check-links/.test(out.card.card) && out.card.tag === "This project" && /next turn/.test(out.card.card) && /Grok Build and Copilot CLI also read this folder/.test(out.card.card) && out.untouched
     && out.made && out.file === '---\nname: check-links\ndescription: "Use before a release: check each link."\n---\n\n' + says && out.listed && out.undone && out.unlisted
     && out.phone.where.at(-1) === "Everywhere*" && out.phoneCard.tag === "Everywhere" && !out.phone.wide && !out.phoneCard.wide && out.phoneMade && out.everyGone;
   return [good, JSON.stringify(out)];
@@ -3496,6 +3496,8 @@ await test("off: the button at the top turns everything off, after asking, and t
     out.still = (await fetch('state', { cache: 'no-store' })).ok;
     b.click(); await wait(200); } catch (e) { out.error = String(e); } return out; })()`);
   await picture("off-asks.png");
+  // The answer is held back, so the page loses contact before it hears that Lillignode is off.
+  await ev(`{ const ask = window.fetch; window.fetch = (path, how) => ask(path, how).then((r) => path === 'off' ? new Promise((d) => setTimeout(() => d(r), 1500)) : r); }`);
   await ev(`[...document.querySelectorAll('#help button')].find((x) => x.textContent === 'Turn off').click()`);
   for (let i = 0; i < 80 && !(r.bar = await ev(`(() => { const l = document.getElementById('lost'); return l.hidden ? '' : l.textContent; })()`)); i++) await sleep(250);
   for (let i = 0; i < 80 && !r.gone; i++) { r.gone = await fetch(await ev("location.origin")).then(() => false, () => true); if (!r.gone) await sleep(250); }

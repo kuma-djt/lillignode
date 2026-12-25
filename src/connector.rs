@@ -677,8 +677,8 @@ fn crew_brief(crew: &Value, seat: Option<&str>) -> Option<String> {
 }
 
 /// What an agent is started with so its own MCP client starts the
-/// connector. Claude Code is given a file in Lillignode's own kit folder,
-/// for this run only; Codex, Grok Build and Antigravity a project file in their
+/// connector. Claude Code, Copilot CLI and Qwen Code are given a file in Lillignode's own kit folder,
+/// for this run only; Codex, Grok Build, Antigravity and Kimi Code a project file in their
 /// own working folder (Codex reads it once the folder is trusted; a `-c` option
 /// would start Codex without its shared background server); Pi and OpenCode are
 /// told by what they are given for the run. Nothing goes into the person's own
@@ -739,12 +739,24 @@ fn project_file(exe: &str, connector: &[String], approve: bool) -> String {
 fn antigravity_file(exe: &str, connector: &[String]) -> String {
     let tools: serde_json::Map<_, _> =
         ALLOWED_PER_LAUNCH.iter().map(|t| (t.to_string(), json!({ "eager": true }))).collect();
+    marked_file(json!({ "lillignode": { "command": exe, "args": connector, "tools": tools } }))
+}
+
+/// A project's file of tool servers in JSON, marked as Lillignode's. JSON has
+/// no comments: a name the program does not know is passed over.
+fn marked_file(servers: Value) -> String {
     let file = json!({
-        // JSON has no comments: a name Antigravity does not know is passed over.
         "//": "Written by Lillignode so the agent in this folder can reach its crew. Lillignode reads nothing from this file; delete it to stop that.",
-        "mcpServers": { "lillignode": { "command": exe, "args": connector, "tools": tools } },
+        "mcpServers": servers,
     });
     format!("{file:#}\n")
+}
+
+/// The same for Kimi Code. With `deferred` off it shows the tools from the
+/// start, instead of finding them by a search.
+fn kimi_file(exe: &str, connector: &[String]) -> String {
+    let server = json!({ "command": exe, "args": connector, "deferred": false });
+    marked_file(json!({ "lillignode": server }))
 }
 
 /// Whether a project file's text is one Lillignode wrote: its header comes first.
@@ -936,21 +948,32 @@ pub fn attach(
         let file = key_from.map(|k| k.keep(kit, seat)).transpose()?;
         Ok::<_, String>(connector_args(seat, file.as_deref(), &state))
     };
+    // A file in the kit folder that names the connector, for one run of `program`.
+    let kit_file = |program: &str, server: Value| {
+        std::fs::create_dir_all(kit).map_err(|e| format!("the kit folder could not be made ({e})"))?;
+        let name =
+            format!("{}-mcp-{}.json", crate::abilities::named(program).command, crate::handoff::check(seat));
+        let text = json!({ "mcpServers": { "lillignode": server } }).to_string();
+        let file = kit.join(&name).display().to_string();
+        if through_launcher(command) && cmd_misreads(&file) {
+            return Err(format!(
+                "{program} started through a .cmd launcher cannot be given the connector while Lillignode's state folder ({state}) has %, &, ^, ! or a quote in its path"
+            ));
+        }
+        crate::private::write_whole(kit, &name, &text)
+            .map_err(|e| format!("the kit file could not be written ({e})"))?;
+        Ok(file)
+    };
     match kind {
+        _ if program == "qwen" => {
+            let file = kit_file("Qwen Code", json!({ "command": exe_s, "args": connector()? }))?;
+            // One option for each tool, so none of them takes in a word that follows; for this run only.
+            let mut args = vec![format!("--mcp-config={file}")];
+            args.extend(ALLOWED_PER_LAUNCH.iter().map(|t| format!("--allowed-tools=mcp__lillignode__{t}")));
+            Ok(Attach::Args(args))
+        }
         "claude-code" => {
-            std::fs::create_dir_all(kit).map_err(|e| format!("the kit folder could not be made ({e})"))?;
-            let name = format!("claude-mcp-{}.json", crate::handoff::check(seat));
-            let text = json!({ "mcpServers": { "lillignode": { "command": exe_s, "args": connector()? } } })
-                .to_string();
-            let file = kit.join(&name).display().to_string();
-            if through_launcher(command) && cmd_misreads(&file) {
-                return Err(format!(
-                    "Claude Code started through a .cmd launcher cannot be given the connector while Lillignode's state folder ({}) has %, &, ^, ! or a quote in its path",
-                    state
-                ));
-            }
-            crate::private::write_whole(kit, &name, &text)
-                .map_err(|e| format!("the kit file could not be written ({e})"))?;
+            let file = kit_file("Claude Code", json!({ "command": exe_s, "args": connector()? }))?;
             // Lillignode's two crew tools that only read or propose run without
             // asking, for this launch only; raise_card and everything else ask as
             // the person's own settings say. Nothing is written to their settings.
@@ -963,6 +986,14 @@ pub fn attach(
             path: folder.join(".codex").join("config.toml"),
             text: project_file(&exe_s, &connector()?, true),
         }),
+        _ if program == "copilot" => {
+            let server = json!({ "type": "local", "command": exe_s, "args": connector()?, "tools": ["*"] });
+            let file = kit_file("Copilot CLI", server)?;
+            let mut args = vec![format!("--additional-mcp-config=@{file}")];
+            // For this run only, as for Claude Code.
+            args.extend(ALLOWED_PER_LAUNCH.iter().map(|t| format!("--allow-tool=lillignode({t})")));
+            Ok(Attach::Args(args))
+        }
         _ if program.contains("grok") => Ok(Attach::ProjectFile {
             path: folder.join(".grok").join("config.toml"),
             text: project_file(&exe_s, &connector()?, false),
@@ -970,6 +1001,10 @@ pub fn attach(
         _ if program == "agy" => Ok(Attach::ProjectFile {
             path: folder.join(".agents").join("mcp_config.json"),
             text: antigravity_file(&exe_s, &connector()?),
+        }),
+        _ if program == "kimi" => Ok(Attach::ProjectFile {
+            path: folder.join(".kimi-code").join("mcp.json"),
+            text: kimi_file(&exe_s, &connector()?),
         }),
         _ if matches!(&*program, "pi" | "opencode") => {
             Ok(Attach::AddOn { command: exe_s, args: connector()? })
@@ -1449,6 +1484,17 @@ Report: y"
         for tool in ALLOWED_PER_LAUNCH {
             assert_eq!(server["tools"][tool]["eager"], true, "{tool}");
         }
+        // So is Kimi Code's.
+        let Ok(Attach::ProjectFile { path: kimis, text: kimi }) =
+            attach("program", "kimi", &s, "k (w)", k, exe, &s.join("kit"))
+        else {
+            panic!()
+        };
+        assert_eq!(kimis, s.join(".kimi-code").join("mcp.json"));
+        let read: Value = serde_json::from_str(&kimi).unwrap();
+        let server = &read["mcpServers"]["lillignode"];
+        assert_eq!((&server["args"][2], &server["deferred"]), (&json!("k (w)"), &json!(false)));
+        assert!(is_ours(&kimi));
         write_project_file(&path, &text).unwrap();
         write_project_file(&path, &text.replace("a (w)", "b (w)")).expect("its own is written over");
         std::fs::write(&path, r#"{"mcpServers":{}}"#).unwrap();
@@ -1472,5 +1518,21 @@ Report: y"
         assert!(write_project_file(&path, &text).is_err(), "the person's own file is left alone");
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "[mine]\n");
         assert!(matches!(attach("program", "bash", &s, "x", k, exe, &s), Ok(Attach::None)));
+        // Copilot CLI's is a file in the kit folder too, for the run.
+        let Ok(Attach::Args(a)) = attach("program", "copilot", &s, "c (w)", k, exe, &s.join("kit")) else {
+            panic!()
+        };
+        let file = a[0].strip_prefix("--additional-mcp-config=@").unwrap();
+        let read: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+        assert_eq!(read["mcpServers"]["lillignode"]["args"][2], "c (w)");
+        assert!(a.contains(&"--allow-tool=lillignode(list_crew)".to_string()) && a.len() == 6, "{a:?}");
+        // So is Qwen Code's.
+        let Ok(Attach::Args(a)) = attach("program", "qwen", &s, "q (w)", k, exe, &s.join("kit")) else {
+            panic!()
+        };
+        let file = a[0].strip_prefix("--mcp-config=").unwrap();
+        let read: Value = serde_json::from_str(&std::fs::read_to_string(file).unwrap()).unwrap();
+        assert_eq!(read["mcpServers"]["lillignode"]["args"][2], "q (w)");
+        assert!(a.contains(&"--allowed-tools=mcp__lillignode__list_crew".into()) && a.len() == 6, "{a:?}");
     }
 }
