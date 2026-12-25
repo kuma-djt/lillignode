@@ -302,5 +302,21 @@
     "with": "if (false) add(",
     "build": "cargo build --release --locked",
     "run": "node checks/page/next-check.mjs target/break keeper"
+  },
+  {
+    "proves": "a commit that is not signed off is refused",
+    "file": "checks/gate.mjs",
+    "find": "if (!/^Signed-off-by: .+ <.+@.+>$/m.test(message))",
+    "with": "if (false)",
+    "build": "node --check checks/gate.mjs",
+    "run": "node --test --test-name-pattern=\"a commit that is not signed off is refused\" checks/gate.test.mjs"
+  },
+  {
+    "proves": "a release needs a new version and finished notes",
+    "file": "checks/gate.mjs",
+    "find": "if (tags.includes(\"v\" + version)) return",
+    "with": "if (false) return",
+    "build": "node --check checks/gate.mjs",
+    "run": "node --test --test-name-pattern=\"a release needs a new version and finished notes\" checks/gate.test.mjs"
   }
 ]
