@@ -131,10 +131,10 @@ export const Home = memo(({ source, state, lost, open, started, back, setUp }) =
     if (answer.outcome !== "sent") return answer.words;
     return (await started(before, draft)) ? "" : answer.words + " No new agent has shown up yet. Look in Lillignode's window.";
   };
-  // Saves a setup, changes one or removes it, and reads them again.
-  const setup = async (what, beside) => {
+  // Saves a setup, changes one or removes it, and reads them again, unless there is `more` to do to it first.
+  const setup = async (what, beside, more) => {
     const heard = await source.start(token, { setup: what, ...(beside && { beside }) });
-    if (heard.outcome === "sent") await read();
+    if (!more) await read();
     return heard;
   };
   const start = async () => {
@@ -243,8 +243,9 @@ function Save({ project, act, close }) {
   const running = project.agents.filter((a) => a.running), names = running.map((a) => a.name), lead = running.find((a) => a.lead);
   const first = { name: project.name + " crew", keep: names, lead: lead ? lead.name : "" };
   const done = async ({ name, keep, lead: leads }) => {
-    const heard = await act({ action: "save", name }, running[0].key);
-    if (heard.outcome !== "sent" || (keep.length === names.length && leads === first.lead)) return heard;
+    const whole = keep.length === names.length && leads === first.lead;
+    const heard = await act({ action: "save", name }, running[0].key, !whole);
+    if (heard.outcome !== "sent" || whole) return heard;
     return act({ action: "update", name, new_name: name, keep, lead: leads, first_message: false });
   };
   return <section className="saved" aria-label={"Save " + project.name + "'s agents"}><Crew first={first} names={names} done={done} close={close} word="Save this setup" /></section>;

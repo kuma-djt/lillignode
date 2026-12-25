@@ -32,6 +32,8 @@ const root = mkdtempSync(join(tmpdir(), "lillignode-react-"));
 const at = (...p) => join(root, ...p);
 for (const d of ["bin", "work", "state", "claude", "shop", "docs"]) mkdirSync(at(d));
 copyFileSync(join(built, "lillignode" + EXT), at("bin", "lillignode" + EXT));
+// Microsoft's two files, without which no status is read on Windows (scripts/package-windows.ps1 -BesideBuild).
+for (const n of EXT ? ["conpty.dll", "OpenConsole.exe"] : []) copyFileSync(join(built, n), at("bin", n));
 for (const n of ["standin", "claude", "codex"]) copyFileSync(join(built, "examples", "standin" + EXT), at("bin", n + EXT));
 const port = await new Promise((done) => { const s = createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => done(p)); }); });
 writeFileSync(at("state", "config.json"), JSON.stringify({ page: true, page_can_type: true, page_can_start: true, page_look: "react", hub: true, page_port: port, projects_folder: at("projects"), handoffs: true, connector: true, crew_talk: true }));
@@ -83,10 +85,10 @@ if (process.env.HOLD) { console.log(url); await new Promise(() => {}); }
 // ---------- the checks ----------
 const errors = [];
 let latest; // the page opened last, for the picture of a check that failed
-async function open(size = { width: 1280, height: 800 }, before) {
-  const context = await browser.newContext({ viewport: size, deviceScaleFactor: 2 });
+async function open(size = { width: 1280, height: 800 }, before, scale = 2, more) {
+  const context = await browser.newContext({ viewport: size, deviceScaleFactor: scale, ...more });
   const page = await context.newPage();
-  page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
+  page.on("console", (m) => { if (m.type() === "error") errors.push(m.text() + " " + m.location().url); });
   page.on("pageerror", (e) => errors.push(String(e)));
   // How long each status took: from its event's arrival to the rail's node having it.
   await page.addInitScript(() => {
@@ -114,6 +116,8 @@ const ready = (page) => page.waitForSelector(".pane .line");
 const row = (page, name) => page.locator(`[data-agent="${name}"]`);
 const signOf = (page, name) => page.locator(`[data-agent="${name}"] .node`).getAttribute("data-state");
 const box = (page, what) => page.locator(what).first().boundingBox();
+// A press inside a mod: the pointer comes first, as a person's does.
+const press = async (page, what) => { const b = await what.boundingBox(); await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2); await sleep(100); await page.mouse.click(b.x + b.width / 2, b.y + b.height / 2); };
 const until = async (what) => { for (let i = 0; i < 80; i++) { if (await what()) return true; await sleep(100); } return false; };
 const settled = (page) => page.waitForFunction(() => !document.getAnimations().some((a) => a.effect.getTiming().iterations !== Infinity));
 // Which side of the work area the first pane stands at, by its box; "fill" is all of it.
@@ -792,7 +796,9 @@ const checks = {
   },
   // The agents of a project saved as a setup, one left out; then renamed, and removed on a second press.
   async setups() {
-    const p = await open(); await ready(p); await p.click('[aria-label="Home"]');
+    // Saving takes two steps. A slow second one must not leave the setup there to change half made.
+    const p = await open(undefined, (q) => q.route("**/start", async (r) => { if (/"action":"update"/.test(r.request().postData())) await sleep(700); await r.continue(); }));
+    await ready(p); await p.click('[aria-label="Home"]');
     const file = () => JSON.parse(readFileSync(at("state", "teams.json"), "utf8")).teams, crew = (name) => { const t = file().find((x) => x.name === name); return t && [t.lead || "", ...t.agents.map((a) => a.name)].join(); };
     await p.click('[aria-label="Save docs\'s agents as a setup"]'); const form = p.locator(".as-saved");
     await form.locator("input").first().fill("Papers"); await form.getByLabel("log").uncheck(); await form.locator("li", { hasText: "reader" }).getByRole("button").click();
@@ -982,7 +988,7 @@ const checks = {
     await p.evaluate(async () => { const { starting } = await (await fetch("teams")).json(); const { mods } = await (await fetch("mods")).json(); void mods; window.token_ = starting; });
     await p.evaluate(([run, dir]) => fetch("start", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: window.token_, run, folder: dir, join: true, members: [{ kind: "Codex", name: "newcomer", model: "" }] }) }), [await p.evaluate(() => new Promise((done) => { const s = new EventSource("stream?after=0"); s.addEventListener("state", (e) => { const { state } = JSON.parse(e.data); if (state) { s.close(); done(String(state.run)); } }); })), at("docs")]);
     const took_room = await p.locator(".pane h1", { hasText: "newcomer" }).waitFor({ timeout: 8000 }).then(() => true, () => false); await settled(p); await shot(p, "draft-locked");
-    await p.locator('.foot [aria-label="Lock the layout"]').click(); await until(async () => (await box(p, "article:has(.mod)")).x < w.x + 20);
+    await p.locator('.foot [aria-label="Lock the layout"]').click(); await until(async () => { const b = await box(p, "article:has(.mod)"); return b && b.x < w.x + 20; });
     // It wants more: it runs as it did until that is allowed.
     put({ reads: ["agents", "cards"] }); await p.waitForSelector(".pane .notice"); await until(() => /allow/.test(said())); const asks = [await p.locator(".pane .notice li").innerText(), await inside.innerText()]; await settled(p); await shot(p, "draft-asks");
     await p.click("text=Allow it"); await inside.filter({ hasText: "with cards" }).waitFor();
@@ -1003,18 +1009,27 @@ const checks = {
       document.getElementById("mod").replaceChildren(el("button", { onclick: () => { draft(w.key, "FROM A MOD"); draft(w.key, "TWICE"); } }, "Words"), el("button", { onclick: () => open(w.key) }, "Open"), c ? el("button", { onclick: () => { answer(c.id, "dismiss"); answer(s.cards.find((x) => x.words.includes("SECOND")).id, "dismiss"); } }, "Answer") : "no card"); });`);
     handOff("log", "writer", "Do: PRESSED.\nReport: done.");
     handOff("planner", "writer", "Do: SECOND.\nReport: done.");
-    const p = await open(); await ready(p); await p.click('.foot [aria-label="Mods"]'); await p.locator('[data-mod="presser"] [role=switch]').click(); await p.click("text=Turn it on"); await p.click("text=Done");
+    // Chrome loses a press in a frame with rounded corners where a scale of 2 is made up, as it is here. On a
+    // screen that really has one it does not.
+    const p = await open(undefined, null, 1);
+    await ready(p); await p.click('.foot [aria-label="Mods"]'); await p.locator('[data-mod="presser"] [role=switch]').click(); await p.click("text=Turn it on"); await p.click("text=Done");
     const inside = p.frameLocator(".mod iframe").locator("#mod"); await inside.getByText("Answer").waitFor();
     // It did not say that it opens agents, so that press does nothing.
-    const shown = () => p.locator(".pane h1").allInnerTexts(), had = (await shown()).join(); await inside.getByText("Open").click(); await sleep(400); const same = (await shown()).join() === had;
-    await sleep(1000); await inside.getByText("Words").click(); await p.waitForSelector(".message textarea >> visible=true"); await until(async () => (await p.locator('[aria-label="Message writer"], .message textarea').evaluateAll((l) => l.map((t) => t.value))).includes("FROM A MOD"));
+    const shown = () => p.locator(".pane h1").allInnerTexts(), had = (await shown()).join(); await press(p, inside.getByText("Open")); await sleep(400); const same = (await shown()).join() === had;
+    await sleep(1000); await press(p, inside.getByText("Words")); await p.waitForSelector(".message textarea >> visible=true"); await until(async () => (await p.locator('[aria-label="Message writer"], .message textarea').evaluateAll((l) => l.map((t) => t.value))).includes("FROM A MOD"));
     const words = await p.locator(".message textarea").evaluateAll((l) => l.map((t) => t.value));
     // Just after a press on the page itself it is asked first.
-    await sleep(1000); await p.locator(".rail h2").first().click(); await inside.getByText("Answer").click(); await p.waitForSelector('.pane [role="alert"]'); const asked = await p.locator('.pane [role="alert"] .asked').innerText(); await settled(p); await shot(p, "mod-press");
+    await sleep(1000); await p.locator(".rail h2").first().click(); await press(p, inside.getByText("Answer")); await p.waitForSelector('.pane [role="alert"]'); const asked = await p.locator('.pane [role="alert"] .asked').innerText(); await settled(p); await shot(p, "mod-press");
     const waits = await inside.getByText("Answer").count(); await p.locator('.pane [role="alert"]').getByRole("button", { name: "Yes" }).click();
     const gone = await inside.getByText("no card").waitFor({ timeout: 5000 }).then(() => true, () => false);
+    // Three panes beside each other leave the plan narrow: an answer in it is not cut off.
+    const uncut = await p.locator(".step .btn").evaluateAll((l) => l.length > 0 && l.every((x) => x.getBoundingClientRect().right <= x.closest(".step").getBoundingClientRect().right + 1));
+    // The same with a finger, which is never over anything before it presses.
+    const t = await open(undefined, null, 1, { hasTouch: true, isMobile: true }), there = t.frameLocator(".mod iframe").locator("#mod").getByText("Words"); await there.waitFor(); await sleep(500);
+    const b = await there.boundingBox(); await t.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2);
+    await until(async () => (await t.locator(".message textarea").evaluateAll((l) => l.map((x) => x.value).join())) !== ""); const tapped = (await t.locator(".message textarea").evaluateAll((l) => l.map((x) => x.value))).filter(Boolean).join(); await t.context().close();
     await p.click('.foot [aria-label="Mods"]'); await p.locator('[data-mod="presser"]').getByText("Take out").click(); await p.locator('[data-mod="presser"]').waitFor({ state: "detached" }); await p.context().close();
-    return [same && words.includes("FROM A MOD") && !words.join().includes("TWICE") && /PRESSED.*with "(Got it|Do not send)"/.test(asked) && waits === 1 && gone, JSON.stringify({ same, words, asked, waits, gone })];
+    return [same && uncut && tapped === "FROM A MOD" && words.includes("FROM A MOD") && !words.join().includes("TWICE") && /PRESSED.*with "(Got it|Do not send)"/.test(asked) && waits === 1 && gone, JSON.stringify({ same, words, asked, waits, gone, tapped, uncut })];
   },
   async quiet() { return [errors.length === 0, errors.length ? errors.join(" | ") : "no error in the browser's console"]; },
   // Turning Lillignode off is asked first, says who is still at work, and the page then says it is off, not lost.
@@ -1036,7 +1051,7 @@ try {
   for (const [name, check] of Object.entries(checks)) {
     if (only.length && !only.includes(name)) continue;
     let ok = false, words = "";
-    try { [ok, words] = await check(); } catch (e) { words = String(e).split("\n").slice(0, 3).join(" "); await shot(latest.isClosed() ? page : latest, "failed-" + name); }
+    try { [ok, words] = await check(); } catch (e) { words = String(e).split("\n").slice(0, 3).join(" "); await shot(latest.isClosed() ? page : latest, "failed-" + name); if (latest !== page) await latest.context().close(); }
     if (!ok) failed++;
     console.log((ok ? "ok    " : "FAIL  ") + name + ": " + words);
   }
