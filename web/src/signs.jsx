@@ -4,6 +4,9 @@ export const { SIGN, WORD, PROG, HAT, MARK, stateOf, progOf, useKinds, kindOf, k
 
 export const Drawn = memo(({ svg, className }) => <span className={className} aria-hidden="true" dangerouslySetInnerHTML={{ __html: svg }} />);
 
+// How an agent stands, in a line.
+export const wordsOf = (a) => (stateOf(a) === "need" && a.needs ? "Needs you: " + a.needs : WORD[stateOf(a)]);
+
 export const isHelper = (a, all) => !!a.helper_of && all.some((x) => x !== a && x.name === a.helper_of && x.folder_path === a.folder_path);
 
 // The agents by project, each lead first and each helper under the agent it helps.

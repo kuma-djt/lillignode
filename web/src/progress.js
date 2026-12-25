@@ -100,4 +100,10 @@ export function progress({ agents, handoffs, plans = [] }) {
     };
   });
 }
+// What waits for the user, newest first: each agent that asks, and each card.
+export const waiting = (agents, plan) => {
+  const cards = plan.flatMap((p) => p.steps).filter((s) => s.state === "need" && s.card);
+  return [...agents.filter((a) => stateOf(a) === "need").map((agent) => ({ id: "ask-" + agent.key, agent, at: agent.needs_you_since || Infinity })),
+    ...new Map(cards.map((step) => [step.card.id, { id: step.card.id, agent: step.agent, step, at: step.card.made_at }])).values()].sort((a, b) => b.at - a.at);
+};
 export const needing = (plan) => plan.flatMap((p) => p.steps).filter((s) => s.state === "need").length;

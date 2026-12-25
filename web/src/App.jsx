@@ -1,19 +1,19 @@
 import { DndContext, DragOverlay, KeyboardSensor, PointerSensor, useDraggable, useDroppable, useSensor, useSensors } from "@dnd-kit/core";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { Home } from "./Home.jsx";
 import { agentPanes, boxes, close, half, held, idOf, keepLayout, LEAST, leaves, makeRoom, MOST, MOST_PANES, PLAN, put, readLayout, setShare, showIn, sideAt, SIDES, withPlan } from "./layout.js";
-import { draftFor } from "./Message.jsx";
+import { Bars, HOME, Over, setupOf } from "./Over.jsx";
 import { Pane, Tool } from "./Pane.jsx";
-import { ON_A_PHONE, Phone } from "./Phone.jsx";
 import { Plan } from "./Plan.jsx";
 import { needing, progress } from "./progress.js";
 import { Rail } from "./Rail.jsx";
-import { Setup } from "./Setup.jsx";
+import { Small } from "./Small.jsx";
 import { Node, progOf, stateOf, useKinds } from "./signs.jsx";
 
 const token = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 const still = matchMedia("(prefers-reduced-motion: reduce)");
-const PHONE = matchMedia("(max-width:767px)");
+// Room for one thing at a time: a phone either way up, or a narrow window. An iPad has room for the panes.
+const SMALL = matchMedia("(max-width:767px), (max-height:500px) and (pointer:coarse)"), TOUCH = matchMedia("(pointer:coarse)");
+const useMatch = (what) => useSyncExternalStore(useCallback((on) => { what.addEventListener("change", on); return () => what.removeEventListener("change", on); }, [what]), () => what.matches);
 // Slides `el` from where it was drawn (`was`) to where it is now.
 function glide(el, was) {
   const now = el.getBoundingClientRect();
@@ -23,7 +23,6 @@ function glide(el, was) {
 }
 
 const WORDS = { left: "the left", right: "the right", top: "the top", bottom: "the bottom" };
-const HOME = { home: true }, BY_PHONE = { phone: true };
 const GAP = 8, LEAST_WIDE = 260, LEAST_HIGH = 170, WINDOW_EDGE = 40;
 const middle = (r) => [r.left + r.width / 2, r.top + r.height / 2];
 const css = ({ x, y, w, h }) => ({ left: `calc(${x * 100}% + ${GAP / 2}px)`, top: `calc(${y * 100}% + ${GAP / 2}px)`, width: `calc(${w * 100}% - ${GAP}px)`, height: `calc(${h * 100}% - ${GAP}px)` });
@@ -92,6 +91,11 @@ function Divider({ dir, share, box, area, set }) {
 }
 
 export function App({ source }) {
+  const small = useMatch(SMALL), touch = useMatch(TOUCH);
+  return small ? <Small source={source} /> : <Panes source={source} touch={touch} />;
+}
+
+function Panes({ source, touch }) {
   const { state, screens, lostAt } = useSyncExternalStore(source.subscribe, source.get);
   const [first] = useState(readLayout);
   const [layout, setLayout] = useState(first.layout);
@@ -119,7 +123,7 @@ export function App({ source }) {
   const lone = agentPanes(layout.tree), inFront = agents.find((a) => a.front) || agents[0];
   const stand = lone.length === 1 && !byId.has(lone[0].agent) && inFront ? idOf(inFront) : null;
   const tree = useMemo(() => (stand ? showIn(layout.tree, lone[0].pane, stand) : layout.tree), [layout.tree, stand]);
-  const strip = layout.planFolded && !PHONE.matches ? size : null;
+  const strip = layout.planFolded ? size : null;
   const { panes, dividers } = useMemo(() => boxes(tree, strip), [tree, strip]);
   const steps = useMemo(() => (state ? progress(state) : []), [state]);
   useLayoutEffect(() => {
@@ -166,33 +170,13 @@ export function App({ source }) {
   const show = useCallback((a) => choose(idOf(a)), [choose]);
   const fold = useCallback(() => change({ folded: !now.current.layout.folded }), [change]);
   const lift = useCallback(() => change({ top: !now.current.layout.top }), [change]);
-  // Shows the first agent that was not there before, with `draft` in its message box. False if none comes.
-  const started = useCallback((before, draft) => new Promise((done) => {
-    const look = () => {
-      const fresh = source.get().state.agents.find((a) => !before.has(a.key));
-      if (!fresh) return;
-      if (draft) draftFor(fresh.key, draft);
-      show(fresh);
-      end(true);
-    };
-    const stop = source.subscribe(look), timer = setTimeout(() => end(false), 15000);
-    const end = (came) => { stop(); clearTimeout(timer); done(came); };
-    look();
-  }), [source, show]);
   const plan = useCallback(() => {
     setOver(null);
-    const { tree: t, at: pane } = now.current, tree = held(t, { agent: PLAN }) ? t : withPlan(t);
-    if (!PHONE.matches) return change({ tree: withPlan(t) });
-    // A phone shows one pane, so there the button turns between the plan and the agent.
-    const there = held(tree, { agent: PLAN }).pane;
-    setFront(pane === there ? null : there);
-    if (tree !== t) change({ tree });
+    change({ tree: withPlan(now.current.tree) });
   }, [change]);
   const foldPlan = useCallback(() => change({ planFolded: !now.current.layout.planFolded }), [change]);
   const goHome = useCallback(() => setOver(HOME), []);
-  const setUp = useCallback((kind) => setOver({ setup: true, kind }), []);
-  const byPhone = useCallback(() => setOver(BY_PHONE), []);
-  const leave = useCallback(() => setOver(null), []);
+  const setUp = useCallback((kind) => setOver(setupOf(kind)), []);
   const does = useMemo(() => ({
     room: (pane) => { const made = makeRoom(now.current.tree, pane); setFront(made.pane); change({ tree: made.tree }); },
     fill: (pane) => change({ tree: leaves(now.current.tree).find((l) => l.pane === pane) }),
@@ -278,15 +262,12 @@ export function App({ source }) {
     <DndContext sensors={sensors} collisionDetection={over} autoScroll={false} accessibility={SAY}
       onDragStart={(e) => setDrag(dragged(e.active.id))} onDragOver={(e) => setTo(e.over ? e.over.id : null)}
       onDragEnd={(e) => drop(e, e.over && e.over.id)} onDragCancel={(e) => drop(e, null)}>
-      <div className={"app" + (layout.folded ? " folded" : "") + (layout.top ? " top" : "")}>
-        <Rail agents={agents} layer={layer} goHome={goHome} setUp={setUp} front={layer ? null : at.agent} shown={shown} choose={choose} folded={layout.folded} fold={fold} top={layout.top} lift={lift} plan={plan} planned={PHONE.matches ? at.agent === PLAN : panes.some((p) => p.agent === PLAN)} waits={needing(steps)} />
+      <div className={"app" + (layout.folded ? " folded" : "") + (layout.top ? " top" : "") + (touch ? " touch" : "")}>
+        <Rail agents={agents} layer={layer} goHome={goHome} setUp={setUp} front={layer ? null : at.agent} shown={shown} choose={choose} folded={layout.folded} fold={fold} top={layout.top} lift={lift} plan={plan} planned={panes.some((p) => p.agent === PLAN)} waits={needing(steps)} />
         <main>
-          {lostAt !== null && <p className="bar" role="alert">Lost contact with Lillignode. This is what it last showed. Trying again every two seconds.</p>}
+          <Bars state={state} lost={lostAt !== null} layer={layer} setOver={setOver} />
           {note && <p className="bar" role="status">{note}<button type="button" className="btn qui" onClick={() => setNote("")}>OK</button></p>}
-          {state && state.phone && state.phone.visits > 0 && !ON_A_PHONE && layer !== BY_PHONE && <p className="bar" role="status">A phone is using this page.<button type="button" className="btn qui" onClick={byPhone}>See or end it</button></p>}
-          {layer === HOME && <Home source={source} state={state} lost={lostAt !== null} open={show} started={started} back={agents.length ? leave : null} setUp={setUp} byPhone={state.phone && !ON_A_PHONE ? byPhone : null} />}
-          {layer === BY_PHONE && <Phone source={source} close={leave} />}
-          {layer && layer.setup && <Setup key={layer.kind} source={source} state={state} lost={lostAt !== null} kind={layer.kind} open={show} close={leave} />}
+          <Over layer={layer} source={source} state={state} lost={lostAt !== null} show={show} setOver={setOver} />
           <div inert={!!layer} className={"area" + (many ? " many" : "")} ref={area}>
             {places.map((p) => <Place key={p.id} {...p} />)}
             <div className={"zone" + (zone ? " on" : "")} style={zone ? css(zone) : undefined} />

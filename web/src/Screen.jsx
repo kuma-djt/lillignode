@@ -11,8 +11,10 @@ function colour(c) {
   return c < 232 ? `rgb(${STEPS[Math.floor(n / 36)]},${STEPS[Math.floor(n / 6) % 6]},${STEPS[n % 6]})` : `rgb(${grey},${grey},${grey})`;
 }
 const drawn = (r) => r.fg != null || r.bg != null || r.b || r.d || r.i || r.u || r.v;
+// A line drawn across the screen. Where long lines go on below, it is cut off instead.
+const isRule = (runs) => /^\s*[─━═_╌┄-]{8,}\s*$/.test(runs.map((r) => r.t).join(""));
 const Line = memo(({ runs }) => (
-  <div className="line">
+  <div className={"line" + (isRule(runs) ? " rule" : "")}>
     {runs.map((r, i) => {
       if (!drawn(r)) return r.t;
       const fg = colour(r.fg), bg = colour(r.bg);

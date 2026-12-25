@@ -8,8 +8,19 @@ const line = (words) => plain(words).split("\n")[0].replace(/^(Do|Result): /, ""
 const rest = (words) => plain(words).split("\n").slice(1).join("\n").trim();
 const Sign = ({ step: s }) => <Node state={s.state} shape={s.agent ? progOf(s.agent) : null} small lead={false} />;
 
+// A step's own line. A card that waits is quoted as it is; what was handed on is read without its first word.
+export const headline = (s) => (s.card && s.card.id === s.id ? plain(s.words).split("\n")[0] : line(s.words));
+
+// Whether what the buttons are for changed a moment ago: another may have come under the pointer.
+export const JUST_CHANGED = "The list had only just changed, so that press was not taken. Read it, then press again.";
+export function useJustChanged(sign) {
+  const since = useRef({ sign, at: 0 });
+  useEffect(() => { if (since.current.sign !== sign) since.current = { sign, at: Date.now() }; }, [sign]);
+  return () => Date.now() - since.current.at < 700;
+}
+
 // What a step needs from the user, under its line: the exact words, who they are from, and the buttons.
-function Needed({ step: s, act, busy, can, choose }) {
+export function Needed({ step: s, act, busy, can, choose }) {
   const c = s.card;
   if (!c) return <div className="acts"><button type="button" className="btn sec" onClick={() => choose(s.asks)}>Show {s.asks.name}</button></div>;
   const x = c.extra || {}, mine = forYou(c), words = c.id === s.id ? rest(c.words) : plain(c.words);
@@ -39,11 +50,9 @@ export const Plan = memo(({ state, plan, choose, hand, handle, folded, fold, too
   const body = useRef(null);
   const steps = plan.flatMap((p) => p.steps), needs = needing(plan), done = steps.filter((s) => s.state === "done").length, of = steps.filter((s) => s.state !== "dropped").length;
 
-  // A press just after the steps changed is not taken: another button may have come under the pointer.
-  const sign = steps.filter((s) => s.state === "need").map((s) => s.id).join(), since = useRef({ sign, at: 0 });
-  useEffect(() => { if (since.current.sign !== sign) since.current = { sign, at: Date.now() }; }, [sign]);
+  const early = useJustChanged(steps.filter((s) => s.state === "need").map((s) => s.id).join());
   const act = async (what) => {
-    if (Date.now() - since.current.at < 700) return setSaid("The list had only just changed, so that press was not taken. Read it, then press again.");
+    if (early()) return setSaid(JUST_CHANGED);
     setBusy(true);
     const heard = await hand(what);
     setBusy(false);
@@ -51,7 +60,7 @@ export const Plan = memo(({ state, plan, choose, hand, handle, folded, fold, too
   };
   const next = () => body.current.querySelector(".step.need").scrollIntoView({ block: "center", behavior: "smooth" });
 
-  const grip = (
+  const grip = handle && (
     <button type="button" className="grip" {...handle} aria-label="Move the plan" title="Drag to move the plan">
       <svg width="10" height="16" viewBox="0 0 10 16" fill="currentColor" aria-hidden="true">{[3, 8, 13].flatMap((y) => [2, 8].map((x) => <circle key={x + "," + y} cx={x} cy={y} r="1.25" />))}</svg>
     </button>
@@ -90,7 +99,7 @@ export const Plan = memo(({ state, plan, choose, hand, handle, folded, fold, too
                 <li key={s.id} className={"step " + s.state} data-step={s.state} title={s.word}>
                   <Sign step={s} />
                   <div>
-                    <p className="what"><span>{s.card && s.card.id === s.id ? plain(s.words).split("\n")[0] : line(s.words)}</span>{s.agent && <button type="button" className="who" onClick={() => choose(s.agent)} title={`${s.agent.name}: ${s.word}`}>{s.agent.name}</button>}</p>
+                    <p className="what"><span>{headline(s)}</span>{s.agent && <button type="button" className="who" onClick={() => choose(s.agent)} title={`${s.agent.name}: ${s.word}`}>{s.agent.name}</button>}</p>
                     <span className={s.state === "dropped" ? "quiet" : "gone"}>{s.word}</span>
                     {s.state === "need" && <Needed step={s} act={act} busy={busy} can={!!(state.handoffs && state.handoffs.token) && !lost} choose={choose} />}
                   </div>

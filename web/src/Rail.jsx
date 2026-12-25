@@ -1,7 +1,7 @@
 import { useDraggable } from "@dnd-kit/core";
 import { memo, useCallback, useMemo, useState } from "react";
 import { idOf } from "./layout.js";
-import { crews, Drawn, isHelper, MARK, Node, progOf, stateOf, WORD } from "./signs.jsx";
+import { crews, Drawn, isHelper, MARK, Node, progOf, stateOf, wordsOf } from "./signs.jsx";
 
 const Icon = ({ d }) => <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="1.75" y="2.5" width="12.5" height="11" rx="2" /><path d={d} /></svg>;
 
@@ -9,7 +9,7 @@ const Row = memo(({ agent, helper, on, seen, choose, tip }) => {
   // Dragged by the pointer only: Enter and Space choose it.
   const { setNodeRef, listeners, isDragging } = useDraggable({ id: idOf(agent) });
   const state = stateOf(agent);
-  const words = state === "need" && agent.needs ? "Needs you: " + agent.needs : WORD[state];
+  const words = wordsOf(agent);
   return (
     <button type="button" ref={setNodeRef} className={"row" + (on ? " on" : seen ? " seen" : "") + (isDragging ? " taken" : "") + (helper ? " helper" : "")} aria-current={on || undefined} data-agent={agent.name} data-key={agent.key}
       aria-label={agent.name + (helper ? ", helper of " + agent.helper_of : "") + (agent.lead ? ", the lead" : "") + ", " + agent.folder + ": " + words} onClick={() => choose(idOf(agent))} onPointerDown={(e) => { tip(null); listeners.onPointerDown(e); }}

@@ -144,6 +144,8 @@ h1+.tools{margin-left:auto}
 .talk{margin-top:var(--s2);color:var(--muted)}
 .talk b{font-weight:600;color:var(--text)}
 .talk span{display:block;color:var(--text)}
+/* Narrow, the name goes under the words. */
+@container (max-width:300px){.pane header .needs{display:none}.plan section{padding:var(--s3)}.step{gap:var(--s3)}.step .what{flex-direction:column;gap:0}.plan .step .who{margin:0;text-align:left}}
 /* Folded, the signs alone: down the side, or along the top or bottom where the strip lies flat. */
 .pane:has(>.strip){container-type:size}
 .pane>.strip{display:flex;flex-direction:column;align-items:center;gap:var(--s2);flex:1;min-height:0;height:auto;padding:var(--s3) 0}
@@ -361,16 +363,59 @@ button.thing-of:hover b,button.thing-of:hover .path{color:var(--copper)}
 .code{width:200px;height:200px;border-radius:var(--r-sm)}
 .top .home{left:var(--s2);top:0}
 
-/* A phone has room for one pane: the one in front. */
-@media (max-width:767px){
-  .app:not(.top){--rail:56px}
-  .rail .names,.model,.grip,.tools,.divider,.foot button:nth-child(n+3){display:none}
-  .rail h2::after{opacity:1}
-  .many .pane:not(.front),.many .room:not(.front){display:none}
-  .pane,.room{inset:4px!important;width:auto!important;height:auto!important}
-  .setup-body.two{grid-template-columns:minmax(0,1fr)}
-  .setup-body.two .things{display:none}
-  .skill{border:0}
-  .things,.skill{padding-inline:var(--s4)}
-  .pane header{cursor:default;padding-left:var(--s4)}
-}
+/* ---------- by touch: buttons a thumb can hit, and long lines go on below ---------- */
+.touch .btn,.touch .part,.touch .pick,.touch .step .btn,.touch .files li{min-height:44px}
+.touch .tool,.touch .files button,.touch .grip{flex:none;width:44px;height:44px}
+.touch .signs{width:100%}
+.touch .btn{min-width:44px}
+.touch .row,.touch .row.helper{height:48px}
+.touch .fold{min-height:44px}
+.touch .switch{position:relative}
+.touch .switch::after{content:"";position:absolute;inset:-12px -6px}
+.touch .who{min-width:44px;min-height:44px;margin-block:-12px;text-align:right}
+/* Under 16 pixels, Safari zooms the page in on whatever is typed in. */
+.touch input,.touch textarea,.touch select{font-size:16px;min-height:44px}
+.touch .tick input{min-height:0}
+.touch .box textarea{padding:12px 0}
+.touch .screen pre{white-space:pre-wrap;overflow-wrap:anywhere}
+.touch .rule{white-space:pre;overflow:hidden}
+.touch .history .line{content-visibility:visible}
+
+/* ---------- a small screen: one thing at a time, and three tabs under it ---------- */
+.app{padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left)}
+.small.app{grid-template:minmax(0,1fr) auto/minmax(0,1fr)}
+.small main{padding:var(--s2)}
+.one{flex:1;min-height:0;display:flex;flex-direction:column}
+.small .pane{position:relative;flex:1}
+.small .pane header{cursor:default;padding-left:var(--s4);touch-action:auto}
+.small .pane header:has(>.tool:first-child){padding-left:0}
+.small .pane h1{overflow:hidden;text-overflow:ellipsis}
+.small .state{margin-left:auto;padding-right:var(--s2);flex:none}
+.small .home{left:var(--s2)}
+.small .ask{max-height:55%}
+.small .step .words{max-height:none}
+.touch .acts .btn{flex:0 1 auto;height:auto;padding-block:10px;white-space:normal;text-align:left}
+.tabs{display:grid;grid-template-columns:repeat(3,1fr);padding-bottom:env(safe-area-inset-bottom);border-top:1px solid var(--line)}
+.tabs button{display:grid;justify-items:center;align-content:center;gap:2px;height:56px;color:var(--muted);font:var(--sm)}
+.tabs button[aria-current]{color:var(--text)}
+.tabs .pinged i{left:14px}
+.page{flex:1;min-height:0;overflow:auto;padding:var(--s2)}
+.page h1{margin:var(--s2) 0 var(--s4);font:600 var(--t-xl)/var(--lh-xl) var(--ui)}
+.page h2{margin:var(--s4) 0 var(--s1);font:600 var(--t-md)/var(--lh-md) var(--ui);color:var(--muted)}
+.page ul{margin:0;padding:0;list-style:none}
+.page .helper{padding-left:var(--s4)}
+.page [data-waits]{margin-bottom:var(--s3);padding:var(--s2) var(--s4) var(--s4);border-radius:var(--r-lg);background:var(--surface-2);overflow-wrap:anywhere;animation:rise var(--d-enter) var(--ease)}
+.page [data-waits] .badge{background:var(--surface-2)}
+.page .ask{max-height:none;margin:0;padding:var(--s2) 0 0;background:none;animation:none}
+.page .ask>.sign{display:none}
+.need-card{padding-top:var(--s2)}
+.need-card .words{white-space:pre-wrap}
+.need-card a.btn{display:inline-flex;align-items:center;color:inherit;text-decoration:none}
+.from{display:flex;align-items:center;gap:var(--s4);width:100%;min-height:52px;text-align:left}
+.from .names{flex:1;min-width:0;display:grid}
+.from .names>*{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.from b{font-weight:600}
+.small .setup-body.two{grid-template-columns:minmax(0,1fr)}
+.small .setup-body.two .things{display:none}
+.small .skill{border:0}
+.small .things,.small .skill{padding-inline:var(--s4)}

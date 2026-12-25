@@ -76,8 +76,10 @@ if (process.env.HOLD) { console.log(url); await new Promise(() => {}); }
 
 // ---------- the checks ----------
 const errors = [];
-async function open(size = { width: 1280, height: 800 }, before) {
-  const context = await browser.newContext({ viewport: size, deviceScaleFactor: 2 });
+const open = (size = { width: 1280, height: 800 }, before) => openIn({ viewport: size, deviceScaleFactor: 2 }, before);
+const openOn = (device) => openIn(devices[device]);
+async function openIn(as, before) {
+  const context = await browser.newContext(as);
   const page = await context.newPage();
   page.on("console", (m) => { if (m.type() === "error") errors.push(m.text()); });
   page.on("pageerror", (e) => errors.push(String(e)));
@@ -150,6 +152,10 @@ async function byPhone(door) {
   return { page, close: async () => { await phone.close(); front.closeAllConnections(); front.close(); way.close(); } };
 }
 const shot = (page, name) => page.screenshot({ path: join(pictures, name + ".png") });
+// What a thumb would miss: every button in view under 44 pixels high or wide. And how far anything reaches past the screen, or past what holds it.
+const thumbs = (page) => page.evaluate(() => [...document.querySelectorAll("button, a.btn, input:not([type=checkbox]), textarea, select")].filter((e) => e.checkVisibility() && !e.closest("[inert]")).map((e) => [e, e.getBoundingClientRect()])
+  .filter(([, r]) => r.width && (r.height < 43.5 || r.width < 43.5)).map(([e, r]) => `${e.getAttribute("aria-label") || e.textContent || e.tagName} ${Math.round(r.width)}x${Math.round(r.height)}, `).join(""));
+const wide = (page) => page.evaluate(() => { const within = (e) => (e ? Math.min(e.getBoundingClientRect().right, within(e.parentElement)) : innerWidth); return Math.max(0, document.documentElement.scrollWidth - innerWidth, ...[...document.querySelectorAll("main .btn, main h1, main p")].filter((e) => e.checkVisibility() && !e.closest(".kind-tabs")).map((e) => Math.round(e.getBoundingClientRect().right - within(e.parentElement)))); });
 const near = (a, b, by = 2) => Math.abs(a - b) <= by;
 // Takes the pane by its header and moves it over a point of the work area, given as parts of it.
 async function carry(page, across, down, steps = 12) {
@@ -517,18 +523,50 @@ const checks = {
     await p.context().close();
     return [left.Plan.x < left.planner.x && Object.keys(three).sort().join() === "Plan,log,planner" && closed.length === 2 && !closed.includes("Plan") && Object.values(again).every((b) => b.x <= again.Plan.x) && old === 3 && last.Plan.x > 700, `left of planner: ${left.Plan.x < left.planner.x}; an agent dropped on it: ${Object.keys(three).join(", ")}; closed: ${closed.join(", ")}; an older layout: ${old} panes`];
   },
-  async phone() {
-    const p = await open({ width: 390, height: 844 });
-    await ready(p); await sleep(300);
-    await shot(p, "phone");
-    const pane = await box(p, ".pane"), over = Math.max(0, pane.x + pane.width - 390, await p.evaluate(() => document.documentElement.scrollWidth - innerWidth));
-    // The list's button turns to the plan, and choosing an agent turns back.
-    const seen = () => p.locator(".pane h1:visible").innerText();
-    await planButton(p).click(); const plans = await seen();
-    await shot(p, "phone-plan");
-    await row(p, "checkout").click(); const agent_ = await seen();
+  // A small screen opens on what waits for the user, answered there. Then the agents, one at a time, and the plan.
+  async small() {
+    const p = await openOn("iPhone 13"), out = {}, tab = async (name) => { await p.locator(".tabs button", { hasText: name }).click(); };
+    await p.waitForSelector('[data-waits] .from:has-text("tests")'); await settled(p); await shot(p, "small-waiting");
+    out.first = await p.locator(".tabs [aria-current]").innerText();
+    raise("planner (shop)", { kind: "question", title: "Which colour?", words: "For the buttons.", options: ["Red", "Blue"] });
+    await p.waitForSelector("[data-waits]:nth-child(2)"); out.newest = /Which colour/.test(await p.locator("[data-waits]").first().innerText());
+    // The buttons have just moved, so a press now is not taken.
+    await p.getByRole("button", { name: "Blue" }).click(); out.early = await p.locator("text=so that press was not taken").count();
+    await sleep(900); await settled(p); await shot(p, "small-two"); out.thumbs = await thumbs(p); out.wide = await wide(p);
+    await p.getByRole("button", { name: "Blue" }).click(); await p.waitForSelector("[data-waits]:nth-child(2)", { state: "detached" });
+    const asked = p.waitForRequest((r) => r.url().endsWith("/send")); await sleep(900);
+    await p.route("**/send", (r) => r.fulfill({ json: { outcome: "refused", words: "Not sent, made up." } })); await p.locator("[data-waits] .ask .btn").first().click();
+    out.answer = !!(await asked).postDataJSON().answer; out.told = await p.waitForSelector("text=Not sent, made up.").then(() => true); await p.unroute("**/send");
+    await tab("Agents"); out.agents = await p.locator("[data-agent]").count(); await settled(p); await shot(p, "small-agents"); out.thumbs += await thumbs(p);
+    await p.locator('[data-agent="writer"] button').click(); await p.waitForSelector(".pane .line");
+    await p.fill("textarea", "long " + "words ".repeat(60) + "END"); await p.getByRole("button", { name: "Send" }).click();
+    out.whole = await p.waitForFunction(() => { const s = document.querySelector(".screen pre"); return /END/.test(s.textContent) && s.scrollWidth <= s.clientWidth; }, null, { timeout: 5000 }).then(() => true, () => false);
+    await settled(p); await shot(p, "small-agent"); out.thumbs += await thumbs(p); out.wide += await wide(p);
+    out.zooms = await p.locator("textarea").evaluate((e) => parseFloat(getComputedStyle(e).fontSize) < 16);
+    // The keyboard covers the lower part of the screen: the message box stands above it.
+    await p.evaluate(() => { const v = visualViewport; Object.defineProperty(v, "height", { value: 400, configurable: true }); v.dispatchEvent(new Event("resize")); });
+    out.above = await p.waitForFunction(() => document.querySelector(".box").getBoundingClientRect().bottom <= 400, null, { timeout: 3000 }).then(() => true, () => false);
+    await p.evaluate(() => { delete visualViewport.height; visualViewport.dispatchEvent(new Event("resize")); });
+    await p.click('[aria-label="Back to your agents"]'); out.back = await p.locator("[data-agent]").count();
+    await tab("Plan"); await p.waitForSelector(".pane h1:text-is('Plan')"); await settled(p); await shot(p, "small-plan"); out.thumbs += await thumbs(p); out.wide += await wide(p);
+    await tab("Agents"); await p.getByRole("button", { name: "Start an agent" }).click(); await p.waitForSelector(".maker"); await settled(p); await shot(p, "small-home"); out.thumbs += await thumbs(p); out.wide += await wide(p);
+    await tab("Agents"); await p.getByRole("button", { name: "Set up" }).click(); await p.waitForSelector(".setup .kind-tab"); await settled(p); await shot(p, "small-setup"); out.thumbs += await thumbs(p); out.wide += await wide(p);
+    await tab("Waiting on you"); out.left = await p.locator(".home").count();
     await p.context().close();
-    return [over <= 0 && plans === "Plan" && agent_ === "checkout", `wider than the phone by ${over}; the button shows ${plans}, an agent chosen from there shows ${agent_}`];
+    return [out.first.startsWith("1") && out.first.includes("Waiting on you") && out.newest && out.early === 1 && !out.thumbs && !out.wide && out.answer && out.told && out.agents === 6 && out.whole && !out.zooms && out.above && out.back === 6 && out.left === 0, JSON.stringify(out)];
+  },
+  // An iPad keeps the panes, upright or not, with buttons for a thumb. A phone on its side is still a small screen.
+  async touch() {
+    const out = [];
+    for (const [device, tabs] of [["iPad (gen 7)", 0], ["iPad (gen 7) landscape", 0], ["iPhone 15 Pro Max landscape", 1]]) {
+      const p = await openOn(device); await p.waitForSelector(tabs ? "[data-waits]" : ".pane .line"); await settled(p);
+      await shot(p, "touch-" + device.replace(/\W+/g, "-"));
+      const is = { tabs: await p.locator(".tabs").count(), thumbs: await thumbs(p), wide: await wide(p) };
+      if (!tabs) is.cut = await p.locator(".screen pre").first().evaluate((s) => s.scrollWidth > s.clientWidth);
+      out.push([is.tabs === tabs && !is.thumbs && !is.wide && !is.cut, device + " " + JSON.stringify(is)]);
+      await p.context().close();
+    }
+    return [out.every((o) => o[0]), out.map((o) => o[1]).join("; ")];
   },
   // Home: the words name the folder, a taken name gives way to the next, and nothing is made until Start. An agent
   // that is not signed in holds Start back, and signs in from here. Then the lead's pane opens with the words sent.
@@ -753,10 +791,10 @@ const checks = {
     tailscale({ ...so, phone: "iOS" }); await p.waitForSelector('.phone .code[aria-label*="https://my-computer.tail1.ts.net/"]', { timeout: 15000 });
     // The phone: a browser at the secure address, which here is this check's own, passed on as Tailscale does it.
     const phone = await byPhone(readFileSync(at("bin", "tailscale.serving"), "utf8").split(" ")[2]), far = phone.page;
-    await far.fill("input", "111111"); await far.keyboard.press("Enter"); await far.waitForSelector("text=not right"); out.wrong = await far.locator(".rail").count();
-    await far.fill("input", "402917"); await far.keyboard.press("Enter"); await far.waitForSelector(".pane .line"); out.agents = await far.locator("[data-agent]").count();
+    await far.fill("input", "111111"); await far.keyboard.press("Enter"); await far.waitForSelector("text=not right"); out.wrong = await far.locator(".small").count();
+    await far.fill("input", "402917"); await far.keyboard.press("Enter"); await far.waitForSelector("[data-waits]"); await far.click(".tabs button:nth-child(2)"); out.agents = await far.locator("[data-agent]").count(); out.here = await p.locator("[data-agent]").count();
     await settled(far); await shot(far, "phone-itself");
-    await far.click('[aria-label="Home"]'); await far.waitForSelector(".maker"); out.own = await far.getByText("Phone access is on").count();
+    await far.click("text=Start an agent"); await far.waitForSelector(".maker"); out.own = await far.getByText("Phone access is on").count();
     await p.waitForSelector("text=1 phone visit is open."); await settled(p); await shot(p, "phone-in");
     await press("Close"); out.line = await p.waitForSelector(".bar:has-text('A phone is using this page.')").then(() => true);
     await press("See or end it"); await press("End every phone visit"); await p.waitForSelector("text=No phone is in now.");
@@ -766,7 +804,7 @@ const checks = {
     await phone.close(); await p.context().close();
     // The two refusals, of the easy PIN and of the made-up token, are not faults.
     for (const code of ["409", "403"]) { const no = errors.findIndex((e) => e.includes(code)); if (no >= 0) errors.splice(no, 1); }
-    return [out.signIn.startsWith("https://login.tailscale.com/") && out.list && /too easy/.test(out.easy) && out.allow.startsWith("https://login.tailscale.com/") && out.untold === 403 && out.wrong === 0 && out.agents === 6 && out.own === 0 && out.line && out.ended && out.asked === 1 && out.off === 403, JSON.stringify(out)];
+    return [out.signIn.startsWith("https://login.tailscale.com/") && out.list && /too easy/.test(out.easy) && out.allow.startsWith("https://login.tailscale.com/") && out.untold === 403 && out.wrong === 0 && out.agents === out.here && out.own === 0 && out.line && out.ended && out.asked === 1 && out.off === 403, JSON.stringify(out)];
   },
   async quiet() { return [errors.length === 0, errors.length ? errors.join(" | ") : "no error in the browser's console"]; },
 };

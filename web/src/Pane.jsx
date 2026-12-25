@@ -4,7 +4,7 @@ import { Drawn, modelWord, SIGN, stateOf, WORD } from "./signs.jsx";
 import { Screen } from "./Screen.jsx";
 
 // The question an agent asks, with its own options. Pressing one answers in its screen.
-function Question({ agent, answer, busy }) {
+export function Question({ agent, answer, busy }) {
   const q = agent.question;
   if (!agent.needs_you) return null;
   return (
@@ -29,7 +29,7 @@ export const Tool = ({ label, d, onClick }) => (
 );
 
 // One agent: who it is and how it stands, its screen, its question, and a message to it.
-export const Pane = memo(({ agent, screen, canType, source, handle, pane, many, canClose, canSplit, does }) => {
+export const Pane = memo(({ agent, screen, canType, source, handle, pane, many, canClose, canSplit, does, back }) => {
   const [busy, setBusy] = useState(false);
   const [heard, setHeard] = useState(null);
   const state = stateOf(agent);
@@ -43,9 +43,9 @@ export const Pane = memo(({ agent, screen, canType, source, handle, pane, many, 
   return (
     <>
       <header>
-        <button type="button" className="grip" {...handle} aria-label={"Move " + agent.name + "'s pane"} title="Drag to move this pane">
+        {back ? <Tool label="Back to your agents" d="M10 3 5 8l5 5" onClick={back} /> : <button type="button" className="grip" {...handle} aria-label={"Move " + agent.name + "'s pane"} title="Drag to move this pane">
           <svg width="10" height="16" viewBox="0 0 10 16" fill="currentColor" aria-hidden="true">{[3, 8, 13].flatMap((y) => [2, 8].map((x) => <circle key={x + "," + y} cx={x} cy={y} r="1.25" />))}</svg>
-        </button>
+        </button>}
         <h1>{agent.name}</h1>
         <span className="quiet where">{agent.folder}</span>
         <span className="state"><Drawn className="sign" svg={SIGN[state]} />{WORD[state]}</span>
