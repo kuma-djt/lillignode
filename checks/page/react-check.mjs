@@ -4,7 +4,8 @@
 //   node checks/page/react-check.mjs <folder for pictures> [names of checks to run, by commas]
 //
 // Build first: `cargo build --release --all-targets`. Needs Playwright with its Chromium, found the usual way
-// or in NODE_PATH; nothing here installs it. HOLD=1 leaves it running and prints the address.
+// or in NODE_PATH; nothing here installs it. With CHROME=1 it takes the playwright-core of `npm ci` in web/ and the
+// Chrome that is on this computer. HOLD=1 leaves it running and prints the address.
 // FRESH=<a copy of this repository> takes the page's files from there, not from the program: for trying a change quickly.
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
@@ -16,7 +17,7 @@ import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-const { chromium } = createRequire(import.meta.url)("playwright");
+const { chromium } = process.env.CHROME ? createRequire(new URL("../../web/", import.meta.url))("playwright-core") : createRequire(import.meta.url)("playwright");
 const EXT = process.platform === "win32" ? ".exe" : "";
 const repo = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const source = process.env.FRESH;
@@ -68,7 +69,7 @@ let printed = "";
 holder.stdout.on("data", (d) => { printed += d; });
 const ended = new Promise((done) => holder.on("exit", done));
 const url = await (async () => { for (let i = 0; i < 200; i++) { const m = printed.match(/READY (\S+)/); if (m) return m[1]; await sleep(100); } })();
-const browser = await chromium.launch();
+const browser = await chromium.launch(process.env.CHROME ? { channel: "chrome" } : {});
 async function finish(code) {
   await browser.close();
   holder.stdin.end();
