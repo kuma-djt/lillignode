@@ -255,8 +255,10 @@ impl Door {
             };
         };
         match asked.target.strip_prefix("/page/") {
-            Some(rest) => self.pass(stream, &mut reading, &asked, rest, &visit),
+            Some(rest) => self.pass(stream, &mut reading, &asked, Some(rest), &visit),
             None if asked.post => say(stream, "404 Not Found", "There is nothing here."),
+            // A mod's frame has an address of its own, beside the page's.
+            None if asked.framed => self.pass(stream, &mut reading, &asked, None, &visit),
             None => go(stream, "/page/", ""),
         }
     }
@@ -316,7 +318,8 @@ impl Door {
         let now = (self.now)();
         let mut inside = self.inside();
         let visit = inside.visits.iter_mut().find(|v| !v.over(now) && same(&v.secret, given))?;
-        if asked.post || asked.navigates {
+        // A frame is opened by the page, not by a press.
+        if asked.post || (asked.navigates && !asked.framed) {
             visit.seen = now;
         }
         Some(visit.secret.clone())
@@ -327,17 +330,18 @@ impl Door {
         self.inside().visits.iter().any(|v| v.secret == secret && !v.over(now))
     }
 
-    /// Asks the page for `rest` and hands back what it says, for as long as
-    /// the visit lasts.
+    /// Asks the page for `rest`, or without one for the very address asked,
+    /// which is never one of the page's own, and hands back what it says for
+    /// as long as the visit lasts.
     fn pass(
         &self,
         mut stream: &TcpStream,
         reading: &mut impl Read,
         asked: &Asked,
-        rest: &str,
+        rest: Option<&str>,
         visit: &str,
     ) -> std::io::Result<()> {
-        let what = rest.split('?').next().unwrap_or("");
+        let what = rest.unwrap_or("").split('?').next().unwrap_or("");
         if if asked.post { !FROM_A_PHONE.contains(&what) } else { what == "phone" } {
             return say(
                 stream,
@@ -346,11 +350,18 @@ impl Door {
             );
         }
         let (port, word) = (self.page)();
+        let path = match rest {
+            Some(rest) => format!("/{word}/{rest}"),
+            None if asked.target[1..].split(['/', '?']).next().is_some_and(|given| same(given, &word)) => {
+                return say(stream, "404 Not Found", "There is nothing here.");
+            }
+            None => asked.target.clone(),
+        };
         let own = format!("127.0.0.1:{port}");
         // The page answers its own address only, so it is given that: the
         // phone's was judged above. No other header is passed on.
         let mut head = format!(
-            "{} /{word}/{rest} HTTP/1.1\r\nHost: {own}\r\nConnection: close\r\n",
+            "{} {path} HTTP/1.1\r\nHost: {own}\r\nConnection: close\r\n",
             if asked.post { "POST" } else { "GET" }
         );
         if asked.post {
@@ -409,6 +420,8 @@ struct Asked {
     site: Option<String>,
     /// The person opened an address, rather than a page asking by itself.
     navigates: bool,
+    /// It is for a frame in a page.
+    framed: bool,
     cookie: String,
     kind: String,
     length: u64,
@@ -474,6 +487,7 @@ impl Asked {
                 "origin" => asked.origin = Some(value.to_ascii_lowercase()),
                 "sec-fetch-site" => asked.site = Some(value.to_ascii_lowercase()),
                 "sec-fetch-mode" => asked.navigates = value.eq_ignore_ascii_case("navigate"),
+                "sec-fetch-dest" => asked.framed = value.eq_ignore_ascii_case("iframe"),
                 "content-type" => asked.kind = value.chars().filter(|c| !c.is_control()).collect(),
                 "content-length" => asked.length = value.parse().ok()?,
                 "transfer-encoding" => return None,
@@ -806,6 +820,31 @@ mod tests {
             assert!(got.starts_with("HTTP/1.1 403") && got.contains("at the computer"), "{path}: {got}");
         }
         assert_eq!(status(&s.ask("GET", "/page/phone?x", &[("Cookie", &cookie)], "")), "403");
+    }
+
+    #[test]
+    fn a_mods_frame_is_read_at_its_own_address_and_is_no_press() {
+        let s = stand();
+        let cookie = s.come_in();
+        let frame =
+            [("Cookie", cookie.as_str()), ("Sec-Fetch-Dest", "iframe"), ("Sec-Fetch-Mode", "navigate")];
+        let ask = |method: &str, target: &str| s.ask(method, target, &frame, "");
+        assert!(ask("GET", "/box/tally?1").contains("GET /box/tally?1 HTTP/1.1\r\nHost: 127.0.0.1:"));
+        assert_eq!(status(&ask("GET", "/word/phone")), "404", "the page itself, past what a phone may ask");
+        assert_eq!(status(&ask("GET", "/word?x")), "404");
+        assert_eq!(status(&s.ask("POST", "/box/tally", &frame, "{}")), "404");
+        let bare = s.ask("GET", "/box/tally", &[("Cookie", &cookie)], "");
+        assert_eq!(status(&bare), "303", "only as a frame: {bare}");
+        assert_eq!(status(&s.ask("GET", "/box/tally", &frame[1..], "")), "200", "asks for the PIN");
+        for _ in 0..4 {
+            s.later(8);
+            ask("GET", "/box/tally?2");
+        }
+        assert_eq!(
+            status(&s.ask("GET", "/page/state", &[("Cookie", &cookie)], "")),
+            "401",
+            "frames kept it open"
+        );
     }
 
     /// The answer goes on for as long as the visit does, and no longer.

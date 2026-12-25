@@ -235,7 +235,7 @@ Your phone reaches this computer through [Tailscale](https://tailscale.com), a p
 
 - **Who can come in.** Only a device signed in to your own Tailscale account, and only with the PIN (6 to 12 digits). Five wrong PINs stop new visits for 15 minutes, then for longer each time, up to a day. **Whoever has both can tell your agents to do anything on this computer.**
 - **You see it.** Lillignode's window says when a phone is let in, and the page on the computer says so while it is. **End every phone visit** ends them at once, open pages too. A visit also ends after 30 minutes without a press, and after 12 hours.
-- **What a phone cannot do.** Sign an agent in, set an agent up, open a folder window, turn Lillignode off, or change phone access. Those are done at the computer.
+- **What a phone cannot do.** Sign an agent in, set an agent up, open a folder window, turn a mod on or off, turn Lillignode off, or change phone access. Those are done at the computer.
 - **It works while Lillignode runs and the computer is awake.** Closing Lillignode closes the way in, and the next start opens it again until you press **Turn off phone access**. If Lillignode is killed on macOS, Tailscale can go on answering at that address, with nothing behind it, until its own command is stopped.
 - **The computer's name goes on a public list.** A secure address needs a certificate, and every certificate's name is public. Pick a name that says nothing about you.
 - **Tailscale stays Tailscale's.** Lillignode runs its command for each step you press, never sees your password, keeps no account name, and leaves alone anything it already shares. Turning phone access off does not remove Tailscale.
