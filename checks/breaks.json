@@ -304,6 +304,38 @@
     "run": "node checks/page/next-check.mjs target/break keeper"
   },
   {
+    "proves": "what waits for the owner merges only once the owner agreed",
+    "file": "checks/merge.mjs",
+    "find": "if (gate === 2) return",
+    "with": "if (false) return",
+    "build": "node --check checks/merge.mjs",
+    "run": "node --test --test-name-pattern=\"what waits for the owner merges only once the owner agreed\" checks/gate.test.mjs"
+  },
+  {
+    "proves": "main waits for the owner, however green",
+    "file": "checks/merge.mjs",
+    "find": "if (pr.base.ref !== WORK) return",
+    "with": "if (false) return",
+    "build": "node --check checks/merge.mjs",
+    "run": "node --test --test-name-pattern=\"main waits for the owner, however green\" checks/gate.test.mjs"
+  },
+  {
+    "proves": "a red pull request never merges, whoever agreed",
+    "file": "checks/merge.mjs",
+    "find": "if (gate !== 0 && gate !== 2) return",
+    "with": "if (gate === 1) return",
+    "build": "node --check checks/merge.mjs",
+    "run": "node --test --test-name-pattern=\"a red pull request never merges, whoever agreed\" checks/gate.test.mjs"
+  },
+  {
+    "proves": "a pull request from another repository, or a deleted one, never merges here",
+    "file": "checks/merge.mjs",
+    "find": "if (pr.head.repo?.full_name !== pr.base.repo.full_name) return",
+    "with": "if (false) return",
+    "build": "node --check checks/merge.mjs",
+    "run": "node --test --test-name-pattern=\"a pull request from another repository, or a deleted one, never merges here\" checks/gate.test.mjs"
+  },
+  {
     "proves": "a commit that is not signed off is refused",
     "file": "checks/gate.mjs",
     "find": "if (!/^Signed-off-by: .+ <.+@.+>$/m.test(message))",

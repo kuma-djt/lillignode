@@ -49,6 +49,8 @@ If you change `scripts\package-windows.ps1`, also run `scripts\test-package-wind
 
 What these do not prove is listed in [docs/ci-coverage.md](docs/ci-coverage.md). CI runs the build, the unit tests, the lint and the end-to-end check on Windows, Linux and macOS, and the format check on Linux, on every push; the page is also checked in a browser. Run all five yourself before you open a pull request.
 
+In the pull request, name the check behind each thing the change does. [docs/pr-gate.md](docs/pr-gate.md) says how, and what holds a merge.
+
 ## What a change should look like
 
 - **Every feature ships with its failure path.** A failure message says what happened, what was and was not changed, and what to do next.

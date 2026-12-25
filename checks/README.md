@@ -16,9 +16,9 @@ Stand-ins only: no real agent, no real Board service, no real settings.
 - `node checks/gate.mjs changed <base>`: the checks in `next-check.mjs` that a change touched. GitHub runs those four times more, since a check that passes once may fail the next time.
 - `node checks/gate.mjs breaks`: every check in `breaks.json` fails when its fix is taken out. Each entry names the check, the one line the fix lives on, that line broken, and how to build and run. A check that still passes does not check its fix. **Add an entry with every fix**, in the same commit as the fix and its check.
 
-Two more are for a pull request.
+Two more are for a pull request, and run in `.github/workflows/pr-gate.yml` ([docs/pr-gate.md](../docs/pr-gate.md)).
 
 - `node checks/gate.mjs words <base> [file]`: every commit since `<base>` is signed off, and neither they nor the text in the file hold a private link or a path from somebody's machine.
 - `node checks/gate.mjs release`: the version in `Cargo.toml` is not out yet, and `docs/releases/<version>.md` holds its notes with no blank left.
 
-`node --test checks/gate.test.mjs` shows that both refuse what they must.
+`merge.mjs` merges a pull request once GitHub shows it ready, and refuses one that waits for the owner. `node --test checks/gate.test.mjs` shows that it and the two parts above refuse what they must.

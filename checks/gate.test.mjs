@@ -4,6 +4,36 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { releaseWrong, wordsWrong } from "./gate.mjs";
+import { refusal } from "./merge.mjs";
+
+const SAFE = '[kitchen]\nversion = 1\nautonomy = "merge-safe"\n';
+const ours = { full_name: "kuma-djt/lillignode" };
+const pr = (change) => ({ head: { repo: ours }, base: { repo: ours, ref: "next-0.5" }, ...change });
+
+test("a ready pull request with nothing for the owner merges", () => assert.equal(refusal(pr(), 0, SAFE, false), ""));
+
+test("a red pull request never merges, whoever agreed", () => {
+  for (const gate of [1, null, 127]) for (const agreed of [false, true]) assert.match(refusal(pr(), gate, SAFE, agreed), /not ready/);
+});
+
+test("what waits for the owner merges only once the owner agreed", () => {
+  assert.match(refusal(pr(), 2, SAFE, false), /waits for the owner/);
+  assert.equal(refusal(pr(), 2, SAFE, true), "");
+});
+
+test("main waits for the owner, however green", () => {
+  const main = pr({ base: { repo: ours, ref: "main" } });
+  assert.match(refusal(main, 0, SAFE, false), /goes into main/);
+  assert.equal(refusal(main, 0, SAFE, true), "");
+});
+
+test("a pull request from another repository, or a deleted one, never merges here", () => {
+  for (const repo of [{ full_name: "someone/lillignode" }, null]) assert.match(refusal(pr({ head: { repo } }), 0, SAFE, true), /another repository/);
+});
+
+test("nothing merges by itself when gate.toml leaves it to the owner", () => {
+  assert.match(refusal(pr(), 0, SAFE.replace("merge-safe", "drive"), false), /owner merges everything/);
+});
 
 const signed = "Fix it\n\nSigned-off-by: A Person <a@example.com>";
 
