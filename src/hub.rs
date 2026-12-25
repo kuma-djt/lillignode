@@ -242,7 +242,7 @@ fn when(v: &Value) -> Option<u64> {
     match v {
         Value::Number(n) => {
             let t = n.as_f64()?;
-            (t > 0.0).then(|| if t > 1e12 { (t / 1000.0) as u64 } else { t as u64 })
+            (t > 0.0).then_some(if t > 1e12 { (t / 1000.0) as u64 } else { t as u64 })
         }
         Value::String(s) => rfc3339(s),
         _ => None,
