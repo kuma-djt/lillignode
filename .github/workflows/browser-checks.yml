@@ -14,9 +14,6 @@ jobs:
   page:
     name: The page in a browser (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    # The page was first checked on macOS when this line was written, and some checks fail there.
-    # Until each is answered the macOS run is shown and does not hold a merge.
-    continue-on-error: ${{ matrix.os == 'macos-latest' }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
