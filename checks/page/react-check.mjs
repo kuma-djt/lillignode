@@ -318,6 +318,8 @@ const checks = {
       const on = document.querySelector(how === "paste" ? ".message textarea" : ".screen");
       for (const t of how === "paste" ? ["paste"] : ["dragover", "drop"]) on.dispatchEvent(how === "paste" ? new ClipboardEvent(t, { clipboardData: d, bubbles: true, cancelable: true }) : new DragEvent(t, { dataTransfer: d, bubbles: true, cancelable: true }));
     }, [how, name]);
+    // Each file is still on its way when another agent is chosen, and is there when this one is chosen again.
+    await page.route("**/attach**", async (route) => { await sleep(700); await route.continue(); });
     await page.setInputFiles(".message input[type=file]", [{ name: "one.txt", mimeType: "text/plain", buffer: Buffer.from("one inside") }, { name: "big.bin", mimeType: "x/y", buffer: Buffer.alloc(10 * 1024 * 1024 + 1) }]);
     await page.waitForSelector(".files .bad");
     await text.fill("read these");
@@ -718,7 +720,7 @@ const checks = {
   async skills() {
     const p = await open(), file = at(own, "skills", "tidy", "SKILL.md"), config = at(own, "config.toml"), was = readFileSync(file, "utf8"), setting = readFileSync(config, "utf8");
     const setUp = async () => { await ready(p); await p.click('[aria-label="Set up"]'); await p.click('[role=tab]:has-text("Codex")'); await p.click('[aria-label="Open tidy"]', { timeout: 15000 }); };
-    const press = (name) => p.locator(".skill").getByRole("button", { name, exact: true }).first().click(), undone = async () => { await press("Undo"); await p.waitForSelector(".receipt:has-text('Undone')"); };
+    const press = (name) => p.locator(".skill").getByRole("button", { name, exact: true }).first().click(), undone = async () => { const all = p.locator(".receipt", { hasText: "Undone" }), n = await all.count(); await press("Undo"); await all.nth(n).waitFor(); };
     const out = {};
     await setUp(); await press("Edit");
     await p.fill(".skill textarea", was + "Say it once.\n");
