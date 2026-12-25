@@ -1,0 +1,44 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { layoutWrong, lookOf } from "./mods.js";
+import { kept } from "./source.js";
+
+const DRAFT_READ_EVERY = 700;
+
+// The mods, read when the page opens, when one is changed, and again and again while a draft is being written.
+// A draft that cannot be used as it was just saved is shown as it was before, with what is wrong in `problem`.
+export function useMods(source, ready) {
+  const [got, setGot] = useState(null), good = useRef(new Map()), told = useRef(new Map());
+  const [broken, setBroken] = useState({}); // what a draft's own code ran into, by id: {check, words}
+  const read = useCallback(async () => { const now = await source.mods(); setGot((was) => (now.mods || !was || !was.mods ? kept(was, now) : was)); return now; }, [source]);
+  useEffect(() => { if (ready) read(); }, [ready, read]);
+  const writing = !!(got && got.mods && got.mods.some((m) => m.draft && (m.on || m.waits)));
+  useEffect(() => {
+    if (!writing) return undefined;
+    const timer = setInterval(() => { if (!document.hidden) read(); }, DRAFT_READ_EVERY);
+    return () => clearInterval(timer);
+  }, [writing, read]);
+
+  const list = useMemo(() => ((got && got.mods) || []).map((m) => {
+    const look = lookOf(m.look), wrong = m.problem || look.wrong || layoutWrong(m.layout, m.pane), now = { ...m, tokens: look.values, problem: wrong || null, saved: m.check };
+    if (!m.draft || !(m.on || m.waits)) return { ...now, on: m.on && !wrong };
+    if (!wrong && m.on) { good.current.set(m.id, now); return now; }
+    const was = good.current.get(m.id);
+    // What it newly wants is not given until it is allowed; until then it runs as it was.
+    return was ? { ...was, problem: now.problem, saved: m.check, waits: m.waits, new: m.new } : { ...now, on: false };
+  }), [got]);
+
+  // Tells whoever writes a draft how its newest save went, in a file beside it. Once for each save and answer.
+  const heard = useCallback((id, check, words) => setBroken((was) => ({ ...was, [id]: { check, words } })), []);
+  useEffect(() => {
+    for (const m of list.filter((d) => d.draft && (d.on || d.waits))) {
+      const ran = broken[m.id] && broken[m.id].check === m.saved ? broken[m.id].words : null;
+      const words = m.problem || (m.waits ? "It wants something new, and waits for the person to allow it on the page." : m.pane ? ran : "");
+      if (words === null || told.current.get(m.id) === m.saved + words) continue;
+      told.current.set(m.id, m.saved + words);
+      source.mod({ action: "problem", id: m.id, words });
+    }
+  }, [list, broken, source]);
+
+  const act = useCallback(async (what) => { const answer = await source.mod(what); await read(); return answer; }, [source, read]);
+  return useMemo(() => ({ list, broken, box: got && got.box, folder: got && got.folder, problem: got && got.problem, read, act, heard }), [list, broken, got, read, act, heard]);
+}

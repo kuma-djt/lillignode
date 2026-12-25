@@ -26,7 +26,7 @@ const Row = memo(({ agent, waits, helper, on, seen, choose, tip }) => {
 
 // The agents, on the left side or as tabs along the top. Folded or not, on the side each node stands in the
 // same place: only the names come and go.
-export const Rail = memo(({ agents, cards, layer, goHome, setUp, about, front, shown, choose, folded, fold, top, lift, plan, planned, waits }) => {
+export const Rail = memo(({ agents, cards, layer, goHome, setUp, about, openMods, locked, lock, front, shown, choose, folded, fold, top, lift, plan, planned, waits }) => {
   const projects = useMemo(() => crews(agents), [agents]);
   const [said, setSaid] = useState(null);
   const tip = useCallback((el, name, words) => {
@@ -56,6 +56,12 @@ export const Rail = memo(({ agents, cards, layer, goHome, setUp, about, front, s
         </button>
         <button type="button" className={"fold" + (layer && layer.about ? " on" : "")} aria-current={!!(layer && layer.about) || undefined} aria-label="About and turn off" title="The signs, notifications, and turning Lillignode off" onClick={() => { setSaid(null); about(); }}>
           <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true"><path d="M8 2v5M4.6 4.2a5 5 0 1 0 6.8 0" /></svg><span className="names">About, turn off</span>
+        </button>
+        <button type="button" className={"fold" + (layer && layer.mods ? " on" : "")} aria-current={!!(layer && layer.mods) || undefined} aria-label="Mods" title="Mods: change how this page looks and works" onClick={() => { setSaid(null); openMods(); }}>
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="2" y="2" width="5" height="5" rx="1" /><rect x="2" y="9" width="5" height="5" rx="1" /><rect x="9" y="9" width="5" height="5" rx="1" /><path d="M11.5 2v5M9 4.500h5" /></svg><span className="names">Mods</span>
+        </button>
+        <button type="button" className={"fold" + (locked ? " on" : "")} onClick={() => { setSaid(null); lock(); }} aria-pressed={locked} aria-label="Lock the layout" title={locked ? "Unlock the layout" : "Lock the layout: the panes stay where they are"}>
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="3" y="7" width="10" height="7" rx="1.5" /><path d={locked ? "M5.500 7V5a2.500 2.500 0 0 1 5 0v2" : "M5.500 7V4.500a2.500 2.500 0 0 1 4.800-1"} /></svg><span className="names">{locked ? "Unlock" : "Lock layout"}</span>
         </button>
         <button type="button" className="fold" onClick={() => { setSaid(null); lift(); }} aria-label={top ? "Move the agents to the side" : "Move the agents to the top"} title={top ? "Move the agents to the side" : "Move the agents to the top"}>
           <Icon d={top ? "M6 2.5v11" : "M1.75 6h12.5"} /><span className="names">{top ? "To the side" : "To the top"}</span>

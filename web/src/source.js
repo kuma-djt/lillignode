@@ -111,6 +111,10 @@ export function lillignode() {
     seat: (action, agent, words = "") => post("seat", { token: now.state.typing, id: String(agent.key), action, words }),
     // The tool servers each program has of its own, or {problem}. Runs each program's own list command.
     servers: () => ask("settings"),
+    // The mods here, and the word their frames are read under, or {problem}.
+    mods: () => ask("mods"),
+    // Turns a mod on or off, starts a draft, gets one: `action` says which (docs/page-interface.md).
+    mod: (what) => (now.state.typing ? post("mod", { token: now.state.typing, ...what }, 60000) : Promise.resolve({ outcome: "refused", words: "This page may not change anything here. \"page_can_type\" is off in Lillignode's settings." })),
     // Turns Lillignode off, every agent with it.
     off: (token) => post("off", { token, run: String(now.state.run) }),
     // Acts on a hand-off or a card for the user, by its id and check, and answers the same way.

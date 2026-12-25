@@ -373,6 +373,22 @@ button.thing-of:hover b,button.thing-of:hover .path{color:var(--copper)}
 .setup a{color:inherit}
 .top .home{left:var(--s2);top:0}
 
+/* A mod's pane: its frame fills it. The next version of a draft waits behind the one shown. */
+article:has(>.mod) .tools{margin-left:auto}
+.mod{position:relative;flex:1;min-height:0}
+.mod iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:var(--ground)}
+.mod .coming{visibility:hidden}
+.mod .stopped,.said{padding:var(--s2) var(--s4)}
+.pane>.notice{flex:none;padding:var(--s2) var(--s4) var(--s4);border-bottom:1px solid var(--line)}
+.notice ul{margin:var(--s2) 0;padding-left:var(--s4)}
+.one-mod>.notice{margin:0 var(--s4) var(--s4);padding:var(--s4);border-radius:var(--r-md);background:var(--surface-2)}
+.one-mod .choice{align-items:flex-start}
+.one-mod .choice .acts,.bar .acts{flex:none;flex-wrap:nowrap;align-items:center;margin:0}
+.maker select{height:30px;padding:0 var(--s2);border:0;border-radius:var(--r-sm);background:var(--sel);color:inherit;font:inherit}
+.maker option{background:var(--surface-float)}
+.locked .grip{visibility:hidden}
+.locked .pane header{cursor:default}
+
 /* A phone has room for one pane: the one in front. */
 @media (max-width:767px){
   .app:not(.top){--rail:56px}

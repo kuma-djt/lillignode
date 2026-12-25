@@ -7,8 +7,12 @@ const EMPTY = { text: "", files: [] };
 // What was typed or added and not sent, by agent, so that choosing another agent loses nothing.
 const drafts = new Map();
 let added = 0;
-// Words for an agent's message box, for the user to send.
-export const draftFor = (key, text) => drafts.set(key, { ...EMPTY, text });
+// Words for an agent's message box, for the user to send. They go under what is there already.
+export const draftFor = (key, text) => {
+  const d = drafts.get(key) || EMPTY;
+  drafts.set(key, { ...d, text: d.text ? d.text + "\n" + text : text });
+  dispatchEvent(new CustomEvent("drafted", { detail: key }));
+};
 
 const size = (n) => (n < 1024 ? n + " bytes" : n < 1048576 ? Math.round(n / 1024) + " KB" : (n / 1048576).toFixed(1) + " MB");
 const hasFiles = (e) => [...e.dataTransfer.types].includes("Files");
@@ -25,6 +29,11 @@ export function Message({ agent, source, canType, act, busy, said, agree, forget
   const mark = kindOf(agent).skill_mark;
   const why = !canType ? "This page cannot type to your agents: \"page_can_type\" is off in Lillignode's settings." : !agent.running ? agent.name + " has stopped, so nothing can be sent to it." : null;
 
+  useEffect(() => {
+    const read = (e) => { if (e.detail === agent.key) setDraft(drafts.get(agent.key)); };
+    addEventListener("drafted", read);
+    return () => removeEventListener("drafted", read);
+  }, [agent.key]);
   useLayoutEffect(() => { const b = box.current; b.style.height = "0"; b.style.height = Math.min(140, b.scrollHeight) + "px"; }, [text]);
   // Kept outside the box too: a file may still be on its way when another agent is chosen.
   const change = (part) => { const d = drafts.get(agent.key) || EMPTY; const next = { ...d, ...part(d) }; drafts.set(agent.key, next); setDraft(next); };
