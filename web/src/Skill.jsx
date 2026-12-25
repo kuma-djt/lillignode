@@ -169,4 +169,5 @@ export function Skill({ agent, id, how, source, close, changed }) {
 }
 
 // A skill's switch. It opens the card that says what would change; pressing it changes nothing.
-export const Flip = ({ name, off, press }) => <button type="button" className="switch" role="switch" aria-checked={!off} aria-label={name} title={`Turn ${name} ${off ? "on" : "off"}: shows the change first`} onClick={press}><i /></button>;
+export const Toggle = ({ name, on, title, press }) => <button type="button" className="switch" role="switch" aria-checked={on} aria-label={name} title={title} onClick={press}><i /></button>;
+export const Flip = ({ name, off, press }) => <Toggle name={name} on={!off} title={`Turn ${name} ${off ? "on" : "off"}: shows the change first`} press={press} />;

@@ -1,13 +1,17 @@
 import { DndContext, DragOverlay, KeyboardSensor, PointerSensor, useDraggable, useDroppable, useSensor, useSensors } from "@dnd-kit/core";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { About } from "./About.jsx";
+import { Away } from "./Away.jsx";
 import { Home } from "./Home.jsx";
-import { agentPanes, boxes, close, half, held, idOf, keepLayout, LEAST, leaves, makeRoom, MOST, MOST_PANES, PLAN, put, readLayout, setShare, showIn, sideAt, SIDES, withPlan } from "./layout.js";
+import { agentPanes, boxes, close, half, held, idOf, keepLayout, LEAST, leaves, makeRoom, MOST, MOST_PANES, PLAN, put, readLayout, renamed, setShare, showIn, sideAt, SIDES, withPlan } from "./layout.js";
 import { draftFor } from "./Message.jsx";
+import { tell } from "./notify.js";
 import { Pane, Tool } from "./Pane.jsx";
 import { Plan } from "./Plan.jsx";
-import { needing, progress } from "./progress.js";
+import { needing, progress, waiting } from "./progress.js";
 import { Rail } from "./Rail.jsx";
 import { Setup } from "./Setup.jsx";
+import { kept } from "./source.js";
 import { Node, progOf, stateOf, useKinds } from "./signs.jsx";
 
 const token = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
@@ -96,8 +100,9 @@ export function App({ source }) {
   const [layout, setLayout] = useState(first.layout);
   const [note, setNote] = useState(first.dropped ? "Your saved layout could not be read, so the panes are back in their first places. Your agents were not changed." : "");
   const [front, setFront] = useState(null);
-  // What stands over the panes: "home", or "setup" at a program.
+  // What stands over the panes: home, about, or the set-up screen at a program.
   const [chosenLayer, setOver] = useState(null);
+  const [off, setOff] = useState(false);
   const [drag, setDrag] = useState(null);
   const [to, setTo] = useState(null);
   const [size, setSize] = useState(null);
@@ -114,6 +119,11 @@ export function App({ source }) {
   const agents = state ? state.agents : [];
   const layer = state && (chosenLayer || (agents.length ? null : HOME));
   const byId = new Map(agents.map((a) => [idOf(a), a]));
+  // An agent renamed keeps its pane, and what is open in it: seen here, before anything is drawn without it.
+  const ids = useRef(new Map());
+  const moved = new Map(agents.filter((a) => ids.current.has(a.key) && ids.current.get(a.key) !== idOf(a)).map((a) => [ids.current.get(a.key), idOf(a)]));
+  ids.current = new Map(agents.map((a) => [a.key, idOf(a)]));
+  if (moved.size) { const next = { ...layout, tree: renamed(layout.tree, moved) }; keepLayout(next); setLayout(next); }
   // One agent's pane alone is never empty: it shows the agent in front in Lillignode's window until another is chosen.
   const lone = agentPanes(layout.tree), inFront = agents.find((a) => a.front) || agents[0];
   const stand = lone.length === 1 && !byId.has(lone[0].agent) && inFront ? idOf(inFront) : null;
@@ -121,6 +131,8 @@ export function App({ source }) {
   const strip = layout.planFolded && !PHONE.matches ? size : null;
   const { panes, dividers } = useMemo(() => boxes(tree, strip), [tree, strip]);
   const steps = useMemo(() => (state ? progress(state) : []), [state]);
+  const cards = useRef({});
+  cards.current = useMemo(() => (state ? kept(cards.current, waiting(state)) : {}), [state]);
   useLayoutEffect(() => {
     const read = () => setSize({ w: area.current.clientWidth, h: area.current.clientHeight }), seen = new ResizeObserver(read);
     read(); seen.observe(area.current);
@@ -190,6 +202,15 @@ export function App({ source }) {
   const foldPlan = useCallback(() => change({ planFolded: !now.current.layout.planFolded }), [change]);
   const goHome = useCallback(() => setOver(HOME), []);
   const setUp = useCallback((kind) => setOver({ setup: true, kind }), []);
+  const about = useCallback(() => setOver({ about: true }), []);
+  // Contact can be lost before the answer is heard, so it counts as off from the press until it is refused.
+  const turnOff = useCallback(async (token) => {
+    setOff(true);
+    const heard = await source.off(token);
+    if (heard.outcome === "refused" && source.get().lostAt === null) { setOff(false); return heard.words; }
+    return "";
+  }, [source]);
+  useEffect(() => { if (state) tell(state, cards.current, show); }, [state, show]);
   const leave = useCallback(() => setOver(null), []);
   const does = useMemo(() => ({
     room: (pane) => { const made = makeRoom(now.current.tree, pane); setFront(made.pane); change({ tree: made.tree }); },
@@ -277,10 +298,14 @@ export function App({ source }) {
       onDragStart={(e) => setDrag(dragged(e.active.id))} onDragOver={(e) => setTo(e.over ? e.over.id : null)}
       onDragEnd={(e) => drop(e, e.over && e.over.id)} onDragCancel={(e) => drop(e, null)}>
       <div className={"app" + (layout.folded ? " folded" : "") + (layout.top ? " top" : "")}>
-        <Rail agents={agents} layer={layer} goHome={goHome} setUp={setUp} front={layer ? null : at.agent} shown={shown} choose={choose} folded={layout.folded} fold={fold} top={layout.top} lift={lift} plan={plan} planned={PHONE.matches ? at.agent === PLAN : panes.some((p) => p.agent === PLAN)} waits={needing(steps)} />
+        <Rail agents={agents} cards={cards.current} layer={layer} goHome={goHome} setUp={setUp} about={about} front={layer ? null : at.agent} shown={shown} choose={choose} folded={layout.folded} fold={fold} top={layout.top} lift={lift} plan={plan} planned={PHONE.matches ? at.agent === PLAN : panes.some((p) => p.agent === PLAN)} waits={needing(steps)} />
         <main>
-          {lostAt !== null && <p className="bar" role="alert">Lost contact with Lillignode. This is what it last showed. Trying again every two seconds.</p>}
+          {lostAt !== null && off && <p className="bar" role="status">Lillignode is off. To start it again, run lillignode in a terminal.</p>}
+          {lostAt !== null && !off && <p className="bar" role="alert">Lost contact with Lillignode. This is what it last showed. Trying again every two seconds.</p>}
           {note && <p className="bar" role="status">{note}<button type="button" className="btn qui" onClick={() => setNote("")}>OK</button></p>}
+          {state && state.settings_problem && <p className="bar" role="status">Every setting is at its default, because the settings file was not used. {state.settings_problem}</p>}
+          <Away agents={agents} open={show} />
+          {layer && layer.about && <About source={source} state={state} lost={lostAt !== null} close={leave} off={turnOff} />}
           {layer === HOME && <Home source={source} state={state} lost={lostAt !== null} open={show} started={started} back={agents.length ? leave : null} setUp={setUp} />}
           {layer && layer.setup && <Setup key={layer.kind} source={source} state={state} lost={lostAt !== null} kind={layer.kind} open={show} close={leave} />}
           <div inert={!!layer} className={"area" + (many ? " many" : "")} ref={area}>
@@ -306,7 +331,7 @@ export function App({ source }) {
               }
               return (
                 <Held key={pane} pane={pane} box={box} front={pane === at.pane} keep={keep} focus={focus}>
-                  {(handle) => <Pane key={id} agent={agent} screen={screens[agent.key]} canType={!!state.typing && lostAt === null} source={source} handle={handle}
+                  {(handle) => <Pane key={agent.key} agent={agent} cards={cards.current[agent.key]} canHand={!!(state.handoffs && state.handoffs.token) && lostAt === null} screen={screens[agent.key]} canType={!!state.typing && lostAt === null} source={source} setUp={setUp} handle={handle}
                     pane={pane} many={many} canClose={agentPanes(tree).length > 1} canSplit={agentPanes(tree).length < MOST_PANES || panes.some((p) => p.agent === null)} does={does} />}
                 </Held>
               );

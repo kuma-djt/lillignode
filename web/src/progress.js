@@ -6,14 +6,29 @@ import { stateOf, WORD } from "./signs.jsx";
 
 export const forYou = (c) => c.to.trim().toLowerCase() === "you";
 const open = (c) => c.state === "waiting" || c.state === "not-sent";
+// Messages between agents that were stopped or paused wait together, behind one card or the user's own Pause.
+const talkHolds = (talk) => new Set((talk ? talk.talks : []).flatMap((t) => t.lines.filter((l) => l.held).map((l) => l.card)));
 const names = (said, a) => !!said && (said === a.label || said === a.name || said.startsWith(a.name + " ("));
-const agentIn = (agents, said) => agents.find((a) => a.label === said) || agents.find((a) => names(said, a));
+// Words the user changed still belong to the agent that wrote them first.
+const writer = (said) => said && said.replace(/, revised by you$/, "");
+const agentIn = (agents, from) => { const said = writer(from); return agents.find((a) => a.label === said) || agents.find((a) => names(said, a)); };
+
+// The cards that wait for the user, oldest first, by the key of the agent that raised them.
+export function waiting({ agents, handoffs, crew_talk: talk }) {
+  const out = {}, behind = talkHolds(talk);
+  for (const c of [...(handoffs ? handoffs.cards : [])].sort((a, b) => a.made_at - b.made_at)) {
+    const from = open(c) && !behind.has(c.id) && !(c.extra && c.extra.finished && !c.extra.finished.waits) && agentIn(agents, c.extra && c.extra.crew_talk ? c.extra.crew_talk.pair[0] : c.from);
+    if (from) (out[from.key] ||= []).push(c);
+  }
+  return out;
+}
 
 // Which of several hand-offs for one step says most about where it stands.
 const first = ["need", "start", "work", "idle"];
 
-export function progress({ agents, handoffs, plans = [] }) {
+export function progress({ agents, handoffs, plans = [], crew_talk: talk }) {
   const cards = [...(handoffs ? handoffs.cards : [])].sort((a, b) => a.made_at - b.made_at);
+  const behind = talkHolds(talk);
   const by = new Map(cards.map((c) => [c, agentIn(agents, c.from)]));
   const to = new Map(cards.map((c) => [c, forYou(c) ? null : agentIn(agents, c.sent_to || c.to_label) || agentIn(agents, c.to)]));
   const records = cards.filter((c) => c.extra && c.extra.finished && c.answer !== "send-back");
@@ -32,6 +47,7 @@ export function progress({ agents, handoffs, plans = [] }) {
   };
   const step = (c) => {
     const agent = to.get(c), it = { id: c.id, words: c.words, agent, at: c.made_at };
+    if (behind.has(c.id)) return { ...it, state: "start", word: "Held with the other messages" };
     if (open(c)) return { ...it, state: "need", word: "Waits for you", card: c };
     if (c.state !== "sent") return { ...it, state: "start", word: "Going" };
     if (!agent) return { ...it, ...standing(agent) };
@@ -40,7 +56,7 @@ export function progress({ agents, handoffs, plans = [] }) {
     const record = records.find((r) => by.get(r) === agent && r.made_at >= c.sent_at && !(next && r.made_at >= next.sent_at));
     if (record) {
       used.add(record);
-      return open(record) && record.extra.finished.waits ? { ...it, state: "need", word: "Check it", card: record } : { ...it, state: "done", word: "Done" };
+      return open(record) && record.extra.finished.waits ? { ...it, state: "need", word: "Check it", card: record } : { ...it, state: "done", word: "Done", record };
     }
     const state = stateOf(agent), answer = answers.find((r) => by.get(r) === agent && r.made_at >= c.sent_at);
     // An agent still at work may only have asked something, unless it was given something new since.
@@ -60,13 +76,14 @@ export function progress({ agents, handoffs, plans = [] }) {
       const it = { id: p.folder_path + ":" + s.words, words: s.words, at: p.at, agent: null, listed: true };
       const card = (id) => { const c = cards.find((o) => o.id === id); if (c) { named.add(c); used.add(c); } return c; };
       const record = card(s.record);
+      let told = record;
       const each = s.handed.map((h) => {
-        card(h.record);
+        told = card(h.record) || told;
         const c = card(h.card);
         return h.done ? { agent: agentIn(agents, h.to), state: "done" } : c ? step(c) : standing(agentIn(agents, h.to));
       });
       if (s.state === "dropped") return { ...it, state: "dropped", word: "Dropped" };
-      if (s.state === "done") return { ...it, agent: each.length ? each.at(-1).agent : by.get(record) || null, state: "done", word: "Done" };
+      if (s.state === "done") return { ...it, agent: each.length ? each.at(-1).agent : by.get(record) || null, state: "done", word: "Done", record: told };
       if (record && open(record)) return { ...it, agent: by.get(record), state: "need", word: "Check it", card: record };
       const one = first.map((state) => each.find((e) => e.state === state)).find(Boolean) || each.find((e) => e.state !== "done") || each[0];
       return one ? { ...one, ...it, agent: one.agent } : { ...it, state: "idle", word: "Still to come" };
@@ -74,10 +91,11 @@ export function progress({ agents, handoffs, plans = [] }) {
   }
   for (const c of handed) if (!named.has(c)) add(by.get(c), step(c));
   for (const c of cards) {
-    if (!forYou(c) || used.has(c)) continue;
+    // Work the user sent back is not finished: the step it was for is open again, and says where its agent stands.
+    if (!forYou(c) || used.has(c) || c.answer === "send-back") continue;
     const it = { id: c.id, words: c.words, agent: by.get(c), at: c.made_at }, record = c.extra && c.extra.finished;
     if (open(c) && !(record && !record.waits)) add(by.get(c), { ...it, state: "need", word: "Waits for you", card: c });
-    else if (c.answer || record) add(by.get(c), { ...it, state: "done", word: record ? "Done" : "Answered" });
+    else if (c.answer || record) add(by.get(c), { ...it, state: "done", word: record ? "Done" : "Answered", record: record && c });
   }
   const told = [...projects.values()].flat();
   for (const a of agents) {

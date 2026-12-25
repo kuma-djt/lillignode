@@ -62,6 +62,8 @@ const unused = (tree) => Math.max(...leaves(tree).map((l) => l.pane)) + 1;
 
 export const close = (tree, pane) => edit(tree, pane, () => null);
 export const showIn = (tree, pane, agent) => edit(tree, pane, (l) => ({ ...l, agent }));
+// The same panes, for agents whose id changed: `now` gives each new id by its old one.
+export const renamed = (tree, now) => leaves(tree).reduce((t, l) => (now.has(l.agent) ? showIn(t, l.pane, now.get(l.agent)) : t), tree);
 // Free room to the right of a pane, or the free room there already is.
 export function makeRoom(tree, pane) {
   const free = leaves(tree).find((l) => l.agent === null), room = { pane: unused(tree), agent: null };

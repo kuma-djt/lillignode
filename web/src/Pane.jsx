@@ -1,5 +1,8 @@
-import { memo, useState } from "react";
+import { memo, useCallback, useState } from "react";
+import { Card, plain, useHand } from "./Card.jsx";
+import { Edit } from "./Edit.jsx";
 import { Message } from "./Message.jsx";
+import { forYou } from "./progress.js";
 import { Drawn, modelWord, SIGN, stateOf, WORD } from "./signs.jsx";
 import { Screen } from "./Screen.jsx";
 
@@ -15,7 +18,23 @@ function Question({ agent, answer, busy }) {
         {q && q.context.length > 0 && <pre className="about">{q.context.join("\n")}</pre>}
         {q && q.certain
           ? <div className="acts">{q.choices.map((c) => <button key={c.key} type="button" disabled={busy} className={"btn " + (c.marked ? "pri" : "sec")} title={c.detail || undefined} onClick={() => answer({ answer: c.key, check: q.check })}>{c.label}</button>)}</div>
-          : <p className="quiet">Lillignode could not read its options with certainty. Answer it in its pane in Lillignode's window; nothing is typed there until you do.</p>}
+          : <p className="quiet">{q && q.about === "in-its-words" ? "It asked in its own words. Answer it with a message." : <>Lillignode could not read its options with certainty. Click its screen above and answer there.</>}</p>}
+        {q && q.certain && q.choices.some((c) => c.stops_asking) && <p className="quiet">{q.choices.filter((c) => c.stops_asking).map((c) => `"${c.label}" stops ${c.stops_asking === "always" ? "every later ask" : "asks until it restarts"}`).join(". ")}: {agent.name} then runs without you.</p>}
+      </div>
+    </section>
+  );
+}
+
+// What this agent raised and waits for the user: the oldest first, one at a time.
+function Waiting({ agent, cards, hand, can }) {
+  const [c] = cards, { act, busy, said } = useHand(hand, c.id);
+  return (
+    <section className="ask" aria-label={"Waiting for you from " + agent.name}>
+      <Drawn className="sign" svg={SIGN.need} />
+      <div className="waits">
+        <p className="asked">{forYou(c) ? plain(c.words).split("\n")[0] : `Send this to ${c.to_label || c.to}?`}{cards.length > 1 && <span className="quiet"> 1 of {cards.length}</span>}</p>
+        <Card key={c.id} card={c} act={act} busy={busy} can={can} titled={forYou(c)} />
+        {said && <p className="quiet" role="status">{said}</p>}
       </div>
     </section>
   );
@@ -29,10 +48,11 @@ export const Tool = ({ label, d, onClick }) => (
 );
 
 // One agent: who it is and how it stands, its screen, its question, and a message to it.
-export const Pane = memo(({ agent, screen, canType, source, handle, pane, many, canClose, canSplit, does }) => {
+export const Pane = memo(({ agent, cards, canHand, screen, canType, source, setUp, handle, pane, many, canClose, canSplit, does }) => {
   const [busy, setBusy] = useState(false);
   const [heard, setHeard] = useState(null);
-  const state = stateOf(agent);
+  const [editing, setEditing] = useState(false);
+  const state = stateOf(agent), perUse = /^API |api.?key/i.test(agent.plan || "");
   const act = async (what) => {
     setBusy(true);
     const answer = await source.send(agent.key, what);
@@ -40,6 +60,12 @@ export const Pane = memo(({ agent, screen, canType, source, handle, pane, many, 
     setHeard(answer);
     return answer;
   };
+  const type = useCallback(async (keys) => {
+    const answer = await source.send(agent.key, { keys });
+    if (answer.outcome !== "sent") setHeard({ words: answer.words });
+    return answer.outcome === "sent";
+  }, [source, agent.key]);
+  const say = useCallback((words) => setHeard({ words }), []);
   return (
     <>
       <header>
@@ -49,15 +75,18 @@ export const Pane = memo(({ agent, screen, canType, source, handle, pane, many, 
         <h1>{agent.name}</h1>
         <span className="quiet where">{agent.folder}</span>
         <span className="state"><Drawn className="sign" svg={SIGN[state]} />{WORD[state]}</span>
-        <span className="quiet model">{[agent.vendor && agent.kind_name, agent.model && modelWord(agent, false)].filter(Boolean).join(", ")}</span>
+        <button type="button" className="quiet model" title={perUse ? "Signed in with a key: every turn is charged, not covered by a plan" : "Its model, skills and tools"} onClick={() => setUp(agent.kind_name)}>{[agent.vendor && agent.kind_name, agent.model && modelWord(agent, false), perUse && "billed per use"].filter(Boolean).join(", ")}</button>
         <span className="tools">
+          {canType && <Tool label={"Edit " + agent.name} d="M10.5 3l2.5 2.5L5.5 13H3v-2.5z" onClick={() => setEditing(!editing)} />}
           {canSplit && <Tool label="Make room beside it" d="M2 3h12v10H2zM8 3v10" onClick={() => does.room(pane)} />}
           {many && <Tool label="Fill the window" d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13 3 9 7M3 13l4-4" onClick={() => does.fill(pane)} />}
           {canClose && <Tool label="Close this pane" d="M4 4l8 8M12 4l-8 8" onClick={() => does.close(pane)} />}
         </span>
       </header>
-      <Screen screen={screen} name={agent.name} />
+      <Screen screen={screen} name={agent.name} type={canType && agent.running ? type : null} say={say} />
+      {editing && canType && <Edit agent={agent} source={source} close={() => setEditing(false)} model={setUp} />}
       <Question agent={agent} answer={act} busy={busy || !canType} />
+      {cards && <Waiting agent={agent} cards={cards} hand={source.hand} can={canHand} />}
       {!agent.running && (
         <section className="ask" aria-label={agent.name + " has stopped"}>
           <Drawn className="sign" svg={SIGN[state]} />
@@ -68,6 +97,7 @@ export const Pane = memo(({ agent, screen, canType, source, handle, pane, many, 
           </div>
         </section>
       )}
+      {agent.running && agent.held && agent.held.length > 0 && <p className="held-for quiet">Goes with your next message: {agent.held.join(" ")}</p>}
       <Message agent={agent} source={source} canType={canType} act={act} busy={busy} said={busy ? "Sending." : heard ? heard.words : ""} agree={!busy && heard && heard.outcome === "ask"} forget={() => setHeard(null)} />
     </>
   );
