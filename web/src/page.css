@@ -67,6 +67,8 @@ section+section h2{margin-top:var(--s2)}
 .node.work .badge{display:none}
 .node.need{color:var(--ground)}
 .node.need .ring{background:var(--orange);border-color:var(--orange);animation:call var(--m-flash) var(--ease)}
+/* An agent's own mark keeps its colours, so on orange it stands on the page's ground, to be seen. */
+.node.need .shape{color:var(--text);background:var(--ground);border-radius:50%;padding:3px}
 @keyframes turn{to{rotate:1turn}}
 @keyframes call{from{scale:1.45}}
 .tip{position:fixed;z-index:5;translate:0 -50%;display:flex;gap:var(--s2);padding:var(--s1) var(--s3);border-radius:var(--r-sm);background:var(--surface-float);box-shadow:var(--depth-2);pointer-events:none;white-space:nowrap;color:var(--muted);animation:come var(--d-quick) var(--ease)}

@@ -87,7 +87,8 @@ pub struct Kind {
     pub saved_as: Option<AgentKind>,
     /// Its program's file name, without extension; empty for no program.
     pub command: &'static str,
-    /// The shape the page draws it with: never a product's logo.
+    /// The sign the page draws it with, by its name in `signs.js`: its maker's
+    /// mark, or a plain shape.
     pub shape: &'static str,
     pub vendor: Option<&'static str>,
     /// Whether it writes its turns in its own log, where its state is read
@@ -133,7 +134,7 @@ pub const CLAUDE_CODE: Kind = Kind {
     name: "Claude Code",
     saved_as: Some(AgentKind::ClaudeCode),
     command: "claude",
-    shape: "ring",
+    shape: "claudecode",
     vendor: Some("Anthropic"),
     logs_turns: false,
     questions: true,
@@ -163,7 +164,7 @@ pub const CODEX: Kind = Kind {
     name: "Codex",
     saved_as: Some(AgentKind::Codex),
     command: "codex",
-    shape: "hex",
+    shape: "codex",
     vendor: Some("OpenAI"),
     logs_turns: false,
     questions: true,
@@ -196,7 +197,7 @@ pub const GROK_BUILD: Kind = Kind {
     name: "Grok Build",
     saved_as: None,
     command: "grok",
-    shape: "prompt",
+    shape: "grok",
     vendor: Some("xAI"),
     logs_turns: true,
     questions: true,
@@ -228,7 +229,7 @@ pub const PI: Kind = Kind {
     name: "Pi",
     saved_as: None,
     command: "pi",
-    shape: "diamond",
+    shape: "pimark",
     // Its models come from whichever services the person signed in to.
     vendor: None,
     logs_turns: false,
@@ -255,7 +256,7 @@ pub const ANTIGRAVITY: Kind = Kind {
     name: "Antigravity",
     saved_as: None,
     command: "agy",
-    shape: "triangle",
+    shape: "antigravity",
     vendor: Some("Google"),
     logs_turns: false,
     questions: true,
@@ -287,7 +288,7 @@ pub const OPENCODE: Kind = Kind {
     name: "OpenCode",
     saved_as: None,
     command: "opencode",
-    shape: "square",
+    shape: "opencode",
     // Its models come from whichever services the person signed in to.
     vendor: None,
     logs_turns: false,
@@ -314,7 +315,7 @@ pub const COPILOT_CLI: Kind = Kind {
     name: "Copilot CLI",
     saved_as: None,
     command: "copilot",
-    shape: "pentagon",
+    shape: "copilot",
     vendor: Some("GitHub"),
     logs_turns: false,
     questions: true,
@@ -346,7 +347,7 @@ pub const QWEN_CODE: Kind = Kind {
     name: "Qwen Code",
     saved_as: None,
     command: "qwen",
-    shape: "star",
+    shape: "qwen",
     vendor: Some("Alibaba"),
     logs_turns: false,
     questions: true,
@@ -378,7 +379,7 @@ pub const KIMI_CODE: Kind = Kind {
     name: "Kimi Code",
     saved_as: None,
     command: "kimi",
-    shape: "moon",
+    shape: "kimi",
     vendor: Some("Moonshot AI"),
     logs_turns: false,
     questions: true,
@@ -772,6 +773,18 @@ pub mod tests {
             (cc["login"].as_str(), cc["banner"].as_bool(), cc["vendor"].as_str()),
             (Some("/login"), Some(true), Some("Anthropic"))
         );
+    }
+
+    /// A sign the page has no drawing for would leave a seat with no picture.
+    #[test]
+    fn every_kind_has_its_sign_drawn_and_each_makers_mark_is_named_as_theirs() {
+        let signs = include_str!("signs.js");
+        let marks = include_str!("../TRADEMARKS.md");
+        for kind in KINDS {
+            assert!(signs.contains(&format!("\n    {}: '<svg ", kind.shape)), "{}", kind.name);
+            assert!(marks.contains(&format!("\n| {} | ", kind.name)), "{}", kind.name);
+        }
+        assert!(signs.contains("\n    spark: '<svg "), "any other program's");
     }
 
     #[test]

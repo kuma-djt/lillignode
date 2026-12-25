@@ -24,3 +24,23 @@ The Apache License says the same in its section 6: it gives no permission to use
 A changed version you share should have its own name and its own art: replace the files in `assets/` and the `GNOME` drawing.
 
 To ask, open an issue on this repository.
+
+## Other makers' marks
+
+Beside each agent, Lillignode shows the mark of the program that agent runs, so you can tell at a glance which is which. These marks belong to their makers, not to Turnbow Analytics LLC, and the Apache License does not cover them. Showing one says only which program an agent is. It does not say its maker made, approves or sponsors Lillignode.
+
+| Agent | Maker |
+| --- | --- |
+| Claude Code | Anthropic |
+| Codex | OpenAI |
+| Grok Build | xAI |
+| Pi | Earendil Works |
+| Antigravity | Google |
+| OpenCode | Anomaly |
+| Copilot CLI | GitHub |
+| Qwen Code | Alibaba |
+| Kimi Code | Moonshot AI |
+
+The drawings are from [LobeHub Icons](https://github.com/lobehub/lobe-icons) 1.107.0, whose drawings are under the MIT licence, and are shown as drawn there: in the maker's colours where the mark has them, otherwise in the page's text colour. They are in `src/signs.js`.
+
+If a mark here is yours and you want it changed or taken out, open an issue on this repository. A changed version of Lillignode that you share carries these marks on the same terms: they stay their makers'.

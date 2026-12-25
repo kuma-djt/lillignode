@@ -3558,10 +3558,10 @@
       // Lillignode's own crew tools: allowed for this run only, where the agent can be told so.
       if (teams && teams.connector) {
         const prog = progOfRuns(a.runs) || progOfName(a.label);
-        if (prog === "ring" || prog === "hex") free.append(h("div", "rule", a.label + " Lillignode's crew tools (list_crew, propose_hand_off, raise_card, propose_agents, lay_out_steps), this run only: each makes nothing happen until you press a card's button"));
-        else if (prog === "prompt") own.append(h("div", "rule d", a.label + ": Lillignode's crew tools ask, as its own settings say (no way to allow them for one run)"));
+        if (prog === "claudecode" || prog === "codex") free.append(h("div", "rule", a.label + " Lillignode's crew tools (list_crew, propose_hand_off, raise_card, propose_agents, lay_out_steps), this run only: each makes nothing happen until you press a card's button"));
+        else if (prog === "grok") own.append(h("div", "rule d", a.label + ": Lillignode's crew tools ask, as its own settings say (no way to allow them for one run)"));
         // Claude Code's own background service runs it, not Lillignode, so it is given no seat key.
-        if (teams.untied === "claude-code" && prog === "ring") own.append(h("div", "rule d", a.label + ": its proposals are not tied to its seat, since it runs under Claude Code's own background service. They still wait for you"));
+        if (teams.untied === "claude-code" && prog === "claudecode") own.append(h("div", "rule d", a.label + ": its proposals are not tied to its seat, since it runs under Claude Code's own background service. They still wait for you"));
       }
     }
     if (free.children.length === 1) free.append(h("div", "rule d", "—"));
