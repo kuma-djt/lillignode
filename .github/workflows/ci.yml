@@ -69,6 +69,10 @@ jobs:
       - name: Format
         if: runner.os == 'Linux'
         run: cargo fmt --check
+      # The rest are taken out on Windows (browser-checks.yml).
+      - name: Each fix Windows has no check for, taken out, fails its check
+        if: runner.os == 'Linux'
+        run: node checks/gate.mjs breaks
       - name: Release build
         run: cargo build --release --all-targets --locked
       # Downloads the pinned package from Microsoft's Windows Terminal

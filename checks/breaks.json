@@ -342,5 +342,14 @@
     "with": "// from the press",
     "build": "cargo build --release --locked",
     "run": "node checks/page/next-check.mjs target/break off:"
+  },
+  {
+    "proves": "a_copied_skill_keeps_its_permission_to_run",
+    "system": "linux",
+    "file": "src/skill_files.rs",
+    "find": "if let Some(from) = from {",
+    "with": "if let Some(from) = from.filter(|_| false) {",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_copied_skill_keeps_its_permission_to_run"
   }
 ]

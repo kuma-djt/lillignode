@@ -78,9 +78,10 @@ const outOfDate = (b) => `${b.proves}: its line is not in ${b.file} exactly once
 
 // A check that cannot fail proves nothing. Each entry names a check, the one line its fix lives on, and
 // that line broken. The line is broken, the program is built, the check is run, and it must fail.
+// All are run on Windows, but for one with a "system" of its own, whose check exists only there.
 function breaks(only) {
   const wrong = [];
-  for (const b of json("breaks.json").filter((x) => !only || x.proves === only)) {
+  for (const b of json("breaks.json").filter((x) => (only ? x.proves === only : (x.system ?? "win32") === process.platform))) {
     const whole = read(b.file), text = unix(whole);
     if (!once(b, text)) { wrong.push(outOfDate(b)); continue; }
     writeFileSync(join(ROOT, b.file), text.replace(b.find, () => b.with));
