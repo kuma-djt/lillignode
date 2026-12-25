@@ -114,8 +114,8 @@
   {
     "proves": "standing_instructions_are_not_sent_again_to_one_still_running_nor_into_a_line_being_typed",
     "file": "src/engine.rs",
-    "find": "!e.begun() && !self.ws.gave_back(id)",
-    "with": "!e.begun()",
+    "find": "let words = if self.ws.gave_back(id) {",
+    "with": "let words = if false {",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib standing_instructions_are_not_sent_again_to_one_still_running_nor_into_a_line_being_typed"
   },
@@ -310,6 +310,14 @@
     "with": "                let _ = Self::take_back_names;",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib a_renamed_agent_kept_running_is_still_known_by_its_old_name_after_a_quit"
+  },
+  {
+    "proves": "a_first_message_not_sent_before_a_quit_is_sent_after_it_and_once",
+    "file": "src/engine.rs",
+    "find": "                e.first_message()\n",
+    "with": "                None\n",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_first_message_not_sent_before_a_quit_is_sent_after_it_and_once"
   },
   {
     "proves": "off:",

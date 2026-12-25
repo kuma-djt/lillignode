@@ -134,6 +134,11 @@ impl Entry {
         self.saved.other.get(INSTRUCTIONS).and_then(|v| v.as_str()).filter(|w| !w.trim().is_empty())
     }
 
+    /// The first message kept with it because it had not been sent yet.
+    pub fn first_message(&self) -> Option<&str> {
+        self.saved.other.get(FIRST_MESSAGE).and_then(|v| v.as_str())
+    }
+
     /// True for an agent Lillignode refused to start because of what its
     /// saved entry holds. Starting it again reads the same entry, so the
     /// key for that is not offered.
@@ -467,6 +472,9 @@ pub const INSTRUCTIONS: &str = "instructions";
 /// Where the record keeps the names a running agent had before, oldest
 /// first, until it is started again.
 const WAS_CALLED: &str = "was_called";
+/// Where the record keeps a first message that waits for its agent to be
+/// ready, until it is sent.
+const FIRST_MESSAGE: &str = "first_message";
 /// The longest standing instructions may be, in characters.
 pub const INSTRUCTIONS_MAX: usize = 4000;
 /// Where the record keeps when its program was last started (seconds since
@@ -1232,6 +1240,24 @@ impl<B: AgentBackend> Workspace<B> {
                 .insert(INSTRUCTIONS.into(), serde_json::Value::String(words.trim().to_string()));
         }
         Ok(())
+    }
+
+    /// Keeps with each agent's saved record the first message that waits for
+    /// it, by agent, and no other. True when a record changed.
+    pub fn keep_first_messages(&mut self, waiting: &[(AgentKey, &str)]) -> bool {
+        let mut changed = false;
+        for e in &mut self.entries {
+            let words = waiting.iter().find(|(a, _)| *a == e.key).map(|(_, w)| *w);
+            if e.first_message() == words {
+                continue;
+            }
+            match words {
+                Some(w) => e.saved.other.insert(FIRST_MESSAGE.into(), w.into()),
+                None => e.saved.other.remove(FIRST_MESSAGE),
+            };
+            changed = true;
+        }
+        changed
     }
 
     /// Marks an agent as a helper of another, by that one's name, or as no
