@@ -407,14 +407,15 @@ const checks = {
   async back() {
     const got = [];
     const before = errors.length;
-    for (const [how, reply] of [["missing", { status: 404, body: "" }], ["stops", { contentType: "text/javascript", body: "throw new Error('made to stop')" }]]) {
-      const p = await open(undefined, (q) => q.route("**/react.js", (r) => r.fulfill(reply)));
+    // A file that is lost once: the page gone back to asks for its own.
+    for (const [how, file, reply] of [["missing", "react.js", { status: 404, body: "" }], ["stops", "react.js", { contentType: "text/javascript", body: "throw new Error('made to stop')" }], ["styles", "tokens.css", null]]) {
+      const p = await open(undefined, (q) => q.route("**/" + file, (r) => (reply ? r.fulfill(reply) : r.abort()), { times: 1 }));
       await p.waitForSelector("#went-back");
       got.push([how, new URL(p.url()).pathname.endsWith("/next"), await p.locator("#went-back").innerText()]);
       await p.context().close();
     }
     errors.length = before; // those were made on purpose
-    return [got.every(([, there]) => there) && /did not load/.test(got[0][2]) && /made to stop/.test(got[1][2]), got.map((g) => g[2].replace(/\n/g, " ")).join(" | ")];
+    return [got.every(([, there]) => there) && /did not load/.test(got[0][2]) && /made to stop/.test(got[1][2]) && /tokens.css did not load/.test(got[2][2]), got.map((g) => g[2].replace(/\n/g, " ")).join(" | ")];
   },
   // An agent dragged out of the list opens beside the one in front, and both screens go on being read.
   async beside() {
