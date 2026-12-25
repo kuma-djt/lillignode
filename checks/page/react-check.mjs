@@ -1000,8 +1000,9 @@ const checks = {
     const folder = at("state", "mods", "presser"); mkdirSync(folder, { recursive: true });
     writeFileSync(join(folder, "mod.json"), JSON.stringify({ name: "Presser", reads: ["agents", "cards"], asks: ["draft", "answer"] }));
     writeFileSync(join(folder, "mod.js"), `const { on, el, draft, open, answer } = lillignode; on((s) => { const w = s.agents.find((a) => a.name === "writer"), c = s.cards.find((x) => x.words.includes("PRESSED"));
-      document.getElementById("mod").replaceChildren(el("button", { onclick: () => { draft(w.key, "FROM A MOD"); draft(w.key, "TWICE"); } }, "Words"), el("button", { onclick: () => open(w.key) }, "Open"), c ? el("button", { onclick: () => answer(c.id, "dismiss") }, "Answer") : "no card"); });`);
+      document.getElementById("mod").replaceChildren(el("button", { onclick: () => { draft(w.key, "FROM A MOD"); draft(w.key, "TWICE"); } }, "Words"), el("button", { onclick: () => open(w.key) }, "Open"), c ? el("button", { onclick: () => { answer(c.id, "dismiss"); answer(s.cards.find((x) => x.words.includes("SECOND")).id, "dismiss"); } }, "Answer") : "no card"); });`);
     handOff("log", "writer", "Do: PRESSED.\nReport: done.");
+    handOff("planner", "writer", "Do: SECOND.\nReport: done.");
     const p = await open(); await ready(p); await p.click('.foot [aria-label="Mods"]'); await p.locator('[data-mod="presser"] [role=switch]').click(); await p.click("text=Turn it on"); await p.click("text=Done");
     const inside = p.frameLocator(".mod iframe").locator("#mod"); await inside.getByText("Answer").waitFor();
     // It did not say that it opens agents, so that press does nothing.
