@@ -26,6 +26,18 @@ export function refusal(pr, gate, settings, agreed) {
   return "";
 }
 
+// Checks that never began: GitHub gives up when it has no machine free, most often a Mac, and calls
+// the check cancelled. That says nothing about the change, and only running it again will.
+export function neverStarted(jobs) {
+  return jobs.filter((job) => job.conclusion === "cancelled" && !job.steps.length);
+}
+
+function cancelledJobs(sha) {
+  const runs = JSON.parse(run("gh", ["api", `repos/${REPO}/commits/${sha}/check-runs?per_page=100`]).stdout).check_runs;
+  return runs.filter((r) => r.conclusion === "cancelled" && r.app.slug === "github-actions")
+    .map((r) => JSON.parse(run("gh", ["api", `repos/${REPO}/actions/jobs/${r.id}`]).stdout));
+}
+
 function run(command, args, options = {}) {
   const ran = spawnSync(command, args, { encoding: "utf8", stdio: ["ignore", "pipe", "inherit"], ...options });
   if (ran.error) throw ran.error;
@@ -43,7 +55,15 @@ function main([number, flag]) {
   const gate = run("sh", [fileURLToPath(new URL("kitchen.sh", import.meta.url)), "--ready", number, "--repo", REPO], { stdio: "inherit" }).status;
   const settings = readFileSync(new URL("../gate.toml", import.meta.url), "utf8").replaceAll("\r\n", "\n");
   const why = refusal(pr, gate, settings, flag === "--owner-agreed");
-  if (why) { console.error(`Pull request ${number} was not merged. ${why}`); return 1; }
+  if (why) {
+    console.error(`Pull request ${number} was not merged. ${why}`);
+    if (gate === 1) {
+      for (const job of neverStarted(cancelledJobs(pr.head.sha))) {
+        console.error(`"${job.name}" never started: GitHub had no machine for it. Nothing is wrong in the change. Run it again:\n  gh api -X POST repos/${REPO}/actions/jobs/${job.id}/rerun`);
+      }
+    }
+    return 1;
+  }
   // Refused by git itself if the branch has moved on since: then the pull request takes it in first.
   if (run("git", ["push", "origin", `${pr.head.sha}:refs/heads/${pr.base.ref}`]).status !== 0) {
     console.error(`Pull request ${number} was not merged: ${pr.base.ref} did not take the commit. Merge ${pr.base.ref} into its branch and let the checks run again.`);

@@ -4,7 +4,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { releaseWrong, wordsWrong } from "./gate.mjs";
-import { refusal } from "./merge.mjs";
+import { neverStarted, refusal } from "./merge.mjs";
 
 const SAFE = '[kitchen]\nversion = 1\nautonomy = "merge-safe"\n';
 const ours = { full_name: "kuma-djt/lillignode" };
@@ -33,6 +33,15 @@ test("a pull request from another repository, or a deleted one, never merges her
 
 test("nothing merges by itself when gate.toml leaves it to the owner", () => {
   assert.match(refusal(pr(), 0, SAFE.replace("merge-safe", "drive"), false), /owner merges everything/);
+});
+
+test("a check GitHub had no machine for is told apart from one that failed or was stopped", () => {
+  const jobs = [
+    { id: 1, conclusion: "cancelled", steps: [] },
+    { id: 2, conclusion: "cancelled", steps: [{ name: "Build everything" }] },
+    { id: 3, conclusion: "failure", steps: [{ name: "Build everything" }] },
+  ];
+  assert.deepEqual(neverStarted(jobs).map((job) => job.id), [1]);
 });
 
 const signed = "Fix it\n\nSigned-off-by: A Person <a@example.com>";

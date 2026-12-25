@@ -350,5 +350,13 @@
     "with": "if (false) return",
     "build": "node --check checks/gate.mjs",
     "run": "node --test --test-name-pattern=\"a release needs a new version and finished notes\" checks/gate.test.mjs"
+  },
+  {
+    "proves": "a check GitHub had no machine for is told apart from one that failed or was stopped",
+    "file": "checks/merge.mjs",
+    "find": " && !job.steps.length);",
+    "with": ");",
+    "build": "node --check checks/merge.mjs",
+    "run": "node --test --test-name-pattern=\"a check GitHub had no machine for is told apart from one that failed or was stopped\" checks/gate.test.mjs"
   }
 ]
