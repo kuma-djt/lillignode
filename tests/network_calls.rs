@@ -15,6 +15,7 @@ const CALLS: &[&str] = &[
     "UdpSocket",
     "to_socket_addrs",
     "ToSocketAddrs",
+    "Command::new(\"curl\")",
 ];
 
 /// Crates for web requests: none is allowed.

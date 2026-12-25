@@ -1,0 +1,634 @@
+//! Mods: a person's own panes, looks and layouts for the React page.
+//!
+//! A mod is a folder of plain files under `mods` in the folder Lillignode
+//! saves in: `mod.json` says what it is and what it wants, `mod.js` and
+//! `mod.css` draw its pane. A draft, one still being written, is the same
+//! under `mods/drafts`. `docs/mods.md` says how one is written.
+//!
+//! What keeps a mod to its word is not this file. Its code runs in a frame
+//! of its own (`document`, under `POLICY`): it has no address of the page's,
+//! can reach none, and has only what the page hands it. This file says
+//! which mods there are, whether each one is on, and what the person agreed
+//! to. One whose files changed, or that wants more than was agreed, is off
+//! until the person has read what is new.
+//!
+//! Nothing here goes to the network but `shelf` and `get`, and only when the
+//! person asks. Nothing is deleted: a mod taken out is moved to
+//! `mods/removed`.
+
+use std::collections::BTreeMap;
+use std::io::Read as _;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::sync::Mutex;
+
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+const FOLDER: &str = "mods";
+const DRAFTS: &str = "drafts";
+const REMOVED: &str = "removed";
+/// Which mods are on, and what the person agreed to for each.
+const RECORD: &str = "mods.json";
+/// Where the page writes what is wrong with a draft, for the agent writing it.
+const PROBLEM: &str = "problem.txt";
+
+/// The most of one file that is read.
+const MOST_BYTES: u64 = 512 * 1024;
+
+/// Where the mods anyone may get are kept.
+const SHELF: &str = "https://raw.githubusercontent.com/kuma-djt/lillignode-mods/main/";
+
+/// Everything a mod may want, by the names `mod.json` uses.
+const READS: &[&str] = &["agents", "cards", "plan"];
+const ASKS: &[&str] = &["open", "draft", "answer"];
+
+/// What the browser may do with a mod's frame: run what is written in it,
+/// and nothing else. `sandbox` gives it no address of its own, so it is a
+/// stranger to the page around it wherever it is opened. The last two take
+/// text that a browser would run as a page of its own: a frame made from
+/// text would have the peer connections `mod-box.js` takes away, which no
+/// policy stops and which can carry words out.
+pub const POLICY: &str = "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; \
+                          img-src data:; base-uri 'none'; form-action 'none'; frame-ancestors 'self'; \
+                          sandbox allow-scripts; require-trusted-types-for 'script'; trusted-types 'none'";
+
+const GUIDE: &str = include_str!("../docs/mods.md");
+const BOX_JS: &str = include_str!("mod-box.js");
+const BOX_CSS: &str = include_str!("mod-box.css");
+const TOKENS_CSS: &str = include_str!("tokens.css");
+const FIRST_JS: &str = include_str!("mod-first.js");
+
+/// `mod.json`.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default, deny_unknown_fields)]
+struct Manifest {
+    name: String,
+    about: String,
+    version: String,
+    by: String,
+    reads: Vec<String>,
+    asks: Vec<String>,
+    #[serde(skip_serializing_if = "Value::is_null")]
+    look: Value,
+    #[serde(skip_serializing_if = "Value::is_null")]
+    layout: Value,
+}
+
+impl Manifest {
+    /// Everything it wants, as one list of "read agents", "ask open".
+    fn wants(&self) -> Vec<String> {
+        let named =
+            |verb: &str, list: &[String]| list.iter().map(|w| format!("{verb} {w}")).collect::<Vec<_>>();
+        [named("read", &self.reads), named("ask", &self.asks)].concat()
+    }
+
+    fn problem(&self) -> Option<String> {
+        let unknown =
+            |list: &[String], known: &[&str]| list.iter().find(|w| !known.contains(&w.as_str())).cloned();
+        if self.name.trim().is_empty() || self.name.chars().count() > 40 {
+            return Some("\"name\" must be 1 to 40 characters.".into());
+        }
+        if let Some(word) = unknown(&self.reads, READS) {
+            return Some(format!("\"reads\" names \"{word}\". It takes {}.", READS.join(", ")));
+        }
+        if let Some(word) = unknown(&self.asks, ASKS) {
+            return Some(format!("\"asks\" names \"{word}\". It takes {}.", ASKS.join(", ")));
+        }
+        None
+    }
+}
+
+/// What the person agreed to for one mod.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+struct Agreed {
+    on: bool,
+    /// What it could do when it was turned on.
+    wants: Vec<String>,
+    /// Its files as they were then. Not looked at for a draft, which changes
+    /// at every save.
+    check: String,
+}
+
+/// One mod as its folder has it now.
+struct Found {
+    manifest: Manifest,
+    js: Option<String>,
+    css: String,
+    check: String,
+    problem: Option<String>,
+}
+
+pub struct Mods {
+    folder: PathBuf,
+    /// The first part of the address mods' frames are read under. It is not
+    /// the page's word, which a mod must never learn: with this one a
+    /// request gets a mod's own files and nothing else.
+    word: String,
+    shelf: String,
+    /// One change to the record at a time.
+    changing: Mutex<()>,
+}
+
+/// Whether `name` can be a mod's folder: small letters, digits and single
+/// hyphens, so that it is one plain name on every system.
+fn is_a_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 40
+        && name.split('-').all(|part| {
+            !part.is_empty() && part.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        })
+        && ![DRAFTS, REMOVED, "con", "nul", "prn", "aux"].contains(&name)
+}
+
+/// A mod's own file, if it has one: a plain file, read no further than
+/// `MOST_BYTES`. A link is not followed.
+fn own_file(folder: &Path, name: &str) -> Result<Option<String>, String> {
+    let path = folder.join(name);
+    let Ok(about) = std::fs::symlink_metadata(&path) else { return Ok(None) };
+    if !about.is_file() {
+        return Err(format!("{name} is not a plain file."));
+    }
+    if about.len() > MOST_BYTES {
+        return Err(format!("{name} is over {} KB.", MOST_BYTES / 1024));
+    }
+    std::fs::read_to_string(&path).map(Some).map_err(|e| format!("{name} could not be read ({e})."))
+}
+
+fn read_mod(folder: &Path) -> Found {
+    let mut found = Found {
+        manifest: Manifest::default(),
+        js: None,
+        css: String::new(),
+        check: String::new(),
+        problem: None,
+    };
+    let mut wrong = |why: String| found.problem = found.problem.take().or(Some(why));
+    let mut read = |name: &str| {
+        own_file(folder, name).unwrap_or_else(|why| {
+            wrong(why);
+            None
+        })
+    };
+    let (text, js, css) = (read("mod.json"), read("mod.js"), read("mod.css").unwrap_or_default());
+    match text.as_deref().map(serde_json::from_str::<Manifest>) {
+        None => wrong("It has no mod.json.".into()),
+        Some(Err(why)) => wrong(format!("mod.json could not be read: {why}.")),
+        Some(Ok(manifest)) => {
+            if let Some(why) = manifest.problem() {
+                wrong(why);
+            } else if js.is_none() && manifest.look.is_null() && manifest.layout.is_null() {
+                wrong("It has no mod.js, no \"look\" and no \"layout\", so there is nothing to show.".into());
+            }
+            found.manifest = manifest;
+        }
+    }
+    found.check = crate::skill_files::sum((&text, &js, &css));
+    (found.js, found.css) = (js, css);
+    found
+}
+
+impl Mods {
+    /// The mods kept under `folder`. `word` is a word nobody has been told.
+    pub fn new(folder: &Path, word: String) -> Self {
+        // Only a copy of the shelf on this machine may stand in for it: the checks have one.
+        let stand_in =
+            std::env::var("LILLIGNODE_MOD_SHELF").ok().filter(|at| at.starts_with("http://127.0.0.1:"));
+        Mods {
+            folder: folder.to_path_buf(),
+            word,
+            shelf: stand_in.unwrap_or_else(|| SHELF.to_string()),
+            changing: Mutex::new(()),
+        }
+    }
+
+    pub fn word(&self) -> &str {
+        &self.word
+    }
+
+    /// Where a mod is, by its id: its folder's name, after "drafts/" for a draft.
+    fn place(&self, id: &str) -> Option<PathBuf> {
+        let name = id.strip_prefix("drafts/").unwrap_or(id);
+        is_a_name(name).then(|| {
+            let mods = self.folder.join(FOLDER);
+            if id == name {
+                mods.join(name)
+            } else {
+                mods.join(DRAFTS).join(name)
+            }
+        })
+    }
+
+    fn here(&self, id: &str) -> Result<PathBuf, String> {
+        self.place(id).filter(|at| at.is_dir()).ok_or_else(|| format!("There is no mod named \"{id}\" here."))
+    }
+
+    fn record(&self) -> BTreeMap<String, Agreed> {
+        let text = std::fs::read_to_string(self.folder.join(RECORD)).unwrap_or_default();
+        serde_json::from_str(&text).unwrap_or_default()
+    }
+
+    fn change(&self, with: impl FnOnce(&mut BTreeMap<String, Agreed>)) -> Result<(), String> {
+        let _one = self.changing.lock().unwrap_or_else(|p| p.into_inner());
+        let mut record = self.record();
+        with(&mut record);
+        let text = serde_json::to_string_pretty(&record).map_err(|e| e.to_string())?;
+        crate::private::write_whole(&self.folder, RECORD, &text)
+            .map_err(|e| format!("Which mods are on could not be saved ({e}). Nothing was changed."))
+    }
+
+    fn ids(&self) -> Vec<String> {
+        let names = |folder: PathBuf, before: &str| {
+            let mut names: Vec<String> = std::fs::read_dir(folder)
+                .into_iter()
+                .flatten()
+                .flatten()
+                .filter(|entry| entry.file_type().is_ok_and(|kind| kind.is_dir()))
+                .filter_map(|entry| entry.file_name().into_string().ok())
+                .filter(|name| is_a_name(name))
+                .map(|name| format!("{before}{name}"))
+                .collect();
+            names.sort();
+            names
+        };
+        let mods = self.folder.join(FOLDER);
+        [names(mods.clone(), ""), names(mods.join(DRAFTS), "drafts/")].concat()
+    }
+
+    /// Every mod here, as the page and the terminal show them.
+    pub fn list(&self) -> Value {
+        let record = self.record();
+        let one = |id: String| {
+            let found = read_mod(&self.place(&id).unwrap_or_default());
+            let agreed = record.get(&id).cloned().unwrap_or_default();
+            let (m, draft) = (&found.manifest, id.starts_with("drafts/"));
+            let wants = m.wants();
+            let new: Vec<&String> = wants.iter().filter(|w| !agreed.wants.contains(w)).collect();
+            let changed = agreed.on && !draft && agreed.check != found.check;
+            let waits = changed || (agreed.on && !new.is_empty());
+            json!({
+                "id": id, "draft": draft, "name": m.name, "about": m.about, "version": m.version, "by": m.by,
+                "wants": wants, "new": new, "pane": found.js.is_some(), "look": m.look, "layout": m.layout,
+                "check": found.check, "problem": found.problem,
+                // Turned on, and off until the person has read what is new.
+                "waits": waits,
+                // A draft that cannot be read at this save stays on: the page keeps showing the one before.
+                "on": agreed.on && !waits && (draft || found.problem.is_none()),
+            })
+        };
+        json!({
+            "box": self.word,
+            "folder": crate::agent_settings::shown_path(&self.folder.join(FOLDER)),
+            "mods": self.ids().into_iter().map(one).collect::<Vec<_>>(),
+        })
+    }
+
+    /// The document a mod's frame holds, or None where it has no pane. What
+    /// the frame may do is the page's answer's to say (`POLICY`).
+    pub fn document(&self, id: &str) -> Option<String> {
+        let found = read_mod(&self.here(id).ok()?);
+        let js = found.js?;
+        // Nothing written in a file ends the tag it stands in.
+        let shut = |text: &str, tag: &str| {
+            let mut out = text.replace("<!--", "<\\!--");
+            for (at, _) in text.to_ascii_lowercase().match_indices(&format!("</{tag}")).collect::<Vec<_>>() {
+                let end = at + 2 + tag.len();
+                out = out.replace(&text[at..end], &format!("<\\/{}", &text[at + 2..end]));
+            }
+            out
+        };
+        let head = format!(
+            "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><title>A mod</title>\
+             <style>{TOKENS_CSS}{BOX_CSS}</style><style>{}</style><body><div id=\"mod\"></div>",
+            shut(&found.css, "style"),
+        );
+        // Where mod.js starts, so that a mistake in it is told by its own line.
+        let before = head.lines().count() + BOX_JS.lines().count() - 1;
+        let js = shut(&js, "script");
+        Some(format!(
+            "{head}<script data-before=\"{before}\">{BOX_JS}</script><script>{js}</script></body></html>"
+        ))
+    }
+
+    /// What the page or the terminal asks for, by its `action`. Answers what
+    /// came of it as {outcome, words}, with what else was asked for.
+    pub fn act(&self, ask: &Value) -> Value {
+        let said = |name: &str| ask[name].as_str().unwrap_or("");
+        let id = said("id");
+        let done = match said("action") {
+            "on" => self.turn_on(id, said("check")),
+            "off" => self
+                .change(|record| {
+                    if let Some(agreed) = record.get_mut(id) {
+                        agreed.on = false
+                    }
+                })
+                .map(|()| json!({ "words": "Turned off." })),
+            "make" => self.make(id),
+            "keep" => self.keep(id),
+            "remove" => self.remove(id),
+            "problem" => self.tell_writer(id, said("words")),
+            "shelf" => self.on_the_shelf().map(|mods| json!({ "words": "", "shelf": mods })),
+            "get" => self.get(id).map(|words| json!({ "words": words })),
+            _ => Err("That is not something Lillignode does with a mod.".into()),
+        };
+        match done {
+            Ok(mut answer) => {
+                answer["outcome"] = json!("sent");
+                answer
+            }
+            Err(why) => json!({ "outcome": "refused", "words": why }),
+        }
+    }
+
+    /// Turns a mod on, as the person was shown it: `check` is what the notice was read from.
+    fn turn_on(&self, id: &str, check: &str) -> Result<Value, String> {
+        let found = read_mod(&self.here(id)?);
+        if found.check != check {
+            return Err("It has changed since you read what it wants. Read it again, then turn it on.".into());
+        }
+        if let Some(why) = found.problem {
+            return Err(format!("It cannot be turned on. {why}"));
+        }
+        let agreed = Agreed { on: true, wants: found.manifest.wants(), check: found.check };
+        self.change(|record| {
+            record.insert(id.to_string(), agreed);
+        })?;
+        Ok(json!({ "words": "Turned on." }))
+    }
+
+    /// Starts a draft: a folder with a small mod that works and the guide to
+    /// writing one, for the agent that will write it. It is on at once: what
+    /// it wants is what Lillignode itself put there.
+    fn make(&self, name: &str) -> Result<Value, String> {
+        if !is_a_name(name) {
+            return Err("A mod's name is small letters, digits and hyphens, 40 at most.".into());
+        }
+        let id = format!("drafts/{name}");
+        let at = self.place(&id).ok_or("That name cannot be used.")?;
+        if at.exists() || self.place(name).is_some_and(|kept| kept.exists()) {
+            return Err(format!("There is already a mod named \"{name}\". Nothing was changed."));
+        }
+        let manifest = Manifest {
+            name: name.replace('-', " "),
+            about: "A new mod.".into(),
+            version: "0.1.0".into(),
+            reads: vec!["agents".into()],
+            ..Default::default()
+        };
+        let text = serde_json::to_string_pretty(&manifest).map_err(|e| e.to_string())? + "\n";
+        let made = std::fs::create_dir_all(&at).and_then(|()| {
+            // Each program reads its own name for the same guide.
+            for (file, text) in [
+                ("mod.json", text.as_str()),
+                ("mod.js", FIRST_JS),
+                ("AGENTS.md", GUIDE),
+                ("CLAUDE.md", "@AGENTS.md\n"),
+            ] {
+                std::fs::write(at.join(file), text)?;
+            }
+            Ok(())
+        });
+        made.map_err(|e| format!("Its folder could not be made ({e})."))?;
+        let mut answer = self.turn_on(&id, &read_mod(&at).check)?;
+        answer["id"] = json!(id);
+        answer["folder"] = json!(crate::agent_settings::shown_path(&at));
+        Ok(answer)
+    }
+
+    /// Keeps a draft: it is no longer changed by a save.
+    fn keep(&self, id: &str) -> Result<Value, String> {
+        let name = id.strip_prefix("drafts/").ok_or("Only a draft can be kept.")?;
+        let (from, to) = (self.here(id)?, self.place(name).ok_or("That name cannot be used.")?);
+        let found = read_mod(&from);
+        if let Some(why) = found.problem {
+            return Err(format!("It stays a draft, because it cannot be read as it is. {why}"));
+        }
+        if to.exists() {
+            return Err(format!("There is already a mod named \"{name}\", so this one stays a draft."));
+        }
+        std::fs::rename(&from, &to).map_err(|e| format!("It could not be moved out of drafts ({e})."))?;
+        self.change(|record| {
+            let agreed = record.remove(id).unwrap_or_default();
+            record.insert(name.to_string(), Agreed { check: found.check, ..agreed });
+        })?;
+        Ok(
+            json!({ "words": "Kept. A change to its files now turns it off until you have looked.", "id": name }),
+        )
+    }
+
+    /// Moves a mod's folder to `mods/removed`, under a name that is free there.
+    fn set_aside(&self, at: &Path) -> Result<PathBuf, String> {
+        let removed = self.folder.join(FOLDER).join(REMOVED);
+        let name = at.file_name().unwrap_or_default().to_string_lossy().into_owned();
+        let free = (1..).map(|n| removed.join(format!("{name}-{n}"))).find(|to| !to.exists());
+        let to = free.ok_or("There is no room for it.")?;
+        std::fs::create_dir_all(&removed)
+            .and_then(|()| std::fs::rename(at, &to))
+            .map_err(|e| format!("Its folder could not be moved ({e}). Nothing was changed."))?;
+        Ok(to)
+    }
+
+    fn remove(&self, id: &str) -> Result<Value, String> {
+        let to = self.set_aside(&self.here(id)?)?;
+        self.change(|record| {
+            record.remove(id);
+        })?;
+        Ok(
+            json!({ "words": format!("Taken out. Its files are in {}.", crate::agent_settings::shown_path(&to)) }),
+        )
+    }
+
+    /// Writes what went wrong with a draft where the agent writing it looks. Empty: nothing did.
+    fn tell_writer(&self, id: &str, words: &str) -> Result<Value, String> {
+        if !id.starts_with("drafts/") {
+            return Err("Only a draft is told what went wrong.".into());
+        }
+        let words: String = words.chars().filter(|c| *c == '\n' || !c.is_control()).take(2000).collect();
+        crate::private::write_whole(
+            &self.here(id)?,
+            PROBLEM,
+            if words.is_empty() { "None.\n" } else { &words },
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(json!({ "words": "" }))
+    }
+
+    /// One file from the shelf, with the system's own `curl`.
+    fn fetch(&self, path: &str) -> Result<String, String> {
+        let mut run = Command::new("curl");
+        crate::private::not_from_here(&mut run)
+            .args(["-fsS", "--proto", if self.shelf == SHELF { "=https" } else { "=http" }])
+            .args(["--max-time", "20", "--max-filesize"])
+            .arg(MOST_BYTES.to_string())
+            .arg(format!("{}{path}", self.shelf))
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null());
+        #[cfg(windows)]
+        std::os::windows::process::CommandExt::creation_flags(&mut run, 0x0800_0000);
+        let mut child = run.spawn().map_err(|e| format!("curl, which gets mods, could not be run ({e})."))?;
+        let mut text = Vec::new();
+        let read = child.stdout.take().map(|out| out.take(MOST_BYTES + 1).read_to_end(&mut text));
+        let ended = child.wait();
+        if !matches!(read, Some(Ok(n)) if n as u64 <= MOST_BYTES) || !ended.is_ok_and(|s| s.success()) {
+            return Err("The mods could not be reached. Nothing was changed.".into());
+        }
+        String::from_utf8(text).map_err(|_| "What came is not text. Nothing was changed.".into())
+    }
+
+    /// The mods anyone may get, from the shelf's own list.
+    pub fn on_the_shelf(&self) -> Result<Vec<Value>, String> {
+        let text = self.fetch("index.json")?;
+        let list: Value =
+            serde_json::from_str(&text).map_err(|_| "The list of mods could not be read.".to_string())?;
+        let mods = list["mods"].as_array().cloned().unwrap_or_default();
+        let here = self.ids();
+        Ok(mods
+            .into_iter()
+            .filter(|m| m["id"].as_str().is_some_and(is_a_name))
+            .map(|m| {
+                json!({
+                    "id": m["id"], "name": m["name"], "about": m["about"], "version": m["version"],
+                    "here": here.iter().any(|id| m["id"] == **id),
+                })
+            })
+            .collect())
+    }
+
+    /// Gets one mod from the shelf. It arrives turned off; one that was on
+    /// before stays on only if it is the same as it was.
+    pub fn get(&self, id: &str) -> Result<String, String> {
+        if !is_a_name(id) {
+            return Err(format!("\"{id}\" is not a mod's name."));
+        }
+        let text = self.fetch("index.json")?;
+        let list: Value =
+            serde_json::from_str(&text).map_err(|_| "The list of mods could not be read.".to_string())?;
+        let listed = list["mods"].as_array().into_iter().flatten().find(|m| m["id"] == id);
+        let files = &listed.ok_or_else(|| format!("There is no mod named \"{id}\" to get."))?["files"];
+        let (now, at) = (
+            self.folder.join(FOLDER).join(format!(".getting-{}", std::process::id())),
+            self.place(id).ok_or("That name cannot be used.")?,
+        );
+        let got = (|| {
+            std::fs::create_dir_all(&now).map_err(|e| format!("There is nowhere to put it ({e})."))?;
+            for name in ["mod.json", "mod.js", "mod.css"] {
+                if files.as_array().is_some_and(|files| files.iter().any(|f| f == name)) {
+                    let text = self.fetch(&format!("mods/{id}/{name}"))?;
+                    std::fs::write(now.join(name), text)
+                        .map_err(|e| format!("{name} could not be saved ({e})."))?;
+                }
+            }
+            let found = read_mod(&now);
+            if let Some(why) = found.problem {
+                return Err(format!("What came cannot be used, so nothing was changed. {why}"));
+            }
+            if at.exists() {
+                self.set_aside(&at)?;
+            }
+            std::fs::rename(&now, &at).map_err(|e| format!("It could not be put in its place ({e})."))?;
+            Ok(format!("{} is here, turned off. Turn it on under Mods in the page.", found.manifest.name))
+        })();
+        // Only ever what was written just now.
+        let _ = std::fs::remove_dir_all(&now);
+        got
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn mods(name: &str) -> (PathBuf, Mods) {
+        let folder = std::env::temp_dir().join(format!("lillignode-mods-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&folder);
+        std::fs::create_dir_all(&folder).unwrap();
+        (folder.clone(), Mods::new(&folder, "boxword".into()))
+    }
+
+    fn one(mods: &Mods, id: &str) -> Value {
+        mods.list()["mods"].as_array().unwrap().iter().find(|m| m["id"] == id).cloned().unwrap_or_default()
+    }
+
+    fn act(mods: &Mods, action: &str, id: &str, check: &Value) -> Value {
+        mods.act(&json!({ "action": action, "id": id, "check": check }))
+    }
+
+    #[test]
+    fn a_name_never_leads_out_of_the_mods_folder() {
+        let (folder, mods) = mods("names");
+        std::fs::write(folder.join("mod.js"), "1").unwrap();
+        for id in [
+            "",
+            "..",
+            "../x",
+            "a/b",
+            "drafts/..",
+            "drafts",
+            "removed",
+            "a\\b",
+            "A",
+            "a--b",
+            "-a",
+            "con",
+            "/etc",
+        ] {
+            assert!(mods.place(id).is_none() || !is_a_name(id), "{id}");
+            assert!(mods.document(id).is_none(), "{id}");
+            assert_eq!(act(&mods, "remove", id, &Value::Null)["outcome"], "refused", "{id}");
+            assert_eq!(act(&mods, "make", id, &Value::Null)["outcome"], "refused", "{id}");
+        }
+        assert!(folder.join("mod.js").exists());
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_mod_is_on_only_as_the_person_read_it() {
+        let (folder, mods) = mods("agreed");
+        assert_eq!(act(&mods, "make", "counter", &Value::Null)["id"], "drafts/counter");
+        let id = "drafts/counter";
+        let at = folder.join(FOLDER).join(DRAFTS).join("counter");
+        assert_eq!(one(&mods, id)["on"], true, "a new draft is on");
+
+        // A draft goes on through its saves, until one wants more.
+        std::fs::write(at.join("mod.js"), "2").unwrap();
+        assert_eq!(one(&mods, id)["on"], true);
+        std::fs::write(at.join("mod.json"), r#"{"name":"c","reads":["agents","plan"]}"#).unwrap();
+        let now = one(&mods, id);
+        assert_eq!(
+            (&now["on"], &now["waits"], &now["new"]),
+            (&json!(false), &json!(true), &json!(["read plan"]))
+        );
+        // Allowed as it was read, not as it became since.
+        std::fs::write(at.join("mod.json"), r#"{"name":"c","reads":["agents","plan"],"asks":["answer"]}"#)
+            .unwrap();
+        assert_eq!(act(&mods, "on", id, &now["check"])["outcome"], "refused");
+        assert_eq!(act(&mods, "on", id, &one(&mods, id)["check"])["outcome"], "sent");
+
+        // Kept, any change turns it off.
+        assert_eq!(act(&mods, "keep", id, &Value::Null)["outcome"], "sent");
+        assert_eq!(one(&mods, "counter")["on"], true);
+        std::fs::write(folder.join(FOLDER).join("counter").join("mod.js"), "3").unwrap();
+        assert_eq!(one(&mods, "counter")["on"], false);
+
+        // Taken out, its files are still there.
+        assert_eq!(act(&mods, "remove", "counter", &Value::Null)["outcome"], "sent");
+        assert!(folder.join(FOLDER).join(REMOVED).join("counter-1").join("mod.js").exists());
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn nothing_in_a_file_ends_the_tag_it_stands_in() {
+        let (folder, mods) = mods("tags");
+        act(&mods, "make", "tags", &Value::Null);
+        let at = folder.join(FOLDER).join(DRAFTS).join("tags");
+        std::fs::write(at.join("mod.js"), "\"</ScRipt><b>\"; \"<!--\"").unwrap();
+        std::fs::write(at.join("mod.css"), "a{}</STYLE><i>").unwrap();
+        let page = mods.document("drafts/tags").unwrap();
+        assert_eq!(page.to_lowercase().matches("</script").count(), 2, "one for each of the two scripts");
+        assert_eq!(page.to_lowercase().matches("</style").count(), 2);
+        assert!(page.contains("<\\/ScRipt><b>"));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+}

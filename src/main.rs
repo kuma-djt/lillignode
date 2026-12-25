@@ -52,6 +52,9 @@ Lillignode runs several AI coding agents at once in one terminal window.
 
 Usage: lillignode            open your workspace
        lillignode --where    print where your workspace and settings are kept
+       lillignode mod list   the mods for the React page you can get
+       lillignode mod get <name>  get one; it arrives turned off
+       lillignode --no-mods  open this once with every mod off
        lillignode --version
        lillignode --help
 
@@ -267,6 +270,42 @@ fn connector_command(state_dir: &Result<std::path::PathBuf, String>) -> ExitCode
     ExitCode::SUCCESS
 }
 
+/// `lillignode mod list` and `lillignode mod get <name>`: the mods anyone may get.
+fn mod_command(state_dir: &Result<std::path::PathBuf, String>) -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(2).collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let mods = match state_dir {
+        Ok(dir) => lillignode::mods::Mods::new(dir, String::new()),
+        Err(why) => {
+            eprintln!("Lillignode has nowhere to keep mods: {why}.");
+            return ExitCode::FAILURE;
+        }
+    };
+    let done = match args[..] {
+        ["get", name] => mods.get(name),
+        ["list"] => mods.on_the_shelf().map(|found| {
+            let line = |m: &serde_json::Value| {
+                // The list is somebody else's text: nothing in it moves the terminal's cursor.
+                let word = |name: &str| m[name].as_str().unwrap_or("").replace(char::is_control, " ");
+                let here = if m["here"] == true { " (here)" } else { "" };
+                format!("{}{here}: {}", word("id"), word("about"))
+            };
+            found.iter().map(line).collect::<Vec<_>>().join("\n")
+        }),
+        _ => Err("Say \"lillignode mod list\", or \"lillignode mod get\" and a name from it.".into()),
+    };
+    match done {
+        Ok(words) => {
+            println!("{words}");
+            ExitCode::SUCCESS
+        }
+        Err(why) => {
+            eprintln!("{why}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
 /// `lillignode --off`: stops the agents that go on running in the background
 /// with no Lillignode open, and the background Lillignode with them.
 fn off_command(state_dir: &Result<std::path::PathBuf, String>) -> ExitCode {
@@ -392,6 +431,7 @@ fn main() -> ExitCode {
     if config::terminal_takes_ctrl_keys(std::env::var("TERM_PROGRAM").ok().as_deref()) {
         config.function_keys_first();
     }
+    let mut with_mods = true;
     match std::env::args().nth(1).as_deref() {
         None => {}
         Some("--help" | "-h") => {
@@ -399,6 +439,9 @@ fn main() -> ExitCode {
             return ExitCode::SUCCESS;
         }
         Some("--off") => return off_command(&state_dir),
+        // Opened once with no mods, for one that makes the page hard to use.
+        Some("--no-mods") => with_mods = false,
+        Some("mod") => return mod_command(&state_dir),
         Some("--version" | "-V") => {
             println!("Lillignode {}", env!("CARGO_PKG_VERSION"));
             return ExitCode::SUCCESS;
@@ -766,6 +809,10 @@ fn main() -> ExitCode {
             turning_off,
             look,
             notify: app.config.page_notify,
+            mods: page_folder
+                .as_deref()
+                .filter(|_| with_mods)
+                .map(|folder| std::sync::Arc::new(lillignode::mods::Mods::new(folder, page::new_word()))),
             handing,
             // Looked for the way Lillignode starts programs; nothing is run. Check again
             // first reads PATH as a new terminal would get it.

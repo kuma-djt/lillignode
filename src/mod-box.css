@@ -1,0 +1,14 @@
+/* What a mod's pane starts from: the page's own type, buttons and scroll bars, by the shared tokens. */
+*{box-sizing:border-box;margin:0;scrollbar-width:thin;scrollbar-color:rgba(var(--rgb),.16) transparent}
+html,body{height:100%}
+body{background:var(--ground);color:var(--text);font:400 var(--t-md)/var(--lh-md) var(--ui);font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased;overflow:auto}
+#mod{padding:var(--s2) var(--s4) var(--s4)}
+h1,h2,h3{font:600 var(--t-md)/var(--lh-md) var(--ui)}
+button{height:30px;padding:0 var(--s3);border:0;border-radius:var(--r-sm);background:none;color:inherit;font:600 var(--t-md)/var(--lh-md) var(--ui);cursor:pointer;box-shadow:inset 0 0 0 1px var(--line2)}
+button:hover{background:var(--sel)}
+button.main{background:var(--copper);color:var(--ground);box-shadow:none}
+:focus-visible{outline:2px solid var(--focus);outline-offset:-2px;border-radius:var(--r-sm)}
+.quiet{color:var(--muted)}
+.need{color:var(--orange)}
+.work{color:var(--teal)}
+ul{padding:0;list-style:none}

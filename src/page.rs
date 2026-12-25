@@ -306,6 +306,8 @@ pub struct Ways {
     /// A skill's file, opened from the hub, and, where the page may send,
     /// edited and copied (`skill_files::answer`).
     pub skills: Option<SkillDoor>,
+    /// The person's mods, for the React look.
+    pub mods: Option<Arc<crate::mods::Mods>>,
 }
 
 /// An agent's kind and folder, and what the hub asks of one of its skills.
@@ -466,6 +468,7 @@ impl From<Option<Typing>> for Ways {
             projects: None,
             about: None,
             skills: None,
+            mods: None,
         }
     }
 }
@@ -543,6 +546,13 @@ const POLICY: &str =
     "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; \
                       base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
 
+/// The React page's: the same, and frames from this address, which hold
+/// mods. No frame may be led anywhere else, so a mod cannot carry what it
+/// was shown to another site in an address.
+const REACT_POLICY: &str =
+    "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; \
+                      frame-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'";
+
 /// The letters a word is made of: no 0, 1, l or o, which are easily
 /// taken for each other.
 const LETTERS: &[u8; 32] = b"abcdefghijkmnpqrstuvwxyz23456789";
@@ -603,8 +613,8 @@ fn kept_word(folder: Option<&Path>) -> (String, Option<String>) {
     }
 }
 
-/// A new random word for the page's address.
-fn new_word() -> String {
+/// A new random word for the page's address, or for its mods' frames.
+pub fn new_word() -> String {
     // A version 4 id is random but for its version (byte 6) and variant
     // (byte 8): these ten bytes are random throughout.
     let id = uuid::Uuid::new_v4();
@@ -708,6 +718,7 @@ struct Serving {
     about: Option<About>,
     hub: bool,
     skills: Option<SkillDoor>,
+    mods: Option<Arc<crate::mods::Mods>>,
     /// True while a folder dialog is open: one at a time.
     choosing: AtomicBool,
     /// Agents' pictures, from the `faces` folder beside the workspace.
@@ -831,6 +842,7 @@ pub fn serve(
         about,
         hub,
         skills,
+        mods,
     } = ways.into();
     let sends = typing.is_some()
         || acting.is_some()
@@ -887,6 +899,7 @@ pub fn serve(
         about,
         hub,
         skills,
+        mods,
         choosing: AtomicBool::new(false),
         faces: Mutex::new(crate::faces::Faces::beside(folder)),
     });
@@ -1108,17 +1121,28 @@ fn number(query: &str, name: &str) -> Option<u64> {
 }
 
 fn head(status: &str, kind: &str) -> String {
+    head_under(POLICY, status, kind)
+}
+
+fn head_under(policy: &str, status: &str, kind: &str) -> String {
     format!(
         "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nCache-Control: no-store\r\n\
          X-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n\
          Cross-Origin-Resource-Policy: same-origin\r\nCross-Origin-Opener-Policy: same-origin\r\n\
-         Content-Security-Policy: {POLICY}\r\n\
+         Content-Security-Policy: {policy}\r\nX-DNS-Prefetch-Control: off\r\n\
          Connection: close\r\n"
     )
 }
 
 fn send(mut stream: &TcpStream, status: &str, kind: &str, body: &str) -> std::io::Result<()> {
     let head = head(status, kind);
+    stream.write_all(format!("{head}Content-Length: {}\r\n\r\n{body}", body.len()).as_bytes())?;
+    stream.flush()
+}
+
+/// A page with a policy of its own.
+fn send_under(mut stream: &TcpStream, policy: &str, body: &str) -> std::io::Result<()> {
+    let head = head_under(policy, "200 OK", "text/html; charset=utf-8");
     stream.write_all(format!("{head}Content-Length: {}\r\n\r\n{body}", body.len()).as_bytes())?;
     stream.flush()
 }
@@ -1186,6 +1210,15 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
     };
     let under = request.path.strip_prefix('/').unwrap_or("");
     let (given, rest) = under.split_once('/').map_or((under, None), |(given, rest)| (given, Some(rest)));
+    // A mod's frame is read under a word of its own, which gives nothing else.
+    if let (Some(mods), Some(id), Method::Get) = (&serving.mods, rest, request.method) {
+        if same(given, mods.word()) {
+            return match mods.document(id) {
+                Some(document) => send_under(stream, crate::mods::POLICY, &document),
+                None => refuse(stream, "404 Not Found", "There is no such mod."),
+            };
+        }
+    }
     if !same(given, &word) {
         return refuse(stream, "404 Not Found", NOTHING);
     }
@@ -1230,6 +1263,10 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
         {
             return take_attached(stream, &request.body, folder, token);
         }
+        if let (Some(token), Some("mod"), Some(mods), Some(_)) = (token, rest, &serving.mods, &serving.typing)
+        {
+            return take_mod(stream, &request.body, mods, token);
+        }
         if let (Some(token), Some("tabs"), true, Some(folder)) = (token, rest, serving.hub, &serving.folder) {
             return take_tabs(stream, &request.body, folder, token);
         }
@@ -1251,7 +1288,11 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
     // The React look has the next look beside it, to go back to.
     let next = react || serving.look == Some("next");
     match rest {
-        "" if react => send(stream, "200 OK", "text/html; charset=utf-8", REACT_HTML),
+        "" if react => send_under(stream, REACT_POLICY, REACT_HTML),
+        "mods" if react => match &serving.mods {
+            Some(mods) => send(stream, "200 OK", "application/json", &mods.list().to_string()),
+            None => refuse(stream, "404 Not Found", "Lillignode was started without mods this time."),
+        },
         "react-start.js" if react => send(stream, "200 OK", "text/javascript; charset=utf-8", REACT_START_JS),
         "react.js" if react => send(stream, "200 OK", "text/javascript; charset=utf-8", REACT_JS),
         "react.css" if react => send(stream, "200 OK", "text/css; charset=utf-8", REACT_CSS),
@@ -1924,6 +1965,17 @@ fn take_skill(
 }
 
 /// The hub's tabs, put in a new order by the person.
+/// What the page asks of a mod: turning it on or off, starting a draft, getting one.
+fn take_mod(stream: &TcpStream, body: &[u8], mods: &crate::mods::Mods, token: &str) -> std::io::Result<()> {
+    let Ok(ask) = serde_json::from_slice::<Value>(body) else {
+        return refuse(stream, "400 Bad Request", "The request could not be read.");
+    };
+    if !same(ask["token"].as_str().unwrap_or(""), token) {
+        return refuse(stream, "403 Forbidden", STALE);
+    }
+    send(stream, "200 OK", "application/json", &mods.act(&ask).to_string())
+}
+
 fn take_tabs(stream: &TcpStream, body: &[u8], folder: &Path, token: &str) -> std::io::Result<()> {
     #[derive(serde::Deserialize)]
     struct Tabs {
@@ -3633,6 +3685,7 @@ mod tests {
             0,
             None,
             Ways {
+                mods: None,
                 typing: None,
                 acting: Some(acting),
                 adapter: None,
@@ -3820,6 +3873,7 @@ mod tests {
                     0,
                     Some(&folder),
                     Ways {
+                        mods: None,
                         typing: None,
                         acting,
                         adapter: None,

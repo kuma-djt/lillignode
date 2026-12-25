@@ -30,6 +30,9 @@ The page lives at `http://127.0.0.1:<port>/<word>/`. The word is new at each sta
 | `skill` | one skill, opened to read |
 | `setup` | where setting up one agent stands |
 | `tabs` | the order of the hub's tabs |
+| `mods` | the mods on this computer, for the `react` look |
+
+A mod's own frame is not beside the page. It is read at `/<box>/<id>`, where `box` is the word `mods` gives. That word opens nothing else.
 
 ## The state
 
@@ -308,6 +311,27 @@ The Board (`GET board`) answers `{board, adapter, acting_off}`; the two tables a
 | `agents`, `agent`, `read_from`, `kit`, `problem`, `notes`, `files` | each agent, where its servers were read, and what went wrong |
 | `servers`, `name`, `scope`, `state`, `program`, `clash` | each tool server; `clash` is that one is already named lillignode |
 
+<!-- names: keys src/mods.rs fn list -->
+
+| Mods field | What it is |
+| --- | --- |
+| `box`, `folder`, `mods` | the word mods' frames are read under, where the mods are kept, and each one |
+| `id`, `draft`, `name`, `about`, `version`, `by` | a mod: its folder's name, after `drafts/` for a draft, and what it says of itself |
+| `pane`, `look`, `layout` | whether it has a pane, and the look and the layout it asks for |
+| `wants`, `new` | what it wants to do, and what of that was not allowed yet, as `read agents` or `ask open` |
+| `on`, `waits` | whether it runs, and whether it is off until what is new in it was allowed |
+| `check`, `problem` | its files as they are now, to send back when turning it on, and why it cannot be used |
+
+<!-- names: words src/mods.rs fn act -->
+
+| `mod` action | What it is |
+| --- | --- |
+| `on`, `off` | turn the mod `id` on, as `check` says it was read, or off |
+| `make`, `keep` | start a draft named `id`, and keep a draft as a mod |
+| `remove` | move a mod aside |
+| `problem` | write `words` beside a draft, for the agent that writes it |
+| `shelf`, `get` | read the list of mods to get, and get the mod `id` |
+
 <!-- names: keys src/agent_settings.rs fn about -->
 
 | About field | What it is |
@@ -340,6 +364,7 @@ Each is a POST of JSON with the page's own Origin and the token named above. An 
 | `setup`, `signin` | install or sign in an agent, with the program's own commands |
 | `skill`, `tabs` | work on a skill; keep the order of the tabs |
 | `off` | turn Lillignode off |
+| `mod` | turn a mod on or off, start a draft, or get one |
 
 <!-- names: fields src/page.rs struct SendBody -->
 

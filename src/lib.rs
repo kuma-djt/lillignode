@@ -27,6 +27,7 @@ pub mod kind;
 pub mod lead_gnomes;
 pub mod local;
 pub mod look;
+pub mod mods;
 pub mod page;
 pub mod private;
 pub mod projects;
