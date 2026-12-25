@@ -4,7 +4,7 @@ Lillignode runs several AI coding agents at once, in one terminal window and on 
 
 The name is said "Lilli-node": the g is silent, as in gnome.
 
-![Four Claude Code agents: one working, one waiting for you, two idle](assets/screenshot.png)
+![A project on Lillignode's page: its two agents on the left, one agent's terminal in the middle, and its Board on the right with a result card](assets/project-board.jpg)
 
 **Status: v0.5, rough.** Built and tested on Windows 11. A download is offered for macOS (Apple silicon and Intel): it passes its automated checks there, and one tester has run it by hand on a Mac. There is no Linux download. Expect sharp edges.
 
