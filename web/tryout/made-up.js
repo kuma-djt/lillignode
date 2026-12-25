@@ -3,7 +3,7 @@
 const DIM = { d: 1 }, TEAL = { fg: 6 }, GREEN = { fg: 2 };
 const line = (t, how) => (t === "" ? [] : [{ t, ...how }]);
 const SPIN = [..."⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏"];
-const KINDS = [["Claude Code", "ring", "/"], ["Codex", "hex", "$"], ["Grok Build", "prompt", "/"], ["program", "spark", null]].map(([name, shape, skill_mark]) => ({ name, shape, skill_mark, banner: false, makes_skills: name !== "program", command: { "Claude Code": "claude", Codex: "codex", "Grok Build": "grok" }[name] || null, model: { at_start: name !== "program", live: name === "Claude Code" ? "/model" : null, resumes: true, names: { "Claude Code": ["opus", "sonnet", "haiku"] }[name] || [], shown: { opus: "Opus", sonnet: "Sonnet", haiku: "Haiku" } } }));
+const KINDS = [["Claude Code", "claudecode", "/"], ["Codex", "codex", "$"], ["Grok Build", "grok", "/"], ["program", "spark", null]].map(([name, shape, skill_mark]) => ({ name, shape, skill_mark, banner: false, makes_skills: name !== "program", command: { "Claude Code": "claude", Codex: "codex", "Grok Build": "grok" }[name] || null, model: { at_start: name !== "program", live: name === "Claude Code" ? "/model" : null, resumes: true, names: { "Claude Code": ["opus", "sonnet", "haiku"] }[name] || [], shown: { opus: "Opus", sonnet: "Sonnet", haiku: "Haiku" } } }));
 const named = (whose, ...names) => names.map((name) => ({ name, whose, what: "", call: name }));
 const SKILLS = [...named("this project", "checkout-rules", "write-a-check"), ...named("its own folder", "find-the-cause", "release-notes", "review", "tidy", "translate")];
 const SERVERS = [["issues", "project"], ["calendar", "user"], ["browser", "user"]].map(([name, scope]) => ({ name, scope, state: "on", program: name }));

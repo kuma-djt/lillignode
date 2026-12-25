@@ -5,20 +5,20 @@ import { crews, Drawn, isHelper, MARK, Node, progOf, stateOf, wordsOf } from "./
 
 const Icon = ({ d }) => <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="1.75" y="2.5" width="12.5" height="11" rx="2" /><path d={d} /></svg>;
 
-const Row = memo(({ agent, helper, on, seen, choose, tip }) => {
+const Row = memo(({ agent, waits, helper, on, seen, choose, tip }) => {
   // Dragged by the pointer only: Enter and Space choose it.
   const { setNodeRef, listeners, isDragging } = useDraggable({ id: idOf(agent) });
   const state = stateOf(agent);
-  const words = wordsOf(agent);
+  const words = wordsOf(agent, waits);
   return (
     <button type="button" ref={setNodeRef} className={"row" + (on ? " on" : seen ? " seen" : "") + (isDragging ? " taken" : "") + (helper ? " helper" : "")} aria-current={on || undefined} data-agent={agent.name} data-key={agent.key}
       aria-label={agent.name + (helper ? ", helper of " + agent.helper_of : "") + (agent.lead ? ", the lead" : "") + ", " + agent.folder + ": " + words} onClick={() => choose(idOf(agent))} onPointerDown={(e) => { tip(null); listeners.onPointerDown(e); }}
       onPointerEnter={(e) => tip(e.currentTarget, agent.name, words)} onPointerLeave={() => tip(null)}
       onFocus={(e) => tip(e.currentTarget, agent.name, words)} onBlur={() => tip(null)}>
-      <Node state={state} shape={progOf(agent)} small={helper} lead={agent.lead} />
+      <span className="pinged"><Node state={state} shape={progOf(agent)} small={helper} lead={agent.lead} />{waits > 0 && <i>{waits}</i>}</span>
       <span className="names">
         <span className="name">{agent.name}</span>
-        <span className={"doing " + state}>{words}</span>
+        <span className={"doing " + (waits ? "need" : state)}>{words}</span>
       </span>
     </button>
   );
@@ -26,7 +26,7 @@ const Row = memo(({ agent, helper, on, seen, choose, tip }) => {
 
 // The agents, on the left side or as tabs along the top. Folded or not, on the side each node stands in the
 // same place: only the names come and go.
-export const Rail = memo(({ agents, layer, goHome, setUp, front, shown, choose, folded, fold, top, lift, plan, planned, waits }) => {
+export const Rail = memo(({ agents, cards, layer, goHome, setUp, about, front, shown, choose, folded, fold, top, lift, plan, planned, waits }) => {
   const projects = useMemo(() => crews(agents), [agents]);
   const [said, setSaid] = useState(null);
   const tip = useCallback((el, name, words) => {
@@ -35,7 +35,7 @@ export const Rail = memo(({ agents, layer, goHome, setUp, front, shown, choose, 
     setSaid({ name, words, style: top ? { top: at.bottom + 6, left: at.left } : { top: at.top + at.height / 2, left: at.right + 8 } });
   }, [top]);
   const seen = shown.split(",");
-  const asking = agents.filter((a) => stateOf(a) === "need").length;
+  const asking = agents.filter((a) => stateOf(a) === "need" || cards[a.key]).length;
   return (
     <nav className={"rail" + (folded ? " folded" : "")} aria-label="Agents">
       <button type="button" className={"mark" + (layer && layer.home ? " on" : "")} aria-current={!!(layer && layer.home) || undefined} aria-label="Home" title="Home: your projects, and new agents" onClick={() => { setSaid(null); goHome(); }}><Drawn className="logo" svg={MARK} /><span className="names">Lillignode</span></button>
@@ -43,7 +43,7 @@ export const Rail = memo(({ agents, layer, goHome, setUp, front, shown, choose, 
         {projects.map((p) => (
           <section key={p.path} aria-label={p.name}>
             <h2 title={p.path}><span className="names">{p.name}</span></h2>
-            {p.rows.map((a) => <Row key={a.key} agent={a} helper={isHelper(a, p.all)} on={idOf(a) === front} seen={seen.includes(String(a.key))} choose={choose} tip={tip} />)}
+            {p.rows.map((a) => <Row key={a.key} agent={a} waits={cards[a.key] ? cards[a.key].length : 0} helper={isHelper(a, p.all)} on={idOf(a) === front} seen={seen.includes(String(a.key))} choose={choose} tip={tip} />)}
           </section>
         ))}
       </div>
@@ -53,6 +53,9 @@ export const Rail = memo(({ agents, layer, goHome, setUp, front, shown, choose, 
         </button>
         <button type="button" className={"fold" + (planned ? " on" : "")} onClick={() => { setSaid(null); plan(); }} aria-pressed={planned} aria-label={(planned ? "Close the plan" : "Show the plan") + (waits ? ", " + waits + " waiting for you" : "")} title={planned ? "Close the plan" : "Show the plan"}>
           <span className="pinged"><Icon d="M10.5 2.5v11" />{waits > 0 && <i>{waits}</i>}</span><span className="names">Plan</span>
+        </button>
+        <button type="button" className={"fold" + (layer && layer.about ? " on" : "")} aria-current={!!(layer && layer.about) || undefined} aria-label="About and turn off" title="The signs, notifications, and turning Lillignode off" onClick={() => { setSaid(null); about(); }}>
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true"><path d="M8 2v5M4.6 4.2a5 5 0 1 0 6.8 0" /></svg><span className="names">About, turn off</span>
         </button>
         <button type="button" className="fold" onClick={() => { setSaid(null); lift(); }} aria-label={top ? "Move the agents to the side" : "Move the agents to the top"} title={top ? "Move the agents to the side" : "Move the agents to the top"}>
           <Icon d={top ? "M6 2.5v11" : "M1.75 6h12.5"} /><span className="names">{top ? "To the side" : "To the top"}</span>

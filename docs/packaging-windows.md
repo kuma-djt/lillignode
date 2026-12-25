@@ -14,7 +14,7 @@ One folder, `dist\lillignode-<version>-windows-x64\`, holding everything a Windo
 | `README.md` | The README |
 | `LICENSE` | Lillignode's own licence, the Apache License 2.0 |
 | `NOTICE` | Lillignode's notice, which the Apache License asks to be passed on with it |
-| `TRADEMARKS.md` | That the name and the gnome art are not licensed with the code |
+| `TRADEMARKS.md` | That the name and the gnome art are not licensed with the code, and whose the agents' marks are |
 
 Then a zip of that folder, `dist\lillignode-<version>-windows-x64.zip`, which unpacks into one folder of the same name, and `dist\lillignode-<version>-windows-x64.zip.sha256`, its SHA-256 hash in the form `sha256sum -c` reads. The zip is made only after every check below has passed.
 

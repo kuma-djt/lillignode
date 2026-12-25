@@ -32,7 +32,7 @@ const post = (path, body, wait = 10000) => fetch(path, { method: "POST", cache: 
   .catch(() => ({ outcome: "refused", words: NO_ANSWER }));
 
 // Answers what was asked for, or {problem}: with a `body` it is sent, without one it is read.
-const ask = (path, body) => fetch(path, { cache: "no-store", signal: AbortSignal.timeout(20000), ...(body && { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }) })
+const ask = (path, body) => fetch(path, { cache: "no-store", signal: AbortSignal.timeout(40000), ...(body && { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }) })
   .then((r) => (r.ok ? r.json() : r.text().then((problem) => ({ problem }))))
   .catch(() => ({ problem: body ? NO_ANSWER : "Lillignode did not answer." }));
 
@@ -110,6 +110,12 @@ export function lillignode() {
     skillDo: (what) => (now.state.typing ? ask("skill", { token: now.state.typing, ...what }) : Promise.resolve({ problem: "This page may not change files, so nothing was changed. \"page_can_type\" is off in Lillignode's settings." })),
     // The text of one file an agent reads: the `index`th in its `about`, with that file's `check`.
     file: (agent, index, check) => ask("about?agent=" + agent + "&file=" + index + "&check=" + check),
+    // Changes one agent: "rename" or "instructions" with `words`, "remove-ask" (what taking it out leaves), "remove".
+    seat: (action, agent, words = "") => post("seat", { token: now.state.typing, id: String(agent.key), action, words }),
+    // The tool servers each program has of its own, or {problem}. Runs each program's own list command.
+    servers: () => ask("settings"),
+    // Turns Lillignode off, every agent with it.
+    off: (token) => post("off", { token, run: String(now.state.run) }),
     // Acts on a hand-off or a card for the user, by its id and check, and answers the same way.
     hand: (what) => post("handoff", { token: now.state.handoffs.token, ...what }),
   };

@@ -56,3 +56,6 @@
 @media (prefers-reduced-motion:reduce){
   *:not(.bar){animation:none!important;transition:none!important}
 }
+
+/* The agents' marks that are kept once and drawn from here (signs.js): on the page, and taking no room. */
+.lg-marks{position:absolute;width:0;height:0;overflow:hidden}

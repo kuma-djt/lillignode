@@ -4,8 +4,8 @@ export const { SIGN, WORD, PROG, HAT, MARK, stateOf, progOf, useKinds, kindOf, k
 
 export const Drawn = memo(({ svg, className }) => <span className={className} aria-hidden="true" dangerouslySetInnerHTML={{ __html: svg }} />);
 
-// How an agent stands, in a line.
-export const wordsOf = (a) => (stateOf(a) === "need" && a.needs ? "Needs you: " + a.needs : WORD[stateOf(a)]);
+// How an agent stands, in a line. `waits` is how many of its cards wait for the user.
+export const wordsOf = (a, waits) => (stateOf(a) === "need" && a.needs ? "Needs you: " + a.needs : waits ? (waits === 1 ? "A card for you" : waits + " cards for you") : WORD[stateOf(a)]);
 
 export const isHelper = (a, all) => !!a.helper_of && all.some((x) => x !== a && x.name === a.helper_of && x.folder_path === a.folder_path);
 

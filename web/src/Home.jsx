@@ -84,7 +84,7 @@ export const Home = memo(({ source, state, lost, open, started, back, setUp, byP
   const [teams, read] = useTeams(source);
   const [{ words, place: chosen, crew: picked, helps }, setForm] = useState(kept);
   const [sheet, setSheet] = useState(null), [check, setCheck] = useState(null), [own, setOwn] = useState(() => new Set());
-  const [busy, setBusy] = useState(false), [said, setSaid] = useState("");
+  const [busy, setBusy] = useState(false), [said, setSaid] = useState(""), [saving, setSaving] = useState(null);
   const box = useRef(null);
   const form = useCallback((part) => { kept = { ...kept, ...part }; setForm(kept); setSaid(""); }, []);
   const shut = useCallback(() => setSheet(null), []);
@@ -131,6 +131,12 @@ export const Home = memo(({ source, state, lost, open, started, back, setUp, byP
     if (answer.outcome !== "sent") return answer.words;
     return (await started(before, draft)) ? "" : answer.words + " No new agent has shown up yet. Look in Lillignode's window.";
   };
+  // Saves a setup, changes one or removes it, and reads them again.
+  const setup = async (what, beside) => {
+    const heard = await source.start(token, { setup: what, ...(beside && { beside }) });
+    if (heard.outcome === "sent") await read();
+    return heard;
+  };
   const start = async () => {
     if (why || busy) return;
     setBusy(true); setSaid(""); shut();
@@ -171,8 +177,9 @@ export const Home = memo(({ source, state, lost, open, started, back, setUp, byP
         <p className="note" role="status">{said || (quiet ? "Enter starts it. Your agents run on this computer, signed in as you." : why || (project ? "Your words wait in its message box until you press Send." : !state.typing && words.trim() ? "This page may not type to agents, so your words only name the folder." : "Enter starts it" + (words.trim() ? ", and sends your words to " + crew[0].name : "") + "." + (teams.trust_new_folders && place.how === "new" && crew.some((m) => m.kind === "Claude Code") ? " Claude Code is told to trust the new folder." : "")))}</p>
         {signs.map((k) => <SignIn key={k.name} kind={k} teams={teams} read={read} own={() => setOwn((was) => new Set([...was, k.name]))} />)}
         {teams && teams.starting && <Folder teams={teams} source={source} read={read} />}
-        {list.length > 0 && <section aria-label="Projects"><h2>Projects</h2><div className="tiles">{list.map((p) => <Tile key={p.key} p={p} open={open} add={() => { form({ place: { how: "project", key: p.key } }); box.current.focus(); }} can={!!token} />)}</div></section>}
-        {teams && teams.teams.length > 0 && <section aria-label="Saved setups"><h2>Saved setups</h2>{teams.teams.map((t) => <Saved key={t.name} team={t} token={token} state={state} go={go} use={() => { setCrew(crewFrom(t, state)); box.current.focus(); }} />)}</section>}
+        {list.length > 0 && <section aria-label="Projects"><h2>Projects</h2><div className="tiles">{list.map((p) => <Tile key={p.key} p={p} open={open} add={() => { form({ place: { how: "project", key: p.key } }); box.current.focus(); }} can={!!token} save={() => setSaving(p.key)} />)}</div>
+          {saving && list.some((p) => p.key === saving) && <Save key={saving} project={list.find((p) => p.key === saving)} act={setup} close={() => setSaving(null)} />}</section>}
+        {teams && teams.teams.length > 0 && <section aria-label="Saved setups"><h2>Saved setups</h2>{teams.teams.map((t) => <Saved key={t.name} team={t} token={token} state={state} go={go} act={setup} use={() => { setCrew(crewFrom(t, state)); box.current.focus(); }} />)}</section>}
         {teams && teams.problem && <p className="note">{teams.problem}</p>}
         {byPhone && <button type="button" className="btn sec" onClick={byPhone}>{state.phone.on ? "Phone access is on" : "Use Lillignode from your phone"}</button>}
         {back && <button type="button" className="btn qui" onClick={back}>Back to your agents</button>}
@@ -202,20 +209,52 @@ function Folder({ teams, source, read }) {
   );
 }
 
-const Tile = ({ p, open, add, can }) => (
+const Tile = ({ p, open, add, can, save }) => (
   <article className="tile">
     <button type="button" className="into" title={p.folder} aria-label={"Open " + p.name + (p.need ? ", " + p.need + " waiting for you" : "")} disabled={!p.agents.length} onClick={() => open(p.lead || p.agents[0])}>
       <span className="top-line"><b>{p.name}</b>{p.need > 0 ? <span className="needs"><Drawn className="sign" svg={SIGN.need} />{p.need} {p.need === 1 ? "needs you" : "need you"}</span> : <span className="quiet">{p.busy ? "working" : p.used ? since(p.used) : ""}</span>}</span>
       <span className="quiet path">{p.folder}</span>
       <span className="nodes">{p.agents.length ? p.agents.slice(0, 8).map((a) => <Node key={a.key} state={stateOf(a)} shape={kindNamed(a.kind_name).shape} small lead={a.lead} />) : <span className="quiet">No agents open</span>}</span>
     </button>
+    {can && p.agents.some((a) => a.running) && <button type="button" className="btn qui tool" aria-label={"Save " + p.name + "'s agents as a setup"} title="Save its agents as a setup, to start them again" onClick={save}><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" aria-hidden="true"><path d="M4 2.5h8v11L8 10.5l-4 3z" /></svg></button>}
     {can && <button type="button" className="btn qui tool" aria-label={"Add an agent to " + p.name} title={"Add an agent to " + p.name} onClick={add}><svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg></button>}
   </article>
 );
 
+// A setup's name, who is in it, which of them leads, and whether its first message is sent again.
+function Crew({ first, names, done, close, word, children }) {
+  const [form, setForm] = useState(first), [said, setSaid] = useState(""), [busy, setBusy] = useState(false);
+  const put = (part) => setForm({ ...form, ...part });
+  const save = async () => { setBusy(true); const heard = await done({ ...form, name: form.name.trim() }); if (heard.outcome === "sent") close(); else { setBusy(false); setSaid(heard.words); } };
+  return (
+    <form className="as-saved" onSubmit={(e) => { e.preventDefault(); save(); }}>
+      <label>Its name<input autoFocus value={form.name} maxLength={60} spellCheck={false} onChange={(e) => put({ name: e.target.value })} /></label>
+      <ul>{names.map((n) => { const on = form.keep.includes(n); return (
+        <li key={n}><label className="tick"><input type="checkbox" checked={on} onChange={() => put({ keep: on ? form.keep.filter((k) => k !== n) : [...form.keep, n], lead: on && form.lead === n ? "" : form.lead })} />{n}</label>
+          {on && (form.lead === n ? <span className="quiet">leads</span> : <button type="button" className="btn qui" onClick={() => put({ lead: n })}>Make it the lead</button>)}</li>); })}</ul>
+      {first.first_message !== undefined && <label className="tick"><input type="checkbox" checked={form.first_message} onChange={(e) => put({ first_message: e.target.checked })} />Send its first message again when it starts</label>}
+      {said && <p role="status">{said}</p>}
+      <div className="acts"><button type="submit" className="btn pri" disabled={busy || !form.name.trim() || !form.keep.length}>{word}</button>{children}<button type="button" className="btn qui" onClick={close}>Cancel</button></div>
+    </form>
+  );
+}
+
+// The agents running in a project, saved as a setup: all of them first, then those left out are taken out.
+function Save({ project, act, close }) {
+  const running = project.agents.filter((a) => a.running), names = running.map((a) => a.name), lead = running.find((a) => a.lead);
+  const first = { name: project.name + " crew", keep: names, lead: lead ? lead.name : "" };
+  const done = async ({ name, keep, lead: leads }) => {
+    const heard = await act({ action: "save", name }, running[0].key);
+    if (heard.outcome !== "sent" || (keep.length === names.length && leads === first.lead)) return heard;
+    return act({ action: "update", name, new_name: name, keep, lead: leads, first_message: false });
+  };
+  return <section className="saved" aria-label={"Save " + project.name + "'s agents"}><Crew first={first} names={names} done={done} close={close} word="Save this setup" /></section>;
+}
+
 // A saved setup starts as it was saved, options and folders too, or lends its agents to a new project.
-function Saved({ team, token, state, go, use }) {
-  const [open, setOpen] = useState(false), [said, setSaid] = useState(""), [busy, setBusy] = useState(false);
+function Saved({ team, token, state, go, act, use }) {
+  const [open, setOpen] = useState(null), [said, setSaid] = useState(""), [busy, setBusy] = useState(false);
+  const [sure, setSure] = useState(false), names = team.agents.map((a) => a.label.replace(/ \([^)]*\)$/, ""));
   const crew = savedCrew(team), folders = [...new Set(team.agents.map((a) => a.folder_path))];
   const there = state.agents.some((a) => a.running && folders.some((f) => folderKey(f) === folderKey(a.folder_path)));
   const start = async () => { setBusy(true); setSaid(await go({ name: team.name, shown: team.shown, ...(there ? { join: true } : {}) })); setBusy(false); };
@@ -225,13 +264,17 @@ function Saved({ team, token, state, go, use }) {
         <span className="kinds">{crew.map((m, i) => <Shape key={m.name} kind={m.kind} lead={i === 0 && m.name === team.lead} />)}</span>
         <b>{team.name}</b><span className="quiet who-is">{crew.map((m) => m.name).join(", ")}</span>
         <button type="button" className="btn sec" onClick={use}>Use its agents</button>
-        <button type="button" className="btn qui" aria-expanded={open} onClick={() => { setOpen(!open); setSaid(""); }}>Start as saved</button>
+        <button type="button" className="btn qui" aria-expanded={open === "start"} onClick={() => { setOpen(open === "start" ? null : "start"); setSaid(""); }}>Start as saved</button>
+        {token && <button type="button" className="btn qui" aria-expanded={open === "change"} aria-label={"Change " + team.name} onClick={() => { setOpen(open === "change" ? null : "change"); setSaid(""); }}>Change</button>}
       </div>
-      {open && <div className="as-saved">
+      {open === "change" && <Crew first={{ name: team.name, keep: names, lead: team.lead || "", first_message: !!team.first_message }} names={names} close={() => setOpen(null)} word="Save the change"
+        done={(f) => act({ action: "update", name: team.name, new_name: f.name, keep: f.keep, lead: f.lead, first_message: f.first_message })}>
+        <button type="button" className="btn qui" onClick={() => (sure ? act({ action: "remove", name: team.name }) : setSure(true))}>{sure ? "Yes, remove it" : "Remove this setup"}</button></Crew>}
+      {open === "start" && <div className="as-saved">
         <p className="quiet">Each starts in its folder with these words, on its own sign-in:</p>
         <ul>{team.agents.map((a) => <li key={a.label}><b>{a.label}</b><code>{a.runs}</code><span className="quiet">{a.folder_path}</span></li>)}</ul>
         {said && <p role="status">{said}</p>}
-        <div className="acts"><button type="button" className="btn pri" disabled={!token || busy} onClick={start}>{there ? "Add them to the agents there" : crew.length > 1 ? "Start " + crew.length + " agents" : "Start"}</button><button type="button" className="btn qui" onClick={() => setOpen(false)}>Not now</button></div>
+        <div className="acts"><button type="button" className="btn pri" disabled={!token || busy} onClick={start}>{there ? "Add them to the agents there" : crew.length > 1 ? "Start " + crew.length + " agents" : "Start"}</button><button type="button" className="btn qui" onClick={() => setOpen(null)}>Not now</button></div>
       </div>}
     </article>
   );
