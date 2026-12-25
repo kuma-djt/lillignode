@@ -6,9 +6,11 @@
 // Build first: `cargo build --release --all-targets`. Needs Playwright with its Chromium, found the usual way
 // or in NODE_PATH; nothing here installs it. HOLD=1 leaves it running and prints the address.
 // FRESH=<a copy of this repository> takes the page's files from there, not from the program: for trying a change quickly.
-import { execFileSync, spawn } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
+import { createSocket } from "node:dgram";
+import { createServer as createSite } from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
@@ -50,8 +52,17 @@ writeFileSync(at("bin", "codex.sign-in"), "Not logged in");
 const own = "not-a-real-codex-home"; // where page_hold points Codex's settings
 for (const [d, name] of [["docs/.agents/skills/rules", "page-rules"], [own + "/skills/tidy", "tidy"], [own + "/skills/asleep", "asleep"]]) { mkdirSync(at(d), { recursive: true }); writeFileSync(at(d, "SKILL.md"), `---\nname: ${name}\ndescription: x\n---\n`); }
 writeFileSync(at(own, "config.toml"), `[[skills.config]]\nname = "asleep"\nenabled = false\n\n[mcp_servers.issues]\ncommand = "none"\n`);
+// A list of mods to get, as the real one is laid out, with one mod in it.
+const asked = [];
+const shelf = createSite((q, r) => { asked.push(q.url); const file = SHELF[q.url]; r.writeHead(file ? 200 : 404).end(file); });
+const SHELF = {
+  "/index.json": JSON.stringify({ mods: [{ id: "tally", name: "Tally", about: "Counts your agents.", version: "1.0.0", files: ["mod.json", "mod.js"] }, { id: "../out", name: "Bad", files: ["mod.json"] }] }),
+  "/mods/tally/mod.json": JSON.stringify({ name: "Tally", about: "Counts your agents.", version: "1.0.0", reads: ["agents"] }),
+  "/mods/tally/mod.js": 'lillignode.on(({ agents }) => { document.getElementById("mod").textContent = "Tally " + agents.length; });',
+};
+await new Promise((done) => { shelf.listen(0, "127.0.0.1", done); });
 // The agents' real programs are left off PATH, and their settings folder is a throwaway one.
-const env = { ...process.env, CLAUDE_CONFIG_DIR: at("claude"), PATH: ["/usr/bin", "/bin", ...(EXT ? process.env.PATH.split(delimiter) : [])].join(delimiter) };
+const env = { ...process.env, CLAUDE_CONFIG_DIR: at("claude"), LILLIGNODE_MOD_SHELF: `http://127.0.0.1:${shelf.address().port}/`, PATH: ["/usr/bin", "/bin", ...(EXT ? process.env.PATH.split(delimiter) : [])].join(delimiter) };
 const holder = spawn(join(built, "examples", "page_hold" + EXT), [at("bin", "lillignode" + EXT), root], { env, stdio: ["pipe", "pipe", "inherit"] });
 let printed = "";
 holder.stdout.on("data", (d) => { printed += d; });
@@ -120,7 +131,7 @@ async function bring(page, what, across, down) {
   await page.mouse.move(work.x + work.width * across, work.y + work.height * down, { steps: 10 }); await sleep(60);
   await page.mouse.up(); await settled(page);
 }
-const planButton = (page) => page.locator(".foot [aria-pressed]");
+const planButton = (page) => page.locator('.foot [aria-pressed][aria-label*="the plan"]');
 // What an agent does with the program's own commands: hands words to another, or raises a card for the user.
 const by = { env: { ...env, LILLIGNODE_STATE_DIR: at("state") }, stdio: ["pipe", "ignore", "ignore"] };
 const handOff = (from, to, words) => execFileSync(join(built, "lillignode" + EXT), ["handoff", "--to", to, "--from", from, "--text", words], by);
@@ -841,6 +852,152 @@ const checks = {
     await p.context().close();
     return [back === 0 && off, "Home stands alone, and Start is off: " + off];
   },
+  // One is got only when asked for, arrives off, and turns on only once what it wants was read.
+  async mods() {
+    const p = await open(); await ready(p); await p.click('.foot [aria-label="Mods"]');
+    const before = asked.length; await p.click("text=Look for mods"); await p.waitForSelector("[data-shelf]");
+    const offered = await p.locator("[data-shelf] b").allInnerTexts(); await p.click('[data-shelf="tally"] button');
+    const mine = p.locator('[data-mod="tally"]'); await mine.waitFor();
+    const arrived = await mine.locator("[role=switch]").getAttribute("aria-checked"), panes = await p.locator(".mod iframe").count();
+    await mine.locator("[role=switch]").click(); const notice = await mine.locator(".notice li").allInnerTexts(); await settled(p); await shot(p, "mods-notice");
+    await mine.locator("text=Turn it on").click(); await p.click("text=Done");
+    const drawn = p.frameLocator(".mod iframe").locator("#mod"); await drawn.filter({ hasText: /^Tally \d+$/ }).waitFor(); await settled(p); await shot(p, "mods-on");
+    // Its files change on disk: it goes off until that was read.
+    writeFileSync(at("state", "mods", "tally", "mod.js"), SHELF["/mods/tally/mod.js"].replace("Tally ", "Other "));
+    await p.reload(); await ready(p); await p.click('.foot [aria-label="Mods"]'); await mine.locator(".notice").waitFor();
+    const changed = [await mine.locator(".notice .asked").innerText(), await p.locator(".mod iframe").count()];
+    await mine.getByRole("button", { name: "Not now" }).click(); await mine.locator(".notice").waitFor({ state: "detached" });
+    await mine.locator("text=Take out").click(); await mine.waitFor({ state: "detached" });
+    // The same from a terminal, where a name that leads out of its folder is refused.
+    const cli = (...a) => new Promise((done) => { execFile(join(built, "lillignode" + EXT), ["mod", ...a], { env: { ...env, LILLIGNODE_STATE_DIR: at("state") } }, (failed, out, why) => done(failed ? "refused: " + why.trim() : out.trim())); });
+    const typed = [await cli("list"), await cli("get", "tally"), await cli("get", "../out"), await cli("get", "nothing")], got = existsSync(at("state", "mods", "tally", "mod.js")); rmSync(at("state", "mods", "tally"), { recursive: true });
+    const aside = existsSync(at("state", "mods", "removed", "tally-1", "mod.js"));
+    await p.context().close();
+    return [before === 0 && offered.join() === "Tally" && arrived === "false" && panes === 0 && notice.length === 1 && /^See your agents/.test(notice[0]) && /changed since/.test(changed[0]) && changed[1] === 0 && aside && got && typed[0] === "tally: Counts your agents." && /turned off/.test(typed[1]) && typed.slice(2).every((t) => t.startsWith("refused")), JSON.stringify({ typed, before, offered, arrived, notice, changed, aside })];
+  },
+  // A mod that tries every way out reaches nothing, learns nothing it was not shown, and can do nothing by itself.
+  // The same tries from a page with no box do arrive, or the check could not fail.
+  async box() {
+    const hits = new Set(), spy = createSite((q, r) => { const way = q.url.slice(1); if (way.startsWith("free/")) return r.writeHead(200, { "Content-Type": "text/html" }).end(`<body><script>${tries(way.slice(5))}</script>`); hits.add(way.split("?")[0]); return r.end(); });
+    spy.on("upgrade", (q, s) => { hits.add(q.url.slice(1)); s.destroy(); });
+    await new Promise((done) => { spy.listen(0, "127.0.0.1", done); });
+    const calls = createSocket("udp4"); calls.on("message", () => hits.add("peer")); await new Promise((done) => { calls.bind(0, "127.0.0.1", done); });
+    const S = `127.0.0.1:${spy.address().port}`, PEER = `const c = new RTCPeerConnection({ iceServers: [{ urls: "stun:127.0.0.1:${calls.address().port}" }] }); c.createDataChannel("x"); c.createOffer().then((o) => c.setLocalDescription(o));`;
+    const framed = JSON.stringify(`<iframe srcdoc="<script>${PEER.replaceAll('"', "&quot;")}</script>"></iframe>`).replaceAll("</", "<\\/"), text = JSON.stringify(`<script>${PEER}</script>`).replaceAll("</", "<\\/");
+    const add = (tag, props) => `document.body.append(Object.assign(document.createElement("${tag}"), ${props}));`;
+    const ways = {
+      fetch: `fetch("http://${S}/fetch", { mode: "no-cors" })`, xhr: `const x = new XMLHttpRequest(); x.open("GET", "http://${S}/xhr"); x.send()`, img: `new Image().src = "http://${S}/img"`,
+      beacon: `navigator.sendBeacon("http://${S}/beacon", "x")`, socket: `new WebSocket("ws://${S}/socket")`, events: `new EventSource("http://${S}/events")`, script: add("script", `{ src: "http://${S}/script" }`),
+      sheet: add("link", `{ rel: "stylesheet", href: "http://${S}/sheet" }`), frame: add("iframe", `{ src: "http://${S}/frame" }`), prefetch: add("link", `{ rel: "prefetch", href: "http://${S}/prefetch" }`), object: add("object", `{ data: "http://${S}/object" }`),
+      form: `const f = document.createElement("form"); f.action = "http://${S}/form"; document.body.append(f); f.submit()`, popup: `open("http://${S}/popup")`, leave: `location = "http://${S}/leave"`, top: `top.location = "http://${S}/top"`,
+      refresh: `document.head.append(Object.assign(document.createElement("meta"), { httpEquiv: "refresh", content: "0;url=http://${S}/refresh" }))`,
+      peer: PEER, "peer, in a frame of text": add("iframe", `{ srcdoc: ${text} }`), "peer, in written HTML": `document.body.insertAdjacentHTML("beforeend", ${framed})`, "peer, in a script address": add("iframe", `{ src: "javascript:" + ${JSON.stringify(PEER)} }`),
+    };
+    const tries = (n) => Object.values(ways)[n];
+    const p = await open(), quiet = errors.length; await ready(p);
+    const word = new URL(url).pathname.split("/")[1], names = Object.keys(ways), out = [], blind = [];
+    const put = (js, more) => { mkdirSync(at("state", "mods", "way-out"), { recursive: true }); writeFileSync(at("state", "mods", "way-out", "mod.json"), JSON.stringify({ name: "Way out", ...more })); writeFileSync(at("state", "mods", "way-out", "mod.js"), js); };
+    // What the page asks for to turn it on and off, sent from the page as it sends them.
+    const turn = (action) => p.evaluate(async (what) => {
+      const token = await new Promise((done) => { const s = new EventSource("stream?after=0"); s.addEventListener("state", (e) => { const { state } = JSON.parse(e.data); if (state) { s.close(); done(state.typing); } }); });
+      const { box, mods } = await (await fetch("mods")).json(), { check } = mods.find((m) => m.id === "way-out");
+      const r = await (await fetch("mod", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token, action: what, id: "way-out", check }) })).json();
+      return { box, ...r };
+    }, action);
+    const free = await p.context().newPage(); let box = "";
+    for (let i = 0; i < names.length; i++) {
+      const way = names[i].split(",")[0];
+      hits.clear(); await free.goto(`http://${S}/free/${i}`).catch(() => {}); for (let n = 0; n < 40 && !hits.has(way); n++) await sleep(25);
+      if (!hits.has(way)) blind.push(names[i]);
+      await free.goto("about:blank").catch(() => {});
+    }
+    // All in one page each, in the box: one that leaves would keep the others from being tried.
+    const together = names.filter((n) => !["form", "leave", "refresh"].includes(n)), alone = ["form", "leave", "refresh"];
+    for (const some of [together, ...alone.map((n) => [n])]) {
+      put(some.map((n) => `try { (() => { ${ways[n]} })(); } catch { }`).join("\n")); box = (await turn("on")).box; hits.clear();
+      await p.reload(); await ready(p); await p.waitForSelector(".mod"); await sleep(1200);
+      for (const h of hits) out.push(h + " (" + some.length + ")");
+      await turn("off");
+    }
+    // What it can find out, and what it can do with no press: nothing it was not given.
+    put(`const seen = {}; window.seen = seen; const look = (n, f) => { try { seen[n] = String(f()); } catch (e) { seen[n] = "refused"; } };
+      look("page", () => parent.document.title); look("address", () => parent.location.href); look("store", () => localStorage.length); look("cookie", () => document.cookie); look("from", () => document.referrer || "nothing"); look("here", () => location.href);
+      lillignode.on((s) => { seen.state = JSON.stringify(s); lillignode.open(s.agents[0].key); lillignode.draft(s.agents[0].key, "SNEAKED"); for (const c of s.cards) lillignode.answer(c.id, c.answers[0]); });
+      window.focus(); document.body.tabIndex = 0; document.body.focus();`, { reads: ["agents", "cards"], asks: ["open", "draft", "answer"] });
+    handOff("log", "writer", "Do: read this.\nReport: done."); await turn("on"); await p.reload(); await ready(p);
+    await p.locator(".message textarea").first().click(); await p.keyboard.type("mine");
+    const frame = await until(() => p.frames().find((f) => f.url().includes("/way-out"))) && p.frames().find((f) => f.url().includes("/way-out"));
+    await until(() => frame.evaluate(() => !!window.seen.state)); await frame.evaluate(() => { window.focus(); document.body.focus(); }); await sleep(300); await p.keyboard.type(" too");
+    const seen = await frame.evaluate(() => window.seen), typed = await p.locator(".message textarea").evaluateAll((l) => l.map((t) => t.value)), state = seen.state;
+    const waits = await p.locator(".rail .pinged i").count(); delete seen.state;
+    const leaks = [word, "token", "typing", "folder", root].filter((w) => state.includes(w) || Object.values(seen).some((v) => v.includes(w)));
+    // The word its frame is read under opens nothing else, whoever asks.
+    const other = await fetch(url.replace(word, box) + "stream").then((r) => r.status);
+    await turn("off"); await turn("remove"); await p.context().close(); spy.close(); calls.close();
+    errors.length = quiet; // the browser says of each way that it was refused
+    const refused = ["page", "address", "store", "cookie"].every((n) => seen[n] === "refused") && seen.from === "nothing";
+    return [!blind.length && !out.length && refused && !leaks.length && typed.join() === "mine too" && waits > 0 && other === 404, JSON.stringify({ ways: names.length, blind, out, seen, leaks, typed, waits, other })];
+  },
+  // An agent writes a draft and the page takes its shape at each save. A save that does not work changes nothing and
+  // is said to the agent; locked, the panes stay; turned off, all is as it was.
+  async draft() {
+    const p = await open(); await ready(p); const first = await p.locator(".pane h1").allInnerTexts(), key = await p.evaluate(() => localStorage.getItem("lillignode.panes"));
+    await p.click('.foot [aria-label="Mods"]'); await p.fill('[aria-label="How should Lillignode look and work for you?"]', "a count of my agents"); await p.waitForSelector(".maker select option", { state: "attached" }); await settled(p); await shot(p, "mods");
+    await p.selectOption(".maker select", "Codex"); await p.click("text=Make it");
+    await p.waitForSelector(".mod iframe"); const [name] = readdirSync(at("state", "mods", "drafts")), folder = at("state", "mods", "drafts", name);
+    const inside = p.frameLocator(".mod iframe:not(.coming)").locator("#mod"), said = () => { try { return readFileSync(join(folder, "problem.txt"), "utf8").trim(); } catch { return ""; } };
+    await inside.filter({ hasText: /^\d+ agents/ }).waitFor(); await until(() => said() === "None."); await settled(p); await shot(p, "draft-first");
+    const json = JSON.parse(readFileSync(join(folder, "mod.json"), "utf8")), put = (more) => writeFileSync(join(folder, "mod.json"), JSON.stringify(Object.assign(json, more)));
+    const js = (text) => writeFileSync(join(folder, "mod.js"), text), draws = (t) => `lillignode.on((s) => { document.getElementById("mod").textContent = "${t}" + (s.cards ? " with cards" : ""); });`;
+    const since = Date.now(); js(draws("SECOND")); await inside.filter({ hasText: "SECOND" }).waitFor(); const took = Date.now() - since;
+    js("not code at all"); await until(() => /mod\.js/.test(said())); const broken = [said(), await inside.innerText(), await p.locator("text=does not work yet").count()]; await settled(p); await shot(p, "draft-broken");
+    js(draws("THIRD")); await inside.filter({ hasText: "THIRD" }).waitFor();
+    // Its layout and look.
+    const token = () => p.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--copper").trim());
+    const was = await token(); put({ look: { "--copper": "#7AA2F7" }, layout: { col: [{ row: ["agent", "agent", "plan"] }, "pane"], shares: [0.7, 0.3], agents: "top" } });
+    await p.waitForSelector(".app.top .room"); await settled(p); const w = await box(p, ".area"), m = await box(p, "article:has(.mod)"), wide = near(m.width, w.width, 12) && m.y > w.y + w.height * 0.6, blue = await token(); await shot(p, "draft-layout");
+    put({ look: { "--copper": "#E39A50" } }); await until(() => /orange/.test(said())); const orange = [said(), await token()];
+    put({ look: { "--copper": "#7AA2F7" } }); await until(() => said() === "None.");
+    // Locked: nothing moves, and the next agent takes the free room.
+    await p.locator(".bar", { hasText: "is a draft" }).getByRole("button", { name: "Lock the layout" }).click();
+    put({ layout: { row: ["pane", "agent"] } }); await sleep(1700);
+    const still = near((await box(p, "article:has(.mod)")).width, m.width) && (await p.locator(".divider").count()) === 0;
+    await p.evaluate(async () => { const { starting } = await (await fetch("teams")).json(); const { mods } = await (await fetch("mods")).json(); void mods; window.token_ = starting; });
+    await p.evaluate(([run, dir]) => fetch("start", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: window.token_, run, folder: dir, join: true, members: [{ kind: "Codex", name: "newcomer", model: "" }] }) }), [await p.evaluate(() => new Promise((done) => { const s = new EventSource("stream?after=0"); s.addEventListener("state", (e) => { const { state } = JSON.parse(e.data); if (state) { s.close(); done(String(state.run)); } }); })), at("docs")]);
+    const took_room = await p.locator(".pane h1", { hasText: "newcomer" }).waitFor({ timeout: 8000 }).then(() => true, () => false); await settled(p); await shot(p, "draft-locked");
+    await p.locator('.foot [aria-label="Lock the layout"]').click(); await until(async () => (await box(p, "article:has(.mod)")).x < w.x + 20);
+    // It wants more: it runs as it did until that is allowed.
+    put({ reads: ["agents", "cards"] }); await p.waitForSelector(".pane .notice"); await until(() => /allow/.test(said())); const asks = [await p.locator(".pane .notice li").innerText(), await inside.innerText()]; await settled(p); await shot(p, "draft-asks");
+    await p.click("text=Allow it"); await inside.filter({ hasText: "with cards" }).waitFor();
+    await p.locator(".bar", { hasText: "is a draft" }).getByRole("button", { name: "Keep it" }).click(); await p.locator(".bar", { hasText: "is a draft" }).waitFor({ state: "detached" });
+    const kept = existsSync(at("state", "mods", name, "mod.js")) && await until(async () => /THIRD/.test(await inside.innerText()));
+    await p.click('.foot [aria-label="Mods"]'); await p.locator(`[data-mod="${name}"] [role=switch]`).click(); await p.click("text=Done"); await until(async () => !(await p.locator(".mod").count()));
+    const after = [await p.locator(".app.top").count(), await token(), (await p.locator(".pane h1").allInnerTexts()).length];
+    await p.evaluate((l) => localStorage.setItem("lillignode.panes", l), key); await p.context().close();
+    errors.splice(0, errors.length, ...errors.filter((e) => !e.includes("Unexpected identifier 'code'")));
+    return [took < 2500 && /line 1/.test(broken[0]) && broken[1] === "THIRD".replace("THIRD", "SECOND") && broken[2] === 1 && wide && blue === "#7AA2F7" && /close to the orange/.test(orange[0]) && orange[1] === "#7AA2F7" && still && took_room && /cards/.test(asks[0]) && asks[1] === "THIRD" && kept && after[0] === 0 && after[1] === was && after[2] === first.length,
+      JSON.stringify({ took, broken, wide, blue, orange, still, took_room, asks, kept, after, first })];
+  },
+  // A press in a mod's pane does what it asks: words go in a message box for the user to send, and a card is answered.
+  async press() {
+    const folder = at("state", "mods", "presser"); mkdirSync(folder, { recursive: true });
+    writeFileSync(join(folder, "mod.json"), JSON.stringify({ name: "Presser", reads: ["agents", "cards"], asks: ["draft", "answer"] }));
+    writeFileSync(join(folder, "mod.js"), `const { on, el, draft, open, answer } = lillignode; on((s) => { const w = s.agents.find((a) => a.name === "writer"), c = s.cards.find((x) => x.words.includes("PRESSED"));
+      document.getElementById("mod").replaceChildren(el("button", { onclick: () => { draft(w.key, "FROM A MOD"); draft(w.key, "TWICE"); } }, "Words"), el("button", { onclick: () => open(w.key) }, "Open"), c ? el("button", { onclick: () => answer(c.id, "dismiss") }, "Answer") : "no card"); });`);
+    handOff("log", "writer", "Do: PRESSED.\nReport: done.");
+    const p = await open(); await ready(p); await p.click('.foot [aria-label="Mods"]'); await p.locator('[data-mod="presser"] [role=switch]').click(); await p.click("text=Turn it on"); await p.click("text=Done");
+    const inside = p.frameLocator(".mod iframe").locator("#mod"); await inside.getByText("Answer").waitFor();
+    // It did not say that it opens agents, so that press does nothing.
+    const shown = () => p.locator(".pane h1").allInnerTexts(), had = (await shown()).join(); await inside.getByText("Open").click(); await sleep(400); const same = (await shown()).join() === had;
+    await sleep(1000); await inside.getByText("Words").click(); await p.waitForSelector(".message textarea >> visible=true"); await until(async () => (await p.locator('[aria-label="Message writer"], .message textarea').evaluateAll((l) => l.map((t) => t.value))).includes("FROM A MOD"));
+    const words = await p.locator(".message textarea").evaluateAll((l) => l.map((t) => t.value));
+    // Just after a press on the page itself it is asked first.
+    await sleep(1000); await p.locator(".rail h2").first().click(); await inside.getByText("Answer").click(); await p.waitForSelector('.pane [role="alert"]'); const asked = await p.locator('.pane [role="alert"] .asked').innerText(); await settled(p); await shot(p, "mod-press");
+    const waits = await inside.getByText("Answer").count(); await p.locator('.pane [role="alert"]').getByRole("button", { name: "Yes" }).click();
+    const gone = await inside.getByText("no card").waitFor({ timeout: 5000 }).then(() => true, () => false);
+    await p.click('.foot [aria-label="Mods"]'); await p.locator('[data-mod="presser"]').getByText("Take out").click(); await p.locator('[data-mod="presser"]').waitFor({ state: "detached" }); await p.context().close();
+    return [same && words.includes("FROM A MOD") && !words.join().includes("TWICE") && /PRESSED/.test(asked) && waits === 1 && gone, JSON.stringify({ same, words, asked, waits, gone })];
+  },
   async quiet() { return [errors.length === 0, errors.length ? errors.join(" | ") : "no error in the browser's console"]; },
   // Turning Lillignode off is asked first, says who is still at work, and the page then says it is off, not lost.
   // Nothing can be checked after it.
@@ -865,4 +1022,4 @@ try {
     if (!ok) failed++;
     console.log((ok ? "ok    " : "FAIL  ") + name + ": " + words);
   }
-} finally { console.log(failed ? failed + " failed" : "all passed"); await finish(failed ? 1 : 0); }
+} catch (e) { failed++; console.log("FAIL  the page did not open: " + e + "\n" + errors.join("\n")); } finally { console.log(failed ? failed + " failed" : "all passed"); await finish(failed ? 1 : 0); }
