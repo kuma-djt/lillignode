@@ -201,7 +201,7 @@ With no settings file, Lillignode also serves a page for a browser on this machi
 | The page itself | `"page": false` |
 | Typing to an agent from the page | `"page_can_type": false` |
 | Turning Lillignode off from the page | `"page_can_turn_off": false` |
-| Starting projects, agents and saved setups from the page | `"page_can_start": false` |
+| Starting projects, agents and saved setups from the page, and the agents a card asks for | `"page_can_start": false` |
 | Signing in to an agent from the page | `"page_can_sign_in": false` |
 | Each agent's tool servers, shown read only | `"page_settings": false` |
 | Hand-offs between agents | `"handoffs": false` |

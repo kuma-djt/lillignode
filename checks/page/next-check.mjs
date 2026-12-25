@@ -1867,7 +1867,7 @@ const PATCH = `(() => { const P = () => JSON.parse(sessionStorage.getItem('patch
         Object.assign(d.hub, { plans, cost_on: p.hub.cost_on ?? d.hub.cost_on, projects: p.hub.projects || d.hub.projects,
           inventories: p.hub.inventories ? p.hub.inventories.map((i) => ({ agent: key(i.agent), sections: i.sections })) : d.hub.inventories }); } } if (d) window.__more(d, p);
       return new Response(JSON.stringify(g), { status: 200, headers: { 'Content-Type': 'application/json' } }); });
-    if (path !== 'teams' || !r.ok) return r; return r.clone().json().then((t) => { const p = P(); for (const k of t.agents || []) Object.assign(k, (p.kinds || {})[k.name] || {}); if (p.projects && t.projects) Object.assign(t.projects, p.projects); return new Response(JSON.stringify(t), { status: 200, headers: { 'Content-Type': 'application/json' } }); }); });
+    if (path !== 'teams' || !r.ok) return r; return r.clone().json().then((t) => { const p = P(); for (const k of t.agents || []) Object.assign(k, (p.kinds || {})[k.name] || {}); if (p.projects && t.projects) Object.assign(t.projects, p.projects); if (p.no_start) delete t.starting; return new Response(JSON.stringify(t), { status: 200, headers: { 'Content-Type': 'application/json' } }); }); });
 })()`;
 const patched = async (patch) => {
   await ev(`sessionStorage.setItem('patch', ${JSON.stringify(JSON.stringify(patch))})`);
@@ -3489,6 +3489,22 @@ await test("handnow: an approved hand-off shows no countdown, waits only for an 
   const good = r.going && r.going.text === "Sending to b (w2)" && !r.going.buttons.length && r.waiting && r.waiting.text === "Waiting: you have an unfinished line in b (w2)" && JSON.stringify(r.waiting.buttons) === '["Undo"]'
     && r.sent && r.sent.text === "tr → b (w2) · sent" && r.bars === 0;
   return [good, JSON.stringify(r)];
+});
+
+// With "page_can_start" off, a card that asks for agents offers no button that starts one, and says why.
+await test("nostart: a card that asks for agents offers only Not now where the page may not start any", async () => {
+  const card = { id: "h-start", to: "you", from: "a (w1)", words: "Start 2 more agents\n\nFor the tests.", made_at: -60000, check: "x", state: "waiting", extra: { start: [{ kind: "Codex" }, { kind: "Claude Code" }] } };
+  const seen = {};
+  for (const no_start of [false, true]) {
+    await patched({ no_start, handoffs: { cards: [card] } });
+    seen[no_start] = await ev(`(() => { document.body.classList.remove('view-agent'); document.body.classList.add('view-board');
+      const c = document.querySelector('#board .card[data-id="h-start"]');
+      return c && { acts: [...c.querySelectorAll('.acts button')].map((b) => b.textContent), why: (c.querySelector('.bad') || {}).textContent || '' }; })()`);
+  }
+  await patched({});
+  const good = seen[false] && seen[false].acts.join() === "Add all 2 to crew,Add 1 now,Not now" && !seen[false].why
+    && seen[true] && seen[true].acts.join() === "Not now" && /page_can_start/.test(seen[true].why);
+  return [good, JSON.stringify(seen)];
 });
 
 // The paper crosses from the sender's gnome to the receiver's as an approved hand-off goes, and is gone after.

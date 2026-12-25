@@ -320,6 +320,22 @@
     "run": "cargo test --locked --lib a_first_message_not_sent_before_a_quit_is_sent_after_it_and_once"
   },
   {
+    "proves": "a_card_starts_no_agent_from_a_page_that_may_not_start_any",
+    "file": "src/app.rs",
+    "find": "\"approve-all\" | \"start-one\" if !self.config.page_can_start =>",
+    "with": "\"approve-all\" | \"start-one\" if false =>",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_card_starts_no_agent_from_a_page_that_may_not_start_any"
+  },
+  {
+    "proves": "nostart",
+    "file": "src/next.js",
+    "find": "} else if (x.start && teams && !teams.starting) {",
+    "with": "} else if (false) {",
+    "build": "cargo build --release --locked",
+    "run": "node checks/page/next-check.mjs target/break nostart"
+  },
+  {
     "proves": "off:",
     "file": "src/next.js",
     "find": "turnedOff = true; // from the press",

@@ -1577,6 +1577,9 @@
         if (x.options) {
           // The agent's options; the one it recommends is marked and says so.
           x.options.forEach((o, i) => { const b = btn(o, x.recommended === i ? "pri" : "sec", () => reply("choose", { choice: i })); if (x.recommended === i) b.append(h("span", "tag", " recommended")); acts.append(b); });
+        } else if (x.start && teams && !teams.starting) {
+          card.append(h("p", "bad", "This page may not start agents: \"page_can_start\" is off in Lillignode's settings."));
+          acts.append(h("span", "grow"), btn("Not now", "qui", () => reply("not-now")));
         } else if (x.start && x.start.length === 1) acts.append(btn("Add to crew", "pri", () => reply("approve-all")), h("span", "grow"), btn("Not now", "qui", () => reply("not-now")));
         else if (x.start) acts.append(btn("Add all " + x.start.length + " to crew", "pri", () => reply("approve-all")), btn("Add 1 now", "sec", () => reply("start-one")), h("span", "grow"), btn("Not now", "qui", () => reply("not-now")));
         else acts.append(h("span", "grow"), btn("Got it", "sec", () => hand({ action: "dismiss", id: c.id, check: c.check })));
@@ -1924,7 +1927,7 @@
     const asking = state ? state.agents.filter((a) => a.running && a.needs_you && agentIn(a, scope)) : [];
     const lead = workFor !== null && state ? state.agents.find((x) => x.key === workFor) : null;
     const toSignIn = state ? state.agents.filter((a) => a.running && agentIn(a, scope) && signedOut(kindOf(a))) : [];
-    const sign = JSON.stringify([here, rightTab, toSignIn.length && signTurn, toSignIn.map((a) => a.key), asking.map((a) => [a.key, a.name, a.lead, a.question, a.words]), state && state.handoffs, state && state.crew_talk, board, live, seenRecs && seenRecs.size, [...personAsked], [...heldHere], revising, boardSaid, ages, [...answering], workFor, lead && state.agents.map((x) => [x.key, x.state, x.words, x.helper_of, x.asked]), setupFor, !!setupNew, setupJustSaved]);
+    const sign = JSON.stringify([here, rightTab, toSignIn.length && signTurn, toSignIn.map((a) => a.key), asking.map((a) => [a.key, a.name, a.lead, a.question, a.words]), state && state.handoffs, state && state.crew_talk, !!(teams && !teams.starting), board, live, seenRecs && seenRecs.size, [...personAsked], [...heldHere], revising, boardSaid, ages, [...answering], workFor, lead && state.agents.map((x) => [x.key, x.state, x.words, x.helper_of, x.asked]), setupFor, !!setupNew, setupJustSaved]);
     if (sign === boardSign) return;
     boardSign = sign;
     // Where the keyboard is: its card, and the button in it, to find again if that card is made anew.
