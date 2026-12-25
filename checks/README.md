@@ -13,5 +13,6 @@ Stand-ins only: no real agent, no real Board service, no real settings.
 
 - `node checks/gate.mjs waits`: no check file has more fixed waits than `waits.json` allows. A fixed wait is a guess at the machine's speed, and a slow machine fails the check with nothing wrong in the program. Wait for the words or the state instead. When a file's count falls, lower its number, so it stays down.
 - `node checks/gate.mjs stale`: every part of the page a browser check names by its id is still in the page's own files. A check that looks for a part that is gone checks nothing.
+- `node checks/gate.mjs rust`: `rust-toolchain.toml` names an exact version of Rust, and no workflow names another. To move to a newer Rust, change that one line and fix what its lint finds.
 - `node checks/gate.mjs changed <base>`: the checks in `next-check.mjs` that a change touched. GitHub runs those four times more, since a check that passes once may fail the next time.
 - `node checks/gate.mjs breaks`: every check in `breaks.json` fails when its fix is taken out. Each entry names the check, the one line the fix lives on, that line broken, and how to build and run; one whose check exists only on Linux says `"system": "linux"`. A check that still passes does not check its fix. **Add an entry with every fix**, in the same commit as the fix and its check.

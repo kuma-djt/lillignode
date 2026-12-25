@@ -1,0 +1,7 @@
+# The one place that says which Rust builds and checks Lillignode, here and on
+# GitHub. A newer Rust can bring a stricter lint, so moving to one is a change
+# of its own.
+[toolchain]
+channel = "1.101.0"
+profile = "minimal"
+components = ["clippy", "rustfmt"]

@@ -2,6 +2,7 @@
 //
 //   node checks/gate.mjs waits            no check has gained a fixed wait
 //   node checks/gate.mjs stale            no check names a part of the page that is gone
+//   node checks/gate.mjs rust             one file names the Rust used, by its exact version
 //   node checks/gate.mjs changed <base>   the browser checks added or changed since <base>, as a list
 //   node checks/gate.mjs breaks [name]    each check in breaks.json fails when its fix is taken out
 //
@@ -47,6 +48,17 @@ function stale() {
     for (const id of ids) {
       if (!new RegExp(`["'\`#]${id}["'\`\\s.:>\\[,)]`).test(page)) wrong.push(`checks/page/${file} looks for "${id}", which the page no longer has.`);
     }
+  }
+  return wrong;
+}
+
+// "The current stable Rust" changes under a commit that did not: its new lints turn a green commit red.
+// So rust-toolchain.toml names an exact version, and no workflow names another.
+function rust() {
+  const wrong = [];
+  if (!/^channel = "\d+\.\d+\.\d+"$/m.test(unix(read("rust-toolchain.toml")))) wrong.push("rust-toolchain.toml does not name an exact version of Rust, such as 1.101.0.");
+  for (const file of readdirSync(join(ROOT, ".github/workflows"))) {
+    if (/rustup default|toolchain install [^-\s]|cargo \+/.test(read(".github/workflows/" + file))) wrong.push(`.github/workflows/${file} names a Rust of its own. rust-toolchain.toml names the one to use.`);
   }
   return wrong;
 }
@@ -99,6 +111,6 @@ function breaks(only) {
 
 const [what, arg] = process.argv.slice(2);
 if (what === "changed") { console.log(changed(arg).join(",")); process.exit(0); }
-const wrong = what === "waits" ? waits() : what === "stale" ? stale() : what === "breaks" ? breaks(arg) : [`not a part of the gate: ${what}`];
+const wrong = what === "waits" ? waits() : what === "stale" ? stale() : what === "rust" ? rust() : what === "breaks" ? breaks(arg) : [`not a part of the gate: ${what}`];
 for (const line of wrong) console.error(line);
 process.exit(wrong.length ? 1 : 0);
