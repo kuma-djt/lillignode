@@ -498,6 +498,8 @@ const NEXT_HTML: &str = include_str!("next.html");
 /// goes by itself when this one cannot be drawn (`react-start.js`).
 const REACT_HTML: &str = include_str!("react.html");
 const REACT_START_JS: &str = include_str!("react-start.js");
+/// What the browser's tab shows.
+const ICON: &str = include_str!("../assets/lillignode-icon.svg");
 const REACT_JS: &str = include_str!("../web/dist/react.js");
 const REACT_CSS: &str = include_str!("../web/dist/react.css");
 const HUB_HTML: &str = include_str!("hub.html");
@@ -1293,6 +1295,7 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
             Some(mods) => send(stream, "200 OK", "application/json", &mods.list().to_string()),
             None => refuse(stream, "404 Not Found", "Lillignode was started without mods this time."),
         },
+        "icon.svg" if react => send(stream, "200 OK", "image/svg+xml", ICON),
         "react-start.js" if react => send(stream, "200 OK", "text/javascript; charset=utf-8", REACT_START_JS),
         "react.js" if react => send(stream, "200 OK", "text/javascript; charset=utf-8", REACT_JS),
         "react.css" if react => send(stream, "200 OK", "text/css; charset=utf-8", REACT_CSS),
