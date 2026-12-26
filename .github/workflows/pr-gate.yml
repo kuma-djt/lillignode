@@ -1,13 +1,16 @@
 # What a pull request must show before it merges, beside the checks of the program itself:
 # docs/pr-gate.md says it in words, gate.toml holds the settings.
 #
-# It runs again when the text of the pull request is edited. Answering a review comment starts nothing
-# by itself: run this job again, or edit the text.
+# It runs again when the text of the pull request is edited, and on every review, so a comment made
+# after it passed turns it red. Marking a comment resolved starts nothing by itself: edit the text
+# after it, or run this job again.
 name: Pull request gate
 
 on:
   pull_request:
     types: [opened, edited, reopened, synchronize, ready_for_review]
+  pull_request_review:
+    types: [submitted]
 
 permissions:
   contents: read

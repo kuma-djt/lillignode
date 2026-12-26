@@ -358,5 +358,13 @@
     "with": ");",
     "build": "node --check checks/merge.mjs",
     "run": "node --test --test-name-pattern=\"a check GitHub had no machine for is told apart from one that failed or was stopped\" checks/gate.test.mjs"
+  },
+  {
+    "proves": "a pull request that changed while it was being checked does not merge",
+    "file": "checks/merge.mjs",
+    "find": "if (later.head.sha !== pr.head.sha) return",
+    "with": "if (false) return",
+    "build": "node --check checks/merge.mjs",
+    "run": "node --test --test-name-pattern=\"a pull request that changed while it was being checked does not merge\" checks/gate.test.mjs"
   }
 ]

@@ -4,11 +4,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { releaseWrong, wordsWrong } from "./gate.mjs";
-import { neverStarted, refusal } from "./merge.mjs";
+import { neverStarted, refusal as refuse } from "./merge.mjs";
 
 const SAFE = '[kitchen]\nversion = 1\nautonomy = "merge-safe"\n';
 const ours = { full_name: "kuma-djt/lillignode" };
-const pr = (change) => ({ head: { repo: ours }, base: { repo: ours, ref: "next-0.5" }, ...change });
+const pr = (change) => ({ head: { repo: ours, sha: "a" }, base: { repo: ours, ref: "next-0.5" }, ...change });
+// Most of these are about a pull request that stayed as it was while the gate looked at it.
+const refusal = (one, gate, settings, agreed) => refuse(one, one, gate, settings, agreed);
+
+test("a pull request that changed while it was being checked does not merge", () => {
+  assert.match(refuse(pr(), pr({ head: { repo: ours, sha: "b" } }), 0, SAFE, true), /changed while/);
+});
 
 test("a ready pull request with nothing for the owner merges", () => assert.equal(refusal(pr(), 0, SAFE, false), ""));
 

@@ -14,10 +14,12 @@ import { fileURLToPath } from "node:url";
 const REPO = "kuma-djt/lillignode";
 const WORK = "next-0.5";
 
-// Why this pull request may not merge, or nothing. `gate` is what kitchen.sh --ready answered:
+// Why this pull request may not merge, or nothing. `later` is the same pull request, read again after
+// the gate looked at it. `gate` is what kitchen.sh --ready answered:
 // 0 ready, 2 ready but it holds something that waits for the owner, anything else not ready.
-export function refusal(pr, gate, settings, agreed) {
+export function refusal(pr, later, gate, settings, agreed) {
   if (pr.head.repo?.full_name !== pr.base.repo.full_name) return "It comes from another repository. The owner merges those.";
+  if (later.head.sha !== pr.head.sha) return "It changed while it was being checked. Run this again.";
   if (gate !== 0 && gate !== 2) return "It is not ready; the lines above say why.";
   if (agreed) return "";
   if (pr.base.ref !== WORK) return `It goes into ${pr.base.ref}, which waits for the owner.`;
@@ -44,22 +46,26 @@ function run(command, args, options = {}) {
   return ran;
 }
 
+function read(number) {
+  const asked = run("gh", ["api", `repos/${REPO}/pulls/${number}`]);
+  if (asked.status !== 0) throw new Error("GitHub did not answer. Nothing was merged.");
+  return JSON.parse(asked.stdout);
+}
+
 function main([number, flag]) {
   if (!/^\d+$/.test(number || "") || (flag && flag !== "--owner-agreed")) {
     console.error("Say which pull request: node checks/merge.mjs <number> [--owner-agreed]");
     return 1;
   }
-  const asked = run("gh", ["api", `repos/${REPO}/pulls/${number}`]);
-  if (asked.status !== 0) { console.error("GitHub did not answer. Nothing was merged."); return 1; }
-  const pr = JSON.parse(asked.stdout);
+  const pr = read(number);
   const gate = run("sh", [fileURLToPath(new URL("kitchen.sh", import.meta.url)), "--ready", number, "--repo", REPO], { stdio: "inherit" }).status;
   const settings = readFileSync(new URL("../gate.toml", import.meta.url), "utf8").replaceAll("\r\n", "\n");
-  const why = refusal(pr, gate, settings, flag === "--owner-agreed");
+  const why = refusal(pr, read(number), gate, settings, flag === "--owner-agreed");
   if (why) {
     console.error(`Pull request ${number} was not merged. ${why}`);
     if (gate === 1) {
       for (const job of neverStarted(cancelledJobs(pr.head.sha))) {
-        console.error(`"${job.name}" never started: GitHub had no machine for it. Nothing is wrong in the change. Run it again:\n  gh api -X POST repos/${REPO}/actions/jobs/${job.id}/rerun`);
+        console.error(`"${job.name}" never started: GitHub had no machine for it. Nothing is wrong in the change. Run it again, signed in as the owner:\n  gh api -X POST repos/${REPO}/actions/jobs/${job.id}/rerun`);
       }
     }
     return 1;
