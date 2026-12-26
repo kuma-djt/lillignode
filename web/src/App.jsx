@@ -205,10 +205,12 @@ export function App({ source }) {
     if (tree !== t) change({ tree });
   }, [change]);
   const foldPlan = useCallback(() => change({ planFolded: !now.current.layout.planFolded }), [change]);
-  const goHome = useCallback(() => setOver(HOME), []);
-  const setUp = useCallback((kind) => setOver({ setup: true, kind }), []);
-  const about = useCallback(() => setOver({ about: true }), []);
-  const openMods = useCallback(() => setOver({ mods: true }), []);
+  const opener = useRef(null);
+  const lay = useCallback((it) => { if (!document.activeElement?.closest(".home")) opener.current = document.activeElement; setOver(it); }, []);
+  const goHome = useCallback(() => lay(HOME), [lay]);
+  const setUp = useCallback((kind) => lay({ setup: true, kind }), [lay]);
+  const about = useCallback(() => lay({ about: true }), [lay]);
+  const openMods = useCallback(() => lay({ mods: true }), [lay]);
   const lock = useCallback(() => change({ locked: !now.current.layout.locked }), [change]);
 
   // What the mods that are on ask for: their panes and layouts, as soon as they are saved, and their look.
@@ -260,7 +262,17 @@ export function App({ source }) {
     return "";
   }, [source]);
   useEffect(() => { if (state) tell(state, cards.current, show); }, [state, show]);
-  const leave = useCallback(() => setOver(null), []);
+  // Closes what stands over the panes. The keyboard goes back to the button that opened it.
+  const leave = useCallback(() => { setOver(null); requestAnimationFrame(() => opener.current && opener.current.focus()); }, []);
+  // Escape does the same, unless words typed there would be lost. Home keeps its own.
+  useEffect(() => {
+    if (!layer || !agents.length) return undefined;
+    const key = (e) => {
+      if (e.key === "Escape" && ![...document.querySelectorAll(".home :is(textarea,input:not([type=checkbox],[type=search]))")].some((x) => x.value && !(layer === HOME && x.closest(".maker")))) leave();
+    };
+    addEventListener("keydown", key);
+    return () => removeEventListener("keydown", key);
+  }, [layer, !agents.length, leave]);
   const does = useMemo(() => ({
     room: (pane) => { const made = makeRoom(now.current.tree, pane); setFront(made.pane); change({ tree: made.tree }); },
     fill: (pane) => change({ tree: leaves(now.current.tree).find((l) => l.pane === pane) }),

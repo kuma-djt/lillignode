@@ -202,7 +202,7 @@ function Folder({ teams, source, read }) {
     <div className="lives">
       {typed === null
         ? <><span className="quiet">{unsaid ? "New projects will go in" : "New projects go in"}</span><span title={teams.projects_folder}>{teams.projects_folder || "no folder yet"}</span><button type="button" className="btn qui" onClick={() => { setTyped(teams.projects_folder || ""); setSaid(""); }}>Change</button></>
-        : <><input autoFocus value={typed} aria-label="Where new projects go, in full" spellCheck={false} onChange={(e) => setTyped(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") save(); if (e.key === "Escape") setTyped(null); }} /><button type="button" className="btn sec" onClick={save}>Save</button><button type="button" className="btn qui" onClick={() => setTyped(null)}>Cancel</button></>}
+        : <><input autoFocus value={typed} aria-label="Where new projects go, in full" spellCheck={false} onChange={(e) => setTyped(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") save(); if (e.key === "Escape") { e.stopPropagation(); setTyped(null); } }} /><button type="button" className="btn sec" onClick={save}>Save</button><button type="button" className="btn qui" onClick={() => setTyped(null)}>Cancel</button></>}
       {(said || (teams.projects && teams.projects.problem)) && <p className="quiet" role="status">{said || teams.projects.problem}</p>}
     </div>
   );

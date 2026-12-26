@@ -1,4 +1,4 @@
-import { memo, useEffect, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { kindNamed, kindOf, modelWord, Node, Shape, SignIn, signedOut, stateOf } from "./signs.jsx";
 import { Flip, NewSkill, Skill } from "./Skill.jsx";
 import { useTeams } from "./useTeams.js";
@@ -18,6 +18,8 @@ export const Setup = memo(({ source, state, lost, kind: first, open, close }) =>
   const [picked, setPicked] = useState(first), [find, setFind] = useState(""), [skill, setSkill] = useState(null), [, again] = useState(0);
   const known = teams ? teams.agents : [], names = [...new Set([...known.map((k) => k.name), ...state.agents.map((a) => a.kind_name)])];
   const kind = picked || state.agents[0]?.kind_name || known.find((k) => k.found)?.name || names[0], row = known.find((k) => k.name === kind);
+  const tabs = useRef(null);
+  useEffect(() => { const tab = tabs.current.querySelector("[aria-selected=true]"); if (tab) tab.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [kind, names.length]);
   const agents = state.agents.filter((a) => a.kind_name === kind), one = skill && agents.find((a) => a.key === skill.agent);
   const word = (k) => (!k ? "" : !k.found ? "Not on this computer" : signedOut(k) ? "Not signed in" : /^signed in/.test(k.sign_in || "") ? "Signed in" : "");
   const pick = (k) => { setPicked(k); setSkill(null); };
@@ -30,8 +32,8 @@ export const Setup = memo(({ source, state, lost, kind: first, open, close }) =>
   const shows = (agent, id, how) => setSkill({ agent, id, how });
   return (
     <div className="home setup">
-      <header className="kind-tabs" role="tablist" aria-label="Programs">
-        {names.map((n) => { const k = known.find((x) => x.name === n); return <button key={n} type="button" role="tab" aria-selected={n === kind} className="kind-tab" onClick={() => pick(n)}><Shape kind={n} /><span><b>{n === "program" ? "Other programs" : n}</b><span className="quiet">{word(k)}</span></span></button>; })}
+      <header className="kind-tabs">
+        <div role="tablist" aria-label="Programs" ref={tabs}>{names.map((n) => { const k = known.find((x) => x.name === n); return <button key={n} type="button" role="tab" aria-selected={n === kind} className="kind-tab" onClick={() => pick(n)}><Shape kind={n} /><span><b>{n === "program" ? "Other programs" : n}</b><span className="quiet">{word(k)}</span></span></button>; })}</div>
         <button type="button" className="btn qui" onClick={close}>Done</button>
       </header>
       {lost && <p className="note">Lillignode does not answer, so nothing here can be changed.</p>}

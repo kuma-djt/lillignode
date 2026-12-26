@@ -531,6 +531,27 @@ const checks = {
     await p.context().close();
     return [over <= 0 && plans === "Plan" && agent_ === "checkout", `wider than the phone by ${over}; the button shows ${plans}, an agent chosen from there shows ${agent_}`];
   },
+  // What stands over the panes has a way out in view at every width, and Escape is one too. The keyboard goes back to
+  // the button that opened it. Words typed there and not kept hold Escape back.
+  async ways() {
+    const got = {};
+    for (const width of [820, 1280, 1920]) {
+      const p = await open({ width, height: 800 }); await ready(p); await p.click('.foot [aria-label="Set up"]');
+      await p.waitForFunction(() => document.querySelectorAll("[role=tab]").length > 8); await settled(p);
+      got["done" + width] = await p.evaluate(() => { const b = [...document.querySelectorAll(".setup button")].find((x) => x.textContent === "Done"), r = b.getBoundingClientRect(); return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === b; });
+      if (width === 1280) {
+        await shot(p, "set-up-way-out");
+        await p.click("[role=tab] >> nth=-1"); got.tab = await p.locator("[role=tab][aria-selected=true]").evaluate((e) => { const r = e.getBoundingClientRect(), q = e.parentElement.getBoundingClientRect(); return r.right <= q.right + 1; });
+        const back = () => p.waitForFunction(() => !document.querySelector(".home") && document.activeElement !== document.body, null, { timeout: 2000 }).then(() => p.evaluate(() => document.activeElement.getAttribute("aria-label")), () => "still open");
+        await p.getByRole("button", { name: "Done", exact: true }).click(); got.doneBack = await back();
+        for (const name of ["Home", "Set up", "About and turn off", "Mods"]) { await p.click(`.rail [aria-label="${name}"]`); await p.waitForSelector(".home"); await p.keyboard.press("Escape"); got[name] = await back(); }
+        await p.click('.foot [aria-label="Mods"]'); await p.fill('.home textarea', "a big clock"); await p.keyboard.press("Escape"); await p.evaluate(() => new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(done)); }));
+        got.kept = await p.locator(".home textarea").inputValue();
+      }
+      await p.context().close();
+    }
+    return [got.done820 && got.done1280 && got.done1920 && got.tab && got.doneBack === "Set up" && ["Home", "Set up", "About and turn off", "Mods"].every((n) => got[n] === n) && got.kept === "a big clock", JSON.stringify(got)];
+  },
   // Home: the words name the folder, a taken name gives way to the next, and nothing is made until Start. An agent
   // that is not signed in holds Start back, and signs in from here. Then the lead's pane opens with the words sent.
   async home() {

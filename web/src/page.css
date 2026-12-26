@@ -301,8 +301,8 @@ header:hover .grip{color:var(--muted)}
 .mid>.btn{display:block;margin:var(--s5) auto 0}
 /* ---------- setting up: a tab a program, its things, and a skill open beside them ---------- */
 .setup{display:flex;flex-direction:column;overflow:hidden}
-.kind-tabs{display:flex;align-items:center;gap:var(--s1);flex:none;padding:var(--s2);overflow:auto hidden;scrollbar-width:none;border-bottom:1px solid var(--line)}
-.kind-tabs>.btn{margin-left:auto}
+.kind-tabs{display:flex;align-items:center;gap:var(--s1);flex:none;padding:var(--s2);border-bottom:1px solid var(--line)}
+.kind-tabs>div{display:flex;gap:var(--s1);flex:1;min-width:0;overflow:auto hidden}
 .kind-tab{display:flex;align-items:center;gap:var(--s3);height:46px;padding:0 var(--s4);border-radius:var(--r-md);text-align:left;white-space:nowrap;flex:none}
 .kind-tab>span:last-child{display:grid}
 .kind-tab b,.setup b,.setup h3{font-weight:600}
