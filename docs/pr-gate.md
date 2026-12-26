@@ -45,7 +45,7 @@ It asks GitHub, not this machine, and then moves the branch forward to the very 
 ## A release
 
 1. One pull request from the work branch into `main`. It gives `Cargo.toml` the new version and adds `docs/releases/<version>.md`, the notes.
-2. The owner agrees, and it merges.
+2. The owner agrees, and it merges. The work branch then follows: `git fetch origin && git push origin origin/main:refs/heads/next-0.5`.
 3. `release.yml` builds the archives, installs each one, and makes a draft release with the files, their hashes and the notes.
 4. The owner reads the draft and presses Publish. No workflow does that.
 5. `release-check.yml` then fetches the release as a stranger would, checks every file, and runs the one-line installer on Windows and both kinds of Mac.

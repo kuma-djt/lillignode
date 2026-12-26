@@ -441,6 +441,22 @@
     "run": "node --test --test-name-pattern=\"a pull request that changed while it was being checked does not merge\" checks/gate.test.mjs"
   },
   {
+    "proves": "the parts of breaks.json hold every entry once, and share the slow builds",
+    "file": "checks/gate.mjs",
+    "find": "at % of === which - 1",
+    "with": "at % of === which",
+    "build": "node --check checks/gate.mjs",
+    "run": "node --test --test-name-pattern=\"the parts of breaks.json hold every entry once, and share the slow builds\" checks/gate.test.mjs"
+  },
+  {
+    "proves": "the job a merge waits for runs even when a part of breaks.json failed",
+    "file": ".github/workflows/browser-checks.yml",
+    "find": "needs: breaks-part\n    if: always()",
+    "with": "needs: breaks-part",
+    "build": "node --check checks/gate.test.mjs",
+    "run": "node --test --test-name-pattern=\"the job a merge waits for runs even when a part of breaks.json failed\" checks/gate.test.mjs"
+  },
+  {
     "proves": "a merge needs no sign-off, and its words are still read",
     "file": "checks/gate.mjs",
     "find": "if (!merge && !/^Signed",

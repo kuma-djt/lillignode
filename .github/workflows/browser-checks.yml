@@ -63,12 +63,18 @@ jobs:
           retention-days: 14
 
   # A check that cannot fail proves nothing: each one listed is run with its fix taken out, and must fail.
-  breaks:
-    name: Each listed check fails with its fix taken out
+  # The list is shared between three machines, since one alone takes most of an hour. For more machines,
+  # add to `part`: the rest follows.
+  breaks-part:
+    name: Fixes taken out, part ${{ matrix.part }}
     # On Windows: closing the window needs its fix only there. Elsewhere the system itself hangs up on
     # what ran in the terminal, and the check passes either way.
     runs-on: windows-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1, 2, 3]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
@@ -84,7 +90,18 @@ jobs:
         shell: powershell
         run: powershell -ExecutionPolicy Bypass -File scripts\package-windows.ps1 -BesideBuild
       - name: Break each fix in turn
-        run: node checks/gate.mjs breaks
+        run: node checks/gate.mjs breaks ${{ matrix.part }}/${{ strategy.job-total }}
+
+  # The one a merge waits for. It runs even when a part failed, because GitHub counts a skipped job as passed.
+  breaks:
+    name: Each listed check fails with its fix taken out
+    needs: breaks-part
+    if: always()
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Every part passed
+        run: test "${{ needs.breaks-part.result }}" = success
 
   window:
     name: The terminal in a real Windows Terminal window
