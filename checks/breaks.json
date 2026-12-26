@@ -361,6 +361,14 @@
     "run": "node checks/page/next-check.mjs target/break slowhub"
   },
   {
+    "proves": "slowpage",
+    "file": "checks/page/next-check.mjs",
+    "find": "await ev(PAGE_DRAWN); await sleep(3500);",
+    "with": "await sleep(3500);",
+    "build": "cargo build --release --locked",
+    "run": "node checks/page/next-check.mjs target/break slowpage"
+  },
+  {
     "proves": "ask_me_first_outlives_a_quit_and_holds_what_was_held_before_it",
     "file": "src/engine.rs",
     "find": ".chain(asked.iter().map(|folder| (folder, &unsaid)))",

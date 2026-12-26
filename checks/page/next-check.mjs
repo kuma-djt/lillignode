@@ -238,7 +238,10 @@ const hubAt = async (width, query = "") => {
   await send("Page.navigate", { url: url + "hub" + query });
   await ev(HUB_DRAWN); await sleep(3500);
 };
-const backToPage = async () => { await send("Emulation.setDeviceMetricsOverride", { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false }); await send("Page.navigate", { url }); await sleep(3500); await ev(LEAVE); };
+// The page, once it has opened on Home or on an agent, however slow the machine is.
+const PAGE_DRAWN = `(async () => { const drawn = () => document.body.classList.contains('home') || document.querySelector('#chead > *');
+  for (const end = Date.now() + 30000; !drawn() && Date.now() < end;) await new Promise((d) => setTimeout(d, 50)); })()`;
+const backToPage = async () => { await send("Emulation.setDeviceMetricsOverride", { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false }); await send("Page.navigate", { url }); await ev(PAGE_DRAWN); await sleep(3500); await ev(LEAVE); };
 const pickTab = (kind) => ev(`(async () => { const t = document.querySelector('.tab[data-kind=' + JSON.stringify(${JSON.stringify(kind)}) + ']'); if (t) t.click(); await new Promise((d) => setTimeout(d, 400)); return !!t; })()`);
 // Visible words: what a person reads on the hub as it opens, at 1400 wide.
 const hubWords = () => ev(`(document.body.innerText.match(/\\S+/g) || []).filter((w) => /[\\p{L}\\p{N}]/u.test(w)).length`);
@@ -1859,7 +1862,7 @@ const PATCH = `(() => { const P = () => JSON.parse(sessionStorage.getItem('patch
     else if (p.hub && p.hub.projects && d.hub) d.hub.projects = p.hub.projects.map((x) => Object.assign({}, x, { agents: x.agents.map((a) => Object.assign({}, a, { agent: typeof a.agent === 'string' ? (d.agents.find((y) => y.name === a.agent) || {}).key : a.agent })) })); };
   const RealES = window.EventSource;
   window.EventSource = function (u) { const es = new RealES(u); const add = es.addEventListener.bind(es);
-    es.addEventListener = (type, fn) => add(type, type !== 'state' ? fn : (e) => { const d = JSON.parse(e.data); const p = P().agents || {}; if (d.state) for (const a of d.state.agents || []) Object.assign(a, p[a.name] || {}); { const hp = P().hub, hs = d.state && d.state.hub; if (hp && hs) { const at = (v) => (typeof v === 'number' && Math.abs(v) < 1e11 ? d.state.taken_at + v : v); hs.plans = (hp.plans || []).map((x) => Object.assign({}, x, { as_of: at(x.as_of), windows: (x.windows || []).map((w) => Object.assign({}, w, { resets_at: at(w.resets_at) })) })); } } if (d.state) window.__more(d.state, P()); fn({ data: JSON.stringify(d) }); });
+    es.addEventListener = (type, fn) => add(type, type !== 'state' ? fn : (e) => { const d = JSON.parse(e.data); const p = P().agents || {}; if (d.state) for (const a of d.state.agents || []) Object.assign(a, p[a.name] || {}); { const hp = P().hub, hs = d.state && d.state.hub; if (hp && hs) { const at = (v) => (typeof v === 'number' && Math.abs(v) < 1e11 ? d.state.taken_at + v : v); hs.plans = (hp.plans || []).map((x) => Object.assign({}, x, { as_of: at(x.as_of), windows: (x.windows || []).map((w) => Object.assign({}, w, { resets_at: at(w.resets_at) })) })); } } if (d.state) window.__more(d.state, P()); const give = () => fn({ data: JSON.stringify(d) }); if (P().late) setTimeout(give, P().late); else give(); });
     return es; };
   const rf = window.fetch.bind(window);
   window.fetch = (u, o) => rf(u, o).then((r) => { const path = String(u).split('?')[0];
@@ -3145,6 +3148,13 @@ await test("slowhub: the hub is looked at only once it is drawn, however late it
   await hubAt(1440); const parts = await ev(`document.querySelectorAll('#right section.sec').length`);
   await ev(`sessionStorage.removeItem('patch')`); await backToPage();
   return [parts > 0, "parts drawn: " + parts];
+});
+// The same for the page, whose first word is held back for 6 seconds here.
+await test("slowpage: the page is looked at only once it is drawn, however late its first state", async () => {
+  await ev(`sessionStorage.setItem('patch', '{"late": 6000}')`);
+  await backToPage(); const rows = await ev(`document.querySelectorAll('#side .arow').length`);
+  await ev(`sessionStorage.removeItem('patch')`); await backToPage();
+  return [rows > 0, "agents in the list: " + rows];
 });
 // Two seats of one kind, one whose hooks and tool servers read none and one whose cannot be read: each
 // section shows one state, Can't read, and its words and Unknown do not overlap, narrow or wide.
