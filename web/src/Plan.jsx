@@ -55,8 +55,9 @@ export const Plan = memo(({ state, plan, choose, hand, handle, folded, fold, too
       </header>
     );
   }
-  // Every project where one agent can write to another. The program lists only those where something was said or chosen.
-  const folders = state.agents.map((a) => a.folder_path), crew = state.crew_talk;
+  // Every project where one agent can write to another. The program lists only those where something was said or
+  // chosen, each by its folder as shown, with ~ for the home folder.
+  const folders = state.agents.map((a) => a.folder_shown), crew = state.crew_talk;
   const talks = crew ? [...new Set(folders.filter((f, i) => folders.indexOf(f) !== i))].map((folder) => crew.talks.find((t) => t.folder === folder) || { folder, count: 0, limit: crew.bounds.messages, quiet: 0, auto: true, lines: [] }) : [];
   return (
     <>
