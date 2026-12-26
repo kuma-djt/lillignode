@@ -447,22 +447,24 @@ const checks = {
     const first = await panes(p), work = await box(p, ".area"), before = await planButton(p).getAttribute("aria-label");
     const step = (words) => p.locator(".step", { hasText: words }), stands = (words) => step(words).getAttribute("data-step");
     const refund = step("how long a refund takes"), send = refund.locator(".btn.pri");
+    // Its words are on the plan while no pane of its sender is open.
+    await row(p, "writer").click(); await settled(p);
     handOff("planner", "writer", "Do: say how long a refund takes.\nKeep it to one line.");
     await send.waitFor({ timeout: 8000 });
     const words = (await refund.locator(".facts-of > div").allInnerTexts()).join("; ").replace("Do\n", "Do: "), count = await planButton(p).getAttribute("aria-label");
-    await row(p, "writer").click(); await sleep(900);
+    await sleep(900);
     const early = (await p.locator(".screen pre").innerText()).includes("refund");
     await shot(p, "plan");
     await send.click();
     await p.waitForFunction(() => document.querySelector(".screen pre").textContent.includes("how long a refund takes"), null, { timeout: 8000 });
     await send.waitFor({ state: "detached", timeout: 8000 });
     const after = await planButton(p).getAttribute("aria-label"), sent = await stands("how long a refund takes");
-    handOff("writer", "planner", "Up to ten days.");
+    await row(p, "planner").click(); handOff("writer", "planner", "Up to ten days.");
     await step("Up to ten days").locator(".btn.pri").waitFor({ timeout: 8000 }); await sleep(900);
     await step("Up to ten days").locator(".btn.pri").click();
     await p.waitForSelector('.step.done:has-text("how long a refund takes")', { timeout: 8000 });
     const own = await step("Up to ten days").count();
-    handOff("planner", "log", "Do: count the lines.");
+    await row(p, "writer").click(); handOff("planner", "log", "Do: count the lines.");
     await step("count the lines").locator(".btn.pri").waitFor({ timeout: 8000 }); await sleep(900);
     await step("count the lines").locator(".btn.pri").click();
     await p.waitForSelector('.step.unknown:has-text("count the lines")', { timeout: 8000 });
@@ -584,6 +586,19 @@ const checks = {
     await p.click('[aria-label="Move the agents to the top"]'); await each("top"); await p.context().close();
     return [got.side.high <= 52 && ["side", "folded", "top"].every((n) => !got[n].cut && got[n].tips === 7), JSON.stringify(got)];
   },
+  // A card is asked about in one place: the open pane of the agent that raised it, or the plan while there is none. A
+  // phone shows one pane at a time, so there the plan keeps the card's buttons.
+  async once() {
+    const p = await open(), got = {}; await ready(p); await settled(p);
+    const step = (q) => q.locator(".step", { hasText: "say where the parcel is" }), send = (q) => q.getByRole("button", { name: "Send it to writer" }).filter({ visible: true });
+    handOff("planner", "writer", "Do: say where the parcel is."); await p.locator(".pane.front .ask .btn.pri").waitFor({ timeout: 8000 });
+    got.beside = [await send(p).count(), (await step(p).locator(".btn").allInnerTexts()).join()]; await settled(p); await shot(p, "once-beside");
+    await row(p, "log").click(); await step(p).locator(".btn.pri").waitFor({ timeout: 8000 }); got.alone = await send(p).count();
+    const q = await open({ width: 390, height: 844 }); await ready(q); await planButton(q).click(); await step(q).locator(".btn.pri").waitFor({ timeout: 8000 }); got.phone = await send(q).count(); await q.context().close();
+    const refuse = step(p).getByRole("button", { name: "Do not send" }); for (let i = 0; i < 8 && await refuse.count(); i++) { await refuse.click(); await step(p).waitFor({ state: "detached", timeout: 1000 }).catch(() => {}); } // a press right after it changed is not taken
+    await p.context().close();
+    return [got.beside[0] === 1 && got.beside[1] === "Show planner" && got.alone === 1 && got.phone === 1, JSON.stringify(got)];
+  },
   // What stands over the panes has a way out in view at every width, and Escape is one too. The keyboard goes back to
   // the button that opened it. Words typed there and not kept hold Escape back.
   async ways() {
@@ -675,7 +690,7 @@ const checks = {
   // names a step lights that one, and it is crossed off when its agent answers, not when it was sent. A dropped
   // step stays, says so, and is not counted.
   async steps() {
-    const p = await open(); await ready(p);
+    const p = await open(); await ready(p); await row(p, "planner").click(); // no pane of this project is open, so its cards are on the plan
     const { state } = await (await fetch(url.replace(/\/?$/, "/state"))).json(), lead = state.agents.find((a) => a.name === "claude"), kit = at("state", "kit");
     const servers = readdirSync(kit).filter((f) => /^claude-mcp-.*\.json$/.test(f)).map((f) => JSON.parse(readFileSync(join(kit, f), "utf8")).mcpServers.lillignode);
     const server = servers.find((x) => x.args.includes(lead.label)); let runs = 0;

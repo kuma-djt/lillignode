@@ -30,8 +30,9 @@ function Talk({ talk: t, bounds, act, busy, can }) {
 }
 
 // The plan, read from top to bottom: each step under what was asked, crossed off as it is finished. Folded, it is
-// the steps' signs alone.
-export const Plan = memo(({ state, plan, choose, hand, handle, folded, fold, tools, lost }) => {
+// the steps' signs alone. `beside` has the agent of each card that an open pane shows: here such a card has only the
+// way to that pane, so nothing is asked twice.
+export const Plan = memo(({ state, plan, beside, choose, hand, handle, folded, fold, tools, lost }) => {
   const [shown, setShown] = useState(null); // the finished step whose record is open
   const body = useRef(null);
   const steps = plan.flatMap((p) => p.steps), needs = needing(plan), done = steps.filter((s) => s.state === "done").length, of = steps.filter((s) => s.state !== "dropped").length;
@@ -78,10 +79,10 @@ export const Plan = memo(({ state, plan, choose, hand, handle, folded, fold, too
                 <li key={s.id} className={"step " + s.state} data-step={s.state} title={s.word}>
                   <Sign step={s} />
                   <div>
-                    <p className="what"><span>{s.card && s.card.id === s.id && !forYou(s.card) ? `Send this to ${s.card.to_label || s.card.to}?` : line(s.words)}</span>{s.agent && <button type="button" className="who" onClick={() => choose(s.agent)} title={`${s.agent.name}: ${s.word}`}>{s.agent.name}</button>}</p>
+                    <p className="what"><span>{s.card && s.card.id === s.id && !forYou(s.card) && !beside.has(s.card.id) ? `Send this to ${s.card.to_label || s.card.to}?` : line(s.words)}</span>{s.agent && <button type="button" className="who" onClick={() => choose(s.agent)} title={`${s.agent.name}: ${s.word}`}>{s.agent.name}</button>}</p>
                     <span className={s.state === "dropped" ? "quiet" : "gone"}>{s.word}</span>
-                    {s.state === "need" && (s.card ? <Card card={s.card} act={act} busy={busy} can={can} titled={s.card.id === s.id && forYou(s.card)} />
-                      : <div className="acts"><button type="button" className="btn sec" onClick={() => choose(s.asks)}>Show {s.asks.name}</button></div>)}
+                    {s.state === "need" && (s.card && !beside.has(s.card.id) ? <Card card={s.card} act={act} busy={busy} can={can} titled={s.card.id === s.id && forYou(s.card)} />
+                      : <div className="acts"><button type="button" className="btn sec" onClick={() => choose(s.card ? beside.get(s.card.id) : s.asks)}>Show {(s.card ? beside.get(s.card.id) : s.asks).name}</button></div>)}
                     {s.record && <button type="button" className="btn qui more" aria-expanded={shown === s.id} onClick={() => setShown(shown === s.id ? null : s.id)}>{shown === s.id ? "Close its result" : "Show its result"}</button>}
                     {s.record && shown === s.id && <Card card={s.record} act={act} busy={busy} can={can} titled />}
                   </div>

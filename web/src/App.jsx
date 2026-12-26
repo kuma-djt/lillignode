@@ -149,6 +149,8 @@ export function App({ source }) {
   now.current = { tree, layout, at: at.pane };
 
   const shown = panes.map((p) => byId.get(p.agent)).filter(Boolean).map((a) => a.key).sort((a, b) => a - b).join();
+  // The card each open pane asks about, with its agent. A phone shows one pane at a time, so there none is beside the plan.
+  const beside = useMemo(() => new Map(PHONE.matches ? [] : panes.map((p) => byId.get(p.agent)).filter((a) => a && cards.current[a.key]).map((a) => [cards.current[a.key][0].id, a])), [panes, byId, cards.current]);
   useEffect(() => { source.show(shown ? shown.split(",").map(Number) : []); }, [source, shown]);
 
   // Changes the layout. Whatever moved, panes and agents' signs, slides there from where it was.
@@ -394,7 +396,7 @@ export function App({ source }) {
               if (id === PLAN) {
                 return (
                   <Held key={pane} pane={pane} box={box} front={pane === at.pane} keep={keep} focus={focus} locked={layout.locked}>
-                    {(handle) => state && <Plan state={state} plan={steps} choose={show} hand={source.hand} handle={handle} lost={lostAt !== null} folded={strip} fold={foldPlan}
+                    {(handle) => state && <Plan state={state} plan={steps} beside={beside} choose={show} hand={source.hand} handle={handle} lost={lostAt !== null} folded={strip} fold={foldPlan}
                       tools={<><Tool label="Fold the plan" d="M4 8h8" onClick={foldPlan} /><Tool label="Close the plan" d="M4 4l8 8M12 4l-8 8" onClick={plan} /></>} />}
                   </Held>
                 );
