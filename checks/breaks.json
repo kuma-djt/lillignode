@@ -351,5 +351,13 @@
     "with": "if let Some(from) = from.filter(|_| false) {",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib a_copied_skill_keeps_its_permission_to_run"
+  },
+  {
+    "proves": "slowhub",
+    "file": "checks/page/next-check.mjs",
+    "find": "  await ev(HUB_DRAWN); await sleep(3500);",
+    "with": "  await sleep(3500);",
+    "build": "cargo build --release --locked",
+    "run": "node checks/page/next-check.mjs target/break slowhub"
   }
 ]

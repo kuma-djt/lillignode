@@ -230,9 +230,13 @@ const fromTr = async (lines) => {
 };
 // ---------- the agent hub ----------
 // The hub at a width, as a person opens it from the page: its own address, the page's word kept.
+// The hub at a width, once its state, teams and tabs have each answered, however slow the machine is.
+const HUB_DRAWN = `(async () => { const drawn = () => ['state', 'teams', 'tabs'].every((n) => performance.getEntriesByType('resource').some((e) => e.responseEnd && new URL(e.name).pathname.endsWith('/' + n))) && document.querySelector('#left > *');
+  for (const end = Date.now() + 30000; !drawn() && Date.now() < end;) await new Promise((d) => setTimeout(d, 50)); })()`;
 const hubAt = async (width, query = "") => {
   await send("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: width < 600 });
-  await send("Page.navigate", { url: url + "hub" + query }); await sleep(3500);
+  await send("Page.navigate", { url: url + "hub" + query });
+  await ev(HUB_DRAWN); await sleep(3500);
 };
 const backToPage = async () => { await send("Emulation.setDeviceMetricsOverride", { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false }); await send("Page.navigate", { url }); await sleep(3500); await ev(LEAVE); };
 const pickTab = (kind) => ev(`(async () => { const t = document.querySelector('.tab[data-kind=' + JSON.stringify(${JSON.stringify(kind)}) + ']'); if (t) t.click(); await new Promise((d) => setTimeout(d, 400)); return !!t; })()`);
@@ -1859,6 +1863,7 @@ const PATCH = `(() => { const P = () => JSON.parse(sessionStorage.getItem('patch
     return es; };
   const rf = window.fetch.bind(window);
   window.fetch = (u, o) => rf(u, o).then((r) => { const path = String(u).split('?')[0];
+    if (path === 'state' && r.ok && P().late) return new Promise((d) => setTimeout(d, P().late, r));
     if (path === 'state' && r.ok) return r.clone().json().then((g) => { const p = P(), d = g.state; if (d) { for (const a of d.agents || []) Object.assign(a, (p.agents || {})[a.name] || {});
       if (p.table) d.kinds = [...p.table, ...(d.kinds || [])];
       if (p.hub && d.hub) { const at = (v) => (typeof v === 'number' && Math.abs(v) < 1e11 ? d.taken_at + v : v);
@@ -3133,6 +3138,13 @@ await test("equaltabs: each program's tab shows the same five sections, in one o
     && ["1440", "390"].every((w) => out[w + " Codex"].states["inv-tasks"] === "ownless" && out[w + " Grok Build"].states["inv-tasks"] === "cant"
       && out[w + " Codex"].states["inv-plugins"] === "" && out[w + " Grok Build"].states["inv-plugins"] === "trust") && Object.values(out).every((r) => JSON.stringify(r.looked) === '["Grok Build"]');
   return [good, JSON.stringify(out)];
+});
+// A slow machine's first answer can take longer than any fixed wait: the hub's checks wait for it.
+await test("slowhub: the hub is looked at only once it is drawn, however late its first answer", async () => {
+  await ev(`sessionStorage.setItem('patch', '{"late": 6000}')`);
+  await hubAt(1440); const parts = await ev(`document.querySelectorAll('#right section.sec').length`);
+  await ev(`sessionStorage.removeItem('patch')`); await backToPage();
+  return [parts > 0, "parts drawn: " + parts];
 });
 // Two seats of one kind, one whose hooks and tool servers read none and one whose cannot be read: each
 // section shows one state, Can't read, and its words and Unknown do not overlap, narrow or wide.
