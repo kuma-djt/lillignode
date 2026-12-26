@@ -69,10 +69,9 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - name: Use the current stable Rust
+      - name: The Rust that rust-toolchain.toml names
         run: |
-          rustup toolchain install stable --profile minimal --no-self-update
-          rustup default stable
+          rustup toolchain install --no-self-update
           rustc --version
       # Builds, checks the program names no local path, adds Microsoft's two
       # files only if their hashes and signatures check, zips one folder and
@@ -139,10 +138,9 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - name: Use the current stable Rust
+      - name: The Rust that rust-toolchain.toml names
         run: |
-          rustup toolchain install stable --profile minimal --no-self-update
-          rustup default stable
+          rustup toolchain install --no-self-update
           rustc --version
       - name: Build and pack
         run: sh scripts/package-macos.sh

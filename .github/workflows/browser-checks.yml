@@ -14,9 +14,6 @@ jobs:
   page:
     name: The page in a browser (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    # The page was first checked on macOS when this line was written, and some checks fail there.
-    # Until each is answered the macOS run is shown and does not hold a merge.
-    continue-on-error: ${{ matrix.os == 'macos-latest' }}
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -31,10 +28,8 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-      - name: Use the current stable Rust
-        run: |
-          rustup toolchain install stable --profile minimal --no-self-update
-          rustup default stable
+      - name: The Rust that rust-toolchain.toml names
+        run: rustup toolchain install --no-self-update
       - name: Build
         run: cargo build --release --all-targets --locked
       - name: Microsoft's pseudo-terminal files, each checked against its hash
@@ -81,10 +76,8 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22
-      - name: Use the current stable Rust
-        run: |
-          rustup toolchain install stable --profile minimal --no-self-update
-          rustup default stable
+      - name: The Rust that rust-toolchain.toml names
+        run: rustup toolchain install --no-self-update
       - name: Build
         run: cargo build --release --all-targets --locked
       - name: Microsoft's pseudo-terminal files, each checked against its hash
@@ -101,10 +94,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - name: Use the current stable Rust
-        run: |
-          rustup toolchain install stable --profile minimal --no-self-update
-          rustup default stable
+      - name: The Rust that rust-toolchain.toml names
+        run: rustup toolchain install --no-self-update
       - name: Build
         run: cargo build --release --all-targets --locked
       - name: Microsoft's pseudo-terminal files, and Windows Terminal, each checked against its hash

@@ -114,8 +114,8 @@
   {
     "proves": "standing_instructions_are_not_sent_again_to_one_still_running_nor_into_a_line_being_typed",
     "file": "src/engine.rs",
-    "find": "!e.begun() && !self.ws.gave_back(id)",
-    "with": "!e.begun()",
+    "find": "let words = if self.ws.gave_back(id) {",
+    "with": "let words = if false {",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib standing_instructions_are_not_sent_again_to_one_still_running_nor_into_a_line_being_typed"
   },
@@ -304,6 +304,71 @@
     "run": "node checks/page/next-check.mjs target/break keeper"
   },
   {
+    "proves": "a_renamed_agent_kept_running_is_still_known_by_its_old_name_after_a_quit",
+    "file": "src/workspace.rs",
+    "find": "                self.take_back_names(&entry);",
+    "with": "                let _ = Self::take_back_names;",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_renamed_agent_kept_running_is_still_known_by_its_old_name_after_a_quit"
+  },
+  {
+    "proves": "a_first_message_not_sent_before_a_quit_is_sent_after_it_and_once",
+    "file": "src/engine.rs",
+    "find": "                e.first_message()\n",
+    "with": "                None\n",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_first_message_not_sent_before_a_quit_is_sent_after_it_and_once"
+  },
+  {
+    "proves": "a_card_starts_no_agent_from_a_page_that_may_not_start_any",
+    "file": "src/app.rs",
+    "find": "\"approve-all\" | \"start-one\" if !self.config.page_can_start =>",
+    "with": "\"approve-all\" | \"start-one\" if false =>",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_card_starts_no_agent_from_a_page_that_may_not_start_any"
+  },
+  {
+    "proves": "nostart",
+    "file": "src/next.js",
+    "find": "} else if (x.start && teams && !teams.starting) {",
+    "with": "} else if (false) {",
+    "build": "cargo build --release --locked",
+    "run": "node checks/page/next-check.mjs target/break nostart"
+  },
+  {
+    "proves": "off:",
+    "file": "src/next.js",
+    "find": "turnedOff = true; // from the press",
+    "with": "// from the press",
+    "build": "cargo build --release --locked",
+    "run": "node checks/page/next-check.mjs target/break off:"
+  },
+  {
+    "proves": "a_copied_skill_keeps_its_permission_to_run",
+    "system": "linux",
+    "file": "src/skill_files.rs",
+    "find": "if let Some(from) = from {",
+    "with": "if let Some(from) = from.filter(|_| false) {",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_copied_skill_keeps_its_permission_to_run"
+  },
+  {
+    "proves": "slowhub",
+    "file": "checks/page/next-check.mjs",
+    "find": "  await ev(HUB_DRAWN); await sleep(3500);",
+    "with": "  await sleep(3500);",
+    "build": "cargo build --release --locked",
+    "run": "node checks/page/next-check.mjs target/break slowhub"
+  },
+  {
+    "proves": "ask_me_first_outlives_a_quit_and_holds_what_was_held_before_it",
+    "file": "src/engine.rs",
+    "find": ".chain(asked.iter().map(|folder| (folder, &unsaid)))",
+    "with": ".chain(asked.iter().take(0).map(|folder| (folder, &unsaid)))",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib ask_me_first_outlives_a_quit_and_holds_what_was_held_before_it"
+  },
+  {
     "proves": "what waits for the owner merges only once the owner agreed",
     "file": "checks/merge.mjs",
     "find": "if (gate === 2) return",
@@ -366,13 +431,5 @@
     "with": "if (false) return",
     "build": "node --check checks/merge.mjs",
     "run": "node --test --test-name-pattern=\"a pull request that changed while it was being checked does not merge\" checks/gate.test.mjs"
-  },
-  {
-    "proves": "off:",
-    "file": "src/next.js",
-    "find": "turnedOff = true; // from the press",
-    "with": "// from the press",
-    "build": "cargo build --release --locked",
-    "run": "node checks/page/next-check.mjs target/break off:"
   }
 ]

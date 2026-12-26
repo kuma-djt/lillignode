@@ -11,6 +11,7 @@ autonomy = "merge-safe"
 run = [
   "node checks/gate.mjs waits",
   "node checks/gate.mjs stale",
+  "node checks/gate.mjs rust",
   "node --test checks/gate.test.mjs",
   "cargo fmt --check",
   "cargo clippy --all-targets --locked -- -D warnings",

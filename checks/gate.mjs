@@ -2,6 +2,7 @@
 //
 //   node checks/gate.mjs waits            no check has gained a fixed wait
 //   node checks/gate.mjs stale            no check names a part of the page that is gone
+//   node checks/gate.mjs rust             one file names the Rust used, by its exact version
 //   node checks/gate.mjs changed <base>   the browser checks added or changed since <base>, as a list
 //   node checks/gate.mjs breaks [name]    each check in breaks.json fails when its fix is taken out
 //   node checks/gate.mjs words <base> [file]  what a pull request says in public: its commits since <base>, and its text
@@ -53,6 +54,17 @@ function stale() {
   return wrong;
 }
 
+// "The current stable Rust" changes under a commit that did not: its new lints turn a green commit red.
+// So rust-toolchain.toml names an exact version, and no workflow names another.
+function rust() {
+  const wrong = [];
+  if (!/^channel = "\d+\.\d+\.\d+"$/m.test(unix(read("rust-toolchain.toml")))) wrong.push("rust-toolchain.toml does not name an exact version of Rust, such as 1.101.0.");
+  for (const file of readdirSync(join(ROOT, ".github/workflows"))) {
+    if (/rustup default|toolchain install [^-\s]|cargo \+/.test(read(".github/workflows/" + file))) wrong.push(`.github/workflows/${file} names a Rust of its own. rust-toolchain.toml names the one to use.`);
+  }
+  return wrong;
+}
+
 // The names of the checks in next-check.mjs that a change since `base` touched. A new or changed check
 // is run several times before it is trusted, since one that passes once may fail the next time.
 function changed(base) {
@@ -80,9 +92,10 @@ const outOfDate = (b) => `${b.proves}: its line is not in ${b.file} exactly once
 
 // A check that cannot fail proves nothing. Each entry names a check, the one line its fix lives on, and
 // that line broken. The line is broken, the program is built, the check is run, and it must fail.
+// All are run on Windows, but for one with a "system" of its own, whose check exists only there.
 function breaks(only) {
   const wrong = [];
-  for (const b of json("breaks.json").filter((x) => !only || x.proves === only)) {
+  for (const b of json("breaks.json").filter((x) => (only ? x.proves === only : (x.system ?? "win32") === process.platform))) {
     const whole = read(b.file), text = unix(whole);
     if (!once(b, text)) { wrong.push(outOfDate(b)); continue; }
     writeFileSync(join(ROOT, b.file), text.replace(b.find, () => b.with));
@@ -135,7 +148,7 @@ function release() {
 
 function main([what, arg, file]) {
   if (what === "changed") { console.log(changed(arg).join(",")); return 0; }
-  const parts = { waits, stale, breaks, words, release };
+  const parts = { waits, stale, rust, breaks, words, release };
   const wrong = Object.hasOwn(parts, what) ? parts[what](arg, file) : [`not a part of the gate: ${what}`];
   for (const line of wrong) console.error(line);
   return wrong.length ? 1 : 0;

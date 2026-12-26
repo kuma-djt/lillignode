@@ -3020,6 +3020,11 @@ impl<B: AgentBackend> Engine<B> {
         self.tend_keys(std::time::Instant::now());
         self.tend_instructions();
         self.tend_first_sends(std::time::Instant::now());
+        // Kept with each agent until sent: a quit that leaves it running does not lose it.
+        let waiting: Vec<_> = self.first_sends.iter().map(|(a, w, _)| (*a, w.as_str())).collect();
+        if self.ws.keep_first_messages(&waiting) {
+            self.changed();
+        }
         self.ws.take_key_asks();
         for (agent, label) in self.ws.without_connector(CONNECTOR_WITHIN) {
             self.say(Event::NoCrewTools { agent, label });
@@ -3322,9 +3327,14 @@ impl<B: AgentBackend> Engine<B> {
                     .collect()
             }),
             crew_talk: self.crew.as_ref().map(|crew| {
+                // One where each hand-off waits for the person is told before anything is said there.
+                let unsaid = crate::crew_talk::Talk::new(&crew.bounds);
+                let asked: Vec<_> =
+                    self.ws.ask_first_folders().filter(|f| !crew.talks.contains_key(f)).collect();
                 let mut all: Vec<crate::snapshot::TalkCopy> = crew
                     .talks
                     .iter()
+                    .chain(asked.iter().map(|folder| (folder, &unsaid)))
                     .map(|(folder, t)| crate::snapshot::TalkCopy {
                         folder_shown: crate::agent_settings::shown_path(folder),
                         count: t.count,
@@ -4338,8 +4348,14 @@ impl<B: AgentBackend> Engine<B> {
                 continue;
             }
             self.instructed.push((e.key(), id));
-            // One given back still running was sent them when it first started.
-            if let Some(words) = e.instructions().filter(|_| !e.begun() && !self.ws.gave_back(id)) {
+            // One given back still running was sent them when it first started, or has
+            // them kept with it, in the first message it was not ready for.
+            let words = if self.ws.gave_back(id) {
+                e.first_message()
+            } else {
+                e.instructions().filter(|_| !e.begun())
+            };
+            if let Some(words) = words {
                 due.push((e.key(), words.to_string()));
             }
         }
@@ -6719,6 +6735,53 @@ mod tests {
         let _ = std::fs::remove_dir_all(work);
     }
 
+    /// Left running at its trust question by a quit, an agent has not had its first message yet: it is
+    /// kept with the agent and sent once it is ready, whichever window is open then, and only once.
+    #[test]
+    fn a_first_message_not_sent_before_a_quit_is_sent_after_it_and_once() {
+        let work = std::env::temp_dir().join(format!("lillignode-unsent-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&work).unwrap();
+        let open = |back: bool, saved| {
+            let fake = Fake { back, ..Fake::default() };
+            let sent = fake.sent.clone();
+            let mut ws = Workspace::new(fake, Size { rows: 24, cols: 80 });
+            ws.restore(saved);
+            (Engine::new(ws), sent)
+        };
+        let typed = |sent: &Sent| got(sent).into_iter().map(|(_, s)| s).collect::<String>();
+        let mut first = Workspace::new(Fake::default(), Size { rows: 24, cols: 80 });
+        first.start_new("claude", Vec::new(), AgentKind::ClaudeCode, work.clone()).unwrap();
+        let mut saved = first.to_saved();
+        saved.agents[0].other.insert("instructions".into(), "Answer in French.".into());
+        saved.agents[0].conversation = None;
+        let trust =
+            b"Do you trust the files in this folder?\r\n\xe2\x9d\xaf 1. Yes, proceed\r\n  2. No, exit\r\n";
+
+        let (mut e, sent) = open(false, saved);
+        e.ws.handle(AgentEvent::Output(AgentId(1), trust.to_vec()));
+        e.send_when_ready(key(&e, 0), "Build a recipe tracker".into());
+        e.settle();
+        assert_eq!(typed(&sent), "", "nothing goes into its question");
+
+        let (mut e, sent) = open(true, e.ws.to_saved());
+        e.ws.handle(AgentEvent::Output(AgentId(1), trust.to_vec()));
+        e.settle();
+        assert_eq!(typed(&sent), "", "nor after the quit");
+        e.ws.handle(AgentEvent::Output(
+            AgentId(1),
+            b"\x1b[2J\x1b[H\x1b[?2004h\x1b]7501;state=idle\x1b\\> ".to_vec(),
+        ));
+        e.settle();
+        let said = typed(&sent);
+        assert!(said.contains("Answer in French.") && said.contains("Build a recipe tracker"), "{said:?}");
+
+        let (mut e, sent) = open(true, e.ws.to_saved());
+        e.ws.handle(AgentEvent::Output(AgentId(1), b"\x1b[?2004h\x1b]7501;state=idle\x1b\\> ".to_vec()));
+        e.settle();
+        assert_eq!(typed(&sent), "", "sent once only");
+        let _ = std::fs::remove_dir_all(work);
+    }
+
     /// A note that could not be typed, since a question came up on that screen, waits its turn again.
     #[test]
     fn a_note_that_could_not_be_typed_is_kept() {
@@ -8451,6 +8514,13 @@ mod crew_tests {
         let mut again = Workspace::new(Fake::default(), Size { rows: 24, cols: 80 });
         again.restore(e.ws.to_saved());
         assert!(again.asks_first(&root.join("work")));
+        // Started again, nothing has been said yet: a page is still told that hand-offs wait here.
+        e.crew.as_mut().unwrap().talks.clear();
+        let told = e.copy(SystemTime::now()).crew_talk.unwrap();
+        assert_eq!(
+            told.iter().map(|t| (&t.folder_shown, t.auto)).collect::<Vec<_>>(),
+            [(&work(&root), false)]
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 
