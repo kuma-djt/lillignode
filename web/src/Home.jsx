@@ -26,12 +26,13 @@ function Drop({ label, name, className = "", open, set, children }) {
     if (first) { first.focus(); if (first.select) first.select(); }
     return () => document.removeEventListener("pointerdown", out);
   }, [open]);
-  // Kept inside the window, whatever it stands under.
+  // Kept inside Home, whatever it stands under.
   useLayoutEffect(() => {
     const sheet = open && at.current.querySelector(".sheet");
     if (!sheet) return;
-    sheet.style.translate = "";
-    const over = sheet.getBoundingClientRect().right - (innerWidth - 12);
+    const home = sheet.closest(".home").getBoundingClientRect();
+    sheet.style.translate = ""; sheet.style.maxWidth = `min(420px, ${home.width - 24}px)`;
+    const over = sheet.getBoundingClientRect().right - (home.right - 12);
     if (over > 0) sheet.style.translate = -over + "px";
   });
   return (

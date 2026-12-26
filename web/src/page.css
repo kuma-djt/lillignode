@@ -444,5 +444,6 @@ section:has(>.looks){margin-bottom:var(--s6)}
   .many .pane:not(.front),.many .room:not(.front){display:none}
   .pane,.room{inset:4px!important;width:auto!important;height:auto!important}
   .things,.skill{padding-inline:var(--s4)}
+  .saved .top-line{flex-wrap:wrap}
   .pane header{cursor:default;padding-left:var(--s4)}
 }

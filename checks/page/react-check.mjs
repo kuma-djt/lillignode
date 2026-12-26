@@ -528,8 +528,11 @@ const checks = {
     await planButton(p).click(); const plans = await seen();
     await shot(p, "phone-plan");
     await row(p, "checkout").click(); const agent_ = await seen();
+    // Home: nothing wider than it, its sheets inside it, and a saved setup's name is there to read.
+    await p.click('.rail [aria-label="Home"]'); await p.waitForSelector(".saved"); await p.click(".where-to"); await settled(p); await shot(p, "phone-home");
+    const home = await p.evaluate(() => { const h = document.querySelector(".home"), r = h.getBoundingClientRect(), s = h.querySelector(".sheet").getBoundingClientRect(); return { wider: h.scrollWidth - h.clientWidth, sheet: s.left >= r.left && s.right <= r.right, name: h.querySelector(".saved b").getBoundingClientRect().width }; });
     await p.context().close();
-    return [over <= 0 && plans === "Plan" && agent_ === "checkout", `wider than the phone by ${over}; the button shows ${plans}, an agent chosen from there shows ${agent_}`];
+    return [over <= 0 && plans === "Plan" && agent_ === "checkout" && home.wider <= 0 && home.sheet && home.name > 20, `wider than the phone by ${over}; Home ${JSON.stringify(home)}; the button shows ${plans}, an agent chosen from there shows ${agent_}`];
   },
   // At every width each pane's buttons are inside it, the plan keeps whole words, and the names left out of the list
   // are shown to be there. Set up with a skill open has one of them at a time where there is no room for both.
