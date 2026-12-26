@@ -1,6 +1,6 @@
 {
   "checks/page/next-check.mjs": 221,
-  "checks/page/react-check.mjs": 44,
+  "checks/page/react-check.mjs": 42,
   "examples/adapter_standin.rs": 1,
   "examples/bg_standin.rs": 1,
   "examples/close_check.rs": 2,

@@ -7,15 +7,23 @@ import { Node, progOf } from "./signs.jsx";
 export const line = (words) => plain(words).split("\n")[0].replace(/^(Do|Result): /, "");
 const Sign = ({ step: s }) => <Node state={s.state} shape={s.agent ? progOf(s.agent) : null} small lead={false} />;
 
-// What the agents of one project said to each other, and Pause, which holds every message there until Resume.
+// What the agents of one project said to each other, whether their hand-offs go at once or wait for the user, and
+// Pause, which holds every message there until Resume.
 function Talk({ talk: t, bounds, act, busy, can }) {
+  const [open, setOpen] = useState(false); // it opens by itself when held, and stays open after
   const near = [t.in_a_row && t.in_a_row.n > 1 && `${t.in_a_row.a} and ${t.in_a_row.z}, ${t.in_a_row.n} of ${bounds.turns} in a row`, t.quiet > 1 && `${t.quiet} of ${bounds.no_progress} with no file changed`].filter(Boolean);
   return (
-    <details className="between" open={!!t.held || undefined}>
+    <details className="between" open={open || !!t.held} onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>Between agents in {t.folder.split(/[\\/]/).pop()}: {t.count} of {t.limit}</summary>
       {t.held && <p>Held: {t.held}</p>}
       {near.length > 0 && <p className="quiet">{near.join(". ")}</p>}
-      {can && <div className="acts"><button type="button" className="btn sec" disabled={busy} onClick={() => act({ action: t.held ? "crew-resume" : "crew-pause", to: t.folder })}>{t.held ? "Resume" : "Pause"}</button></div>}
+      <p className="quiet">{t.auto ? "Hand-offs here go at once. Money, publishing and common delete words still ask, but not every case is caught." : "You approve each hand-off here."}</p>
+      {can && (
+        <div className="acts">
+          <button type="button" className="btn sec" disabled={busy} onClick={() => act({ action: t.auto ? "crew-ask" : "crew-pass", to: t.folder })}>{t.auto ? "Ask me first" : "Send at once"}</button>
+          <button type="button" className="btn sec" disabled={busy} onClick={() => act({ action: t.held ? "crew-resume" : "crew-pause", to: t.folder })}>{t.held ? "Resume" : "Pause"}</button>
+        </div>
+      )}
       {t.lines.slice(-6).map((l, i) => <p className="talk" key={l.card + i}><b>{l.from.split(" (")[0]}</b> to <b>{l.to.split(" (")[0]}</b>{l.held ? " (held)" : l.dropped ? " (not sent)" : ""}<span>{line(l.words)}</span></p>)}
     </details>
   );
@@ -47,7 +55,9 @@ export const Plan = memo(({ state, plan, choose, hand, handle, folded, fold, too
       </header>
     );
   }
-  const talks = state.crew_talk ? state.crew_talk.talks.filter((t) => t.count || t.held || t.lines.length) : [];
+  // Every project where one agent can write to another. The program lists only those where something was said or chosen.
+  const folders = state.agents.map((a) => a.folder_path), crew = state.crew_talk;
+  const talks = crew ? [...new Set(folders.filter((f, i) => folders.indexOf(f) !== i))].map((folder) => crew.talks.find((t) => t.folder === folder) || { folder, count: 0, limit: crew.bounds.messages, quiet: 0, auto: true, lines: [] }) : [];
   return (
     <>
       <header>

@@ -616,6 +616,9 @@ const checks = {
     const reach = async (want) => { for (let i = 0; i < 80; i++) { if ((await reads()).join() === want.join()) return true; await sleep(100); } return false; };
     const said = await tool("lay_out_steps", { steps: ["Find the tides", "Draw the table", "Check the times"] });
     const listed = await reach(["Find the tides: idle", "Draw the table: idle", "Check the times: idle"]);
+    // Between two agents of one project a hand-off goes at once, unless the user asks to approve each.
+    const talk = p.locator(".between", { hasText: "tide-table-2" }), press = (name) => talk.getByRole("button", { name }).click();
+    await talk.locator("summary").click(); await press("Ask me first"); await talk.getByText("You approve each").waitFor({ timeout: 8000 });
     await tool("propose_hand_off", { to: "codex", words: "Draw it.", step: 2 });
     const waits = await reach(["Find the tides: idle", "Draw the table: need", "Check the times: idle"]), exact = await here.locator(".words").innerText();
     await sleep(900); await here.locator(".btn.pri").click();
@@ -634,10 +637,12 @@ const checks = {
     await tides.getByRole("button", { name: "Show its result" }).click(); await sleep(900); await again(); await tides.locator("textarea").fill("Once more, by the hour."); await again();
     const back = await until(async () => (await (await fetch(url.replace(/\/?$/, "/state"))).json()).state.handoffs.cards.some((c) => c.words.includes("Tides") && c.answer === "send-back")) && await reach(["Find the tides: idle", "Draw the table: done", "Check the times: idle"]);
     // Pause holds what the two say to each other, and Resume lets it go on.
-    const talk = p.locator(".between", { hasText: "tide-table-2" }), press = (name) => talk.getByRole("button", { name }).click();
-    await talk.locator("summary").click(); await sleep(900); await press("Pause"); await talk.getByText("Held:").waitFor({ timeout: 8000 });
+    await press("Pause"); await talk.getByText("Held:").waitFor({ timeout: 8000 });
     const counted = /: \d+ of \d+/.test(await talk.innerText()) && /claude to codex/.test(await talk.innerText()); await settled(p); await shot(p, "paused");
-    await sleep(900); await press("Resume"); await talk.getByText("Held:").waitFor({ state: "detached", timeout: 8000 });
+    await press("Resume"); await talk.getByText("Held:").waitFor({ state: "detached", timeout: 8000 });
+    await press("Send at once"); await talk.getByText("go at once").waitFor({ timeout: 8000 });
+    await tool("propose_hand_off", { to: "codex", words: "Label the axes." });
+    const free = await until(async () => (await (await fetch(url.replace(/\/?$/, "/state"))).json()).state.handoffs.cards.some((c) => c.words.includes("Label the axes") && c.state === "sent"));
     await p.context().close();
     const q = await open(undefined, (o) => o.addInitScript(() => {
       const read = JSON.parse; // the last step as the program sends one the lead left out
@@ -646,7 +651,7 @@ const checks = {
     await ready(q);
     const gone = q.locator(".step.dropped"), dropped = await gone.locator(".quiet").innerText() + ", " + await q.locator('.plan section[aria-label="tide-table-2"] .far').innerText();
     await settled(q); await shot(q, "steps-dropped"); await q.context().close();
-    return [dropped === "Dropped, 1 of 2" && /1\. Find the tides/.test(said) && listed && back && counted && waits && exact === "Draw it." && sent && file && crossed && own, JSON.stringify({ said: said.slice(0, 40), listed, back, counted, waits, exact, sent, crossed, file, own, dropped })];
+    return [dropped === "Dropped, 1 of 3" && /1\. Find the tides/.test(said) && listed && back && free && counted && waits && exact === "Draw it." && sent && file && crossed && own, JSON.stringify({ said: said.slice(0, 40), listed, back, free, counted, waits, exact, sent, crossed, file, own, dropped })];
   },
   // From a project's tile an agent is added to it, under its lead when asked. The words wait in its message box:
   // they are not sent.
