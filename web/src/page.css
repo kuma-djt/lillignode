@@ -15,6 +15,8 @@ button{cursor:pointer;-webkit-tap-highlight-color:transparent}
 .btn.qui{color:var(--muted)}
 .btn.sec:hover,.btn.qui:hover{background:var(--sel);color:var(--text)}
 .btn[disabled]{opacity:.4;cursor:default;scale:none}
+/* Copper is for what can be pressed now: until then it is grey, and as easy to read. */
+.btn.pri[disabled]{opacity:1;background:var(--sel);color:var(--muted)}
 
 /* ---------- the frame ---------- */
 .app{--rail:232px;--node:28px;height:100%;display:grid;grid-template-columns:var(--rail) minmax(0,1fr)}

@@ -136,6 +136,14 @@ async function bring(page, what, across, down) {
   await page.mouse.move(work.x + work.width * across, work.y + work.height * down, { steps: 10 }); await sleep(60);
   await page.mouse.up(); await settled(page);
 }
+// How much an element's words stand out from what is behind them, as WCAG counts it: 4.5 is the least for small text.
+const contrast = (it) => it.evaluate((e) => {
+  const rgba = (c) => { const [r, g, b, a = 1] = c.match(/[\d.]+/g).map(Number); return [r, g, b, a]; }, over = ([r, g, b, a], under) => [r, g, b].map((v, i) => v * a + under[i] * (1 - a));
+  const behind = []; for (let x = e; x; x = x.parentElement) behind.unshift(rgba(getComputedStyle(x).backgroundColor));
+  const ground = behind.reduce((under, c) => over(c, under), [0, 0, 0]), words = over(rgba(getComputedStyle(e).color), ground);
+  const light = (l) => l.map((v) => v / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0.05);
+  const [low, high] = [light(words), light(ground)].sort((a, b) => a - b); return high / low;
+});
 const planButton = (page) => page.locator('.foot [aria-pressed][aria-label*="the plan"]');
 // What an agent does with the program's own commands: hands words to another, or raises a card for the user.
 const by = { env: { ...env, LILLIGNODE_STATE_DIR: at("state") }, stdio: ["pipe", "ignore", "ignore"] };
@@ -552,8 +560,7 @@ const checks = {
         await p.click('.foot [aria-label="Set up"]'); await p.click('[role=tab]:has-text("Codex")'); await p.click('[aria-label="Open tidy"]', { timeout: 15000 }); await p.locator(".skill .path").first().waitFor();
         got.skill = (await box(p, ".skill")).width > 500 && !await p.locator(".things").isVisible(); await shot(p, "narrow-skill");
         // Read against its ground: 4.5 to 1 is the least for text of this size.
-        got.numbers = await p.locator(".skill .text i").first().evaluate((e) => { const light = (l) => l.map((v) => v / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i], 0.05);
-          const rgba = (c) => c.match(/[\d.]+/g).map(Number), under = rgba(getComputedStyle(e.closest(".text")).backgroundColor), [r, g, b, a = 1] = rgba(getComputedStyle(e).color); return light([r, g, b].map((v, i) => v * a + under[i] * (1 - a))) / light(under.slice(0, 3)); });
+        got.numbers = await contrast(p.locator(".skill .text i").first());
       }
       if (height === 640) {
         // A window too short for its agents. The strip beside the rows is bare, so only the shade can change it.
@@ -598,6 +605,15 @@ const checks = {
     const refuse = step(p).getByRole("button", { name: "Do not send" }); for (let i = 0; i < 8 && await refuse.count(); i++) { await refuse.click(); await step(p).waitFor({ state: "detached", timeout: 1000 }).catch(() => {}); } // a press right after it changed is not taken
     await p.context().close();
     return [got.beside[0] === 1 && got.beside[1] === "Show planner" && got.alone === 1 && got.phone === 1, JSON.stringify(got)];
+  },
+  // Send and Start are grey, and still easy to read, until they can be pressed.
+  async grey() {
+    const p = await open(), got = {}; await ready(p);
+    const look = async (b) => [await b.isEnabled(), await b.evaluate((e) => { const it = document.body.appendChild(document.createElement("i")); it.style.background = "var(--copper)"; const copper = getComputedStyle(it).backgroundColor; it.remove(); return getComputedStyle(e).backgroundColor === copper; }), Math.round(await contrast(b) * 10) / 10];
+    const send = p.locator('.pane.front .message [type="submit"]'), words = p.locator(".pane.front .message textarea");
+    got.send = await look(send); await shot(p, "grey-send"); await words.fill("Hello"); await settled(p); got.typed = await look(send); await words.fill("");
+    await p.click('.rail [aria-label="Home"]'); await p.waitForSelector(".part .of-kind"); await p.waitForFunction(() => document.querySelector('.maker [type="submit"]').disabled); await settled(p); got.start = await look(p.locator('.maker [type="submit"]')); await shot(p, "grey-start"); await p.context().close();
+    const off = ([on, copper, reads]) => !on && !copper && reads >= 4.5; return [off(got.send) && off(got.start) && got.typed[0] && got.typed[1], JSON.stringify(got)];
   },
   // What stands over the panes has a way out in view at every width, and Escape is one too. The keyboard goes back to
   // the button that opened it. Words typed there and not kept hold Escape back.
