@@ -71,22 +71,29 @@ fn mode(name: &str) -> String {
     format!("{MODE}{name}{END}")
 }
 
-/// The menu, in the narrowest window Lillignode draws in. The two ways out
-/// come first, so no width can cut them off, and the whole line fits 80
-/// columns. Shift+Tab (previous agent) works too and is in the README.
-fn menu_line() -> String {
-    let items = [
-        ("Esc", "back"),
-        ("q", "quit"),
-        ("Tab", "next"),
-        ("n", "new"),
-        ("e", "edit"),
-        ("r", "start"),
-        ("s", "status"),
-        ("PgUp", "history"),
-    ];
-    let items: Vec<String> = items.iter().map(|(k, does)| format!("{} {does}", key(k))).collect();
-    format!("{} {}", mode("MENU"), items.join("  "))
+/// The bar's text without the marks that say how to draw it.
+fn unmarked(bar: &str) -> String {
+    bar.chars().filter(|c| ![KEY, MODE, END].contains(c)).collect()
+}
+
+/// The menu, longest first, for the bar to pick the one that fits. The two
+/// ways out come first, so no width can cut them off, and the last fits 80
+/// columns: it leaves out r, which the bar names for an agent that has
+/// ended, and v, which needs a wider window. Shift+Tab (previous agent)
+/// works too and is in the README.
+///
+/// `view` is what v would do, or nothing when it would do nothing.
+fn menu_tries(view: Option<&str>) -> [String; 3] {
+    let mut usual = vec![("Esc", "back"), ("q", "quit"), ("Tab", "next"), ("n", "new"), ("e", "edit")];
+    usual.extend([("r", "start"), ("s", "status"), ("PgUp", "history")]);
+    usual.extend(view.map(|does| ("v", does)));
+    usual.push(("t", "team"));
+    let more = [("j", "next that needs you"), ("x", "remove"), ("l", "lead"), ("g", "set up")];
+    let narrow = usual.iter().copied().filter(|(k, _)| !["r", "v"].contains(k)).collect();
+    [[&usual[..], &more].concat(), usual, narrow].map(|items: Vec<(&str, &str)>| {
+        let items: Vec<String> = items.iter().map(|(k, does)| format!("{} {does}", key(k))).collect();
+        format!("{} {}", mode("MENU"), items.join("  "))
+    })
 }
 
 pub enum Mode {
@@ -430,7 +437,7 @@ fn save_failed(why: &str) -> String {
 
 /// Said when the view cannot change because no agent can be shown at all.
 const TOO_SMALL_FOR_VIEW: &str =
-    "This window is too small to show agents at all, so the view was not changed. Make it bigger first.";
+    "This window is too small to show agents, so the view was not changed. Make it bigger.";
 
 /// Said after a paste whose tabs became spaces.
 const TABS_SAID: &str = " Its tabs were sent as spaces, so none was taken as a press of Tab.";
@@ -3595,7 +3602,7 @@ impl<B: AgentBackend> App<B> {
     /// The one line at the bottom: what can be done right now. Outside a
     /// question it always names the menu keys, so the way out is never hidden.
     pub fn bar(&self) -> String {
-        self.bar_marked().chars().filter(|c| ![KEY, MODE, END].contains(c)).collect()
+        unmarked(&self.bar_marked())
     }
 
     /// The bar in pieces, for drawing: which words are keys, which name the
@@ -3681,14 +3688,9 @@ impl<B: AgentBackend> App<B> {
             ),
             // The key for two agents side by side is named only where it
             // would do something: with two on screen, or room for two.
-            Mode::Menu if self.engine.ws.pair().is_some() => {
-                format!("{}  {} one agent  {} team", menu_line(), key("v"), key("t"))
-            }
-            Mode::Menu if self.can_show_two().is_ok() => {
-                format!("{}  {} two side by side  {} team", menu_line(), key("v"), key("t"))
-            }
-            // Past the 80 columns the rest of the line keeps to, as v is.
-            Mode::Menu => format!("{}  {} team", menu_line(), key("t")),
+            Mode::Menu if self.engine.ws.pair().is_some() => self.fitted(&menu_tries(Some("one agent"))),
+            Mode::Menu if self.can_show_two().is_ok() => self.fitted(&menu_tries(Some("two side by side"))),
+            Mode::Menu => self.fitted(&menu_tries(None)),
             // The way back first, so a narrow window never cuts it off;
             // the agent's name, which may be long, last.
             Mode::StatusReport if self.report_scrolls() => format!(
@@ -3715,12 +3717,11 @@ impl<B: AgentBackend> App<B> {
                 self.focused_label(),
             ),
             Mode::Guide(_) => format!(
-                "{}  {} back  {} {} {} choose the agent  {} check it  {} start it",
+                "{}  {} back  {} to {} choose the agent  {} check it  {} start it",
                 mode("SETUP"),
                 key("Esc"),
                 key("1"),
-                key("2"),
-                key("3"),
+                key(&crate::guide::AGENTS.len().to_string()),
                 key("c"),
                 key("n"),
             ),
@@ -3745,7 +3746,7 @@ impl<B: AgentBackend> App<B> {
                 )
             }
             Mode::NewAgent(form @ NewAgent { step: Step::Options, .. }) => format!(
-                "{}{}   (Enter alone: none   Tab: start it as {}   Esc: cancel)",
+                "{}{}   (Enter alone: none   Esc: cancel   Tab: start it as {})",
                 form.options_prompt(),
                 form.input,
                 kind_words(form.kind().next())
@@ -3780,7 +3781,7 @@ impl<B: AgentBackend> App<B> {
             },
             Mode::NewAgent(form) => {
                 format!(
-                    "{FOLDER_PROMPT}{}   (Enter alone: {}   Esc: cancel)",
+                    "{FOLDER_PROMPT}{}   (Esc: cancel   Enter alone: {})",
                     form.input,
                     self.launch_dir.display()
                 )
@@ -3825,16 +3826,16 @@ impl<B: AgentBackend> App<B> {
                 let name = self.engine.ws.by_key(seat.agent).map(Entry::name).unwrap_or_default();
                 match seat.part {
                     SeatPart::Name => format!(
-                        "Name of {name}: {}   Enter: rename   Tab: its instructions, removing it   Esc: back",
+                        "Name of {name}: {}   Enter: rename   Esc: back   Tab: its instructions, removing it",
                         seat.input
                     ),
                     SeatPart::Instructions => format!(
-                        "Instructions for {name}: {}   Enter: save   Tab: remove it   Esc: back   \
+                        "Instructions for {name}: {}   Enter: save   Esc: back   Tab: remove it   \
                          Sent as its first message each time it starts a new conversation.",
                         seat.input.replace(['\n', '\t'], " ")
                     ),
                     SeatPart::Remove => {
-                        format!("Remove {name}?   Enter: asks first   Tab: its name   Esc: back   The other agents go on.")
+                        format!("Remove {name}?   Enter: asks first   Esc: back   Tab: its name   The other agents go on.")
                     }
                 }
             }
@@ -3847,8 +3848,8 @@ impl<B: AgentBackend> App<B> {
                     Err(_) => "the teams' file cannot be read".to_string(),
                 };
                 format!(
-                    "Team: {input}   (a saved name starts that team; a new one saves the agents open now   {saved}   \
-                     Enter: go   Esc: cancel)"
+                    "Team: {input}   (Enter: go   Esc: cancel   a saved name starts that team; a new one saves the \
+                     agents open now   {saved})"
                 )
             }
             Mode::Confirm(Confirm::StartTeam) => {
@@ -3979,7 +3980,7 @@ impl<B: AgentBackend> App<B> {
             0 => usize::MAX,
             width => width as usize,
         };
-        tries.iter().find(|t| fit::width(t) <= room).or(tries.last()).cloned().unwrap_or_default()
+        tries.iter().find(|t| fit::width(&unmarked(t)) <= room).or(tries.last()).cloned().unwrap_or_default()
     }
 
     /// Call after each batch of events and ticks. The engine says what has
@@ -5238,7 +5239,6 @@ mod tests {
         while app.engine.ws.focused().unwrap().key() != a {
             app.engine.ws.focus_next();
         }
-        assert!(menu_line().contains("e") && menu_line().contains("edit"), "{}", menu_line());
         app.on_key(press(KeyCode::F(12)));
         app.on_key(press(KeyCode::Char('e')));
         assert!(app.bar().starts_with("Name of cmd: cmd"), "{}", app.bar());
@@ -5464,7 +5464,11 @@ mod tests {
 
         // A new name: asked first, keys first; then kept.
         type_name(&mut app, "web");
-        assert!(app.bar().starts_with("Team: web   (a saved name starts that team"), "{}", app.bar());
+        assert!(
+            app.bar().starts_with("Team: web   (Enter: go   Esc: cancel   a saved name starts that team"),
+            "{}",
+            app.bar()
+        );
         assert!(app.bar().contains("none saved yet"), "{}", app.bar());
         app.on_key(press(KeyCode::Enter));
         assert!(
@@ -7561,14 +7565,46 @@ Cost",
     fn the_menu_line_fits_the_narrowest_window_with_both_ways_out_first() {
         let (mut app, _) = app_with_agent();
         app.on_key(press(KeyCode::F(12)));
-        let bar = app.bar();
-        // What follows the line (t team) may be cut in the narrowest window.
-        let line = bar.trim_end_matches("  t team");
-        assert!(line.chars().count() <= usize::from(crate::ui::MIN_COLS), "{} columns: {line}", line.len());
-        assert!(bar.starts_with("MENU Esc back  q quit  "), "{bar}");
-        for key in ["Tab next", "n new", "e edit", "r start", "s status", "PgUp history"] {
-            assert!(bar.contains(key), "{key} is not named: {bar}");
+        for (width, named) in [(crate::ui::MIN_COLS, ""), (100, "r start"), (200, "j next that needs you")] {
+            app.set_window(Rect::new(0, 0, width, 30));
+            let bar = app.bar();
+            assert!(bar.chars().count() <= usize::from(width), "cut at {width}: {bar}");
+            assert!(bar.starts_with("MENU Esc back  q quit  "), "{bar}");
+            for key in ["Tab next", "n new", "e edit", "s status", "PgUp history", "t team", named] {
+                assert!(bar.contains(key), "{key} is not named at {width}: {bar}");
+            }
         }
+    }
+
+    #[test]
+    fn every_question_that_is_typed_into_names_its_way_out_in_the_narrowest_window() {
+        let (mut app, _) = app_with_agent();
+        app.set_window(Rect::new(0, 0, crate::ui::MIN_COLS, 30));
+        let agent = app.engine.ws.focused().unwrap().key();
+        let form = |step| Mode::NewAgent(NewAgent { command: "claude".into(), step, ..NewAgent::default() });
+        app.launch_dir = "/a/folder/with/a/long/path".repeat(4).into();
+        for mode in [
+            form(Step::Program),
+            form(Step::Options),
+            form(Step::Folder),
+            Mode::TeamName(String::new()),
+            Mode::Guide(Guide { agent: 0, checked: None }),
+        ] {
+            app.mode = mode;
+            assert_names_the_way_out(&app);
+        }
+        for part in [SeatPart::Name, SeatPart::Instructions, SeatPart::Remove] {
+            app.edit_seat(agent, part);
+            assert_names_the_way_out(&app);
+        }
+    }
+
+    fn assert_names_the_way_out(app: &App<Fake>) {
+        let shown: String = app.bar().chars().take(usize::from(crate::ui::MIN_COLS)).collect();
+        assert!(
+            shown.contains("Esc: cancel") || shown.contains("Esc: back") || shown.contains("Esc back"),
+            "{shown}"
+        );
     }
 
     #[test]
@@ -7736,7 +7772,7 @@ Cost",
         app.on_key(press(KeyCode::F(12)));
         assert_eq!(joined(&app), app.bar());
         assert_eq!(app.bar_parts()[0], (BarPart::Mode, "MENU".to_string()));
-        assert_eq!(keys(&app), ["Esc", "q", "Tab", "n", "e", "r", "s", "PgUp", "t"]);
+        assert_eq!(keys(&app), ["Esc", "q", "Tab", "n", "e", "r", "s", "PgUp", "t", "j", "x", "l", "g"]);
         // No mark is ever shown.
         assert!(app.bar().chars().all(|c| !c.is_control()), "{:?}", app.bar());
     }
@@ -7749,7 +7785,11 @@ Cost",
         app.on_key(press(KeyCode::Enter));
         app.on_key(press(KeyCode::Enter));
         app.on_paste("C:\\work\u{1}\tapi\u{3}\nsecond line".into());
-        assert!(app.bar().starts_with("Folder to work in: C:\\workapi   (Enter alone"), "{}", app.bar());
+        assert!(
+            app.bar().starts_with("Folder to work in: C:\\workapi   (Esc: cancel   Enter alone"),
+            "{}",
+            app.bar()
+        );
         // The cursor sits where the typing is, not past it.
         assert_eq!(app.bar_cursor(), Some("Folder to work in: C:\\workapi".chars().count()));
     }
@@ -9110,7 +9150,7 @@ Cost",
         answer_form(&mut app, &["codex"]);
         assert!(
             app.bar().starts_with(
-                "Options for codex as Codex:    (Enter alone: none   Tab: start it as a plain program"
+                "Options for codex as Codex:    (Enter alone: none   Esc: cancel   Tab: start it as a plain program"
             ),
             "{}",
             app.bar()
@@ -9515,7 +9555,7 @@ Cost",
         app.set_window(Rect::new(0, 0, 60, 10));
         app.on_key(press(KeyCode::F(12)));
         app.on_key(press(KeyCode::Char('v')));
-        assert!(app.notice.clone().unwrap().starts_with("This window is too small to show agents at all"));
+        assert!(app.notice.clone().unwrap().starts_with("This window is too small to show agents"));
         assert_eq!(app.engine.ws.pair(), None);
     }
 
