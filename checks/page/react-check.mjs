@@ -554,7 +554,8 @@ const checks = {
           const rgba = (c) => c.match(/[\d.]+/g).map(Number), under = rgba(getComputedStyle(e.closest(".text")).backgroundColor), [r, g, b, a = 1] = rgba(getComputedStyle(e).color); return light([r, g, b].map((v, i) => v * a + under[i] * (1 - a))) / light(under.slice(0, 3)); });
       }
       if (height === 640) {
-        // The strip beside the rows is bare, so only the shade can change it.
+        // A window too short for its agents. The strip beside the rows is bare, so only the shade can change it.
+        await p.setViewportSize({ width, height: 340 }); await settled(p);
         const end = async (to) => { await p.locator(".list").evaluate((e, y) => { e.scrollTop = y ? e.scrollHeight : 0; }, to); const b = await box(p, ".list"); return (await p.screenshot({ clip: { x: b.x + 1, y: b.y + b.height - 6, width: 4, height: 6 } })).toString("base64"); };
         got.more = await p.locator(".list").evaluate((e) => e.scrollHeight > e.clientHeight + 20) && await end(0) !== await end(1);
       }
@@ -566,6 +567,22 @@ const checks = {
     await p.locator(".skill").getByRole("button", { name: "Close" }).first().click(); await settled(p); await shot(p, "narrow-set-up"); got.seat = await lost(".seat .who-is, .seat .btn, .thing b");
     await p.click('[role=tab]:has-text("Other programs")'); got.unknown = await p.getByText("does not know where").count(); await p.context().close();
     return [!got.path.length && !got.seat.length && got.unknown === 1 && [820, 1024, 1280, 1440, 1920].every((w) => !got[w].length) && got.plan >= 250 && got.skill && got.numbers >= 4.5 && got.more, JSON.stringify(got)];
+  },
+  // The buttons under the agents are one short row of signs, so the list has the room. Each says what it does beside
+  // it, inside the window, wherever the agents are.
+  async foot() {
+    const p = await open({ width: 1280, height: 800 }), got = {}; await ready(p);
+    const each = async (name) => {
+      await settled(p); const all = p.locator(".foot button"), { width, height } = p.viewportSize(), rail = await box(p, ".rail"); got[name] = { cut: 0, tips: 0, high: Math.round((await box(p, ".foot")).height) };
+      for (let i = 0; i < await all.count(); i++) {
+        const b = await all.nth(i).boundingBox(); if (b.x < rail.x || b.x + b.width > rail.x + rail.width + 1 || b.y + b.height > height) got[name].cut++;
+        await all.nth(i).hover(); await p.waitForSelector(".tip", { timeout: 2000 }); await settled(p); const t = await box(p, ".tip"); if (t.x >= 0 && t.x + t.width <= width && t.y >= 0 && t.y + t.height <= height) got[name].tips++;
+      }
+      await shot(p, "foot-" + name); await p.mouse.move(700, 300); await p.waitForSelector(".tip", { state: "detached" });
+    };
+    await each("side"); await p.click('[aria-label="Fold to the signs"]'); await each("folded"); await p.click('[aria-label="Show the names"]');
+    await p.click('[aria-label="Move the agents to the top"]'); await each("top"); await p.context().close();
+    return [got.side.high <= 52 && ["side", "folded", "top"].every((n) => !got[n].cut && got[n].tips === 7), JSON.stringify(got)];
   },
   // What stands over the panes has a way out in view at every width, and Escape is one too. The keyboard goes back to
   // the button that opened it. Words typed there and not kept hold Escape back.

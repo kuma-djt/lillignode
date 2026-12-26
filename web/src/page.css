@@ -26,14 +26,15 @@ main{position:relative;display:flex;flex-direction:column;min-width:0;min-height
 .rail{display:flex;flex-direction:column;min-height:0;overflow:hidden;width:var(--rail)}
 .rail .names{opacity:1;transition:opacity var(--d-swap) var(--ease);min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .rail.folded .names{opacity:0;pointer-events:none}
-.mark,.fold{display:flex;align-items:center;gap:var(--s3);height:48px;flex:none;padding-left:20px;font-weight:600}
-.mark{margin:0 6px;padding-left:14px;border-radius:var(--r-md);text-align:left}
+.mark{display:flex;align-items:center;gap:var(--s3);height:48px;flex:none;margin:0 6px;padding-left:14px;border-radius:var(--r-md);font-weight:600;text-align:left}
 .mark:hover{background:var(--hover)}
 .mark.on{background:var(--sel)}
 .logo{display:flex;width:16px}
-.fold{color:var(--muted);font-weight:400;text-align:left}
-.fold svg{flex:none}
-.fold:hover{color:var(--text)}
+.foot{display:grid;grid-template-columns:repeat(7,1fr);flex:none;padding:var(--s1) 6px var(--s2)}
+.folded .foot{grid-template-columns:1fr}
+.fold{display:grid;place-items:center;height:36px;border-radius:var(--r-md);color:var(--muted)}
+.fold:hover,.fold.on{background:var(--hover);color:var(--text)}
+.fold.on{background:var(--sel)}
 /* More above or below shows as a shade at that end, which the list's own ground covers once it is scrolled there. */
 .list{--more:rgba(var(--rgb),.2);flex:1;min-height:0;overflow:hidden auto;background:linear-gradient(var(--deep) 30%,transparent) local,linear-gradient(transparent,var(--deep) 70%) bottom local,linear-gradient(var(--more),transparent),linear-gradient(transparent,var(--more)) bottom;background-size:100% 28px,100% 28px,100% 10px,100% 10px;background-repeat:no-repeat}
 .folded .list{scrollbar-width:none}
@@ -88,13 +89,13 @@ section+section h2{margin-top:var(--s2)}
 .top .rail section+section{margin-left:var(--s2);border-left:1px solid var(--line2)}
 .top .rail section+section h2{margin:0}
 .top .rail h2::after,.top .row.helper::before,.top .doing{display:none}
-.top.folded .rail h2,.top.folded .row .names,.top.folded .fold .names,.top .fold .names{display:none}
+.top.folded .rail h2,.top.folded .row .names{display:none}
 .top .row,.top .row.helper{width:auto;height:36px;margin:0 1px;padding:0 var(--s2);gap:10px;flex:none}
 .top .row .names{padding-right:var(--s1)}
 .top .node{--node:24px}
 .top .node.small{--node:20px;margin:0}
-.top .foot{display:flex;padding-right:var(--s2)}
-.top .fold{height:32px;padding:0 var(--s2)}
+.top .foot{display:flex;padding:0 var(--s2) 0 0}
+.top .fold{width:32px;height:32px}
 .top .tip{translate:none}
 
 /* ---------- the work area: the panes, the dividers and free room. Each stands by its own box, so none is
@@ -167,7 +168,6 @@ h1+.tools,.state+.tools{margin-left:auto}
 .pinged{position:relative;display:flex}
 .pinged i{position:absolute;left:9px;top:-7px}
 .row .pinged i{left:auto;right:-8px}
-.fold.on{color:var(--text)}
 
 .pane.held{z-index:4;scale:.42;transform:translateX(var(--pull,0));transition:scale var(--d-swap) var(--ease),transform var(--d-swap) var(--ease);opacity:.94;box-shadow:var(--depth-3);will-change:translate;pointer-events:none}
 .pane header{display:flex;align-items:center;gap:var(--s3);height:48px;flex:none;padding:0 var(--s2) 0 var(--s1);white-space:nowrap;cursor:grab;touch-action:none;user-select:none}
@@ -443,6 +443,7 @@ section:has(>.looks){margin-bottom:var(--s6)}
   .app:not(.top){--rail:56px}
   .rail .names,.model,.grip,.tools,.divider,.foot button:nth-child(n+4){display:none}
   .rail h2::after{opacity:1}
+  .foot{grid-template-columns:1fr}
   .many .pane:not(.front),.many .room:not(.front){display:none}
   .pane,.room{inset:4px!important;width:auto!important;height:auto!important}
   .things,.skill{padding-inline:var(--s4)}
