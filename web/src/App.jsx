@@ -100,7 +100,7 @@ function Divider({ dir, share, box, area, set }) {
 }
 
 export function App({ source }) {
-  const { state, screens, lostAt } = useSyncExternalStore(source.subscribe, source.get);
+  const { state, screens, lostAt, told } = useSyncExternalStore(source.subscribe, source.get);
   const [first] = useState(readLayout);
   const [layout, setLayout] = useState(first.layout);
   const [note, setNote] = useState(first.dropped ? "Your saved layout could not be read, so the panes are back in their first places. Your agents were not changed." : "");
@@ -182,11 +182,21 @@ export function App({ source }) {
   const show = useCallback((a) => choose(idOf(a)), [choose]);
   const fold = useCallback(() => change({ folded: !now.current.layout.folded }), [change]);
   const lift = useCallback(() => change({ top: !now.current.layout.top }), [change]);
-  // Shows the first agent that was not there before, with `draft` in its message box. False if none comes.
-  const started = useCallback((before, draft) => new Promise((done) => {
+  // The words a new project was started with, by its folder. Those that were not sent go in its box.
+  const firstWords = useRef(new Map()), [back, setBack] = useState(null);
+  useEffect(() => {
+    for (const a of agents) {
+      const words = told[a.key] === "first-message-not-sent" && firstWords.current.get(a.folder_path);
+      if (words) { firstWords.current.delete(a.folder_path); draftFor(a.key, words); setBack(a.key); }
+    }
+  }, [agents, told]);
+  // Shows the first agent that was not there before, with `draft` in its message box. False if none comes. `first`
+  // is what Lillignode sends it once it is ready.
+  const started = useCallback((before, draft, first) => new Promise((done) => {
     const look = () => {
       const fresh = source.get().state.agents.find((a) => !before.has(a.key));
       if (!fresh) return;
+      if (first) firstWords.current.set(fresh.folder_path, first);
       if (draft) draftFor(fresh.key, draft);
       choose(idOf(fresh), true);
       end(true);
@@ -408,7 +418,7 @@ export function App({ source }) {
               }
               return (
                 <Held key={pane} pane={pane} box={box} front={pane === at.pane} keep={keep} focus={focus} locked={layout.locked}>
-                  {(handle) => <Pane key={agent.key} agent={agent} cards={cards.current[agent.key]} canHand={!!(state.handoffs && state.handoffs.token) && lostAt === null} screen={screens[agent.key]} canType={!!state.typing && lostAt === null} source={source} setUp={setUp} handle={handle}
+                  {(handle) => <Pane key={agent.key} agent={agent} cards={cards.current[agent.key]} canHand={!!(state.handoffs && state.handoffs.token) && lostAt === null} told={told[agent.key]} back={back === agent.key} screen={screens[agent.key]} canType={!!state.typing && lostAt === null} source={source} setUp={setUp} handle={handle}
                     pane={pane} many={many && !layout.locked} canClose={!layout.locked && agentPanes(tree).length > 1} canSplit={!layout.locked && (agentPanes(tree).length < MOST_PANES || panes.some((p) => p.agent === null))} does={does} />}
                 </Held>
               );

@@ -18,6 +18,8 @@ export function kept(was, next) {
 
 const NO_ANSWER = "No answer from Lillignode, so it is not known whether that was done. Look at the agent's screen before pressing again.";
 const AGAIN_AFTER = 2000;
+// What went wrong for an agent and is said in its pane, once: the events it is read from.
+const TOLD = ["first-message-not-sent", "trust-not-answered", "choice-not-pressed", "no-crew-tools"];
 
 // A file's bytes as base64, as `attach` takes them.
 const base64 = (file) => new Promise((done, failed) => {
@@ -37,7 +39,7 @@ const ask = (path, body) => fetch(path, { cache: "no-store", signal: AbortSignal
   .catch(() => ({ problem: body ? NO_ANSWER : "Lillignode did not answer." }));
 
 export function lillignode() {
-  let now = { state: null, screens: {}, lostAt: null };
+  let now = { state: null, screens: {}, lostAt: null, told: {} };
   let lastEvent = 0;
   // One stream an agent shown, by its key; with none shown, one under null for the state alone.
   const streams = new Map();
@@ -52,13 +54,19 @@ export function lillignode() {
     // Each stream sends the state. One that lags behind another has only its screen read.
     const late = now.state && !again && news.as_of < now.state.as_of;
     const state = late ? now.state : kept(now.state, news);
-    for (const e of news.events) lastEvent = Math.max(lastEvent, e.n);
+    let told = again ? {} : now.told;
+    for (const e of news.events) {
+      if (e.n <= lastEvent) continue;
+      lastEvent = e.n;
+      if (TOLD.includes(e.what)) told = { ...told, [e.agent]: e.what };
+      else if (e.what === "agent-started" && told[e.agent]) told = { ...told, [e.agent]: undefined };
+    }
     const screens = again ? {} : now.screens;
-    if (!screen) return tell({ state, screens, lostAt: null });
+    if (!screen) return tell({ state, screens, told, lostAt: null });
     const was = screens[screen.key];
     // The history is sent only when it changed: until then, the one sent last.
     if (!screen.history && was && was.history) { screen.history = was.history; screen.history_n = was.history_n; }
-    tell({ state, screens: { ...screens, [screen.key]: kept(was, screen) }, lostAt: null });
+    tell({ state, screens: { ...screens, [screen.key]: kept(was, screen) }, told, lostAt: null });
   }
   function listen(key) {
     if (streams.has(key)) streams.get(key).close();
@@ -84,6 +92,8 @@ export function lillignode() {
       for (const [key, stream] of streams) if (!wanted.includes(key)) { stream.close(); streams.delete(key); }
       for (const key of wanted) if (!streams.has(key)) listen(key);
     },
+    // Takes away what was said to have gone wrong for an agent.
+    read: (agent) => tell({ told: { ...now.told, [agent]: undefined } }),
     // Answers {outcome, words}: "sent", "ask" (send again with `agreed` once the person said yes) or "refused".
     send: (agent, what) => post("send", { token: now.state.typing, run: now.state.run, agent, text: "", agreed: false, ...what }),
     // Keeps a file on this computer for a message to name: {outcome, words, path}.

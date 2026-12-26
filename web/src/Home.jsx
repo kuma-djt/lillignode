@@ -126,10 +126,10 @@ export const Home = memo(({ source, state, lost, open, started, back, setUp }) =
   const signs = teams ? [...new Set(crew.map((m) => m.kind))].map((kind) => teams.agents.find((k) => k.name === kind)).filter((k) => signedOut(k) && !own.has(k.name)) : [];
 
   // Asks for a start and waits for the first new agent, which App shows. Answers with why none came, or "".
-  const go = async (what, draft) => {
+  const go = async (what, draft, first) => {
     const before = new Set(state.agents.map((a) => a.key)), answer = await source.start(token, what);
     if (answer.outcome !== "sent") return answer.words;
-    return (await started(before, draft)) ? "" : answer.words + " No new agent has shown up yet. Look in Lillignode's window.";
+    return (await started(before, draft, first)) ? "" : answer.words + " No new agent has shown up yet. Look in Lillignode's window.";
   };
   // Saves a setup, changes one or removes it, and reads them again, unless there is `more` to do to it first.
   const setup = async (what, beside, more) => {
@@ -143,7 +143,7 @@ export const Home = memo(({ source, state, lost, open, started, back, setUp }) =
     const members = crew.map((m) => ({ kind: m.kind, name: m.name.trim(), model: m.model })), first = words.trim();
     const what = project ? (running ? { beside: (helps && lead ? lead : running).key, helper: !!(helps && lead) } : { folder: project.folder, join: true })
       : { ...(place.how === "folder" ? { folder: place.folder, create: false } : { project: checked.name }), ...(first && state.typing ? { first_message: first } : {}) };
-    const failed = await go({ ...what, members }, project ? first : "");
+    const failed = await go({ ...what, members }, project ? first : "", what.first_message);
     if (!failed) { if (!project) keepCrew(crew); kept = EMPTY; }
     setBusy(false); setSaid(failed);
   };

@@ -808,6 +808,34 @@ const checks = {
     await p.context().close();
     return [before === 0 && on === 1 && typed && entered && passed && /^To paste, use the message box/.test(said) && keys.length === sent && off === 0 && box_ === "for the box", JSON.stringify({ before, on, typed, entered, passed, said, more: keys.length - sent, off, box_ })];
   },
+  // What Lillignode could not do for an agent is said in that agent's pane until it is read or no longer holds, and
+  // the first words of a project come back in the message box when they could not be sent.
+  async amiss() {
+    // The stand-in never reads the arrows in a folder named "deaf", so its trust question cannot be answered here.
+    const got = {}, p = await open(undefined, (q) => q.addInitScript(() => {
+      const Real = window.EventSource;
+      window.EventSource = class extends Real { constructor(...a) { super(...a); this.addEventListener("state", (e) => { if (JSON.parse(e.data).state) window.last_ = [this, JSON.parse(e.data)]; }); } };
+      // One more state, as the program would send it: an agent changed, and an event of its own. It is dated ahead, so
+      // that the real ones after it do not take its place.
+      window.send_ = (name, what, change) => { const [to, heard] = window.last_, a = heard.state.agents.find((x) => x.name === name); n = window.n_ = (window.n_ || 0) + 1; Object.assign(a, change); heard.state.as_of += n * 1e12; heard.state.events = [{ n: 1e6 + n, what, agent: a.key }]; to.dispatchEvent(new MessageEvent("state", { data: JSON.stringify(heard) })); };
+    }));
+    await ready(p); await p.click('.rail [aria-label="Home"]'); await p.waitForSelector(".part .of-kind");
+    await p.locator(".maker textarea").fill("A deaf shelf"); await p.locator('.maker [type="submit"]:enabled').click({ timeout: 15000 }); await p.waitForSelector(".home", { state: "detached", timeout: 20000 });
+    const pane = p.locator(".pane.front"), alert = pane.locator('.ask[role="alert"]'), trust = pane.locator('.ask .btn:has-text("Yes, I trust")');
+    await trust.click({ timeout: 15000 }); await alert.waitFor({ timeout: 15000 }); got.pressed = await alert.innerText(); got.keeps = await pane.getByText("keeps your answer, not Lillignode").count(); await settled(p); await shot(p, "amiss-press");
+    await pane.locator('.ask .btn:has-text("No, exit")').click(); await alert.getByText("was not sent").waitFor({ timeout: 15000 });
+    got.unsent = await alert.innerText(); got.words = await pane.locator(".message textarea").inputValue(); await settled(p); await shot(p, "amiss-first-words");
+    await alert.getByRole("button", { name: "OK" }).click(); got.read = await alert.count();
+    await row(p, "writer").click(); await p.waitForSelector('.pane.front h1:text-is("writer")'); await p.waitForFunction(() => window.last_[0].readyState === 1);
+    // A notice whose buttons Lillignode cannot press, and what is only known from an event.
+    await p.evaluate(() => window.send_("writer", "no-crew-tools", { needs_you: true, question: { certain: true, about: "its-screen", text: "Help improve it", context: [], choices: [{ key: "1", label: "Opt out" }, { key: "2", label: "Opt in" }], check: "x" } }));
+    await alert.waitFor(); got.tools = await alert.innerText(); const notice = pane.locator('[aria-label="writer needs you"]'); got.own = [await notice.getByRole("button").count(), await notice.innerText()]; await shot(p, "amiss-own-buttons");
+    // What an option does is read under it, not only on a hover.
+    await p.evaluate(() => window.send_("writer", "x", { needs_you: true, question: { certain: true, about: null, text: "Where should it go?", context: [], choices: [{ key: "1", label: "report.md", detail: "Write it to a file", marked: true }, { key: "2", label: "Chat only", detail: "Write no file" }], check: "y" } }));
+    await notice.getByText("Chat only").waitFor(); got.does = await notice.getByRole("button").evaluateAll((l) => l.map((b) => b.innerText)); await shot(p, "amiss-options");
+    await p.context().close();
+    return [/^Lillignode did not press Enter for/.test(got.pressed) && got.keeps === 1 && /^Your first message to .* was not sent\. Its words are in the message box\./.test(got.unsent) && got.words === "A deaf shelf" && got.read === 0 && /^writer has no crew tools/.test(got.tools) && got.own[0] === 0 && /"Opt out" and "Opt in"/.test(got.own[1]) && got.does.join() === "report.md\nWrite it to a file,Chat only\nWrite no file", JSON.stringify(got)];
+  },
   // What the user changes about one agent: its name, its standing instructions, and taking it out, asked first.
   async edit() {
     const p = await open(); await ready(p); await row(p, "second").click(); await p.waitForSelector('.pane.front h1:text-is("second")');

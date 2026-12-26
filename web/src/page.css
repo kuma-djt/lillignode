@@ -185,6 +185,7 @@ header:hover .grip{color:var(--muted)}
 .ask>div{min-width:0}
 .ask .btn{flex:0 1 auto;height:auto;min-height:30px;padding-block:5px;white-space:normal;text-align:left}
 .asked{font-weight:600}
+.does{display:block;font-weight:400}
 .waits{flex:1;min-width:0;overflow-wrap:anywhere}
 .waits .words,.waits .facts-of{margin:var(--s1) 0}
 .facts-of{display:grid;gap:var(--s1)}
@@ -265,7 +266,7 @@ header:hover .grip{color:var(--muted)}
 .away ul{margin:0;padding:0;list-style:none}
 .edit{flex-direction:column;gap:var(--s2)}
 .edit label,.as-saved>label:not(.tick){display:grid;gap:var(--s1);color:var(--muted)}
-.edit .end{margin-left:auto}
+.ask .end{margin-left:auto}
 .held-for{margin:0;padding:var(--s2) var(--s4) 0}
 .tick{display:flex;gap:var(--s2);align-items:center;margin-top:var(--s3);padding:0 var(--s2);color:var(--muted)}
 .tick input{flex:none;accent-color:var(--copper)}

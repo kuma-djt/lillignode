@@ -6,6 +6,14 @@ import { forYou } from "./progress.js";
 import { Drawn, modelWord, SIGN, stateOf, WORD } from "./signs.jsx";
 import { Screen } from "./Screen.jsx";
 
+// What went wrong for an agent, in words, or "" once it no longer holds.
+const wrong = (what, { name, kind_name: kind, needs_you: asks, running }, back) => ({
+  "first-message-not-sent": `Your first message to ${name} was not sent.${back ? " Its words are in the message box." : ""}`,
+  "trust-not-answered": asks ? `Lillignode could not answer ${name}'s trust question. Choose here.` : running ? "" : `${name} stopped at its trust question, so it did not start.`,
+  "choice-not-pressed": asks ? `Lillignode did not press Enter for ${name}: its screen never showed that option chosen. Choose again, or answer on its screen.` : "",
+  "no-crew-tools": `${name} has no crew tools: ${kind} did not start Lillignode's connector for it. It can still work. To give it the tools, start it again.`,
+}[what] || "");
+
 // The question an agent asks, with its own options. Pressing one answers in its screen.
 function Question({ agent, answer, busy }) {
   const q = agent.question;
@@ -16,9 +24,10 @@ function Question({ agent, answer, busy }) {
       <div>
         <p className="asked">{(q && q.text) || agent.words}</p>
         {q && q.context.length > 0 && <pre className="about">{q.context.join("\n")}</pre>}
-        {q && q.certain
-          ? <div className="acts">{q.choices.map((c) => <button key={c.key} type="button" disabled={busy} className={"btn " + (c.marked ? "pri" : "sec")} title={c.detail || undefined} onClick={() => answer({ answer: c.key, check: q.check })}>{c.label}</button>)}</div>
-          : <p className="quiet">{q && q.about === "in-its-words" ? "It asked in its own words. Answer it with a message." : <>Lillignode could not read its options with certainty. Click its screen above and answer there.</>}</p>}
+        {q && q.about === "trust-folder" && <p className="quiet">{agent.kind_name} keeps your answer, not Lillignode.</p>}
+        {q && q.about === "its-screen" ? <p className="quiet">Lillignode cannot press its buttons, {q.choices.map((c) => `"${c.label}"`).join(" and ")}. Click its screen above and choose there.</p> : q && q.certain
+          ? <div className="acts">{q.choices.map((c) => <button key={c.key} type="button" disabled={busy} className={"btn " + (c.marked ? "pri" : "sec")} onClick={() => answer({ answer: c.key, check: q.check })}>{c.label}{c.detail && <span className="does">{c.detail}</span>}</button>)}</div>
+          : <p className="quiet">{q && q.about === "in-its-words" ? "It asked in its own words. Answer it with a message." : q && q.about === "could-not-run" ? "Its own record says so. See why on its screen, choose there what it may do (/permissions), then ask it again." : <>Lillignode could not read its options with certainty. Click its screen above and answer there.</>}</p>}
         {q && q.certain && q.choices.some((c) => c.stops_asking) && <p className="quiet">{q.choices.filter((c) => c.stops_asking).map((c) => `"${c.label}" stops ${c.stops_asking === "always" ? "every later ask" : "asks until it restarts"}`).join(". ")}: {agent.name} then runs without you.</p>}
       </div>
     </section>
@@ -55,11 +64,11 @@ export const Tool = ({ label, d, onClick }) => (
 );
 
 // One agent: who it is and how it stands, its screen, its question, and a message to it.
-export const Pane = memo(({ agent, cards, canHand, screen, canType, source, setUp, handle, pane, many, canClose, canSplit, does }) => {
+export const Pane = memo(({ agent, cards, canHand, told, back, screen, canType, source, setUp, handle, pane, many, canClose, canSplit, does }) => {
   const [busy, setBusy] = useState(false);
   const [heard, setHeard] = useState(null);
   const [editing, setEditing] = useState(false);
-  const state = stateOf(agent), perUse = /^API |api.?key/i.test(agent.plan || "");
+  const amiss = wrong(told, agent, back), state = stateOf(agent), perUse = /^API |api.?key/i.test(agent.plan || "");
   const act = async (what) => {
     setBusy(true);
     const answer = await source.send(agent.key, what);
@@ -90,6 +99,7 @@ export const Pane = memo(({ agent, cards, canHand, screen, canType, source, setU
       </header>
       <Screen screen={screen} name={agent.name} type={canType && agent.running ? type : null} say={say} />
       {editing && canType && <Edit agent={agent} source={source} close={() => setEditing(false)} model={setUp} />}
+      {amiss && <section className="ask" role="alert"><p>{amiss}</p><button type="button" className="btn qui end" onClick={() => source.read(agent.key)}>OK</button></section>}
       <Question agent={agent} answer={act} busy={busy || !canType} />
       {cards && <Waiting agent={agent} cards={cards} hand={source.hand} can={canHand} />}
       {!agent.running && (
@@ -103,7 +113,7 @@ export const Pane = memo(({ agent, cards, canHand, screen, canType, source, setU
         </section>
       )}
       {agent.running && agent.held && agent.held.length > 0 && <p className="held-for quiet">Goes with your next message: {agent.held.join(" ")}</p>}
-      <Message agent={agent} source={source} canType={canType} act={act} busy={busy} said={busy ? "Sending." : heard ? heard.words : ""} agree={!busy && heard && heard.outcome === "ask"} forget={() => setHeard(null)} />
+      <Message agent={agent} source={source} canType={canType} act={act} busy={busy} said={busy ? "Sending." : heard && !amiss ? heard.words : ""} agree={!busy && heard && heard.outcome === "ask"} forget={() => setHeard(null)} />
     </>
   );
 });
