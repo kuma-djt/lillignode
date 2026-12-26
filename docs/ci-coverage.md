@@ -1,6 +1,8 @@
 # What CI must cover
 
-Status: 2026-11-17. CI builds Lillignode, runs its unit tests and the lint on Windows, Linux and macOS (Apple Silicon), and the format check on Linux, on every push (`.github/workflows/ci.yml`). On all three it also runs the end-to-end check (item 2) in a release build; on Windows the packaging script first fetches Microsoft's two files from the pinned release and places them beside the program only if both hashes match and both are signed by Microsoft. The macOS release build is kept as a download of each run, packed as a `.tar.gz` so it keeps its permission to run, unsigned and untested by a person. Not run anywhere automatically: the probe (item 3). Everything else on this page has only been run by hand on one Windows 11 machine. macOS and Linux must not be called supported until a person has run an agent there.
+On every push to a work branch, CI builds Lillignode and runs its unit tests, the lint and the end-to-end checks against stand-in agents on Windows, Linux and macOS (Apple silicon), and the format check on Linux (`.github/workflows/ci.yml`). It also checks the page in a browser on all three, and the terminal in a real Windows Terminal window (`.github/workflows/browser-checks.yml`). A change merges only when all of it passes ([pr-gate.md](pr-gate.md)).
+
+Not run automatically: the probe (item 3), and anything with a real agent. A person checks each release by hand on Windows 11. One tester has run Lillignode by hand on a Mac. Linux has only the automated checks.
 
 ## Why the other platforms are not a formality
 
