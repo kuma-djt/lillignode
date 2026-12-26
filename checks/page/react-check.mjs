@@ -560,7 +560,12 @@ const checks = {
       }
       await p.context().close();
     }
-    return [[820, 1024, 1280, 1440, 1920].every((w) => !got[w].length) && got.plan >= 250 && got.skill && got.numbers >= 4.5 && got.more, JSON.stringify(got)];
+    // On the narrowest phone Set up's words are all there to read, and what it does not know is said once.
+    const p = await open({ width: 320, height: 800 }); await ready(p); await p.click('[aria-label="Set up"]'); await p.click('[role=tab]:has-text("Codex")'); await p.click('[aria-label="Open tidy"]', { timeout: 15000 }); await p.locator(".skill p.path").waitFor();
+    const lost = (what) => p.locator(what).evaluateAll((l) => l.filter((e) => e.scrollWidth > e.clientWidth || e.getBoundingClientRect().right > innerWidth).map((e) => e.textContent)); got.path = await lost(".skill p.path");
+    await p.locator(".skill").getByRole("button", { name: "Close" }).first().click(); await settled(p); await shot(p, "narrow-set-up"); got.seat = await lost(".seat .who-is, .seat .btn, .thing b");
+    await p.click('[role=tab]:has-text("Other programs")'); got.unknown = await p.getByText("does not know where").count(); await p.context().close();
+    return [!got.path.length && !got.seat.length && got.unknown === 1 && [820, 1024, 1280, 1440, 1920].every((w) => !got[w].length) && got.plan >= 250 && got.skill && got.numbers >= 4.5 && got.more, JSON.stringify(got)];
   },
   // What stands over the panes has a way out in view at every width, and Escape is one too. The keyboard goes back to
   // the button that opened it. Words typed there and not kept hold Escape back.

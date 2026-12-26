@@ -43,7 +43,7 @@ export const Setup = memo(({ source, state, lost, kind: first, open, close }) =>
           {row && !row.found && <Install kind={row} token={teams.starting} source={source} found={() => read(true)} />}
           {row && row.found && <Account row={row} plan={state.hub && state.hub.plans.find((p) => p.kind_name === kind)}>{signedOut(row) && <SignIn kind={row} teams={teams} read={read} />}</Account>}
           {agents.length > 0 && <section><h2>Agents</h2>{agents.map((a) => <Model key={a.key} agent={a} can={!!state.typing && !lost} source={source} open={open} />)}</section>}
-          {agents.length > 0 && (state.hub
+          {agents.length > 0 && (kind === "program" ? <p className="note">Lillignode does not know where other programs keep their skills, tools and hooks.</p> : state.hub
             ? <Lists hub={state.hub} kind={kind} agents={agents} find={find} setFind={setFind} opened={skill} shows={shows} />
             : <p className="note">Its skills, tools and hooks are listed here once "hub" is on in Lillignode's settings.</p>)}
           {agents.length > 0 && <Files key={agents[0].key} agent={agents[0]} source={source} />}

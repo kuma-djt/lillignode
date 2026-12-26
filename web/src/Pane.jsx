@@ -89,7 +89,7 @@ export const Pane = memo(({ agent, cards, canHand, told, back, screen, canType, 
         <Grip handle={handle} label={"Move " + agent.name + "'s pane"} />
         <h1>{agent.name}</h1>
         <span className="quiet where">{agent.folder}</span>
-        <span className="state"><Drawn className="sign" svg={SIGN[state]} /><span className="word">{WORD[state]}</span></span>
+        <span className="state" title={WORD[state]}><Drawn className="sign" svg={SIGN[state]} /><span className="word">{WORD[state]}</span></span>
         {runs && <button type="button" className="quiet model" title={perUse ? "Signed in with a key: every turn is charged, not covered by a plan" : "Its model, skills and tools"} onClick={() => setUp(agent.kind_name)}>{runs}</button>}
         <span className="tools">
           {canType && <Tool label={"Edit " + agent.name} d="M10.5 3l2.5 2.5L5.5 13H3v-2.5z" onClick={() => setEditing(!editing)} />}

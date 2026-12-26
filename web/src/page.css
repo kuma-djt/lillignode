@@ -337,7 +337,8 @@ header:hover .grip{color:var(--muted)}
 .account .quiet{margin-top:var(--s2)}
 .seat{padding:var(--s1) 0;border-top:1px solid var(--line)}
 .seat .pick{width:auto;padding-left:0}
-.seat .who-is{text-align:right}
+.seat .top-line,.thing .top-line{flex-wrap:wrap}
+.seat .who-is{flex-basis:auto;text-align:right}
 .card{display:grid;gap:var(--s3);margin:var(--s3) 0;padding:var(--s4);border-radius:var(--r-md);background:var(--surface-2)}
 .card h3{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2);font:600 var(--t-md)/var(--lh-md) var(--ui)}
 .setup .acts{margin-top:0}
@@ -351,6 +352,7 @@ header:hover .grip{color:var(--muted)}
 button.thing-of:hover b,button.thing-of:hover .path{color:var(--copper)}
 .thing.on{background:var(--sel);box-shadow:-8px 0 0 var(--sel);border-radius:0 var(--r-sm) var(--r-sm) 0}
 .thing .path{font:var(--sm)}
+.skill p.path{white-space:normal;overflow-wrap:anywhere}
 .tag{flex:none;padding:0 6px;border-radius:var(--r-sm);background:var(--sel);color:var(--muted);font:400 var(--t-xs)/var(--lh-sm) var(--ui);white-space:nowrap}
 .switch{flex:none;width:32px;height:20px;padding:3px;border-radius:10px;background:var(--line2);transition:background var(--d-quick) var(--ease)}
 .switch i{display:block;width:14px;height:14px;border-radius:50%;background:var(--muted);transition:translate var(--d-quick) var(--ease)}
