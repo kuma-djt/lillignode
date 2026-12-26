@@ -208,8 +208,7 @@ impl AgentStatus {
 /// When a usage limit resets, as the agent said it, against `now`: "resets
 /// in 2 h 5 min", "resets in 1 d 3 h", "resets within a minute", "the time
 /// it gave passed 4 min ago" (Lillignode never decides on its own that the
-/// limit has passed), or "reset time not given". The page counts the same
-/// way (`page.js`, `limitSpan`).
+/// limit has passed), or "reset time not given".
 pub fn resets_words(resets: Option<u64>, now: SystemTime) -> String {
     let Some(resets) = resets else { return "reset time not given".to_string() };
     let now = now.duration_since(SystemTime::UNIX_EPOCH).map_or(0, |d| d.as_secs());

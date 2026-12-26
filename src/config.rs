@@ -6,9 +6,8 @@
 //! `bell`: ring the terminal bell once when an agent starts needing you.
 //! On unless set to false.
 //!
-//! `cost`: show what each Claude Code conversation has used. Off unless set
-//! to true, or `hub` is on (its tokens per project come from the same records;
-//! `"cost": false` keeps them unread). While it is off Lillignode reads none of Claude Code's records.
+//! `cost`: show what each Claude Code conversation has used. On with `hub`,
+//! whose tokens come from the same records, unless set to false. While it is off Lillignode reads none of Claude Code's records.
 //!
 //! `cost_warning_tokens`: a count of tokens. A conversation that reaches it
 //! is marked in the sidebar and named once in a notice. It is a warning
@@ -31,17 +30,17 @@
 //! the file sets them false: `page_can_type`, `page_can_start`, `page_can_turn_off`,
 //! `page_settings`, `handoffs`, `connector` and `crew_talk` (each needs the
 //! one before it in the chain page, typing, hand-offs, connector, crew
-//! talk), and `page_look` is "next". Set one false and what needs it is off
+//! talk). Set one false and what needs it is off
 //! too, unless the file sets that on, which is then a mistake and said.
 //!
-//! `hub`: true to have the page's agent hub (`/<word>/hub`): what is left on
+//! `hub`: the page's agent hub (`/<word>/hub`): what is left on
 //! each vendor's plan, what each project has cost, each agent's model with a
 //! way to change it, and what each agent has (plugins, skills, hooks,
 //! scheduled tasks, tool servers). With it, each Claude Code Lillignode
 //! starts is given, for that run only, a status line of Lillignode's own,
 //! which is where Claude Code reports its plan and model; it takes the place
-//! of the person's own status line in that seat. Off unless set to true.
-//! Needs `page`.
+//! of the person's own status line in that seat. On with the page unless
+//! set false.
 //!
 //! `hub_edits`: with the hub and `page_can_type` on, the hub can edit a
 //! skill's file, copy it to another agent, turn it off and on, and make a
@@ -156,7 +155,7 @@ pub struct Config {
     pub menu_keys: Vec<MenuKey>,
     /// Ring the terminal bell once each time an agent starts needing you.
     pub bell: bool,
-    /// Show what each conversation has used. Off unless the user asks, or the hub is on.
+    /// Show what each conversation has used. On with the hub unless set false.
     pub cost: bool,
     /// The count of tokens at which a conversation is marked. A warning only.
     pub cost_warning_tokens: Option<u64>,
@@ -175,7 +174,7 @@ pub struct Config {
     /// apart from `page` and from `page_can_type`.
     pub page_can_act: bool,
     /// The agent hub on the page, and Claude Code's status line for it.
-    /// Off unless the user asks. Needs `page`.
+    /// On with `page` unless set false.
     pub hub: bool,
     /// Let the hub edit and copy skills. On with `hub` unless set false.
     pub hub_edits: bool,
@@ -246,28 +245,14 @@ pub struct Config {
     /// The bounds crew talk is held at: `"crew_messages"` (20),
     /// `"crew_turns_in_a_row"` (4) and `"crew_no_progress"` (6).
     pub crew_bounds: crate::crew_talk::Bounds,
-    /// How the page looks: "next" unless the settings name "cards", "soft",
-    /// "bold" or "plain" (the 0.3 page).
-    pub page_look: PageLook,
+    /// The page in React instead of the one served by default, while it is
+    /// tried: `"page_look": "react"`.
+    pub react_page: bool,
     /// Where new projects live: each new project named N is this folder
     /// plus N, made only when the person presses Start. None until the
     /// settings name one (asked once, at the first start); until then
     /// `projects_folder()` gives the default, Documents\Lillignode.
     pub projects_folder: Option<std::path::PathBuf>,
-}
-
-/// The page's looks. "Next", the 0.4 look on a page of its own, unless the
-/// settings name another. `React` is a try-out of a page in React; the other
-/// four are the 0.3 page, styled four ways.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub enum PageLook {
-    Plain,
-    Soft,
-    Cards,
-    Bold,
-    #[default]
-    Next,
-    React,
 }
 
 impl Config {
@@ -322,7 +307,7 @@ impl Default for Config {
                 .map(|k| MenuKey::parse(k).expect("defaults are valid"))
                 .collect(),
             bell: true,
-            cost: false,
+            cost: true,
             cost_warning_tokens: None,
             billing: Billing::Unsaid,
             colors: Colors::Auto,
@@ -330,8 +315,8 @@ impl Default for Config {
             page_port: DEFAULT_PAGE_PORT,
             page_can_type: true,
             page_can_act: false,
-            hub: false,
-            hub_edits: false,
+            hub: true,
+            hub_edits: true,
             page_can_start: true,
             page_can_sign_in: true,
             page_can_turn_off: true,
@@ -351,7 +336,7 @@ impl Default for Config {
             crew_bounds: crate::crew_talk::Bounds::default(),
             claude_supervisor: false,
             claude_background_all: false,
-            page_look: PageLook::Next,
+            react_page: false,
             projects_folder: None,
         }
     }
@@ -431,7 +416,10 @@ struct File {
     /// ignored, so a settings file that names it is not refused.
     #[serde(rename = "welcome_look")]
     _welcome_look: Option<serde::de::IgnoredAny>,
-    page_look: Option<String>,
+    /// "react" chooses the React page. It once chose the 0.3 page, which is gone, so any other
+    /// value is read and does nothing: a settings file that has one must not be thrown out whole.
+    #[serde(rename = "page_look")]
+    look: Option<serde_json::Value>,
     projects_folder: Option<std::path::PathBuf>,
 }
 
@@ -447,21 +435,6 @@ fn parse(text: &str) -> Result<Config, String> {
     if let Some(bell) = file.bell {
         config.bell = bell;
     }
-    // Reading Claude Code's record is off unless asked, or the hub is on: its tokens come from it.
-    config.cost = file.cost.unwrap_or(file.hub == Some(true));
-    config.cost_warning_tokens = match file.cost_warning_tokens {
-        None => None,
-        Some(0) => {
-            return Err(
-                "give \"cost_warning_tokens\" a count above 0, or leave it out for no warning".to_string()
-            );
-        }
-        // Said, so the user does not wait for a warning that cannot come.
-        Some(_) if !config.cost => {
-            return Err("add \"cost\": true, or take out \"cost_warning_tokens\", which needs it".to_string());
-        }
-        Some(count) => Some(count),
-    };
     config.billing = match file.billing.as_deref() {
         None => Billing::Unsaid,
         Some("key") => Billing::Key,
@@ -505,13 +478,28 @@ fn parse(text: &str) -> Result<Config, String> {
         Some(true) if !config.page => {
             return Err("add \"page\": true, or take out \"hub\", which needs it".to_string());
         }
-        on => on.unwrap_or(false),
+        on => on.unwrap_or(config.page),
+    };
+    // Claude Code's record is read where the hub is on, which shows its tokens, unless said otherwise.
+    config.cost = file.cost.unwrap_or(config.hub);
+    config.cost_warning_tokens = match file.cost_warning_tokens {
+        None => None,
+        Some(0) => {
+            return Err(
+                "give \"cost_warning_tokens\" a count above 0, or leave it out for no warning".to_string()
+            );
+        }
+        // Said, so the user does not wait for a warning that cannot come.
+        Some(_) if !config.cost => {
+            return Err("add \"cost\": true, or take out \"cost_warning_tokens\", which needs it".to_string());
+        }
+        Some(count) => Some(count),
     };
     config.hub_edits = match file.hub_edits {
         Some(true) if !config.hub => {
             return Err("add \"hub\": true, or take out \"hub_edits\", which needs it".to_string());
         }
-        on => on.unwrap_or(config.hub),
+        on => on.unwrap_or(true) && config.hub && config.page_can_type,
     };
     config.page_notify = match file.page_notify {
         Some(true) if !config.page => {
@@ -629,18 +617,7 @@ fn parse(text: &str) -> Result<Config, String> {
         }
         *slot = n as usize;
     }
-    config.page_look = match file.page_look.as_deref() {
-        Some("plain") => PageLook::Plain,
-        Some("soft") => PageLook::Soft,
-        Some("cards") => PageLook::Cards,
-        Some("bold") => PageLook::Bold,
-        None | Some("next") => PageLook::Next,
-        Some("react") => PageLook::React,
-        Some(_) => return Err(
-            "give \"page_look\" one of \"plain\", \"soft\", \"cards\", \"bold\", \"next\" or \"react\", or take it out"
-                .to_string(),
-        ),
-    };
+    config.react_page = file.look.is_some_and(|look| look == "react");
     config.projects_folder = match file.projects_folder {
         Some(f) if !f.is_absolute() => {
             return Err("give \"projects_folder\" as a full path, from the drive, or take it out".to_string());
@@ -963,14 +940,12 @@ mod tests {
     }
 
     #[test]
-    fn the_page_look_is_next_unless_said() {
-        assert_eq!(Config::default().page_look, PageLook::Next);
-        assert_eq!(parse("{}").unwrap().page_look, PageLook::Next);
-        assert_eq!(parse(r#"{"page_look": "cards"}"#).unwrap().page_look, PageLook::Cards);
-        assert_eq!(parse(r#"{"page_look": "plain"}"#).unwrap().page_look, PageLook::Plain);
-        assert_eq!(parse(r#"{"page_look": "soft"}"#).unwrap().page_look, PageLook::Soft);
-        assert_eq!(parse(r#"{"page_look": "react"}"#).unwrap().page_look, PageLook::React);
-        assert!(parse(r#"{"page_look": "neon"}"#).unwrap_err().contains("\"page_look\""));
+    fn a_settings_file_that_names_the_old_page_keeps_its_other_settings() {
+        for old in [r#""cards""#, r#""plain""#, r#""next""#, r#""neon""#, "false", "null"] {
+            let c = parse(&format!(r#"{{"page_look": {old}, "page_can_type": false}}"#)).unwrap();
+            assert!(c.page && !c.page_can_type && !c.react_page, "{old}");
+        }
+        assert!(parse(r#"{"page_look": "react"}"#).unwrap().react_page);
     }
 
     #[test]
@@ -1140,16 +1115,21 @@ mod tests {
         // is on unless the file says otherwise.
         assert!(parse(r#"{"page": true, "hub": true}"#).unwrap().cost);
         assert!(!parse(r#"{"page": true, "hub": true, "cost": false}"#).unwrap().cost);
-        assert!(!parse(r#"{"page": true}"#).unwrap().cost, "off without the hub");
-        // The hub: off unless asked, and it needs the page.
-        assert!(!on.hub && !Config::default().hub);
+        assert!(!parse(r#"{"hub": false}"#).unwrap().cost, "off without the hub");
+        assert!(parse(r#"{"hub": false, "cost": true}"#).unwrap().cost);
+        // The hub: on with the page unless set false, and it needs the page.
+        assert!(on.hub && Config::default().hub);
+        assert!(!parse(r#"{"hub": false}"#).unwrap().hub && !parse(r#"{"page": false}"#).unwrap().hub);
         assert!(parse(r#"{"hub": true}"#).unwrap().hub);
         assert!(parse(r#"{"page": false, "hub": true}"#).unwrap_err().contains("\"hub\""));
         assert!(parse(r#"{"hub": "yes"}"#).is_err());
         // Editing and copying skills: on with the hub unless set false, and it needs the hub.
-        assert!(parse(r#"{"hub": true}"#).unwrap().hub_edits && !on.hub_edits);
+        assert!(parse(r#"{"hub": true}"#).unwrap().hub_edits && on.hub_edits);
         assert!(!parse(r#"{"hub": true, "hub_edits": false}"#).unwrap().hub_edits);
-        assert!(parse(r#"{"hub_edits": true}"#).unwrap_err().contains("\"hub_edits\""));
+        assert!(parse(r#"{"hub": false, "hub_edits": true}"#).unwrap_err().contains("\"hub_edits\""));
+        // A page that cannot type changes no skill either.
+        assert!(!parse(r#"{"hub": true, "page_can_type": false}"#).unwrap().hub_edits);
+        assert!(!parse(r#"{"hub": true, "page_can_type": false, "hub_edits": true}"#).unwrap().hub_edits);
         assert_eq!(parse(r#"{"page": true, "page_port": 8123}"#).unwrap().page_port, 8123);
         assert_eq!(parse(r#"{"page_port": 8123}"#).unwrap().page_port, 8123, "the page is on by default");
         // Signing in from the page: where it can start agents, unless said otherwise.
@@ -1224,18 +1204,18 @@ mod tests {
     }
 
     #[test]
-    fn cost_is_off_unless_asked_for_and_a_warning_needs_it_on() {
+    fn cost_is_on_with_the_hub_and_a_warning_needs_it_on() {
         let c = Config::default();
-        assert!(!c.cost);
+        assert!(c.cost);
         assert_eq!(c.cost_warning_tokens, None);
-        assert!(!parse(r#"{"bell": false}"#).unwrap().cost);
+        assert!(parse(r#"{"bell": false}"#).unwrap().cost);
         let c = parse(r#"{"cost": true}"#).unwrap();
         assert!(c.cost);
         assert_eq!(c.cost_warning_tokens, None);
         let c = parse(r#"{"cost": true, "cost_warning_tokens": 500000}"#).unwrap();
         assert_eq!(c.cost_warning_tokens, Some(500_000));
 
-        let problem = parse(r#"{"cost_warning_tokens": 500000}"#).unwrap_err();
+        let problem = parse(r#"{"hub": false, "cost_warning_tokens": 500000}"#).unwrap_err();
         assert!(problem.starts_with("add \"cost\": true"), "{problem}");
         assert!(parse(r#"{"cost": false, "cost_warning_tokens": 5}"#).is_err());
         let problem = parse(r#"{"cost": true, "cost_warning_tokens": 0}"#).unwrap_err();

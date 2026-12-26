@@ -161,14 +161,28 @@ pub fn open_file(file: &Path) -> Result<(), String> {
     // Elsewhere the system's own opener gives a web page to the browser.
     #[cfg(not(windows))]
     let (program, args) = file_command(file, std::env::consts::OS);
-    crate::private::not_from_here(&mut Command::new(&program))
-        .args(&args)
+    let mut command = Command::new(&program);
+    crate::private::not_from_here(&mut command)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map(|_| ())
-        .map_err(|e| format!("{} could not be started ({e})", program.display()))
+        .stderr(Stdio::null());
+    give(&mut command, &args);
+    command.spawn().map(|_| ()).map_err(|e| format!("{} could not be started ({e})", program.display()))
+}
+
+/// Gives `command` its arguments. On Windows what follows
+/// `--single-argument` goes as it is: Chrome and Edge take the rest of the
+/// line for the page, and quotes around it would be part of its name.
+fn give(command: &mut Command, args: &[String]) {
+    #[cfg(windows)]
+    if let [before @ .., flag, page] = args {
+        if flag == "--single-argument" {
+            use std::os::windows::process::CommandExt;
+            command.args(before).arg(flag).raw_arg(page);
+            return;
+        }
+    }
+    command.args(args);
 }
 
 /// The nearest folder that is there, at or above `from`: where a folder
@@ -600,6 +614,16 @@ mod tests {
         );
         assert_eq!(browser_open_command(edge, page).unwrap().1, ["--single-argument", page]);
         assert_eq!(browser_open_command(firefox, page).unwrap().1, ["-osint", "-url", page]);
+        // Chrome and Edge take all after --single-argument for the page, quotes and all: a name
+        // with a space goes with none. Another browser's is quoted as any argument is.
+        let line = |open: &str| {
+            let (program, args) = browser_open_command(open, page).unwrap();
+            let mut command = Command::new(program);
+            give(&mut command, &args);
+            format!("{command:?}")
+        };
+        assert!(line(chrome).ends_with(&format!("--single-argument\" {page}")), "{}", line(chrome));
+        assert!(line(firefox).ends_with(&format!("{page:?}")), "{}", line(firefox));
         // No %1: the page goes last. Another %word is left out, never passed on.
         assert_eq!(browser_open_command(r#""C:\b\b.exe" %*"#, page).unwrap().1, [page]);
         // Not a whole path to a program: not run.

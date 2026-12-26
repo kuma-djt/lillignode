@@ -16,34 +16,7 @@
 //! Send would send reaches the agent it names and no other, asks first
 //! where a paste would, and is refused for anyone but the page itself.
 //!
-//! What the page then draws is a browser's business. For a check that
-//! drives a browser, run this with `--serve`: it starts Lillignode with two
-//! agents, prints `READY <address>`, and takes commands on its input:
-//!
-//!   key <letters>   press these keys in the agent in front (the stand-in
-//!                   reports a status for each: w working, p needs you,
-//!                   d done, i idle, u not understood)
-//!   kill            stop Lillignode outright, as a crash would
-//!   start           start Lillignode again, after kill; prints its
-//!                   address
-//!   word            the menu's `w`, then y: a new address; prints it
-//!   front           bring the next agent to the front
-//!   end             end the program of the agent in front (Ctrl+D)
-//!   board <which>   put a Board file in the state folder: `standin` (the
-//!                   eight cards in board-standin.json), `broken`, or
-//!                   `none` to take it away; `board close <id>` marks one
-//!                   card of the file there as no longer open
-//!   outbox          prints `DONE outbox` and the outbox's lines, joined
-//!                   by ` | `
-//!   pickup          empties the outbox, as whatever keeps the Board would
-//!   shows <text>    whether Lillignode's screen shows this text within
-//!                   three seconds: prints `DONE shows yes` or `no`
-//!   quit            quit Lillignode through its menu, and end
-//!
-//! With `--serve --type` the settings also let the page type, and a third
-//! agent, `plain`, is started first: a stand-in that says what it was sent
-//! and does not take a paste as one block. With `--serve --act` the
-//! settings let the page act on the Board's cards; with both, both.
+//! What the page then draws is `checks/page/next-check.mjs`'s to check.
 //!
 //! The page's address holds a word. The check reads it from Lillignode's
 //! screen, as a person would.
@@ -283,218 +256,6 @@ fn agent<'a>(state: &'a serde_json::Value, name: &str) -> &'a serde_json::Value 
     )
 }
 
-fn serve(sb: &Sandbox, port: u16, can_type: bool, can_act: bool) {
-    // With nothing at all: the page on, no agent, no Board.
-    let empty = std::env::args().any(|a| a == "--empty");
-    let (mut s, page) = if empty {
-        settings(sb, &format!("{{\"page\": true, \"page_port\": {port}}}"));
-        let mut s = Session::start(sb);
-        let page = page_on_screen(&mut s, port);
-        s.expect("no agents yet", "No agents yet.");
-        (s, page)
-    } else if std::env::args().any(|a| a == "--background") {
-        // Claude Code's background sessions from the stand-in, and one
-        // agent of Lillignode's own beside them.
-        let here = std::env::current_exe().unwrap();
-        let list = background_settings(sb, port, &here);
-        std::fs::write(&list, bg_list("none")).unwrap();
-        let list_value = list.to_string_lossy().to_string();
-        let mut s = Session::start_with(sb, &sb.state, &[("BG_STANDIN_FILE", list_value.as_str())]);
-        let page = page_on_screen(&mut s, port);
-        s.new_agent("reporter");
-        s.reporter_ready("a reporting stand-in starts", "reporter");
-        (s, page)
-    } else if std::env::args().any(|a| a == "--helper") {
-        // The stand-in helper, and one agent that reports nothing.
-        let ext = if cfg!(windows) { ".exe" } else { "" };
-        let here = std::env::current_exe().unwrap();
-        let helper = here.with_file_name(format!("helper_standin{ext}"));
-        let named = serde_json::json!({ "command": helper, "args": ["read"] });
-        settings(sb, &format!("{{\"page\": true, \"page_port\": {port}, \"helper\": {named}}}"));
-        let mut s = Session::start(sb);
-        let page = page_on_screen(&mut s, port);
-        s.new_agent("plain");
-        s.expect("an agent that reports nothing starts", "STANDIN READY echo-plain");
-        (s, page)
-    } else if can_act {
-        let and_type = if can_type { ", \"page_can_type\": true" } else { "" };
-        // A Board adapter, for a check that brings its own: the settings'
-        // `board_adapter` as JSON, from the environment.
-        let adapter = std::env::var("PAGE_CHECK_BOARD_ADAPTER")
-            .map(|named| format!(", \"board_adapter\": {named}"))
-            .unwrap_or_default();
-        // Any other settings a check brings, as `"name": value` pairs.
-        let adapter = match std::env::var("PAGE_CHECK_SETTINGS") {
-            Ok(more) => format!("{adapter}, {more}"),
-            Err(_) => adapter,
-        };
-        settings(
-            sb,
-            &format!("{{\"page\": true, \"page_port\": {port}, \"page_can_act\": true{and_type}{adapter}}}"),
-        );
-        let mut s = Session::start(sb);
-        let page = page_on_screen(&mut s, port);
-        s.new_agent("reporter");
-        s.reporter_ready("a reporting stand-in starts", "reporter");
-        (s, page)
-    } else if can_type {
-        // Any other settings a check brings, as `"name": value` pairs.
-        let more = std::env::var("PAGE_CHECK_SETTINGS").map(|m| format!(", {m}")).unwrap_or_default();
-        settings(sb, &format!("{{\"page\": true, \"page_port\": {port}, \"page_can_type\": true{more}}}"));
-        let mut s = Session::start(sb);
-        let page = page_on_screen(&mut s, port);
-        s.new_agent("plain");
-        s.expect("a stand-in that says what it is sent starts", "STANDIN READY echo-plain");
-        s.new_agent("reporter");
-        s.reporter_ready("a reporting stand-in starts", "reporter");
-        // A third agent, for a check that shows several states at once.
-        // `PAGE_CHECK_THIRD=whole`: one that takes pastes whole, so the
-        // three have three names.
-        match std::env::var("PAGE_CHECK_THIRD").as_deref() {
-            Ok("whole") => {
-                s.new_agent("whole");
-                s.expect("a third stand-in starts", "STANDIN READY echo");
-            }
-            Ok(_) => {
-                s.new_agent("reporter");
-                s.reporter_ready("a second reporting stand-in starts", "reporter 2");
-            }
-            Err(_) => {}
-        }
-        (s, page)
-    } else {
-        started(sb, port)
-    };
-    println!("READY {}", page.url());
-    let (tx, rx) = mpsc::channel::<String>();
-    std::thread::spawn(move || {
-        for line in std::io::stdin().lock().lines().map_while(Result::ok) {
-            if tx.send(line).is_err() {
-                break;
-            }
-        }
-    });
-    loop {
-        s.pump(Duration::from_millis(50));
-        let Ok(line) = rx.try_recv() else { continue };
-        match line.trim().split_once(' ').unwrap_or((line.trim(), "")) {
-            ("key", letters) => {
-                s.keys(letters.as_bytes());
-                println!("DONE key {letters}");
-            }
-            ("kill", _) => {
-                kill(&mut s);
-                println!("DONE kill");
-            }
-            ("start", _) => {
-                s = Session::start(sb);
-                let page = page_on_screen(&mut s, port);
-                println!("DONE start {}", page.url());
-            }
-            ("word", _) => {
-                s.raw(CTRL_Q);
-                s.keys(b"w");
-                s.expect("w asks first", "Give the page a new address? y / n");
-                s.keys(b"y");
-                s.expect("w gives the page a new address", "New page address:");
-                let page = page_on_screen(&mut s, port);
-                println!("DONE word {}", page.url());
-            }
-            ("front", _) => {
-                s.raw(CTRL_Q);
-                s.keys(b"\t");
-                s.keys(ESC);
-                println!("DONE front");
-            }
-            ("end", _) => {
-                s.raw(&[4]);
-                println!("DONE end");
-            }
-            // A hand-off proposed the way an agent proposes one: the
-            // command, beside this run's workspace. "to|from|words".
-            ("handoff", spec) => {
-                let mut parts = spec.trim().splitn(3, '|');
-                let (to, from, words) =
-                    (parts.next().unwrap_or(""), parts.next().unwrap_or(""), parts.next().unwrap_or(""));
-                owned::settled_before_0_4(&sb.state);
-                let mut cmd = std::process::Command::new(&sb.exe);
-                cmd.args(["handoff", "--to", to, "--text", words]).env("LILLIGNODE_STATE_DIR", &sb.state);
-                if !from.is_empty() {
-                    cmd.args(["--from", from]);
-                }
-                let ok = cmd.output().is_ok_and(|o| o.status.success());
-                println!("DONE handoff {}", if ok { "proposed" } else { "refused" });
-            }
-            // What the stand-in for Claude Code's list prints from now on.
-            ("bglist", which) => {
-                std::fs::write(sb.root.join("bg-list.json"), bg_list(which.trim())).unwrap();
-                println!("DONE bglist {}", which.trim());
-            }
-            ("outbox", _) => {
-                let text =
-                    std::fs::read_to_string(sb.state.join(lillignode::board::OUTBOX)).unwrap_or_default();
-                println!("DONE outbox {}", text.lines().collect::<Vec<_>>().join(" | "));
-            }
-            ("pickup", _) => {
-                std::fs::write(sb.state.join(lillignode::board::OUTBOX), "").unwrap();
-                println!("DONE pickup");
-            }
-            // A saved team of the two stand-ins, each in a folder of its own.
-            // Two pictures in the faces folder: for "plain" and "reporter".
-            ("faces", _) => {
-                let faces = sb.state.join(lillignode::faces::FOLDER);
-                std::fs::create_dir_all(&faces).unwrap();
-                std::fs::write(faces.join("plain.png"), include_bytes!("faces/plain.png")).unwrap();
-                std::fs::write(faces.join("reporter.png"), include_bytes!("faces/reporter.png")).unwrap();
-                println!("DONE faces");
-            }
-            ("teams", _) => {
-                let (a, b) = (sb.root.join("web-api"), sb.root.join("web-docs"));
-                std::fs::create_dir_all(&a).unwrap();
-                std::fs::create_dir_all(&b).unwrap();
-                let team = serde_json::json!({ "teams": [
-                    { "name": "web", "agents": [
-                        { "name": "reporter", "command": "reporter", "kind": "program", "args": [], "folder": a },
-                        { "name": "plain", "command": "plain", "kind": "program", "args": [], "folder": b } ] },
-                    { "name": "docs", "agents": [
-                        { "name": "plain", "command": "plain", "kind": "program", "args": [], "folder": sb.root.join("gone") } ] } ] });
-                std::fs::write(sb.state.join(lillignode::teams::FILE), team.to_string()).unwrap();
-                println!("DONE teams");
-            }
-            ("board", which) if which.trim().starts_with("close ") => {
-                close_card(sb, which.trim().trim_start_matches("close ").trim());
-                println!("DONE board");
-            }
-            ("board", which) => {
-                let path = sb.state.join(lillignode::board::FILE);
-                match which.trim() {
-                    "standin" => std::fs::write(&path, include_str!("board-standin.json")).unwrap(),
-                    "broken" => std::fs::write(&path, "{ \"cards\": [ {").unwrap(),
-                    _ => {
-                        let _ = std::fs::remove_file(&path);
-                    }
-                }
-                println!("DONE board");
-            }
-            ("shows", text) => {
-                let began = Instant::now();
-                while !s.flat().contains(text) && began.elapsed() < Duration::from_secs(3) {
-                    s.pump(Duration::from_millis(50));
-                }
-                println!("DONE shows {}", if s.flat().contains(text) { "yes" } else { "no" });
-            }
-            ("quit", _) => {
-                if s.exit.is_none() {
-                    drop(s.quit("quit", true));
-                }
-                println!("DONE quit");
-                return;
-            }
-            _ => println!("UNKNOWN {line}"),
-        }
-    }
-}
-
 /// Mark one card of the Board's file as no longer open, as whatever keeps
 /// the Board would once it has acted on what was sent.
 fn close_card(sb: &Sandbox, id: &str) {
@@ -572,12 +333,6 @@ fn main() {
     launcher(&sb.launchers, &standin, "plain", "echo-plain");
     launcher(&sb.launchers, &standin, "whole", "echo");
     let port = free_port();
-    if std::env::args().any(|a| a == "--serve") {
-        let has = |flag: &str| std::env::args().any(|a| a == flag);
-        serve(&sb, port, has("--type"), has("--act"));
-        let _ = std::fs::remove_dir_all(&sb.root);
-        return;
-    }
     println!("lillignode: {}\nthrowaway folder: {}\n", sb.exe.display(), sb.root.display());
 
     println!("A. Off unless asked for");
@@ -594,8 +349,8 @@ fn main() {
     println!("B. On: what the page is told");
     let (mut s, page) = started(&sb, port);
     let html = get(&page, "/").unwrap_or_default();
-    check("the page is served", html.starts_with("HTTP/1.1 200") && html.contains("Blocking now"), &html);
-    check("with a column for the Board", html.contains("<h2 id=\"board-title\">Board</h2>"), &html);
+    check("the page is served", html.starts_with("HTTP/1.1 200") && html.contains("next.js"), &html);
+    check("with a column for the Board", html.contains("aria-label=\"Board\""), &html);
     let board = get(&page, "/board").unwrap_or_default();
     check(
         "with no Board file, the Board is empty, and nothing is wrong",

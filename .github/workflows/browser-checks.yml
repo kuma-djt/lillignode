@@ -1,11 +1,10 @@
 # The page in a browser with no window, and the terminal in a real Windows
-# Terminal window, against stand-ins only. Pictures are kept for 14 days.
+# Terminal window, against stand-ins only. Pictures of a failed run are kept for 14 days.
 name: Browser and window checks
 
 on:
   push:
     branches-ignore: [main]
-    paths: ['src/**', 'examples/**', 'checks/**', 'web/**', 'Cargo.*', '.github/workflows/browser-checks.yml']
   workflow_dispatch:
 
 permissions:
@@ -14,6 +13,89 @@ permissions:
 jobs:
   page:
     name: The page in a browser (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    # The page was first checked on macOS when this line was written, and some checks fail there.
+    # Until each is answered the macOS run is shown and does not hold a merge.
+    continue-on-error: ${{ matrix.os == 'macos-latest' }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          # The whole history, to tell which checks this change touched.
+          fetch-depth: 0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Use the current stable Rust
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+      - name: Build
+        run: cargo build --release --all-targets --locked
+      - name: Microsoft's pseudo-terminal files, each checked against its hash
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: powershell -ExecutionPolicy Bypass -File scripts\package-windows.ps1 -BesideBuild
+      - name: The current page and the hub
+        run: node checks/page/next-check.mjs out/next
+      - name: The current page, with an agent at its update menu, and a Codex and a Grok Build by name
+        run: node checks/page/next-check.mjs out/next-menu menu,skillkinds
+      # A check that passes once may fail the next time, so a new or changed one is run four times more.
+      - name: The checks this change added or changed, four more times
+        shell: bash
+        env:
+          BEFORE: ${{ github.event.before }}
+        run: |
+          base=$(git merge-base HEAD origin/next-0.5)
+          if [ "$base" = "$(git rev-parse HEAD)" ]; then base=$BEFORE; fi
+          names=$(node checks/gate.mjs changed "$base")
+          echo "changed: ${names:-none}"
+          if [ -n "$names" ]; then
+            for i in 1 2 3 4; do node checks/page/next-check.mjs "out/again-$i" "$names"; done
+          fi
+      # Kept to find a fault by; a run with nothing wrong keeps none.
+      - name: Keep the pictures of a run that failed
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: page-${{ matrix.os }}
+          path: out
+          retention-days: 14
+
+  # A check that cannot fail proves nothing: each one listed is run with its fix taken out, and must fail.
+  breaks:
+    name: Each listed check fails with its fix taken out
+    # On Windows: closing the window needs its fix only there. Elsewhere the system itself hangs up on
+    # what ran in the terminal, and the check passes either way.
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: Use the current stable Rust
+        run: |
+          rustup toolchain install stable --profile minimal --no-self-update
+          rustup default stable
+      - name: Build
+        run: cargo build --release --all-targets --locked
+      - name: Microsoft's pseudo-terminal files, each checked against its hash
+        shell: powershell
+        run: powershell -ExecutionPolicy Bypass -File scripts\package-windows.ps1 -BesideBuild
+      - name: Break each fix in turn
+        run: node checks/gate.mjs breaks
+
+  # Beside the other page's run, not after it: each takes over half an hour.
+  react:
+    name: The React page in a browser (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     strategy:
@@ -33,52 +115,27 @@ jobs:
           rustup default stable
       - name: Build
         run: cargo build --release --all-targets --locked
-      - name: Nothing open
-        run: node checks/page/first-run-check.mjs out/first-run
-      - name: Phone width
-        run: node checks/page/phone-check.mjs out/phone
-      - name: Saved teams
-        run: node checks/page/teams-check.mjs out/teams
-      - name: A usage limit
-        run: node checks/page/usage-check.mjs out/usage
-      - name: A helper's guess
-        run: node checks/page/guess-check.mjs out/guess
-      - name: The three looks
-        run: node checks/page/looks-check.mjs out/looks
-      - name: The design pass
-        run: node checks/page/design-check.mjs out/design
-      - name: A notification when an agent needs you
-        run: node checks/page/notify-check.mjs out/notify
-      - name: Agents' faces
-        run: node checks/page/faces-check.mjs out/faces
-      - name: Claude Code's background sessions
-        run: node checks/page/background-check.mjs out/background
-      - name: The lead and hand-offs
-        run: node checks/page/handoff-check.mjs out/handoff
       - name: Microsoft's pseudo-terminal files, each checked against its hash
         if: runner.os == 'Windows'
         shell: powershell
         run: powershell -ExecutionPolicy Bypass -File scripts\package-windows.ps1 -BesideBuild
-      - name: The current page and the hub
-        run: node checks/page/next-check.mjs out/next
-      - name: The current page, with an agent at its update menu, and a Codex and a Grok Build by name
-        run: node checks/page/next-check.mjs out/next-menu menu,skillkinds
+      - name: The built React page is what its source builds
+        if: runner.os == 'Linux'
+        run: |
+          npm ci --ignore-scripts --prefix web
+          (cd web && npx vite build)
+          git diff --exit-code --stat -- web/dist
       - name: The React page
         env:
           CHROME: "1"
         run: |
           npm ci --ignore-scripts --prefix web
           node checks/page/react-check.mjs out/react
-      - name: The built React page is what its source builds
-        if: runner.os == 'Linux'
-        run: |
-          (cd web && npx vite build)
-          git diff --exit-code --stat -- web/dist
-      - name: Keep the pictures
-        if: always()
+      - name: Keep the pictures of a run that failed
+        if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: page-${{ matrix.os }}
+          name: react-${{ matrix.os }}
           path: out
           retention-days: 14
 

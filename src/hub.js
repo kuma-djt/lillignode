@@ -320,7 +320,8 @@
       inp.addEventListener("input", () => chosen.set(a.key, inp.value.trim()));
       f.append(inp); box.append(f); pick = inp.value.trim();
     }
-    const acts = h("div", "acts");
+    // Redrawn for another choice, so its buttons send the one now chosen.
+    const acts = h("div", "acts"); acts.dataset.for = pick;
     const chosenNow = () => (names.length ? pick : (chosen.get(a.key) ?? pick));
     // The same two buttons on every seat. Switch now types the model's command where the agent takes one while it
     // runs; elsewhere Lillignode starts it again on the model, continuing its conversation where its program can.
@@ -361,7 +362,7 @@
         const b = btn(c.label, "sec tiny", () => sendTo(a, { answer: c.key, check: q.check }, "Choosing \"" + c.label + "\" for " + a.name + ".", "answer"));
         // Its name, and under it what it does, as two parts: never run together.
         if (c.detail) { b.textContent = ""; b.classList.add("described"); b.append(h("span", "on", c.label), h("span", "od", c.detail)); }
-        b.dataset.choice = c.key; b.keepData = q.check; acts.append(b);
+        b.dataset.choice = c.key; b.dataset.check = q.check; acts.append(b);
       }
     } else {
       for (const c of choices) acts.append(h("span", "ownbtn", "[" + c.label + "]"));
@@ -474,7 +475,7 @@
       if (find && !shown.length) return null;
       const n = find ? shown.length + " of " + total : unknown && !total ? "?" : ownless.length === parts.length && !total ? "none" : total + (unknown || unread.length ? "+?" : "");
       const cmd = one && commandOf(one, id), acts = [];
-      if (cmd) { const b = h("button", "cmd", cmd); b.type = "button"; b.dataset.id = "cmd:" + id; b.title = "Shows all of " + one.name + "'s " + title.toLowerCase() + " here"; b.setAttribute("aria-haspopup", "dialog"); b.addEventListener("click", () => openCard(one.key, id)); acts.push(b); }
+      if (cmd) { const b = h("button", "cmd", cmd); b.type = "button"; b.dataset.id = "cmd:" + id; b.dataset.for = one.key; b.title = "Shows all of " + one.name + "'s " + title.toLowerCase() + " here"; b.setAttribute("aria-haspopup", "dialog"); b.addEventListener("click", () => openCard(one.key, id)); acts.push(b); }
       if (id === "skills" && kindOf(seats[0]).makes_skills) {
         const b = btn("+", "sec tiny", () => openSkill(seats[0].key, "new"), "Make a new skill for " + tabName(kind)); b.dataset.id = "sk:" + seats[0].key + ":new"; b.setAttribute("aria-label", "New skill"); acts.push(b);
       }

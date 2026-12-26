@@ -116,7 +116,7 @@ pub struct Seat {
     pub part: SeatPart,
     pub input: String,
     /// What the part held when it was opened: Enter with nothing typed
-    /// over it changes nothing (instructions keep their line breaks).
+    /// over it changes nothing.
     shown: String,
 }
 
@@ -691,6 +691,7 @@ impl<B: AgentBackend> App<B> {
         // The connector, before any agent is started, so restored agents are given it too.
         if let (Ok(dir), true) = (&state_dir, config.connector && config.handoffs) {
             if let Ok(exe) = std::env::current_exe() {
+                engine.ws.withheld = config.withheld_from_agents();
                 engine.use_connector(dir.clone(), exe);
             }
         }
@@ -1167,6 +1168,7 @@ impl<B: AgentBackend> App<B> {
                 (self.open_file)(&path).map(|()| said)
             }),
             // Crew talk: Pause and Resume for the project whose folder the page names.
+            "crew-ask" | "crew-pass" => self.engine.crew_ask(handed.to.trim(), handed.action == "crew-ask"),
             "crew-pause" | "crew-resume" => {
                 self.engine.crew_hold(handed.to.trim(), handed.action == "crew-pause")
             }
@@ -2293,7 +2295,7 @@ impl<B: AgentBackend> App<B> {
         let Some(e) = self.engine.ws.by_key(agent) else { return };
         let shown = match part {
             SeatPart::Name => e.name(),
-            SeatPart::Instructions => e.instructions().unwrap_or_default().replace(['\n', '\t'], " "),
+            SeatPart::Instructions => e.instructions().unwrap_or_default().to_string(),
             SeatPart::Remove => String::new(),
         };
         self.mode = Mode::Seat(Seat { agent, part, input: shown.clone(), shown });
@@ -3829,7 +3831,7 @@ impl<B: AgentBackend> App<B> {
                     SeatPart::Instructions => format!(
                         "Instructions for {name}: {}   Enter: save   Tab: remove it   Esc: back   \
                          Sent as its first message each time it starts a new conversation.",
-                        seat.input.replace('\n', " ")
+                        seat.input.replace(['\n', '\t'], " ")
                     ),
                     SeatPart::Remove => {
                         format!("Remove {name}?   Enter: asks first   Tab: its name   Esc: back   The other agents go on.")
@@ -4724,7 +4726,7 @@ impl<B: AgentBackend> App<B> {
                     SeatPart::Name => format!("Name of {name}: "),
                     _ => format!("Instructions for {name}: "),
                 };
-                Some(fit::width(&prompt) + fit::width(&seat.input.replace('\n', " ")))
+                Some(fit::width(&prompt) + fit::width(&seat.input.replace(['\n', '\t'], " ")))
             }
             _ => None,
         }
@@ -5267,9 +5269,15 @@ mod tests {
         assert!(app.bar().contains("Answer in French. Keep it short."), "{}", app.bar());
         app.on_key(press(KeyCode::Enter));
         assert_eq!(app.notice.as_deref(), Some("Nothing was changed."));
+        // Nor does a word typed after them join their lines.
+        app.on_key(press(KeyCode::F(12)));
+        app.on_key(press(KeyCode::Char('e')));
+        app.on_key(press(KeyCode::Tab));
+        app.on_key(press(KeyCode::Char('!')));
+        app.on_key(press(KeyCode::Enter));
         assert_eq!(
             app.engine.ws.by_key(a).unwrap().instructions(),
-            Some("Answer in French.\nKeep it short.")
+            Some("Answer in French.\nKeep it short.!")
         );
         assert!(sent.borrow().is_empty(), "nothing typed into the agent");
 
@@ -7939,14 +7947,15 @@ Cost",
     fn a_settings_mistake_leads_with_its_fix_and_is_never_cut_before_it() {
         let dir = std::env::temp_dir().join(format!("lillignode-test-settings-fix-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join(crate::config::FILE), r#"{"cost_warning_tokens": 500000}"#).unwrap();
+        std::fs::write(dir.join(crate::config::FILE), r#"{"cost": false, "cost_warning_tokens": 500000}"#)
+            .unwrap();
         let (config, problem) = crate::config::load(&dir);
         std::fs::remove_dir_all(&dir).ok();
         let fix = "Settings not used; to fix: add \"cost\": true, or take out \"cost_warning_tokens\", which needs it.";
         assert!(problem.as_deref().unwrap().starts_with(fix), "{problem:?}");
         // It says what the defaults leave on and off, as they are.
         let said = problem.as_deref().unwrap();
-        let defaults = "the page is on, at port 7501, the agent hub is off, and tokens are not read";
+        let defaults = "the page is on, at port 7501, the agent hub is on, and tokens are read";
         assert!(said.contains(defaults), "{said}");
         let mut app = App::launch(
             Fake::default(),

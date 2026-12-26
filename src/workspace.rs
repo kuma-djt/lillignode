@@ -417,6 +417,20 @@ fn launch_args(saved: &SavedAgent, conversation: Conversation) -> Vec<String> {
     before.into_iter().chain(saved.args.iter().cloned()).chain(after).collect()
 }
 
+/// Codex's option to start its tools itself, not from its shared background program.
+const NO_DAEMON: &str = "--no-daemon";
+
+/// Whether this Codex takes `--no-daemon`, read from its own help, which is
+/// asked for without the variables named in `withheld`. An older Codex that
+/// does not would refuse to start with it. None: it did not say in time.
+fn takes_no_daemon(command: &str, withheld: &[String]) -> Option<bool> {
+    let program = crate::local::resolve_command(command)?;
+    match crate::guide::ask(&program, &["--help"], withheld, Duration::from_secs(5)) {
+        Ok((true, help)) => Some(help.contains(NO_DAEMON)),
+        _ => None,
+    }
+}
+
 /// A saved agent's row in the table of abilities.
 fn row_of(saved: &SavedAgent) -> &'static crate::abilities::Kind {
     crate::abilities::of(kind_of(saved), &saved.command)
@@ -463,6 +477,9 @@ pub struct Restored {
 /// starting it again cannot help.
 /// Where an agent's saved record keeps the name of the agent it helps.
 pub const HELPER_OF: &str = "helper_of";
+
+/// The projects, by folder, whose hand-offs the person approves one by one.
+const ASK_FIRST: &str = "ask_first";
 /// Where the record keeps an agent's standing instructions.
 pub const INSTRUCTIONS: &str = "instructions";
 /// The longest standing instructions may be, in characters.
@@ -545,7 +562,7 @@ pub struct Workspace<B: AgentBackend> {
     /// told. A warning only: nothing is stopped or held.
     cost_warning: Option<u64>,
     /// Lines of the saved workspace this Lillignode does not know, saved
-    /// back as they were read.
+    /// back as they were read, and `ASK_FIRST`, read where it stands.
     saved_other: serde_json::Map<String, serde_json::Value>,
     /// Each crew's lead: a crew is the agents working in one folder, and
     /// each has at most one lead, by its name and folder, which together
@@ -593,6 +610,10 @@ pub struct Workspace<B: AgentBackend> {
     /// connector has not asked yet, with when the seat was first seen Idle
     /// at its prompt (its folder trusted, its start done).
     key_waits: std::collections::HashMap<String, Option<Instant>>,
+    /// Whether each Codex command takes `--no-daemon`, asked once a run.
+    own_tools: std::collections::HashMap<String, bool>,
+    /// The variables no agent is given, nor a program asked about itself.
+    pub withheld: Vec<String>,
     /// The seat being started under the background host with a ticket.
     starting_seat: Option<String>,
 }
@@ -644,6 +665,8 @@ impl<B: AgentBackend> Workspace<B> {
             starting_ticket: None,
             starting_seat: None,
             key_waits: std::collections::HashMap::new(),
+            own_tools: std::collections::HashMap::new(),
+            withheld: Vec::new(),
         }
     }
 
@@ -663,6 +686,19 @@ impl<B: AgentBackend> Workspace<B> {
     /// Each Pi started from now on is given its add-on, kept in `dir`.
     pub fn keep_add_ons_in(&mut self, dir: PathBuf) {
         self.add_ons = Some(dir);
+    }
+
+    /// Whether the Codex `command` names can start its tools itself. Kept
+    /// only once it answered: one slow to start is asked again next time.
+    fn starts_own_tools(&mut self, command: &str) -> bool {
+        if let Some(known) = self.own_tools.get(command) {
+            return *known;
+        }
+        let said = takes_no_daemon(command, &self.withheld);
+        if let Some(takes_it) = said {
+            self.own_tools.insert(command.to_string(), takes_it);
+        }
+        said == Some(true)
     }
 
     /// Where each connector started from now on asks for its seat's key.
@@ -693,6 +729,8 @@ impl<B: AgentBackend> Workspace<B> {
         let mut asks = self.backend.key_asks();
         asks.extend(self.key_desk.iter().flat_map(|d| d.take_asks()));
         for (seat, refused) in asks {
+            // A seat renamed since its start still asks under the name it had.
+            let seat = self.renamed_from(&seat).map_or(seat, |(_, now)| now);
             self.key_waits.remove(&seat);
             if refused {
                 self.untied.push((seat, Untied::Refused));
@@ -721,6 +759,11 @@ impl<B: AgentBackend> Workspace<B> {
             !due
         });
         late
+    }
+
+    /// Whether this start gave back an agent that was already running.
+    pub fn gave_back(&self, id: AgentId) -> bool {
+        self.backend.was_running(id)
     }
 
     /// Hands a program to the backend, and keeps what its start says.
@@ -839,6 +882,17 @@ impl<B: AgentBackend> Workspace<B> {
                 Err(why) => {
                     self.kit_problems.push((seat.clone(), format!("its status line for the hub: {why}")))
                 }
+            }
+        }
+        if self.kit.is_some() && kind_of(saved) == AgentKind::Codex {
+            // Codex otherwise starts its tools from a background program it
+            // shares between its sessions. A connector started there is not
+            // inside this seat's agent, so it is refused its key and every
+            // hand-off the seat proposes waits for the person.
+            // A test's agent is asked nothing: the program may be a real one.
+            let asked = !cfg!(test) || self.own_tools.contains_key(&saved.command);
+            if asked && self.starts_own_tools(&saved.command) {
+                plain.args.push(NO_DAEMON.into());
             }
         }
         let mut crew = None;
@@ -994,6 +1048,24 @@ impl<B: AgentBackend> Workspace<B> {
         self.entries.iter().find(|e| e.name() == *name && e.saved.folder == *folder).map(Entry::key)
     }
 
+    /// Whether the person approves each hand-off in this project first.
+    pub fn asks_first(&self, folder: &Path) -> bool {
+        self.ask_first_folders().any(|f| f == folder)
+    }
+
+    /// Sets or clears that; it is saved with the workspace.
+    pub fn ask_first(&mut self, folder: &Path, ask: bool) {
+        let mut all: Vec<PathBuf> = self.ask_first_folders().filter(|f| f != folder).collect();
+        all.extend(ask.then(|| folder.to_path_buf()));
+        let all: Vec<_> = all.iter().map(|f| f.to_string_lossy()).collect();
+        self.saved_other.insert(ASK_FIRST.into(), serde_json::json!(all));
+    }
+
+    fn ask_first_folders(&self) -> impl Iterator<Item = PathBuf> + '_ {
+        let all = self.saved_other.get(ASK_FIRST).and_then(|v| v.as_array());
+        all.into_iter().flatten().filter_map(|f| f.as_str()).map(PathBuf::from)
+    }
+
     /// Whether this agent leads its crew.
     pub fn is_lead(&self, agent: AgentKey) -> bool {
         self.by_key(agent).is_some_and(|e| self.lead_of(&e.saved.folder) == Some(agent))
@@ -1108,13 +1180,20 @@ impl<B: AgentBackend> Workspace<B> {
         {
             return Err(format!("another agent in {shown} is called {new}"));
         }
+        if self.was_called(new, &shown, Some(agent)) {
+            return Err(format!(
+                "another agent open in {shown} was called {new} before, and its messages still come under that name"
+            ));
+        }
         for (name, f) in &mut self.leads {
             if *name == old_name && *f == folder {
                 *name = new.to_string();
             }
         }
         for e in &mut self.entries {
-            if e.saved.other.get(HELPER_OF).and_then(|v| v.as_str()) == Some(old_name.as_str()) {
+            if e.saved.folder == folder
+                && e.saved.other.get(HELPER_OF).and_then(|v| v.as_str()) == Some(old_name.as_str())
+            {
                 e.saved.other.insert(HELPER_OF.into(), serde_json::Value::String(new.to_string()));
             }
         }
@@ -1123,10 +1202,24 @@ impl<B: AgentBackend> Workspace<B> {
         let new_label = entry.label();
         // A card its connector proves under the old name is tied to it under the new one too.
         if let Some(mark) = self.seat_marks.get(&old_label).cloned() {
-            self.seat_marks.insert(new_label, mark);
+            self.seat_marks.insert(new_label.clone(), mark);
         }
+        if let Some(ready) = self.key_waits.remove(&old_label) {
+            self.key_waits.insert(new_label.clone(), ready);
+        }
+        self.backend.renamed(&old_label, &new_label);
         self.former.push((agent, old_label.clone(), old_name.clone()));
         Ok((old_label, old_name))
+    }
+
+    /// Whether an open agent but `not` had this name before, in a folder shown
+    /// as `shown`: its connector still signs with it, so no other may take it.
+    fn was_called(&self, name: &str, shown: &str, not: Option<AgentKey>) -> bool {
+        self.former.iter().any(|(key, _, old)| {
+            Some(*key) != not
+                && old.eq_ignore_ascii_case(name)
+                && self.by_key(*key).is_some_and(|e| e.folder_name() == shown)
+        })
     }
 
     /// The open agent a former label or name means, for a name no open agent
@@ -1228,6 +1321,7 @@ impl<B: AgentBackend> Workspace<B> {
         let shown = folder_name(folder);
         let taken = |candidate: &str| {
             self.entries.iter().any(|e| e.saved.name == candidate && e.folder_name() == shown)
+                || self.was_called(candidate, &shown, None)
         };
         if !taken(name) {
             return name.to_string();
@@ -1288,7 +1382,12 @@ impl<B: AgentBackend> Workspace<B> {
         let keeps_conversations = row.keeps_conversations();
         let continuing = row.resume != crate::abilities::Resume::Never && saved.conversation.is_some();
         // An entry that will be refused is not given a conversation either.
-        if keeps_conversations && saved.conversation.is_none() && not_as_written(&saved).is_none() {
+        // Nor is one whose own options name a conversation (a Grok Build saved by an older Lillignode).
+        if keeps_conversations
+            && saved.conversation.is_none()
+            && not_as_written(&saved).is_none()
+            && !saved.args.iter().any(|a| names_a_conversation(a))
+        {
             // Saved before conversations were tracked: begin tracking now.
             saved.conversation = Some(new_conversation_id());
         }
@@ -3240,7 +3339,10 @@ mod tests {
         for seat in ["Codex (web)", "Codex (api)"] {
             ws.key_waits.insert(seat.into(), None);
         }
-        let web = ws.entries[0].key();
+        let (web, api) = (ws.entries[0].key(), ws.entries[1].key());
+        // Renamed while waited on: still waited on, and each ask, under the old name, is its own.
+        ws.rename(web, "front").unwrap();
+        ws.rename(api, "back").unwrap();
         assert!(ws.without_connector(Duration::ZERO).is_empty(), "still starting: not at its prompt");
         codex_says(&mut ws, 1, "state=idle:app=codex");
         codex_says(&mut ws, 2, "state=idle:app=codex");
@@ -3248,9 +3350,9 @@ mod tests {
         let ticket = desk.issue("Codex (api)", "key");
         assert!(crate::seat_key::fetch(desk.name(), &ticket).is_err(), "this test is not inside the agent");
         ws.take_key_asks();
-        assert_eq!(ws.without_connector(Duration::ZERO), [(web, "Codex (web)".to_string())]);
+        assert_eq!(ws.without_connector(Duration::ZERO), [(web, "front (web)".to_string())]);
         assert!(ws.without_connector(Duration::ZERO).is_empty(), "said once");
-        assert_eq!(ws.untied, [("Codex (api)".to_string(), Untied::Refused)], "its refusal is still said");
+        assert_eq!(ws.untied, [("back (api)".to_string(), Untied::Refused)], "its refusal is still said");
     }
 
     /// Only a seat given its connector is waited on: one whose folder holds
@@ -3426,6 +3528,63 @@ mod tests {
         let typed = |arg: &str| ws.start_problem("opencode", &[arg.into()], AgentKind::Program);
         assert!(typed("-s").is_some() && typed("--session").is_some() && typed("--auto").is_none());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Codex given the connector starts its tools itself where it can, so the
+    /// connector runs inside the seat's agent and is given its key. The
+    /// option comes last: a continued conversation still begins "resume".
+    #[test]
+    fn codex_with_the_connector_starts_its_own_tools_where_it_can() {
+        let dir =
+            std::env::temp_dir().join(format!("lillignode-own-tools-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let started = |takes_it: bool, kit: bool| {
+            let mut ws = Workspace::new(Fake::default(), SIZE);
+            if kit {
+                ws.attach_kit(dir.join("lillignode.exe"), dir.join("kit"));
+            }
+            // `codex_agent` is saved as Codex under another command.
+            ws.own_tools.insert("claude".into(), takes_it);
+            let at = |folder: &str| dir.join(folder);
+            let codex = SavedAgent { folder: at("a"), ..codex_agent("a") };
+            let again = SavedAgent { conversation: Some(ID.into()), folder: at("b"), ..codex_agent("b") };
+            let claude = SavedAgent { folder: at("c"), ..agent("claude", "c") };
+            ws.restore(saved(vec![codex, again, claude], Some(0)));
+            log(&ws)
+        };
+        let with = started(true, true);
+        assert_eq!(with[0], "start 1 --no-daemon");
+        assert_eq!(with[1], format!("start 2 resume {ID} --no-daemon"));
+        assert!(!with[2].contains("--no-daemon"), "only Codex: {}", with[2]);
+        assert!(!started(false, true).concat().contains("--no-daemon"), "an older Codex would not start");
+        assert!(
+            !started(true, false).concat().contains("--no-daemon"),
+            "nothing to tie without the connector"
+        );
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// A Codex too slow to say what it takes is asked again at the next start, not taken for an older
+    /// one for the rest of the run; and it is asked without the variables no agent is given.
+    #[cfg(unix)]
+    #[test]
+    fn a_codex_that_did_not_answer_is_asked_again() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = crate::Scratch::new("lg-asked-again");
+        let program = dir.join("codex");
+        let says = |script: &str| {
+            std::fs::write(&program, format!("#!/bin/sh\n{script}\n")).unwrap();
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        };
+        let mut ws = Workspace::new(Fake::default(), SIZE);
+        ws.withheld = vec!["HOME".into()];
+        let command = program.display().to_string();
+        says("exit 1");
+        assert!(!ws.starts_own_tools(&command));
+        says("[ -z \"$HOME\" ] && echo --no-daemon");
+        assert!(ws.starts_own_tools(&command), "asked again, and it answered");
+        says("exit 1");
+        assert!(ws.starts_own_tools(&command), "an answer is kept");
     }
 
     #[test]

@@ -1,5 +1,4 @@
-// Lillignode's page, the next look (page_look "next"). The same data and the same
-// ways of sending as the page beside it: what an agent wrote is put on the page as
+// Lillignode's page. What an agent wrote is put on the page as
 // text, never as markup; nothing is sent unless Lillignode's settings allow it and
 // its token came with the data.
 "use strict";
@@ -20,7 +19,7 @@
     const done = () => { if (!el.getAnimations().some((a) => a.playState === "running")) { el.classList.remove(cls); el.removeEventListener("animationend", done); } };
     el.addEventListener("animationend", done);
   };
-  const { C, SIGN, WORD, PROG, HAT, MARK, progOf, progOfRuns, progOfName, stateOf, useKinds, kindOf: rowOf, kindNamed, kindList, runsOf, modelWord, keep: keepEls, flow, signedOut, signIn, signInEvery, newlyIn } = window.LG_SIGNS;
+  const { SIGN, WORD, PROG, HAT, MARK, progOf, progOfRuns, progOfName, stateOf, useKinds, kindOf: rowOf, kindNamed, kindList, runsOf, modelWord, keep: keepEls, flow, signedOut, signIn, signInEvery, newlyIn } = window.LG_SIGNS;
 
   function sign(s) { const e = h("span", "sg" + (s === "work" ? " work" : s === "start" ? " start" : "")); e.title = WORD[s]; e.append(svg(SIGN[s])); return e; }
   // A project is its full folder path, never its last name: two folders called "work" are two projects.
@@ -665,7 +664,7 @@
         who.append(h("span", "nm", a.name), how);
         // Only the row's insides change: the row itself, and the keyboard on it, stay.
         row.replaceChildren(ico(progOf(a), a.lead), who);
-        row.title = a.label + (a.helper_of ? ", helper of " + a.helper_of : "") + ": " + (a.words || WORD[s]) + " · " + modelLine(a);
+        row.title = a.label + (a.helper_of ? ", helper of " + a.helper_of : "") + ": " + (a.words || WORD[s]) + " · " + modelLine(a, true);
       }
       const before = prevState.get(a.key);
       if (before && before !== s) {
@@ -840,7 +839,8 @@
   // What a seat that needs you waits for: what it said, else the question read on its screen.
   // Its report's kind, but for "question": then the question's own words, when they are read.
   const waitsFor = (a) => (a.needs !== "question" && a.needs) || (a.needs_you && a.question && a.question.text) || a.needs || "";
-  const modelLine = (a) => [a.vendor, modelWord(a)].filter(Boolean).join(" · ");
+  // Short where it is read at a glance; with the why where someone points at it.
+  const modelLine = (a, why) => [a.vendor, modelWord(a, !!why)].filter(Boolean).join(" · ");
   // What the program of this agent's kind said about itself when Lillignode started (its sign-in).
   const kindOf = (a) => (teams && teams.agents ? teams.agents.find((x) => x.name === a.kind_name) : null) || {};
   // Its plan, or how it is billed: its start banner's words, else that sign-in answer.
@@ -922,7 +922,7 @@
     st.append(h("span", "age", short(since(a.reported_at != null ? a.reported_at : a.text_changed_at))), sign(s));
     if (s !== "work" && s !== "done" && s !== "idle") st.append(h("span", "", s === "need" ? "Needs you" + (a.needs ? ": " + a.needs : "") : s === "unknown" ? WORD.unknown : a.words || WORD[s]));
     const mdl = h("span", "dim model", modelLine(a));
-    mdl.title = modelLine(a) + (a.model_from ? ". Read from " + a.model_from : "");
+    mdl.title = modelLine(a, true) + (a.model_from ? ". Read from " + a.model_from : "");
     const pw = planWord(a), pl = h("span", "plan-w" + (perUse(pw) ? " per-use" : pw === "not signed in" ? " out" : ""), perUse(pw) ? "⚠ " + pw : pw);
     pl.title = perUse(pw) ? "Billed per use: every turn is charged, not covered by a plan" : pw === "not signed in" ? "It is not signed in" : "Its plan";
     const nm = h("span", "nm", a.name); nm.keep = "nm";
@@ -1459,7 +1459,7 @@
   // and Pause (Resume once held), always on screen while crew talk is on.
   function talkPanel(folder) {
     const on = state.crew_talk, b = on.bounds;
-    const t = on.talks.find((x) => folderKey(x.folder) === folderKey(folder)) || { folder, count: 0, limit: b.messages, in_a_row: null, quiet: 0, held: null, tripped: false, auto: false, lines: [], earlier: 0 };
+    const t = on.talks.find((x) => folderKey(x.folder) === folderKey(folder)) || { folder, count: 0, limit: b.messages, in_a_row: null, quiet: 0, held: null, tripped: false, auto: true, lines: [], earlier: 0 };
     const box = h("section", "talk"); box.setAttribute("aria-label", "Crew talk");
     const hd = h("div", "hd");
     const cnt = h("span", "cnt", String(t.count)); cnt.append(h("span", "", " of " + t.limit));
@@ -1484,7 +1484,12 @@
     quiet.append(svg(TALK_IC.file), dots(q, b.no_progress, q >= b.no_progress && t.tripped), h("span", "", q + " of " + b.no_progress + " with no change"));
     bounds.append(row, quiet);
     box.append(bounds);
-    if (t.auto) box.append(h("p", "d auto", "Passing without asking in this project. Money, pushing, publishing, production and common delete words still ask, but not every case is caught."));
+    // Who decides each hand-off here: at once by default, with the words that always ask said beside it.
+    const ask = h("p", "d auto", t.auto ? "Hand-offs here go at once. " : "You approve each hand-off here. ");
+    const sw = h("button", "lnk", t.auto ? "Ask me first" : "Send at once"); sw.type = "button";
+    sw.title = t.auto ? "Money, pushing, publishing, production and common delete words still ask, but not every case is caught" : "Hand-offs between this project's agents go without a card to approve";
+    sw.addEventListener("click", () => hand({ action: t.auto ? "crew-ask" : "crew-pass", to: t.folder }, true));
+    ask.append(sw); box.append(ask);
     if (t.held && !t.tripped) box.append(h("p", "d auto", "Held: " + t.held + "."));
     if (t.lines.length) {
       const stream = h("div", "stream");
@@ -1624,12 +1629,6 @@
     const acts = h("div", "acts");
     if (state.handoffs.token) {
       acts.append(btn(c.state === "not-sent" ? "Approve again" : "Approve", "pri", () => hand({ action: "approve", id: c.id, check: c.check })));
-      // Crew talk: approve this one, and pass the rest between this project's agents without a card.
-      if (state.crew_talk && from && to && from.key !== to.key && sameProj(from, to) && c.state === "waiting") {
-        const all = btn("Approve and stop asking in this project", "sec", () => hand({ action: "approve-project", id: c.id, check: c.check }));
-        all.title = "Later hand-offs between " + lastPart(proj(to)) + "'s agents pass without a card, within the crew talk bounds. Money, pushing, publishing, production and common delete words still ask, but not every case is caught.";
-        acts.append(all);
-      }
       acts.append(btn("Revise", "sec", () => { revising = "hand:" + c.id; wordsDraft = c.words; boardSign = ""; drawBoard(); }),
         h("span", "grow"),
         btn("Hold", "sec", () => { heldHere.add(c.id); hand({ action: "hold", id: c.id, check: c.check }, true); boardSign = ""; drawBoard(); }));
@@ -1658,6 +1657,9 @@
     if (c.recommendation) card.append(h("div", "rec", c.recommendation));
     card.append(meta(c));
     if (c.status && c.status !== "queued") card.append(h("div", "meta", { revise: "Being revised", hold: "On hold", more: "More was asked for" }[c.status] || c.status));
+    // What the program that keeps the Board made of the last press here, where that press is not simply on its way.
+    const came = ((board.adapter && board.adapter.actions) || []).filter((x) => x.card === c.id).pop();
+    if (came && /^(refused|unsure|not-sent)$/.test(came.state)) card.append(h("p", "d", came.words));
     if (c.hub_only || !state.acting) return card;
     if (revising === c.id) {
       const note = h("textarea"); note.placeholder = "What should change?"; note.maxLength = 280; note.value = noteDraft;
@@ -2022,6 +2024,12 @@
       add(tabs);
     }
     if (rightTab === "done") { add(donePanel(done)); return false; }
+    // What keeps the Board from being whole or from being acted on: said above its cards.
+    const from = board && board.adapter;
+    const amiss = !board ? "" : [from && from.stopped, from && from.problem,
+      from && from.board_quiet_secs >= 60 && "Nothing here can be acted on until " + from.name + " is heard from again.", board.not_read, board.acting_off].filter(Boolean).join(" ");
+    if (amiss) add(h("p", "d", amiss));
+    for (const r of (from && from.reporting) || []) add(h("p", "d", r.agent + ", through " + from.name + ": " + (r.line || "(nothing said)")));
     // Told apart by form, not by headings: a decide card has its "!", a to-do a circle, a note a dot.
     // First, each agent that needs you: its own question, as a card. One card per agent, as the header counts them.
     for (const a of asking) add(questionCard(a), [a.key, a.name, a.label, a.lead, a.question, a.words, a.needs, answering.has(a.key)]);
@@ -2074,7 +2082,7 @@
     card.append(ti, who);
     if (q && q.certain) {
       // What it asks about, then the question: both as the agent shows them. A trust question: the folder it names.
-      if (trust) { const f = h("div", "quote mono", q.folder || proj(a)); card.append(f, h("p", "d", "It asks before it reads, edits or runs anything in this folder. Its answer is kept by " + (a.kind_name || a.name) + ", not by Lillignode." + (a.kind_name === "Codex" ? " Codex loads its crew tools, from .codex\\config.toml in this folder, only once you trust it." : "") + (a.task_waiting ? " Your task is waiting: it goes to " + a.name + " once you answer and " + a.name + " is at its prompt." : ""))); }
+      if (trust) { const f = h("div", "quote mono", q.folder || proj(a)); card.append(f, h("p", "d", "It asks before it reads, edits or runs anything in this folder. Its answer is kept by " + (a.kind_name || a.name) + ", not by Lillignode." + (a.task_waiting ? " Your task is waiting: it goes to " + a.name + " once you answer and " + a.name + " is at its prompt." : ""))); }
       else if (q.about === "its-screen") {
         // A notice with its own buttons: its words and its buttons as it shows them. Lillignode chooses nothing in it.
         card.append(h("div", "quote", [q.text, ...(q.context || [])].join("\n")));
@@ -2088,7 +2096,8 @@
         const b = btn(c.label, c.marked ? "pri" : "sec", () => answer(a, q, c), answering.has(a.key) ? "Sending…" : (state && state.typing ? "" : "This page cannot type to your agents."));
         // Its name, and under it what it does, as two parts: never run together.
         if (c.detail) { b.textContent = ""; b.classList.add("described"); b.append(h("span", "on", c.label), h("span", "od", c.detail)); }
-        b.title = (q.by_arrows ? "Moves to it and presses Enter in " : "Types " + c.key + " in ") + a.name + (c.marked ? " (its one-time Yes)" : "");
+        b.title = (q.by_arrows ? "Moves to it and presses Enter in " : "Types " + c.key + " in ") + a.name + (c.marked ? " (its one-time Yes)" : "")
+          + (trust && c.marked && a.kind_name === "Codex" ? ". Codex loads its crew tools, from .codex\\config.toml in this folder, only once you trust it" : "");
         acts.append(b);
         // Lillignode's own line under an option that stops future asks: beside it, never inside it.
         if (c.stops_asking) acts.append(h("p", "stops", c.stops_asking === "always" ? "Stops all future asks: " + a.name + " runs without you." : "Stops asks for the rest of this session: " + a.name + " runs without you until it restarts."));
@@ -2519,7 +2528,8 @@
       setTimeout(() => { show("on"); if (then) then(); }, S.switch.on);
       setTimeout(() => { show(headName(2)); flipping = false; drawScreen(true); aim(target); }, S.switch.rest);
     }
-    function into() { if (!on() || !S) { el = null; return null; } const node = build(); requestAnimationFrame(fit); return node; }
+    // The one picture, kept: made again on every drawing of the page, it blinked.
+    function into() { if (!on() || !S) { el = null; return null; } const node = el || build(); requestAnimationFrame(fit); return node; }
     addEventListener("resize", () => fit());
     document.addEventListener("pointermove", (e) => pointTo(e.clientX));
     document.documentElement.addEventListener("pointerleave", () => { if (el) aim(2); });
@@ -2639,6 +2649,8 @@
     const sc = scene.into();
     start.classList.toggle("scene-full", !!sc);
     if (sc) start.append(sc, mid); else start.append(mid);
+    // Filled now it is on the page, before a frame is drawn: filled a moment later, the form jumps.
+    refreshForm(); drawGoLine();
   }
   // Where new projects go has not been said yet: the default is only a suggestion until it is.
   const homeUnchosen = () => !!(teams && teams.projects && teams.projects.chosen === false);
@@ -2659,7 +2671,6 @@
     const goBtn = h("button", "go", "→"); goBtn.type = "button"; goBtn.setAttribute("aria-label", "Make a project of this"); goBtn.addEventListener("click", go);
     inp.append(field, goBtn);
     out.push(inp, gl, hint);
-    setTimeout(drawGoLine, 0);
     // Starter sentences the person finishes in their own words.
     const starters = h("div", "starters");
     for (const w of ["Work in a folder on my computer…", "Fix the failing tests in…", "Review what changed in…", "Plan a new feature for…"]) {
@@ -2894,9 +2905,9 @@
             const f = $("np-name"); if (f) f.value = np.name;
             return checkName();
           }
-          np.check = c; refreshForm();
+          np.check = c; if (!np.typing) refreshForm();
         })
-        .catch(() => { if (np && seq === checkSeq) { np.check = null; refreshForm(); } });
+        .catch(() => { if (np && seq === checkSeq) { np.check = null; if (!np.typing) refreshForm(); } });
     }, 120);
   }
   // The project at a folder, if Lillignode knows it as one.
@@ -2958,7 +2969,6 @@
     ui.why = h("p", "why"); ui.why.setAttribute("role", "status");
     form.append(acts, ui.why);
     out.push(form);
-    setTimeout(refreshForm, 0);
     return out;
   }
   function moreBody() {
@@ -3814,7 +3824,7 @@
         const el = h("button", "gtile"); el.type = "button";
         el.addEventListener("click", () => { showTiles = false; choose(a.key); });
         const art = h("span", "art"), g = h("span", "g"); art.append(g);
-        const sp = sprite.ready(TILE_SPRITE);
+        sprite.ready(TILE_SPRITE);
         t = { el, art, g, body: h("span", "body"), sprite: sprite.mount(g, spriteState(a), a.lead, TILE_SPRITE), spState: spriteState(a), spLead: a.lead, sig: "" };
         el.append(art, t.body);
         tileEls.set(a.key, t);

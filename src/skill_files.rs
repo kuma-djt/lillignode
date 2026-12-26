@@ -264,14 +264,13 @@ pub(crate) fn keep(dir: &Path, kept: &Kept) -> Result<(), String> {
     std::fs::write(dir.join("receipt.json"), text).map_err(|e| format!("The receipt could not be kept: {e}."))
 }
 
-/// Writes through a file beside it, then puts it in place, so a reader
-/// never sees half of it.
-fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let beside = path.with_extension("lillignode-new");
-    std::fs::write(&beside, bytes)?;
-    std::fs::rename(&beside, path).inspect_err(|_| {
-        let _ = std::fs::remove_file(&beside);
-    })
+/// Writes a skill's file whole. One that is a link is refused: a project from
+/// someone else could lead it to any file of the person's.
+fn write_skill(file: &Path, text: &str) -> std::io::Result<()> {
+    if std::fs::symlink_metadata(file)?.is_symlink() {
+        return Err(std::io::Error::other("it is a link to another file"));
+    }
+    crate::private::write_over(file, text)
 }
 
 /// Saves a skill's new text. `was` is the check of the text the person
@@ -316,7 +315,7 @@ pub fn save(at: Seat, id: &str, was: &str, text: &str) -> Value {
                 change: None,
             },
         )?;
-        write_whole(&file, text.as_bytes())
+        write_skill(&file, text)
             .map_err(|e| format!("{} could not be written: {e}. It is as it was.", shown(&file)))?;
         Ok(json!({
             "receipt": receipt, "name": s.name, "path": shown(&file), "backup": shown(&dir),
@@ -607,11 +606,13 @@ pub fn undo(at: Seat, receipt: &str) -> Value {
                         shown(&dir.join("SKILL.md"))
                     ));
                 }
-                let before = std::fs::read(dir.join("SKILL.md"))
+                let before = std::fs::read_to_string(dir.join("SKILL.md"))
                     .map_err(|e| format!("The backup could not be read: {e}. Nothing was undone."))?;
-                write_whole(file, &before)
+                write_skill(file, &before)
                     .map_err(|e| format!("{} could not be written: {e}. Nothing was undone.", shown(file)))?;
-                Ok(json!({ "undone": "edit", "name": kept.name, "path": shown(file), "sum": sum(&before) }))
+                Ok(
+                    json!({ "undone": "edit", "name": kept.name, "path": shown(file), "sum": sum(before.as_bytes()) }),
+                )
             }
             what @ ("copy" | "make") => {
                 let left = take_away(&kept);
@@ -699,6 +700,34 @@ pub(crate) mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("SKILL.md"), text).unwrap();
         dir
+    }
+
+    /// A project from someone else can hold a link, as the skill's file or under the name an edit is
+    /// first written to. The file it leads to is not written, and the skill's permissions are kept.
+    #[cfg(unix)]
+    #[test]
+    fn an_edit_is_never_written_through_a_link() {
+        use std::os::unix::fs::PermissionsExt;
+        let (project, keeps) = (temp("p"), temp("k"));
+        let dir = skill(&project.join(".claude").join("skills"), "ship", "one\n");
+        let theirs = project.join("elsewhere");
+        std::fs::write(&theirs, "kept\n").unwrap();
+        for name in ["SKILL.lillignode-new", "SKILL.md.part", "SKILL.md.new"] {
+            std::os::unix::fs::symlink(&theirs, dir.join(name)).unwrap();
+        }
+        let file = dir.join("SKILL.md");
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o640)).unwrap();
+        let here = at("Claude Code", &project, None, &keeps);
+        let saved = save(here, &id_of(&dir), &sum(b"one\n"), "two\n");
+        assert!(saved["receipt"].is_string(), "{saved}");
+        assert_eq!(std::fs::read_to_string(&theirs).unwrap(), "kept\n");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "two\n");
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o640);
+        std::fs::remove_file(&file).unwrap();
+        std::os::unix::fs::symlink(&theirs, &file).unwrap();
+        let refused = save(here, &id_of(&dir), &sum(b"kept\n"), "two\n");
+        assert!(refused["problem"].as_str().unwrap().contains("a link"), "{refused}");
+        assert_eq!(std::fs::read_to_string(&theirs).unwrap(), "kept\n");
     }
 
     /// Codex's own skills, where Codex 0.179.0 keeps those its /skills
@@ -793,7 +822,7 @@ pub(crate) mod tests {
             std::fs::read_to_string(keeps.join("backups").join(&receipt).join("SKILL.md")).unwrap(),
             "one\n"
         );
-        assert!(!dir.join("SKILL.lillignode-new").exists(), "nothing left beside it");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "nothing left beside it");
         // Changed since: not put back, and the old text is still kept.
         std::fs::write(dir.join("SKILL.md"), "three\n").unwrap();
         assert!(undo(here, &receipt)["problem"].as_str().unwrap().contains("has changed"));

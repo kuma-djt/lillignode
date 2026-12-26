@@ -1,4 +1,4 @@
-/* The next look (V1, design 0.4): near-black ground, one meaning per colour.
+/* The page: near-black ground, one meaning per colour.
    Copper: the mark, the primary action, the lead's cap. Orange: Needs you, only as the "!" sign.
    Teal: Working (the arc) and the one outline, where the keyboard is. Everything else is cream at an opacity. */
 :root{
@@ -225,6 +225,8 @@ textarea.quote{width:100%;min-height:96px;resize:vertical;border-top:0;border-ri
 .btn.ticked .tick{position:absolute;left:50%;top:50%;margin:-8px 0 0 -8px;color:var(--ground)}
 .btn.ticked .tick path{stroke-dasharray:1;animation:tick var(--m-tick) var(--m-curve)}
 @keyframes tick{from{stroke-dashoffset:1}}
+/* The record fades out as a copy of itself: the tick there is already drawn, and is not drawn again. */
+.flow-gone .btn.ticked .tick path{animation:none}
 /* Another agent shown: its name in the pane's header fades in. */
 #chead .nm.swap{animation:swap var(--m-swap) var(--m-curve)}
 @keyframes swap{from{opacity:0}}

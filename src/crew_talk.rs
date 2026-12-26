@@ -76,9 +76,6 @@ pub struct Talk {
     /// The newest change seen in the folder when the last message was passed.
     seen_change: Option<SystemTime>,
     pub held: Option<Held>,
-    /// Hand-offs between this project's agents are approved without asking
-    /// (the person's "Approve and stop asking in this project"). Off at first.
-    pub auto: bool,
     /// Every crew message, as a line on the Board, the newest last: the
     /// last `KEEP_LINES` only, and how many came before them.
     pub lines: Vec<Line>,
@@ -117,7 +114,6 @@ impl Talk {
             quiet: 0,
             seen_change: None,
             held: None,
-            auto: false,
             lines: Vec::new(),
             earlier: 0,
             held_cards: Vec::new(),
@@ -270,13 +266,16 @@ pub fn newest_change(folder: &Path) -> Option<SystemTime> {
     newest
 }
 
-/// Words in a hand-off that put it beyond "stop asking": spending money,
+/// Words in a hand-off that always wait for the person: spending money,
 /// publishing, or removing things. A hand-off with one of them waits for the
 /// person, as fire, money and high-risk cards on the Board always do. A list
 /// of common words: other ways of saying the same are not caught, and the
 /// words beside the button say so.
+///
+/// What the "Don't" part of a four-part hand-off forbids is left out: "Don't:
+/// delete any files" is no ask to delete, so that hand-off goes at once.
 pub fn needs_the_person(words: &str) -> Option<&'static str> {
-    let lower = words.to_lowercase();
+    let lower = asked_for(words).to_lowercase();
     const MONEY: [&str; 8] = ["$", "€", "£", "pay ", "payment", "purchase", "buy ", "spend"];
     const RISK: [&str; 17] = [
         "push",
@@ -304,6 +303,24 @@ pub fn needs_the_person(words: &str) -> Option<&'static str> {
     } else {
         None
     }
+}
+
+/// A hand-off's words without what its "Don't" part forbids: the first
+/// sentence after "Don't: ", up to the next part's label. A sentence after it
+/// can ask for something ("Don't: touch src. Delete the rest."), so it is read.
+fn asked_for(words: &str) -> String {
+    let start = if words.starts_with("Don't: ") { Some(0) } else { words.find("\nDon't: ") };
+    let Some(start) = start else { return words.to_string() };
+    let rest = &words[start + 1..];
+    let ends = |(at, mark): (usize, &str)| {
+        let after = &rest[at + mark.len()..];
+        match mark {
+            "\n" => ["\n", "Do: ", "Done when: ", "Report: "].iter().any(|next| after.starts_with(next)),
+            _ => after.starts_with(char::is_whitespace),
+        }
+    };
+    let end = rest.match_indices(['.', '!', '?', ';', '\n']).find(|m| ends(*m)).map_or(rest.len(), |m| m.0);
+    format!("{}{}", &words[..start], &rest[end..])
 }
 
 /// "truncate" and "table" (or "tables") as words in the same sentence, in
@@ -436,6 +453,22 @@ mod tests {
         assert!(needs_the_person("Do: buy the domain for $12").is_some());
         assert!(needs_the_person("Do: push the branch and open a PR").is_some());
         assert!(needs_the_person("Do: delete the old fixtures").is_some());
+    }
+
+    #[test]
+    fn what_a_hand_off_forbids_does_not_wait_for_the_person() {
+        let careful = "Do: count the files\nDon't: create, change or delete any files,\nor spend money\nDone when: the count is back\nReport: the number";
+        assert_eq!(needs_the_person(careful), None);
+        // The other parts are still read.
+        let after = "Do: count the files\nDon't: touch src\nDone when: the old fixtures are deleted\nReport: the number";
+        assert!(needs_the_person(after).is_some());
+        assert!(needs_the_person("Don't stop until you delete the fixtures").is_some());
+        // Nor is what comes after the sentence that forbids.
+        for more in ["Don't: touch src. Delete the rest.", "Do: tidy up\nDon't: touch src;\ndelete the rest"]
+        {
+            assert!(needs_the_person(more).is_some(), "{more}");
+        }
+        assert!(needs_the_person("Don't: touch src\n\nPush it to main").is_some());
     }
 
     #[test]
