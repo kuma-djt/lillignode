@@ -98,7 +98,7 @@ export const Pane = memo(({ agent, cards, canHand, told, back, screen, canType, 
         </span>
       </header>
       <Screen screen={screen} name={agent.name} type={canType && agent.running ? type : null} say={say} />
-      {editing && canType && <Edit agent={agent} source={source} close={() => setEditing(false)} model={setUp} />}
+      {editing && canType && <Edit agent={agent} source={source} close={() => setEditing(false)} model={setUp} say={say} />}
       {amiss && <section className="ask" role="alert"><p>{amiss}</p><button type="button" className="btn qui end" onClick={() => source.read(agent.key)}>OK</button></section>}
       <Question agent={agent} answer={act} busy={busy || !canType} />
       {cards && <Waiting agent={agent} cards={cards} hand={source.hand} can={canHand} />}

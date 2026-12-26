@@ -842,14 +842,16 @@ const checks = {
     const mine = (name) => p.evaluate((n) => fetch("state").then((r) => r.json()).then((s) => s.state.agents.find((a) => a.name === n)), name);
     await p.locator('.pane.front [aria-label="Edit second"]').click(); const form = p.locator(".pane.front .edit"), press = (name) => form.getByRole("button", { name, exact: true }).click();
     await form.locator("input").fill("third"); await press("Rename"); await row(p, "third").waitFor({ timeout: 8000 });
-    await form.locator("textarea").fill("Answer briefly."); await press("Save instructions");
+    // Closed before they are saved, the words wait there and the pane says so.
+    await form.locator("textarea").fill("Answer briefly."); await press("Done"); const waits = await p.locator(".pane.front .said").innerText();
+    await p.locator('.pane.front [aria-label="Edit third"]').click(); const back = await form.locator("textarea").inputValue(); await press("Save instructions");
     const kept = await until(async () => (await mine("third")).instructions === "Answer briefly.");
     await settled(p); await shot(p, "edit");
     await press("Remove third"); const asked = await form.locator("[role=alert] p").innerText();
     await press("Keep it"); const stays = await row(p, "third").count();
     await press("Remove third"); await press("Remove it"); await row(p, "third").waitFor({ state: "detached", timeout: 8000 });
     await p.context().close();
-    return [kept && asked.includes("third") && stays === 1, JSON.stringify({ kept, asked, stays })];
+    return [kept && /not saved yet/.test(waits) && back === "Answer briefly." && asked.includes("third") && stays === 1, JSON.stringify({ kept, waits, back, asked, stays })];
   },
   // The agents of a project saved as a setup, one left out; then renamed, and removed on a second press.
   async setups() {
