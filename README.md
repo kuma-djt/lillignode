@@ -492,10 +492,11 @@ Lillignode shows them under the agents in its own window's sidebar, headed "Clau
 
 ### Which programs, and how we know
 
-Three levels of evidence, strongest first. Everything checked by hand was on Windows 11 in Windows Terminal, in November 2026.
+Three levels of evidence, strongest first. Everything checked by hand was on Windows 11 in Windows Terminal, in November and December 2026.
 
 | Program | Status in Lillignode | How we know |
 |---|---|---|
+| Claude Code 2.1.358, Codex CLI 0.179.0 and Grok Build 2.0.25, together | One project with one of each, on the page: the lead's job handed to the other two and back, a hand-off that waited for a yes, a Codex question answered from its card, and quitting and picking up again. This was Lillignode 0.5.0, before release | **Checked by hand** |
 | Claude Code 2.1.325 | Starting, Idle, Working, Needs you with one bell, Done | **Checked by hand** |
 | Claude Code 2.1.329 | At its "do you trust this folder" question: Needs you with one bell, then Idle once answered. Nothing else was checked with this version | **Checked by hand** |
 | Codex CLI 0.169.0 | The same. It asks permission, and so shows Needs you, only when started with `-a on-request` (see [Codex](#codex)) | **Checked by hand** |
