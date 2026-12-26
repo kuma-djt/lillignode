@@ -88,7 +88,14 @@ fn menu_tries(view: Option<&str>) -> [String; 3] {
     usual.extend([("r", "start"), ("s", "status"), ("PgUp", "history")]);
     usual.extend(view.map(|does| ("v", does)));
     usual.push(("t", "team"));
-    let more = [("j", "next that needs you"), ("x", "remove"), ("l", "lead"), ("g", "set up")];
+    let more = [
+        ("j", "next that needs you"),
+        ("x", "remove"),
+        ("l", "lead"),
+        ("g", "set up"),
+        ("w", "new page address"),
+        ("Q", "quit and stop all"),
+    ];
     let narrow = usual.iter().copied().filter(|(k, _)| !["r", "v"].contains(k)).collect();
     [[&usual[..], &more].concat(), usual, narrow].map(|items: Vec<(&str, &str)>| {
         let items: Vec<String> = items.iter().map(|(k, does)| format!("{} {does}", key(k))).collect();
@@ -7772,7 +7779,10 @@ Cost",
         app.on_key(press(KeyCode::F(12)));
         assert_eq!(joined(&app), app.bar());
         assert_eq!(app.bar_parts()[0], (BarPart::Mode, "MENU".to_string()));
-        assert_eq!(keys(&app), ["Esc", "q", "Tab", "n", "e", "r", "s", "PgUp", "t", "j", "x", "l", "g"]);
+        assert_eq!(
+            keys(&app),
+            ["Esc", "q", "Tab", "n", "e", "r", "s", "PgUp", "t", "j", "x", "l", "g", "w", "Q"]
+        );
         // No mark is ever shown.
         assert!(app.bar().chars().all(|c| !c.is_control()), "{:?}", app.bar());
     }
