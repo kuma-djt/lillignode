@@ -590,7 +590,9 @@ const checks = {
     const got = {};
     for (const width of [820, 1280, 1920]) {
       const p = await open({ width, height: 800 }); await ready(p); await p.click('.foot [aria-label="Set up"]');
-      await p.waitForFunction(() => document.querySelectorAll("[role=tab]").length > 8); await settled(p);
+      // Only the programs that are here have a tab, until the rest are asked for.
+      const more = p.locator(".kind-tabs [aria-expanded]"); await more.waitFor(); if (width === 1280) { got.here = (await p.locator("[role=tab] b").allInnerTexts()).join(); got.more = await more.innerText(); await settled(p); await shot(p, "set-up-tabs"); }
+      await more.click(); await p.waitForFunction(() => document.querySelectorAll("[role=tab]").length > 8); await settled(p);
       got["done" + width] = await p.evaluate(() => { const b = [...document.querySelectorAll(".setup button")].find((x) => x.textContent === "Done"), r = b.getBoundingClientRect(); return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === b; });
       if (width === 1280) {
         await shot(p, "set-up-way-out");
@@ -603,7 +605,7 @@ const checks = {
       }
       await p.context().close();
     }
-    return [got.done820 && got.done1280 && got.done1920 && got.tab && got.doneBack === "Set up" && ["Home", "Set up", "About and turn off", "Mods"].every((n) => got[n] === n) && got.kept === "a big clock", JSON.stringify(got)];
+    return [/Codex/.test(got.here) && !/Grok|Pi/.test(got.here) && got.more === "7 more to set up" && got.done820 && got.done1280 && got.done1920 && got.tab && got.doneBack === "Set up" && ["Home", "Set up", "About and turn off", "Mods"].every((n) => got[n] === n) && got.kept === "a big clock", JSON.stringify(got)];
   },
   // Home: the words name the folder, a taken name gives way to the next, and nothing is made until Start. An agent
   // that is not signed in holds Start back, and signs in from here. Then the lead's pane opens with the words sent.

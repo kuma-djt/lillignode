@@ -15,11 +15,13 @@ const flipped = (hub, i) => flips.reduce((x, f) => (hub.read_at <= f.at + 6000 &
 // Each program's page: whether it is here and signed in, its plan, its agents' models, and what they have.
 export const Setup = memo(({ source, state, lost, kind: first, open, close }) => {
   const [teams, read] = useTeams(source);
-  const [picked, setPicked] = useState(first), [find, setFind] = useState(""), [skill, setSkill] = useState(null), [, again] = useState(0);
+  const [picked, setPicked] = useState(first), [find, setFind] = useState(""), [skill, setSkill] = useState(null), [all, setAll] = useState(false), [, again] = useState(0);
   const known = teams ? teams.agents : [], names = [...new Set([...known.map((k) => k.name), ...state.agents.map((a) => a.kind_name)])];
   const kind = picked || state.agents[0]?.kind_name || known.find((k) => k.found)?.name || names[0], row = known.find((k) => k.name === kind);
+  // A tab for each program that is here or has an agent, and the one asked for. The rest wait behind a button.
+  const here = names.filter((n) => n === kind || known.some((k) => k.name === n && k.found) || state.agents.some((a) => a.kind_name === n)), more = names.length - here.length;
   const tabs = useRef(null);
-  useEffect(() => { const tab = tabs.current.querySelector("[aria-selected=true]"); if (tab) tab.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [kind, names.length]);
+  useEffect(() => { const tab = tabs.current.querySelector("[aria-selected=true]"); if (tab) tab.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [kind, here.length, all]);
   const agents = state.agents.filter((a) => a.kind_name === kind), one = skill && agents.find((a) => a.key === skill.agent);
   const word = (k) => (!k ? "" : !k.found ? "Not on this computer" : signedOut(k) ? "Not signed in" : /^signed in/.test(k.sign_in || "") ? "Signed in" : "");
   const pick = (k) => { setPicked(k); setSkill(null); };
@@ -33,7 +35,8 @@ export const Setup = memo(({ source, state, lost, kind: first, open, close }) =>
   return (
     <div className="home setup">
       <header className="kind-tabs">
-        <div role="tablist" aria-label="Programs" ref={tabs}>{names.map((n) => { const k = known.find((x) => x.name === n); return <button key={n} type="button" role="tab" aria-selected={n === kind} className="kind-tab" onClick={() => pick(n)}><Shape kind={n} /><span><b>{n === "program" ? "Other programs" : n}</b><span className="quiet">{word(k)}</span></span></button>; })}</div>
+        <div role="tablist" aria-label="Programs" ref={tabs}>{(all ? names : here).map((n) => { const k = known.find((x) => x.name === n); return <button key={n} type="button" role="tab" aria-selected={n === kind} className="kind-tab" onClick={() => pick(n)}><Shape kind={n} /><span><b>{n === "program" ? "Other programs" : n}</b><span className="quiet">{word(k)}</span></span></button>; })}</div>
+        {more > 0 && <button type="button" className="btn qui" aria-expanded={all} onClick={() => setAll(!all)}>{all ? "Show fewer" : more + " more to set up"}</button>}
         <button type="button" className="btn qui" onClick={close}>Done</button>
       </header>
       {lost && <p className="note">Lillignode does not answer, so nothing here can be changed.</p>}
