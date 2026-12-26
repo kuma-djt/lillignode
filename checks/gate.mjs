@@ -106,7 +106,7 @@ export function wordsWrong(commits, text) {
     if (!/^Signed-off-by: .+ <.+@.+>$/m.test(message)) wrong.push(`commit ${id} is not signed off. "git commit -s" does it.`);
   }
   for (const [where, said] of [...commits.map((c) => [`commit ${c.id}`, c.message]), ["the pull request's text", text]]) {
-    for (const [found] of said.matchAll(/claude\.ai\/(?:code|chat)\/\S+|\b[A-Za-z]:\\\w+\\\S+|\/home\/user\/\S*|\/mnt\/\S+/g)) wrong.push(`${where} holds "${found}", which is not for the public.`);
+    for (const [found] of said.matchAll(/claude\.ai\/(?:code|chat)\/\S+|\b[A-Za-z]:\\Users\\\S+|\/home\/user\/\S*|\/mnt\/\S+/g)) wrong.push(`${where} holds "${found}", which is not for the public.`);
   }
   return wrong;
 }

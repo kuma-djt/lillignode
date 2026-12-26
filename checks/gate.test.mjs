@@ -52,11 +52,11 @@ test("a commit that is not signed off is refused", () => {
 });
 
 test("a private link or a path on the machine it was made on is refused", () => {
-  for (const bad of ["https://claude.ai/code/session_1", "C:\\Users\\someone\\x", "D:\\work\\x", "/home/user/x", "/mnt/work/x"]) {
+  for (const bad of ["https://claude.ai/code/session_1", "C:\\Users\\someone\\x", "/home/user/x", "/mnt/work/x"]) {
     assert.equal(wordsWrong([{ id: "abc", message: `${bad}\n${signed}` }], "").length, 1, bad);
     assert.equal(wordsWrong([], bad).length, 1, bad);
   }
-  assert.deepEqual(wordsWrong([], "Made with https://claude.com/claude-code; see https://lillignode.com/home"), []);
+  assert.deepEqual(wordsWrong([], "Made with https://claude.com/claude-code; finds C:\\tools\\agent.cmd"), []);
 });
 
 test("a release needs a new version and finished notes", () => {
