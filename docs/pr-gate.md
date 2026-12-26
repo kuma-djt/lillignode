@@ -24,7 +24,7 @@ Small fixes that belong together share one pull request, since a full round of c
   - every review comment is answered and marked resolved;
   - no added line puts a fix off, skips a test or turns a lint off (`[shortcuts]` in `gate.toml`);
   - a change to how it looks shows pictures;
-  - every commit is signed off, and no text holds a private link or a path from somebody's machine;
+  - every commit but a merge is signed off, and no text holds a private link or a path from somebody's machine;
   - into `main`: the version is new and its notes are written.
 
 `checks/kitchen.sh` runs the parts that other projects share, from [agent-skills](https://github.com/kuma-djt/agent-skills), at one fixed commit.

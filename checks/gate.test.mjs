@@ -58,6 +58,11 @@ test("a commit that is not signed off is refused", () => {
   assert.match(wordsWrong([{ id: "abc", message: "Fix it" }], "")[0], /not signed off/);
 });
 
+test("a merge needs no sign-off, and its words are still read", () => {
+  assert.deepEqual(wordsWrong([{ id: "abc", message: "Merge pull request #5", merge: true }], ""), []);
+  assert.match(wordsWrong([{ id: "abc", message: "Merge /mnt/work/x", merge: true }], "")[0], /not for the public/);
+});
+
 test("a private link or a path on the machine it was made on is refused", () => {
   for (const bad of ["https://claude.ai/code/session_1", "C:\\Users\\someone\\x", "/home/user/x", "/mnt/work/x"]) {
     assert.equal(wordsWrong([{ id: "abc", message: `${bad}\n${signed}` }], "").length, 1, bad);
