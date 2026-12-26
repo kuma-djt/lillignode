@@ -692,7 +692,11 @@ const checks = {
     await shows("Which way round?"); const pressed = p.waitForRequest((q) => /\/handoff$/.test(q.url())); await press("Newest first"); got.choice = (await pressed).postDataJSON().choice; await ask.waitFor({ state: "detached", timeout: 8000 });
     got.chose = (await kept()).find((c) => c.words.includes("Which way")).answer;
     propose("log (docs)", [{ kind: "Codex" }]);
-    await shows("Codex"); got.start = await ask.getByRole("button", { name: "Start it" }).count(); await press("Not now"); await ask.waitFor({ state: "detached", timeout: 8000 });
+    await shows("Codex"); got.start = await ask.getByRole("button", { name: "Start it" }).count();
+    // Where the page may not start any, the card says so and only puts it off.
+    const q = await open(undefined, (w) => w.route("**/teams*", async (r) => { const was = await r.fetch(); await r.fulfill({ json: { ...(await was.json()), starting: null } }); })); await ready(q); await row(q, "log").click();
+    await q.locator(".pane.front .ask").getByText('This page may not start agents: "page_can_start" is off in Lillignode\'s settings.').waitFor({ timeout: 8000 }); got.noStart = (await q.locator(".pane.front .ask .acts button").allInnerTexts()).join(); await shot(q, "cards-no-start"); await q.context().close();
+    await press("Not now"); await ask.waitFor({ state: "detached", timeout: 8000 });
     raise("log (docs)", { kind: "result", title: "Lines sorted", words: "All of them.", finished: { asked: "sort the lines", checked: "read twice", waits: true } });
     await shows("read twice"); await settled(p); await shot(p, "cards-finished");
     await press("Accept it"); await ask.waitFor({ state: "detached", timeout: 8000 });
@@ -700,7 +704,7 @@ const checks = {
     await step.getByRole("button", { name: "Show its result" }).click(); got.opened = (await step.innerText()).includes("read twice");
     got.once = (await step.innerText()).split("read twice").length === 2;
     await shot(p, "cards-after"); await p.context().close();
-    return [got.counted && got.read && got.changed && got.sent && got.chose === "choose" && got.choice === 0 && got.start === 1 && got.opened && got.once, JSON.stringify(got)];
+    return [got.counted && got.read && got.changed && got.sent && got.chose === "choose" && got.choice === 0 && got.start === 1 && got.noStart === "Not now" && got.opened && got.once, JSON.stringify(got)];
   },
   // The lead's own list, sent through its own connector: its order, with each step still to come. A hand-off that
   // names a step lights that one, and it is crossed off when its agent answers, not when it was sent. A dropped

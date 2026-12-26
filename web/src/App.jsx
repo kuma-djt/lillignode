@@ -2,6 +2,7 @@ import { DndContext, DragOverlay, KeyboardSensor, PointerSensor, useDraggable, u
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { About } from "./About.jsx";
 import { Away } from "./Away.jsx";
+import { MayStart } from "./Card.jsx";
 import { Home } from "./Home.jsx";
 import { agentPanes, boxes, close, half, held, idOf, isAgent, isMod, keepLayout, LEAST, leaves, makeRoom, MOST, MOST_PANES, PLAN, put, readLayout, renamed, setShare, showIn, sideAt, SIDES, withPane, withPlan } from "./layout.js";
 import { LOOK, lookBy } from "./looks.js";
@@ -151,6 +152,9 @@ export function App({ source }) {
   const shown = panes.map((p) => byId.get(p.agent)).filter(Boolean).map((a) => a.key).sort((a, b) => a - b).join();
   // The card each open pane asks about, with its agent. A phone shows one pane at a time, so there none is beside the plan.
   const beside = useMemo(() => new Map(PHONE.matches ? [] : panes.map((p) => byId.get(p.agent)).filter((a) => a && cards.current[a.key]).map((a) => [cards.current[a.key][0].id, a])), [panes, byId, cards.current]);
+  // Asked once a card wants to start agents: only then does the answer matter here.
+  const [mayStart, setMayStart] = useState(true), toStart = !!(state && state.handoffs) && state.handoffs.cards.some((c) => c.extra && c.extra.start);
+  useEffect(() => { if (toStart) source.teams().then((t) => { if (t) setMayStart(!!t.starting); }); }, [source, toStart]);
   useEffect(() => { source.show(shown ? shown.split(",").map(Number) : []); }, [source, shown]);
 
   // Changes the layout. Whatever moved, panes and agents' signs, slides there from where it was.
@@ -369,6 +373,7 @@ export function App({ source }) {
   const many = panes.length > 1, taken = drag && drag.agent && byId.get(drag.agent);
 
   return (
+    <MayStart value={mayStart}>
     <DndContext sensors={sensors} collisionDetection={over} autoScroll={false} accessibility={SAY}
       onDragStart={(e) => setDrag(dragged(e.active.id))} onDragOver={(e) => setTo(e.over ? e.over.id : null)}
       onDragEnd={(e) => drop(e, e.over && e.over.id)} onDragCancel={(e) => drop(e, null)}>
@@ -434,5 +439,6 @@ export function App({ source }) {
         {taken && <div className="chip"><Node state={stateOf(taken)} shape={progOf(taken)} small={false} lead={taken.lead} /><b>{taken.name}</b></div>}
       </DragOverlay>
     </DndContext>
+    </MayStart>
   );
 }

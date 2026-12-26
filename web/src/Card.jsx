@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { createContext, useContext, useEffect, useRef, useState } from "react";
 import { forYou } from "./progress.js";
 import { Shape } from "./signs.jsx";
 
@@ -49,10 +49,13 @@ function Writing({ words, label, hint, needed, send, back, busy }) {
   );
 }
 
+// Whether this page may start agents ("page_can_start" in the settings).
+export const MayStart = createContext(true);
+
 // What a card says and what can be done to it: a hand-off to send, a question with its options, agents to start,
 // finished work, or a stopped talk between agents. `titled` when its first line stands over it already.
 export function Card({ card: c, act, busy, can, titled }) {
-  const [writing, setWriting] = useState(null);
+  const [writing, setWriting] = useState(null), mayStart = useContext(MayStart);
   const x = c.extra || {}, mine = forYou(c), done = x.finished, talk = x.crew_talk, waits = c.state === "waiting" || c.state === "not-sent";
   const reply = (action, more, follows) => act({ action, id: c.id, check: c.check, ...more }, follows);
   const button = (label, kind, press) => <button key={label} type="button" className={"btn " + kind} disabled={busy} onClick={press}>{label}</button>;
@@ -73,7 +76,7 @@ export function Card({ card: c, act, busy, can, titled }) {
     button("Send it back", waits ? "sec" : "qui", () => write("Send it back", "What to change (optional)", (words) => reply("send-back", { words })))]
     : !waits ? null
       : talk ? [button("Tell them something", "pri", () => write("Send and go on", "What to tell both of them", (words) => reply("tell", { words }), { needed: true })), button("Keep going", "sec", () => reply("keep-going")), button("Stop", "sec", () => reply("stop"))]
-        : x.start ? [button(x.start.length === 1 ? "Start it" : `Start all ${x.start.length}`, "pri", () => reply("approve-all")), x.start.length > 1 && button("Start one", "sec", () => reply("start-one")), button("Not now", "qui", () => reply("not-now"))]
+        : x.start ? [mayStart && button(x.start.length === 1 ? "Start it" : `Start all ${x.start.length}`, "pri", () => reply("approve-all")), mayStart && x.start.length > 1 && button("Start one", "sec", () => reply("start-one")), button("Not now", "qui", () => reply("not-now"))]
           : !mine ? [button(`Send it to ${c.to_label || c.to}`, "pri", () => reply("approve")), button("Change the words", "sec", () => write("Use these words", "The words to send", revise, { words: c.words, needed: true })), button("Do not send", "qui", () => reply("dismiss"))]
             : x.options ? x.options.map((o, i) => button(o, x.recommended === i ? "pri" : "sec", () => reply("choose", { choice: i })))
               : button("Got it", "sec", () => reply("dismiss"));
@@ -82,6 +85,7 @@ export function Card({ card: c, act, busy, can, titled }) {
       {parts ? <Facts rows={parts} title="Exactly these words are typed when you send it" /> : said && <p className="words">{said}</p>}
       {done && <Facts rows={facts} />}
       {x.start && <ul className="to-start">{x.start.map((a, i) => <li key={i}><Shape kind={a.kind} /><b>{a.kind}</b><span className="quiet">{a.model || "its default model"}</span></li>)}</ul>}
+      {x.start && waits && !mayStart && <p>This page may not start agents: "page_can_start" is off in Lillignode's settings.</p>}
       {!talk && <p className="quiet">{c.from ? "Says it is from " + c.from : "Sender not said"}{c.state === "not-sent" && ". Not sent: " + c.why}</p>}
       {c.checklist && <p className="quiet">Read from the record of {c.from || "its sender"} by a script: {c.checklist}</p>}
       {writing ? <Writing words="" {...writing} busy={busy} back={() => setWriting(null)} /> : acts && <div className="acts">{acts}</div>}
