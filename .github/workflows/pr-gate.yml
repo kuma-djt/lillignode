@@ -1,0 +1,50 @@
+# What a pull request must show before it merges, beside the checks of the program itself:
+# docs/pr-gate.md says it in words, gate.toml holds the settings.
+#
+# It runs again when the text of the pull request is edited, and on every review, so a comment made
+# after it passed turns it red. Marking a comment resolved starts nothing by itself: edit the text
+# after it, or run this job again.
+name: Pull request gate
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize, ready_for_review]
+  pull_request_review:
+    types: [submitted]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: pr-gate-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    name: Pull request gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          # The commit that would be merged, with the history and tags it is judged against.
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+      - name: The gate's own tests
+        run: node --test checks/gate.test.mjs
+      # Read from the event, never put into a command: anyone can write a pull request's text.
+      - name: Commits and text are fit for the public
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          jq -r '.pull_request.title, .pull_request.head.ref, (.pull_request.body // "")' "$GITHUB_EVENT_PATH" > "$RUNNER_TEMP/text.md"
+          node checks/gate.mjs words "$BASE" "$RUNNER_TEMP/text.md"
+      - name: A release has a new version and its notes
+        if: github.event.pull_request.base.ref == 'main'
+        run: node checks/gate.mjs release
+      - name: Every claim names its check, every comment is answered, no shortcut
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: sh checks/kitchen.sh

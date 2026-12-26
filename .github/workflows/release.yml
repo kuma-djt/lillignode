@@ -4,11 +4,15 @@
 #   macOS, Intel           lillignode-<version>-macos-x64.tar.gz
 # each with its .sha256 file, kept as downloads of the run.
 #
-# It runs when asked (Actions, "Release archives", Run workflow), on a tag
-# v*, and on a push to the release-prep branch, for trying it before a
-# release. It never creates, changes or publishes a release: attaching the
-# files to one is a person's job. Nothing is signed. There is no Linux
-# archive.
+# On a push to main that brings a new version, it also makes a draft release
+# with these files, their hashes and the notes in docs/releases/<version>.md.
+# It never publishes: a person reads the draft and presses Publish, and only
+# that makes the tag. A version already published is left alone.
+#
+# It can also be run when asked (Actions, "Release archives", Run workflow),
+# and runs on a push to the release-prep branch, for trying it before a
+# release; from any branch but main it makes no draft. Nothing is signed.
+# There is no Linux archive.
 #
 # Before a file is kept, each job checks it as a stranger would
 # (scripts/check-release-archive.py): its SHA-256, one top folder, the files
@@ -22,8 +26,7 @@ name: Release archives
 on:
   workflow_dispatch:
   push:
-    tags: ['v*']
-    branches: [release-prep]
+    branches: [main, release-prep]
 
 permissions:
   contents: read
@@ -33,7 +36,31 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Whether there is anything to build: on main, only for a version that is not out yet.
+  version:
+    name: The version, and whether it is new
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      build: ${{ steps.new.outputs.build }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - id: new
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          out=$(git ls-remote --tags origin "refs/tags/v$version")
+          if [ "$GITHUB_REF" = refs/heads/main ] && [ -n "$out" ]; then
+            echo "$version is already published. Nothing to build."
+          else
+            echo "Building $version."
+            echo "build=yes" >> "$GITHUB_OUTPUT"
+          fi
+
   windows:
+    needs: version
+    if: needs.version.outputs.build == 'yes'
     name: Windows x64 archive
     runs-on: windows-latest
     timeout-minutes: 30
@@ -42,10 +69,9 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - name: Use the current stable Rust
+      - name: The Rust that rust-toolchain.toml names
         run: |
-          rustup toolchain install stable --profile minimal --no-self-update
-          rustup default stable
+          rustup toolchain install --no-self-update
           rustc --version
       # Builds, checks the program names no local path, adds Microsoft's two
       # files only if their hashes and signatures check, zips one folder and
@@ -95,6 +121,8 @@ jobs:
           retention-days: 30
 
   macos:
+    needs: version
+    if: needs.version.outputs.build == 'yes'
     name: macOS ${{ matrix.arch }} archive
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
@@ -110,10 +138,9 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - name: Use the current stable Rust
+      - name: The Rust that rust-toolchain.toml names
         run: |
-          rustup toolchain install stable --profile minimal --no-self-update
-          rustup default stable
+          rustup toolchain install --no-self-update
           rustc --version
       - name: Build and pack
         run: sh scripts/package-macos.sh
@@ -166,3 +193,26 @@ jobs:
             dist/lillignode-*-macos-${{ matrix.arch }}.tar.gz.sha256
           if-no-files-found: error
           retention-days: 30
+
+  draft:
+    name: The draft release
+    needs: [windows, macos]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      # The archives this run made. This is actions/download-artifact v7.0.0.
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Make the draft, or bring the one there up to date
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash scripts/draft-release.sh

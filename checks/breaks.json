@@ -114,8 +114,8 @@
   {
     "proves": "standing_instructions_are_not_sent_again_to_one_still_running_nor_into_a_line_being_typed",
     "file": "src/engine.rs",
-    "find": "!e.begun() && !self.ws.gave_back(id)",
-    "with": "!e.begun()",
+    "find": "let words = if self.ws.gave_back(id) {",
+    "with": "let words = if false {",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib standing_instructions_are_not_sent_again_to_one_still_running_nor_into_a_line_being_typed"
   },
@@ -304,11 +304,132 @@
     "run": "node checks/page/next-check.mjs target/break keeper"
   },
   {
+    "proves": "a_renamed_agent_kept_running_is_still_known_by_its_old_name_after_a_quit",
+    "file": "src/workspace.rs",
+    "find": "                self.take_back_names(&entry);",
+    "with": "                let _ = Self::take_back_names;",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_renamed_agent_kept_running_is_still_known_by_its_old_name_after_a_quit"
+  },
+  {
+    "proves": "a_first_message_not_sent_before_a_quit_is_sent_after_it_and_once",
+    "file": "src/engine.rs",
+    "find": "                e.first_message()\n",
+    "with": "                None\n",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_first_message_not_sent_before_a_quit_is_sent_after_it_and_once"
+  },
+  {
+    "proves": "a_card_starts_no_agent_from_a_page_that_may_not_start_any",
+    "file": "src/app.rs",
+    "find": "\"approve-all\" | \"start-one\" if !self.config.page_can_start =>",
+    "with": "\"approve-all\" | \"start-one\" if false =>",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_card_starts_no_agent_from_a_page_that_may_not_start_any"
+  },
+  {
+    "proves": "nostart",
+    "file": "src/next.js",
+    "find": "} else if (x.start && teams && !teams.starting) {",
+    "with": "} else if (false) {",
+    "build": "cargo build --release --locked",
+    "run": "node checks/page/next-check.mjs target/break nostart"
+  },
+  {
+    "proves": "off:",
+    "file": "src/next.js",
+    "find": "turnedOff = true; // from the press",
+    "with": "// from the press",
+    "build": "cargo build --release --locked",
+    "run": "node checks/page/next-check.mjs target/break off:"
+  },
+  {
+    "proves": "a_copied_skill_keeps_its_permission_to_run",
+    "system": "linux",
+    "file": "src/skill_files.rs",
+    "find": "if let Some(from) = from {",
+    "with": "if let Some(from) = from.filter(|_| false) {",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_copied_skill_keeps_its_permission_to_run"
+  },
+  {
+    "proves": "slowhub",
+    "file": "checks/page/next-check.mjs",
+    "find": "  await ev(HUB_DRAWN); await sleep(3500);",
+    "with": "  await sleep(3500);",
+    "build": "cargo build --release --locked",
+    "run": "node checks/page/next-check.mjs target/break slowhub"
+  },
+  {
     "proves": "ask_me_first_outlives_a_quit_and_holds_what_was_held_before_it",
     "file": "src/engine.rs",
     "find": ".chain(asked.iter().map(|folder| (folder, &unsaid)))",
     "with": ".chain(asked.iter().take(0).map(|folder| (folder, &unsaid)))",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib ask_me_first_outlives_a_quit_and_holds_what_was_held_before_it"
+  },
+  {
+    "proves": "what waits for the owner merges only once the owner agreed",
+    "file": "checks/merge.mjs",
+    "find": "if (gate === 2) return",
+    "with": "if (false) return",
+    "build": "node --check checks/merge.mjs",
+    "run": "node --test --test-name-pattern=\"what waits for the owner merges only once the owner agreed\" checks/gate.test.mjs"
+  },
+  {
+    "proves": "main waits for the owner, however green",
+    "file": "checks/merge.mjs",
+    "find": "if (pr.base.ref !== WORK) return",
+    "with": "if (false) return",
+    "build": "node --check checks/merge.mjs",
+    "run": "node --test --test-name-pattern=\"main waits for the owner, however green\" checks/gate.test.mjs"
+  },
+  {
+    "proves": "a red pull request never merges, whoever agreed",
+    "file": "checks/merge.mjs",
+    "find": "if (gate !== 0 && gate !== 2) return",
+    "with": "if (gate === 1) return",
+    "build": "node --check checks/merge.mjs",
+    "run": "node --test --test-name-pattern=\"a red pull request never merges, whoever agreed\" checks/gate.test.mjs"
+  },
+  {
+    "proves": "a pull request from another repository, or a deleted one, never merges here",
+    "file": "checks/merge.mjs",
+    "find": "if (pr.head.repo?.full_name !== pr.base.repo.full_name) return",
+    "with": "if (false) return",
+    "build": "node --check checks/merge.mjs",
+    "run": "node --test --test-name-pattern=\"a pull request from another repository, or a deleted one, never merges here\" checks/gate.test.mjs"
+  },
+  {
+    "proves": "a commit that is not signed off is refused",
+    "file": "checks/gate.mjs",
+    "find": "if (!/^Signed-off-by: .+ <.+@.+>$/m.test(message))",
+    "with": "if (false)",
+    "build": "node --check checks/gate.mjs",
+    "run": "node --test --test-name-pattern=\"a commit that is not signed off is refused\" checks/gate.test.mjs"
+  },
+  {
+    "proves": "a release needs a new version and finished notes",
+    "file": "checks/gate.mjs",
+    "find": "if (tags.includes(\"v\" + version)) return",
+    "with": "if (false) return",
+    "build": "node --check checks/gate.mjs",
+    "run": "node --test --test-name-pattern=\"a release needs a new version and finished notes\" checks/gate.test.mjs"
+  },
+  {
+    "proves": "a check GitHub had no machine for is told apart from one that failed or was stopped",
+    "file": "checks/merge.mjs",
+    "find": " && !job.steps.length);",
+    "with": ");",
+    "build": "node --check checks/merge.mjs",
+    "run": "node --test --test-name-pattern=\"a check GitHub had no machine for is told apart from one that failed or was stopped\" checks/gate.test.mjs"
+  },
+  {
+    "proves": "a pull request that changed while it was being checked does not merge",
+    "file": "checks/merge.mjs",
+    "find": "if (later.head.sha !== pr.head.sha) return",
+    "with": "if (false) return",
+    "build": "node --check checks/merge.mjs",
+    "run": "node --test --test-name-pattern=\"a pull request that changed while it was being checked does not merge\" checks/gate.test.mjs"
   }
 ]

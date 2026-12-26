@@ -1,0 +1,74 @@
+// The parts of the gate that decide on a merge or a release, each shown to refuse what it must.
+//   node --test checks/gate.test.mjs
+
+import assert from "node:assert/strict";
+import test from "node:test";
+import { releaseWrong, wordsWrong } from "./gate.mjs";
+import { neverStarted, refusal as refuse } from "./merge.mjs";
+
+const SAFE = '[kitchen]\nversion = 1\nautonomy = "merge-safe"\n';
+const ours = { full_name: "kuma-djt/lillignode" };
+const pr = (change) => ({ head: { repo: ours, sha: "a" }, base: { repo: ours, ref: "next-0.5" }, ...change });
+// Most of these are about a pull request that stayed as it was while the gate looked at it.
+const refusal = (one, gate, settings, agreed) => refuse(one, one, gate, settings, agreed);
+
+test("a pull request that changed while it was being checked does not merge", () => {
+  assert.match(refuse(pr(), pr({ head: { repo: ours, sha: "b" } }), 0, SAFE, true), /changed while/);
+});
+
+test("a ready pull request with nothing for the owner merges", () => assert.equal(refusal(pr(), 0, SAFE, false), ""));
+
+test("a red pull request never merges, whoever agreed", () => {
+  for (const gate of [1, null, 127]) for (const agreed of [false, true]) assert.match(refusal(pr(), gate, SAFE, agreed), /not ready/);
+});
+
+test("what waits for the owner merges only once the owner agreed", () => {
+  assert.match(refusal(pr(), 2, SAFE, false), /waits for the owner/);
+  assert.equal(refusal(pr(), 2, SAFE, true), "");
+});
+
+test("main waits for the owner, however green", () => {
+  const main = pr({ base: { repo: ours, ref: "main" } });
+  assert.match(refusal(main, 0, SAFE, false), /goes into main/);
+  assert.equal(refusal(main, 0, SAFE, true), "");
+});
+
+test("a pull request from another repository, or a deleted one, never merges here", () => {
+  for (const repo of [{ full_name: "someone/lillignode" }, null]) assert.match(refusal(pr({ head: { repo } }), 0, SAFE, true), /another repository/);
+});
+
+test("nothing merges by itself when gate.toml leaves it to the owner", () => {
+  assert.match(refusal(pr(), 0, SAFE.replace("merge-safe", "drive"), false), /owner merges everything/);
+});
+
+test("a check GitHub had no machine for is told apart from one that failed or was stopped", () => {
+  const jobs = [
+    { id: 1, conclusion: "cancelled", steps: [] },
+    { id: 2, conclusion: "cancelled", steps: [{ name: "Build everything" }] },
+    { id: 3, conclusion: "failure", steps: [{ name: "Build everything" }] },
+  ];
+  assert.deepEqual(neverStarted(jobs).map((job) => job.id), [1]);
+});
+
+const signed = "Fix it\n\nSigned-off-by: A Person <a@example.com>";
+
+test("a commit that is not signed off is refused", () => {
+  assert.deepEqual(wordsWrong([{ id: "abc", message: signed }], "## Claims"), []);
+  assert.match(wordsWrong([{ id: "abc", message: "Fix it" }], "")[0], /not signed off/);
+});
+
+test("a private link or a path on the machine it was made on is refused", () => {
+  for (const bad of ["https://claude.ai/code/session_1", "C:\\Users\\someone\\x", "/home/user/x", "/mnt/work/x"]) {
+    assert.equal(wordsWrong([{ id: "abc", message: `${bad}\n${signed}` }], "").length, 1, bad);
+    assert.equal(wordsWrong([], bad).length, 1, bad);
+  }
+  assert.deepEqual(wordsWrong([], "Made with https://claude.com/claude-code; finds C:\\tools\\agent.cmd"), []);
+});
+
+test("a release needs a new version and finished notes", () => {
+  assert.deepEqual(releaseWrong("0.5.1", ["v0.5.0", ""], "What changed."), []);
+  assert.match(releaseWrong("0.5.0", ["v0.5.0"], "What changed.")[0], /already published/);
+  assert.match(releaseWrong("0.5.1", [], "")[0], /missing/);
+  assert.match(releaseWrong("0.5.1", [], "SHA: [FILL IN]")[0], /blank/);
+  assert.match(releaseWrong(undefined, [], "x")[0], /names no version/);
+});

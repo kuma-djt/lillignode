@@ -43,10 +43,9 @@ jobs:
       # Pinned to a commit, not a tag, so the code that runs cannot change
       # under the same name. This is actions/checkout v4.4.0.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - name: Use the current stable Rust
+      - name: The Rust that rust-toolchain.toml names
         run: |
-          rustup toolchain install stable --profile minimal --component clippy,rustfmt --no-self-update
-          rustup default stable
+          rustup toolchain install --no-self-update
           rustc --version
           cargo --version
       - name: Build everything
@@ -60,6 +59,8 @@ jobs:
         run: node checks/gate.mjs waits
       - name: No check names a part of the page that is gone
         run: node checks/gate.mjs stale
+      - name: One exact version of Rust, named in one place
+        run: node checks/gate.mjs rust
       # The page's own JavaScript and the checks: nothing unused, nothing named twice.
       - name: Lint the page's JavaScript and the checks
         if: runner.os == 'Linux'
@@ -72,6 +73,10 @@ jobs:
       - name: What Pi and OpenCode are made to ask about
         if: runner.os == 'Linux'
         run: node checks/add-ons.mjs
+      # The rest are taken out on Windows (browser-checks.yml).
+      - name: Each fix Windows has no check for, taken out, fails its check
+        if: runner.os == 'Linux'
+        run: node checks/gate.mjs breaks
       - name: Release build
         run: cargo build --release --all-targets --locked
       # Downloads the pinned package from Microsoft's Windows Terminal
@@ -137,10 +142,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - name: Use the current stable Rust
-        run: |
-          rustup toolchain install stable --profile minimal --no-self-update
-          rustup default stable
+      - name: The Rust that rust-toolchain.toml names
+        run: rustup toolchain install --no-self-update
       - name: Release build
         run: cargo build --release --locked
       - name: Microsoft's pseudo-terminal files, checked

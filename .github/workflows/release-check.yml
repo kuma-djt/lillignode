@@ -1,0 +1,54 @@
+# After a release is published: is it there, whole and installable for a stranger? Nothing here is
+# signed in, and nothing is changed; a failed run is the report. It can also be started by hand, and
+# then looks at the latest release.
+name: Release check
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  files:
+    name: The published files, as a stranger gets them
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: bash scripts/check-published-release.sh
+
+  install:
+    name: The one-line installer (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, macos-15-intel]
+    steps:
+      - name: Install on Windows, and start it
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          Invoke-RestMethod https://lillignode.com/install.ps1 | Invoke-Expression
+          $env:LILLIGNODE_STATE_DIR = Join-Path $env:RUNNER_TEMP 'state'
+          & (Join-Path $env:LOCALAPPDATA 'Lillignode\lillignode.exe') --version | Tee-Object said.txt
+      - name: Install on a Mac, and start it
+        if: runner.os == 'macOS'
+        run: |
+          set -o pipefail
+          curl -fsSL https://lillignode.com/install.sh | sh
+          LILLIGNODE_STATE_DIR="$RUNNER_TEMP/state" "$HOME/.local/bin/lillignode" --version | tee said.txt
+      - name: It is the version just published
+        shell: bash
+        run: |
+          latest=$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/kuma-djt/lillignode/releases/latest)
+          echo "latest release: ${latest##*/}"
+          tr -d '\r' < said.txt | grep -qwF "${latest##*/v}"

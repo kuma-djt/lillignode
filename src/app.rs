@@ -1186,6 +1186,9 @@ impl<B: AgentBackend> App<B> {
             "crew-pause" | "crew-resume" => {
                 self.engine.crew_hold(handed.to.trim(), handed.action == "crew-pause")
             }
+            "approve-all" | "start-one" if !self.config.page_can_start => {
+                return (TypedOutcome::Refused, "This page cannot start agents. Nothing was started.".into());
+            }
             "choose" | "accept" | "send-back" | "approve-all" | "start-one" | "not-now" | "keep-going"
             | "stop" | "tell" => self.engine.card_reply(
                 &handed.id,
@@ -5311,6 +5314,34 @@ mod tests {
         app.on_key(press(KeyCode::Enter));
         assert!(app.notice.as_deref().unwrap_or_default().contains("Not renamed"), "{:?}", app.notice);
         assert_eq!(app.engine.ws.entries()[0].name(), "other");
+    }
+
+    /// With `page_can_start` off, a card on the page starts no agent either; the rest of the card's
+    /// answers are the engine's to judge.
+    #[test]
+    fn a_card_starts_no_agent_from_a_page_that_may_not_start_any() {
+        let (mut app, _sent) = app_with_agent();
+        let mut press = |can_start, action: &str| {
+            app.config.page_can_start = can_start;
+            app.handed_from_page(&crate::page::Handed {
+                action: action.into(),
+                id: "x".into(),
+                check: "x".into(),
+                to: String::new(),
+                from: String::new(),
+                words: String::new(),
+                choice: None,
+                asked: std::time::Instant::now(),
+                answer: std::sync::mpsc::channel().0,
+            })
+        };
+        for action in ["approve-all", "start-one"] {
+            let (outcome, words) = press(false, action);
+            assert_eq!(outcome, TypedOutcome::Refused);
+            assert_eq!(words, "This page cannot start agents. Nothing was started.");
+            assert!(!press(true, action).1.contains("cannot start agents"), "judged by the engine");
+        }
+        assert!(!press(false, "not-now").1.contains("cannot start agents"));
     }
 
     #[test]

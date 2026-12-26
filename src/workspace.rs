@@ -134,6 +134,11 @@ impl Entry {
         self.saved.other.get(INSTRUCTIONS).and_then(|v| v.as_str()).filter(|w| !w.trim().is_empty())
     }
 
+    /// The first message kept with it because it had not been sent yet.
+    pub fn first_message(&self) -> Option<&str> {
+        self.saved.other.get(FIRST_MESSAGE).and_then(|v| v.as_str())
+    }
+
     /// True for an agent Lillignode refused to start because of what its
     /// saved entry holds. Starting it again reads the same entry, so the
     /// key for that is not offered.
@@ -482,6 +487,12 @@ pub const HELPER_OF: &str = "helper_of";
 const ASK_FIRST: &str = "ask_first";
 /// Where the record keeps an agent's standing instructions.
 pub const INSTRUCTIONS: &str = "instructions";
+/// Where the record keeps the names a running agent had before, oldest
+/// first, until it is started again.
+const WAS_CALLED: &str = "was_called";
+/// Where the record keeps a first message that waits for its agent to be
+/// ready, until it is sent.
+const FIRST_MESSAGE: &str = "first_message";
 /// The longest standing instructions may be, in characters.
 pub const INSTRUCTIONS_MAX: usize = 4000;
 /// Where the record keeps when its program was last started (seconds since
@@ -592,9 +603,10 @@ pub struct Workspace<B: AgentBackend> {
     /// it, and a card is tied while its mark is its seat's. A mark proves
     /// nothing on its own; the key stays where the agent was started.
     seat_marks: std::collections::HashMap<String, String>,
-    /// Names agents had before they were renamed in this run, newest last:
-    /// (agent, old label, old name). A running agent's connector keeps the
-    /// name it was started under until the agent is started again.
+    /// Names agents had before they were renamed, newest last: (agent, old
+    /// label, old name). A running agent's connector keeps the name it was
+    /// started under until the agent is started again, so the names go with
+    /// its saved record (`WAS_CALLED`) and come back with it if it kept running.
     former: Vec<(AgentKey, String, String)>,
     /// In window mode, this window's key desk (see `seat_key`), each seat's
     /// key for its current launch, given only to that seat's connector, and
@@ -780,8 +792,12 @@ impl<B: AgentBackend> Workspace<B> {
                 Reader::CodexSessions | Reader::GrokLog | Reader::AntigravityTranscript | Reader::KimiRecord
             )
         );
-        if dated && started.as_ref().is_ok_and(|id| !self.backend.was_running(*id)) {
-            saved.other.insert(STARTED_AT.into(), at.into());
+        if started.as_ref().is_ok_and(|id| !self.backend.was_running(*id)) {
+            // Its connector starts under the name it has now.
+            saved.other.remove(WAS_CALLED);
+            if dated {
+                saved.other.insert(STARTED_AT.into(), at.into());
+            }
         }
         started
     }
@@ -1200,17 +1216,37 @@ impl<B: AgentBackend> Workspace<B> {
         }
         let entry = self.entries.iter_mut().find(|e| e.key == agent).expect("found above");
         entry.saved.name = new.to_string();
-        let new_label = entry.label();
-        // A card its connector proves under the old name is tied to it under the new one too.
-        if let Some(mark) = self.seat_marks.get(&old_label).cloned() {
-            self.seat_marks.insert(new_label.clone(), mark);
+        let was = entry.saved.other.entry(WAS_CALLED).or_insert_with(|| serde_json::json!([]));
+        if let Some(names) = was.as_array_mut() {
+            names.push(old_name.clone().into());
         }
+        let new_label = entry.label();
+        self.tie_as(&old_label, &new_label);
         if let Some(ready) = self.key_waits.remove(&old_label) {
             self.key_waits.insert(new_label.clone(), ready);
         }
         self.backend.renamed(&old_label, &new_label);
         self.former.push((agent, old_label.clone(), old_name.clone()));
         Ok((old_label, old_name))
+    }
+
+    /// A card tied to one label of an agent is tied to its other one too: its
+    /// connector proves cards under the name it was started with.
+    fn tie_as(&mut self, one: &str, other: &str) {
+        if let Some(mark) = self.seat_marks.get(one).cloned() {
+            self.seat_marks.insert(other.to_string(), mark);
+        }
+    }
+
+    /// The names an agent given back still running had before: its connector
+    /// goes by one of them still.
+    fn take_back_names(&mut self, entry: &Entry) {
+        let names = entry.saved.other.get(WAS_CALLED).and_then(|v| v.as_array()).cloned().unwrap_or_default();
+        for name in names.iter().filter_map(|n| n.as_str()).map(printable) {
+            let label = format!("{name} ({})", entry.folder_name());
+            self.tie_as(&entry.label(), &label);
+            self.former.push((entry.key, label, name));
+        }
     }
 
     /// Whether an open agent but `not` had this name before, in a folder shown
@@ -1267,6 +1303,24 @@ impl<B: AgentBackend> Workspace<B> {
                 .insert(INSTRUCTIONS.into(), serde_json::Value::String(words.trim().to_string()));
         }
         Ok(())
+    }
+
+    /// Keeps with each agent's saved record the first message that waits for
+    /// it, by agent, and no other. True when a record changed.
+    pub fn keep_first_messages(&mut self, waiting: &[(AgentKey, &str)]) -> bool {
+        let mut changed = false;
+        for e in &mut self.entries {
+            let words = waiting.iter().find(|(a, _)| *a == e.key).map(|(_, w)| *w);
+            if e.first_message() == words {
+                continue;
+            }
+            match words {
+                Some(w) => e.saved.other.insert(FIRST_MESSAGE.into(), w.into()),
+                None => e.saved.other.remove(FIRST_MESSAGE),
+            };
+            changed = true;
+        }
+        changed
     }
 
     /// Marks an agent as a helper of another, by that one's name, or as no
@@ -1471,6 +1525,9 @@ impl<B: AgentBackend> Workspace<B> {
                     let still_running = entry.id.is_some_and(|id| self.backend.was_running(id)) || reattached;
                     report.restored.push(Restored { label: entry.label(), continuing, still_running })
                 }
+            }
+            if entry.id.is_some_and(|id| self.backend.was_running(id)) {
+                self.take_back_names(&entry);
             }
             self.entries.push(entry);
         }
@@ -2158,6 +2215,71 @@ mod tests {
         fn back_options(&self, _: AgentId) -> Option<&[String]> {
             Some(&self.0)
         }
+    }
+
+    /// A background host: it gives each seat the same mark, and gives back
+    /// what is asked for where `back`.
+    struct Host {
+        back: bool,
+    }
+
+    impl AgentBackend for Host {
+        fn start(&mut self, _: &AgentSpec, _: Size) -> Result<AgentId, StartError> {
+            Ok(AgentId(1))
+        }
+        fn send(&mut self, _: AgentId, _: &[u8]) -> std::io::Result<()> {
+            Ok(())
+        }
+        fn resize(&mut self, _: AgentId, _: Size) {}
+        fn close(&mut self, _: AgentId) {}
+        fn was_running(&self, _: AgentId) -> bool {
+            self.back
+        }
+        fn keeps_running(&self) -> bool {
+            true
+        }
+        fn ticket(&mut self, _: &str, _: &str, _: &Path) -> crate::seat_key::HostTicket {
+            crate::seat_key::HostTicket::Given {
+                pipe: "pipe".into(),
+                ticket: "ticket".into(),
+                mark: "mark".into(),
+                asks: !self.back,
+            }
+        }
+    }
+
+    /// Renamed, then left running at a quit: its connector still signs under
+    /// the old name, so that name is still tied to it, still reaches it, and
+    /// is still refused to another. Started anew, the old name is let go.
+    #[test]
+    fn a_renamed_agent_kept_running_is_still_known_by_its_old_name_after_a_quit() {
+        let kit = crate::Scratch::new("lg-was-called");
+        let open = |back: bool, from: SavedWorkspace| {
+            let mut ws = Workspace::new(Host { back }, SIZE);
+            ws.attach_kit("lillignode".into(), kit.to_path_buf());
+            ws.restore(from);
+            ws
+        };
+        let mut first = open(false, saved(vec![agent("claude", "api")], None));
+        let old = first.entries()[0].name();
+        let old_label = first.entries()[0].label();
+        first.rename(first.entries()[0].key(), "planner").unwrap();
+        first.rename(first.entries()[0].key(), "lead dev").unwrap();
+
+        let back = open(true, first.to_saved());
+        let key = back.entries()[0].key();
+        for seat in [old_label.as_str(), "planner (api)", "lead dev (api)"] {
+            assert!(back.seat_tied(seat, Some("mark")), "{seat}");
+        }
+        assert_eq!(back.renamed_from(&old), Some((key, "lead dev".to_string())));
+        assert!(back.was_called(&old, "api", None));
+        // And after another quit.
+        assert!(open(true, back.to_saved()).seat_tied(&old_label, Some("mark")));
+
+        let anew = open(false, back.to_saved());
+        assert!(anew.seat_tied("lead dev (api)", Some("mark")) && !anew.seat_tied(&old_label, Some("mark")));
+        assert_eq!(anew.renamed_from(&old), None);
+        assert!(!anew.to_saved().agents[0].other.contains_key(WAS_CALLED));
     }
 
     /// An agent given back that was started another way is named, with what

@@ -11,6 +11,7 @@
 //! only while what was written is still there unchanged.
 
 use serde_json::{json, Value};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 /// The most of a skill's file read.
@@ -451,7 +452,7 @@ pub fn copy(
                 .map_err(|e| format!("{} could not be read ({e}). Nothing was copied.", shown(&from)))?;
             files.push((from.strip_prefix(&s.dir).unwrap_or(&from).to_path_buf(), bytes));
         }
-        let receipt = put_new(at, "copy", &s.name, &p.dir, &files)?;
+        let receipt = put_new(at, "copy", &s.name, &p.dir, Some(&s.dir), &files)?;
         Ok(json!({
             "receipt": receipt, "name": s.name, "copied": plan_json(&p), "path": shown(&p.dir.join("SKILL.md")),
         }))
@@ -508,7 +509,7 @@ pub fn make(at: Seat, name: &str, says: &str, everywhere: bool, only_plan: bool)
             card["notes"] = json!(shared.into_iter().chain(trust).collect::<Vec<String>>());
         } else {
             card["receipt"] =
-                put_new(at, "make", name, &dir, &[("SKILL.md".into(), text.into_bytes())])?.into();
+                put_new(at, "make", name, &dir, None, &[("SKILL.md".into(), text.into_bytes())])?.into();
             card["id"] = id_of(&dir).into();
         }
         Ok(card)
@@ -518,11 +519,13 @@ pub fn make(at: Seat, name: &str, says: &str, everywhere: bool, only_plan: bool)
 
 /// Writes a skill's files in a folder of its own, made new, and leaves the
 /// receipt. Where one cannot be written, those that were are taken away.
+/// Copied from `source`, a file that may be run there may be run here too.
 fn put_new(
     at: Seat,
     what: &str,
     name: &str,
     dir: &Path,
+    source: Option<&Path>,
     files: &[(PathBuf, Vec<u8>)],
 ) -> Result<String, String> {
     let (receipt, keep_dir) = receipt_dir(&at.backups()?, name)?;
@@ -534,8 +537,9 @@ fn put_new(
         std::fs::create_dir(dir).map_err(could_not)?;
         for (file, bytes) in files {
             let to = dir.join(file);
+            let from = source.map(|s| s.join(file));
             std::fs::create_dir_all(to.parent().unwrap_or(dir))
-                .and_then(|()| std::fs::write(&to, bytes))
+                .and_then(|()| write_as(&to, bytes, from.as_deref()))
                 .map_err(|e| {
                     format!(
                         "{} could not be written ({e}). What was written was taken away again.",
@@ -552,6 +556,21 @@ fn put_new(
         return Err(why);
     }
     Ok(receipt)
+}
+
+/// Writes a new file, with the permissions `from` has where that is given
+/// and the system has such permissions (Mac and Linux).
+fn write_as(to: &Path, bytes: &[u8], from: Option<&Path>) -> std::io::Result<()> {
+    let mut open = std::fs::OpenOptions::new();
+    open.write(true).create_new(true);
+    #[cfg(unix)]
+    if let Some(from) = from {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        open.mode(std::fs::metadata(from)?.permissions().mode() & 0o777);
+    }
+    #[cfg(not(unix))]
+    let _ = from;
+    open.open(to)?.write_all(bytes)
 }
 
 /// Takes a copy's files away, each only if it is still what was written,
@@ -853,6 +872,25 @@ pub(crate) mod tests {
         assert_eq!(undo(here, &receipt)["undone"], "copy");
         assert!(!copied.exists(), "the copy is taken away whole");
         assert!(dir.join("SKILL.md").is_file(), "the first is untouched");
+    }
+
+    /// A copied skill's script may still be run, and a file that could not be run still cannot.
+    #[cfg(unix)]
+    #[test]
+    fn a_copied_skill_keeps_its_permission_to_run() {
+        use std::os::unix::fs::PermissionsExt;
+        let (project, other_own, keeps) = (temp("p"), temp("o"), temp("k"));
+        let dir = skill(&project.join(".claude").join("skills"), "ship", "Ship.\n");
+        let script = dir.join("run.sh");
+        std::fs::write(&script, "#!/bin/sh\necho ran\n").unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let to = ("Codex", Some(other_own.as_path()));
+        let done = copy(at("Claude Code", &project, None, &keeps), &id_of(&dir), to, (false, None, false));
+        assert!(done["receipt"].is_string(), "{done}");
+        let copied = project.join(".agents").join("skills").join("ship");
+        let mode = |f: &str| std::fs::metadata(copied.join(f)).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode("run.sh"), 0o700);
+        assert_eq!(mode("SKILL.md") & 0o111, 0);
     }
 
     #[test]
