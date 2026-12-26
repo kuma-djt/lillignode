@@ -34,7 +34,9 @@ main{position:relative;display:flex;flex-direction:column;min-width:0;min-height
 .fold{color:var(--muted);font-weight:400;text-align:left}
 .fold svg{flex:none}
 .fold:hover{color:var(--text)}
-.list{flex:1;min-height:0;overflow:hidden auto;scrollbar-width:none}
+/* More above or below shows as a shade at that end, which the list's own ground covers once it is scrolled there. */
+.list{--more:rgba(var(--rgb),.2);flex:1;min-height:0;overflow:hidden auto;background:linear-gradient(var(--deep) 30%,transparent) local,linear-gradient(transparent,var(--deep) 70%) bottom local,linear-gradient(var(--more),transparent),linear-gradient(transparent,var(--more)) bottom;background-size:100% 28px,100% 28px,100% 10px,100% 10px;background-repeat:no-repeat}
+.folded .list{scrollbar-width:none}
 .rail h2{position:relative;height:28px;display:flex;align-items:center;padding-left:var(--s4);font:600 var(--t-sm)/var(--lh-sm) var(--ui);color:var(--muted)}
 .rail h2::after{content:"";position:absolute;left:18px;width:20px;height:1px;background:var(--line2);opacity:0;transition:opacity var(--d-swap) var(--ease)}
 .rail.folded h2::after{opacity:1}
@@ -80,7 +82,7 @@ section+section h2{margin-top:var(--s2)}
 .top .rail{flex-direction:row;align-items:center;width:auto}
 .top main{padding:0 var(--s2) var(--s2)}
 .top .mark{padding:0 var(--s3) 0 20px}
-.top .list{display:flex;align-items:center;height:100%;overflow:auto hidden}
+.top .list{display:flex;align-items:center;height:100%;overflow:auto hidden;scrollbar-width:none;background:none}
 .top .list section{display:flex;align-items:center;flex:none}
 .top .rail h2{height:auto;padding:0 var(--s1) 0 var(--s3);white-space:nowrap}
 .top .rail section+section{margin-left:var(--s2);border-left:1px solid var(--line2)}
@@ -116,13 +118,17 @@ section+section h2{margin-top:var(--s2)}
 .many .pane:not(.front) h1{color:var(--muted)}
 .many .pane.front{box-shadow:var(--depth-1),inset 0 0 0 1px var(--line2)}
 .tools{display:flex;flex:none}
-h1+.tools{margin-left:auto}
+h1+.tools,.state+.tools{margin-left:auto}
 .tool{width:30px;padding:0;display:grid;place-items:center}
 .pane h1+.where{flex:0 1 auto}
 @container (max-width:560px){.pane .model,.pane .where{display:none}.pane .tools{margin-left:auto}}
+/* Narrow, a pane keeps its buttons: its sign says how it stands without the word, and a long name is cut. */
+@container (max-width:400px){.pane header{gap:var(--s2)}.pane header .needs{padding:0 var(--s1)}.state .word{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}}
+@container (max-width:220px){header:not(.strip) .grip,.tools .tool:not(:last-child){display:none}}
 /* ---------- the plan ---------- */
 .gone{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
-.pane header .needs{color:var(--orange)}
+.pane header:has(.needs) h1{flex:none}
+.pane header .needs{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--orange)}
 .plan{flex:1;min-height:0;overflow:auto;padding:0 var(--s2) var(--s4);overflow-wrap:anywhere}
 .plan section{padding:var(--s4);border-radius:var(--r-md);background:var(--surface-2)}
 .plan section+section{margin-top:var(--s2)}
@@ -167,7 +173,8 @@ h1+.tools{margin-left:auto}
 .pane header{display:flex;align-items:center;gap:var(--s3);height:48px;flex:none;padding:0 var(--s2) 0 var(--s1);white-space:nowrap;cursor:grab;touch-action:none;user-select:none}
 .grip{display:grid;place-items:center;width:28px;height:32px;color:var(--dim);cursor:grab;border-radius:var(--r-sm)}
 header:hover .grip{color:var(--muted)}
-.pane h1{font:600 var(--t-lg)/var(--lh-md) var(--ui)}
+.pane h1{min-width:0;overflow:hidden;text-overflow:ellipsis;font:600 var(--t-lg)/var(--lh-md) var(--ui)}
+.grip{flex:none}
 .state{display:flex;align-items:center;gap:6px}
 .model{margin-left:auto;font:inherit;cursor:pointer;padding-right:var(--s2);overflow:hidden;text-overflow:ellipsis;min-width:0}
 .where{overflow:hidden;text-overflow:ellipsis;min-width:0}
@@ -210,7 +217,7 @@ header:hover .grip{color:var(--muted)}
 .files{display:flex;flex-wrap:wrap;gap:var(--s1);width:100%;margin:0;padding:0;list-style:none}
 .files li{display:flex;align-items:center;gap:var(--s2);max-width:100%;height:30px;padding-left:var(--s3);border-radius:var(--r-sm);background:var(--sel);white-space:nowrap}
 .files li>span:first-child{overflow:hidden;text-overflow:ellipsis}
-.files .late{opacity:.6}
+.files .late{color:var(--muted)}
 .files .bad{box-shadow:inset 0 0 0 1px var(--muted)}
 .files button{display:grid;place-items:center;width:30px;height:30px;color:var(--muted)}
 .files button:hover{color:var(--text)}
@@ -359,7 +366,7 @@ button.thing-of:hover b,button.thing-of:hover .path{color:var(--copper)}
 .skill form{display:grid;gap:var(--s4)}
 .text,.diff,.window pre{margin-top:var(--s2);padding:var(--s3);overflow:auto;border-radius:var(--r-sm);background:var(--deep);font:var(--t-sm)/20px var(--mono);white-space:pre-wrap}
 .diff{max-height:340px;margin:0}
-.text i,.diff i{display:inline-block;width:3ch;margin-right:var(--s3);font-style:normal;text-align:right;color:var(--dim);user-select:none}
+.text i,.diff i{display:inline-block;width:3ch;margin-right:var(--s3);font-style:normal;text-align:right;color:var(--muted);user-select:none}
 .diff b{display:inline-block;width:2ch}
 .diff span{color:var(--muted)}
 .diff .add{color:var(--text);background:rgba(var(--rgb),.08)}
@@ -424,6 +431,11 @@ section:has(>.looks){margin-bottom:var(--s6)}
 .look-chat .pane .box{padding:var(--s3);box-shadow:inset 0 0 0 1px var(--line2)}
 .look-chat .pane .box:focus-within{box-shadow:inset 0 0 0 1.5px var(--focus)}
 
+@media (max-width:1000px){
+  .setup-body.two{grid-template-columns:minmax(0,1fr)}
+  .setup-body.two .things{display:none}
+  .skill{border:0}
+}
 /* A phone has room for one pane: the one in front. */
 @media (max-width:767px){
   .app:not(.top){--rail:56px}
@@ -431,9 +443,6 @@ section:has(>.looks){margin-bottom:var(--s6)}
   .rail h2::after{opacity:1}
   .many .pane:not(.front),.many .room:not(.front){display:none}
   .pane,.room{inset:4px!important;width:auto!important;height:auto!important}
-  .setup-body.two{grid-template-columns:minmax(0,1fr)}
-  .setup-body.two .things{display:none}
-  .skill{border:0}
   .things,.skill{padding-inline:var(--s4)}
   .pane header{cursor:default;padding-left:var(--s4)}
 }

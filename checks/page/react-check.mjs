@@ -531,6 +531,34 @@ const checks = {
     await p.context().close();
     return [over <= 0 && plans === "Plan" && agent_ === "checkout", `wider than the phone by ${over}; the button shows ${plans}, an agent chosen from there shows ${agent_}`];
   },
+  // At every width each pane's buttons are inside it, the plan keeps whole words, and the names left out of the list
+  // are shown to be there. Set up with a skill open has one of them at a time where there is no room for both.
+  async narrow() {
+    const got = {}, cut = (p) => p.evaluate(() => [...document.querySelectorAll(".pane header button, .pane header h1")].filter((b) => { const r = b.getBoundingClientRect(), q = b.closest(".pane").getBoundingClientRect(); return r.width < 8 || r.left < q.left || r.right > q.right; }).map((b) => (b.getAttribute("aria-label") || b.className || "a name") + " in " + b.closest(".pane").querySelector("h1").textContent));
+    for (const [width, height] of [[820, 1180], [1024, 640], [1280, 800], [1440, 900], [1920, 1080]]) {
+      const p = await open({ width, height }); await ready(p); const one = await cut(p);
+      const many = async () => { for (const name of ["log", "checkout"]) { await p.locator('.pane.front [aria-label="Make room beside it"]').click(); await row(p, name).click(); await settled(p); } };
+      await many();
+      got[width] = [...one, ...await cut(p)];
+      if (width === 1280) await shot(p, "narrow-three");
+      if (width === 820) {
+        got.plan = await p.evaluate(() => [...document.querySelectorAll(".pane")].find((x) => x.querySelector("h1").textContent === "Plan").getBoundingClientRect().width);
+        await shot(p, "narrow-tablet");
+        await p.click('.foot [aria-label="Set up"]'); await p.click('[role=tab]:has-text("Codex")'); await p.click('[aria-label="Open tidy"]', { timeout: 15000 }); await p.locator(".skill .path").first().waitFor();
+        got.skill = (await box(p, ".skill")).width > 500 && !await p.locator(".things").isVisible(); await shot(p, "narrow-skill");
+        // Read against its ground: 4.5 to 1 is the least for text of this size.
+        got.numbers = await p.locator(".skill .text i").first().evaluate((e) => { const light = (l) => l.map((v) => v / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((s, v, i) => s + v * [0.2126, 0.7152, 0.0722][i], 0.05);
+          const rgba = (c) => c.match(/[\d.]+/g).map(Number), under = rgba(getComputedStyle(e.closest(".text")).backgroundColor), [r, g, b, a = 1] = rgba(getComputedStyle(e).color); return light([r, g, b].map((v, i) => v * a + under[i] * (1 - a))) / light(under.slice(0, 3)); });
+      }
+      if (height === 640) {
+        // The strip beside the rows is bare, so only the shade can change it.
+        const end = async (to) => { await p.locator(".list").evaluate((e, y) => { e.scrollTop = y ? e.scrollHeight : 0; }, to); const b = await box(p, ".list"); return (await p.screenshot({ clip: { x: b.x + 1, y: b.y + b.height - 6, width: 4, height: 6 } })).toString("base64"); };
+        got.more = await p.locator(".list").evaluate((e) => e.scrollHeight > e.clientHeight + 20) && await end(0) !== await end(1);
+      }
+      await p.context().close();
+    }
+    return [[820, 1024, 1280, 1440, 1920].every((w) => !got[w].length) && got.plan >= 250 && got.skill && got.numbers >= 4.5 && got.more, JSON.stringify(got)];
+  },
   // What stands over the panes has a way out in view at every width, and Escape is one too. The keyboard goes back to
   // the button that opened it. Words typed there and not kept hold Escape back.
   async ways() {

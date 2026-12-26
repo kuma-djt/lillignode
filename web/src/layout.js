@@ -69,10 +69,10 @@ export const close = (tree, pane) => edit(tree, pane, () => null);
 export const showIn = (tree, pane, agent) => edit(tree, pane, (l) => ({ ...l, agent }));
 // The same panes, for agents whose id changed: `now` gives each new id by its old one.
 export const renamed = (tree, now) => leaves(tree).reduce((t, l) => (now.has(l.agent) ? showIn(t, l.pane, now.get(l.agent)) : t), tree);
-// Free room to the right of a pane, or the free room there already is.
-export function makeRoom(tree, pane) {
+// Free room at a side of a pane, or the free room there already is.
+export function makeRoom(tree, pane, side) {
   const free = leaves(tree).find((l) => l.agent === null), room = { pane: unused(tree), agent: null };
-  return free ? { tree, pane: free.pane } : { tree: edit(tree, pane, (l) => beside(l, "right", room)), pane: room.pane };
+  return free ? { tree, pane: free.pane } : { tree: edit(tree, pane, (l) => beside(l, side, room)), pane: room.pane };
 }
 
 // The pane that `what` ({pane} or {agent}) already has.
@@ -104,17 +104,18 @@ export function setShare(t, path, share) {
   return path ? { ...t, [path[0]]: setShare(t[path[0]], path.slice(1), share) } : { ...t, share };
 }
 
-// Every pane's and every divider's box, as parts of the work area. With the plan folded, `area` is the work area's
-// size: the plan is a strip along its side of the split, always as wide, and has no divider.
-const STRIP = 56;
-export function boxes(t, area, box = { x: 0, y: 0, w: 1, h: 1 }, path = "") {
+// Every pane's and every divider's box, as parts of the work area, whose size is `area`. With the plan folded it is
+// a strip along its side of the split, always as wide, and has no divider. Open, it is never too narrow to read.
+const STRIP = 56, PLAN_WIDE = 264;
+export function boxes(t, area, fold, box = { x: 0, y: 0, w: 1, h: 1 }, path = "") {
   if (t.pane) return { panes: [{ ...t, box }], dividers: [] };
-  const row = t.dir === "row", folded = area && [t.a, t.b].find((l) => l.agent === PLAN);
-  const strip = folded && Math.min(0.5, STRIP / (row ? area.w * box.w : area.h * box.h)), share = !folded ? t.share : folded === t.a ? strip : 1 - strip;
+  const row = t.dir === "row", plan = area && [t.a, t.b].find((l) => l.agent === PLAN), folded = plan && fold;
+  const own = plan && (plan === t.a ? t.share : 1 - t.share), wide = plan && Math.min(0.5, (folded ? STRIP : PLAN_WIDE) / (row ? area.w * box.w : area.h * box.h));
+  const part = folded ? wide : plan && row ? Math.max(own, wide) : own, share = !plan ? t.share : plan === t.a ? part : 1 - part;
   const w = row ? box.w * share : box.w, h = row ? box.h : box.h * share;
-  const a = boxes(t.a, area, { ...box, w, h }, path + "a");
-  const b = boxes(t.b, area, row ? { ...box, x: box.x + w, w: box.w - w } : { ...box, y: box.y + h, h: box.h - h }, path + "b");
-  return { panes: [...a.panes, ...b.panes], dividers: [...(folded ? [] : [{ path, dir: t.dir, share: t.share, box }]), ...a.dividers, ...b.dividers] };
+  const a = boxes(t.a, area, fold, { ...box, w, h }, path + "a");
+  const b = boxes(t.b, area, fold, row ? { ...box, x: box.x + w, w: box.w - w } : { ...box, y: box.y + h, h: box.h - h }, path + "b");
+  return { panes: [...a.panes, ...b.panes], dividers: [...(folded ? [] : [{ path, dir: t.dir, share, box }]), ...a.dividers, ...b.dividers] };
 }
 // The half of a box at one side, or all of it.
 export const half = ({ x, y, w, h }, side) => ({

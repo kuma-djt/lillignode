@@ -66,7 +66,7 @@ function Account({ row, plan, children }) {
       {plan && (plan.known ? <>
         {plan.windows.map((w) => <div key={w.name} className="limit"><span>{w.name}</span><span className="bar-of" role="img" aria-label={Math.round(w.left_percent) + "% left"}><i style={{ width: w.used_percent + "%" }} /></span><span><b>{Math.round(w.left_percent)}%</b> left{w.resets_at ? <span className="quiet">{w.resets_at < Date.now() ? ", reset passed" : ", resets " + when(w.resets_at)}</span> : null}</span></div>)}
         <p className="quiet">As of {when(plan.as_of)}.{Date.now() - plan.as_of > OLD && " It writes a newer report as it works."}</p>
-      </> : <p className="quiet">What is left on its plan is unknown. {plan.why}</p>)}
+      </> : <p className="quiet">What is left on its plan is unknown. {plan.why.replace(/[^.]$/, "$&.")}</p>)}
     </section>
   );
 }
@@ -155,7 +155,7 @@ function Lists({ hub, kind, agents, find, setFind, opened, shows }) {
         <section key={id} aria-label={title}>
           <h2>{title} <span>{words ? shown.length + " of " + things.length : things.length || ""}</span>{id === "skills" && kindNamed(kind).makes_skills && <button type="button" className="btn sec" onClick={() => shows(agents[0].key, "new")}>New skill</button>}</h2>
           <ul>{(words || whole.includes(id) ? shown : shown.slice(0, FEW)).map(({ i, who }) => {
-            const said = <><span className="top-line"><b>{i.name}</b>{who.length < of && <span className="quiet">{who.map((a) => a.name).join(", ")}</span>}{i.tag && <span className="tag">{i.tag}</span>}{i.waits_for_trust && <span className="tag" title="It is on disk, and its program runs it only once you say so there">Waits for your trust</span>}{i.off && <span className="tag">Off</span>}</span>{i.what && <span className="quiet path">{i.what}</span>}</>;
+            const said = <><span className="top-line"><b>{i.name}</b>{who.length < of && <span className="quiet">{who.map((a) => a.name).join(", ")}</span>}{i.tag && <span className="tag">{i.tag}</span>}{i.waits_for_trust && <span className="tag" title="It is on disk, and its program runs it only once you say so there">Waits for your trust</span>}{i.off && <span className="tag">Off</span>}</span>{i.what && <span className="quiet path" title={i.what}>{i.waits_for_trust ? i.what.replace(/^waits for your approval \u00b7 /, "") : i.what}</span>}</>;
             return i.id ? <li key={i.id} className={"thing" + (opened && opened.id === i.id ? " on" : "")}><button type="button" className="thing-of" aria-label={"Open " + i.name} onClick={() => shows(who[0].key, i.id, "read")}>{said}</button><Flip name={i.name} off={i.off} press={() => shows(who[0].key, i.id, "switch")} /></li>
               : <li key={i.name + i.whose + i.what} className="thing"><span className="thing-of">{said}</span></li>;
           })}</ul>

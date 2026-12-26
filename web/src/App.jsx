@@ -133,8 +133,8 @@ export function App({ source }) {
   const lone = agentPanes(layout.tree), inFront = agents.find((a) => a.front) || agents[0];
   const stand = lone.length === 1 && !byId.has(lone[0].agent) && inFront ? idOf(inFront) : null;
   const tree = useMemo(() => (stand ? showIn(layout.tree, lone[0].pane, stand) : layout.tree), [layout.tree, stand]);
-  const strip = layout.planFolded && !PHONE.matches ? size : null;
-  const { panes, dividers } = useMemo(() => boxes(tree, strip), [tree, strip]);
+  const strip = !!layout.planFolded && !PHONE.matches;
+  const { panes, dividers } = useMemo(() => boxes(tree, size, strip), [tree, size, strip]);
   const steps = useMemo(() => (state ? progress(state) : []), [state]);
   const cards = useRef({});
   cards.current = useMemo(() => (state ? kept(cards.current, waiting(state)) : {}), [state]);
@@ -284,7 +284,8 @@ export function App({ source }) {
     return () => removeEventListener("keydown", key);
   }, [layer, !agents.length, leave]);
   const does = useMemo(() => ({
-    room: (pane) => { const made = makeRoom(now.current.tree, pane); setFront(made.pane); change({ tree: made.tree }); },
+    // To its right, or under it where two beside each other would be too narrow.
+    room: (pane) => { const made = makeRoom(now.current.tree, pane, els.current.get(pane).offsetWidth < 2 * LEAST_WIDE ? "bottom" : "right"); setFront(made.pane); change({ tree: made.tree }); },
     fill: (pane) => change({ tree: leaves(now.current.tree).find((l) => l.pane === pane) }),
     close: (pane) => change({ tree: close(now.current.tree, pane) }),
   }), [change]);
@@ -349,8 +350,8 @@ export function App({ source }) {
   const zone = useMemo(() => {
     if (!to || !drag) return null;
     const done = put(tree, drag, ...placeOf(to));
-    return boxes(done.tree, strip).panes.find((p) => p.pane === done.pane).box;
-  }, [tree, drag, to, strip]);
+    return boxes(done.tree, size, strip).panes.find((p) => p.pane === done.pane).box;
+  }, [tree, drag, to, size, strip]);
 
   const nameOf = (id) => { const p = panes.find((x) => x.pane === id), a = p && byId.get(p.agent); return a ? a.name : p && p.agent === PLAN ? "the plan" : p && isMod(p.agent) ? "the mod" : "the free room"; };
   const say = (id) => { const [pane, side] = placeOf(id); return side === "fill" ? "the place of " + nameOf(pane) : WORDS[side] + (pane ? " of " + nameOf(pane) : " of the window"); };
@@ -393,7 +394,7 @@ export function App({ source }) {
               if (id === PLAN) {
                 return (
                   <Held key={pane} pane={pane} box={box} front={pane === at.pane} keep={keep} focus={focus} locked={layout.locked}>
-                    {(handle) => state && <Plan state={state} plan={steps} choose={show} hand={source.hand} handle={handle} lost={lostAt !== null} folded={!!strip} fold={foldPlan}
+                    {(handle) => state && <Plan state={state} plan={steps} choose={show} hand={source.hand} handle={handle} lost={lostAt !== null} folded={strip} fold={foldPlan}
                       tools={<><Tool label="Fold the plan" d="M4 8h8" onClick={foldPlan} /><Tool label="Close the plan" d="M4 4l8 8M12 4l-8 8" onClick={plan} /></>} />}
                   </Held>
                 );

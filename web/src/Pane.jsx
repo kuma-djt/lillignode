@@ -69,6 +69,7 @@ export const Pane = memo(({ agent, cards, canHand, told, back, screen, canType, 
   const [heard, setHeard] = useState(null);
   const [editing, setEditing] = useState(false);
   const amiss = wrong(told, agent, back), state = stateOf(agent), perUse = /^API |api.?key/i.test(agent.plan || "");
+  const runs = [agent.vendor && agent.kind_name, agent.model && modelWord(agent, false), perUse && "billed per use"].filter(Boolean).join(", ");
   const act = async (what) => {
     setBusy(true);
     const answer = await source.send(agent.key, what);
@@ -88,8 +89,8 @@ export const Pane = memo(({ agent, cards, canHand, told, back, screen, canType, 
         <Grip handle={handle} label={"Move " + agent.name + "'s pane"} />
         <h1>{agent.name}</h1>
         <span className="quiet where">{agent.folder}</span>
-        <span className="state"><Drawn className="sign" svg={SIGN[state]} />{WORD[state]}</span>
-        <button type="button" className="quiet model" title={perUse ? "Signed in with a key: every turn is charged, not covered by a plan" : "Its model, skills and tools"} onClick={() => setUp(agent.kind_name)}>{[agent.vendor && agent.kind_name, agent.model && modelWord(agent, false), perUse && "billed per use"].filter(Boolean).join(", ")}</button>
+        <span className="state"><Drawn className="sign" svg={SIGN[state]} /><span className="word">{WORD[state]}</span></span>
+        {runs && <button type="button" className="quiet model" title={perUse ? "Signed in with a key: every turn is charged, not covered by a plan" : "Its model, skills and tools"} onClick={() => setUp(agent.kind_name)}>{runs}</button>}
         <span className="tools">
           {canType && <Tool label={"Edit " + agent.name} d="M10.5 3l2.5 2.5L5.5 13H3v-2.5z" onClick={() => setEditing(!editing)} />}
           {canSplit && <Tool label="Make room beside it" d="M2 3h12v10H2zM8 3v10" onClick={() => does.room(pane)} />}
