@@ -449,6 +449,7 @@ section:has(>.looks){margin-bottom:var(--s6)}
   .many .pane:not(.front),.many .room:not(.front){display:none}
   .pane,.room{inset:4px!important;width:auto!important;height:auto!important}
   .things,.skill{padding-inline:var(--s4)}
-  .saved .top-line{flex-wrap:wrap}
+  .saved .top-line,.kind-tabs{flex-wrap:wrap}
+  .kind-tabs>[aria-expanded]{order:1;flex-basis:100%}
   .pane header{cursor:default;padding-left:var(--s4)}
 }
