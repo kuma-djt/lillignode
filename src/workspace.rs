@@ -1061,7 +1061,8 @@ impl<B: AgentBackend> Workspace<B> {
         self.saved_other.insert(ASK_FIRST.into(), serde_json::json!(all));
     }
 
-    fn ask_first_folders(&self) -> impl Iterator<Item = PathBuf> + '_ {
+    /// Every project where they do.
+    pub fn ask_first_folders(&self) -> impl Iterator<Item = PathBuf> + '_ {
         let all = self.saved_other.get(ASK_FIRST).and_then(|v| v.as_array());
         all.into_iter().flatten().filter_map(|f| f.as_str()).map(PathBuf::from)
     }

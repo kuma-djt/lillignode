@@ -302,5 +302,13 @@
     "with": "if (false) add(",
     "build": "cargo build --release --locked",
     "run": "node checks/page/next-check.mjs target/break keeper"
+  },
+  {
+    "proves": "ask_me_first_outlives_a_quit_and_holds_what_was_held_before_it",
+    "file": "src/engine.rs",
+    "find": ".chain(asked.iter().map(|folder| (folder, &unsaid)))",
+    "with": ".chain(asked.iter().take(0).map(|folder| (folder, &unsaid)))",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib ask_me_first_outlives_a_quit_and_holds_what_was_held_before_it"
   }
 ]
