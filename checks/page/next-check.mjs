@@ -3149,6 +3149,7 @@ await test("onestate: a section one seat cannot read shows Can't read alone, wit
   const seen = {};
   for (const w of [1440, 420]) {
     await hubAt(w, "?tab=Grok%20Build");
+    await until(`!!document.querySelector('[data-section=inv-servers]')`);
     seen[w] = await ev(`(() => { const part = (id) => document.querySelector('[data-section=inv-' + id + ']');
       const over = (x, y) => { const p = x.getBoundingClientRect(), q = y.getBoundingClientRect(); return p.width > 0 && q.width > 0 && p.left < q.right && q.left < p.right && p.top < q.bottom && q.top < p.bottom; };
       const one = (id) => { const s = part(id); if (!s) return null; const st = [...s.querySelectorAll('[data-state]')].map((x) => x.dataset.state);
