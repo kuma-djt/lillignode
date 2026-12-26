@@ -3327,9 +3327,14 @@ impl<B: AgentBackend> Engine<B> {
                     .collect()
             }),
             crew_talk: self.crew.as_ref().map(|crew| {
+                // One where each hand-off waits for the person is told before anything is said there.
+                let unsaid = crate::crew_talk::Talk::new(&crew.bounds);
+                let asked: Vec<_> =
+                    self.ws.ask_first_folders().filter(|f| !crew.talks.contains_key(f)).collect();
                 let mut all: Vec<crate::snapshot::TalkCopy> = crew
                     .talks
                     .iter()
+                    .chain(asked.iter().map(|folder| (folder, &unsaid)))
                     .map(|(folder, t)| crate::snapshot::TalkCopy {
                         folder_shown: crate::agent_settings::shown_path(folder),
                         count: t.count,
@@ -8509,6 +8514,13 @@ mod crew_tests {
         let mut again = Workspace::new(Fake::default(), Size { rows: 24, cols: 80 });
         again.restore(e.ws.to_saved());
         assert!(again.asks_first(&root.join("work")));
+        // Started again, nothing has been said yet: a page is still told that hand-offs wait here.
+        e.crew.as_mut().unwrap().talks.clear();
+        let told = e.copy(SystemTime::now()).crew_talk.unwrap();
+        assert_eq!(
+            told.iter().map(|t| (&t.folder_shown, t.auto)).collect::<Vec<_>>(),
+            [(&work(&root), false)]
+        );
         let _ = std::fs::remove_dir_all(root);
     }
 
