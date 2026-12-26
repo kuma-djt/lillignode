@@ -5,12 +5,14 @@
 //   node checks/gate.mjs rust             one file names the Rust used, by its exact version
 //   node checks/gate.mjs changed <base>   the browser checks added or changed since <base>, as a list
 //   node checks/gate.mjs breaks [name]    each check in breaks.json fails when its fix is taken out
+//   node checks/gate.mjs words <base> [file]  what a pull request says in public: its commits since <base>, and its text
+//   node checks/gate.mjs release          the version in Cargo.toml is new, and has its release notes
 //
 // waits.json and breaks.json sit beside this file.
 
 import { execSync, spawnSync } from "node:child_process";
-import { readFileSync, readdirSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const HERE = dirname(fileURLToPath(import.meta.url));
@@ -109,8 +111,47 @@ function breaks(only) {
   return wrong;
 }
 
-const [what, arg] = process.argv.slice(2);
-if (what === "changed") { console.log(changed(arg).join(",")); process.exit(0); }
-const wrong = what === "waits" ? waits() : what === "stale" ? stale() : what === "rust" ? rust() : what === "breaks" ? breaks(arg) : [`not a part of the gate: ${what}`];
-for (const line of wrong) console.error(line);
-process.exit(wrong.length ? 1 : 0);
+// Commit messages and a pull request's text are public and kept for good. Every commit is signed off
+// (CONTRIBUTING.md), and none of it holds a link to a private chat or a path on the machine it was made on.
+export function wordsWrong(commits, text) {
+  const wrong = [];
+  for (const { id, message } of commits) {
+    if (!/^Signed-off-by: .+ <.+@.+>$/m.test(message)) wrong.push(`commit ${id} is not signed off. "git commit -s" does it.`);
+  }
+  for (const [where, said] of [...commits.map((c) => [`commit ${c.id}`, c.message]), ["the pull request's text", text]]) {
+    for (const [found] of said.matchAll(/claude\.ai\/(?:code|chat)\/\S+|\b[A-Za-z]:\\Users\\\S+|\/home\/user\/\S*|\/mnt\/\S+/g)) wrong.push(`${where} holds "${found}", which is not for the public.`);
+  }
+  return wrong;
+}
+
+function words(base, file) {
+  const log = execSync(`git log --format=%h%x00%B%x01 ${base}..HEAD`, { cwd: ROOT, encoding: "utf8" });
+  const commits = log.split("\x01").map((c) => c.trim()).filter(Boolean).map((c) => { const [id, message] = c.split("\0"); return { id, message }; });
+  return wordsWrong(commits, file ? readFileSync(file, "utf8") : "");
+}
+
+// A version is published once. Its tag is made when the owner presses Publish, so a version with a tag
+// is out, and a change to main under it would never reach anyone.
+export function releaseWrong(version, tags, notes) {
+  if (!/^\d+\.\d+\.\d+$/.test(version || "")) return ["Cargo.toml names no version such as 0.5.1."];
+  if (tags.includes("v" + version)) return [`${version} is already published. Give Cargo.toml the next version.`];
+  if (!notes?.trim()) return [`docs/releases/${version}.md is missing: the notes for this release.`];
+  if (/\[FILL|\bTBD\b/i.test(notes)) return [`docs/releases/${version}.md still has a blank to fill in.`];
+  return [];
+}
+
+function release() {
+  const version = /^version = "(.*)"/m.exec(read("Cargo.toml"))?.[1], file = `docs/releases/${version}.md`;
+  const tags = execSync("git tag", { cwd: ROOT, encoding: "utf8" }).split(/\r?\n/);
+  return releaseWrong(version, tags, existsSync(join(ROOT, file)) ? read(file) : "");
+}
+
+function main([what, arg, file]) {
+  if (what === "changed") { console.log(changed(arg).join(",")); return 0; }
+  const parts = { waits, stale, rust, breaks, words, release };
+  const wrong = Object.hasOwn(parts, what) ? parts[what](arg, file) : [`not a part of the gate: ${what}`];
+  for (const line of wrong) console.error(line);
+  return wrong.length ? 1 : 0;
+}
+
+if (basename(process.argv[1]) === "gate.mjs") process.exit(main(process.argv.slice(2)));
