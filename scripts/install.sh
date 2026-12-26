@@ -10,7 +10,7 @@
 # agents' settings are left as they are. Lillignode itself connects to
 # nothing on the internet.
 #
-# LILLIGNODE_VERSION=0.4.0 installs that version instead of the latest.
+# LILLIGNODE_VERSION=0.5.0 installs that version instead of the latest.
 # LILLIGNODE_DOWNLOAD_BASE=<address> fetches the files from there instead of
 # the GitHub release (for testing; LILLIGNODE_VERSION is then needed).
 set -eu

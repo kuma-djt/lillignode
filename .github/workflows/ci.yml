@@ -43,10 +43,9 @@ jobs:
       # Pinned to a commit, not a tag, so the code that runs cannot change
       # under the same name. This is actions/checkout v4.4.0.
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
-      - name: Use the current stable Rust
+      - name: The Rust that rust-toolchain.toml names
         run: |
-          rustup toolchain install stable --profile minimal --component clippy,rustfmt --no-self-update
-          rustup default stable
+          rustup toolchain install --no-self-update
           rustc --version
           cargo --version
       - name: Build everything
@@ -55,6 +54,17 @@ jobs:
         run: cargo test --locked
       - name: The tape player's own tests
         run: cargo test --locked --example standin
+      # A fixed wait is a guess at the machine's speed; their count may fall, never rise.
+      - name: No check has gained a fixed wait
+        run: node checks/gate.mjs waits
+      - name: No check names a part of the page that is gone
+        run: node checks/gate.mjs stale
+      - name: One exact version of Rust, named in one place
+        run: node checks/gate.mjs rust
+      # The page's own JavaScript and the checks: nothing unused, nothing named twice.
+      - name: Lint the page's JavaScript and the checks
+        if: runner.os == 'Linux'
+        run: npx --yes eslint@10.17.0 src/*.js checks eslint.config.mjs
       - name: Lint
         run: cargo clippy --all-targets --locked -- -D warnings
       - name: Format
@@ -63,6 +73,10 @@ jobs:
       - name: What Pi and OpenCode are made to ask about
         if: runner.os == 'Linux'
         run: node checks/add-ons.mjs
+      # The rest are taken out on Windows (browser-checks.yml).
+      - name: Each fix Windows has no check for, taken out, fails its check
+        if: runner.os == 'Linux'
+        run: node checks/gate.mjs breaks
       - name: Release build
         run: cargo build --release --all-targets --locked
       # Downloads the pinned package from Microsoft's Windows Terminal
@@ -108,6 +122,18 @@ jobs:
   # The first screen in a real Windows Terminal window at 100, 140 and 180
   # columns, as pictures. Nothing is typed and
   # no agent starts. The pictures are kept with the run.
+  # Every library in the build, against the published security notices and
+  # the licences deny.toml allows. This is cargo-deny-action v2.1.5.
+  libraries:
+    name: Libraries, checked for security notices and licences
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
+
   welcome-pictures:
     name: The first screen in a real Windows Terminal window
     runs-on: windows-2025
@@ -116,10 +142,8 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
-      - name: Use the current stable Rust
-        run: |
-          rustup toolchain install stable --profile minimal --no-self-update
-          rustup default stable
+      - name: The Rust that rust-toolchain.toml names
+        run: rustup toolchain install --no-self-update
       - name: Release build
         run: cargo build --release --locked
       - name: Microsoft's pseudo-terminal files, checked

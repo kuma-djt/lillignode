@@ -1,6 +1,6 @@
 # Contributing to Lillignode
 
-Thank you for looking. Lillignode is at v0.4 and rough, so bug reports are as welcome as code.
+Thank you for looking. Lillignode is at v0.5 and rough, so bug reports are as welcome as code.
 
 ## Before you write code
 
@@ -48,6 +48,8 @@ cargo run --release --example e2e
 If you change `scripts\package-windows.ps1`, also run `scripts\test-package-windows.ps1`.
 
 What these do not prove is listed in [docs/ci-coverage.md](docs/ci-coverage.md). CI runs the build, the unit tests, the lint and the end-to-end check on Windows, Linux and macOS, and the format check on Linux, on every push; the page is also checked in a browser. Run all five yourself before you open a pull request.
+
+In the pull request, name the check behind each thing the change does. [docs/pr-gate.md](docs/pr-gate.md) says how, and what holds a merge.
 
 ## What a change should look like
 

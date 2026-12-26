@@ -1,11 +1,11 @@
 //! A plain download: no settings file. From 0.4 the page and the crew are
 //! on: the page (on this machine only), typing and starting from it, the
 //! agents' tool servers shown read only, hand-offs with your approval, the
-//! connector, and crew talk within 20, 4 and 6, in the new look. What acts
-//! on a Board, starts another program, notifies, reads cost or keeps agents
-//! running after the window closes stays off until asked for.
+//! connector, and crew talk within 20, 4 and 6, in the new look. From 0.5
+//! the hub is on too, with the token counts it shows. What acts on a Board,
+//! starts another program, notifies or keeps agents running after the window closes stays off until asked for.
 
-use lillignode::config::{self, Colors, Config, PageLook};
+use lillignode::config::{self, Colors, Config};
 use lillignode::crew_talk::Bounds;
 
 #[test]
@@ -28,7 +28,8 @@ fn a_plain_download_has_the_page_and_the_crew_on_and_every_outside_program_off()
         assert!(c.handoffs && c.connector, "hand-offs and the connector are on");
         assert!(c.crew_talk, "crew talk is on");
         assert_eq!(c.crew_bounds, Bounds { messages: 20, turns: 4, no_progress: 6 });
-        assert_eq!(c.page_look, PageLook::Next);
+        assert!(c.hub && c.hub_edits, "the hub is on, and can edit skills");
+        assert!(c.cost, "the hub's token counts are read");
         // Off until asked for.
         assert!(!c.page_can_act, "acting on the Board from the page is off");
         assert!(!c.page_notify, "notifications are off");
@@ -39,8 +40,6 @@ fn a_plain_download_has_the_page_and_the_crew_on_and_every_outside_program_off()
         assert!(c.board_adapter.is_none(), "no Board program is started");
         assert!(c.helper.is_none(), "no helper is started or sent a screen");
         assert!(c.withheld_from_agents().is_empty(), "nothing is named, so nothing is withheld");
-        // Cost is off, as since 0.1.
-        assert!(!c.cost, "cost is off");
         assert_eq!(c.colors, Colors::default());
     }
 }

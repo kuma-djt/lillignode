@@ -22,7 +22,7 @@ const question = ({ text, context, choices }) => ({
 export function madeUp() {
   let made = 0, shown = [], ticks = 0, at = 0;
   const agent = (name, folder, kind_name, model, state, more) => ({
-    key: ++made, name, folder, folder_path: "~/" + folder, label: `${name} (${folder})`, kind_name, vendor: MAKER[kind_name] || null, model, model_name: model,
+    key: ++made, name, folder, folder_path: "~/" + folder, folder_shown: "~/" + folder, label: `${name} (${folder})`, kind_name, vendor: MAKER[kind_name] || null, model, model_name: model,
     running: true, front: made === 1, lead: false, helper_of: null, state, words: "", needs_you: false, needs: null, question: null, ...more,
   });
   let agents = [
@@ -74,7 +74,7 @@ export function madeUp() {
   }));
   let now = { state: null, screens: {}, lostAt: null };
   const readers = new Set();
-  const tell = () => { now = { state: { run: "1", typing: "made up", kinds: KINDS, agents, hub: hub(), handoffs: { token: "made up", cards }, plans: [{ folder_path: "~/shop", by: "planner (shop)", at: ago(14.5), steps: list }], crew_talk: { bounds: { turns: 6, no_progress: 4 }, talks: [{ folder: "~/shop", held: null, count: lines.length, limit: 40, in_a_row: null, quiet: 0, lines }] } }, screens: screens(), lostAt: null }; for (const r of readers) r(); };
+  const tell = () => { now = { state: { run: "1", typing: "made up", kinds: KINDS, agents, hub: hub(), handoffs: { token: "made up", cards }, plans: [{ folder_path: "~/shop", by: "planner (shop)", at: ago(14.5), steps: list }], crew_talk: { bounds: { turns: 6, no_progress: 4 }, talks: [{ folder: "~/shop", held: null, count: lines.length, limit: 40, in_a_row: null, quiet: 0, lines }] } }, screens: screens(), told: {}, lostAt: null }; for (const r of readers) r(); };
   const set = (key, part) => { agents = agents.map((a) => (a.key === key ? { ...a, ...part } : a)); };
   const say = (key, ...lines) => wrote.set(key, [...wrote.get(key), ...lines]);
   const later = (ms, what) => setTimeout(() => { what(); tell(); }, ms);
@@ -163,7 +163,7 @@ export function madeUp() {
     const members = what.members || saved.agents.map((a) => ({ name: a.label.split(" ")[0], kind: a.runs.startsWith("codex") ? "Codex" : "Claude Code" }));
     const path = beside ? beside.folder_path : what.folder || (what.project ? home + "/" + what.project : "~/projects/site"), folder = path.split("/").pop();
     members.forEach((m, i) => {
-      const one = { ...agent(m.name, folder, m.kind, m.model || null, "starting", { lead: !beside && !what.join && i === 0, helper_of: what.helper ? beside.name : null }), folder_path: path };
+      const one = { ...agent(m.name, folder, m.kind, m.model || null, "starting", { lead: !beside && !what.join && i === 0, helper_of: what.helper ? beside.name : null }), folder_path: path, folder_shown: path };
       agents = [...agents, one];
       wrote.set(one.key, i === 0 && what.first_message ? [line("> " + what.first_message, { b: 1 }), []] : []);
       later(1500, () => set(one.key, { state: i === 0 && what.first_message ? "working" : "idle" }));

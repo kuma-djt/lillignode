@@ -172,7 +172,7 @@ pub struct TalkCopy {
     pub held: Option<String>,
     /// Held by a bound, not by the person's Pause.
     pub tripped: bool,
-    /// "Approve and stop asking in this project" was chosen.
+    /// Hand-offs between this project's agents go at once, without a card to approve.
     pub auto: bool,
     pub lines: Vec<crate::crew_talk::Line>,
     pub earlier: usize,

@@ -1,0 +1,54 @@
+# What the pull request gate reads for this repository (docs/pr-gate.md).
+# A change to this file always waits for the owner.
+
+[kitchen]
+version = 1
+# A pull request with green checks and nothing below in it merges by itself.
+autonomy = "merge-safe"
+
+[checks]
+# The quick ones, before a push. GitHub runs all of them on Windows, Linux and macOS.
+run = [
+  "node checks/gate.mjs waits",
+  "node checks/gate.mjs stale",
+  "node checks/gate.mjs rust",
+  "node --test checks/gate.test.mjs",
+  "cargo fmt --check",
+  "cargo clippy --all-targets --locked -- -D warnings",
+  "cargo test --locked",
+]
+
+# What a change touches that makes it wait for the owner, however green its checks are.
+[hard_stops]
+"sign-in, keys and the page's door" = ['^src/(sign_in|private|seat_key|door)\.rs$']
+"when agents may hand work on without asking" = ['^src/handoff\.rs$']
+"what is promised about safety, the network or the licence" = ['^(SECURITY\.md|LICENSE|NOTICE|COPYRIGHT|DCO|TRADEMARKS\.md|deny\.toml|docs/network-calls\.md)$']
+"the rules for a change" = ['^(CONTRIBUTING\.md|docs/pr-gate\.md)$']
+"how checks, merges and releases run" = ['^\.github/workflows/', '^checks/(gate|merge)\.mjs$', '^checks/kitchen\.sh$']
+"the installer" = ['^scripts/install\.(sh|ps1)$']
+
+[[hard_stop_lines]]
+pattern = '^\s*[\w-]+ = (\{ version|"[=^~]?\d)'
+paths = '^Cargo\.toml$'
+signs = "+-"
+means = "a library or the version"
+
+[[hard_stop_lines]]
+pattern = "gate: allow"
+means = "a rule of the gate set aside"
+
+# An added line that fails the gate, unless it says "gate: allow" and why. That then waits for the owner.
+[shortcuts]
+'\b(TODO|FIXME)\b' = "a fix put off"
+'#\[ignore' = "a test that does not run"
+'\b(test|it|describe)\.(skip|only)\b' = "a check that does not run"
+'#!?\[allow\(' = "a lint turned off"
+'eslint-disable' = "a lint turned off"
+'continue-on-error:\s*(true|\$)' = "a check that cannot hold a merge"
+
+[review]
+codex_wait_minutes = 0
+
+# How it looks. A change here waits for the owner, with pictures of before and after.
+[look]
+paths = ['^(src|web)/.*\.css$', '^src/.*\.html$', '^src/gnome-.*\.txt$', '^src/look\.rs$', '^assets/']

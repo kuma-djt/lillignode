@@ -15,6 +15,8 @@ button{cursor:pointer;-webkit-tap-highlight-color:transparent}
 .btn.qui{color:var(--muted)}
 .btn.sec:hover,.btn.qui:hover{background:var(--sel);color:var(--text)}
 .btn[disabled]{opacity:.4;cursor:default;scale:none}
+/* Copper is for what can be pressed now: until then it is grey, and as easy to read. */
+.btn.pri[disabled]{opacity:1;background:var(--sel);color:var(--muted)}
 
 /* ---------- the frame ---------- */
 .app{--rail:232px;--node:28px;height:100%;display:grid;grid-template-columns:var(--rail) minmax(0,1fr)}
@@ -26,15 +28,18 @@ main{position:relative;display:flex;flex-direction:column;min-width:0;min-height
 .rail{display:flex;flex-direction:column;min-height:0;overflow:hidden;width:var(--rail)}
 .rail .names{opacity:1;transition:opacity var(--d-swap) var(--ease);min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .rail.folded .names{opacity:0;pointer-events:none}
-.mark,.fold{display:flex;align-items:center;gap:var(--s3);height:48px;flex:none;padding-left:20px;font-weight:600}
-.mark{margin:0 6px;padding-left:14px;border-radius:var(--r-md);text-align:left}
+.mark{display:flex;align-items:center;gap:var(--s3);height:48px;flex:none;margin:0 6px;padding-left:14px;border-radius:var(--r-md);font-weight:600;text-align:left}
 .mark:hover{background:var(--hover)}
 .mark.on{background:var(--sel)}
 .logo{display:flex;width:16px}
-.fold{color:var(--muted);font-weight:400;text-align:left}
-.fold svg{flex:none}
-.fold:hover{color:var(--text)}
-.list{flex:1;min-height:0;overflow:hidden auto;scrollbar-width:none}
+.foot{display:grid;grid-template-columns:repeat(7,1fr);flex:none;padding:var(--s1) 6px var(--s2)}
+.folded .foot{grid-template-columns:1fr}
+.fold{display:grid;place-items:center;height:36px;border-radius:var(--r-md);color:var(--muted)}
+.fold:hover,.fold.on{background:var(--hover);color:var(--text)}
+.fold.on{background:var(--sel)}
+/* More above or below shows as a shade at that end, which the list's own ground covers once it is scrolled there. */
+.list{--more:rgba(var(--rgb),.2);flex:1;min-height:0;overflow:hidden auto;background:linear-gradient(var(--deep) 30%,transparent) local,linear-gradient(transparent,var(--deep) 70%) bottom local,linear-gradient(var(--more),transparent),linear-gradient(transparent,var(--more)) bottom;background-size:100% 28px,100% 28px,100% 10px,100% 10px;background-repeat:no-repeat}
+.folded .list{scrollbar-width:none}
 .rail h2{position:relative;height:28px;display:flex;align-items:center;padding-left:var(--s4);font:600 var(--t-sm)/var(--lh-sm) var(--ui);color:var(--muted)}
 .rail h2::after{content:"";position:absolute;left:18px;width:20px;height:1px;background:var(--line2);opacity:0;transition:opacity var(--d-swap) var(--ease)}
 .rail.folded h2::after{opacity:1}
@@ -80,19 +85,19 @@ section+section h2{margin-top:var(--s2)}
 .top .rail{flex-direction:row;align-items:center;width:auto}
 .top main{padding:0 var(--s2) var(--s2)}
 .top .mark{padding:0 var(--s3) 0 20px}
-.top .list{display:flex;align-items:center;height:100%;overflow:auto hidden}
+.top .list{display:flex;align-items:center;height:100%;overflow:auto hidden;scrollbar-width:none;background:none}
 .top .list section{display:flex;align-items:center;flex:none}
 .top .rail h2{height:auto;padding:0 var(--s1) 0 var(--s3);white-space:nowrap}
 .top .rail section+section{margin-left:var(--s2);border-left:1px solid var(--line2)}
 .top .rail section+section h2{margin:0}
 .top .rail h2::after,.top .row.helper::before,.top .doing{display:none}
-.top.folded .rail h2,.top.folded .row .names,.top.folded .fold .names,.top .fold .names{display:none}
+.top.folded .rail h2,.top.folded .row .names{display:none}
 .top .row,.top .row.helper{width:auto;height:36px;margin:0 1px;padding:0 var(--s2);gap:10px;flex:none}
 .top .row .names{padding-right:var(--s1)}
 .top .node{--node:24px}
 .top .node.small{--node:20px;margin:0}
-.top .foot{display:flex;padding-right:var(--s2)}
-.top .fold{height:32px;padding:0 var(--s2)}
+.top .foot{display:flex;padding:0 var(--s2) 0 0}
+.top .fold{width:32px;height:32px}
 .top .tip{translate:none}
 
 /* ---------- the work area: the panes, the dividers and free room. Each stands by its own box, so none is
@@ -116,13 +121,17 @@ section+section h2{margin-top:var(--s2)}
 .many .pane:not(.front) h1{color:var(--muted)}
 .many .pane.front{box-shadow:var(--depth-1),inset 0 0 0 1px var(--line2)}
 .tools{display:flex;flex:none}
-h1+.tools{margin-left:auto}
+h1+.tools,.state+.tools{margin-left:auto}
 .tool{width:30px;padding:0;display:grid;place-items:center}
 .pane h1+.where{flex:0 1 auto}
 @container (max-width:560px){.pane .model,.pane .where{display:none}.pane .tools{margin-left:auto}}
+/* Narrow, a pane keeps its buttons: its sign says how it stands without the word, and a long name is cut. */
+@container (max-width:400px){.pane header{gap:var(--s2)}.pane header .needs{padding:0 var(--s1)}.state .word{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}}
+@container (max-width:220px){header:not(.strip) .grip,.tools .tool:not(:last-child){display:none}}
 /* ---------- the plan ---------- */
 .gone{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
-.pane header .needs{color:var(--orange)}
+.pane header:has(.needs) h1{flex:none}
+.pane header .needs{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;color:var(--orange)}
 .plan{flex:1;min-height:0;overflow:auto;padding:0 var(--s2) var(--s4);overflow-wrap:anywhere}
 .plan section{padding:var(--s4);border-radius:var(--r-md);background:var(--surface-2)}
 .plan section+section{margin-top:var(--s2)}
@@ -146,8 +155,6 @@ h1+.tools{margin-left:auto}
 .talk{margin-top:var(--s2);color:var(--muted)}
 .talk b{font-weight:600;color:var(--text)}
 .talk span{display:block;color:var(--text)}
-/* Narrow, the name goes under the words. */
-@container (max-width:300px){.pane header .needs{display:none}.plan section{padding:var(--s3)}.step{gap:var(--s3)}.step .what{flex-direction:column;gap:0}.plan .step .who{margin:0;text-align:left}}
 /* Folded, the signs alone: down the side, or along the top or bottom where the strip lies flat. */
 .pane:has(>.strip){container-type:size}
 .pane>.strip{display:flex;flex-direction:column;align-items:center;gap:var(--s2);flex:1;min-height:0;height:auto;padding:var(--s3) 0}
@@ -163,13 +170,13 @@ h1+.tools{margin-left:auto}
 .pinged{position:relative;display:flex}
 .pinged i{position:absolute;left:9px;top:-7px}
 .row .pinged i{left:auto;right:-8px}
-.fold.on{color:var(--text)}
 
 .pane.held{z-index:4;scale:.42;transform:translateX(var(--pull,0));transition:scale var(--d-swap) var(--ease),transform var(--d-swap) var(--ease);opacity:.94;box-shadow:var(--depth-3);will-change:translate;pointer-events:none}
 .pane header{display:flex;align-items:center;gap:var(--s3);height:48px;flex:none;padding:0 var(--s2) 0 var(--s1);white-space:nowrap;cursor:grab;touch-action:none;user-select:none}
 .grip{display:grid;place-items:center;width:28px;height:32px;color:var(--dim);cursor:grab;border-radius:var(--r-sm)}
 header:hover .grip{color:var(--muted)}
-.pane h1{font:600 var(--t-lg)/var(--lh-md) var(--ui)}
+.pane h1{min-width:0;overflow:hidden;text-overflow:ellipsis;font:600 var(--t-lg)/var(--lh-md) var(--ui)}
+.grip{flex:none}
 .state{display:flex;align-items:center;gap:6px}
 .model{margin-left:auto;font:inherit;cursor:pointer;padding-right:var(--s2);overflow:hidden;text-overflow:ellipsis;min-width:0}
 .where{overflow:hidden;text-overflow:ellipsis;min-width:0}
@@ -187,6 +194,7 @@ header:hover .grip{color:var(--muted)}
 .ask>div{min-width:0}
 .ask .btn{flex:0 1 auto;height:auto;min-height:30px;padding-block:5px;white-space:normal;text-align:left}
 .asked{font-weight:600}
+.does{display:block;font-weight:400}
 .waits{flex:1;min-width:0;overflow-wrap:anywhere}
 .waits .words,.waits .facts-of{margin:var(--s1) 0}
 .facts-of{display:grid;gap:var(--s1)}
@@ -211,7 +219,7 @@ header:hover .grip{color:var(--muted)}
 .files{display:flex;flex-wrap:wrap;gap:var(--s1);width:100%;margin:0;padding:0;list-style:none}
 .files li{display:flex;align-items:center;gap:var(--s2);max-width:100%;height:30px;padding-left:var(--s3);border-radius:var(--r-sm);background:var(--sel);white-space:nowrap}
 .files li>span:first-child{overflow:hidden;text-overflow:ellipsis}
-.files .late{opacity:.6}
+.files .late{color:var(--muted)}
 .files .bad{box-shadow:inset 0 0 0 1px var(--muted)}
 .files button{display:grid;place-items:center;width:30px;height:30px;color:var(--muted)}
 .files button:hover{color:var(--text)}
@@ -267,7 +275,7 @@ header:hover .grip{color:var(--muted)}
 .away ul{margin:0;padding:0;list-style:none}
 .edit{flex-direction:column;gap:var(--s2)}
 .edit label,.as-saved>label:not(.tick){display:grid;gap:var(--s1);color:var(--muted)}
-.edit .end{margin-left:auto}
+.ask .end{margin-left:auto}
 .held-for{margin:0;padding:var(--s2) var(--s4) 0}
 .tick{display:flex;gap:var(--s2);align-items:center;margin-top:var(--s3);padding:0 var(--s2);color:var(--muted)}
 .tick input{flex:none;accent-color:var(--copper)}
@@ -303,8 +311,8 @@ header:hover .grip{color:var(--muted)}
 .mid>.btn{display:block;margin:var(--s5) auto 0}
 /* ---------- setting up: a tab a program, its things, and a skill open beside them ---------- */
 .setup{display:flex;flex-direction:column;overflow:hidden}
-.kind-tabs{display:flex;align-items:center;gap:var(--s1);flex:none;padding:var(--s2);overflow:auto hidden;scrollbar-width:none;border-bottom:1px solid var(--line)}
-.kind-tabs>.btn{margin-left:auto}
+.kind-tabs{display:flex;align-items:center;gap:var(--s1);flex:none;padding:var(--s2);border-bottom:1px solid var(--line)}
+.kind-tabs>div{display:flex;gap:var(--s1);flex:1;min-width:0;overflow:auto hidden}
 .kind-tab{display:flex;align-items:center;gap:var(--s3);height:46px;padding:0 var(--s4);border-radius:var(--r-md);text-align:left;white-space:nowrap;flex:none}
 .kind-tab>span:last-child{display:grid}
 .kind-tab b,.setup b,.setup h3{font-weight:600}
@@ -331,7 +339,8 @@ header:hover .grip{color:var(--muted)}
 .account .quiet{margin-top:var(--s2)}
 .seat{padding:var(--s1) 0;border-top:1px solid var(--line)}
 .seat .pick{width:auto;padding-left:0}
-.seat .who-is{text-align:right}
+.seat .top-line,.thing .top-line{flex-wrap:wrap}
+.seat .who-is{flex-basis:auto;text-align:right}
 .card{display:grid;gap:var(--s3);margin:var(--s3) 0;padding:var(--s4);border-radius:var(--r-md);background:var(--surface-2)}
 .card h3{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s2);font:600 var(--t-md)/var(--lh-md) var(--ui)}
 .setup .acts{margin-top:0}
@@ -345,6 +354,7 @@ header:hover .grip{color:var(--muted)}
 button.thing-of:hover b,button.thing-of:hover .path{color:var(--copper)}
 .thing.on{background:var(--sel);box-shadow:-8px 0 0 var(--sel);border-radius:0 var(--r-sm) var(--r-sm) 0}
 .thing .path{font:var(--sm)}
+.skill p.path{white-space:normal;overflow-wrap:anywhere}
 .tag{flex:none;padding:0 6px;border-radius:var(--r-sm);background:var(--sel);color:var(--muted);font:400 var(--t-xs)/var(--lh-sm) var(--ui);white-space:nowrap}
 .switch{flex:none;width:32px;height:20px;padding:3px;border-radius:10px;background:var(--line2);transition:background var(--d-quick) var(--ease)}
 .switch i{display:block;width:14px;height:14px;border-radius:50%;background:var(--muted);transition:translate var(--d-quick) var(--ease)}
@@ -360,7 +370,7 @@ button.thing-of:hover b,button.thing-of:hover .path{color:var(--copper)}
 .skill form{display:grid;gap:var(--s4)}
 .text,.diff,.window pre{margin-top:var(--s2);padding:var(--s3);overflow:auto;border-radius:var(--r-sm);background:var(--deep);font:var(--t-sm)/20px var(--mono);white-space:pre-wrap}
 .diff{max-height:340px;margin:0}
-.text i,.diff i{display:inline-block;width:3ch;margin-right:var(--s3);font-style:normal;text-align:right;color:var(--dim);user-select:none}
+.text i,.diff i{display:inline-block;width:3ch;margin-right:var(--s3);font-style:normal;text-align:right;color:var(--muted);user-select:none}
 .diff b{display:inline-block;width:2ch}
 .diff span{color:var(--muted)}
 .diff .add{color:var(--text);background:rgba(var(--rgb),.08)}
@@ -403,7 +413,10 @@ button.thing-of:hover b,button.thing-of:hover .path{color:var(--copper)}
 .touch .signs{width:100%}
 .touch .btn{min-width:44px}
 .touch .row,.touch .row.helper{height:48px}
-.touch .fold{min-height:44px}
+.touch .fold{min-width:44px;min-height:44px}
+.touch:not(.top,.folded) .foot{grid-template-columns:repeat(4,1fr)}
+/* Its buttons take more of a narrow plan: what needs the user is said by the steps, and a name goes under the words. */
+@container (max-width:300px){.touch .pane header .needs{display:none}.touch .plan section{padding:var(--s3)}.touch .step{gap:var(--s3)}.touch .step .what{flex-direction:column;gap:0}.touch .plan .step .who{margin:0;text-align:left}}
 .touch .switch{position:relative}
 .touch .switch::after{content:"";position:absolute;inset:-12px -6px}
 .touch .who{min-width:44px;min-height:44px;margin-block:-12px;text-align:right}
@@ -450,10 +463,14 @@ button.thing-of:hover b,button.thing-of:hover .path{color:var(--copper)}
 .from .names{flex:1;min-width:0;display:grid}
 .from .names>*{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .from b{font-weight:600}
-.small .setup-body.two{grid-template-columns:minmax(0,1fr)}
-.small .setup-body.two .things{display:none}
-.small .skill{border:0}
+@media (max-width:1000px){
+  .setup-body.two{grid-template-columns:minmax(0,1fr)}
+  .setup-body.two .things{display:none}
+  .skill{border:0}
+}
 .small .things,.small .skill{padding-inline:var(--s4)}
+.small .kind-tabs{flex-wrap:wrap}
+.small .kind-tabs>[aria-expanded]{order:1;flex-basis:100%}
 
 /* A mod's pane: its frame fills it. The next version of a draft waits behind the one shown. */
 article:has(>.mod) .tools{margin-left:auto}
@@ -503,4 +520,3 @@ section:has(>.looks){margin-bottom:var(--s6)}
 .look-chat .pane .screen pre{margin:0;padding-inline:var(--s4)}
 .look-chat .pane .box{padding:var(--s3);box-shadow:inset 0 0 0 1px var(--line2)}
 .look-chat .pane .box:focus-within{box-shadow:inset 0 0 0 1.5px var(--focus)}
-

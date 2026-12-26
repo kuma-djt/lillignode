@@ -82,7 +82,7 @@ pub const AGENTS: &[GuideAgent] = &[
             "Anthropic Console account (billed by use: claude auth login --console). It stays with Claude Code.",
         ],
         sign_in_args: &["auth", "login"],
-        account: "a Claude plan that includes Claude Code (Pro, Max, Team or Enterprise; not the free plan) or an                   Anthropic Console account",
+        account: "a Claude plan that includes Claude Code (Pro, Max, Team or Enterprise; not the free plan) or an Anthropic Console account",
         check_installed: &["--version"],
         check_signed_in: Some(&["auth", "status", "--text"]),
     },
@@ -395,6 +395,7 @@ mod tests {
                 a.name
             );
             assert!(!a.check_installed.is_empty() && !a.what.is_empty() && !a.docs.contains("://"));
+            assert!(!a.what.contains("  ") && !a.account.contains("  "), "a gap in {}'s text", a.name);
             let said = a.sign_in.join(" ").to_lowercase();
             assert!(!said.contains("paste your key") && !said.contains("enter your key"), "{}", a.name);
         }

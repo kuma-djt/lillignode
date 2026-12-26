@@ -1,0 +1,18 @@
+# What `cargo deny check` holds every library in the build to.
+
+[advisories]
+# Every published security notice against a library in the build fails the check.
+version = 2
+
+[licenses]
+version = 2
+# Licences this project can ship under its own Apache-2.0. Any other fails the check.
+allow = ["MIT", "Apache-2.0", "Unicode-3.0", "Zlib"]
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

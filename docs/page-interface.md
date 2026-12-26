@@ -15,12 +15,11 @@ The page lives at `http://127.0.0.1:<port>/<word>/`. The word is new at each sta
 | Address | What it is |
 | --- | --- |
 | `./` | the page itself |
-| `page.css`, `page.js`, `look.css` | the page's own files, by the look the settings name |
 | `next.css`, `next.js`, `tokens.css`, `signs.js` | the `next` look's files; `signs.js` holds the status signs, words and gnome that both the page and the hub draw with |
 | `react.css`, `react.js`, `react-start.js`, `icon.svg` | the `react` look's files; `next` is then the page to go back to |
 | `gnome-tile.txt`, `gnome-screen.txt` | the gnome's drawings |
 | `hub`, `hub.js`, `hub.css` | the agent hub, when `hub` is on |
-| `scene/`, `face/` | pictures, by the name the data gave |
+| `scene/` | pictures, by the name the data gave |
 | `state` | everything below under "The state", once. `agent` names whose screen to send, `after` the last event read, `run` this start of Lillignode |
 | `stream` | the same as a stream of `state` events, each `{at, state}`, or `{at}` alone when nothing changed; `ended` when Lillignode closes |
 | `teams` | saved teams, tokens for what may be done from here, and which agents are installed |
@@ -44,7 +43,6 @@ A mod's own frame is not beside the page. It is read at `/<box>/<id>`, where `bo
 | `run` | which start of Lillignode this is; a page sends it back with each command |
 | `as_of`, `taken_at` | which copy of the state this is, and when it was taken |
 | `agents` | one entry an agent; the next table |
-| `face` | in an agent's entry: the picture to draw for it |
 | `screen` | the asked-for agent's screen, or null |
 | `events` | what happened after `after`: `n`, `what`, `agent`, `label` |
 | `n`, `what`, `agent`, `label` | an event's number, its word (see "Events"), its agent's key and label |
@@ -424,7 +422,7 @@ Each is a POST of JSON with the page's own Origin and the token named above. An 
 | `rename`, `instructions`, `lead`, `open` | an agent's name, its standing instructions, its crew's lead, and opening finished work |
 | `remove-ask`, `remove`, `stop` | ask what taking an agent out would do, do it, or stop it |
 | `crew-pause`, `crew-resume`, `keep-going` | pause and resume a project's messages, or let them go on past a bound |
-| `approve-project` | approve, and from now on send this project's messages without asking, within the bounds |
+| `crew-ask`, `crew-pass` | have each of a project's hand-offs wait for the user, or go at once within the bounds |
 
 <!-- names: fields src/page.rs struct HandoffBody -->
 
@@ -552,6 +550,7 @@ Lillignode's window attaches to its background host over a named pipe or a socke
 | `start`, `seat`, `command`, `args`, `folder`, `env`, `rows`, `cols` | as above |
 | `ticket`, `prove`, `id`, `text`, `proof` | as above |
 | `send`, `b`, `resize`, `close` | as above |
+| `renamed`, `to` | an agent's old name and its new one, so that its tools keep their seat |
 | `stop` | end every agent and the host |
 
 <!-- names: keys src/host.rs fn serve + keys src/host.rs fn handle + keys src/host.rs fn let_in -->

@@ -1,6 +1,7 @@
 // The first script in a mod's frame: what a mod has to work with. The page hands the frame one end of a channel
 // and nothing else, so all a mod knows came through it, and all it can ask for goes back through it. The page
 // decides what is done (web/src/Mod.jsx).
+// eslint-disable-next-line no-unused-vars -- the mod's own script, which comes after this one, uses it
 const lillignode = (() => {
   // The one way out that no policy closes: a peer connection carries words to any address. A frame made of text
   // would have its own, and XSLT can make one; the policy refuses the other ways (POLICY in src/mods.rs).

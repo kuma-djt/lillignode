@@ -1,0 +1,435 @@
+[
+  {
+    "proves": "close_check",
+    "file": "src/main.rs",
+    "find": "lillignode::sign_in::close_with_the_window(started.clone());",
+    "with": "let _ = &started;",
+    "build": "cargo build --release --all-targets --locked",
+    "run": "cargo run --release --locked --example close_check"
+  },
+  {
+    "proves": "cancel_ends_the_agents_own_programs_and_not_the_browser",
+    "file": "src/sign_in.rs",
+    "find": "exe == command || LAUNCHERS.contains(&exe)",
+    "with": "exe == command",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib cancel_ends_the_agents_own_programs_and_not_the_browser"
+  },
+  {
+    "proves": "signhere",
+    "file": "src/signs.js",
+    "find": "const kept = held && held.keep === box.keep && held.words;",
+    "with": "const kept = null;",
+    "build": "cargo build --release --locked",
+    "run": "node checks/page/next-check.mjs target/break signhere"
+  },
+  {
+    "proves": "planname",
+    "file": "src/page.rs",
+    "find": "let plan = said.as_deref().and_then(crate::guide::plan_named);",
+    "with": "let plan: Option<&str> = None;",
+    "build": "cargo build --release --locked",
+    "run": "node checks/page/next-check.mjs target/break planname"
+  },
+  {
+    "proves": "typed",
+    "file": "src/next.js",
+    "find": "np.check = c; if (!np.typing) refreshForm();",
+    "with": "np.check = c; refreshForm();",
+    "build": "cargo build --release --locked",
+    "run": "node checks/page/next-check.mjs target/break typed:"
+  },
+  {
+    "proves": "tick",
+    "file": "src/next.css",
+    "find": ".flow-gone .btn.ticked .tick path{animation:none}",
+    "with": "",
+    "build": "cargo build --release --locked",
+    "run": "node checks/page/next-check.mjs target/break tick:"
+  },
+  {
+    "proves": "samepic",
+    "file": "src/next.js",
+    "find": "const node = el || build();",
+    "with": "const node = build();",
+    "build": "cargo build --release --locked",
+    "run": "node checks/page/next-check.mjs target/break samepic"
+  },
+  {
+    "proves": "atonce",
+    "file": "src/engine.rs",
+    "find": "if asks_first || crate::crew_talk::needs_the_person(&card.words).is_some() {",
+    "with": "if true || asks_first {",
+    "build": "cargo build --release --locked",
+    "run": "node checks/page/next-check.mjs target/break atonce"
+  },
+  {
+    "proves": "codex_with_the_connector_starts_its_own_tools_where_it_can",
+    "file": "src/workspace.rs",
+    "find": "                plain.args.push(NO_DAEMON.into());",
+    "with": "                let _ = NO_DAEMON;",
+    "build": "cargo build --release --locked",
+    "run": "cargo test --release --locked --lib codex_with_the_connector_starts_its_own_tools_where_it_can"
+  },
+  {
+    "proves": "samepic",
+    "file": "src/next.js",
+    "find": "    refreshForm(); drawGoLine();",
+    "with": "    setTimeout(refreshForm, 0); setTimeout(drawGoLine, 0);",
+    "build": "cargo build --release --locked",
+    "run": "node checks/page/next-check.mjs target/break samepic"
+  },
+  {
+    "proves": "what_a_hand_off_forbids_does_not_wait_for_the_person",
+    "file": "src/crew_talk.rs",
+    "find": "    let lower = asked_for(words).to_lowercase();",
+    "with": "    let lower = words.to_lowercase();",
+    "build": "cargo build --release --locked",
+    "run": "cargo test --release --locked --lib what_a_hand_off_forbids_does_not_wait_for_the_person"
+  },
+  {
+    "proves": "two_agents_of_a_kind_in_one_folder_keep_their_own_seats",
+    "file": "src/connector.rs",
+    "find": "for (ticket, seat) in &seats {",
+    "with": "for (ticket, seat) in seats.iter().rev().take(1) {",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib two_agents_of_a_kind_in_one_folder_keep_their_own_seats"
+  },
+  {
+    "proves": "the_desk_answers_only_inside_the_agent",
+    "file": "src/seat_key.rs",
+    "find": "if !given && others.into_iter().any(inside) {",
+    "with": "if !given && others.into_iter().any(inside) && ticket.is_empty() {",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib the_desk_answers_only_inside_the_agent"
+  },
+  {
+    "proves": "nothing_is_written_to_the_settings_of_every_project",
+    "file": "src/connector.rs",
+    "find": "if crate::agent_settings::is_home_folder(folder) {",
+    "with": "if folder.as_os_str().is_empty() {",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib nothing_is_written_to_the_settings_of_every_project"
+  },
+  {
+    "proves": "standing_instructions_are_not_sent_again_to_one_still_running_nor_into_a_line_being_typed",
+    "file": "src/engine.rs",
+    "find": "let words = if self.ws.gave_back(id) {",
+    "with": "let words = if false {",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib standing_instructions_are_not_sent_again_to_one_still_running_nor_into_a_line_being_typed"
+  },
+  {
+    "proves": "a_note_that_could_not_be_typed_is_kept",
+    "file": "src/engine.rs",
+    "find": "Err(_) => keep.push((agent, line, at)),",
+    "with": "Err(_) => {}",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_note_that_could_not_be_typed_is_kept"
+  },
+  {
+    "proves": "an_agent_whose_own_options_name_its_conversation_is_given_no_other",
+    "file": "src/workspace.rs",
+    "find": "&& !saved.args.iter().any(|a| names_a_conversation(a))\n        {",
+    "with": "\n        {",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib an_agent_whose_own_options_name_its_conversation_is_given_no_other"
+  },
+  {
+    "proves": "ask_me_first_outlives_a_quit_and_holds_what_was_held_before_it",
+    "file": "src/engine.rs",
+    "find": "        if self.ws.asks_first(folder) {\n            return;\n        }\n",
+    "with": "",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib ask_me_first_outlives_a_quit_and_holds_what_was_held_before_it"
+  },
+  {
+    "proves": "a_note_before_a_hand_off_does_not_call_it_the_persons_message",
+    "file": "src/engine.rs",
+    "find": "let follows = if self.handing {",
+    "with": "let follows = if false {",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_note_before_a_hand_off_does_not_call_it_the_persons_message"
+  },
+  {
+    "proves": "a_finished_records_file_is_opened_only_inside_its_agents_folder_and_never_a_program",
+    "file": "src/engine.rs",
+    "find": "ending.is_some_and(|c| !c.is_ascii_digit()) || folder.join(\"Contents\").exists()",
+    "with": "ending.is_none() && folder.as_os_str().is_empty()",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_finished_records_file_is_opened_only_inside_its_agents_folder_and_never_a_program"
+  },
+  {
+    "proves": "a_renamed_agent_is_called_by_its_new_name_everywhere_and_its_old_name_still_reaches_it",
+    "file": "src/workspace.rs",
+    "find": "|| self.was_called(candidate, &shown, None)",
+    "with": "",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_renamed_agent_is_called_by_its_new_name_everywhere_and_its_old_name_still_reaches_it"
+  },
+  {
+    "proves": "a_renamed_seat_is_still_proven_under_its_old_name",
+    "file": "src/host.rs",
+    "find": "let now = self.renamed.get(seat).map(String::as_str);",
+    "with": "let now: Option<&str> = None;",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_renamed_seat_is_still_proven_under_its_old_name"
+  },
+  {
+    "proves": "hubacts",
+    "file": "src/hub.js",
+    "find": " acts.dataset.for = pick;",
+    "with": "",
+    "build": "cargo build --release --locked",
+    "run": "node checks/page/next-check.mjs target/break hubacts"
+  },
+  {
+    "proves": "hubacts",
+    "file": "src/hub.js",
+    "find": " b.dataset.check = q.check;",
+    "with": "",
+    "build": "cargo build --release --locked",
+    "run": "node checks/page/next-check.mjs target/break hubacts"
+  },
+  {
+    "proves": "hubacts",
+    "file": "src/hub.js",
+    "find": " b.dataset.for = one.key;",
+    "with": "",
+    "build": "cargo build --release --locked",
+    "run": "node checks/page/next-check.mjs target/break hubacts"
+  },
+  {
+    "proves": "a_web_page_opens_in_the_chosen_browser_by_its_own_command",
+    "file": "src/desktop.rs",
+    "find": "if flag == \"--single-argument\" {",
+    "with": "if flag.is_empty() {",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_web_page_opens_in_the_chosen_browser_by_its_own_command"
+  },
+  {
+    "proves": "standing_instructions_are_not_sent_again_to_one_still_running_nor_into_a_line_being_typed",
+    "file": "src/engine.rs",
+    "find": "|| self.starting_tools(agent)\n            || self.ws.has_draft(agent);",
+    "with": "|| self.starting_tools(agent);",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib standing_instructions_are_not_sent_again_to_one_still_running_nor_into_a_line_being_typed"
+  },
+  {
+    "proves": "codex_options_are_read_when_its_command_wraps",
+    "file": "src/question.rs",
+    "find": "if over { context_above(&lines, q_at) } else { Vec::new() };\n    context.extend(context_of(&lines[q_at + 1..first]));",
+    "with": "if over { context_above(&lines, q_at) } else { Vec::new() };\n    context.extend(context_of(if certain { &[] } else { &lines[q_at + 1..first] }));",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib codex_options_are_read_when_its_command_wraps"
+  },
+  {
+    "proves": "each_agent_is_attached_for_its_run_and_a_persons_file_is_never_overwritten",
+    "file": "src/connector.rs",
+    "find": "match std::fs::read(path) {",
+    "with": "match std::fs::read_to_string(path).map(String::into_bytes).or(std::fs::read(\"\")) {",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib each_agent_is_attached_for_its_run_and_a_persons_file_is_never_overwritten"
+  },
+  {
+    "proves": "a_page_that_may_start_teams_keeps_a_new_word_nowhere_either",
+    "file": "src/page.rs",
+    "find": "match (&self.folder, self.token.is_some()) {",
+    "with": "match (&self.folder, self.can_type || self.can_act || self.can_start) {",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_page_that_may_start_teams_keeps_a_new_word_nowhere_either"
+  },
+  {
+    "proves": "the_page_is_on_unless_switched_off_and_its_port_must_be_usable",
+    "file": "src/config.rs",
+    "find": "on.unwrap_or(true) && config.hub && config.page_can_type",
+    "with": "on.unwrap_or(true) && config.hub",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib the_page_is_on_unless_switched_off_and_its_port_must_be_usable"
+  },
+  {
+    "proves": "a_codex_seat_whose_connector_never_asked_for_its_key_is_said_once_at_its_prompt",
+    "file": "src/workspace.rs",
+    "find": "if let Some(ready) = self.key_waits.remove(&old_label) {",
+    "with": "if let Some(ready) = self.key_waits.remove(\"\") {",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_codex_seat_whose_connector_never_asked_for_its_key_is_said_once_at_its_prompt"
+  },
+  {
+    "proves": "two_agents_of_a_kind_in_one_folder_keep_their_own_seats",
+    "file": "src/connector.rs",
+    "find": "let was = if ended { \"\" } else { &was };",
+    "with": "let was = if ended && false { \"\" } else { &was };",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib two_agents_of_a_kind_in_one_folder_keep_their_own_seats"
+  },
+  {
+    "proves": "what_a_hand_off_forbids_does_not_wait_for_the_person",
+    "file": "src/crew_talk.rs",
+    "find": "format!(\"{}{}\", &words[..start], &rest[end..])",
+    "with": "format!(\"{}{}\", &words[..start], &rest[rest.find(\"\\nDone when: \").unwrap_or(rest.len())..])",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib what_a_hand_off_forbids_does_not_wait_for_the_person"
+  },
+  {
+    "proves": "a_settings_file_that_names_the_old_page_keeps_its_other_settings",
+    "file": "src/config.rs",
+    "find": "#[serde(rename = \"page_look\")]",
+    "with": "#[serde(rename = \"page_look_gone\")]",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_settings_file_that_names_the_old_page_keeps_its_other_settings"
+  },
+  {
+    "proves": "the_agent_in_front_is_renamed_given_instructions_and_removed_from_one_place",
+    "file": "src/app.rs",
+    "find": "e.instructions().unwrap_or_default().to_string(),",
+    "with": "e.instructions().unwrap_or_default().replace('\\n', \" \"),",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib the_agent_in_front_is_renamed_given_instructions_and_removed_from_one_place"
+  },
+  {
+    "proves": "the_known_agents_found_are_those_the_lookup_finds",
+    "file": "src/kind.rs",
+    "find": "crate::abilities::KINDS.iter().map(",
+    "with": "crate::abilities::KINDS.iter().take(2).map(",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib the_known_agents_found_are_those_the_lookup_finds"
+  },
+  {
+    "proves": "keeper",
+    "file": "src/next.js",
+    "find": "if (amiss) add(",
+    "with": "if (false) add(",
+    "build": "cargo build --release --locked",
+    "run": "node checks/page/next-check.mjs target/break keeper"
+  },
+  {
+    "proves": "a_renamed_agent_kept_running_is_still_known_by_its_old_name_after_a_quit",
+    "file": "src/workspace.rs",
+    "find": "                self.take_back_names(&entry);",
+    "with": "                let _ = Self::take_back_names;",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_renamed_agent_kept_running_is_still_known_by_its_old_name_after_a_quit"
+  },
+  {
+    "proves": "a_first_message_not_sent_before_a_quit_is_sent_after_it_and_once",
+    "file": "src/engine.rs",
+    "find": "                e.first_message()\n",
+    "with": "                None\n",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_first_message_not_sent_before_a_quit_is_sent_after_it_and_once"
+  },
+  {
+    "proves": "a_card_starts_no_agent_from_a_page_that_may_not_start_any",
+    "file": "src/app.rs",
+    "find": "\"approve-all\" | \"start-one\" if !self.config.page_can_start =>",
+    "with": "\"approve-all\" | \"start-one\" if false =>",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_card_starts_no_agent_from_a_page_that_may_not_start_any"
+  },
+  {
+    "proves": "nostart",
+    "file": "src/next.js",
+    "find": "} else if (x.start && teams && !teams.starting) {",
+    "with": "} else if (false) {",
+    "build": "cargo build --release --locked",
+    "run": "node checks/page/next-check.mjs target/break nostart"
+  },
+  {
+    "proves": "off:",
+    "file": "src/next.js",
+    "find": "turnedOff = true; // from the press",
+    "with": "// from the press",
+    "build": "cargo build --release --locked",
+    "run": "node checks/page/next-check.mjs target/break off:"
+  },
+  {
+    "proves": "a_copied_skill_keeps_its_permission_to_run",
+    "system": "linux",
+    "file": "src/skill_files.rs",
+    "find": "if let Some(from) = from {",
+    "with": "if let Some(from) = from.filter(|_| false) {",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_copied_skill_keeps_its_permission_to_run"
+  },
+  {
+    "proves": "slowhub",
+    "file": "checks/page/next-check.mjs",
+    "find": "  await ev(HUB_DRAWN); await sleep(3500);",
+    "with": "  await sleep(3500);",
+    "build": "cargo build --release --locked",
+    "run": "node checks/page/next-check.mjs target/break slowhub"
+  },
+  {
+    "proves": "ask_me_first_outlives_a_quit_and_holds_what_was_held_before_it",
+    "file": "src/engine.rs",
+    "find": ".chain(asked.iter().map(|folder| (folder, &unsaid)))",
+    "with": ".chain(asked.iter().take(0).map(|folder| (folder, &unsaid)))",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib ask_me_first_outlives_a_quit_and_holds_what_was_held_before_it"
+  },
+  {
+    "proves": "what waits for the owner merges only once the owner agreed",
+    "file": "checks/merge.mjs",
+    "find": "if (gate === 2) return",
+    "with": "if (false) return",
+    "build": "node --check checks/merge.mjs",
+    "run": "node --test --test-name-pattern=\"what waits for the owner merges only once the owner agreed\" checks/gate.test.mjs"
+  },
+  {
+    "proves": "main waits for the owner, however green",
+    "file": "checks/merge.mjs",
+    "find": "if (pr.base.ref !== WORK) return",
+    "with": "if (false) return",
+    "build": "node --check checks/merge.mjs",
+    "run": "node --test --test-name-pattern=\"main waits for the owner, however green\" checks/gate.test.mjs"
+  },
+  {
+    "proves": "a red pull request never merges, whoever agreed",
+    "file": "checks/merge.mjs",
+    "find": "if (gate !== 0 && gate !== 2) return",
+    "with": "if (gate === 1) return",
+    "build": "node --check checks/merge.mjs",
+    "run": "node --test --test-name-pattern=\"a red pull request never merges, whoever agreed\" checks/gate.test.mjs"
+  },
+  {
+    "proves": "a pull request from another repository, or a deleted one, never merges here",
+    "file": "checks/merge.mjs",
+    "find": "if (pr.head.repo?.full_name !== pr.base.repo.full_name) return",
+    "with": "if (false) return",
+    "build": "node --check checks/merge.mjs",
+    "run": "node --test --test-name-pattern=\"a pull request from another repository, or a deleted one, never merges here\" checks/gate.test.mjs"
+  },
+  {
+    "proves": "a commit that is not signed off is refused",
+    "file": "checks/gate.mjs",
+    "find": "if (!/^Signed-off-by: .+ <.+@.+>$/m.test(message))",
+    "with": "if (false)",
+    "build": "node --check checks/gate.mjs",
+    "run": "node --test --test-name-pattern=\"a commit that is not signed off is refused\" checks/gate.test.mjs"
+  },
+  {
+    "proves": "a release needs a new version and finished notes",
+    "file": "checks/gate.mjs",
+    "find": "if (tags.includes(\"v\" + version)) return",
+    "with": "if (false) return",
+    "build": "node --check checks/gate.mjs",
+    "run": "node --test --test-name-pattern=\"a release needs a new version and finished notes\" checks/gate.test.mjs"
+  },
+  {
+    "proves": "a check GitHub had no machine for is told apart from one that failed or was stopped",
+    "file": "checks/merge.mjs",
+    "find": " && !job.steps.length);",
+    "with": ");",
+    "build": "node --check checks/merge.mjs",
+    "run": "node --test --test-name-pattern=\"a check GitHub had no machine for is told apart from one that failed or was stopped\" checks/gate.test.mjs"
+  },
+  {
+    "proves": "a pull request that changed while it was being checked does not merge",
+    "file": "checks/merge.mjs",
+    "find": "if (later.head.sha !== pr.head.sha) return",
+    "with": "if (false) return",
+    "build": "node --check checks/merge.mjs",
+    "run": "node --test --test-name-pattern=\"a pull request that changed while it was being checked does not merge\" checks/gate.test.mjs"
+  }
+]

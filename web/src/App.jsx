@@ -3,7 +3,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { agentPanes, boxes, close, half, held, idOf, isAgent, isMod, keepLayout, LEAST, leaves, makeRoom, MOST, MOST_PANES, PLAN, put, readLayout, renamed, setShare, showIn, sideAt, SIDES, withPane, withPlan } from "./layout.js";
 import { LOOK, lookBy } from "./looks.js";
 import { paneOf, settle } from "./mods.js";
-import { ABOUT, Bars, HOME, ModPane, MODS, Over, setupOf, useCards, useLook, useOff } from "./Over.jsx";
+import { ABOUT, Bars, HOME, ModPane, MODS, Over, setupOf, Starting, useCards, useLook, useOff, useUnsent } from "./Over.jsx";
 import { Pane, Tool } from "./Pane.jsx";
 import { Plan } from "./Plan.jsx";
 import { needing, progress } from "./progress.js";
@@ -95,11 +95,11 @@ function Divider({ dir, share, box, area, set }) {
 
 export function App({ source }) {
   const small = useMatch(SMALL), touch = useMatch(TOUCH);
-  return small ? <Small source={source} /> : <Panes source={source} touch={touch} />;
+  return <Starting source={source}>{small ? <Small source={source} /> : <Panes source={source} touch={touch} />}</Starting>;
 }
 
 function Panes({ source, touch }) {
-  const { state, screens, lostAt } = useSyncExternalStore(source.subscribe, source.get);
+  const { state, screens, lostAt, told } = useSyncExternalStore(source.subscribe, source.get);
   const [first] = useState(readLayout);
   const [layout, setLayout] = useState(first.layout);
   const [note, setNote] = useState(first.dropped ? "Your saved layout could not be read, so the panes are back in their first places. Your agents were not changed." : "");
@@ -131,8 +131,8 @@ function Panes({ source, touch }) {
   const lone = agentPanes(layout.tree), inFront = agents.find((a) => a.front) || agents[0];
   const stand = lone.length === 1 && !byId.has(lone[0].agent) && inFront ? idOf(inFront) : null;
   const tree = useMemo(() => (stand ? showIn(layout.tree, lone[0].pane, stand) : layout.tree), [layout.tree, stand]);
-  const strip = layout.planFolded ? size : null;
-  const { panes, dividers } = useMemo(() => boxes(tree, strip), [tree, strip]);
+  const strip = !!layout.planFolded;
+  const { panes, dividers } = useMemo(() => boxes(tree, size, strip), [tree, size, strip]);
   const steps = useMemo(() => (state ? progress(state) : []), [state]);
   useLayoutEffect(() => {
     const read = () => setSize({ w: area.current.clientWidth, h: area.current.clientHeight }), seen = new ResizeObserver(read);
@@ -183,11 +183,17 @@ function Panes({ source, touch }) {
     change({ tree: withPlan(now.current.tree) });
   }, [change]);
   const foldPlan = useCallback(() => change({ planFolded: !now.current.layout.planFolded }), [change]);
-  const goHome = useCallback(() => setOver(HOME), []);
-  const setUp = useCallback((kind) => setOver(setupOf(kind)), []);
-  const about = useCallback(() => setOver(ABOUT), []);
-  const [off, turnOff] = useOff(source), cards = useCards(state, show);
-  const openMods = useCallback(() => setOver(MODS), []);
+  // What stands over the panes, and the way out of it: the keyboard goes back to the button that opened it.
+  const opener = useRef(null);
+  const lay = useCallback((it) => { if (!document.activeElement?.closest(".home")) opener.current = document.activeElement; setOver(it); }, []);
+  const leave = useCallback(() => { setOver(null); requestAnimationFrame(() => opener.current && opener.current.focus()); }, []);
+  const goHome = useCallback(() => lay(HOME), [lay]);
+  const setUp = useCallback((kind) => lay(setupOf(kind)), [lay]);
+  const about = useCallback(() => lay(ABOUT), [lay]);
+  const [off, turnOff] = useOff(source), cards = useCards(state, show), unsent = useUnsent(agents, told);
+  // The card each open pane asks about, with its agent.
+  const beside = useMemo(() => new Map(panes.map((p) => byId.get(p.agent)).filter((a) => a && cards[a.key]).map((a) => [cards[a.key][0].id, a])), [panes, agents, cards]);
+  const openMods = useCallback(() => lay(MODS), [lay]);
   const lock = useCallback(() => change({ locked: !now.current.layout.locked }), [change]);
 
   // What the mods that are on ask for: their panes and layouts, as soon as they are saved, and their look.
@@ -220,7 +226,8 @@ function Panes({ source, touch }) {
     if (next !== t) change({ tree: next });
   }, [agents, state, change]);
   const does = useMemo(() => ({
-    room: (pane) => { const made = makeRoom(now.current.tree, pane); setFront(made.pane); change({ tree: made.tree }); },
+    // To its right, or under it where two beside each other would be too narrow.
+    room: (pane) => { const made = makeRoom(now.current.tree, pane, els.current.get(pane).offsetWidth < 2 * LEAST_WIDE ? "bottom" : "right"); setFront(made.pane); change({ tree: made.tree }); },
     fill: (pane) => change({ tree: leaves(now.current.tree).find((l) => l.pane === pane) }),
     close: (pane) => change({ tree: close(now.current.tree, pane) }),
   }), [change]);
@@ -285,8 +292,8 @@ function Panes({ source, touch }) {
   const zone = useMemo(() => {
     if (!to || !drag) return null;
     const done = put(tree, drag, ...placeOf(to));
-    return boxes(done.tree, strip).panes.find((p) => p.pane === done.pane).box;
-  }, [tree, drag, to, strip]);
+    return boxes(done.tree, size, strip).panes.find((p) => p.pane === done.pane).box;
+  }, [tree, drag, to, size, strip]);
 
   const nameOf = (id) => { const p = panes.find((x) => x.pane === id), a = p && byId.get(p.agent); return a ? a.name : p && p.agent === PLAN ? "the plan" : p && isMod(p.agent) ? "the mod" : "the free room"; };
   const say = (id) => { const [pane, side] = placeOf(id); return side === "fill" ? "the place of " + nameOf(pane) : WORDS[side] + (pane ? " of " + nameOf(pane) : " of the window"); };
@@ -308,10 +315,10 @@ function Panes({ source, touch }) {
       <div className={"app" + (layout.folded ? " folded" : "") + (layout.top ? " top" : "") + (layout.locked ? " locked" : "") + (own.id && " look-" + own.id) + (touch ? " touch" : "")}>
         <Rail agents={agents} cards={cards} layer={layer} goHome={goHome} setUp={setUp} about={about} openMods={openMods} locked={!!layout.locked} lock={lock} front={layer ? null : at.agent} shown={shown} choose={choose} folded={layout.folded} fold={fold} top={layout.top} lift={lift} plan={plan} planned={panes.some((p) => p.agent === PLAN)} waits={needing(steps)} />
         <main>
-          <Bars state={state} lost={lostAt !== null} off={off} layer={layer} show={show} setOver={setOver} mods={mods}
+          <Bars state={state} lost={lostAt !== null} off={off} layer={layer} show={show} setOver={lay} mods={mods}
             draftActs={() => <button type="button" className="btn sec" onClick={lock}>{layout.locked ? "Unlock the layout" : "Lock the layout"}</button>} />
           {note && <p className="bar" role="status">{note}<button type="button" className="btn qui" onClick={() => setNote("")}>OK</button></p>}
-          <Over layer={layer} source={source} state={state} lost={lostAt !== null} show={show} setOver={setOver} turnOff={turnOff} mods={mods} showMod={showMod} worn={own.id} wear={wear} />
+          <Over layer={layer} source={source} state={state} lost={lostAt !== null} show={show} setOver={lay} leave={leave} sent={unsent.sent} turnOff={turnOff} mods={mods} showMod={showMod} worn={own.id} wear={wear} />
           <div inert={!!layer} className={"area" + (many ? " many" : "")} ref={area}>
             {places.map((p) => <Place key={p.id} {...p} />)}
             <div className={"zone" + (zone ? " on" : "")} style={zone ? css(zone) : undefined} />
@@ -320,7 +327,7 @@ function Panes({ source, touch }) {
               if (id === PLAN) {
                 return (
                   <Held key={pane} pane={pane} box={box} front={pane === at.pane} keep={keep} focus={focus} locked={layout.locked}>
-                    {(handle) => state && <Plan state={state} plan={steps} choose={show} hand={source.hand} handle={handle} lost={lostAt !== null} folded={!!strip} fold={foldPlan}
+                    {(handle) => state && <Plan state={state} plan={steps} beside={beside} choose={show} hand={source.hand} handle={handle} lost={lostAt !== null} folded={strip} fold={foldPlan}
                       tools={<><Tool label="Fold the plan" d="M4 8h8" onClick={foldPlan} /><Tool label="Close the plan" d="M4 4l8 8M12 4l-8 8" onClick={plan} /></>} />}
                   </Held>
                 );
@@ -344,7 +351,7 @@ function Panes({ source, touch }) {
               }
               return (
                 <Held key={pane} pane={pane} box={box} front={pane === at.pane} keep={keep} focus={focus} locked={layout.locked}>
-                  {(handle) => <Pane key={agent.key} agent={agent} cards={cards[agent.key]} canHand={!!(state.handoffs && state.handoffs.token) && lostAt === null} screen={screens[agent.key]} canType={!!state.typing && lostAt === null} source={source} setUp={setUp} handle={handle}
+                  {(handle) => <Pane key={agent.key} agent={agent} cards={cards[agent.key]} canHand={!!(state.handoffs && state.handoffs.token) && lostAt === null} told={told[agent.key]} wordsBack={unsent.back === agent.key} screen={screens[agent.key]} canType={!!state.typing && lostAt === null} source={source} setUp={setUp} handle={handle}
                     pane={pane} many={many && !layout.locked} canClose={!layout.locked && agentPanes(tree).length > 1} canSplit={!layout.locked && (agentPanes(tree).length < MOST_PANES || panes.some((p) => p.agent === null))} does={does} />}
                 </Held>
               );

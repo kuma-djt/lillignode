@@ -195,6 +195,9 @@ struct Ties {
     seats: HashMap<String, SeatRow>,
     seen: std::collections::HashSet<String>,
     refused: Vec<String>,
+    /// Each old name of a seat renamed since its start, with its name now:
+    /// its connector signs with the name it was started under.
+    renamed: HashMap<String, String>,
 }
 
 impl Ties {
@@ -207,7 +210,29 @@ impl Ties {
         }
     }
 
+    fn rename(&mut self, old: &str, new: &str) {
+        if let Some(row) = self.seats.remove(old) {
+            self.drop_seat(new);
+            self.renamed.values_mut().filter(|now| *now == old).for_each(|now| *now = new.to_string());
+            self.renamed.insert(old.to_string(), new.to_string());
+            self.seats.insert(new.to_string(), row);
+        }
+    }
+
+    /// The mark of the launch whose key made `proof` over `text`, asked for
+    /// by the seat's name now or one it had before.
+    fn proven_by(&self, seat: &str, text: &str, proof: &str) -> Option<String> {
+        let now = self.renamed.get(seat).map(String::as_str);
+        [Some(seat), now]
+            .into_iter()
+            .flatten()
+            .filter_map(|s| self.seats.get(s))
+            .find(|row| crate::seat_key::proves(&row.key, text, proof))
+            .map(|row| row.mark.clone())
+    }
+
     fn drop_seat(&mut self, seat: &str) {
+        self.renamed.retain(|_, now| now != seat);
         if let Some(row) = self.seats.remove(seat) {
             if let Ok(desk) = &self.desk {
                 desk.forget(&row.ticket);
@@ -267,6 +292,7 @@ pub fn serve(state: &Path, withheld: Vec<String>, given: Vec<(String, String)>) 
         seats: HashMap::new(),
         seen: std::collections::HashSet::new(),
         refused: Vec::new(),
+        renamed: HashMap::new(),
     };
     let mut held: HashMap<AgentId, Held> = HashMap::new();
     let mut order: Vec<AgentId> = Vec::new();
@@ -460,16 +486,16 @@ fn handle(
         ties.seats.insert(seat, row);
         return;
     }
+    if v["renamed"].is_string() {
+        ties.rename(&text("renamed"), &text("to"));
+        return;
+    }
     if let Some(req) = v["prove"].as_u64() {
         let (seat, id) = (text("seat"), text("id"));
         if ties.seen.contains(&id) {
             return say(window, json!({ "proven": req, "mark": null, "why": "seen" }));
         }
-        let mark = ties
-            .seats
-            .get(&seat)
-            .filter(|row| crate::seat_key::proves(&row.key, &text("text"), &text("proof")))
-            .map(|row| row.mark.clone());
+        let mark = ties.proven_by(&seat, &text("text"), &text("proof"));
         if mark.is_some() {
             ties.seen.insert(id);
         }
@@ -789,6 +815,31 @@ mod tests {
         let first = time_to_end(window.as_ref(), true, &mut alone_since, Duration::ZERO);
         let second = time_to_end(window.as_ref(), true, &mut alone_since, Duration::ZERO);
         assert!(first || second, "with no window and nothing held, the host ends");
+    }
+
+    /// A renamed seat's connector still signs with the name it was started under: its launch is found
+    /// by either, until the seat goes.
+    #[test]
+    fn a_renamed_seat_is_still_proven_under_its_old_name() {
+        let mut ties = Ties {
+            desk: Err("none here".into()),
+            seats: HashMap::new(),
+            seen: std::collections::HashSet::new(),
+            refused: Vec::new(),
+            renamed: HashMap::new(),
+        };
+        let row = SeatRow { key: "k".into(), ticket: "t".into(), mark: "m".into(), id: Some(AgentId(1)) };
+        ties.seats.insert("a (w)".into(), row);
+        ties.rename("a (w)", "b (w)");
+        ties.rename("b (w)", "c (w)");
+        let mark =
+            |ties: &Ties, seat: &str| ties.proven_by(seat, "text", &crate::seat_key::proof("k", "text"));
+        for seat in ["a (w)", "b (w)", "c (w)"] {
+            assert_eq!(mark(&ties, seat).as_deref(), Some("m"), "{seat}");
+        }
+        assert_eq!(ties.proven_by("a (w)", "text", "wrong"), None);
+        ties.gone(AgentId(1));
+        assert!(ties.renamed.is_empty() && mark(&ties, "a (w)").is_none());
     }
 
     #[test]

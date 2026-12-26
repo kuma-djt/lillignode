@@ -71,9 +71,9 @@ To change the menu keys, put this in the settings file (see --where):
   {{ \"menu_keys\": [\"ctrl+q\", \"f12\"] }}
 Allowed: ctrl+letter, alt+letter, f1 to f12.
 
-To see what each Claude Code conversation has used, add \"cost\": true to that
-file. It is experimental and off unless you ask. Lillignode then reads Claude
-Code's own record of each conversation on this machine, and changes nothing.
+What each Claude Code conversation has used is shown while the page's hub is on;
+\"cost\": false turns that off. It is experimental. Lillignode reads Claude Code's
+own record of each conversation on this machine, and changes nothing.
 
 The page shows your agents in a browser on this machine only, at
 http://127.0.0.1:7501/ (set \"page_port\" for another port) and a random word.
@@ -94,16 +94,20 @@ On with the page unless you set them to false:
   \"page_can_turn_off\"  a button that stops every agent and Lillignode, after
                     asking (on where the page can type)
   \"page_settings\"   show the tool servers each agent of yours has (read only)
-  \"handoffs\"        an agent can propose passing work to another; nothing is
-                    typed until you approve its card on the page
+  \"handoffs\"        an agent can pass work to another: at once inside one
+                    project while crew talk is on, otherwise on a card you
+                    approve on the page
   \"connector\"       each agent Lillignode starts gets tools to list its crew
                     and propose hand-offs, for that start only
-  \"crew_talk\"       agents know their project's goal and crew, may pass
-                    hand-offs without asking once you say so, and are held at
+  \"crew_talk\"       agents know their project's goal and crew, pass
+                    hand-offs inside it at once unless you choose
+                    \"Ask me first\", and are held at
                     \"crew_messages\" (20), \"crew_turns_in_a_row\" (4) and
                     \"crew_no_progress\" (6)
-  \"page_look\"       \"next\", the 0.4 look; \"cards\", \"soft\", \"bold\" or
-                    \"plain\" for the 0.3 page
+  \"hub\"             Your setup on the page: what is left on each plan, each
+                    agent's model, skills, hooks and tool servers. Claude Code
+                    agents get its status line in place of yours.
+                    \"hub_edits\" set false makes its skills read only
 
 Off unless you add them:
   \"page_can_act\": true     buttons on the Board's cards; what you press is
@@ -121,10 +125,6 @@ never writes to board.json. \"board_adapter\": {{ \"command\": \"...\", \"args\"
 [], \"env\": [] }} names a program that keeps the Board instead, from a service
 of yours. The variables in its \"env\" are given to it alone and taken out of
 every agent's environment.
-
-A faces folder beside your workspace holds pictures (PNG, JPEG or WebP, at
-most 512 KB) named after an agent or its kind, shown on the page in place of
-its initials.
 
 \"helper\": {{ \"command\": \"...\", \"args\": [], \"env\": [] }} names a program
 Lillignode asks what an agent that reports nothing seems to be doing. It is
@@ -244,21 +244,23 @@ fn connector_command(state_dir: &Result<std::path::PathBuf, String>) -> ExitCode
     let args: Vec<String> = std::env::args().skip(2).collect();
     let given =
         |name: &str| args.iter().position(|a| a == name).and_then(|i| args.get(i + 1)).map(String::as_str);
-    let seat = given("--seat");
     // The seat's key, asked for through Lillignode's key pipe and held in
     // memory only. Without it the connector still reads the crew and
     // proposes; its proposals are not tied to its seat.
-    let key_file = given("--key-file").map(std::path::PathBuf::from);
-    let key = key_file.as_deref().and_then(|file| {
-        lillignode::connector::key_by(file)
-            .map_err(|why| {
-                eprintln!(
-                    "{why}. Proposals from here are not tied to this seat; they still wait for the person."
-                )
-            })
-            .ok()
+    let key_file = given("--key-file").or(given("--seats")).map(std::path::PathBuf::from);
+    let (seat, key) = match (given("--seats"), key_file.as_deref()) {
+        (Some(_), Some(file)) => {
+            let (seat, key) = lillignode::connector::seat_among(file);
+            (seat, Some(key))
+        }
+        (_, file) => (given("--seat").map(String::from), file.map(lillignode::connector::key_by)),
+    };
+    let key = key.and_then(|key| {
+        key.map_err(|why| {
+            eprintln!("{why}. Proposals from here are not tied to this seat; they still wait for the person.")
+        })
+        .ok()
     });
-    let key = key.as_deref();
     let named = given("--state").map(std::path::PathBuf::from);
     let state_dir = named.map_or_else(|| state_dir.clone(), Ok);
     let Ok(dir) = &state_dir else {
@@ -271,7 +273,7 @@ fn connector_command(state_dir: &Result<std::path::PathBuf, String>) -> ExitCode
             std::process::exit(0);
         });
     }
-    lillignode::connector::serve(dir, seat, key);
+    lillignode::connector::serve(dir, seat.as_deref(), key.as_deref());
     ExitCode::SUCCESS
 }
 
@@ -796,14 +798,6 @@ fn main() -> ExitCode {
             let pass: page::TurningOff = std::sync::Arc::new(move |asked| tx.send(Msg::TurnOff(asked)).is_ok());
             pass
         });
-        let look = match app.config.page_look {
-            lillignode::config::PageLook::Plain => None,
-            lillignode::config::PageLook::Soft => Some("soft"),
-            lillignode::config::PageLook::Cards => Some("cards"),
-            lillignode::config::PageLook::Bold => Some("bold"),
-            lillignode::config::PageLook::Next => Some("next"),
-            lillignode::config::PageLook::React => Some("react"),
-        };
         let handing = app.config.handoffs.then(|| {
             let tx = tx.clone();
             let pass: page::Handing = std::sync::Arc::new(move |handed| tx.send(Msg::Handed(handed)).is_ok());
@@ -829,7 +823,7 @@ fn main() -> ExitCode {
             adapter,
             starting,
             turning_off,
-            look,
+            react: app.config.react_page,
             notify: app.config.page_notify,
             mods: page_folder
                 .as_deref()
@@ -1251,7 +1245,6 @@ mod tests {
             "crew_no_progress",
             "lead_gnomes",
             "page_notify",
-            "page_look",
             "board_adapter",
             "helper",
             "claude_background",
@@ -1264,7 +1257,7 @@ mod tests {
         ] {
             assert!(said.contains(&format!("\"{setting}\"")), "--help names {setting}");
         }
-        for kept in ["teams.json", "board.json", "board-outbox.jsonl", "faces folder"] {
+        for kept in ["teams.json", "board.json", "board-outbox.jsonl"] {
             assert!(said.contains(kept), "--help names {kept}");
         }
         assert!(said.contains("then w"), "the menu key for a new address");

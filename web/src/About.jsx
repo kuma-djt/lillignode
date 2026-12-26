@@ -60,11 +60,11 @@ function Off({ source, agents, token, off }) {
 // The tool servers each program has of its own. Reading runs its own list command, so only when asked.
 function Servers({ source }) {
   const [got, setGot] = useState(null), [busy, setBusy] = useState(false);
-  const show = () => { setBusy(true); source.servers().then((v) => { setGot(v); setBusy(false); }); };
+  const show = () => { if (busy) return; setBusy(true); source.servers().then((v) => { setGot(v); setBusy(false); }); };
   return (
     <section>
       <h2>Your agents' tool servers</h2>
-      <p className="note">Read from each program's own list. Nothing is changed and no server is started. <button type="button" className="btn sec" disabled={busy} onClick={show}>{busy ? "Reading" : got ? "Read again" : "Show them"}</button></p>
+      <p className="note">Read from each program's own list. Nothing is changed and no server is started. <button type="button" className="btn sec" aria-busy={busy} onClick={show}>{busy ? "Reading" : got ? "Read again" : "Show them"}</button></p>
       {got && got.problem && <p className="note" role="status">{got.problem}</p>}
       {got && got.agents && got.agents.map((a) => (
         <div key={a.agent} className="servers"><b>{a.agent}</b>

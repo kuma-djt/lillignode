@@ -564,6 +564,8 @@ const FOR_INFORMATION: &str = "[From Lillignode, for your information; this note
 /// Set between Lillignode's held notes and the person's message, so a note
 /// cannot be read as covering what the person asks.
 const PERSON_FOLLOWS: &str = "[End of Lillignode's note. The person's own message follows.]";
+/// The same before a hand-off, whose words are another agent's.
+const HAND_OFF_FOLLOWS: &str = "[End of Lillignode's note.]";
 
 /// How long the screen must be still after a paste before its Enter.
 const ENTER_SETTLED: std::time::Duration = std::time::Duration::from_millis(500);
@@ -1254,9 +1256,8 @@ impl<B: AgentBackend> Engine<B> {
         ))
     }
 
-    /// A crew hand-off just taken in: in a project where the person chose
-    /// "Approve and stop asking", it passes at once unless a bound or a
-    /// pause holds it, or its words need the person. A finished record from
+    /// A crew hand-off just taken in: it passes at once unless the person asked to approve each
+    /// in that project, a bound or a pause holds it, or its words need the person. A finished record from
     /// a project's agent counts as progress.
     fn crew_take_in(&mut self, id: &str, now: SystemTime) {
         use crate::handoff::CardState;
@@ -1283,10 +1284,11 @@ impl<B: AgentBackend> Engine<B> {
             return;
         }
         let Some((from, to, folder, agent)) = self.crew_pair(&card) else { return };
+        let asks_first = self.ws.asks_first(&folder);
         let crew = self.crew.as_mut().expect("checked");
         let bounds = crew.bounds;
         let talk = crew.talks.entry(folder.clone()).or_insert_with(|| crate::crew_talk::Talk::new(&bounds));
-        if !talk.auto || crate::crew_talk::needs_the_person(&card.words).is_some() {
+        if asks_first || crate::crew_talk::needs_the_person(&card.words).is_some() {
             return;
         }
         let newest = crate::crew_talk::newest_change(&folder);
@@ -1354,9 +1356,13 @@ impl<B: AgentBackend> Engine<B> {
         self.say(Event::HandoffProposed { card: id, to: crate::connector::TO_YOU.into(), from: None });
     }
 
-    /// Passes what a project's talk held, as the bounds now allow.
+    /// Passes what a project's talk held, as the bounds now allow. Where the
+    /// person approves each hand-off first, what was held waits for them.
     fn release_held(&mut self, folder: &std::path::Path, now: SystemTime) {
         use crate::handoff::CardState;
+        if self.ws.asks_first(folder) {
+            return;
+        }
         let Some(crew) = self.crew.as_mut() else { return };
         let Some(talk) = crew.talks.get_mut(folder) else { return };
         let ids = std::mem::take(&mut talk.held_cards);
@@ -1420,6 +1426,22 @@ impl<B: AgentBackend> Engine<B> {
         Ok("Resumed.".into())
     }
 
+    /// The person's choice for one project: approve each hand-off between its
+    /// agents first, or let them go at once.
+    pub fn crew_ask(&mut self, folder_shown: &str, ask: bool) -> Result<String, String> {
+        let folder = self.folder_shown(folder_shown).ok_or("no agent works in that folder")?;
+        let crew = self.crew.as_mut().ok_or("crew talk is off in the settings")?;
+        let bounds = crew.bounds;
+        crew.talks.entry(folder.clone()).or_insert_with(|| crate::crew_talk::Talk::new(&bounds));
+        self.ws.ask_first(&folder, ask);
+        self.changed();
+        Ok(if ask {
+            "You approve each hand-off in this project from now on.".into()
+        } else {
+            "Hand-offs in this project go at once from now on.".into()
+        })
+    }
+
     /// The person's answer on a held talk's card: Keep going, Stop, or
     /// their words to both agents ("tell").
     fn crew_answer(
@@ -1442,7 +1464,8 @@ impl<B: AgentBackend> Engine<B> {
         if action == "keep-going" {
             talk.keep_going(&bounds);
             self.release_held(&folder, SystemTime::now());
-            return Ok("Keep going: the held message is passed, and the bound counts again from here.".into());
+            let held = if self.ws.asks_first(&folder) { "waits for your yes" } else { "is passed" };
+            return Ok(format!("Keep going: the held message {held}, and the bound counts again from here."));
         }
         let held = std::mem::take(&mut talk.held_cards);
         // Their lines say what became of them: dropped, never sent.
@@ -1451,7 +1474,6 @@ impl<B: AgentBackend> Engine<B> {
             l.dropped = true;
         }
         if action == "stop" {
-            talk.auto = false;
             talk.held = None;
         } else {
             talk.keep_going(&bounds);
@@ -1464,6 +1486,8 @@ impl<B: AgentBackend> Engine<B> {
             }
         }
         if action == "stop" {
+            self.ws.ask_first(&folder, true);
+            self.changed();
             return Ok(
                 "Stopped: the held message was not sent, and hand-offs in this project ask you again.".into(),
             );
@@ -1579,23 +1603,36 @@ impl<B: AgentBackend> Engine<B> {
         // Each card an agent raised for the person: whose, when, and what the
         // person did with it (None: it still waits). In Lillignode's own words:
         // nothing the agent wrote reaches another agent by this line.
-        let for_you: Vec<(u64, SystemTime, Option<&'static str>)> = match &self.handoffs {
+        let for_you: Vec<(u64, SystemTime, Option<String>)> = match &self.handoffs {
             Some((cards, _)) => cards
                 .cards
                 .iter()
                 .filter(|c| c.to.trim().eq_ignore_ascii_case(crate::connector::TO_YOU))
                 .filter_map(|c| {
                     let from = c.from.as_deref().filter(|f| self.ws.seat_tied(f, c.seat_key.as_deref()))?;
-                    let answered = match (&c.state, c.answer.as_deref()) {
-                        (CardState::Waiting | CardState::NotSent(_), _) => None,
-                        (_, Some("accept")) => Some(" The person accepted the card it raised."),
-                        (_, Some("choose")) => Some(" The person made the choice its card asked for."),
-                        (_, Some("send-back")) => Some(" The person sent its work back once."),
-                        (_, Some("approve-all" | "start-one")) => {
-                            Some(" The person approved the card it raised.")
+                    // What a card asked and what the person chose go to the sender in full: it
+                    // acts on the answer, and does not have to ask the person a second time.
+                    let chosen = c.extra.as_ref().and_then(|x| x["chosen"].as_str());
+                    let answered = match (&c.state, c.answer.as_deref(), chosen) {
+                        (CardState::Waiting | CardState::NotSent(_), _, _) => None,
+                        (_, Some("accept"), _) => Some(" The person accepted the card it raised.".to_string()),
+                        (_, Some("choose"), Some(chosen)) => {
+                            let title: String = c.words.lines().next().unwrap_or("").chars().take(80).collect();
+                            Some(format!(
+                                " Its card \"{title}\" asked the person to choose, and the person chose \"{chosen}\"."
+                            ))
                         }
-                        (_, Some("not-now")) => Some(" The person said not now to the card it raised."),
-                        _ => Some(""),
+                        (_, Some("choose"), None) => {
+                            Some(" The person made the choice its card asked for.".to_string())
+                        }
+                        (_, Some("send-back"), _) => Some(" The person sent its work back once.".to_string()),
+                        (_, Some("approve-all" | "start-one"), _) => {
+                            Some(" The person approved the card it raised.".to_string())
+                        }
+                        (_, Some("not-now"), _) => {
+                            Some(" The person said not now to the card it raised.".to_string())
+                        }
+                        _ => Some(String::new()),
                     };
                     Some((self.handoff_target(from)?.number(), c.made_at, answered))
                 })
@@ -1653,7 +1690,7 @@ impl<B: AgentBackend> Engine<B> {
                 if let Some(s) = sender
                     .filter(|s| !between.iter().any(|(f, t, at)| *f == w.agent && t == s && *at >= w.began))
                 {
-                    let answered = its_cards().next_back().and_then(|(_, _, a)| *a).unwrap_or_default();
+                    let answered = its_cards().next_back().and_then(|(_, _, a)| a.clone()).unwrap_or_default();
                     notes.waiting.push((
                         s,
                         format!("[From Lillignode] {} has finished your hand-off.{answered} If you had a next step planned for this, go on with it; otherwise there is nothing to do.", w.to),
@@ -1708,8 +1745,9 @@ impl<B: AgentBackend> Engine<B> {
                 .find(|e| e.key().number() == agent)
                 .map(Entry::label)
                 .unwrap_or_default();
-            if self.send_handoff(agent, &label, line).is_ok() {
-                typed_to.push(agent);
+            match self.send_handoff(agent, &label, line.clone()) {
+                Ok(_) => typed_to.push(agent),
+                Err(_) => keep.push((agent, line, at)),
             }
         }
         if let Some(notes) = self.notes.as_mut() {
@@ -2414,13 +2452,16 @@ impl<B: AgentBackend> Engine<B> {
                 sender.label()
             ));
         }
-        // A folder opens as a folder. A file opens only if it is of a kind
-        // known to be safe; for any other, its folder is shown.
-        if file.is_file() && !safe_to_open(&file) {
-            let folder = file.parent().map(std::path::Path::to_path_buf).unwrap_or(folder);
-            return Ok(ToOpen::ItsFolder { folder, file });
+        // A folder opens as a folder, but one a Mac may run as a program. A
+        // file opens only if it is of a kind known to be safe; for any other,
+        // the folder it is in is shown.
+        let safe = |f: &std::path::Path| f == folder || !may_be_a_program(f);
+        let itself = if file.is_dir() { safe(&file) } else { safe_to_open(&file) };
+        if itself {
+            return Ok(ToOpen::Itself(file));
         }
-        Ok(ToOpen::Itself(file))
+        let holds = file.ancestors().skip(1).find(|f| safe(f)).unwrap_or(&folder).to_path_buf();
+        Ok(ToOpen::ItsFolder { folder: holds, file })
     }
 
     /// The person's reply to a card an agent raised for them: a choice among
@@ -2461,6 +2502,7 @@ impl<B: AgentBackend> Engine<B> {
         let extra = card.extra.clone().unwrap_or_default();
         let title: String = card.words.lines().next().unwrap_or("").chars().take(80).collect();
         let tied = card.from.as_deref().is_some_and(|f| self.ws.seat_tied(f, card.seat_key.as_deref()));
+        let mut chose: Option<String> = None;
         let (said, note): (String, Option<String>) = match action {
             "choose" => {
                 let options: Vec<String> = extra["options"]
@@ -2468,6 +2510,7 @@ impl<B: AgentBackend> Engine<B> {
                     .map(|a| a.iter().filter_map(|o| o.as_str().map(str::to_string)).collect())
                     .unwrap_or_default();
                 let chosen = choice.and_then(|i| options.get(i)).ok_or("choose one of its options")?.clone();
+                chose = Some(chosen.clone());
                 if extra["wait"].as_bool() == Some(true) {
                     if let Some(proposal) = card.proposal.as_deref() {
                         let file = crate::handoff::answer_file(&state_dir, proposal);
@@ -2596,6 +2639,9 @@ impl<B: AgentBackend> Engine<B> {
             if let Some(c) = cards.get_mut(id) {
                 c.state = CardState::Dismissed;
                 c.answer = Some(action.to_string());
+                if let (Some(chosen), Some(extra)) = (chose, c.extra.as_mut()) {
+                    extra["chosen"] = chosen.into();
+                }
             }
             cards.finished();
         }
@@ -2646,18 +2692,6 @@ impl<B: AgentBackend> Engine<B> {
             };
             (self.handoff_target(&card.to), crew_card)
         };
-        // "Approve and stop asking in this project": only with crew talk on, only
-        // for a hand-off between two agents of one project, never for money or risk.
-        let project_wide = action == "approve-project";
-        if project_wide {
-            let Some((_, words)) = &crew_card else {
-                return Err("that cannot be done to this hand-off".into());
-            };
-            if let Some(why) = crate::crew_talk::needs_the_person(words) {
-                return Err(format!("{why}, so it is always asked about; approve this one alone"));
-            }
-        }
-        let action = if project_wide { "approve" } else { action };
         // It waits for the person's unfinished line in that agent, and says so.
         let line_there = target.is_some_and(|k| self.ws.has_draft(k));
         let Some((cards, _)) = &mut self.handoffs else { return Err("hand-offs are off".into()) };
@@ -2680,15 +2714,7 @@ impl<B: AgentBackend> Engine<B> {
                 } else {
                     format!("Sending to {}.", card.to)
                 };
-                if project_wide {
-                    format!(
-                        "{when} From now on, hand-offs between this \
-                         project's agents pass without asking, within the crew talk bounds; money, pushing, \
-                         publishing, production and common delete words still ask, but not every case is caught."
-                    )
-                } else {
-                    when
-                }
+                when
             }
             ("undo", CardState::Held { .. }) => {
                 self.draft_waits.remove(id);
@@ -2725,9 +2751,6 @@ impl<B: AgentBackend> Engine<B> {
                 l.held = false;
             } else {
                 talk.line(id, f, t, words, now, false);
-            }
-            if project_wide {
-                talk.auto = true;
             }
         }
         // Told only to a sender Lillignode can tie to the card: proposed
@@ -3268,6 +3291,11 @@ impl<B: AgentBackend> Engine<B> {
         self.tend_tools(std::time::Instant::now());
         self.tend_instructions();
         self.tend_first_sends(std::time::Instant::now());
+        // Kept with each agent until sent: a quit that leaves it running does not lose it.
+        let waiting: Vec<_> = self.first_sends.iter().map(|(a, w, _)| (*a, w.as_str())).collect();
+        if self.ws.keep_first_messages(&waiting) {
+            self.changed();
+        }
         self.ws.take_key_asks();
         for (agent, label) in self.ws.without_connector(CONNECTOR_WITHIN) {
             self.say(Event::NoCrewTools { agent, label });
@@ -3571,9 +3599,14 @@ impl<B: AgentBackend> Engine<B> {
             }),
             plans: self.plans.clone(),
             crew_talk: self.crew.as_ref().map(|crew| {
+                // One where each hand-off waits for the person is told before anything is said there.
+                let unsaid = crate::crew_talk::Talk::new(&crew.bounds);
+                let asked: Vec<_> =
+                    self.ws.ask_first_folders().filter(|f| !crew.talks.contains_key(f)).collect();
                 let mut all: Vec<crate::snapshot::TalkCopy> = crew
                     .talks
                     .iter()
+                    .chain(asked.iter().map(|folder| (folder, &unsaid)))
                     .map(|(folder, t)| crate::snapshot::TalkCopy {
                         folder_shown: crate::agent_settings::shown_path(folder),
                         count: t.count,
@@ -3582,7 +3615,7 @@ impl<B: AgentBackend> Engine<B> {
                         quiet: t.quiet(),
                         held: t.held.as_ref().map(|h| h.words(&crew.bounds, t.limit)),
                         tripped: t.held.as_ref().is_some_and(crate::crew_talk::Held::is_bound),
-                        auto: t.auto,
+                        auto: !self.ws.asks_first(folder),
                         lines: t.lines.clone(),
                         earlier: t.earlier,
                     })
@@ -4115,8 +4148,9 @@ impl<B: AgentBackend> Engine<B> {
             }
             _ => None,
         };
+        let follows = if self.handing { HAND_OFF_FOLLOWS } else { PERSON_FOLLOWS };
         let text = match &notes_held {
-            Some((lines, joint)) => format!("{}{joint}{PERSON_FOLLOWS}{joint}{text}", lines.join(joint)),
+            Some((lines, joint)) => format!("{}{joint}{follows}{joint}{text}", lines.join(joint)),
             None => text,
         };
         let typed = text.clone();
@@ -4581,7 +4615,8 @@ impl<B: AgentBackend> Engine<B> {
             || self.trust_moving.iter().any(|t| t.agent == agent)
             || self.choice_moving.iter().any(|t| t.agent == agent)
             || self.keys_later.iter().any(|k| k.0 == agent)
-            || self.starting_tools(agent);
+            || self.starting_tools(agent)
+            || self.ws.has_draft(agent);
         if busy || !e.is_running() || would_answer(e, "") {
             return false;
         }
@@ -4608,7 +4643,14 @@ impl<B: AgentBackend> Engine<B> {
                 continue;
             }
             self.instructed.push((e.key(), id));
-            if let Some(words) = e.instructions().filter(|_| !e.begun()) {
+            // One given back still running was sent them when it first started, or has
+            // them kept with it, in the first message it was not ready for.
+            let words = if self.ws.gave_back(id) {
+                e.first_message()
+            } else {
+                e.instructions().filter(|_| !e.begun())
+            };
+            if let Some(words) = words {
                 due.push((e.key(), words.to_string()));
             }
         }
@@ -5168,6 +5210,14 @@ fn safe_to_open(file: &std::path::Path) -> bool {
     LOOK.contains(&ext.as_str())
 }
 
+/// Whether opening this folder could run it: a Mac keeps a program as a
+/// folder with an ending to its name ("Tool.app") and a "Contents" in it. An
+/// ending that starts with a digit is a version's ("v0.5.0").
+fn may_be_a_program(folder: &std::path::Path) -> bool {
+    let ending = folder.extension().and_then(|e| e.to_string_lossy().chars().next());
+    ending.is_some_and(|c| !c.is_ascii_digit()) || folder.join("Contents").exists()
+}
+
 /// Whether a card came through its sender's own connector: proposed through
 /// that seat's connector with this launch's key, or so when it was kept at
 /// the last quit.
@@ -5219,11 +5269,16 @@ mod tests {
         pub(super) sent: Sent,
         /// The options each start was given, in order.
         pub(super) started: std::rc::Rc<std::cell::RefCell<Vec<Vec<String>>>>,
+        /// Every agent asked for is given back still running.
+        pub(super) back: bool,
     }
 
     pub(super) type Sent = std::rc::Rc<std::cell::RefCell<Vec<(u32, String)>>>;
 
     impl AgentBackend for Fake {
+        fn was_running(&self, _: AgentId) -> bool {
+            self.back
+        }
         fn start(&mut self, spec: &AgentSpec, _: Size) -> Result<AgentId, StartError> {
             self.started.borrow_mut().push(spec.args.clone());
             self.next += 1;
@@ -5992,6 +6047,31 @@ mod tests {
             let said = e.finished_file(&id, &check).unwrap_err();
             assert!(said.contains(why), "{path}: {said}");
         }
+        // On a Mac a program is a folder: one named so, or holding what one holds, is not opened. The
+        // nearest folder over it that is not one is.
+        std::fs::create_dir_all(folder.join("src").join("Tool.app").join("Contents")).unwrap();
+        std::fs::write(folder.join("src").join("Tool.app").join("Contents").join("a.sh"), "x").unwrap();
+        for path in ["src/Tool.app", "src/Tool.app/Contents", "src/Tool.app/Contents/a.sh"] {
+            let (id, check) = record(&mut e, path, true);
+            let got = e.finished_file(&id, &check).unwrap();
+            if path.ends_with("Contents") {
+                assert_eq!(got, ToOpen::Itself(src.join("Tool.app").join("Contents")), "{path}");
+            } else if path.ends_with(".app") {
+                assert!(
+                    matches!(&got, ToOpen::ItsFolder { folder, .. } if *folder == src),
+                    "{path}: {got:?}"
+                );
+            } else {
+                assert!(
+                    matches!(&got, ToOpen::ItsFolder { folder, .. } if folder.ends_with("Contents")),
+                    "{path}: {got:?}"
+                );
+            }
+        }
+        // An ending that is a version's makes no program of a folder.
+        std::fs::create_dir_all(folder.join("v0.5.0")).unwrap();
+        let (id, check) = record(&mut e, "v0.5.0", true);
+        assert!(matches!(e.finished_file(&id, &check).unwrap(), ToOpen::Itself(_)));
         // A folder inside the agent's folder opens as a folder.
         let (id, check) = record(&mut e, "src", true);
         assert_eq!(e.finished_file(&id, &check).unwrap(), ToOpen::Itself(src.clone()));
@@ -7016,6 +7096,116 @@ mod tests {
         let _ = std::fs::remove_dir_all(work);
     }
 
+    /// One given back still running had them when it first started; and one the person is typing into
+    /// is not sent them until that line is sent.
+    #[test]
+    fn standing_instructions_are_not_sent_again_to_one_still_running_nor_into_a_line_being_typed() {
+        let work = std::env::temp_dir().join(format!("lillignode-given-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&work).unwrap();
+        for (back, typing) in [(true, false), (false, true), (false, false)] {
+            let mut first = Workspace::new(Fake::default(), Size { rows: 24, cols: 80 });
+            first.start_new("claude", Vec::new(), AgentKind::ClaudeCode, work.clone()).unwrap();
+            let mut saved = first.to_saved();
+            saved.agents[0].other.insert("instructions".into(), "Answer in French.".into());
+            saved.agents[0].conversation = None;
+            let fake = Fake { back, ..Fake::default() };
+            let sent = fake.sent.clone();
+            let mut ws = Workspace::new(fake, Size { rows: 24, cols: 80 });
+            ws.restore(saved);
+            let mut e = Engine::new(ws);
+            e.settle();
+            e.ws.handle(AgentEvent::Output(AgentId(1), b"\x1b[?2004h\x1b]7501;state=idle\x1b\\> ".to_vec()));
+            if typing {
+                e.ws.send_to_focused(b"half a thou");
+            }
+            e.settle();
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            e.settle();
+            let typed: String = got(&sent).into_iter().map(|(_, s)| s).collect();
+            assert_eq!(typed.contains("French"), !back && !typing, "back {back}, typing {typing}: {typed:?}");
+        }
+        let _ = std::fs::remove_dir_all(work);
+    }
+
+    /// Left running at its trust question by a quit, an agent has not had its first message yet: it is
+    /// kept with the agent and sent once it is ready, whichever window is open then, and only once.
+    #[test]
+    fn a_first_message_not_sent_before_a_quit_is_sent_after_it_and_once() {
+        let work = std::env::temp_dir().join(format!("lillignode-unsent-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&work).unwrap();
+        let open = |back: bool, saved| {
+            let fake = Fake { back, ..Fake::default() };
+            let sent = fake.sent.clone();
+            let mut ws = Workspace::new(fake, Size { rows: 24, cols: 80 });
+            ws.restore(saved);
+            (Engine::new(ws), sent)
+        };
+        let typed = |sent: &Sent| got(sent).into_iter().map(|(_, s)| s).collect::<String>();
+        let mut first = Workspace::new(Fake::default(), Size { rows: 24, cols: 80 });
+        first.start_new("claude", Vec::new(), AgentKind::ClaudeCode, work.clone()).unwrap();
+        let mut saved = first.to_saved();
+        saved.agents[0].other.insert("instructions".into(), "Answer in French.".into());
+        saved.agents[0].conversation = None;
+        let trust =
+            b"Do you trust the files in this folder?\r\n\xe2\x9d\xaf 1. Yes, proceed\r\n  2. No, exit\r\n";
+
+        let (mut e, sent) = open(false, saved);
+        e.ws.handle(AgentEvent::Output(AgentId(1), trust.to_vec()));
+        e.send_when_ready(key(&e, 0), "Build a recipe tracker".into());
+        e.settle();
+        assert_eq!(typed(&sent), "", "nothing goes into its question");
+
+        let (mut e, sent) = open(true, e.ws.to_saved());
+        e.ws.handle(AgentEvent::Output(AgentId(1), trust.to_vec()));
+        e.settle();
+        assert_eq!(typed(&sent), "", "nor after the quit");
+        e.ws.handle(AgentEvent::Output(
+            AgentId(1),
+            b"\x1b[2J\x1b[H\x1b[?2004h\x1b]7501;state=idle\x1b\\> ".to_vec(),
+        ));
+        e.settle();
+        let said = typed(&sent);
+        assert!(said.contains("Answer in French.") && said.contains("Build a recipe tracker"), "{said:?}");
+
+        let (mut e, sent) = open(true, e.ws.to_saved());
+        e.ws.handle(AgentEvent::Output(AgentId(1), b"\x1b[?2004h\x1b]7501;state=idle\x1b\\> ".to_vec()));
+        e.settle();
+        assert_eq!(typed(&sent), "", "sent once only");
+        let _ = std::fs::remove_dir_all(work);
+    }
+
+    /// A note that could not be typed, since a question came up on that screen, waits its turn again.
+    #[test]
+    fn a_note_that_could_not_be_typed_is_kept() {
+        let (mut e, sent) = engine_and_sent(&["state=idle"]);
+        e.tell_senders();
+        e.ws.handle(AgentEvent::Output(
+            AgentId(1),
+            b"\x1b[2J\x1b[HDo you want to proceed?\r\n\xe2\x9d\xaf 1. Yes\r\n  2. No\r\n".to_vec(),
+        ));
+        let now = std::time::Instant::now();
+        let agent = key(&e, 0).number();
+        e.notes.as_mut().unwrap().waiting.push((agent, "the note".into(), now));
+        e.tend_notes(now);
+        assert!(got(&sent).is_empty(), "not into its question");
+        assert_eq!(e.notes.as_ref().unwrap().waiting.len(), 1, "kept");
+    }
+
+    /// A Grok Build saved with an option that names its conversation is given no second one, which it
+    /// would refuse to start with.
+    #[test]
+    fn an_agent_whose_own_options_name_its_conversation_is_given_no_other() {
+        let mut first = Workspace::new(Fake::default(), Size { rows: 24, cols: 80 });
+        first.start_new("grok", Vec::new(), AgentKind::Program, std::env::temp_dir()).unwrap();
+        let mut saved = first.to_saved();
+        saved.agents[0].args = vec!["--resume".into(), "abc".into()];
+        saved.agents[0].conversation = None;
+        let fake = Fake::default();
+        let started = fake.started.clone();
+        Workspace::new(fake, Size { rows: 24, cols: 80 }).restore(saved);
+        assert_eq!(started.borrow().as_slice(), [["--resume", "abc"]]);
+    }
+
     #[test]
     fn a_line_from_the_page_is_not_entered_into_an_agent_that_is_asking() {
         // A menu the agent waits on, its question too far above to read: as a folder trust question.
@@ -7986,7 +8176,7 @@ mod tests {
 }
 
 /// Crew talk: what each agent is told, who may hand work to a helper, the
-/// sender told of finished work, "approve and stop asking", and the bounds.
+/// sender told of finished work, hand-offs going at once, and the bounds.
 #[cfg(test)]
 mod crew_tests {
     use super::tests::{Fake, Sent};
@@ -8221,6 +8411,12 @@ mod crew_tests {
         let (a, c) = (e.handoff_target("a").unwrap(), e.handoff_target("c").unwrap());
         e.toggle_lead(a);
         e.mark_helper(c, "a");
+        // A helper of another project's agent of the same name is that one's still.
+        let far = root.join("far");
+        std::fs::create_dir_all(&far).unwrap();
+        e.start_new("d", Vec::new(), AgentKind::Program, far).unwrap();
+        let d = key_of(&e, "d");
+        e.mark_helper(d, "a");
         for bad in ["B", "lead", "You", "x (y)", "  ", "two\nlines"] {
             assert!(e.rename(a, bad).is_err(), "{bad:?} refused");
         }
@@ -8228,6 +8424,11 @@ mod crew_tests {
 
         let said = e.rename(a, " planner ").unwrap();
         assert!(said.starts_with("Renamed a to planner."), "{said}");
+        assert_eq!(e.ws.by_key(d).unwrap().saved.other[crate::workspace::HELPER_OF], "a");
+        // Its connector still signs as a, so no other agent here may be called that.
+        assert!(e.rename(c, "a").unwrap_err().contains("was called a before"));
+        e.start_new("a", Vec::new(), AgentKind::Program, root.join("work")).unwrap();
+        assert_ne!(e.ws.entries().last().unwrap().name(), "a");
         let card = |e: &Engine<Fake>, id: &str| {
             e.handoffs.as_ref().unwrap().0.cards.iter().find(|x| x.id == id).cloned().unwrap()
         };
@@ -8450,8 +8651,7 @@ mod crew_tests {
         e.ws.give_seat_key("Claude Code", "key-Claude Code");
         let a = key_of(&e, "a");
         let _ = e.type_from_page(a, "Build a recipe tracker.".into(), vec![], false).unwrap();
-        let first = propose(&mut e, &root, "a", "b", "Do: write the parser", 0).unwrap();
-        e.handoff_act(&first.id, &first.check(), "approve-project", SystemTime::now()).unwrap();
+        propose(&mut e, &root, "a", "b", "Do: write the parser", 0).unwrap();
         let later = SystemTime::now() + Duration::from_secs(60);
         e.tend_handoffs(later, Instant::now() + Duration::from_secs(60));
         let second = propose(&mut e, &root, "a", "b", "Do: test the parser", 31).unwrap();
@@ -8497,6 +8697,8 @@ mod crew_tests {
     fn the_sender_is_not_told_finished_when_the_receiver_handed_work_back() {
         for thrown_away in [false, true] {
             let (mut e, sent, root) = crew_of(&["a", "b"], Some(Bounds::default()));
+            // Asked first, so that one can be thrown away before it is sent.
+            e.crew_ask(&work(&root), true).unwrap();
             sent_to_a(&mut e, &root);
             a_reports(&mut e, "working");
             let back = propose(&mut e, &root, "a", "b", "Done: the login page is fixed", 1).unwrap();
@@ -8574,10 +8776,13 @@ mod crew_tests {
     fn the_sender_hears_that_the_person_answered_the_receivers_own_card() {
         let finished = serde_json::json!({ "finished": { "changed": "the page", "waits": true } });
         let options = serde_json::json!({ "options": ["Blue", "Green"] });
+        let waited = serde_json::json!({ "options": ["Blue", "Green"], "wait": true });
+        let chose = "Its card \"Result: a title of a's own\" asked the person to choose, and the person chose \"Blue\".";
         for (extra, action, says) in [
             (Some(&finished), "accept", "The person accepted the card it raised."),
             (Some(&finished), "send-back", "The person sent its work back once"),
-            (Some(&options), "choose", "The person made the choice its card asked for."),
+            (Some(&options), "choose", chose),
+            (Some(&waited), "choose", chose),
             (None, "dismiss", ""),
         ] {
             let (mut e, sent, root) = crew_of(&["a", "b"], Some(Bounds::default()));
@@ -8612,7 +8817,11 @@ mod crew_tests {
             after_a_moment(&mut e);
             let to_b = typed_to(&sent, 2).join("\n");
             assert_eq!(to_b.matches("a (work) has finished your hand-off.").count(), 1, "{action}: {to_b}");
-            assert!(to_b.contains(says) && !to_b.contains("a title of a's own"), "{action}: {to_b}");
+            // What was asked and what was chosen go with it: the sender acts on the answer, not on a guess.
+            assert!(
+                to_b.contains(says) && (action == "choose" || !to_b.contains("a title of a's own")),
+                "{action}: {to_b}"
+            );
             let _ = std::fs::remove_dir_all(root);
         }
     }
@@ -8819,28 +9028,73 @@ mod crew_tests {
         e.tend_notes(Instant::now() + FINISHED_AFTER);
     }
 
-    /// "Approve and stop asking in this project" approves the card,
-    /// and later hand-offs between that project's agents pass without a
-    /// card; money and high-risk words still wait for the person. Off, the
-    /// choice does not exist.
+    /// A hand-off between two agents of one project goes at once: the
+    /// person directs the crew and is not asked again for each message. Money
+    /// and high-risk words still wait. "Ask me first" brings the card back for
+    /// that project, and "send at once" takes it away again.
     #[test]
-    fn approve_and_stop_asking_passes_later_hand_offs_but_never_money_or_risk() {
+    fn a_hand_off_in_one_project_goes_at_once_unless_the_person_asked_to_approve_each() {
         let (mut e, _, root) = crew_of(&["a", "b"], Some(Bounds::default()));
         let first = propose(&mut e, &root, "b", "a", "Do: write the parser tests", 0).unwrap();
-        assert_eq!(state_of(&e, &first.id), crate::handoff::CardState::Waiting, "asks first");
-        e.handoff_act(&first.id, &first.check(), "approve-project", SystemTime::now()).unwrap();
-        assert!(passed(&e, &first.id));
-        let next = propose(&mut e, &root, "a", "b", "Do: review the parser tests", 1).unwrap();
-        assert!(passed(&e, &next.id), "passed without a card");
-        let risky = propose(&mut e, &root, "b", "a", "Do: push the branch to origin", 2).unwrap();
+        assert!(passed(&e, &first.id), "no card to approve");
+        let risky = propose(&mut e, &root, "b", "a", "Do: push the branch to origin", 1).unwrap();
         assert_eq!(state_of(&e, &risky.id), crate::handoff::CardState::Waiting, "high risk waits");
-        let money = propose(&mut e, &root, "b", "a", "Do: buy the domain for $12", 3).unwrap();
+        let money = propose(&mut e, &root, "b", "a", "Do: buy the domain for $12", 2).unwrap();
         assert_eq!(state_of(&e, &money.id), crate::handoff::CardState::Waiting, "money waits");
+        e.crew_ask(&work(&root), true).unwrap();
+        let asked = propose(&mut e, &root, "a", "b", "Do: review the parser tests", 3).unwrap();
+        assert_eq!(state_of(&e, &asked.id), crate::handoff::CardState::Waiting, "asked first");
+        e.crew_ask(&work(&root), false).unwrap();
+        let free = propose(&mut e, &root, "b", "a", "Do: fix what the review found", 4).unwrap();
+        assert!(passed(&e, &free.id), "at once again");
         let _ = std::fs::remove_dir_all(root);
+    }
 
-        let (mut e, _, root) = crew_of(&["a", "b"], None);
-        let card = propose(&mut e, &root, "b", "a", "Do: write the parser tests", 0).unwrap();
-        assert!(e.handoff_act(&card.id, &card.check(), "approve-project", SystemTime::now()).is_err());
+    /// "Ask me first" is kept with the workspace, so a quit does not turn it off; and a message held
+    /// before it was asked for waits for the person once the talk goes on.
+    #[test]
+    fn ask_me_first_outlives_a_quit_and_holds_what_was_held_before_it() {
+        let (mut e, _, root) = crew_of(&["a", "b"], Some(Bounds::default()));
+        let mut last = None;
+        for i in 0..5 {
+            let (from, to) = if i % 2 == 0 { ("a", "b") } else { ("b", "a") };
+            last = propose(&mut e, &root, from, to, &format!("Do: reply {i}"), i);
+        }
+        let held = last.unwrap();
+        assert!(!passed(&e, &held.id), "the fifth in a row is held");
+        e.crew_ask(&work(&root), true).unwrap();
+        let card = talk_cards(&e).pop().unwrap();
+        e.card_reply(&card.id, &card.check(), "keep-going", None, "").unwrap();
+        assert!(!passed(&e, &held.id), "it waits for the person's yes");
+
+        let mut again = Workspace::new(Fake::default(), Size { rows: 24, cols: 80 });
+        again.restore(e.ws.to_saved());
+        assert!(again.asks_first(&root.join("work")));
+        // Started again, nothing has been said yet: a page is still told that hand-offs wait here.
+        e.crew.as_mut().unwrap().talks.clear();
+        let told = e.copy(SystemTime::now()).crew_talk.unwrap();
+        assert_eq!(
+            told.iter().map(|t| (&t.folder_shown, t.auto)).collect::<Vec<_>>(),
+            [(&work(&root), false)]
+        );
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A hand-off that goes with a held note is another agent's words: the note's end does not say the
+    /// person's follow.
+    #[test]
+    fn a_note_before_a_hand_off_does_not_call_it_the_persons_message() {
+        let (mut e, sent, root) = crew_of(&["a", "b"], Some(Bounds::default()));
+        e.tend_crew();
+        e.start_new("c", Vec::new(), AgentKind::Program, root.join("work")).unwrap();
+        e.tend_crew();
+        e.tend_notes(Instant::now());
+        e.tend_notes(Instant::now());
+        let card = propose(&mut e, &root, "a", "b", "Do: write the parser tests", 1).unwrap();
+        assert!(passed(&e, &card.id));
+        let to_b = typed_to(&sent, 2).join("\n");
+        assert!(to_b.contains("joined the crew") && to_b.contains("[End of Lillignode's note.]"), "{to_b}");
+        assert!(!to_b.contains("person's own message"), "{to_b}");
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -8850,8 +9104,7 @@ mod crew_tests {
     #[test]
     fn two_agents_replying_to_each_other_are_held_at_four_in_a_row_with_one_card() {
         let (mut e, _, root) = crew_of(&["a", "b"], Some(Bounds::default()));
-        let first = propose(&mut e, &root, "a", "b", "Reply to a, then ask a to reply.", 0).unwrap();
-        e.handoff_act(&first.id, &first.check(), "approve-project", SystemTime::now()).unwrap();
+        propose(&mut e, &root, "a", "b", "Reply to a, then ask a to reply.", 0).unwrap();
         for (i, (f, t)) in [("b", "a"), ("a", "b"), ("b", "a")].into_iter().enumerate() {
             let c = propose(&mut e, &root, f, t, &format!("Reply number {}", i + 2), i as u64 + 1).unwrap();
             assert!(passed(&e, &c.id), "message {}", i + 2);
@@ -8882,8 +9135,7 @@ mod crew_tests {
     fn the_message_bound_holds_and_stop_ends_the_stop_asking() {
         let b = Bounds { messages: 3, turns: 100, no_progress: 100 };
         let (mut e, _, root) = crew_of(&["a", "b", "c"], Some(b));
-        let first = propose(&mut e, &root, "a", "b", "Start", 0).unwrap();
-        e.handoff_act(&first.id, &first.check(), "approve-project", SystemTime::now()).unwrap();
+        propose(&mut e, &root, "a", "b", "Start", 0).unwrap();
         for (i, (f, t)) in [("b", "c"), ("c", "a")].into_iter().enumerate() {
             let c = propose(&mut e, &root, f, t, "Go on", i as u64 + 1).unwrap();
             assert!(passed(&e, &c.id));
@@ -8905,8 +9157,7 @@ mod crew_tests {
     fn messages_with_no_file_changed_are_held() {
         let b = Bounds { messages: 100, turns: 100, no_progress: 2 };
         let (mut e, _, root) = crew_of(&["a", "b", "c"], Some(b));
-        let first = propose(&mut e, &root, "a", "b", "Start", 0).unwrap();
-        e.handoff_act(&first.id, &first.check(), "approve-project", SystemTime::now()).unwrap();
+        propose(&mut e, &root, "a", "b", "Start", 0).unwrap();
         let second = propose(&mut e, &root, "b", "c", "Go on", 1).unwrap();
         assert!(passed(&e, &second.id));
         let held = propose(&mut e, &root, "c", "a", "Go on", 2).unwrap();
@@ -8916,8 +9167,7 @@ mod crew_tests {
         let _ = std::fs::remove_dir_all(root);
 
         let (mut e, _, root) = crew_of(&["a", "b", "c"], Some(b));
-        let first = propose(&mut e, &root, "a", "b", "Start", 0).unwrap();
-        e.handoff_act(&first.id, &first.check(), "approve-project", SystemTime::now()).unwrap();
+        propose(&mut e, &root, "a", "b", "Start", 0).unwrap();
         propose(&mut e, &root, "b", "c", "Go on", 1).unwrap();
         std::fs::write(root.join("work").join("parse.rs"), "fn parse() {}").unwrap();
         let next = propose(&mut e, &root, "c", "a", "Go on", 2).unwrap();
@@ -8930,8 +9180,7 @@ mod crew_tests {
     #[test]
     fn pause_holds_the_talk_and_resume_passes_what_was_held() {
         let (mut e, _, root) = crew_of(&["a", "b"], Some(Bounds::default()));
-        let first = propose(&mut e, &root, "a", "b", "Start", 0).unwrap();
-        e.handoff_act(&first.id, &first.check(), "approve-project", SystemTime::now()).unwrap();
+        propose(&mut e, &root, "a", "b", "Start", 0).unwrap();
         e.crew_hold(&work(&root), true).unwrap();
         let held = propose(&mut e, &root, "b", "a", "Go on", 1).unwrap();
         assert_eq!(state_of(&e, &held.id), crate::handoff::CardState::Waiting);
@@ -8949,8 +9198,7 @@ mod crew_tests {
     fn tell_them_something_sends_the_persons_words_to_both_and_goes_on() {
         let (mut e, sent, root) =
             crew_of(&["a", "b"], Some(Bounds { messages: 1, turns: 100, no_progress: 100 }));
-        let first = propose(&mut e, &root, "a", "b", "Start", 0).unwrap();
-        e.handoff_act(&first.id, &first.check(), "approve-project", SystemTime::now()).unwrap();
+        propose(&mut e, &root, "a", "b", "Start", 0).unwrap();
         let held = propose(&mut e, &root, "b", "a", "Go on", 1).unwrap();
         let card = talk_cards(&e).pop().unwrap();
         e.card_reply(&card.id, &card.check(), "tell", None, "Run only the rounding case.").unwrap();
@@ -8975,6 +9223,7 @@ mod crew_tests {
     #[test]
     fn every_crew_message_is_a_line_and_counted() {
         let (mut e, _, root) = crew_of(&["a", "b"], Some(Bounds::default()));
+        e.crew_ask(&work(&root), true).unwrap();
         let c = propose(&mut e, &root, "a", "b", "Do: write the tests\nDon't: change main.rs", 0).unwrap();
         e.handoff_act(&c.id, &c.check(), "approve", SystemTime::now()).unwrap();
         let t = e.copy(SystemTime::now()).crew_talk.unwrap();

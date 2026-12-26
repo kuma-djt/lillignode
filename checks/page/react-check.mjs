@@ -144,6 +144,14 @@ async function bring(page, what, across, down) {
   await page.mouse.move(work.x + work.width * across, work.y + work.height * down, { steps: 10 }); await sleep(60);
   await page.mouse.up(); await settled(page);
 }
+// How much an element's words stand out from what is behind them, as WCAG counts it: 4.5 is the least for small text.
+const contrast = (it) => it.evaluate((e) => {
+  const rgba = (c) => { const [r, g, b, a = 1] = c.match(/[\d.]+/g).map(Number); return [r, g, b, a]; }, over = ([r, g, b, a], under) => [r, g, b].map((v, i) => v * a + under[i] * (1 - a));
+  const behind = []; for (let x = e; x; x = x.parentElement) behind.unshift(rgba(getComputedStyle(x).backgroundColor));
+  const ground = behind.reduce((under, c) => over(c, under), [0, 0, 0]), words = over(rgba(getComputedStyle(e).color), ground);
+  const light = (l) => l.map((v) => v / 255).map((v) => (v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)).reduce((sum, v, i) => sum + v * [0.2126, 0.7152, 0.0722][i], 0.05);
+  const [low, high] = [light(words), light(ground)].sort((a, b) => a - b); return high / low;
+});
 const planButton = (page) => page.locator('.foot [aria-pressed][aria-label*="the plan"]');
 // What an agent does with the program's own commands: hands words to another, or raises a card for the user.
 const by = { env: { ...env, LILLIGNODE_STATE_DIR: at("state") }, stdio: ["pipe", "ignore", "ignore"] };
@@ -190,7 +198,7 @@ const thumbs = (page) => page.evaluate(() => [...document.querySelectorAll("butt
   const r = e.getBoundingClientRect(), a = getComputedStyle(e, "::after"), more = a.position === "absolute" ? [parseFloat(a.left), parseFloat(a.top)] : [0, 0];
   return [e, Math.round(r.width - 2 * more[0]), Math.round(r.height - 2 * more[1])];
 }).filter(([, w, h]) => w && h && (h < 44 || w < 44)).map(([e, w, h]) => `${e.getAttribute("aria-label") || e.textContent || e.tagName} ${w}x${h}, `).join(""));
-const wide = (page) => page.evaluate(() => { const within = (e) => (e ? Math.min(e.getBoundingClientRect().right, within(e.parentElement)) : innerWidth); return [document.documentElement, ...document.querySelectorAll("main .btn, main h1, main p")].filter((e) => e.checkVisibility() && !e.closest(".kind-tabs, .sr")).map((e) => [e, Math.round(e === document.documentElement ? e.scrollWidth - innerWidth : e.getBoundingClientRect().right - within(e.parentElement))]).filter(([, by]) => by > 0).map(([e, by]) => `${e.textContent.slice(0, 40)} by ${by}, `).join(""); });
+const wide = (page) => page.evaluate(() => { const within = (e) => (e ? Math.min(e.getBoundingClientRect().right, within(e.matches(".sheet") ? e.closest(".home") : e.parentElement)) : innerWidth); return [document.documentElement, ...document.querySelectorAll("main .btn, main h1, main p")].filter((e) => e.checkVisibility() && !e.closest(".kind-tabs, .sr")).map((e) => [e, Math.round(e === document.documentElement ? e.scrollWidth - innerWidth : e.getBoundingClientRect().right - within(e.parentElement))]).filter(([, by]) => by > 0).map(([e, by]) => `${e.textContent.slice(0, 40)} by ${by}, `).join(""); });
 const near = (a, b, by = 2) => Math.abs(a - b) <= by;
 // Takes the pane by its header and moves it over a point of the work area, given as parts of it.
 async function carry(page, across, down, steps = 12) {
@@ -490,22 +498,24 @@ const checks = {
     const first = await panes(p), work = await box(p, ".area"), before = await planButton(p).getAttribute("aria-label");
     const step = (words) => p.locator(".step", { hasText: words }), stands = (words) => step(words).getAttribute("data-step");
     const refund = step("how long a refund takes"), send = refund.locator(".btn.pri");
+    // Its words are on the plan while no pane of its sender is open.
+    await row(p, "writer").click(); await settled(p);
     handOff("planner", "writer", "Do: say how long a refund takes.\nKeep it to one line.");
     await send.waitFor({ timeout: 8000 });
     const words = (await refund.locator(".facts-of > div").allInnerTexts()).join("; ").replace("Do\n", "Do: "), count = await planButton(p).getAttribute("aria-label");
-    await row(p, "writer").click(); await sleep(900);
+    await sleep(900);
     const early = (await p.locator(".screen pre").innerText()).includes("refund");
     await shot(p, "plan");
     await send.click();
     await p.waitForFunction(() => document.querySelector(".screen pre").textContent.includes("how long a refund takes"), null, { timeout: 8000 });
     await send.waitFor({ state: "detached", timeout: 8000 });
     const after = await planButton(p).getAttribute("aria-label"), sent = await stands("how long a refund takes");
-    handOff("writer", "planner", "Up to ten days.");
+    await row(p, "planner").click(); handOff("writer", "planner", "Up to ten days.");
     await step("Up to ten days").locator(".btn.pri").waitFor({ timeout: 8000 }); await sleep(900);
     await step("Up to ten days").locator(".btn.pri").click();
     await p.waitForSelector('.step.done:has-text("how long a refund takes")', { timeout: 8000 });
     const own = await step("Up to ten days").count();
-    handOff("planner", "log", "Do: count the lines.");
+    await row(p, "writer").click(); handOff("planner", "log", "Do: count the lines.");
     await step("count the lines").locator(".btn.pri").waitFor({ timeout: 8000 }); await sleep(900);
     await step("count the lines").locator(".btn.pri").click();
     await p.waitForSelector('.step.unknown:has-text("count the lines")', { timeout: 8000 });
@@ -570,8 +580,8 @@ const checks = {
     await p.waitForSelector("[data-waits]:nth-child(2)"); out.newest = /Which colour/.test(await p.locator("[data-waits]").first().innerText());
     // The buttons have just moved, so a press now is not taken.
     await p.getByRole("button", { name: "Blue" }).click(); out.early = await p.locator("text=so that press was not taken").count();
-    await sleep(900); await settled(p); await shot(p, "small-two"); out.thumbs = await thumbs(p); out.wide = await wide(p);
-    await p.getByRole("button", { name: "Blue" }).click(); await p.waitForSelector("[data-waits]:nth-child(2)", { state: "detached" });
+    await settled(p); await shot(p, "small-two"); out.thumbs = await thumbs(p); out.wide = await wide(p);
+    const blue = p.getByRole("button", { name: "Blue" }), gone = p.locator("[data-waits]:nth-child(2)"); for (let i = 0; i < 8 && await blue.count(); i++) { await blue.click(); await gone.waitFor({ state: "detached", timeout: 1000 }).catch(() => {}); }
     const asked = p.waitForRequest((r) => r.url().endsWith("/send")); await sleep(900);
     await p.route("**/send", (r) => r.fulfill({ json: { outcome: "refused", words: "Not sent, made up." } })); await p.locator("[data-waits] .ask .btn").first().click();
     out.answer = !!(await asked).postDataJSON().answer; out.told = await p.waitForSelector("text=Not sent, made up.").then(() => true); await p.unroute("**/send");
@@ -589,6 +599,9 @@ const checks = {
     await p.click('[aria-label="Back to your agents"]'); out.back = await p.locator("[data-agent]").count();
     await tab("Plan"); await p.waitForSelector(".pane h1:text-is('Plan')"); await settled(p); await shot(p, "small-plan"); out.thumbs += await thumbs(p); out.wide += await wide(p);
     await tab("Agents"); await p.getByRole("button", { name: "Start an agent" }).click(); await p.waitForSelector(".maker"); await settled(p); await shot(p, "small-home"); out.thumbs += await thumbs(p); out.wide += await wide(p);
+    // Nothing in Home is wider than it, its sheets are inside it, and a saved setup's name is there to read.
+    await p.waitForSelector(".saved"); await p.click(".where-to"); await settled(p); await shot(p, "small-folder"); out.thumbs += await thumbs(p); out.wide += await wide(p);
+    out.home = await p.evaluate(() => { const h = document.querySelector(".home"), r = h.getBoundingClientRect(), s = h.querySelector(".sheet").getBoundingClientRect(); return h.scrollWidth <= h.clientWidth && s.left >= r.left && s.right <= r.right && h.querySelector(".saved b").getBoundingClientRect().width > 20; });
     await tab("Agents"); await p.getByRole("button", { name: "Set up" }).click(); await p.waitForSelector(".setup .kind-tab"); await settled(p); await shot(p, "small-setup"); out.thumbs += await thumbs(p); out.wide += await wide(p);
     await tab("Agents"); await p.getByRole("button", { name: "About, turn off" }).click(); await p.waitForSelector(".whole"); await settled(p); await shot(p, "small-about"); out.thumbs += await thumbs(p); out.wide += await wide(p);
     // Mods: a look is picked, and a mod's pane is one thing at a time too. A draft has the most to press.
@@ -599,7 +612,7 @@ const checks = {
     await mods(); await p.click('[data-look="standard"]'); out.look = await p.locator(".look-terminal").count(); await mine.getByRole("button", { name: "Take out" }).click(); await mine.waitFor({ state: "detached" });
     await tab("Waiting on you"); out.left = await p.locator(".home").count();
     await p.context().close();
-    return [out.first.startsWith("1") && out.first.includes("Waiting on you") && out.newest && out.early === 1 && !out.thumbs && !out.wide && out.answer && out.told && out.agents === 6 && out.whole && !out.zooms && out.above && out.back === 6 && out.mod && out.squeezed === 0 && out.look === 0 && out.left === 0, JSON.stringify(out)];
+    return [out.first.startsWith("1") && out.first.includes("Waiting on you") && out.newest && out.early === 1 && !out.thumbs && !out.wide && out.answer && out.told && out.agents === 6 && out.whole && !out.zooms && out.above && out.back === 6 && out.mod && out.squeezed === 0 && out.home && out.look === 0 && out.left === 0, JSON.stringify(out)];
   },
   // An iPad keeps the panes, upright or not, with buttons for a thumb. A phone on its side is still a small screen.
   async touch() {
@@ -614,6 +627,101 @@ const checks = {
       await p.context().close();
     }
     return [out.every((o) => o[0]), out.map((o) => o[1]).join("; ")];
+  },
+  // At every width each pane's buttons are inside it, the plan keeps whole words, and the names left out of the list
+  // are shown to be there. Set up with a skill open has one of them at a time where there is no room for both.
+  async narrow() {
+    const got = {}, cut = (p) => p.evaluate(() => [...document.querySelectorAll(".pane header button, .pane header h1")].filter((b) => { const r = b.getBoundingClientRect(), q = b.closest(".pane").getBoundingClientRect(); return r.width < 8 || r.left < q.left || r.right > q.right; }).map((b) => (b.getAttribute("aria-label") || b.className || "a name") + " in " + b.closest(".pane").querySelector("h1").textContent));
+    for (const [width, height] of [[820, 1180], [1024, 640], [1280, 800], [1440, 900], [1920, 1080]]) {
+      const p = await open({ width, height }); await ready(p); if (width < 1000) { await p.click('[aria-label^="Open the plan"]'); await row(p, "planner").click(); await settled(p); } const one = await cut(p); // folded at first there
+      const many = async () => { for (const name of ["log", "checkout"]) { await p.locator('.pane.front [aria-label="Make room beside it"]').click(); await row(p, name).click(); await settled(p); } };
+      await many();
+      got[width] = [...one, ...await cut(p)];
+      if (width === 1280) await shot(p, "narrow-three");
+      if (width === 820) {
+        got.plan = await p.evaluate(() => [...document.querySelectorAll(".pane")].find((x) => x.querySelector("h1").textContent === "Plan").getBoundingClientRect().width);
+        await shot(p, "narrow-tablet");
+        await p.click('.foot [aria-label="Set up"]'); await p.click('[role=tab]:has-text("Codex")'); await p.click('[aria-label="Open tidy"]', { timeout: 15000 }); await p.locator(".skill .path").first().waitFor();
+        got.skill = (await box(p, ".skill")).width > 500 && !await p.locator(".things").isVisible(); await shot(p, "narrow-skill");
+        // Read against its ground: 4.5 to 1 is the least for text of this size.
+        got.numbers = await contrast(p.locator(".skill .text i").first());
+      }
+      if (height === 640) {
+        // A window too short for its agents. The strip beside the rows is bare, so only the shade can change it.
+        await p.setViewportSize({ width, height: 340 }); await settled(p);
+        const end = async (to) => { await p.locator(".list").evaluate((e, y) => { e.scrollTop = y ? e.scrollHeight : 0; }, to); const b = await box(p, ".list"); return (await p.screenshot({ clip: { x: b.x + 1, y: b.y + b.height - 6, width: 4, height: 6 } })).toString("base64"); };
+        got.more = await p.locator(".list").evaluate((e) => e.scrollHeight > e.clientHeight + 20) && await end(0) !== await end(1);
+      }
+      await p.context().close();
+    }
+    // On the narrowest phone Set up's words are all there to read, and what it does not know is said once.
+    const p = await open({ width: 320, height: 800 }); await p.locator(".tabs button", { hasText: "Agents" }).click(); await p.getByRole("button", { name: "Set up" }).click(); await p.click('[role=tab]:has-text("Codex")'); await settled(p);
+    got.tab = await p.evaluate(() => { const row = document.querySelector("[role=tablist]").getBoundingClientRect(), tab = document.querySelector("[aria-selected=true]").getBoundingClientRect(); return tab.left >= row.left - 1 && tab.right <= row.right + 1; }); await shot(p, "narrow-tabs"); await p.click('[aria-label="Open tidy"]', { timeout: 15000 }); await p.locator(".skill p.path").waitFor();
+    const lost = (what) => p.locator(what).evaluateAll((l) => l.filter((e) => e.scrollWidth > e.clientWidth || e.getBoundingClientRect().right > innerWidth).map((e) => e.textContent)); got.path = await lost(".skill p.path");
+    await p.locator(".skill").getByRole("button", { name: "Close" }).first().click(); await settled(p); await shot(p, "narrow-set-up"); got.seat = await lost(".seat .who-is, .seat .btn, .thing b");
+    await p.click('[role=tab]:has-text("Other programs")'); got.unknown = await p.getByText("does not know where").count(); await p.context().close();
+    return [got.tab && !got.path.length && !got.seat.length && got.unknown === 1 && [820, 1024, 1280, 1440, 1920].every((w) => !got[w].length) && got.plan >= 250 && got.skill && got.numbers >= 4.5 && got.more, JSON.stringify(got)];
+  },
+  // The buttons under the agents are one short row of signs, so the list has the room. Each says what it does beside
+  // it, inside the window, wherever the agents are.
+  async foot() {
+    const p = await open({ width: 1280, height: 800 }), got = {}; await ready(p);
+    const each = async (name) => {
+      await settled(p); const all = p.locator(".foot button"), { width, height } = p.viewportSize(), rail = await box(p, ".rail"); got[name] = { cut: 0, tips: 0, high: Math.round((await box(p, ".foot")).height) };
+      for (let i = 0; i < await all.count(); i++) {
+        const b = await all.nth(i).boundingBox(); if (b.x < rail.x || b.x + b.width > rail.x + rail.width + 1 || b.y + b.height > height) got[name].cut++;
+        await all.nth(i).hover(); await p.waitForSelector(".tip", { timeout: 2000 }); await settled(p); const t = await box(p, ".tip"); if (t.x >= 0 && t.x + t.width <= width && t.y >= 0 && t.y + t.height <= height) got[name].tips++;
+      }
+      await shot(p, "foot-" + name); await p.mouse.move(700, 300); await p.waitForSelector(".tip", { state: "detached" });
+    };
+    await each("side"); await p.click('[aria-label="Fold to the signs"]'); await each("folded"); await p.click('[aria-label="Show the names"]');
+    await p.click('[aria-label="Move the agents to the top"]'); await each("top"); await p.context().close();
+    return [got.side.high <= 52 && ["side", "folded", "top"].every((n) => !got[n].cut && got[n].tips === 7), JSON.stringify(got)];
+  },
+  // A card is asked about in one place: the open pane of the agent that raised it, or the plan while there is none. A
+  // phone shows one pane at a time, so there the plan keeps the card's buttons.
+  async once() {
+    const p = await open(), got = {}; await ready(p); await settled(p);
+    const step = (q) => q.locator(".step", { hasText: "say where the parcel is" }), send = (q) => q.getByRole("button", { name: "Send it to writer" }).filter({ visible: true });
+    handOff("planner", "writer", "Do: say where the parcel is."); await p.locator(".pane.front .ask .btn.pri").waitFor({ timeout: 8000 });
+    got.beside = [await send(p).count(), (await step(p).locator(".btn").allInnerTexts()).join()]; await settled(p); await shot(p, "once-beside");
+    await row(p, "log").click(); await step(p).locator(".btn.pri").waitFor({ timeout: 8000 }); got.alone = await send(p).count();
+    const q = await open({ width: 390, height: 844 }); await q.locator(".tabs button", { hasText: "Plan" }).click(); await step(q).locator(".btn.pri").waitFor({ timeout: 8000 }); got.phone = await send(q).count(); await q.context().close();
+    const refuse = step(p).getByRole("button", { name: "Do not send" }); for (let i = 0; i < 8 && await refuse.count(); i++) { await refuse.click(); await step(p).waitFor({ state: "detached", timeout: 1000 }).catch(() => {}); } // a press right after it changed is not taken
+    await p.context().close();
+    return [got.beside[0] === 1 && got.beside[1] === "Show planner" && got.alone === 1 && got.phone === 1, JSON.stringify(got)];
+  },
+  // Send and Start are grey, and still easy to read, until they can be pressed.
+  async grey() {
+    const p = await open(), got = {}; await ready(p);
+    const look = async (b) => [await b.isEnabled(), await b.evaluate((e) => { const it = document.body.appendChild(document.createElement("i")); it.style.background = "var(--copper)"; const copper = getComputedStyle(it).backgroundColor; it.remove(); return getComputedStyle(e).backgroundColor === copper; }), Math.round(await contrast(b) * 10) / 10];
+    const send = p.locator('.pane.front .message [type="submit"]'), words = p.locator(".pane.front .message textarea");
+    got.send = await look(send); await shot(p, "grey-send"); await words.fill("Hello"); await settled(p); got.typed = await look(send); await words.fill("");
+    await p.click('.rail [aria-label="Home"]'); await p.waitForSelector(".part .of-kind"); await p.waitForFunction(() => document.querySelector('.maker [type="submit"]').disabled); await settled(p); got.start = await look(p.locator('.maker [type="submit"]')); await shot(p, "grey-start"); await p.context().close();
+    const off = ([on, copper, reads]) => !on && !copper && reads >= 4.5; return [off(got.send) && off(got.start) && got.typed[0] && got.typed[1], JSON.stringify(got)];
+  },
+  // What stands over the panes has a way out in view at every width, and Escape is one too. The keyboard goes back to
+  // the button that opened it. Words typed there and not kept hold Escape back.
+  async ways() {
+    const got = {};
+    for (const width of [820, 1280, 1920]) {
+      const p = await open({ width, height: 800 }); await ready(p); await p.click('.foot [aria-label="Set up"]');
+      // Only the programs that are here have a tab, until the rest are asked for.
+      const more = p.locator(".kind-tabs [aria-expanded]"); await more.waitFor(); if (width === 1280) { got.here = (await p.locator("[role=tab] b").allInnerTexts()).join(); got.more = await more.innerText(); await settled(p); await shot(p, "set-up-tabs"); }
+      await more.click(); await p.waitForFunction(() => document.querySelectorAll("[role=tab]").length > 8); await settled(p);
+      got["done" + width] = await p.evaluate(() => { const b = [...document.querySelectorAll(".setup button")].find((x) => x.textContent === "Done"), r = b.getBoundingClientRect(); return document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2) === b; });
+      if (width === 1280) {
+        await shot(p, "set-up-way-out");
+        await p.click("[role=tab] >> nth=-1"); got.tab = await p.locator("[role=tab][aria-selected=true]").evaluate((e) => { const r = e.getBoundingClientRect(), q = e.parentElement.getBoundingClientRect(); return r.right <= q.right + 1; });
+        const back = () => p.waitForFunction(() => !document.querySelector(".home") && document.activeElement !== document.body, null, { timeout: 2000 }).then(() => p.evaluate(() => document.activeElement.getAttribute("aria-label")), () => "still open");
+        await p.getByRole("button", { name: "Done", exact: true }).click(); got.doneBack = await back();
+        for (const name of ["Home", "Set up", "About and turn off", "Mods"]) { await p.click(`.rail [aria-label="${name}"]`); await p.waitForSelector(".home"); await p.keyboard.press("Escape"); got[name] = await back(); }
+        await p.click('.foot [aria-label="Mods"]'); await p.fill('.home textarea', "a big clock"); await p.keyboard.press("Escape"); await p.evaluate(() => new Promise((done) => { requestAnimationFrame(() => requestAnimationFrame(done)); }));
+        got.kept = await p.locator(".home textarea").inputValue();
+      }
+      await p.context().close();
+    }
+    return [/Codex/.test(got.here) && !/Grok|Pi/.test(got.here) && got.more === "7 more to set up" && got.done820 && got.done1280 && got.done1920 && got.tab && got.doneBack === "Set up" && ["Home", "Set up", "About and turn off", "Mods"].every((n) => got[n] === n) && got.kept === "a big clock", JSON.stringify(got)];
   },
   // Home: the words name the folder, a taken name gives way to the next, and nothing is made until Start. An agent
   // that is not signed in holds Start back, and signs in from here. Then the lead's pane opens with the words sent.
@@ -669,7 +777,11 @@ const checks = {
     await shows("Which way round?"); const pressed = p.waitForRequest((q) => /\/handoff$/.test(q.url())); await press("Newest first"); got.choice = (await pressed).postDataJSON().choice; await ask.waitFor({ state: "detached", timeout: 8000 });
     got.chose = (await kept()).find((c) => c.words.includes("Which way")).answer;
     propose("log (docs)", [{ kind: "Codex" }]);
-    await shows("Codex"); got.start = await ask.getByRole("button", { name: "Start it" }).count(); await press("Not now"); await ask.waitFor({ state: "detached", timeout: 8000 });
+    await shows("Codex"); got.start = await ask.getByRole("button", { name: "Start it" }).count();
+    // Where the page may not start any, the card says so and only puts it off.
+    const q = await open(undefined, (w) => w.route("**/teams*", async (r) => { const was = await r.fetch(); await r.fulfill({ json: { ...(await was.json()), starting: null } }); })); await ready(q); await row(q, "log").click();
+    await q.locator(".pane.front .ask").getByText('This page may not start agents: "page_can_start" is off in Lillignode\'s settings.').waitFor({ timeout: 8000 }); got.noStart = (await q.locator(".pane.front .ask .acts button").allInnerTexts()).join(); await shot(q, "cards-no-start"); await q.context().close();
+    await press("Not now"); await ask.waitFor({ state: "detached", timeout: 8000 });
     raise("log (docs)", { kind: "result", title: "Lines sorted", words: "All of them.", finished: { asked: "sort the lines", checked: "read twice", waits: true } });
     await shows("read twice"); await settled(p); await shot(p, "cards-finished");
     await press("Accept it"); await ask.waitFor({ state: "detached", timeout: 8000 });
@@ -677,13 +789,13 @@ const checks = {
     await step.getByRole("button", { name: "Show its result" }).click(); got.opened = (await step.innerText()).includes("read twice");
     got.once = (await step.innerText()).split("read twice").length === 2;
     await shot(p, "cards-after"); await p.context().close();
-    return [got.counted && got.read && got.changed && got.sent && got.chose === "choose" && got.choice === 0 && got.start === 1 && got.opened && got.once, JSON.stringify(got)];
+    return [got.counted && got.read && got.changed && got.sent && got.chose === "choose" && got.choice === 0 && got.start === 1 && got.noStart === "Not now" && got.opened && got.once, JSON.stringify(got)];
   },
   // The lead's own list, sent through its own connector: its order, with each step still to come. A hand-off that
   // names a step lights that one, and it is crossed off when its agent answers, not when it was sent. A dropped
   // step stays, says so, and is not counted.
   async steps() {
-    const p = await open(); await ready(p);
+    const p = await open(); await ready(p); await row(p, "planner").click(); // no pane of this project is open, so its cards are on the plan
     const { state } = await (await fetch(url.replace(/\/?$/, "/state"))).json(), lead = state.agents.find((a) => a.name === "claude"), kit = at("state", "kit");
     const servers = readdirSync(kit).filter((f) => /^claude-mcp-.*\.json$/.test(f)).map((f) => JSON.parse(readFileSync(join(kit, f), "utf8")).mcpServers.lillignode);
     const server = servers.find((x) => x.args.includes(lead.label)); let runs = 0;
@@ -700,6 +812,9 @@ const checks = {
     const reach = async (want) => { for (let i = 0; i < 80; i++) { if ((await reads()).join() === want.join()) return true; await sleep(100); } return false; };
     const said = await tool("lay_out_steps", { steps: ["Find the tides", "Draw the table", "Check the times"] });
     const listed = await reach(["Find the tides: idle", "Draw the table: idle", "Check the times: idle"]);
+    // Between two agents of one project a hand-off goes at once, unless the user asks to approve each.
+    const talk = p.locator(".between", { hasText: "tide-table-2" }), press = (name) => talk.getByRole("button", { name }).click();
+    await talk.locator("summary").click(); await press("Ask me first"); await talk.getByText("You approve each").waitFor({ timeout: 8000 });
     await tool("propose_hand_off", { to: "codex", words: "Draw it.", step: 2 });
     const waits = await reach(["Find the tides: idle", "Draw the table: need", "Check the times: idle"]), exact = await here.locator(".words").innerText();
     await sleep(900); await here.locator(".btn.pri").click();
@@ -718,10 +833,12 @@ const checks = {
     await tides.getByRole("button", { name: "Show its result" }).click(); await sleep(900); await again(); await tides.locator("textarea").fill("Once more, by the hour."); await again();
     const back = await until(async () => (await (await fetch(url.replace(/\/?$/, "/state"))).json()).state.handoffs.cards.some((c) => c.words.includes("Tides") && c.answer === "send-back")) && await reach(["Find the tides: idle", "Draw the table: done", "Check the times: idle"]);
     // Pause holds what the two say to each other, and Resume lets it go on.
-    const talk = p.locator(".between", { hasText: "tide-table-2" }), press = (name) => talk.getByRole("button", { name }).click();
-    await talk.locator("summary").click(); await sleep(900); await press("Pause"); await talk.getByText("Held:").waitFor({ timeout: 8000 });
+    await press("Pause"); await talk.getByText("Held:").waitFor({ timeout: 8000 });
     const counted = /: \d+ of \d+/.test(await talk.innerText()) && /claude to codex/.test(await talk.innerText()); await settled(p); await shot(p, "paused");
-    await sleep(900); await press("Resume"); await talk.getByText("Held:").waitFor({ state: "detached", timeout: 8000 });
+    await press("Resume"); await talk.getByText("Held:").waitFor({ state: "detached", timeout: 8000 });
+    await press("Send at once"); await talk.getByText("go at once").waitFor({ timeout: 8000 });
+    await tool("propose_hand_off", { to: "codex", words: "Label the axes." });
+    const free = await until(async () => (await (await fetch(url.replace(/\/?$/, "/state"))).json()).state.handoffs.cards.some((c) => c.words.includes("Label the axes") && c.state === "sent"));
     await p.context().close();
     const q = await open(undefined, (o) => o.addInitScript(() => {
       const read = JSON.parse; // the last step as the program sends one the lead left out
@@ -730,7 +847,7 @@ const checks = {
     await ready(q);
     const gone = q.locator(".step.dropped"), dropped = await gone.locator(".quiet").innerText() + ", " + await q.locator('.plan section[aria-label="tide-table-2"] .far').innerText();
     await settled(q); await shot(q, "steps-dropped"); await q.context().close();
-    return [dropped === "Dropped, 1 of 2" && /1\. Find the tides/.test(said) && listed && back && counted && waits && exact === "Draw it." && sent && file && crossed && own, JSON.stringify({ said: said.slice(0, 40), listed, back, counted, waits, exact, sent, crossed, file, own, dropped })];
+    return [dropped === "Dropped, 1 of 3" && /1\. Find the tides/.test(said) && listed && back && free && counted && waits && exact === "Draw it." && sent && file && crossed && own, JSON.stringify({ said: said.slice(0, 40), listed, back, free, counted, waits, exact, sent, crossed, file, own, dropped })];
   },
   // From a project's tile an agent is added to it, under its lead when asked. The words wait in its message box:
   // they are not sent.
@@ -866,20 +983,50 @@ const checks = {
     await p.context().close();
     return [before === 0 && on === 1 && typed && entered && passed && /^To paste, use the message box/.test(said) && keys.length === sent && off === 0 && box_ === "for the box", JSON.stringify({ before, on, typed, entered, passed, said, more: keys.length - sent, off, box_ })];
   },
+  // What Lillignode could not do for an agent is said in that agent's pane until it is read or no longer holds, and
+  // the first words of a project come back in the message box when they could not be sent.
+  async amiss() {
+    // The stand-in never reads the arrows in a folder named "deaf", so its trust question cannot be answered here.
+    const got = {}, p = await open(undefined, (q) => q.addInitScript(() => {
+      const Real = window.EventSource;
+      window.EventSource = class extends Real { constructor(...a) { super(...a); this.addEventListener("state", (e) => { if (JSON.parse(e.data).state) window.last_ = [this, JSON.parse(e.data)]; }); } };
+      // One more state, as the program would send it: an agent changed, and an event of its own. It is dated ahead, so
+      // that the real ones after it do not take its place.
+      window.send_ = (name, what, change) => { const [to, heard] = window.last_, a = heard.state.agents.find((x) => x.name === name); n = window.n_ = (window.n_ || 0) + 1; Object.assign(a, change); heard.state.as_of += n * 1e12; heard.state.events = [{ n: 1e6 + n, what, agent: a.key }]; to.dispatchEvent(new MessageEvent("state", { data: JSON.stringify(heard) })); };
+    }));
+    await ready(p); await p.click('.rail [aria-label="Home"]'); await p.waitForSelector(".part .of-kind");
+    await p.locator(".maker textarea").fill("A deaf shelf"); await p.locator('.maker [type="submit"]:enabled').click({ timeout: 15000 }); await p.waitForSelector(".home", { state: "detached", timeout: 20000 });
+    const pane = p.locator(".pane.front"), alert = pane.locator('.ask[role="alert"]'), trust = pane.locator('.ask .btn:has-text("Yes, I trust")');
+    await trust.click({ timeout: 15000 }); await alert.waitFor({ timeout: 15000 }); got.pressed = await alert.innerText(); got.keeps = await pane.getByText("keeps your answer, not Lillignode").count(); await settled(p); await shot(p, "amiss-press");
+    await pane.locator('.ask .btn:has-text("No, exit")').click(); await alert.getByText("was not sent").waitFor({ timeout: 15000 });
+    got.unsent = await alert.innerText(); got.words = await pane.locator(".message textarea").inputValue(); await settled(p); await shot(p, "amiss-first-words");
+    await alert.getByRole("button", { name: "OK" }).click(); got.read = await alert.count();
+    await row(p, "writer").click(); await p.waitForSelector('.pane.front h1:text-is("writer")'); await p.waitForFunction(() => window.last_[0].readyState === 1);
+    // A notice whose buttons Lillignode cannot press, and what is only known from an event.
+    await p.evaluate(() => window.send_("writer", "no-crew-tools", { needs_you: true, question: { certain: true, about: "its-screen", text: "Help improve it", context: [], choices: [{ key: "1", label: "Opt out" }, { key: "2", label: "Opt in" }], check: "x" } }));
+    await alert.waitFor(); got.tools = await alert.innerText(); const notice = pane.locator('[aria-label="writer needs you"]'); got.own = [await notice.getByRole("button").count(), await notice.innerText()]; await shot(p, "amiss-own-buttons");
+    // What an option does is read under it, not only on a hover.
+    await p.evaluate(() => window.send_("writer", "x", { needs_you: true, question: { certain: true, about: null, text: "Where should it go?", context: [], choices: [{ key: "1", label: "report.md", detail: "Write it to a file", marked: true }, { key: "2", label: "Chat only", detail: "Write no file" }], check: "y" } }));
+    await notice.getByText("Chat only").waitFor(); got.does = await notice.getByRole("button").evaluateAll((l) => l.map((b) => b.innerText)); await shot(p, "amiss-options");
+    await p.context().close();
+    return [/^Lillignode did not press Enter for/.test(got.pressed) && got.keeps === 1 && /^Your first message to .* was not sent\. Its words are in the message box\./.test(got.unsent) && got.words === "A deaf shelf" && got.read === 0 && /^writer has no crew tools/.test(got.tools) && got.own[0] === 0 && /"Opt out" and "Opt in"/.test(got.own[1]) && got.does.join() === "report.md\nWrite it to a file,Chat only\nWrite no file", JSON.stringify(got)];
+  },
   // What the user changes about one agent: its name, its standing instructions, and taking it out, asked first.
   async edit() {
     const p = await open(); await ready(p); await row(p, "second").click(); await p.waitForSelector('.pane.front h1:text-is("second")');
     const mine = (name) => p.evaluate((n) => fetch("state").then((r) => r.json()).then((s) => s.state.agents.find((a) => a.name === n)), name);
     await p.locator('.pane.front [aria-label="Edit second"]').click(); const form = p.locator(".pane.front .edit"), press = (name) => form.getByRole("button", { name, exact: true }).click();
     await form.locator("input").fill("third"); await press("Rename"); await row(p, "third").waitFor({ timeout: 8000 });
-    await form.locator("textarea").fill("Answer briefly."); await press("Save instructions");
+    // Closed before they are saved, the words wait there and the pane says so.
+    await form.locator("textarea").fill("Answer briefly."); await press("Done"); const waits = await p.locator(".pane.front .said").innerText();
+    await p.locator('.pane.front [aria-label="Edit third"]').click(); const back = await form.locator("textarea").inputValue(); await press("Save instructions");
     const kept = await until(async () => (await mine("third")).instructions === "Answer briefly.");
     await settled(p); await shot(p, "edit");
     await press("Remove third"); const asked = await form.locator("[role=alert] p").innerText();
     await press("Keep it"); const stays = await row(p, "third").count();
     await press("Remove third"); await press("Remove it"); await row(p, "third").waitFor({ state: "detached", timeout: 8000 });
     await p.context().close();
-    return [kept && asked.includes("third") && stays === 1, JSON.stringify({ kept, asked, stays })];
+    return [kept && /not saved yet/.test(waits) && back === "Answer briefly." && asked.includes("third") && stays === 1, JSON.stringify({ kept, waits, back, asked, stays })];
   },
   // The agents of a project saved as a setup, one left out; then renamed, and removed on a second press.
   async setups() {

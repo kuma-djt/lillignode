@@ -1,4 +1,4 @@
-// In a real browser with no window: the page people use ("page_look": "next") and the hub.
+// In a real browser with no window: the page and the hub.
 // The real Lillignode with stand-in agents, in a throwaway folder; talks only to 127.0.0.1.
 // No real agent, no real settings. Each check is written to fail on the fault it names.
 //
@@ -59,7 +59,7 @@ for (const f of ["conpty.dll", "OpenConsole.exe"]) if (EXT) {
 }
 for (const f of ["standin", "claude", "codex", "grok"]) copyFileSync(STANDIN, join(ROOT, "bin", f + EXT));
 const port = await freePort();
-writeFileSync(join(STATE, "config.json"), JSON.stringify({ page: true, page_can_type: true, page_can_start: true, page_settings: true, handoffs: true, connector: true, page_look: "next", hub: true, page_port: port, projects_folder: join(ROOT, "projects"), crew_talk: true }));
+writeFileSync(join(STATE, "config.json"), JSON.stringify({ page: true, page_can_type: true, page_can_start: true, page_settings: true, handoffs: true, connector: true, hub: true, page_port: port, projects_folder: join(ROOT, "projects"), crew_talk: true }));
 const sb = join(ROOT, "bin", "standin" + EXT);
 writeFileSync(join(STATE, "workspace.json"), JSON.stringify({ version: 1, focused: 0, leads: [{ name: "a", folder: join(ROOT, "w1") }, { name: "e", folder: join(ROOT, "deep", "w1") }], agents: [
   { name: "a", command: sb, kind: "program", args: ["status"], folder: join(ROOT, "w1") },
@@ -130,6 +130,8 @@ await new Promise((d, f) => ((ws.onopen = d), (ws.onerror = f)));
 // An error the page throws is printed as it happens: a check that fails for it then says why.
 ws.onmessage = (e) => { const m = JSON.parse(e.data); if (heard && m.method === "Runtime.consoleAPICalled") heard.push("  PAGE " + m.params.type + "  " + m.params.args.map((a) => a.value !== undefined ? String(a.value) : a.description || a.type).join(" ")); if (m.method === "Runtime.exceptionThrown") { const d = m.params.exceptionDetails; console.log("  PAGE ERROR  " + ((d.exception && d.exception.description) || d.text).split("\n").slice(0, 3).join(" | ") + " at " + d.lineNumber + ":" + d.columnNumber); } if (m.id && pending.has(m.id)) { const p = pending.get(m.id); pending.delete(m.id); m.error ? p.f(new Error(JSON.stringify(m.error))) : p.d(m.result); } };
 await send("Page.enable"); await send("Runtime.enable");
+// LG_SLOW=4 runs the page as on a machine four times slower: how a check that fails only on a slow one is seen here.
+if (process.env.LG_SLOW) await send("Emulation.setCPUThrottlingRate", { rate: Number(process.env.LG_SLOW) });
 await send("Emulation.setDeviceMetricsOverride", { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false });
 // Motion on, whatever this machine is set to: GitHub's Windows machines have animations off.
 const motion = (value) => send("Emulation.setEmulatedMedia", { features: [{ name: "prefers-reduced-motion", value }] });
@@ -200,7 +202,9 @@ await sleep(300);
 
 // the page opens on Home. A check that puts Home away opens a project, as a person does: by its
 // tile (w1's, unless a check says another).
-const W1KEY = shown(join(ROOT, "w1")).replace(/\\/g, "/").toLowerCase();
+// A folder as the page names its project: any case on Windows only. Elsewhere case is part of the name.
+const keyFor = (path) => { const k = shown(path).replace(/\\/g, "/"); return process.platform === "win32" ? k.toLowerCase() : k; };
+const W1KEY = keyFor(join(ROOT, "w1"));
 const LEAVE = `window.__leaveHome = () => { const st = document.getElementById('start'); if (st.hidden) return; const back = [...st.querySelectorAll('button')].find((b) => /Projects$/.test(b.textContent.trim()) && !b.classList.contains('ptile')); if (back && document.getElementById('np-name')) back.click(); const k = window.__homeTo || ${JSON.stringify(W1KEY)}; const t = [...st.querySelectorAll('.ptile')].find((x) => x.dataset.key === k) || st.querySelector('.ptile'); if (t) t.click(); }`;
 // tr's connector, started from inside tr (as Claude Code starts it), with these lines as its input: only
 // so does Lillignode give it tr's seat key. The stand-in starts what a RUN file names.
@@ -226,9 +230,13 @@ const fromTr = async (lines) => {
 };
 // ---------- the agent hub ----------
 // The hub at a width, as a person opens it from the page: its own address, the page's word kept.
+// The hub at a width, once its state, teams and tabs have each answered, however slow the machine is.
+const HUB_DRAWN = `(async () => { const drawn = () => ['state', 'teams', 'tabs'].every((n) => performance.getEntriesByType('resource').some((e) => e.responseEnd && new URL(e.name).pathname.endsWith('/' + n))) && document.querySelector('#left > *');
+  for (const end = Date.now() + 30000; !drawn() && Date.now() < end;) await new Promise((d) => setTimeout(d, 50)); })()`;
 const hubAt = async (width, query = "") => {
   await send("Emulation.setDeviceMetricsOverride", { width, height: 900, deviceScaleFactor: 1, mobile: width < 600 });
-  await send("Page.navigate", { url: url + "hub" + query }); await sleep(3500);
+  await send("Page.navigate", { url: url + "hub" + query });
+  await ev(HUB_DRAWN); await sleep(3500);
 };
 const backToPage = async () => { await send("Emulation.setDeviceMetricsOverride", { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false }); await send("Page.navigate", { url }); await sleep(3500); await ev(LEAVE); };
 const pickTab = (kind) => ev(`(async () => { const t = document.querySelector('.tab[data-kind=' + JSON.stringify(${JSON.stringify(kind)}) + ']'); if (t) t.click(); await new Promise((d) => setTimeout(d, 400)); return !!t; })()`);
@@ -666,7 +674,7 @@ await test("scope: each project shows only its own agents, Board and count; the 
     const wait = (ms) => new Promise((d) => setTimeout(d, ms));
     const out = {}; try {
     const st = (await (await fetch('state', { cache: 'no-store' })).json()).state;
-    const key = (a) => String(a.folder_shown || a.folder_path || '').replace(/\\\\/g, '/').replace(/\\/+$/, '').toLowerCase();
+    const key = (a) => String(a.folder_shown || a.folder_path || '').replace(/\\\\/g, '/').replace(/\\/+$/, '')${process.platform === "win32" ? ".toLowerCase()" : ""};
     const here = localStorage.getItem('lillignode.here');
     out.here = here;
     const mine = st.agents.filter((a) => key(a) === here).map((a) => a.name).sort();
@@ -777,7 +785,7 @@ await test("find: search looks in this project first, lists other projects under
     return out;
   })()`);
   await ev(`window.__homeTo = null; window.__leaveHome()`); await sleep(500);
-  const w2 = shown(join(ROOT, "w2")).replace(/\\/g, "/").toLowerCase();
+  const w2 = keyFor(join(ROOT, "w2"));
   const good = !r.error && /^Nothing in /.test(r.first || "") && !r.more && /^In \S/.test(r.under || "") && r.hit && r.nowIn === w2 && r.shows && r.side.includes("tr") && !r.side.includes("a") && (r.homeHits || []).includes("Projects");
   return [good, JSON.stringify(r)];
 });
@@ -1249,7 +1257,6 @@ await test("open: Open stands only where a file or folder can be opened or shown
   if (!file) return [false, "no connector kit for tr"];
   writeFileSync(join(ROOT, "w2", "run.bat"), "echo not run\r\n");
   writeFileSync(join(ROOT, "w1", "elsewhere.txt"), "not tr's\r\n");
-  const args = JSON.parse(readFileSync(join(kit, file), "utf8")).mcpServers.lillignode.args;
   const rec = (id, title, path) => ({ jsonrpc: "2.0", id, method: "tools/call", params: { name: "raise_card", arguments: { kind: "result", title, words: "Done.", finished: { asked: "check open", path, waits: false } } } });
   const lines = [{ jsonrpc: "2.0", id: 0, method: "initialize", params: { protocolVersion: "2025-06-18" } },
     rec(1, "Open a script", "run.bat"), rec(2, "Open elsewhere", join(ROOT, "w1", "elsewhere.txt")), rec(3, "Open missing", "gone.md"), rec(4, "Open a folder", ".")];
@@ -1353,6 +1360,29 @@ await test("save1: one click on Save as setup, Add to crew or the lead's work op
 // A folder the person already has is typed in full on the page, from any device: "Use a folder I
 // already have" opens the typing, and the system's dialog (on the machine Lillignode runs on) opens only
 // on its own Browse press. The folder answer is stood in for and counted, so no real dialog opens.
+// The picture beside the form is the same one after an agent is added: drawn again, it blinks.
+// The form is whole at once too: its place and its crew line filled a moment later, it jumps up and back.
+await test("samepic: adding an agent to a new project draws the form whole and does not draw the picture again", async () => {
+  await ev(`(() => { for (const id of ['review', 'help']) { const e = document.getElementById(id); if (e) e.hidden = true; } document.getElementById('brand').click(); })()`);
+  const r = await ev(`(async () => {
+    const wait = (ms) => new Promise((d) => setTimeout(d, ms));
+    const until = async (find) => { const end = Date.now() + 5000; let v; while (!(v = find()) && Date.now() < end) await wait(50); return v; };
+    const st = document.getElementById('start'), out = {};
+    const box = await until(() => document.getElementById('start-input'));
+    box.value = 'Tidy the shed'; box.dispatchEvent(new Event('input'));
+    const more = await until(() => [...(st.querySelector('.goline') || st).querySelectorAll('button')].find((b) => b.textContent.trim() === 'More')); if (more) more.click();
+    const plus = await until(() => st.querySelector('.f-more .stepper button:last-child'));
+    const pic = await until(() => st.querySelector('.scene')), still = pic && pic.querySelector('img');
+    out.form = !!plus; out.picture = !!pic;
+    if (plus) plus.click();
+    out.whole = !!st.querySelector('.f-where').childElementCount && /Starts/.test(st.querySelector('.f-starts').textContent);
+    await wait(100);
+    out.same = st.querySelector('.scene') === pic && !!still && still.isConnected;
+    out.count = Number((st.querySelector('.f-more .stepper .n') || {}).textContent);
+    const back = [...st.querySelectorAll('button')].find((x) => /Projects$/.test(x.textContent.trim())); if (back) back.click(); await wait(300);
+    return out; })()`);
+  return [r.form && r.picture && r.same && r.whole && r.count >= 1, JSON.stringify(r)];
+});
 await test("typed: a folder you already have is typed in full; the dialog opens only on Browse", async () => {
   await ev(`(() => { for (const id of ['review', 'help']) { const e = document.getElementById(id); if (e) e.hidden = true; } document.getElementById('brand').click(); })()`); await sleep(1000);
   const r = await ev(`(async () => {
@@ -1360,7 +1390,9 @@ await test("typed: a folder you already have is typed in full; the dialog opens 
     // Each step waits for what it needs, up to 5 s, not for a fixed time.
     const until = async (find) => { const end = Date.now() + 5000; let v; while (!(v = find()) && Date.now() < end) await wait(50); return v; };
     const st = document.getElementById('start'); const out = { asked: 0 }; const real = window.fetch;
-    window.fetch = (url, opts) => { if (String(url).split('?')[0].endsWith('folder')) { out.asked++; return Promise.resolve(new Response(JSON.stringify({ outcome: "refused", words: "stood in" }), { status: 200, headers: { "Content-Type": "application/json" } })); } return real(url, opts); };
+    // The answer about the project's name is held back, to arrive while the folder is being typed.
+    let letGo; const heldBack = new Promise((d) => { letGo = d; });
+    window.fetch = (url, opts) => { const to = String(url).split('?')[0]; if (to.endsWith('folder')) { out.asked++; return Promise.resolve(new Response(JSON.stringify({ outcome: "refused", words: "stood in" }), { status: 200, headers: { "Content-Type": "application/json" } })); } if (to.endsWith('project')) { out.checked = true; return heldBack.then(() => real(url, opts)); } return real(url, opts); };
     try {
     const box = document.getElementById('start-input');
     box.value = 'Tidy the site'; box.dispatchEvent(new Event('input'));
@@ -1372,6 +1404,7 @@ await test("typed: a folder you already have is typed in full; the dialog opens 
     out.focused = !!typed && !!(await until(() => document.activeElement === typed));
     out.browse = !!(await until(() => [...st.querySelectorAll('.f-where button')].find((b) => /^Browse/.test(b.textContent))));
     out.askedBefore = out.asked;
+    if (typed) { typed.value = 'C:\\wor'; await until(() => out.checked); letGo(); await wait(400); out.kept = typed.isConnected && typed.value === 'C:\\wor'; }
     if (!out.link || !out.browse) out.form = (st.querySelector('.f-where') || st).innerText.slice(0, 300);
     if (typed) { typed.value = 'C:\\\\work\\\\old-site'; typed.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })); await wait(400); }
     out.picked = (st.querySelector('.f-where .path') || {}).textContent || null;
@@ -1380,7 +1413,7 @@ await test("typed: a folder you already have is typed in full; the dialog opens 
     } catch (e) { out.error = String(e); } finally { window.fetch = real; }
     return out;
   })()`);
-  return [!r.error && r.link && r.typing && r.focused && r.browse && r.askedBefore === 0 && r.picked === "C:\\work\\old-site" && r.startShown, JSON.stringify(r)];
+  return [!r.error && r.link && r.typing && r.focused && r.kept && r.browse && r.askedBefore === 0 && r.picked === "C:\\work\\old-site" && r.startShown, JSON.stringify(r)];
 });
 
 // A folder's full path in Home's words ("Fix the failing tests in C:\work\shop") is where the project
@@ -1492,7 +1525,7 @@ await test("start: Enter in Home's box plays the reach and the switch and starts
   const trustRight = /^Started [^.]+ in [^.]+ \(a new folder\)\./.test(r.saidNew || "") && /trusted/i.test(r.saidTrust || "") && builtUp && !r.card && !r.sheet && !r.formShown;
   const after = await ev(`fetch('state', { cache: 'no-store' }).then((r) => r.json()).then((j) => j.state.agents.length)`);
   const made = r.name ? existsSync(join(ROOT, "projects", r.name)) : false;
-  const want = r.name ? shown(join(ROOT, "projects", r.name)).replace(/\\/g, "/").toLowerCase() : "?";
+  const want = r.name ? keyFor(join(ROOT, "projects", r.name)) : "?";
   const seen = r.seen || "";
   const trusted = r.name ? existsSync(join(ROOT, "standin-conversations", "trusted.txt")) && readFileSync(join(ROOT, "standin-conversations", "trusted.txt"), "utf8").includes(join(ROOT, "projects", r.name)) : false;
   const good = !r.error && !r.dotAtEnd && trustRight && trusted && r.on && after === before + 1 && made && r.here === want && r.side.length === 1 && r.msg === "" /* the words are sent by Lillignode once the agent is ready, not left in the box */ && (r.head || "").includes(r.name) && saidRight
@@ -1591,6 +1624,15 @@ await test("about3: on the hub, a section's button opens its card and types noth
   const good = JSON.stringify(r.cmds) === JSON.stringify(["/hooks", "/mcp", "/plugin", "/skills"]) && r.card === "Hooks|tr" && r.typed === 0
     && after.sent.length === 1 && after.sent[0].text === "/hooks" && !/hub/.test(after.path) && after.hash === "" && !after.home && shown === "tr";
   return [good, JSON.stringify({ ...r, after, shown })];
+});
+await test("keeper: a program that keeps the Board says on the page that it stopped, what it refused, and who reports through it", async () => {
+  const r = await ev(`(async () => { const real = window.fetch;
+    const card = { id: 'k1', kind: 'decide', tier: 'now', status: 'queued', title: 'Ship it?', raised_by: 'ops', actions: [] };
+    const adapter = { name: 'Keeper', stopped: 'Keeper stopped.', problem: null, board_quiet_secs: 90, reporting: [{ agent: 'ops', line: 'deployed' }], actions: [{ card: 'k1', state: 'refused', words: 'Refused by Keeper: closed.' }] };
+    window.fetch = (u, o) => u === 'board' ? Promise.resolve(new Response(JSON.stringify({ board: { decide: [card], yours: [], know: [], adapter } }))) : real(u, o);
+    const words = () => document.getElementById('board').textContent; const has = () => ['Keeper stopped.', 'until Keeper is heard from again', 'ops, through Keeper: deployed', 'Refused by Keeper: closed.'].map((w) => words().includes(w));
+    try { for (let i = 0; i < 40 && has().includes(false); i++) await new Promise((d) => setTimeout(d, 150)); return { has: has(), words: words().slice(0, 300) }; } finally { window.fetch = real; } })()`);
+  return [!r.has.includes(false), JSON.stringify(r)];
 });
 // ---------- a skill, opened, edited and copied from the hub ----------
 // tr's tidy skill (made by the about check above) opens beside its list; on a phone it is the screen, with Back.
@@ -1718,8 +1760,13 @@ await test("skillcopy: a plain copy is one press with Undo; Everywhere and a ski
 
 
 const view = async (w) => { await send("Emulation.setDeviceMetricsOverride", { width: w, height: 900, deviceScaleFactor: 1, mobile: w < 768 }); await sleep(700); };
-const openProj = async (key) => { await ev(`(() => { for (const id of ['review', 'help']) { const e = document.getElementById(id); if (e) e.hidden = true; } document.getElementById('brand').click(); })()`); await sleep(800); await ev(`window.__homeTo = ${JSON.stringify(key)}; window.__leaveHome(); window.__homeTo = null`); await sleep(900); };
-const keyOf = (dir) => shown(join(ROOT, dir)).replace(/\\/g, "/").toLowerCase();
+// Home is waited for before its tile is pressed, and the project after: on a busy machine either is drawn later than a fixed wait.
+const openProj = async (key) => { await ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); for (const id of ['review', 'help']) { const e = document.getElementById(id); if (e) e.hidden = true; }
+  document.getElementById('brand').click(); const st = document.getElementById('start'), k = ${JSON.stringify(key)};
+  for (let i = 0; i < 100 && (st.hidden || ![...st.querySelectorAll('.ptile')].some((x) => x.dataset.key === k)); i++) await wait(100);
+  window.__homeTo = k; window.__leaveHome(); window.__homeTo = null;
+  for (let i = 0; i < 100 && !st.hidden; i++) await wait(100); })()`); await sleep(900); };
+const keyOf = (dir) => keyFor(join(ROOT, dir));
 
 // A crew hand-off card with its longest button: no card scrolls sideways, at any width; buttons stack down.
 await test("cards: no Board card scrolls sideways at any width, and its buttons stack downward", async () => {
@@ -1731,17 +1778,16 @@ await test("cards: no Board card scrolls sideways at any width, and its buttons 
     out.push(await ev(`(() => { document.body.classList.add('view-board'); document.body.classList.remove('view-agent');
       const cards = [...document.querySelectorAll('#board .card')].filter((c) => c.getClientRects().length);
       const bad = [];
-      let long = false;
       for (const c of cards) {
         const r = c.getBoundingClientRect();
         if (c.scrollWidth > c.clientWidth + 1) bad.push('scrolls:' + c.scrollWidth + '>' + c.clientWidth);
-        for (const b of c.querySelectorAll('button')) { const q = b.getBoundingClientRect(); if (!q.width) continue; if (q.right > r.right + 1 || q.left < r.left - 1 || b.scrollWidth > b.clientWidth + 1) bad.push(b.textContent.slice(0, 24)); if (/Approve and stop asking/.test(b.textContent)) long = true; }
+        for (const b of c.querySelectorAll('button')) { const q = b.getBoundingClientRect(); if (!q.width) continue; if (q.right > r.right + 1 || q.left < r.left - 1 || b.scrollWidth > b.clientWidth + 1) bad.push(b.textContent.slice(0, 24)); }
       }
       document.body.classList.remove('view-board');
-      return { w: ${w}, cards: cards.length, long, bad }; })()`));
+      return { w: ${w}, cards: cards.length, bad }; })()`));
   }
   await view(1400);
-  return [out.every((o) => o.cards && o.long && !o.bad.length), JSON.stringify(out)];
+  return [out.every((o) => o.cards && !o.bad.length), JSON.stringify(out)];
 });
 
 // The agent header from 640 wide up: nothing in it breaks inside a word or runs past its end.
@@ -1817,15 +1863,16 @@ const PATCH = `(() => { const P = () => JSON.parse(sessionStorage.getItem('patch
     return es; };
   const rf = window.fetch.bind(window);
   window.fetch = (u, o) => rf(u, o).then((r) => { const path = String(u).split('?')[0];
+    if (path === 'state' && r.ok && P().late) return new Promise((d) => setTimeout(d, P().late, r));
     if (path === 'state' && r.ok) return r.clone().json().then((g) => { const p = P(), d = g.state; if (d) { for (const a of d.agents || []) Object.assign(a, (p.agents || {})[a.name] || {});
       if (p.table) d.kinds = [...p.table, ...(d.kinds || [])];
       if (p.hub && d.hub) { const at = (v) => (typeof v === 'number' && Math.abs(v) < 1e11 ? d.taken_at + v : v);
         const plans = (p.hub.plans || []).map((x) => Object.assign({}, x, { as_of: at(x.as_of), windows: (x.windows || []).map((w) => Object.assign({}, w, { resets_at: at(w.resets_at) })) }));
-        const key = (n) => (d.agents.find((a) => a.name === n) || {}).key;
+        const key = (n) => (typeof n === 'number' ? n : (d.agents.find((a) => a.name === n) || {}).key);
         Object.assign(d.hub, { plans, cost_on: p.hub.cost_on ?? d.hub.cost_on, projects: p.hub.projects || d.hub.projects,
           inventories: p.hub.inventories ? p.hub.inventories.map((i) => ({ agent: key(i.agent), sections: i.sections })) : d.hub.inventories }); } } if (d) window.__more(d, p);
       return new Response(JSON.stringify(g), { status: 200, headers: { 'Content-Type': 'application/json' } }); });
-    if (path !== 'teams' || !r.ok) return r; return r.clone().json().then((t) => { const p = P(); for (const k of t.agents || []) Object.assign(k, (p.kinds || {})[k.name] || {}); if (p.projects && t.projects) Object.assign(t.projects, p.projects); return new Response(JSON.stringify(t), { status: 200, headers: { 'Content-Type': 'application/json' } }); }); });
+    if (path !== 'teams' || !r.ok) return r; return r.clone().json().then((t) => { const p = P(); for (const k of t.agents || []) Object.assign(k, (p.kinds || {})[k.name] || {}); if (p.projects && t.projects) Object.assign(t.projects, p.projects); if (p.no_start) delete t.starting; return new Response(JSON.stringify(t), { status: 200, headers: { 'Content-Type': 'application/json' } }); }); });
 })()`;
 const patched = async (patch) => {
   await ev(`sessionStorage.setItem('patch', ${JSON.stringify(JSON.stringify(patch))})`);
@@ -1908,13 +1955,17 @@ const WATCH_MOTION = `window.__watchMotion = async (el, ms, during, scope) => {
   const mine = (e) => els.some((x) => x.contains(e));
   // Not the motion: every element drawn, but the agents' own screens and the signs that turn.
   const list = [...(scope || document.body).querySelectorAll('*')].filter((e) => !mine(e) && !e.closest('#term, .sg.work, .sg.start, .gnomes') && e.getClientRects().length);
-  const where = () => list.filter((e) => document.contains(e)).map((e) => { const r = e.getBoundingClientRect(); return [e, [r.x, r.y, r.width, r.height].map(Math.round).join()]; });
+  const where = () => list.filter((e) => document.contains(e)).map((e) => { const r = e.getBoundingClientRect(); return [e, [r.x, r.y, r.width, r.height]]; });
   // What was already playing is noted now, before the browser draws: a motion that starts on the next
   // frame (a card moved in the page playing its own again) counts as started.
   const before = new Set(document.getAnimations());
   // One frame first: the rest of the page that this card's arrival changes (the header's count) is drawn.
   await frame();
   const first = new Map(where());
+  // A move is half a pixel or more. Rounded places are not compared: a width of 139.5 rounds either way from one frame to the next.
+  const near = (a, b) => !!a && a.every((v, i) => Math.abs(v - b[i]) < 0.5), whole = (a) => a && a.map(Math.round).join();
+  // The words and the unrounded width of each, for the line a move prints.
+  const exact = (e) => JSON.stringify(e.textContent.slice(0, 24)) + ' ' + e.getBoundingClientRect().width.toFixed(2), first0 = new Map(list.map((e) => [e, exact(e)]));
   // Anything added to or taken off the page outside the motion meanwhile: a move after it is that change's, not the motion's.
   const outside = new Set(), ob = new MutationObserver((recs) => { for (const r of recs) if (r.type === 'childList' && !mine(r.target) && !r.target.closest('#term') && [...r.addedNodes, ...r.removedNodes].some((n) => n.nodeType === 1)) outside.add(r.target.tagName.toLowerCase() + (r.target.id ? '#' + r.target.id : '.' + r.target.className)); });
   ob.observe(scope || document.body, { childList: true, subtree: true });
@@ -1930,7 +1981,7 @@ const WATCH_MOTION = `window.__watchMotion = async (el, ms, during, scope) => {
   // What inside it changed size, if it did: the reason anything after it moved.
   const parts = () => new Map([...el.querySelectorAll('*')].map((e) => { const r = e.getBoundingClientRect(); return [e, Math.round(r.width) + 'x' + Math.round(r.height)]; }));
   const parts0 = parts(); out.size = [box()];
-  const look = () => { if (!el.getClientRects().length) return; out.size.push(box()); if (out.size[0] !== box()) out.inside = [...parts()].filter(([e, v]) => parts0.get(e) !== v).map(([e, v]) => e.tagName.toLowerCase() + '.' + e.className + ' ' + (parts0.get(e) || 'new') + ' to ' + v).slice(0, 6); for (const [e, r] of where()) if (first.get(e) !== r && !sliding.some((f) => f.contains(e))) out.moved.add(e.tagName.toLowerCase() + '.' + e.className + ' ' + first.get(e) + ' to ' + r + ' at ' + Math.round(performance.now() - t0)); };
+  const look = () => { if (!el.getClientRects().length) return; out.size.push(box()); if (out.size[0] !== box()) out.inside = [...parts()].filter(([e, v]) => parts0.get(e) !== v).map(([e, v]) => e.tagName.toLowerCase() + '.' + e.className + ' ' + (parts0.get(e) || 'new') + ' to ' + v).slice(0, 6); for (const [e, r] of where()) if (!near(first.get(e), r) && !sliding.some((f) => f.contains(e))) out.moved.add(e.tagName.toLowerCase() + '.' + e.className + ' ' + whole(first.get(e)) + ' to ' + whole(r) + ' at ' + Math.round(performance.now() - t0) + ' (' + first0.get(e) + ' to ' + exact(e) + ')'); };
   const t0 = performance.now(); let looked = false;
   for (let n = 0; performance.now() - t0 < ms; n++) {
     for (const a of document.getAnimations()) {
@@ -1943,7 +1994,8 @@ const WATCH_MOTION = `window.__watchMotion = async (el, ms, during, scope) => {
         out.flow.add(a.id + ' on ' + t.tagName.toLowerCase() + '.' + t.className);
         if (!lengths.includes(d)) out.flowBad.add(a.id + ' is ' + d + ' ms, not a named length');
         if (props.some((x) => !/^(opacity|transform)$/.test(x))) out.flowBad.add(a.id + ' animates ' + props.join(', ')); }
-      else if (!before.has(a) && a.effect.getTiming().iterations !== Infinity) out.started.add((a.animationName || a.transitionProperty) + ' on ' + t.tagName.toLowerCase() + '.' + t.className);
+      else if (!before.has(a) && a.effect.getTiming().iterations !== Infinity) { let at = ''; for (let e = t; e && e !== document.body; e = e.parentElement) at = e.tagName.toLowerCase() + (e.id ? '#' + e.id : '') + (e.getAttribute('class') ? '.' + e.getAttribute('class') : '') + (at ? ' > ' + at : '');
+        out.started.add((a.animationName || a.transitionProperty) + ' on ' + (document.contains(t) ? at : 'a part taken off the page: ' + at)); }
     }
     const cs = getComputedStyle(el);
     out.colours.add(cs.backgroundColor); out.colours.add(cs.borderTopColor); out.shadow.add(cs.boxShadow + ' ' + cs.filter);
@@ -2073,6 +2125,8 @@ await test("tick: Accept draws a tick, then the record closes; nothing else move
       if (out.ticked) { out.sizeNow = size(); out.m = await window.__watchMotion(ok, ${parseFloat(tokens["--m-tick"]) || 0} - 40, ${during || "null"}, sheet); }
       for (let i = 0; i < 60 && !rv.hidden; i++) await frame();
       out.closedMs = Math.round(performance.now() - t);
+      // The record fades out as a copy of itself: the copy does not draw the tick a second time.
+      await frame(); out.again = document.getAnimations().some((a) => a.animationName === 'tick' && a.effect.target.closest('.flow-gone'));
       out.onBoard = [...document.querySelectorAll('#board .card.loud')].some((x) => x.textContent.includes(${JSON.stringify(title)}));
       return out; })()`);
   };
@@ -2090,7 +2144,7 @@ await test("tick: Accept draws a tick, then the record closes; nothing else move
   await motion("no-preference");
   const tick = parseFloat(tokens["--m-tick"]);
   const r = { tokens, wide: looks(wide), narrow: looks(narrow), esc: esc.m ? esc.m.during : null, still, w: { ...wide, m: undefined }, n: { ...narrow, m: undefined }, changed: [wide.m && wide.m.pageChanged, narrow.m && narrow.m.pageChanged] };
-  const fine = (a) => a && a.ticked && a.size === a.sizeNow && a.answeredMs < 1000 && a.closedMs >= tick && a.closedMs < tick + 600 && !a.onBoard;
+  const fine = (a) => a && a.ticked && !a.again && a.size === a.sizeNow && a.answeredMs < 1000 && a.closedMs >= tick && a.closedMs < tick + 600 && !a.onBoard;
   const good = r.wide.length === 0 && r.narrow.length === 0 && fine(wide) && fine(narrow) && esc.m && esc.m.during === true
     && still && !still.ticked && still.closedAtOnce && !still.onBoard && (!wide.m.pageChanged.length || !narrow.m.pageChanged.length);
   return [!!good, JSON.stringify(r)];
@@ -2118,7 +2172,8 @@ await test("swap: another agent's name fades in, the Working arc is kept, typing
         msg.addEventListener('input', () => { window.__typedWhile = { ms: Math.round(performance.now() - t0), playing: nm.getAnimations().some((a) => a.playState === 'running'), value: msg.value }; }, { once: true });
         window.__swapped = window.__watchMotion(nm, ${swap + 120}, () => { msg.focus(); return true; }, document.getElementById('pane')).then((m) => ({ m, shown: nm.textContent, holder: msg.placeholder,
           arcKept: !!arc && document.querySelector('#chead .sg.work') === arc, arcGoesOn: turned() > arcAt })); }); })()`);
-    await sleep(40);
+    // The watch gives the message box the keyboard two frames after the click: typed once it has it.
+    for (let i = 0; i < 100 && !(await ev(`document.activeElement === document.getElementById('msg')`)); i++) await sleep(10);
     await send("Input.insertText", { text: "hi" });
     const got = await ev(`(async () => { for (let i = 0; i < 50 && !window.__swapped; i++) await new Promise((d) => setTimeout(d, 20)); return window.__swapped; })()`);
     const typed = await ev(`(() => { const t = window.__typedWhile; const msg = document.getElementById('msg'); msg.value = ''; msg.dispatchEvent(new Event('input', { bubbles: true })); msg.blur(); return t; })()`);
@@ -2439,6 +2494,32 @@ await test("held: opening an agent types nothing, and its held lines show under 
   return [(r.posts || []).length === 0 && /next message to tr/.test(r.shown || "") && /c \(work\) joined the crew/.test(r.shown || ""), JSON.stringify(r)];
 });
 
+// A hand-off between two agents of one project, proposed through the real connector, is typed at once:
+// no card to approve, a line in Crew talk. "Ask me first" brings the card back, and "Send at once" takes it away.
+await test("atonce: a hand-off inside a project goes without a card to approve, until the person asks to approve each", async () => {
+  await openProj(keyOf("w2"));
+  const give = (id, what) => [{ jsonrpc: "2.0", id: 0, method: "initialize", params: { protocolVersion: "2025-06-18" } },
+    { jsonrpc: "2.0", id, method: "tools/call", params: { name: "propose_hand_off", arguments: { to: "b", do: what, report: "Say when it is done." } } }];
+  const seen = (what) => ev(`(async () => { const wait = (ms) => new Promise((d) => setTimeout(d, ms)); let out = {};
+    for (let i = 0; i < 40; i++) { const s = (await (await fetch('state', { cache: 'no-store' })).json()).state;
+      const c = s.handoffs.cards.find((x) => x.words.includes(${JSON.stringify(what)}));
+      const t = (s.crew_talk.talks || []).find((x) => x.lines.some((l) => l.words.includes(${JSON.stringify(what)})));
+      out = { state: c && c.state, line: !!t, held: !!t && t.lines.some((l) => l.words.includes(${JSON.stringify(what)}) && l.held), auto: t ? t.auto : null,
+        card: [...document.querySelectorAll('#board .card')].some((x) => /^.?\s*Send this to b\?/.test(x.textContent.trim()) && x.textContent.includes(${JSON.stringify(what)})), id: c && c.id, check: c && c.check, token: s.handoffs.token };
+      if (c && (c.state !== 'waiting' || out.card)) break; await wait(250); }
+    return out; })()`);
+  const link = (words) => ev(`(async () => { const b = [...document.querySelectorAll('#board section.talk button.lnk')].find((x) => x.textContent === ${JSON.stringify(words)}); if (!b) return false; b.click(); for (let i = 0; i < 40 && b.isConnected; i++) await new Promise((d) => setTimeout(d, 100)); return true; })()`);
+  let not = await fromTr(give(1, "Count the plums in the bowl")); if (not) return [false, not];
+  const first = await seen("Count the plums in the bowl");
+  const asked = await link("Ask me first");
+  not = await fromTr(give(2, "Count the pears in the bowl")); if (not) return [false, not];
+  const second = await seen("Count the pears in the bowl");
+  // The card that waited is thrown away, and the project is left as it ships.
+  if (second.id) await ev(`fetch('handoff', { method: 'POST', cache: 'no-store', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token: ${JSON.stringify(second.token)}, action: 'dismiss', id: ${JSON.stringify(second.id)}, check: ${JSON.stringify(second.check)} }) })`);
+  const back = await link("Send at once");
+  const good = first.state && first.state !== "waiting" && first.line && !first.held && !first.card && asked && second.state === "waiting" && second.card && back;
+  return [!!good, JSON.stringify({ first: { ...first, token: undefined, check: undefined }, asked, second: { ...second, token: undefined, check: undefined }, back })];
+});
 // The crew talk panel only where the project has two or more agents.
 await test("crew: the crew talk panel shows only in a project of two or more agents", async () => {
   await patched({});
@@ -2680,7 +2761,10 @@ await test("tabs: one equal tab per program, in the order added, with its seats,
 });
 // Turning a skill off and on goes through a card that says the change, when, and what else it touches; Undo puts it
 // back. Claude Code's skill is moved out of its folder; Codex's and Grok Build's is one value in their settings file.
-const until = async (expression, ms = 12000) => { for (const end = Date.now() + ms; Date.now() < end; await sleep(100)) if (await ev(expression)) return true; return false; };
+const until = async (expression, ms = 12000) => { for (const end = Date.now() + ms; Date.now() < end; await sleep(100)) if (await ev(expression).catch(() => false)) return true; return false; };
+// A reload, and the new page loaded: the old page's rows answer a wait until the browser lets it go, so a look right after reads the new page still empty.
+// An ask that lands as the old page goes is refused by the browser; the wait asks again.
+const reload = async () => { await ev(`window.oldPage = true; location.reload()`); await until(`!window.oldPage && document.readyState === 'complete'`); };
 const rowNamed = (name) => `[...document.querySelectorAll('#right .itr')].find((r) => r.querySelector('.nm').textContent === ${JSON.stringify(name)})`;
 const switchSeen = (name) => ev(`(() => { const r = ${rowNamed(name)}, c = document.querySelector('.pane .card'), p = document.querySelector('.pane .phead .sw'); return { row: !!r, on: r && r.querySelector('.sw').getAttribute('aria-checked'), word: !!r && !!r.querySelector('.offw'), pane: p && p.getAttribute('aria-checked'),
   card: c && c.innerText, tag: c && (c.querySelector('.tag') || {}).textContent, add: c && [...c.querySelectorAll('.dl.add')].map((x) => x.innerText), del: c && [...c.querySelectorAll('.dl.del')].map((x) => x.innerText), receipt: (document.querySelector('.pane .rcpt') || {}).innerText || '', wide: document.documentElement.scrollWidth > innerWidth }; })()`);
@@ -2697,12 +2781,14 @@ await test("skillswitch: a skill is turned off and on behind a card, its folder 
   await picture("skill-is-off-1440.png");
   // The hub's own next readings say the same, and so does a new visit at the same address.
   await sleep(9000); out.later = await switchSeen("tidy");
-  await ev(`location.reload()`); await until(paneIs(false)); out.again = await switchSeen("tidy");
+  await reload(); await until(`!!${rowNamed("tidy")} && ${paneIs(false)}`); out.again = await switchSeen("tidy");
   await pressSwitch("tidy"); out.back = await pressFor("Turn on", paneIs(true)); out.on = await switchSeen("tidy"); out.returned = there() && readFileSync(TIDY, "utf8");
   out.undone = await pressFor("Undo", paneIs(false)) && !there();
   await pressSwitch("tidy"); await pressFor("Turn on", paneIs(true));
   // A reload at once, before Lillignode has read the folders again: the list still says what was done.
-  await ev(`location.reload()`); await until(`!!${rowNamed("tidy")} && !!document.querySelector('.pane .phead .sw')`); out.atOnce = await switchSeen("tidy");
+  await reload(); await until(`!!${rowNamed("tidy")} && !!document.querySelector('.pane .phead .sw')`); out.atOnce = await switchSeen("tidy");
+  // Where the list does not come back, what the page had instead is said with the failure.
+  if (!out.atOnce.row) out.atOnceWas = await ev(`({ ready: document.readyState, at: location.search, right: (document.querySelector('#right') || {}).innerText?.slice(0, 300), said: (document.getElementById('said') || {}).textContent, flips: sessionStorage.getItem('skill-flips') })`);
   await hubAt(390, q); await pressSwitch("tidy"); out.phone = await switchSeen("tidy"); await picture("skill-off-390.png");
   await backToPage();
   const good = /Turn off tidy/.test(out.card.card) && /From[\s\S]*tidy[\s\S]*To[\s\S]*held/.test(out.card.card) && /Grok Build and Copilot CLI also read this folder/.test(out.card.card) && /next turn/.test(out.card.card) && out.card.tag === "This project" && out.untouched && out.cancelled
@@ -2739,7 +2825,7 @@ await test("skillmake: a new skill is typed, reviewed as a whole file and made, 
   await hubAt(1440, q); await start(); out.empty = await form();
   await type("check links"); await pressFor("Review it", `!!document.querySelector('.fresh .st.cant')`); out.refused = await form();
   await type("check-links"); await sleep(7000); out.kept = await form(); await picture("skill-new-1440.png");
-  await ev(`location.reload()`); await until(`!!document.querySelector('.fresh textarea')`); out.again = await form();
+  await reload(); await until(`!!document.querySelector('.fresh textarea')`); out.again = await form();
   await pressFor("Review it", `!!document.querySelector('.pane .card')`); out.card = await form(); out.untouched = !existsSync(here); await picture("skill-make-1440.png");
   out.made = await pressFor("Make it", `!!document.querySelector('.pane .ptext')`); out.file = existsSync(here) && readFileSync(here, "utf8"); out.listed = await until(`!!${rowNamed("check-links")}`); await picture("skill-made-1440.png");
   out.undone = await pressFor("Undo", `!document.querySelector('.pane')`) && !existsSync(here); out.unlisted = await until(`!${rowNamed("check-links")}`);
@@ -2761,7 +2847,8 @@ await test("openphone: on a phone an open thing hides the head and the tabs, and
   const seen = `(() => { const on = (s) => { const e = document.querySelector(s); return !!e && e.getClientRects().length > 0; }; return { head: on('.hdr'), find: on('.hhead'), tabs: on('#tabs'), usage: on('#foot'), pane: on('.pane'), at: Math.round(scrollY), focus: (document.activeElement.dataset.id || '').slice(0, 3), tab: (document.querySelector('.tab[aria-selected=true]') || { dataset: {} }).dataset.kind, wide: document.documentElement.scrollWidth > innerWidth }; })()`;
   await hubAt(390, q);
   for (const how of ["button", "phone"]) {
-    await ev(`[...document.querySelectorAll('#right button.it.opens')].find((b) => b.querySelector('.nm').textContent === 'tidy').scrollIntoView({ block: 'center' })`); await sleep(200);
+    // The list is scrolled to the skill, and that is waited for: a page just opened is still laying itself out.
+    for (let i = 0; i < 40 && !(await ev(`(() => { const b = [...document.querySelectorAll('#right button.it.opens')].find((x) => x.querySelector('.nm').textContent === 'tidy'); if (b) b.scrollIntoView({ block: 'center' }); return scrollY > 100; })()`)); i++) await sleep(100);
     const from = await ev(seen); await ev(openTidy); const open = await ev(seen);
     if (how === "button") { await picture("setup-open-390.png"); await ev(`document.querySelector('.pane .back').click()`); } else await ev(`history.back()`);
     for (let i = 0; i < 40 && await ev(`!!document.querySelector('.pane')`); i++) await sleep(100);
@@ -2852,6 +2939,51 @@ await test("pebble: a fourth kind added as a row is drawn and offered what its r
     && r.buttons.includes("Switch now") && r.buttons.includes("At its next start") && /types \/use and the model/.test(r.help)
     && r.sections.includes("inv-skills") && !r.sections.some((x) => /inv-(servers|hooks|plugins)/.test(x)) && (r.cmds.length === 0 || JSON.stringify(r.cmds) === '["/skills"]');
   return [good, JSON.stringify(r)];
+});
+// A redraw keeps the parts that look the same, and a kept button must still act on what is shown now: the
+// model picked since, the question that took the place of one with the same words, and the agent now in
+// view, though another has the same name. What a press sends is caught here and reaches no agent.
+await test("hubacts: a button the redraw kept sends the model, the question and the agent shown now", async () => {
+  const pebble = { kind_name: "Pebble", model: "large", model_name: "large", name: "twin", running: true };
+  const asks = (check) => ({ needs_you: true, state: "needs-you", question: { certain: true, text: "Run it?", context: [], check,
+    choices: [{ key: "1", typed: "1", label: "Yes", marked: true }, { key: "2", typed: "2", label: "No", marked: false }] } });
+  const has = (agent, name) => ({ agent, sections: [{ id: "skills", title: "Skills", read_from: "its skills folders", problem: null, count: 1, items: [{ name, whose: "this project", what: "" }] }] });
+  const agents = await ev(`fetch('state', { cache: 'no-store' }).then((r) => r.json()).then((g) => g.state.agents)`);
+  const key = (name) => agents.find((a) => a.name === name).key;
+  const stage = { table: [PEBBLE], agents: { b: pebble, "claude-2": pebble, ask: { kind_name: "Pebble", ...asks("first") } },
+    hub: { cost_on: true, plans: [], projects: [], inventories: [has(key("b"), "from-b"), has(key("claude-2"), "from-other")] } };
+  await ev(`sessionStorage.setItem('patch', ${JSON.stringify(JSON.stringify(stage))})`);
+  await hubAt(1400, "?tab=Pebble");
+  const later = JSON.stringify({ ...stage, agents: { ...stage.agents, ask: { kind_name: "Pebble", ...asks("second") } } });
+  const r = await ev(`(async () => { const until = async (what) => { for (let i = 0; i < 300; i++) { const got = what(); if (got) return got; await new Promise((d) => setTimeout(d, 50)); } throw new Error('never came: ' + what); };
+    const out = { sent: [] }, real = window.fetch; try {
+    window.fetch = (path, init) => { if (path !== 'send') return real(path, init); out.sent.push(JSON.parse(init.body)); return Promise.resolve(new Response(JSON.stringify({ outcome: 'sent', words: '' }), { status: 200 })); };
+    const seats = (name) => [...document.querySelectorAll('.seat')].filter((x) => x.querySelector('.nm').textContent === name);
+    const button = (words) => [...document.querySelectorAll('.under .btn')].find((b) => b.textContent === words);
+    seats('twin')[0].querySelector('button.mchip').click();
+    const small = await until(() => [...document.querySelectorAll('.under .opt')].find((o) => o.querySelector('.n').textContent === 'small'));
+    small.click(); await until(() => document.querySelector('.under .opt[aria-checked=true] .n').textContent === 'small');
+    button('At its next start').click();
+    await until(() => out.sent.length === 1 && !document.querySelector('.under'));
+    [...seats('ask')[0].querySelectorAll('.btn')].find((b) => b.textContent === 'Answer').click();
+    await until(() => button('Yes'));
+    sessionStorage.setItem('patch', ${JSON.stringify(later)});
+    let reads = 0; const count = window.fetch; window.fetch = (path, init) => { if (String(path).startsWith('state')) reads++; return count(path, init); };
+    await until(() => reads >= 2);
+    button('Yes').click(); await until(() => out.sent.length === 2);
+    out.cards = [];
+    for (const seat of [0, 1]) {
+      seats('twin')[seat].querySelector('.pickme').click();
+      await until(() => seats('twin')[seat].classList.contains('on'));
+      (await until(() => document.querySelector('[data-id="cmd:skills"]'))).click();
+      out.cards.push(await until(() => { const m = /from-(b|other)/.exec((document.querySelector('[role=dialog]') || {}).innerText || ''); return m && m[0]; }));
+      document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await until(() => document.querySelector('[role=dialog]').hidden);
+    }
+    } catch (e) { out.error = String(e); } window.fetch = real; return out; })()`);
+  await ev(`sessionStorage.removeItem('patch')`); await backToPage();
+  const [model, answer] = r.sent;
+  return [!r.error && model.next_model === "small" && answer.answer === "1" && answer.check === "second" && r.cards.join() === "from-b,from-other",
+    JSON.stringify({ ...r, sent: r.sent.map(({ token, ...rest }) => rest) })];
 });
 // Codex lists the models its sign-in can use: the hub offers those by the names Codex shows, marks the one it runs
 // by that name, and picks it by its id. With no list read, the typed name starts empty: the name an agent shows
@@ -3008,6 +3140,13 @@ await test("equaltabs: each program's tab shows the same five sections, in one o
       && out[w + " Codex"].states["inv-plugins"] === "" && out[w + " Grok Build"].states["inv-plugins"] === "trust") && Object.values(out).every((r) => JSON.stringify(r.looked) === '["Grok Build"]');
   return [good, JSON.stringify(out)];
 });
+// A slow machine's first answer can take longer than any fixed wait: the hub's checks wait for it.
+await test("slowhub: the hub is looked at only once it is drawn, however late its first answer", async () => {
+  await ev(`sessionStorage.setItem('patch', '{"late": 6000}')`);
+  await hubAt(1440); const parts = await ev(`document.querySelectorAll('#right section.sec').length`);
+  await ev(`sessionStorage.removeItem('patch')`); await backToPage();
+  return [parts > 0, "parts drawn: " + parts];
+});
 // Two seats of one kind, one whose hooks and tool servers read none and one whose cannot be read: each
 // section shows one state, Can't read, and its words and Unknown do not overlap, narrow or wide.
 await test("onestate: a section one seat cannot read shows Can't read alone, with nothing drawn over its words", async () => {
@@ -3022,6 +3161,7 @@ await test("onestate: a section one seat cannot read shows Can't read alone, wit
   const seen = {};
   for (const w of [1440, 420]) {
     await hubAt(w, "?tab=Grok%20Build");
+    await until(`!!document.querySelector('[data-section=inv-servers]')`);
     seen[w] = await ev(`(() => { const part = (id) => document.querySelector('[data-section=inv-' + id + ']');
       const over = (x, y) => { const p = x.getBoundingClientRect(), q = y.getBoundingClientRect(); return p.width > 0 && q.width > 0 && p.left < q.right && q.left < p.right && p.top < q.bottom && q.top < p.bottom; };
       const one = (id) => { const s = part(id); if (!s) return null; const st = [...s.querySelectorAll('[data-state]')].map((x) => x.dataset.state);
@@ -3106,15 +3246,16 @@ for (const w of [1100, 1440, 2560]) {
 }
 // One source for a seat's model: a seat whose model is not read says so on its card with the engine's why,
 // in place, and the header on the main page says the same words.
-await test("mwhy: a model not read says why on the hub card and in the header, the same words", async () => {
+await test("mwhy: a model not read says so shortly in the header, with why on the hub card and on the header's hover", async () => {
   await hubAt(1440);
   await sleep(1200);
   const r = await ev(`(() => { const c = [...document.querySelectorAll('.seat')].find((x) => (x.querySelector('.nm') || {}).textContent === 'b');
     return c ? { chip: (c.querySelector('.mchip .m') || {}).textContent, why: (c.querySelector('.mdlc .why') || {}).textContent || '',
       unk: [...document.querySelectorAll('.unkw')].filter((u) => !u.querySelector('.why')).length } : null; })()`);
   await backToPage();
-  const head = await ev(`(() => { const a = (window.__state || {}).agents; return [...document.querySelectorAll('.dim.model')].map((e) => e.textContent).join(' | '); })()`);
-  const good = r && r.chip === 'model not read' && r.why.length > 10 && (head || '').includes(r.why) && r.unk === 0;
+  // The header says it in three words, and the why is on it for whoever points at it.
+  const head = await ev(`[...document.querySelectorAll('.dim.model')].map((e) => e.textContent + ' (' + e.title + ')').join(' | ')`);
+  const good = r && r.chip === 'model not read' && r.why.length > 10 && /model not read \(/.test(head || '') && (head || '').includes(r.why) && r.unk === 0;
   return [good, JSON.stringify(r) + " head: " + head];
 });
 // A seat at its program's own start question reads Needs you and says what it waits for, on its card and
@@ -3167,10 +3308,13 @@ for (const w of [1440, 320]) await test("qnote" + w + ": a \"?\" opens its note 
     out.note = !!n && n.getClientRects().length > 0 && /Each plan/.test(n.textContent);
     if (n) { const nb = n.getBoundingClientRect(); out.near = nb.top >= qb.bottom - 1 && nb.top - qb.bottom < 24 && nb.left >= 0 && nb.right <= innerWidth; }
     out.expanded = document.querySelector('[data-section=usage] .sh .qmark').getAttribute('aria-expanded');
-    document.querySelector('[data-section=seats] .sh .qmark').click(); await wait(300);
-    out.open = document.querySelectorAll('.note').length;
-    out.seatsNote = /Each agent here/.test((document.querySelector('.note') || {}).textContent || '');
-    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await wait(300);
+    // A note put away fades out as a copy of itself: the copy is not a note still open, and is waited out.
+    const notes = () => document.querySelectorAll('.note:not(.flow-gone)');
+    const until = async (find) => { const end = Date.now() + 3000; while (!find() && Date.now() < end) await wait(50); };
+    document.querySelector('[data-section=seats] .sh .qmark').click(); await until(() => /Each agent here/.test((notes()[0] || {}).textContent || ''));
+    out.open = notes().length;
+    out.seatsNote = /Each agent here/.test((notes()[0] || {}).textContent || '');
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })); await until(() => !document.querySelector('.note'));
     out.afterEsc = document.querySelectorAll('.note').length;
     out.movedAfter = boxes() !== before;
   } catch (e) { out.error = String(e); } return out; })()`);
@@ -3359,6 +3503,22 @@ await test("handnow: an approved hand-off shows no countdown, waits only for an 
   const good = r.going && r.going.text === "Sending to b (w2)" && !r.going.buttons.length && r.waiting && r.waiting.text === "Waiting: you have an unfinished line in b (w2)" && JSON.stringify(r.waiting.buttons) === '["Undo"]'
     && r.sent && r.sent.text === "tr → b (w2) · sent" && r.bars === 0;
   return [good, JSON.stringify(r)];
+});
+
+// With "page_can_start" off, a card that asks for agents offers no button that starts one, and says why.
+await test("nostart: a card that asks for agents offers only Not now where the page may not start any", async () => {
+  const card = { id: "h-start", to: "you", from: "a (w1)", words: "Start 2 more agents\n\nFor the tests.", made_at: -60000, check: "x", state: "waiting", extra: { start: [{ kind: "Codex" }, { kind: "Claude Code" }] } };
+  const seen = {};
+  for (const no_start of [false, true]) {
+    await patched({ no_start, handoffs: { cards: [card] } });
+    seen[no_start] = await ev(`(() => { document.body.classList.remove('view-agent'); document.body.classList.add('view-board');
+      const c = document.querySelector('#board .card[data-id="h-start"]');
+      return c && { acts: [...c.querySelectorAll('.acts button')].map((b) => b.textContent), why: (c.querySelector('.bad') || {}).textContent || '' }; })()`);
+  }
+  await patched({});
+  const good = seen[false] && seen[false].acts.join() === "Add all 2 to crew,Add 1 now,Not now" && !seen[false].why
+    && seen[true] && seen[true].acts.join() === "Not now" && /page_can_start/.test(seen[true].why);
+  return [good, JSON.stringify(seen)];
 });
 
 // The paper crosses from the sender's gnome to the receiver's as an approved hand-off goes, and is gone after.

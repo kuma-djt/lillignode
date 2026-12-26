@@ -11,6 +11,7 @@
 //! only while what was written is still there unchanged.
 
 use serde_json::{json, Value};
+use std::io::Write;
 use std::path::{Path, PathBuf};
 
 /// The most of a skill's file read.
@@ -264,14 +265,13 @@ pub(crate) fn keep(dir: &Path, kept: &Kept) -> Result<(), String> {
     std::fs::write(dir.join("receipt.json"), text).map_err(|e| format!("The receipt could not be kept: {e}."))
 }
 
-/// Writes through a file beside it, then puts it in place, so a reader
-/// never sees half of it.
-fn write_whole(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    let beside = path.with_extension("lillignode-new");
-    std::fs::write(&beside, bytes)?;
-    std::fs::rename(&beside, path).inspect_err(|_| {
-        let _ = std::fs::remove_file(&beside);
-    })
+/// Writes a skill's file whole. One that is a link is refused: a project from
+/// someone else could lead it to any file of the person's.
+fn write_skill(file: &Path, text: &str) -> std::io::Result<()> {
+    if std::fs::symlink_metadata(file)?.is_symlink() {
+        return Err(std::io::Error::other("it is a link to another file"));
+    }
+    crate::private::write_over(file, text)
 }
 
 /// Saves a skill's new text. `was` is the check of the text the person
@@ -316,7 +316,7 @@ pub fn save(at: Seat, id: &str, was: &str, text: &str) -> Value {
                 change: None,
             },
         )?;
-        write_whole(&file, text.as_bytes())
+        write_skill(&file, text)
             .map_err(|e| format!("{} could not be written: {e}. It is as it was.", shown(&file)))?;
         Ok(json!({
             "receipt": receipt, "name": s.name, "path": shown(&file), "backup": shown(&dir),
@@ -452,7 +452,7 @@ pub fn copy(
                 .map_err(|e| format!("{} could not be read ({e}). Nothing was copied.", shown(&from)))?;
             files.push((from.strip_prefix(&s.dir).unwrap_or(&from).to_path_buf(), bytes));
         }
-        let receipt = put_new(at, "copy", &s.name, &p.dir, &files)?;
+        let receipt = put_new(at, "copy", &s.name, &p.dir, Some(&s.dir), &files)?;
         Ok(json!({
             "receipt": receipt, "name": s.name, "copied": plan_json(&p), "path": shown(&p.dir.join("SKILL.md")),
         }))
@@ -509,7 +509,7 @@ pub fn make(at: Seat, name: &str, says: &str, everywhere: bool, only_plan: bool)
             card["notes"] = json!(shared.into_iter().chain(trust).collect::<Vec<String>>());
         } else {
             card["receipt"] =
-                put_new(at, "make", name, &dir, &[("SKILL.md".into(), text.into_bytes())])?.into();
+                put_new(at, "make", name, &dir, None, &[("SKILL.md".into(), text.into_bytes())])?.into();
             card["id"] = id_of(&dir).into();
         }
         Ok(card)
@@ -519,11 +519,13 @@ pub fn make(at: Seat, name: &str, says: &str, everywhere: bool, only_plan: bool)
 
 /// Writes a skill's files in a folder of its own, made new, and leaves the
 /// receipt. Where one cannot be written, those that were are taken away.
+/// Copied from `source`, a file that may be run there may be run here too.
 fn put_new(
     at: Seat,
     what: &str,
     name: &str,
     dir: &Path,
+    source: Option<&Path>,
     files: &[(PathBuf, Vec<u8>)],
 ) -> Result<String, String> {
     let (receipt, keep_dir) = receipt_dir(&at.backups()?, name)?;
@@ -535,8 +537,9 @@ fn put_new(
         std::fs::create_dir(dir).map_err(could_not)?;
         for (file, bytes) in files {
             let to = dir.join(file);
+            let from = source.map(|s| s.join(file));
             std::fs::create_dir_all(to.parent().unwrap_or(dir))
-                .and_then(|()| std::fs::write(&to, bytes))
+                .and_then(|()| write_as(&to, bytes, from.as_deref()))
                 .map_err(|e| {
                     format!(
                         "{} could not be written ({e}). What was written was taken away again.",
@@ -553,6 +556,21 @@ fn put_new(
         return Err(why);
     }
     Ok(receipt)
+}
+
+/// Writes a new file, with the permissions `from` has where that is given
+/// and the system has such permissions (Mac and Linux).
+fn write_as(to: &Path, bytes: &[u8], from: Option<&Path>) -> std::io::Result<()> {
+    let mut open = std::fs::OpenOptions::new();
+    open.write(true).create_new(true);
+    #[cfg(unix)]
+    if let Some(from) = from {
+        use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+        open.mode(std::fs::metadata(from)?.permissions().mode() & 0o777);
+    }
+    #[cfg(not(unix))]
+    let _ = from;
+    open.open(to)?.write_all(bytes)
 }
 
 /// Takes a copy's files away, each only if it is still what was written,
@@ -607,11 +625,13 @@ pub fn undo(at: Seat, receipt: &str) -> Value {
                         shown(&dir.join("SKILL.md"))
                     ));
                 }
-                let before = std::fs::read(dir.join("SKILL.md"))
+                let before = std::fs::read_to_string(dir.join("SKILL.md"))
                     .map_err(|e| format!("The backup could not be read: {e}. Nothing was undone."))?;
-                write_whole(file, &before)
+                write_skill(file, &before)
                     .map_err(|e| format!("{} could not be written: {e}. Nothing was undone.", shown(file)))?;
-                Ok(json!({ "undone": "edit", "name": kept.name, "path": shown(file), "sum": sum(&before) }))
+                Ok(
+                    json!({ "undone": "edit", "name": kept.name, "path": shown(file), "sum": sum(before.as_bytes()) }),
+                )
             }
             what @ ("copy" | "make") => {
                 let left = take_away(&kept);
@@ -699,6 +719,34 @@ pub(crate) mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("SKILL.md"), text).unwrap();
         dir
+    }
+
+    /// A project from someone else can hold a link, as the skill's file or under the name an edit is
+    /// first written to. The file it leads to is not written, and the skill's permissions are kept.
+    #[cfg(unix)]
+    #[test]
+    fn an_edit_is_never_written_through_a_link() {
+        use std::os::unix::fs::PermissionsExt;
+        let (project, keeps) = (temp("p"), temp("k"));
+        let dir = skill(&project.join(".claude").join("skills"), "ship", "one\n");
+        let theirs = project.join("elsewhere");
+        std::fs::write(&theirs, "kept\n").unwrap();
+        for name in ["SKILL.lillignode-new", "SKILL.md.part", "SKILL.md.new"] {
+            std::os::unix::fs::symlink(&theirs, dir.join(name)).unwrap();
+        }
+        let file = dir.join("SKILL.md");
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o640)).unwrap();
+        let here = at("Claude Code", &project, None, &keeps);
+        let saved = save(here, &id_of(&dir), &sum(b"one\n"), "two\n");
+        assert!(saved["receipt"].is_string(), "{saved}");
+        assert_eq!(std::fs::read_to_string(&theirs).unwrap(), "kept\n");
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "two\n");
+        assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o640);
+        std::fs::remove_file(&file).unwrap();
+        std::os::unix::fs::symlink(&theirs, &file).unwrap();
+        let refused = save(here, &id_of(&dir), &sum(b"kept\n"), "two\n");
+        assert!(refused["problem"].as_str().unwrap().contains("a link"), "{refused}");
+        assert_eq!(std::fs::read_to_string(&theirs).unwrap(), "kept\n");
     }
 
     /// Codex's own skills, where Codex 0.179.0 keeps those its /skills
@@ -793,7 +841,7 @@ pub(crate) mod tests {
             std::fs::read_to_string(keeps.join("backups").join(&receipt).join("SKILL.md")).unwrap(),
             "one\n"
         );
-        assert!(!dir.join("SKILL.lillignode-new").exists(), "nothing left beside it");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "nothing left beside it");
         // Changed since: not put back, and the old text is still kept.
         std::fs::write(dir.join("SKILL.md"), "three\n").unwrap();
         assert!(undo(here, &receipt)["problem"].as_str().unwrap().contains("has changed"));
@@ -824,6 +872,25 @@ pub(crate) mod tests {
         assert_eq!(undo(here, &receipt)["undone"], "copy");
         assert!(!copied.exists(), "the copy is taken away whole");
         assert!(dir.join("SKILL.md").is_file(), "the first is untouched");
+    }
+
+    /// A copied skill's script may still be run, and a file that could not be run still cannot.
+    #[cfg(unix)]
+    #[test]
+    fn a_copied_skill_keeps_its_permission_to_run() {
+        use std::os::unix::fs::PermissionsExt;
+        let (project, other_own, keeps) = (temp("p"), temp("o"), temp("k"));
+        let dir = skill(&project.join(".claude").join("skills"), "ship", "Ship.\n");
+        let script = dir.join("run.sh");
+        std::fs::write(&script, "#!/bin/sh\necho ran\n").unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+        let to = ("Codex", Some(other_own.as_path()));
+        let done = copy(at("Claude Code", &project, None, &keeps), &id_of(&dir), to, (false, None, false));
+        assert!(done["receipt"].is_string(), "{done}");
+        let copied = project.join(".agents").join("skills").join("ship");
+        let mode = |f: &str| std::fs::metadata(copied.join(f)).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode("run.sh"), 0o700);
+        assert_eq!(mode("SKILL.md") & 0o111, 0);
     }
 
     #[test]

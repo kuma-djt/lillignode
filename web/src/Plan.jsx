@@ -7,23 +7,32 @@ import { Node, progOf } from "./signs.jsx";
 export const line = (words) => plain(words).split("\n")[0].replace(/^(Do|Result): /, "");
 const Sign = ({ step: s }) => <Node state={s.state} shape={s.agent ? progOf(s.agent) : null} small lead={false} />;
 
-// What the agents of one project said to each other, and Pause, which holds every message there until Resume.
+// What the agents of one project said to each other, whether their hand-offs go at once or wait for the user, and
+// Pause, which holds every message there until Resume.
 function Talk({ talk: t, bounds, act, busy, can }) {
+  const [open, setOpen] = useState(false); // it opens by itself when held, and stays open after
   const near = [t.in_a_row && t.in_a_row.n > 1 && `${t.in_a_row.a} and ${t.in_a_row.z}, ${t.in_a_row.n} of ${bounds.turns} in a row`, t.quiet > 1 && `${t.quiet} of ${bounds.no_progress} with no file changed`].filter(Boolean);
   return (
-    <details className="between" open={!!t.held || undefined}>
+    <details className="between" open={open || !!t.held} onToggle={(e) => setOpen(e.currentTarget.open)}>
       <summary>Between agents in {t.folder.split(/[\\/]/).pop()}: {t.count} of {t.limit}</summary>
       {t.held && <p>Held: {t.held}</p>}
       {near.length > 0 && <p className="quiet">{near.join(". ")}</p>}
-      {can && <div className="acts"><button type="button" className="btn sec" disabled={busy} onClick={() => act({ action: t.held ? "crew-resume" : "crew-pause", to: t.folder })}>{t.held ? "Resume" : "Pause"}</button></div>}
+      <p className="quiet">{t.auto ? "Hand-offs here go at once. Money, publishing and common delete words still ask, but not every case is caught." : "You approve each hand-off here."}</p>
+      {can && (
+        <div className="acts">
+          <button type="button" className="btn sec" disabled={busy} onClick={() => act({ action: t.auto ? "crew-ask" : "crew-pass", to: t.folder })}>{t.auto ? "Ask me first" : "Send at once"}</button>
+          <button type="button" className="btn sec" disabled={busy} onClick={() => act({ action: t.held ? "crew-resume" : "crew-pause", to: t.folder })}>{t.held ? "Resume" : "Pause"}</button>
+        </div>
+      )}
       {t.lines.slice(-6).map((l, i) => <p className="talk" key={l.card + i}><b>{l.from.split(" (")[0]}</b> to <b>{l.to.split(" (")[0]}</b>{l.held ? " (held)" : l.dropped ? " (not sent)" : ""}<span>{line(l.words)}</span></p>)}
     </details>
   );
 }
 
 // The plan, read from top to bottom: each step under what was asked, crossed off as it is finished. Folded, it is
-// the steps' signs alone.
-export const Plan = memo(({ state, plan, choose, hand, handle, folded, fold, tools, lost }) => {
+// the steps' signs alone. `beside` has the agent of each card that an open pane shows: here such a card has only the
+// way to that pane, so nothing is asked twice.
+export const Plan = memo(({ state, plan, beside, choose, hand, handle, folded, fold, tools, lost }) => {
   const [shown, setShown] = useState(null); // the finished step whose record is open
   const body = useRef(null);
   const steps = plan.flatMap((p) => p.steps), needs = needing(plan), done = steps.filter((s) => s.state === "done").length, of = steps.filter((s) => s.state !== "dropped").length;
@@ -47,7 +56,10 @@ export const Plan = memo(({ state, plan, choose, hand, handle, folded, fold, too
       </header>
     );
   }
-  const talks = state.crew_talk ? state.crew_talk.talks.filter((t) => t.count || t.held || t.lines.length) : [];
+  // Every project where one agent can write to another. The program lists only those where something was said or
+  // chosen, each by its folder as shown, with ~ for the home folder.
+  const folders = state.agents.map((a) => a.folder_shown), crew = state.crew_talk;
+  const talks = crew ? [...new Set(folders.filter((f, i) => folders.indexOf(f) !== i))].map((folder) => crew.talks.find((t) => t.folder === folder) || { folder, count: 0, limit: crew.bounds.messages, quiet: 0, auto: true, lines: [] }) : [];
   return (
     <>
       <header>
@@ -67,10 +79,10 @@ export const Plan = memo(({ state, plan, choose, hand, handle, folded, fold, too
                 <li key={s.id} className={"step " + s.state} data-step={s.state} title={s.word}>
                   <Sign step={s} />
                   <div>
-                    <p className="what"><span>{s.card && s.card.id === s.id && !forYou(s.card) ? `Send this to ${s.card.to_label || s.card.to}?` : line(s.words)}</span>{s.agent && <button type="button" className="who" onClick={() => choose(s.agent)} title={`${s.agent.name}: ${s.word}`}>{s.agent.name}</button>}</p>
+                    <p className="what"><span>{s.card && s.card.id === s.id && !forYou(s.card) && !beside.has(s.card.id) ? `Send this to ${s.card.to_label || s.card.to}?` : line(s.words)}</span>{s.agent && <button type="button" className="who" onClick={() => choose(s.agent)} title={`${s.agent.name}: ${s.word}`}>{s.agent.name}</button>}</p>
                     <span className={s.state === "dropped" ? "quiet" : "gone"}>{s.word}</span>
-                    {s.state === "need" && (s.card ? <Card card={s.card} act={act} busy={busy} can={can} titled={s.card.id === s.id && forYou(s.card)} />
-                      : <div className="acts"><button type="button" className="btn sec" onClick={() => choose(s.asks)}>Show {s.asks.name}</button></div>)}
+                    {s.state === "need" && (s.card && !beside.has(s.card.id) ? <Card card={s.card} act={act} busy={busy} can={can} titled={s.card.id === s.id && forYou(s.card)} />
+                      : <div className="acts"><button type="button" className="btn sec" onClick={() => choose(s.card ? beside.get(s.card.id) : s.asks)}>Show {(s.card ? beside.get(s.card.id) : s.asks).name}</button></div>)}
                     {s.record && <button type="button" className="btn qui more" aria-expanded={shown === s.id} onClick={() => setShown(shown === s.id ? null : s.id)}>{shown === s.id ? "Close its result" : "Show its result"}</button>}
                     {s.record && shown === s.id && <Card card={s.record} act={act} busy={busy} can={can} titled />}
                   </div>

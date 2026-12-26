@@ -29,21 +29,15 @@ fn beside(what: &str) -> PathBuf {
     PathBuf::from(std::env::args_os().next().expect("its own name")).with_extension(what)
 }
 
-fn so() -> Value {
+/// What the file says once it is `wanted`, looked at every 20 milliseconds. A
+/// check may just be writing it, so one that cannot be read is read again.
+fn until(wanted: impl Fn(&Value) -> bool) -> Value {
     loop {
-        // Read again if a check is just writing it.
-        if let Some(now) =
-            std::fs::read_to_string(beside("json")).ok().and_then(|t| serde_json::from_str(&t).ok())
-        {
-            return now;
+        let read = std::fs::read_to_string(beside("json")).ok().and_then(|t| serde_json::from_str(&t).ok());
+        match read {
+            Some(now) if wanted(&now) => return now,
+            _ => std::thread::sleep(Duration::from_millis(20)),
         }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-}
-
-fn until(wanted: impl Fn(&Value) -> bool) {
-    while !wanted(&so()) {
-        std::thread::sleep(Duration::from_millis(20));
     }
 }
 
@@ -63,7 +57,7 @@ fn main() {
     let mut calls =
         std::fs::OpenOptions::new().create(true).append(true).open(beside("calls")).expect("calls");
     writeln!(calls, "{}", args.join(" ")).expect("written");
-    let now = so();
+    let now = until(|_| true);
     if now["down"] == true {
         fail("failed to connect to local tailscaled; is Tailscale running?");
     }

@@ -26,12 +26,13 @@ function Drop({ label, name, className = "", open, set, children }) {
     if (first) { first.focus(); if (first.select) first.select(); }
     return () => document.removeEventListener("pointerdown", out);
   }, [open]);
-  // Kept inside the window, whatever it stands under.
+  // Kept inside Home, whatever it stands under.
   useLayoutEffect(() => {
     const sheet = open && at.current.querySelector(".sheet");
     if (!sheet) return;
-    sheet.style.translate = "";
-    const over = sheet.getBoundingClientRect().right - (innerWidth - 12);
+    const home = sheet.closest(".home").getBoundingClientRect();
+    sheet.style.translate = ""; sheet.style.maxWidth = `min(420px, ${home.width - 24}px)`;
+    const over = sheet.getBoundingClientRect().right - (home.right - 12);
     if (over > 0) sheet.style.translate = -over + "px";
   });
   return (
@@ -126,10 +127,10 @@ export const Home = memo(({ source, state, lost, open, started, back, setUp, byP
   const signs = teams ? [...new Set(crew.map((m) => m.kind))].map((kind) => teams.agents.find((k) => k.name === kind)).filter((k) => signedOut(k) && !own.has(k.name)) : [];
 
   // Asks for a start and waits for the first new agent, which App shows. Answers with why none came, or "".
-  const go = async (what, draft) => {
+  const go = async (what, draft, first) => {
     const before = new Set(state.agents.map((a) => a.key)), answer = await source.start(token, what);
     if (answer.outcome !== "sent") return answer.words;
-    return (await started(before, draft)) ? "" : answer.words + " No new agent has shown up yet. Look in Lillignode's window.";
+    return (await started(before, draft, first)) ? "" : answer.words + " No new agent has shown up yet. Look in Lillignode's window.";
   };
   // Saves a setup, changes one or removes it, and reads them again, unless there is `more` to do to it first.
   const setup = async (what, beside, more) => {
@@ -143,7 +144,7 @@ export const Home = memo(({ source, state, lost, open, started, back, setUp, byP
     const members = crew.map((m) => ({ kind: m.kind, name: m.name.trim(), model: m.model })), first = words.trim();
     const what = project ? (running ? { beside: (helps && lead ? lead : running).key, helper: !!(helps && lead) } : { folder: project.folder, join: true })
       : { ...(place.how === "folder" ? { folder: place.folder, create: false } : { project: checked.name }), ...(first && state.typing ? { first_message: first } : {}) };
-    const failed = await go({ ...what, members }, project ? first : "");
+    const failed = await go({ ...what, members }, project ? first : "", what.first_message);
     if (!failed) { if (!project) keepCrew(crew); kept = EMPTY; }
     setBusy(false); setSaid(failed);
   };
@@ -203,7 +204,7 @@ function Folder({ teams, source, read }) {
     <div className="lives">
       {typed === null
         ? <><span className="quiet">{unsaid ? "New projects will go in" : "New projects go in"}</span><span title={teams.projects_folder}>{teams.projects_folder || "no folder yet"}</span><button type="button" className="btn qui" onClick={() => { setTyped(teams.projects_folder || ""); setSaid(""); }}>Change</button></>
-        : <><input autoFocus value={typed} aria-label="Where new projects go, in full" spellCheck={false} onChange={(e) => setTyped(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") save(); if (e.key === "Escape") setTyped(null); }} /><button type="button" className="btn sec" onClick={save}>Save</button><button type="button" className="btn qui" onClick={() => setTyped(null)}>Cancel</button></>}
+        : <><input autoFocus value={typed} aria-label="Where new projects go, in full" spellCheck={false} onChange={(e) => setTyped(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") save(); if (e.key === "Escape") { e.stopPropagation(); setTyped(null); } }} /><button type="button" className="btn sec" onClick={save}>Save</button><button type="button" className="btn qui" onClick={() => setTyped(null)}>Cancel</button></>}
       {(said || (teams.projects && teams.projects.problem)) && <p className="quiet" role="status">{said || teams.projects.problem}</p>}
     </div>
   );

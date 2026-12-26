@@ -276,16 +276,35 @@ fn main() {
         cards.len() == 2 && cards.iter().all(|c| c["tied"] == true),
         &format!("{cards:?}"),
     );
+    // Renamed, its connector signs on under the name it was started with.
+    s.raw(CTRL_Q);
+    s.keys(b"e");
+    s.expect("its name can be changed", "Name of ");
+    s.keys(&[0x7f; 40]);
+    s.keys(b"planner\r");
+    s.expect("it is renamed", "to planner.");
     kill(&mut s);
 
     let mut s = Session::start_with(&sb, &sb.state, &env);
     s.expect("a third window", "(still running)");
     s.enter_to_agents();
+    s.keys(b"CARD 0 Renamed\r");
+    s.expect("the renamed stand-in raises another", "RAISED Renamed ok");
+    let cards = wait_kept(&sb, 3);
+    ok(
+        &sb,
+        "and it is tied, under the new name",
+        cards.len() == 3
+            && cards
+                .iter()
+                .all(|c| c["tied"] == true && c["from"].as_str().unwrap_or("").starts_with("planner")),
+        &format!("{cards:?}"),
+    );
     std::fs::write(handoffs.join(&first_name), &first_text).unwrap();
     s.expect("a copy of the first proposal is refused", "repeats one already taken in");
     std::thread::sleep(Duration::from_secs(2));
     let cards = kept(&sb);
-    ok(&sb, "and it adds no card", cards.len() == 2, &format!("{cards:?}"));
+    ok(&sb, "and it adds no card", cards.len() == 3, &format!("{cards:?}"));
     s.never("an agent taken back as it was started raises no notice", "with other options");
 
     println!("G2. lillignode --off, with no window: agents, host and connectors all end");

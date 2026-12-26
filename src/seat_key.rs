@@ -141,16 +141,23 @@ impl Drop for KeyDesk {
 /// was started from inside it.
 /// Each ask with a known ticket has its seat noted, given or refused: a
 /// refusal is said where the person looks, not only in the agent's own
-/// log, and a seat whose connector asked waits on it no longer.
+/// log, and a seat whose connector asked waits on it no longer. An asker
+/// inside another agent is not noted: agents in one folder share their
+/// connector's settings, and each tries its folder's tickets for its own.
 fn answer(tickets: &Tickets, ticket: &str, asker: Option<(u32, u64)>) -> Option<String> {
-    let (seat, key, agent) = {
+    let (seat, key, agent, others) = {
         let book = tickets.lock().unwrap();
         let t = book.tickets.get(ticket)?;
-        (t.seat.clone(), t.key.clone(), t.agent)
+        let others: Vec<_> = book.tickets.values().filter_map(|t| t.agent).collect();
+        (t.seat.clone(), t.key.clone(), t.agent, others)
     };
-    let given = asker.zip(agent).is_some_and(|(asker, (agent, agent_start))| {
-        within(asker, agent, agent_start, imp::started, imp::parent)
-    });
+    let inside = |(agent, agent_start)| {
+        asker.is_some_and(|asker| within(asker, agent, agent_start, imp::started, imp::parent))
+    };
+    let given = agent.is_some_and(inside);
+    if !given && others.into_iter().any(inside) {
+        return None;
+    }
     let mut book = tickets.lock().unwrap();
     let ask = (seat, !given);
     if !book.asks.contains(&ask) {
@@ -215,12 +222,26 @@ fn serve_one(mut talk: impl Read + Write, tickets: &Tickets, asker: Option<(u32,
 /// The connector's side: asks the pipe `name` for the key of `ticket`.
 pub fn fetch(name: &str, ticket: &str) -> Result<String, String> {
     let mut talk =
-        imp::connect(name).map_err(|e| format!("Lillignode's key pipe could not be reached ({e})"))?;
+        connect_waiting(name).map_err(|e| format!("Lillignode's key pipe could not be reached ({e})"))?;
     talk.write_all(format!("{ticket}\n").as_bytes()).map_err(|e| e.to_string())?;
     talk.flush().map_err(|e| e.to_string())?;
     match read_line(talk) {
         Some(key) if key != "no" => Ok(key),
         _ => Err("Lillignode did not give this connector its seat's key".into()),
+    }
+}
+
+/// Connects to the desk. On Windows its pipe is busy for the moment between
+/// one asker and the next: that is waited out, as agents start together.
+fn connect_waiting(name: &str) -> std::io::Result<impl Read + Write> {
+    let until = std::time::Instant::now() + WAIT;
+    loop {
+        match imp::connect(name) {
+            Err(e) if imp::busy(&e) && std::time::Instant::now() < until => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            done => return done,
+        }
     }
 }
 
@@ -518,6 +539,10 @@ mod imp {
         std::fs::OpenOptions::new().read(true).write(true).open(name)
     }
 
+    pub(super) fn busy(e: &std::io::Error) -> bool {
+        e.raw_os_error() == Some(windows_sys::Win32::Foundation::ERROR_PIPE_BUSY as i32)
+    }
+
     /// When a process started, in 100-nanosecond steps.
     pub(crate) fn started(pid: u32) -> Option<u64> {
         unsafe {
@@ -603,6 +628,11 @@ mod imp {
         let s = UnixStream::connect(name)?;
         s.set_read_timeout(Some(std::time::Duration::from_secs(5)))?;
         Ok(s)
+    }
+
+    /// A socket queues its askers.
+    pub(super) fn busy(_: &std::io::Error) -> bool {
+        false
     }
 
     /// The asking process, when it runs as this account.
@@ -728,7 +758,7 @@ mod imp {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     fn hex(b: &[u8]) -> String {
@@ -855,8 +885,6 @@ mod tests {
         let desk = KeyDesk::open().unwrap();
         let mine = desk.issue("mine", "key-mine");
         let unbound = desk.issue("unbound", "key-unbound");
-        desk.bind(&mine, std::process::id());
-        assert_eq!(fetch(desk.name(), &mine).unwrap(), "key-mine");
         assert!(fetch(desk.name(), &unbound).is_err(), "not started yet: no one is answered");
         assert!(fetch(desk.name(), "0123").is_err(), "an unknown ticket");
 
@@ -864,15 +892,21 @@ mod tests {
         let theirs = desk.issue("theirs", "key-theirs");
         desk.bind(&theirs, child.id());
         assert!(fetch(desk.name(), &theirs).is_err(), "this process is not inside that agent");
+        // Each known ticket asked with is noted once by its seat, with whether it
+        // was refused; an unknown one names no seat.
+        let asks = |list: &[(&str, bool)]| list.iter().map(|(s, r)| (s.to_string(), *r)).collect::<Vec<_>>();
+        assert_eq!(desk.take_asks(), asks(&[("unbound", true), ("theirs", true)]));
+
+        desk.bind(&mine, std::process::id());
+        assert_eq!(fetch(desk.name(), &mine).unwrap(), "key-mine");
+        // Inside an agent of its own: still refused another's key, and not noted against that seat.
+        assert!(fetch(desk.name(), &theirs).is_err());
+        assert_eq!(desk.take_asks(), asks(&[("mine", false)]));
         let _ = child.kill();
         let _ = child.wait();
 
         desk.forget(&mine);
         assert!(fetch(desk.name(), &mine).is_err(), "a forgotten ticket answers no one");
-        // Each known ticket asked with is noted once by its seat, with whether it
-        // was refused; an unknown one names no seat.
-        let asks = |list: &[(&str, bool)]| list.iter().map(|(s, r)| (s.to_string(), *r)).collect::<Vec<_>>();
-        assert_eq!(desk.take_asks(), asks(&[("mine", false), ("unbound", true), ("theirs", true)]));
         assert!(desk.take_asks().is_empty(), "taken once");
     }
 

@@ -1,4 +1,4 @@
-import { memo, useEffect, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import { kindNamed, kindOf, modelWord, Node, Shape, SignIn, signedOut, stateOf } from "./signs.jsx";
 import { Flip, NewSkill, Skill } from "./Skill.jsx";
 import { useTeams } from "./useTeams.js";
@@ -15,9 +15,13 @@ const flipped = (hub, i) => flips.reduce((x, f) => (hub.read_at <= f.at + 6000 &
 // Each program's page: whether it is here and signed in, its plan, its agents' models, and what they have.
 export const Setup = memo(({ source, state, lost, kind: first, open, close }) => {
   const [teams, read] = useTeams(source);
-  const [picked, setPicked] = useState(first), [find, setFind] = useState(""), [skill, setSkill] = useState(null), [, again] = useState(0);
+  const [picked, setPicked] = useState(first), [find, setFind] = useState(""), [skill, setSkill] = useState(null), [all, setAll] = useState(false), [, again] = useState(0);
   const known = teams ? teams.agents : [], names = [...new Set([...known.map((k) => k.name), ...state.agents.map((a) => a.kind_name)])];
   const kind = picked || state.agents[0]?.kind_name || known.find((k) => k.found)?.name || names[0], row = known.find((k) => k.name === kind);
+  // A tab for each program that is here or has an agent, and the one asked for. The rest wait behind a button.
+  const here = names.filter((n) => n === kind || known.some((k) => k.name === n && k.found) || state.agents.some((a) => a.kind_name === n)), more = names.length - here.length;
+  const tabs = useRef(null);
+  useEffect(() => { const tab = tabs.current.querySelector("[aria-selected=true]"); if (tab) tab.scrollIntoView({ block: "nearest", inline: "nearest" }); }, [kind, here.length, all]);
   const agents = state.agents.filter((a) => a.kind_name === kind), one = skill && agents.find((a) => a.key === skill.agent);
   const word = (k) => (!k ? "" : !k.found ? "Not on this computer" : signedOut(k) ? "Not signed in" : /^signed in/.test(k.sign_in || "") ? "Signed in" : "");
   const pick = (k) => { setPicked(k); setSkill(null); };
@@ -30,8 +34,9 @@ export const Setup = memo(({ source, state, lost, kind: first, open, close }) =>
   const shows = (agent, id, how) => setSkill({ agent, id, how });
   return (
     <div className="home setup">
-      <header className="kind-tabs" role="tablist" aria-label="Programs">
-        {names.map((n) => { const k = known.find((x) => x.name === n); return <button key={n} type="button" role="tab" aria-selected={n === kind} className="kind-tab" onClick={() => pick(n)}><Shape kind={n} /><span><b>{n === "program" ? "Other programs" : n}</b><span className="quiet">{word(k)}</span></span></button>; })}
+      <header className="kind-tabs">
+        <div role="tablist" aria-label="Programs" ref={tabs}>{(all ? names : here).map((n) => { const k = known.find((x) => x.name === n); return <button key={n} type="button" role="tab" aria-selected={n === kind} className="kind-tab" onClick={() => pick(n)}><Shape kind={n} /><span><b>{n === "program" ? "Other programs" : n}</b><span className="quiet">{word(k)}</span></span></button>; })}</div>
+        {more > 0 && <button type="button" className="btn qui" aria-expanded={all} onClick={() => setAll(!all)}>{all ? "Show fewer" : more + " more to set up"}</button>}
         <button type="button" className="btn qui" onClick={close}>Done</button>
       </header>
       {lost && <p className="note">Lillignode does not answer, so nothing here can be changed.</p>}
@@ -41,7 +46,7 @@ export const Setup = memo(({ source, state, lost, kind: first, open, close }) =>
           {row && !row.found && <Install kind={row} token={teams.starting} source={source} found={() => read(true)} />}
           {row && row.found && <Account row={row} plan={state.hub && state.hub.plans.find((p) => p.kind_name === kind)}>{signedOut(row) && <SignIn kind={row} teams={teams} read={read} />}</Account>}
           {agents.length > 0 && <section><h2>Agents</h2>{agents.map((a) => <Model key={a.key} agent={a} can={!!state.typing && !lost} source={source} open={open} />)}</section>}
-          {agents.length > 0 && (state.hub
+          {agents.length > 0 && (kind === "program" ? <p className="note">Lillignode does not know where other programs keep their skills, tools and hooks.</p> : state.hub
             ? <Lists hub={state.hub} kind={kind} agents={agents} find={find} setFind={setFind} opened={skill} shows={shows} />
             : <p className="note">Its skills, tools and hooks are listed here once "hub" is on in Lillignode's settings.</p>)}
           {agents.length > 0 && <Files key={agents[0].key} agent={agents[0]} source={source} />}
@@ -64,7 +69,7 @@ function Account({ row, plan, children }) {
       {plan && (plan.known ? <>
         {plan.windows.map((w) => <div key={w.name} className="limit"><span>{w.name}</span><span className="bar-of" role="img" aria-label={Math.round(w.left_percent) + "% left"}><i style={{ width: w.used_percent + "%" }} /></span><span><b>{Math.round(w.left_percent)}%</b> left{w.resets_at ? <span className="quiet">{w.resets_at < Date.now() ? ", reset passed" : ", resets " + when(w.resets_at)}</span> : null}</span></div>)}
         <p className="quiet">As of {when(plan.as_of)}.{Date.now() - plan.as_of > OLD && " It writes a newer report as it works."}</p>
-      </> : <p className="quiet">What is left on its plan is unknown. {plan.why}</p>)}
+      </> : <p className="quiet">What is left on its plan is unknown. {plan.why.replace(/[^.]$/, "$&.")}</p>)}
     </section>
   );
 }
@@ -153,7 +158,7 @@ function Lists({ hub, kind, agents, find, setFind, opened, shows }) {
         <section key={id} aria-label={title}>
           <h2>{title} <span>{words ? shown.length + " of " + things.length : things.length || ""}</span>{id === "skills" && kindNamed(kind).makes_skills && <button type="button" className="btn sec" onClick={() => shows(agents[0].key, "new")}>New skill</button>}</h2>
           <ul>{(words || whole.includes(id) ? shown : shown.slice(0, FEW)).map(({ i, who }) => {
-            const said = <><span className="top-line"><b>{i.name}</b>{who.length < of && <span className="quiet">{who.map((a) => a.name).join(", ")}</span>}{i.tag && <span className="tag">{i.tag}</span>}{i.waits_for_trust && <span className="tag" title="It is on disk, and its program runs it only once you say so there">Waits for your trust</span>}{i.off && <span className="tag">Off</span>}</span>{i.what && <span className="quiet path">{i.what}</span>}</>;
+            const said = <><span className="top-line"><b>{i.name}</b>{who.length < of && <span className="quiet">{who.map((a) => a.name).join(", ")}</span>}{i.tag && <span className="tag">{i.tag}</span>}{i.waits_for_trust && <span className="tag" title="It is on disk, and its program runs it only once you say so there">Waits for your trust</span>}{i.off && <span className="tag">Off</span>}</span>{i.what && <span className="quiet path" title={i.what}>{i.waits_for_trust ? i.what.replace(/^waits for your approval \u00b7 /, "") : i.what}</span>}</>;
             return i.id ? <li key={i.id} className={"thing" + (opened && opened.id === i.id ? " on" : "")}><button type="button" className="thing-of" aria-label={"Open " + i.name} onClick={() => shows(who[0].key, i.id, "read")}>{said}</button><Flip name={i.name} off={i.off} press={() => shows(who[0].key, i.id, "switch")} /></li>
               : <li key={i.name + i.whose + i.what} className="thing"><span className="thing-of">{said}</span></li>;
           })}</ul>

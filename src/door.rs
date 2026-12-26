@@ -10,7 +10,9 @@
 //!
 //! What this does not close: a program running as you can start Lillignode
 //! itself and type to it, change a Lillignode file it may write to, or reach
-//! into a window, which is not locked.
+//! into a window, which is not locked. On Linux a locked process keeps its
+//! file from being read, so there a program of this account that locks
+//! itself the same way cannot be told from the host (`Runs::Locked`).
 
 use std::io::{Read, Write};
 use std::time::Instant;
