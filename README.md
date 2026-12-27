@@ -79,9 +79,9 @@ Fetched this way, from a terminal, the program carries no downloaded-from-the-in
 ### The archive, by hand
 
 1. From the [latest release](https://github.com/kuma-djt/lillignode/releases/latest), download the file for your system and its `.sha256`:
-   - `lillignode-0.5.0-windows-x64.zip`
-   - `lillignode-0.5.0-macos-arm64.tar.gz` (Apple silicon) or `lillignode-0.5.0-macos-x64.tar.gz` (Intel)
-2. Check it: `Get-FileHash lillignode-0.5.0-windows-x64.zip` in PowerShell, or `shasum -a 256 -c lillignode-0.5.0-macos-arm64.tar.gz.sha256` on a Mac. The hash must be the one in the `.sha256` file.
+   - `lillignode-0.5.1-windows-x64.zip`
+   - `lillignode-0.5.1-macos-arm64.tar.gz` (Apple silicon) or `lillignode-0.5.1-macos-x64.tar.gz` (Intel)
+2. Check it: `Get-FileHash lillignode-0.5.1-windows-x64.zip` in PowerShell, or `shasum -a 256 -c lillignode-0.5.1-macos-arm64.tar.gz.sha256` on a Mac. The hash must be the one in the `.sha256` file.
 3. Unpack it anywhere. It unpacks into one folder.
 4. Run `.\lillignode.exe` (Windows Terminal) or `./lillignode` (Terminal) in that folder.
 

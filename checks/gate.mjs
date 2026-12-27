@@ -115,8 +115,9 @@ function breaks(only) {
 // (CONTRIBUTING.md), and none of it holds a link to a private chat or a path on the machine it was made on.
 export function wordsWrong(commits, text) {
   const wrong = [];
-  for (const { id, message } of commits) {
-    if (!/^Signed-off-by: .+ <.+@.+>$/m.test(message)) wrong.push(`commit ${id} is not signed off. "git commit -s" does it.`);
+  for (const { id, message, merge } of commits) {
+    // GitHub's own merge button signs nothing off. The commits it brings in are each asked.
+    if (!merge && !/^Signed-off-by: .+ <.+@.+>$/m.test(message)) wrong.push(`commit ${id} is not signed off. "git commit -s" does it.`);
   }
   for (const [where, said] of [...commits.map((c) => [`commit ${c.id}`, c.message]), ["the pull request's text", text]]) {
     for (const [found] of said.matchAll(/claude\.ai\/(?:code|chat)\/\S+|\b[A-Za-z]:\\Users\\\S+|\/home\/user\/\S*|\/mnt\/\S+/g)) wrong.push(`${where} holds "${found}", which is not for the public.`);
@@ -125,8 +126,8 @@ export function wordsWrong(commits, text) {
 }
 
 function words(base, file) {
-  const log = execSync(`git log --format=%h%x00%B%x01 ${base}..HEAD`, { cwd: ROOT, encoding: "utf8" });
-  const commits = log.split("\x01").map((c) => c.trim()).filter(Boolean).map((c) => { const [id, message] = c.split("\0"); return { id, message }; });
+  const log = execSync(`git log --format=%h%x00%p%x00%B%x01 ${base}..HEAD`, { cwd: ROOT, encoding: "utf8" });
+  const commits = log.split("\x01").map((c) => c.trim()).filter(Boolean).map((c) => { const [id, parents, message] = c.split("\0"); return { id, message, merge: parents.includes(" ") }; });
   return wordsWrong(commits, file ? readFileSync(file, "utf8") : "");
 }
 
