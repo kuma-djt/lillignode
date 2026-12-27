@@ -43,7 +43,7 @@ An agent's `state` is `need`, `work`, `done`, `idle`, `stop`, `unknown`, `start`
 
 | `asks` | What the mod can then call |
 |---|---|
-| `open` | `lillignode.open(key)` shows that agent |
+| `open` | `lillignode.open(key)` shows that agent in the pane in front. `lillignode.open(key, { beside: true })` gives it a pane of its own under the others, up to four |
 | `draft` | `lillignode.draft(key, words)` puts words in its message box. The person sends them |
 | `answer` | `lillignode.answer(id, answer)` answers a card with one of its `answers`, for example `"accept"` |
 

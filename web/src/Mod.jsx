@@ -83,7 +83,7 @@ export const Mod = memo(({ mod, box, state, cards, plan, look, handle, tools, do
     took.current = Date.now();
     setSaid("");
     const agent = state.agents.find((a) => a.key === what.agent);
-    if (what.ask === "open" && agent) does.open(agent);
+    if (what.ask === "open" && agent) does.open(agent, what.beside === true);
     if (what.ask === "draft" && agent && typeof what.words === "string") does.draft(agent, what.words.slice(0, 20000));
     if (what.ask === "answer") {
       const sends = answerTo(cards, what.card, what.answer);

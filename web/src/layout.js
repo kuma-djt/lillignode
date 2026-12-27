@@ -157,6 +157,14 @@ export function put(tree, what, to, side) {
   return { tree: next, pane: moved.pane };
 }
 
+// One more agent, in free room or else under the last agent's pane. With as many as there may be, the one that stands
+// first makes way.
+export function added(tree, agent) {
+  const all = agentPanes(tree), free = all.find((l) => l.agent === null);
+  if (free) return { tree: showIn(tree, free.pane, agent), pane: free.pane };
+  return put(all.length < MOST_PANES ? tree : close(tree, all[0].pane), { agent }, all.at(-1).pane, "bottom");
+}
+
 export function setShare(t, path, share) {
   return path ? { ...t, [path[0]]: setShare(t[path[0]], path.slice(1), share) } : { ...t, share };
 }

@@ -5,7 +5,7 @@ import { MayStart } from "./Card.jsx";
 import { still, time } from "./feel.js";
 import { fresh, Home } from "./Home.jsx";
 import { member, withNames } from "./home.js";
-import { agentPanes, boxes, close, half, held, idOf, inOrder, isAgent, isMod, isProject, keepLayout, LEAST, leaves, makeRoom, MOST, MOST_PANES, movedTo, PLAN, projectId, projectIn, put, readLayout, renamed, setShare, showIn, sideAt, SIDES, withPane, withPlan } from "./layout.js";
+import { added, agentPanes, boxes, close, half, held, idOf, inOrder, isAgent, isMod, isProject, keepLayout, LEAST, leaves, makeRoom, MOST, MOST_PANES, movedTo, PLAN, projectId, projectIn, put, readLayout, renamed, setShare, showIn, sideAt, SIDES, withPane, withPlan } from "./layout.js";
 import { LOOK, lookBy } from "./looks.js";
 import { draftFor } from "./Message.jsx";
 import { Mod } from "./Mod.jsx";
@@ -226,6 +226,13 @@ export function App({ source }) {
     change({ tree: showIn(made, into, id), ...(isNew && hidden.includes(own) && { hidden: hidden.filter((p) => p !== own) }) });
   }, [change]);
   const show = useCallback((a) => choose(idOf(a)), [choose]);
+  // Shows an agent in a pane of its own, under the others. Locked, or on a phone, there is no room to make.
+  const popUp = useCallback((a) => {
+    const { tree: t, layout: l } = now.current, id = idOf(a);
+    if (held(t, { agent: id }) || l.locked || PHONE.matches) return choose(id);
+    const { tree: made, pane } = added(t, id);
+    setOver(null); setFront(pane); change({ tree: made });
+  }, [choose, change]);
   const fold = useCallback(() => change({ folded: !now.current.layout.folded }), [change]);
   const hide = useCallback((path, off) => { const { hidden = [] } = now.current.layout; change({ hidden: off ? [...hidden, path] : hidden.filter((p) => p !== path) }); }, [change]);
   const lift = useCallback(() => change({ top: !now.current.layout.top }), [change]);
@@ -293,7 +300,7 @@ export function App({ source }) {
     for (const [name, value] of Object.entries(look)) on.setProperty(name, value);
     return () => { for (const name of Object.keys(look)) on.removeProperty(name); };
   }, [look]);
-  const modDoes = useMemo(() => ({ open: show, draft: (a, words) => { draftFor(a.key, words); show(a); }, answer: source.hand }), [show, source]);
+  const modDoes = useMemo(() => ({ open: (a, own) => (own ? popUp(a) : show(a)), draft: (a, words) => { draftFor(a.key, words); show(a); }, answer: source.hand }), [show, popUp, source]);
   const showMod = useCallback((id) => {
     setOver(null);
     const has = held(now.current.tree, { agent: paneOf(id) });
