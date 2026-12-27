@@ -975,7 +975,9 @@ const checks = {
   async project() {
     const p = await open(), got = {}, theirs = join(at("docs"), "theirs.md"); writeFileSync(theirs, "mine"); await ready(p); await settled(p);
     await p.click('.rail [aria-label="Open docs"]'); await p.waitForSelector(".files-of li"); await settled(p); await shot(p, "project");
-    // Nothing of the panes under it shows through: the same picture with them taken away.
+    // Nothing of the panes under it shows through: the same picture with them taken away. Its own words are hidden for
+    // that, since an agent's state there can change between the two.
+    await p.evaluate(() => { document.querySelector(".project .mid").style.visibility = "hidden"; });
     const b = await p.locator(".home").boundingBox(), seen = () => p.screenshot({ clip: { x: b.x + 20, y: b.y + 20, width: b.width - 40, height: b.height - 40 } }); // inside its rounded corners
     const over = await seen(); await p.evaluate(() => { document.querySelector(".area").style.opacity = "0"; }); got.covers = over.equals(await seen());
     await p.reload(); await ready(p); await p.click('.rail [aria-label="Open docs"]'); await p.waitForSelector(".files-of li");
