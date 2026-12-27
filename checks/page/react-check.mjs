@@ -616,7 +616,7 @@ const checks = {
     const moved = [was.at(-1), ...was.slice(0, -1)]; got.dragged = await shown() === moved.join();
     const list = await planned(); got.plan = list.join() === moved.filter((n) => list.includes(n)).join() && list.length > 1;
     await p.reload(); await ready(p); await settled(p); got.order = await shown() === moved.join();
-    await p.locator(".hold").first().focus(); await p.keyboard.press("Space"); await p.waitForSelector(".rail .taken"); await p.keyboard.press("ArrowDown"); await p.waitForSelector(".rail .into-after"); await p.keyboard.press("Space"); await settled(p);
+    await p.locator(".hold").first().focus(); await p.keyboard.press("Space"); await p.waitForSelector(".rail .taken"); await until(async () => { await p.keyboard.press("ArrowDown"); return p.locator(".rail .into-after").count(); }); /* the arrows are heard a moment after the project is taken */ await p.keyboard.press("Space"); await settled(p);
     got.keys = await shown() === [moved[1], moved[0], ...moved.slice(2)].join();
     await p.click('[aria-label="Lock the layout"]'); got.locked = await p.locator(".hold").count(); await p.context().close();
     return [got.left && got.counted === 1 && !got.closed && got.kept && got.again && got.dragged && got.plan && got.order && got.keys && !got.locked, JSON.stringify({ was, asks, ...got })];
@@ -1003,7 +1003,7 @@ const checks = {
     await ready(p); await p.click('.rail [aria-label="Home"]'); await p.waitForSelector(".part .of-kind");
     await p.locator(".maker textarea").fill("A deaf shelf"); await p.locator('.maker [type="submit"]:enabled').click({ timeout: 15000 }); await p.waitForSelector(".home", { state: "detached", timeout: 20000 });
     const pane = p.locator(".pane.front"), alert = pane.locator('.ask[role="alert"]'), trust = pane.locator('.ask .btn:has-text("Yes, I trust")');
-    await trust.click({ timeout: 15000 }); await alert.waitFor({ timeout: 15000 }); got.pressed = await alert.innerText(); got.keeps = await pane.getByText("keeps your answer, not Lillignode").count(); await settled(p); await shot(p, "amiss-press");
+    await trust.click({ timeout: 15000 }); await alert.getByText("did not press").waitFor({ timeout: 15000 }); /* that Lillignode's own try did not work can be told first */ got.pressed = await alert.innerText(); got.keeps = await pane.getByText("keeps your answer, not Lillignode").count(); await settled(p); await shot(p, "amiss-press");
     await pane.locator('.ask .btn:has-text("No, exit")').click(); await alert.getByText("was not sent").waitFor({ timeout: 15000 });
     got.unsent = await alert.innerText(); got.words = await pane.locator(".message textarea").inputValue(); await settled(p); await shot(p, "amiss-first-words");
     await alert.getByRole("button", { name: "OK" }).click(); got.read = await alert.count();
