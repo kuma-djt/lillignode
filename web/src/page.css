@@ -59,6 +59,25 @@ main{position:relative;display:flex;flex-direction:column;min-width:0;min-height
 .rail h2::after{content:"";position:absolute;left:18px;width:20px;height:1px;background:var(--line2);opacity:0;transition:opacity var(--d-swap) var(--ease)}
 .rail.folded h2::after{opacity:1}
 section+section h2{margin-top:var(--s2)}
+/* A project is moved by its name. Where it would go shows as a line at that end of the one it is over. */
+.hold{flex:1;min-width:0;height:100%;overflow:hidden;font:inherit;text-align:left;cursor:grab;touch-action:none}
+.hold:hover{color:var(--text)}
+.rail section{position:relative}
+.rail section.taken{opacity:.35}
+.rail section[class*=into-]::before{content:"";position:absolute;z-index:1;left:12px;right:12px;height:2px;border-radius:1px;background:var(--text)}
+.rail .into-before::before{top:0}
+.rail .into-after::before{bottom:-5px}
+.whole-one{padding-left:var(--s4)}
+.which{flex:none;padding:var(--s1) 6px 0}
+.count-of{display:flex;align-items:center;justify-content:space-between;gap:var(--s1);width:100%;height:28px;padding:0 var(--s2) 0 10px;border-radius:var(--r-md);font:var(--sm);color:var(--muted);white-space:nowrap}
+.count-of:hover,.count-of[aria-expanded=true]{background:var(--hover);color:var(--text)}
+.which .sheet{position:fixed;top:auto;left:auto;width:min(300px,100vw - 16px);max-width:none;min-width:0}
+.which .sheet>b{font-weight:600}
+.which .tick{display:flex;gap:var(--s2);min-height:24px;margin:0;padding:0;color:var(--text)}
+.which .tick .quiet{margin-left:auto}
+.which .sheet .tick input{width:auto;height:auto;padding:0}
+.folded .count-of{justify-content:center;padding:0}
+.folded .long{display:none}
 .row{position:relative;display:flex;align-items:center;gap:var(--s3);width:calc(100% - 12px);height:46px;margin:0 6px;padding-left:8px;border-radius:var(--r-md);text-align:left;transition:background var(--d-quick) var(--ease)}
 .row:hover{background:var(--hover)}
 .row.on{background:var(--sel)}
@@ -111,6 +130,9 @@ section+section h2{margin-top:var(--s2)}
 .top .row .names{padding-right:var(--s1)}
 .top .node{--node:24px}
 .top .node.small{--node:20px;margin:0}
+.top .which{padding:0 var(--s1)}
+.top .rail .into-before::before,.top .rail .into-after::before{left:-1px;right:auto;top:6px;bottom:6px;width:2px;height:auto}
+.top .rail .into-after::before{left:auto;right:-5px}
 .top .foot{display:flex;padding:0 var(--s2) 0 0}
 .top .fold{width:32px;height:32px}
 .top .tip{translate:none}
@@ -476,6 +498,9 @@ section:has(>.looks){margin-bottom:var(--s6)}
   .app:not(.top){--rail:56px}
   .rail .names,.model,.grip,.tools,.divider,.foot button:nth-child(n+4){display:none}
   .rail h2::after{opacity:1}
+  .app:not(.top) .count-of{justify-content:center;padding:0}
+  .app:not(.top) .long{display:none}
+  .app:not(.top) .short{display:inline}
   .foot{grid-template-columns:1fr}
   .many .pane:not(.front),.many .room:not(.front){display:none}
   .pane,.room{inset:4px!important;width:auto!important;height:auto!important}

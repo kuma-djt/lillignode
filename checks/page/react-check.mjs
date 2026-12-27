@@ -184,12 +184,12 @@ const checks = {
   async fold() {
     const nodes = () => page.locator(".node").evaluateAll((l) => l.map((e) => { const r = e.getBoundingClientRect(); return [r.x, r.y]; }));
     const was = await nodes(), wide = await box(page, ".pane");
-    await page.click("[aria-expanded]"); await settled(page);
+    await page.click(".foot [aria-expanded]"); await settled(page);
     const now = await nodes(), wider = await box(page, ".pane");
     await row(page, "tests").hover(); await page.waitForSelector(".tip"); await settled(page);
     await shot(page, "rail-folded");
     const tip = await page.locator(".tip").innerText();
-    await page.click("[aria-expanded]"); await settled(page);
+    await page.click(".foot [aria-expanded]"); await settled(page);
     return [JSON.stringify(was) === JSON.stringify(now) && wider.width > wide.width + 150 && /tests/.test(tip), `nodes stayed: ${JSON.stringify(was) === JSON.stringify(now)}, pane ${wide.width} to ${wider.width}, tip "${tip.replace(/\n/g, " ")}"`];
   },
   async choose() {
@@ -596,6 +596,30 @@ const checks = {
     await each("side"); await p.click('[aria-label="Fold to the signs"]'); await each("folded"); await p.click('[aria-label="Show the names"]');
     await p.click('[aria-label="Move the agents to the top"]'); await each("top"); await p.context().close();
     return [got.side.high <= 52 && ["side", "folded", "top"].every((n) => !got[n].cut && got[n].tips === 7), JSON.stringify(got)];
+  },
+  // The user chooses which projects the list shows and in what order, by the pointer or the keyboard, and both are kept.
+  // The plan follows the order. One left out is counted while it waits for the user. Locked, nothing is dragged.
+  async projects() {
+    const p = await open(undefined, (q) => q.addInitScript(() => {
+      const read = JSON.parse; // every project with a step in the plan
+      JSON.parse = (t) => { const v = read(t), all = v && v.state && v.state.agents; if (all) v.state.plans = [...new Set(all.map((a) => a.folder_path))].map((folder_path) => ({ folder_path, by: "", at: 1, steps: [{ words: "A step", state: "open", record: null, handed: [] }] })); return v; };
+    })), got = {}; await ready(p); await settled(p);
+    const shown = () => p.locator(".rail section").evaluateAll((l) => l.map((e) => e.ariaLabel).join()), planned = () => p.locator(".plan section").evaluateAll((l) => l.map((e) => e.ariaLabel));
+    const was = (await shown()).split(","), asks = await p.locator('.rail section:has([data-agent="tests"])').getAttribute("aria-label"), rest = was.filter((n) => n !== asks);
+    const tick = (name) => p.locator(".which label", { hasText: name }).locator("input");
+    await p.click(".count-of"); await tick(asks).uncheck(); await settled(p); await shot(p, "projects-choose");
+    got.left = await shown() === rest.join(); got.counted = await p.locator(".count-of i").count(); await p.keyboard.press("Escape"); got.closed = await p.locator(".which .sheet").count();
+    await p.reload(); await ready(p); got.kept = await shown() === rest.join();
+    await p.click(".count-of"); await tick(asks).check(); await p.keyboard.press("Escape"); await settled(p); got.again = await shown() === was.join();
+    const from = await p.locator(".hold").last().boundingBox(), to = await box(p, ".rail section");
+    await p.mouse.move(from.x + 20, from.y + 10); await p.mouse.down(); await p.mouse.move(to.x + 40, to.y + 40, { steps: 8 }); await p.waitForSelector(".rail .into-before"); await shot(p, "projects-drag"); await p.mouse.up(); await settled(p);
+    const moved = [was.at(-1), ...was.slice(0, -1)]; got.dragged = await shown() === moved.join();
+    const list = await planned(); got.plan = list.join() === moved.filter((n) => list.includes(n)).join() && list.length > 1;
+    await p.reload(); await ready(p); await settled(p); got.order = await shown() === moved.join();
+    await p.locator(".hold").first().focus(); await p.keyboard.press("Space"); await p.waitForSelector(".rail .taken"); await p.keyboard.press("ArrowDown"); await p.waitForSelector(".rail .into-after"); await p.keyboard.press("Space"); await settled(p);
+    got.keys = await shown() === [moved[1], moved[0], ...moved.slice(2)].join();
+    await p.click('[aria-label="Lock the layout"]'); got.locked = await p.locator(".hold").count(); await p.context().close();
+    return [got.left && got.counted === 1 && !got.closed && got.kept && got.again && got.dragged && got.plan && got.order && got.keys && !got.locked, JSON.stringify({ was, asks, ...got })];
   },
   // The plan reads as a way to an end: a line from each step to the next, solid only past the finished ones, up to what
   // was asked, which stays in view while the steps are scrolled. It says what comes next and how much is left.
