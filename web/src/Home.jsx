@@ -223,7 +223,7 @@ const Tile = ({ p, open, add, source, setUp }) => (
       <span className="top-line"><b>{p.name}</b>{p.need > 0 ? <span className="needs"><Drawn className="sign" svg={SIGN.need} />{p.need} {p.need === 1 ? "needs you" : "need you"}</span> : <span className="quiet">{p.busy ? "working" : p.used ? since(p.used) : ""}</span>}</span>
       <span className="nodes">{p.agents.length ? p.agents.slice(0, 8).map((a) => <Node key={a.key} state={stateOf(a)} shape={kindNamed(a.kind_name).shape} small lead={a.lead} />) : <span className="quiet">No agents open</span>}</span>
     </button>
-    {add && <Adder project={p.name} add={(token, kind) => add(p.path, token, kind)} source={source} setUp={setUp} />}
+    {add && <Adder project={p.name} agents={p.agents} add={(...what) => add(p.path, ...what)} source={source} setUp={setUp} />}
   </article>
 );
 
@@ -248,7 +248,7 @@ function Saved({ team, token, state, go, act, use }) {
         <button type="button" className="btn qui" onClick={() => (sure ? act({ action: "remove", name: team.name }) : setSure(true))}>{sure ? "Yes, remove it" : "Remove this setup"}</button></Crew>}
       {open === "start" && <div className="as-saved">
         <p className="quiet">What will run:</p>
-        <ul>{team.agents.map((a) => <li key={a.label}><b>{a.label}</b><code>{a.runs}</code><span className="quiet">{a.folder_path}</span></li>)}</ul>
+        <ul>{team.agents.map((a) => <li key={a.label}><b>{a.label}</b><code>{a.runs}</code><span className="quiet">{a.folder_path}{a.helper_of && ", helps " + a.helper_of}</span>{a.instructions && <span className="quiet">Told first: {a.instructions}</span>}</li>)}</ul>
         {said && <p role="status">{said}</p>}
         <div className="acts"><button type="button" className="btn pri" disabled={!token || busy} onClick={start}>{there ? "Add them to the agents there" : crew.length > 1 ? "Start " + crew.length + " agents" : "Start"}</button><button type="button" className="btn qui" onClick={() => setOpen(null)}>Not now</button></div>
       </div>}

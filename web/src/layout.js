@@ -22,7 +22,8 @@ export function withPlan(tree) {
   if (has) return close(tree, has.pane);
   return withPane(tree, PLAN);
 }
-export const FIRST = { v: 2, top: false, folded: false, tree: { dir: "row", share: 0.72, a: { pane: 1, agent: null }, b: { pane: 2, agent: PLAN } } };
+// The plan is there from the start, folded to its signs.
+export const FIRST = { v: 2, top: false, folded: false, planFolded: true, tree: { dir: "row", share: 0.72, a: { pane: 1, agent: null }, b: { pane: 2, agent: PLAN } } };
 
 // An agent's own name for the layout: its number is new at each start of Lillignode, its folder and name are not.
 export const idOf = (a) => a.folder_path + "/" + a.name;

@@ -175,7 +175,9 @@ export function App({ source }) {
   if (byId.has(at.agent)) working.current = byId.get(at.agent).folder_path;
   // What the handlers below read, so that they stay the same from one drawing to the next.
   const now = useRef(null);
-  now.current = { tree, layout, at: at.pane };
+  // Whether the plan is there to be read: not folded, and not under Home or another screen over the panes.
+  const planned = !layer && (PHONE.matches ? at.agent === PLAN : !strip && panes.some((p) => p.agent === PLAN));
+  now.current = { tree, layout, at: at.pane, planned };
 
   const shown = panes.map((p) => byId.get(p.agent)).filter(Boolean).map((a) => a.key).sort((a, b) => a - b).join();
   // The card each open pane asks about, with its agent. A phone shows one pane at a time, so there none is beside the plan.
@@ -250,15 +252,17 @@ export function App({ source }) {
     const end = (came) => { stop(); clearTimeout(timer); done(came); };
     look();
   }), [source, choose]);
+  // The list's button opens the plan, or folds it if it is there to be read.
   const plan = useCallback(() => {
     setOver(null);
-    const { tree: t, at: pane } = now.current, tree = held(t, { agent: PLAN }) ? t : withPlan(t);
-    if (!PHONE.matches) return change({ tree: withPlan(t) });
+    const { tree: t, at: pane, planned } = now.current, tree = held(t, { agent: PLAN }) ? t : withPlan(t);
+    if (!PHONE.matches) return change({ tree, planFolded: planned });
     // A phone shows one pane, so there the button turns between the plan and the agent.
     const there = held(tree, { agent: PLAN }).pane;
     setFront(pane === there ? null : there);
     if (tree !== t) change({ tree });
   }, [change]);
+  const closePlan = useCallback(() => change({ tree: withPlan(now.current.tree) }), [change]);
   const foldPlan = useCallback(() => change({ planFolded: !now.current.layout.planFolded }), [change]);
   const shutPlan = useCallback((path, off) => { const next = { ...now.current.layout, planShut: { ...now.current.layout.planShut, [path]: off } }; keepLayout(next); setLayout(next); }, []);
   const opener = useRef(null);
@@ -301,11 +305,12 @@ export function App({ source }) {
     const before = new Set(source.get().state.agents.map((a) => a.key)), answer = await source.start(token, what);
     return answer.outcome !== "sent" ? answer.words : (await started(before)) ? "" : answer.words;
   }, [source, started]);
-  // One more agent of a kind, in a project that has agents or had them, at that project's `path`.
-  const add = useCallback((path, token, kind) => {
-    const { state: s } = source.get(), beside = s.agents.filter((a) => a.folder_path === path && a.running).sort((a, b) => b.lead - a.lead)[0];
-    const { name, model } = member(kind, [], s);
-    return startIn(token, { ...(beside ? { beside: beside.key, helper: false } : { folder: path, join: true }), members: [{ kind, name, model }] });
+  // One more agent of a kind, in a project that has agents or had them, at that project's `path`: as a `helper`,
+  // where Adder gives one.
+  const add = useCallback((path, token, kind, helper) => {
+    const { state: s } = source.get(), beside = helper ? { key: helper.of } : s.agents.filter((a) => a.folder_path === path && a.running).sort((a, b) => b.lead - a.lead)[0];
+    const { name } = member(kind, [], s, helper && helper.name), model = helper ? helper.model : "";
+    return startIn(token, { ...(beside ? { beside: beside.key, helper: !!helper, ...(helper && { instructions: helper.instructions }) } : { folder: path, join: true }), members: [{ kind, name, model }] });
   }, [source, startIn]);
   // Agents started into a layout that was set out for them fill its free room, wherever they were started.
   const known = useRef(null);
@@ -449,7 +454,7 @@ export function App({ source }) {
       onDragStart={(e) => { const what = dragged(e.active.id); if (what.project) lanes.current = lanesOf(layout.top ? 0 : 1); setDrag(what); }} onDragOver={(e) => go(e.over ? e.over.id : null)}
       onDragEnd={(e) => drop(e, e.over && e.over.id)} onDragCancel={(e) => drop(e, null)}>
       <div className={"app" + (layout.folded ? " folded" : "") + (layout.top ? " top" : "") + (layout.locked ? " locked" : "") + (own.id && " look-" + own.id)}>
-        <Rail source={source} agents={drag && drag.project && to ? inOrder(agents, movedTo(agents, layout.order, drag.project, projectIn(to))) : agents} hidden={layout.hidden || NONE} hide={hide} taken={project ? drag.project : null} cards={cards.current} layer={layer} goHome={goHome} fresh={newProject} setUp={setUp} settings={settings} openMods={openMods} openProject={openProject} add={add} locked={!!layout.locked} lock={lock} front={layer ? null : at.agent} shown={shown} choose={choose} folded={layout.folded} fold={fold} top={layout.top} plan={plan} planned={PHONE.matches ? at.agent === PLAN : panes.some((p) => p.agent === PLAN)} waits={needing(steps)} />
+        <Rail source={source} agents={drag && drag.project && to ? inOrder(agents, movedTo(agents, layout.order, drag.project, projectIn(to))) : agents} hidden={layout.hidden || NONE} hide={hide} taken={project ? drag.project : null} cards={cards.current} layer={layer} goHome={goHome} fresh={newProject} setUp={setUp} settings={settings} openMods={openMods} openProject={openProject} add={add} locked={!!layout.locked} lock={lock} front={layer ? null : at.agent} shown={shown} choose={choose} folded={layout.folded} fold={fold} top={layout.top} plan={plan} planned={planned} waits={needing(steps)} />
         <main>
           {lostAt !== null && off && <p className="bar" role="status">Lillignode is off. To start it again, run lillignode in a terminal.</p>}
           {lostAt !== null && !off && <p className="bar" role="alert">Lost contact with Lillignode. This is what it last showed. Trying again every two seconds.</p>}
@@ -463,7 +468,7 @@ export function App({ source }) {
           {layer && layer.mods && <Mods source={source} state={state} lost={lostAt !== null} mods={mods} go={startIn} close={leave} show={showMod} look={own.id} wear={wear} />}
           {layer && layer.settings && <Settings source={source} state={state} lost={lostAt !== null} close={leave} off={turnOff} top={layout.top} lift={lift} locked={layout.locked} lock={lock} />}
           {layer && layer.home && <Home key={layer.n} source={source} state={state} lost={lostAt !== null} open={openProject} add={add} started={started} back={agents.length ? leave : null} setUp={setUp} />}
-          {layer && layer.project && <Project key={layer.project} path={layer.project} agents={agents.filter((a) => a.folder_path === layer.project)} source={source} lost={lostAt !== null} open={show} add={add} setUp={setUp} named={readNames} close={leave} />}
+          {layer && layer.project && <Project key={layer.project} path={layer.project} talk={!!state.crew_talk} agents={agents.filter((a) => a.folder_path === layer.project)} source={source} lost={lostAt !== null} open={show} add={add} setUp={setUp} named={readNames} close={leave} />}
           {layer && layer.setup && <Setup key={layer.kind} source={source} state={state} lost={lostAt !== null} kind={layer.kind} open={show} close={leave} />}
           <div inert={!!layer} className={"area" + (many ? " many" : "")} ref={area}>
             {places.map((p) => <Place key={p.id} {...p} />)}
@@ -475,7 +480,7 @@ export function App({ source }) {
                 return (
                   <Held key={pane} pane={pane} box={box} front={pane === at.pane} keep={keep} focus={focus} locked={layout.locked}>
                     {(handle) => state && <Plan state={state} agents={agents} plan={steps} front={working.current} hidden={layout.hidden || NONE} shut={layout.planShut || NOTHING} close={shutPlan} beside={beside} choose={show} hand={source.hand} handle={handle} lost={lostAt !== null} folded={strip} fold={foldPlan}
-                      tools={<><Tool label="Fold the plan" d="M4 8h8" onClick={foldPlan} /><Tool label="Close the plan" d="M4 4l8 8M12 4l-8 8" onClick={plan} /></>} />}
+                      tools={<><Tool label="Fold the plan" d="M4 8h8" onClick={foldPlan} /><Tool label="Close the plan" d="M4 4l8 8M12 4l-8 8" onClick={closePlan} /></>} />}
                   </Held>
                 );
               }
