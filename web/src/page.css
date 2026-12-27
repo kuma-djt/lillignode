@@ -315,7 +315,7 @@ header:hover .grip{color:var(--muted)}
   .scene+.mid h1{text-align:center}
   .behind{height:100%}
   .behind::after{background:linear-gradient(transparent 70%,var(--ground)),linear-gradient(90deg,var(--ground),transparent 12% 88%,var(--ground))}
-  .stage{bottom:auto;top:calc(var(--h)*-75/768);left:calc(50cqw - var(--h)*764/768);-webkit-mask:none;mask:none}
+  .stage{bottom:auto;top:calc(var(--h)*-75/768);left:calc(50cqw - var(--h)*764/768);-webkit-mask:linear-gradient(90deg,transparent,#000 16% 84%,transparent);mask:linear-gradient(90deg,transparent,#000 16% 84%,transparent)}
 }
 @container home (max-width:899px) and (max-height:479px){.scene{display:none}}
 .home h1{margin-bottom:var(--s5);font:600 var(--t-xl)/var(--lh-xl) var(--ui);text-align:center}

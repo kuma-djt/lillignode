@@ -692,8 +692,10 @@ const checks = {
     // A finger turns the head. The band stands over the box, and gives way where a keyboard takes the room.
     const t = await open({ width: 390, height: 844 }, null, 1, { hasTouch: true, isMobile: true }); await ready(t); await home(t); const b = await box(t, ".behind"), m = await box(t, ".maker"); got.band = b.height > 120 && b.y + b.height <= m.y && m.y + m.height < 480;
     await t.touchscreen.tap(b.x + b.width - 20, b.y + 40); got.finger = await turns(t, "head-5.webp"); await shot(t, "workshop-phone"); await t.setViewportSize({ width: 390, height: 420 }); got.keyboard = await t.locator(".stage").isVisible(); await t.context().close();
+    // A wider band ends softly where its picture does.
+    const w = await open({ width: 1080, height: 810 }, null, 1); await ready(w); await home(w); got.edge = await w.locator(".stage").evaluate((e) => { const a = e.getBoundingClientRect(), b = e.parentElement.getBoundingClientRect(); return a.left > b.left && a.right < b.right && getComputedStyle(e).maskImage.startsWith("linear-gradient(90deg"); }); await shot(w, "workshop-band"); await w.context().close();
     const q = await open({ width: 1400, height: 860 }, null, 1, { reducedMotion: "reduce" }); await ready(q); await home(q); await q.mouse.move(300, 400); got.still = await q.waitForFunction(() => !document.querySelector(".stage .on").src.endsWith("head-3.webp"), null, { timeout: 800 }).then(() => false, () => true); await q.context().close();
-    return [got.rest === "head-3.webp" && got.glass.join() === [agents.filter((a) => a.running).length, agents.length > 6 ? 5 : agents.length, true].join() && got.clear && got.left && got.right && got.middle && got.read === 7 && got.lever === "on.webp" && got.after && got.off === 0 && got.kept === 0 && got.band && got.finger && !got.keyboard && got.still, JSON.stringify(got)];
+    return [got.rest === "head-3.webp" && got.glass.join() === [agents.filter((a) => a.running).length, agents.length > 6 ? 5 : agents.length, true].join() && got.clear && got.left && got.right && got.middle && got.read === 7 && got.lever === "on.webp" && got.after && got.off === 0 && got.kept === 0 && got.band && got.finger && !got.keyboard && got.edge && got.still, JSON.stringify(got)];
   },
   // Send and Start are grey, and still easy to read, until they can be pressed.
   async grey() {
