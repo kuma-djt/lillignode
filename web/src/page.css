@@ -371,8 +371,8 @@ header:hover .grip{color:var(--muted)}
 .pick:hover:enabled{background:var(--sel)}
 .pick[disabled]{cursor:default;opacity:.6}
 .whole header{justify-content:space-between}.whole header h1{margin:0}
-.whole .signs{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:var(--s2);margin:0;padding:0;list-style:none}
-.whole .signs li{display:flex;align-items:center;gap:var(--s2)}
+.whole .legend{display:grid;grid-template-columns:repeat(auto-fill,minmax(140px,1fr));gap:var(--s2);margin:0;padding:0;list-style:none}
+.whole .legend li{display:flex;align-items:center;gap:var(--s2)}
 .whole .choice{display:flex;align-items:center;justify-content:space-between;gap:var(--s4);padding:var(--s3) var(--s4)}
 .whole section>[role=alert],.whole section>[role=status]{padding:0 var(--s4)}
 .whole .choice p,.whole .servers p{margin:var(--s1) 0 0}

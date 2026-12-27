@@ -1354,13 +1354,15 @@ const checks = {
   // Nothing can be checked after it.
   async off() {
     const p = await open(); await ready(p); await p.click('[aria-label="Settings"]');
+    // What the signs mean is there to read: pointed at, it does not light up as a button does.
+    const means = p.locator("section", { hasText: "What the signs mean" }).locator("ul"), back = () => means.evaluate((e) => getComputedStyle(e).backgroundColor), plain = await back(); await means.hover(); await settled(p); const still = await back() === plain;
     const off = p.getByRole("button", { name: "Turn off", exact: true }); await off.click();
     const asked = await p.locator('[aria-label="Turn off"]').innerText(); await settled(p); await shot(p, "off-asked");
     await p.click("text=Keep it running"); const runs = printed.includes("ENDED") || holder.exitCode !== null; await off.click();
     await p.click("text=Turn it off"); await p.waitForSelector(".bar", { timeout: 15000 });
     const said = await p.locator("main > .bar").allInnerTexts(); await shot(p, "off");
     await p.context().close();
-    return [/Still at work or waiting for you: [^]*checkout/.test(asked) && !runs && said.join() === "Lillignode is off. To start it again, run lillignode in a terminal.", JSON.stringify({ asked, said })];
+    return [still && /Still at work or waiting for you: [^]*checkout/.test(asked) && !runs && said.join() === "Lillignode is off. To start it again, run lillignode in a terminal.", JSON.stringify({ asked, said })];
   },
 };
 let failed = 0;
