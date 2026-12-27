@@ -238,8 +238,8 @@ const hubAt = async (width, query = "") => {
   await send("Page.navigate", { url: url + "hub" + query });
   await ev(HUB_DRAWN); await sleep(3500);
 };
-// The page, once it has opened on Home or on an agent, however slow the machine is.
-const PAGE_DRAWN = `(async () => { const drawn = () => document.body.classList.contains('home') || document.querySelector('#chead > *');
+// The page, once it has opened on Home or on an agent, however slow the machine is. Asked early, it may have no body yet.
+const PAGE_DRAWN = `(async () => { const drawn = () => document.body?.classList.contains('home') || document.querySelector('#chead > *');
   for (const end = Date.now() + 30000; !drawn() && Date.now() < end;) await new Promise((d) => setTimeout(d, 50)); })()`;
 const backToPage = async () => { await send("Emulation.setDeviceMetricsOverride", { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false }); await send("Page.navigate", { url }); await ev(PAGE_DRAWN); await sleep(3500); await ev(LEAVE); };
 const pickTab = (kind) => ev(`(async () => { const t = document.querySelector('.tab[data-kind=' + JSON.stringify(${JSON.stringify(kind)}) + ']'); if (t) t.click(); await new Promise((d) => setTimeout(d, 400)); return !!t; })()`);
@@ -3154,8 +3154,11 @@ await test("slowhub: the hub is looked at only once it is drawn, however late it
 await test("slowpage: the page is looked at only once it is drawn, however late its first state", async () => {
   await ev(`sessionStorage.setItem('patch', '{"late": 6000}')`);
   await backToPage(); const rows = await ev(`document.querySelectorAll('#side .arow').length`);
+  // Asked while the page has no body yet, as right after a navigation, it waits for one too.
+  const waited = await ev(`(async () => { const body = document.body; body.remove(); let back = false;
+    setTimeout(() => { document.documentElement.append(body); back = true; }, 200); await ${PAGE_DRAWN}; return back; })()`);
   await ev(`sessionStorage.removeItem('patch')`); await backToPage();
-  return [rows > 0, "agents in the list: " + rows];
+  return [rows > 0 && waited === true, "agents in the list: " + rows + ", waited for a body: " + (waited === true)];
 });
 // Two seats of one kind, one whose hooks and tool servers read none and one whose cannot be read: each
 // section shows one state, Can't read, and its words and Unknown do not overlap, narrow or wide.

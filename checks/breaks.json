@@ -369,6 +369,14 @@
     "run": "node checks/page/next-check.mjs target/break slowpage"
   },
   {
+    "proves": "slowpage",
+    "file": "checks/page/next-check.mjs",
+    "find": "document.body?.classList.contains('home') ||",
+    "with": "document.body.classList.contains('home') ||",
+    "build": "cargo build --release --locked",
+    "run": "node checks/page/next-check.mjs target/break slowpage"
+  },
+  {
     "proves": "ask_me_first_outlives_a_quit_and_holds_what_was_held_before_it",
     "file": "src/engine.rs",
     "find": ".chain(asked.iter().map(|folder| (folder, &unsaid)))",
@@ -463,5 +471,22 @@
     "with": "if (!/^Signed",
     "build": "node --check checks/gate.mjs",
     "run": "node --test --test-name-pattern=\"a merge needs no sign-off, and its words are still read\" checks/gate.test.mjs"
+  },
+  {
+    "proves": "the release check reads the version as Windows PowerShell writes it",
+    "system": "linux",
+    "file": ".github/workflows/release-check.yml",
+    "find": "tr -d '\\r\\0' < said.txt",
+    "with": "tr -d '\\r' < said.txt",
+    "build": "node --check checks/gate.test.mjs",
+    "run": "node --test --test-name-pattern=\"the release check reads the version as Windows PowerShell writes it\" checks/gate.test.mjs"
+  },
+  {
+    "proves": "a cancelled check that a newer run replaced is not named",
+    "file": "checks/merge.mjs",
+    "find": "other.name === r.name && other.id > r.id",
+    "with": "false",
+    "build": "node --check checks/merge.mjs",
+    "run": "node --test --test-name-pattern=\"a cancelled check that a newer run replaced is not named\" checks/gate.test.mjs"
   }
 ]
