@@ -38,7 +38,7 @@ export const Settings = memo(({ source, state, lost, close, off, sides }) => {
             <Toggle name="Trust new empty folders for Claude Code" on={!!teams.trust_new_folders} press={trust} /></div>}
           <p className="note">{may.length ? "This page may " + may.join(", ").replace(/, ([^,]*)$/, " and $1") + "." : "This page may only show your agents."}</p>
         </section>
-        <section><h2>What the signs mean</h2><ul className="signs">{ORDER.map((s) => <li key={s}><Drawn className="sign" svg={SIGN[s]} />{WORD[s]}</li>)}</ul></section>
+        <section><h2>What the signs mean</h2><ul className="legend">{ORDER.map((s) => <li key={s}><Drawn className="sign" svg={SIGN[s]} />{WORD[s]}</li>)}</ul></section>
         <Servers source={source} />
         <section aria-label="Turn off"><Off source={source} agents={state.agents.filter((a) => a.running)} token={!lost && teams && teams.turning_off} off={off} /></section>
       </div>
