@@ -19,7 +19,7 @@ The page lives at `http://127.0.0.1:<port>/<word>/`. The word is new at each sta
 | `react.css`, `react.js`, `react-start.js`, `icon.svg` | the `react` look's files; `next` is then the page to go back to |
 | `gnome-tile.txt`, `gnome-screen.txt` | the gnome's drawings |
 | `hub`, `hub.js`, `hub.css` | the agent hub, when `hub` is on |
-| `scene/` | pictures, by the name the data gave |
+| `scene/` | the workshop behind Home: its pictures, and `scene.json` with their numbers |
 | `state` | everything below under "The state", once. `agent` names whose screen to send, `after` the last event read, `run` this start of Lillignode |
 | `stream` | the same as a stream of `state` events, each `{at, state}`, or `{at}` alone when nothing changed; `ended` when Lillignode closes |
 | `teams` | saved teams, tokens for what may be done from here, and which agents are installed |

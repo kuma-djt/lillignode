@@ -290,6 +290,34 @@ header:hover .grip{color:var(--muted)}
 /* ---------- Home: over the panes, which stay as they are under it ---------- */
 .home{position:absolute;inset:var(--s2) var(--s2) var(--s2) 0;z-index:2;overflow:auto;border-radius:var(--r-lg);background:var(--ground);box-shadow:var(--depth-1);animation:rise var(--d-swap) var(--ease)}
 .home .mid{width:min(760px,100% - 32px);margin:0 auto;padding:clamp(24px,11vh,112px) 0 var(--s6)}
+/* The workshop behind it. --h is how tall its pictures are drawn; the numbers over 768 are scene.json's own. */
+.home:has(>.scene){container:home/size}
+.scene{--h:min(100cqh,52cqw);position:sticky;top:0;height:0;pointer-events:none}
+.scene+.mid{position:relative;width:min(560px,45cqw);margin-left:clamp(16px,5cqw,96px)}
+.scene+.mid h1{text-align:left}
+.behind{position:absolute;inset:0 0 auto;height:100cqh;overflow:hidden}
+.behind::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,var(--ground) 40%,transparent 60%)}
+.stage{position:absolute;isolation:isolate;bottom:0;left:calc(97cqw - var(--h)*1091/768);width:calc(var(--h)*1376/768);height:var(--h);-webkit-mask:linear-gradient(transparent,#000 22%);mask:linear-gradient(transparent,#000 22%)}
+.stage img{position:absolute;inset:0;width:100%;height:100%;opacity:0;transition:opacity 0s linear var(--d-quick);user-select:none}
+.stage img.on{opacity:1;z-index:1;transition:opacity var(--d-press) linear}
+.glass{position:absolute;z-index:2;display:grid;grid-template-columns:minmax(0,1fr);align-content:center;justify-items:center;gap:4%;padding:3px;overflow:hidden;background:var(--deep);pointer-events:auto}
+.glass b{font:700 calc(var(--h)*.042)/1.1 var(--ui);font-variant-numeric:tabular-nums}
+.glass span{display:flex;align-items:center;justify-content:center;gap:2px;width:100%}
+.glass canvas{flex:0 1 calc(var(--h)*.03);min-width:0;image-rendering:pixelated;color:var(--dim)}
+.glass .work{color:var(--teal)}.glass .need{color:var(--orange)}.glass .done{color:var(--text)}.glass .idle{color:var(--muted)}
+.glass .up{animation:bob 4.8s steps(1) infinite}
+.glass small{font:var(--xs);color:var(--muted)}
+@keyframes bob{50%{transform:translateY(1px)}}
+/* Where Home is narrow: a band over the box, and none where a keyboard leaves no room for both. */
+@container home (max-width:899px){
+  .scene{--band:clamp(130px,26cqh,240px);--h:calc(var(--band)*1.83);position:relative;height:var(--band)}
+  .scene+.mid{width:min(760px,100% - 32px);margin:0 auto;padding-top:var(--s5)}
+  .scene+.mid h1{text-align:center}
+  .behind{height:100%}
+  .behind::after{background:linear-gradient(transparent 70%,var(--ground)),linear-gradient(90deg,var(--ground),transparent 12% 88%,var(--ground))}
+  .stage{bottom:auto;top:calc(var(--h)*-75/768);left:calc(50cqw - var(--h)*764/768);-webkit-mask:none;mask:none}
+}
+@container home (max-width:899px) and (max-height:479px){.scene{display:none}}
 .home h1{margin-bottom:var(--s5);font:600 var(--t-xl)/var(--lh-xl) var(--ui);text-align:center}
 .home h2{margin:var(--s6) 0 var(--s3);font:600 var(--t-md)/var(--lh-md) var(--ui);color:var(--muted)}
 .maker{padding:var(--s3);border-radius:var(--r-lg);background:var(--surface-2);box-shadow:inset 0 0 0 1px var(--line)}

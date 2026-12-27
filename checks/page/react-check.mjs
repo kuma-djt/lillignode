@@ -674,6 +674,27 @@ const checks = {
     await p.context().close();
     return [got.beside[0] === 1 && got.beside[1] === "Show planner" && got.alone === 1 && got.phone === 1, JSON.stringify(got)];
   },
+  // The workshop behind Home: the keeper looks to the pointer or a finger and pulls the lever before a start is asked
+  // for, the glass counts what runs, and nothing covers the box. Its pictures are read once. It can be turned off.
+  async workshop() {
+    const got = {}, seen = (p) => p.locator(".stage .on").evaluate((e) => e.src.split("/").pop()), turns = (p, to) => until(async () => await seen(p) === to), home = async (p) => { await p.click('.rail [aria-label="Home"]'); await p.waitForFunction(() => { const all = [...document.querySelectorAll(".stage img")]; return all.length && all.every((i) => i.complete && i.naturalWidth); }); await settled(p); };
+    const p = await open({ width: 1400, height: 860 }), asks = []; p.on("request", (r) => { if (/scene\/|\/start$/.test(r.url())) asks.push(r.url().split("/").pop()); }); await ready(p); await home(p);
+    const { agents } = (await p.evaluate(() => fetch("state").then((r) => r.json()))).state; got.rest = await seen(p);
+    got.glass = await p.locator(".glass").evaluate((g) => { const r = g.getBoundingClientRect(), all = [...g.querySelectorAll("canvas")]; return [g.querySelector("b").textContent, all.length, all.every((c) => { const q = c.getBoundingClientRect(); return q.width > 8 && q.left >= r.left && q.right <= r.right && q.bottom <= r.bottom && c.getContext("2d").getImageData(0, 0, c.width, c.height).data.some((v) => v); })]; });
+    got.clear = await p.evaluate(() => { const s = document.querySelector(".stage").getBoundingClientRect(), m = document.querySelector(".mid").getBoundingClientRect(); return m.right <= s.left + s.width * (465 / 1376); }); // where the keeper's hat begins
+    await p.mouse.move(300, 400); got.left = await turns(p, "head-1.webp"); await shot(p, "workshop"); await p.mouse.move(1380, 400); got.right = await turns(p, "head-5.webp"); await p.mouse.move(820, 400); got.middle = await turns(p, "head-3.webp");
+    await p.keyboard.press("Escape"); await home(p); got.read = asks.length;
+    // The start is refused here: what matters is that it was asked for once the lever was down.
+    await p.route((u) => u.pathname.endsWith("/start"), async (r) => { got.lever = await seen(p); await r.fulfill({ json: { outcome: "refused", words: "Not now." } }); });
+    await p.fill(".maker textarea", "A lever to pull"); await p.locator('.maker [type="submit"]:enabled').click(); await p.waitForSelector(".note:has-text('Not now.')"); got.after = await turns(p, "head-3.webp");
+    await p.fill(".maker textarea", ""); const scene = () => p.locator(".scene").count(), turn = () => p.getByRole("switch", { name: "The workshop on Home" }).click();
+    await p.click('[aria-label="About and turn off"]'); await turn(); await p.click('.rail [aria-label="Home"]'); await p.waitForSelector(".maker"); got.off = await scene(); await p.reload(); await ready(p); await p.click('.rail [aria-label="Home"]'); await p.waitForSelector(".maker"); got.kept = await scene(); await p.context().close();
+    // A finger turns the head. The band stands over the box, and gives way where a keyboard takes the room.
+    const t = await open({ width: 390, height: 844 }, null, 1, { hasTouch: true, isMobile: true }); await ready(t); await home(t); const b = await box(t, ".behind"), m = await box(t, ".maker"); got.band = b.height > 120 && b.y + b.height <= m.y && m.y + m.height < 480;
+    await t.touchscreen.tap(b.x + b.width - 20, b.y + 40); got.finger = await turns(t, "head-5.webp"); await shot(t, "workshop-phone"); await t.setViewportSize({ width: 390, height: 420 }); got.keyboard = await t.locator(".stage").isVisible(); await t.context().close();
+    const q = await open({ width: 1400, height: 860 }, null, 1, { reducedMotion: "reduce" }); await ready(q); await home(q); await q.mouse.move(300, 400); got.still = await q.waitForFunction(() => !document.querySelector(".stage .on").src.endsWith("head-3.webp"), null, { timeout: 800 }).then(() => false, () => true); await q.context().close();
+    return [got.rest === "head-3.webp" && got.glass.join() === [agents.filter((a) => a.running).length, agents.length > 6 ? 5 : agents.length, true].join() && got.clear && got.left && got.right && got.middle && got.read === 7 && got.lever === "on.webp" && got.after && got.off === 0 && got.kept === 0 && got.band && got.finger && !got.keyboard && got.still, JSON.stringify(got)];
+  },
   // Send and Start are grey, and still easy to read, until they can be pressed.
   async grey() {
     const p = await open(), got = {}; await ready(p);
