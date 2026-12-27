@@ -1,6 +1,7 @@
 import { memo, useCallback, useState } from "react";
 import { Card, plain, useHand } from "./Card.jsx";
 import { Edit } from "./Edit.jsx";
+import { usePress } from "./feel.js";
 import { Message } from "./Message.jsx";
 import { forYou } from "./progress.js";
 import { Drawn, modelWord, SIGN, stateOf, WORD } from "./signs.jsx";
@@ -16,7 +17,7 @@ const wrong = (what, { name, kind_name: kind, needs_you: asks, running }, back) 
 
 // The question an agent asks, with its own options. Pressing one answers in its screen.
 function Question({ agent, answer, busy }) {
-  const q = agent.question;
+  const q = agent.question, [pressed, onPress] = usePress();
   if (!agent.needs_you) return null;
   return (
     <section className="ask" aria-label={agent.name + " needs you"}>
@@ -26,7 +27,7 @@ function Question({ agent, answer, busy }) {
         {q && q.context.length > 0 && <pre className="about">{q.context.join("\n")}</pre>}
         {q && q.about === "trust-folder" && <p className="quiet">{agent.kind_name} keeps your answer, not Lillignode.</p>}
         {q && q.about === "its-screen" ? <p className="quiet">Lillignode cannot press its buttons, {q.choices.map((c) => `"${c.label}"`).join(" and ")}. Click its screen above and choose there.</p> : q && q.certain
-          ? <div className="acts">{q.choices.map((c) => <button key={c.key} type="button" disabled={busy} className={"btn " + (c.marked ? "pri" : "sec")} onClick={() => answer({ answer: c.key, check: q.check })}>{c.label}{c.detail && <span className="does">{c.detail}</span>}</button>)}</div>
+          ? <div className="acts">{q.choices.map((c) => <button key={c.key} type="button" disabled={busy} className={"btn " + (c.marked ? "pri" : "sec") + (pressed === c.key ? " going" : "")} onClick={(e) => onPress(e, c.key, () => answer({ answer: c.key, check: q.check }))}>{c.label}{c.detail && <span className="does">{c.detail}</span>}</button>)}</div>
           : <p className="quiet">{q && q.about === "in-its-words" ? "It asked in its own words. Answer it with a message." : q && q.about === "could-not-run" ? "Its own record says so. See why on its screen, choose there what it may do (/permissions), then ask it again." : <>Lillignode could not read its options with certainty. Click its screen above and answer there.</>}</p>}
         {q && q.certain && q.choices.some((c) => c.stops_asking) && <p className="quiet">{q.choices.filter((c) => c.stops_asking).map((c) => `"${c.label}" stops ${c.stops_asking === "always" ? "every later ask" : "asks until it restarts"}`).join(". ")}: {agent.name} then runs without you.</p>}
       </div>

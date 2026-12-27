@@ -8,15 +8,30 @@ button{cursor:pointer;-webkit-tap-highlight-color:transparent}
 :focus-visible{outline:2px solid var(--focus);outline-offset:-2px;border-radius:var(--r-sm)}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .quiet{color:var(--muted)}
-.btn{height:30px;padding:0 var(--s3);border-radius:var(--r-sm);font-weight:600;white-space:nowrap;flex:none;transition:background var(--d-quick) var(--ease),opacity var(--d-quick) var(--ease),scale var(--d-press) var(--ease)}
-.btn:active{scale:.97}
-.btn.pri{background:var(--copper);color:var(--ground)}
-.btn.sec{box-shadow:inset 0 0 0 1px var(--line2)}
-.btn.qui{color:var(--muted)}
+.btn{height:30px;padding:0 var(--s3);border-radius:var(--r-sm);font-weight:600;white-space:nowrap;flex:none;transition:background var(--d-quick) var(--ease),opacity var(--d-quick) var(--ease),scale var(--d-swap) var(--ease),translate var(--d-swap) var(--ease),filter var(--d-swap) var(--ease)}
+/* A button stands a little out of the page and goes down at once under a press; it comes back up slower. */
+.btn.pri{background:var(--copper);color:var(--ground);box-shadow:inset 0 -2px 0 rgba(0,0,0,.28)}
+.btn.sec{box-shadow:inset 0 0 0 1px var(--line2),inset 0 -2px 0 var(--line2)}
 .btn.sec:hover,.btn.qui:hover{background:var(--sel);color:var(--text)}
+:is(.btn,.row,.fold,.part,.pick,.who,.count-of,.signs,.mark):active:not([disabled]){scale:.96;transition-duration:0s}
+.btn:active:not([disabled]){translate:0 1px;filter:brightness(.82)}
+:is(.btn.pri,.btn.sec):active:not([disabled]){box-shadow:inset 0 2px 4px rgba(0,0,0,.45)}
+.btn.qui{color:var(--muted)}
 .btn[disabled]{opacity:.4;cursor:default;scale:none}
 /* Copper is for what can be pressed now: until then it is grey, and as easy to read. */
-.btn.pri[disabled]{opacity:1;background:var(--sel);color:var(--muted)}
+.btn.pri[disabled]{opacity:1;background:var(--sel);color:var(--muted);box-shadow:none}
+/* The answer that was pressed keeps its look, held down, until it is heard; those beside it fade. */
+.btn.going[disabled]{opacity:1;box-shadow:inset 0 2px 4px rgba(0,0,0,.45)}
+.btn.pri.going[disabled]{background:var(--copper);color:var(--ground);filter:brightness(.82)}
+.tick-of{flex:none}
+.send>span{display:flex}
+.send{display:inline-flex;align-items:center;justify-content:center;gap:var(--s1);min-width:62px}
+/* What was sent, seen to leave (feel.js). It is not there for anything but the eye. */
+.ghost{position:fixed;z-index:9;margin:0;pointer-events:none;overflow:hidden}
+.btn.ghost{display:flex;align-items:center;gap:var(--s2);filter:none;white-space:normal;text-align:left}
+.btn.sec.ghost{background:var(--surface-float)}
+.box.ghost{background:var(--surface-float)}
+.box.ghost button{visibility:hidden}
 
 /* ---------- the frame ---------- */
 .app{--rail:232px;--node:28px;height:100%;display:grid;grid-template-columns:var(--rail) minmax(0,1fr)}

@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Add, callable } from "./Add.jsx";
-import { kindOf } from "./signs.jsx";
+import { lift, TICK } from "./feel.js";
+import { Drawn, kindOf } from "./signs.jsx";
 
 const MOST_BYTES = 10 * 1024 * 1024, MOST_FILES = 10;
 const EMPTY = { text: "", files: [] };
@@ -27,6 +28,7 @@ export function Message({ agent, source, canType, act, busy, said, agree, forget
   const [menu, setMenu] = useState(null); // "add" from the button, "typed" from the mark, "left" once Escape left what was typed
   const [has, setHas] = useState(null);
   const [over, setOver] = useState(false);
+  const [went, setWent] = useState(0); // counts what was sent, and is 0 again a moment after
   const form = useRef(null), box = useRef(null), pick = useRef(null), rows = useRef(null);
   const { text, files } = draft;
   const mark = kindOf(agent).skill_mark;
@@ -71,8 +73,10 @@ export function Message({ agent, source, canType, act, busy, said, agree, forget
     if (!ready) return;
     const whole = [text.trim(), files.map((f) => `Attached file: "${f.path}"`).join("\n")].filter(Boolean).join("\n\n");
     setMenu(null);
-    act({ text: whole, agreed }).then((heard) => { if (heard.outcome === "sent") change(() => EMPTY); });
+    const go = lift(box.current.parentElement);
+    act({ text: whole, agreed }).then((heard) => { if (heard.outcome === "sent") { go(); setWent((n) => n + 1); change(() => EMPTY); } });
   };
+  useEffect(() => { if (!went) return undefined; const timer = setTimeout(() => setWent(0), 1200); return () => clearTimeout(timer); }, [went]);
   // A skill is called at the start of a message, so it takes the place of one called there already.
   const call = (one) => {
     const rest = menu === "typed" ? "" : text;
@@ -104,7 +108,7 @@ export function Message({ agent, source, canType, act, busy, said, agree, forget
             if (e.nativeEvent.isComposing || (menu === "typed" && rows.current && rows.current.key(e))) return;
             if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); send(false); }
           }} />
-        <button type="submit" className="btn pri" disabled={!ready}>Send</button>
+        <button type="submit" className={"btn pri send" + (busy ? " going" : "")} disabled={!ready}>{went && !ready ? <><Drawn svg={TICK} />Sent</> : "Send"}</button>
       </div>
     </form>
   );

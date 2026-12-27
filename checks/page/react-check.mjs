@@ -597,6 +597,23 @@ const checks = {
     await p.click('[aria-label="Move the agents to the top"]'); await each("top"); await p.context().close();
     return [got.side.high <= 52 && ["side", "folded", "top"].every((n) => !got[n].cut && got[n].tips === 7), JSON.stringify(got)];
   },
+  // A press is felt: a button goes down at once, the answer pressed keeps its look until it is heard, and what was sent
+  // is seen to leave, once it was sent and not before. With reduced motion nothing flies, and Send still says it went.
+  async felt() {
+    const got = {}, watch = (o) => o.addInitScript(() => { window.left_ = []; new MutationObserver((all) => { for (const m of all) for (const n of m.addedNodes) if (n.classList && n.classList.contains("ghost")) window.left_.push([n.querySelector("textarea") ? n.querySelector("textarea").value : n.textContent, n.getAnimations()[0].effect.getTiming().duration]); }).observe(document, { childList: true, subtree: true }); });
+    const p = await open(undefined, watch), left = (q) => q.evaluate(() => window.left_); await ready(p); await settled(p);
+    await p.evaluate(() => document.documentElement.style.setProperty("--d-land", ".32s")); // as a tool that makes the page smaller writes it
+    handOff("planner", "writer", "Do: weigh the parcel."); const send = p.locator(".pane.front .ask .btn.pri"), other = p.locator(".pane.front .ask .btn.sec"); await send.waitFor({ timeout: 8000 }); await settled(p);
+    const colour = await send.evaluate((e) => getComputedStyle(e).backgroundColor); let go; const held = new Promise((done) => { go = done; });
+    await p.route((u) => u.pathname.endsWith("/handoff"), async (r) => { await held; await r.continue(); });
+    const b = await send.boundingBox(); await p.mouse.move(b.x + 20, b.y + 10); await p.mouse.down(); got.down = await send.evaluate((e) => Number(getComputedStyle(e).scale)); await p.mouse.up();
+    await until(async () => await p.locator(".btn.going").count() || void await send.click({ timeout: 300 }).catch(() => {})); await settled(p); await shot(p, "felt-going"); // a press right after it changed is not taken
+    got.going = [await send.evaluate((e) => getComputedStyle(e).backgroundColor) === colour, Number(await other.evaluate((e) => getComputedStyle(e).opacity)) < 0.5, (await left(p)).length];
+    go(); await until(async () => (await left(p)).length); got.left = await left(p);
+    await p.fill(".pane.front .message textarea", "It is on the scale."); await p.click(".send"); await p.waitForSelector('.send:text-is("Sent")', { timeout: 8000 }); await shot(p, "felt-sent"); got.message = (await left(p)).at(-1); await p.waitForSelector('.send:text-is("Send")'); await p.context().close();
+    const q = await open(undefined, watch, 1, { reducedMotion: "reduce" }); await ready(q); await q.fill(".message textarea", "Quietly."); await q.click(".send"); await q.waitForSelector('.send:text-is("Sent")', { timeout: 8000 }); got.still = (await left(q)).length; await q.context().close();
+    return [got.down === 0.96 && got.going.join() === "true,true,0" && got.left.length === 1 && got.left[0][0] === "Send it to writer (docs)" && got.left[0][1] === 640 && got.message[0] === "It is on the scale." && got.still === 0, JSON.stringify(got)];
+  },
   // A card is asked about in one place: the open pane of the agent that raised it, or the plan while there is none. A
   // phone shows one pane at a time, so there the plan keeps the card's buttons.
   async once() {

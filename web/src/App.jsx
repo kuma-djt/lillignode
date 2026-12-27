@@ -3,6 +3,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { About } from "./About.jsx";
 import { Away } from "./Away.jsx";
 import { MayStart } from "./Card.jsx";
+import { still, time } from "./feel.js";
 import { Home } from "./Home.jsx";
 import { agentPanes, boxes, close, half, held, idOf, isAgent, isMod, keepLayout, LEAST, leaves, makeRoom, MOST, MOST_PANES, PLAN, put, readLayout, renamed, setShare, showIn, sideAt, SIDES, withPane, withPlan } from "./layout.js";
 import { LOOK, lookBy } from "./looks.js";
@@ -21,14 +22,13 @@ import { Node, progOf, stateOf, useKinds } from "./signs.jsx";
 import { useMods } from "./useMods.js";
 
 const token = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-const still = matchMedia("(prefers-reduced-motion: reduce)");
 const PHONE = matchMedia("(max-width:767px)");
 // Slides `el` from where it was drawn (`was`) to where it is now.
 function glide(el, was) {
   const now = el.getBoundingClientRect();
   if (still.matches || !now.width || (Math.abs(was.left - now.left) < 1 && Math.abs(was.top - now.top) < 1 && Math.abs(was.width - now.width) < 1)) return;
   el.animate([{ transformOrigin: "0 0", transform: `translate(${was.left - now.left}px,${was.top - now.top}px) scale(${was.width / now.width})` }, { transformOrigin: "0 0", transform: "none" }],
-    { duration: parseFloat(token("--d-move")), easing: token("--ease-move") });
+    { duration: time("--d-move"), easing: token("--ease-move") });
 }
 
 const WORDS = { left: "the left", right: "the right", top: "the top", bottom: "the bottom" };
