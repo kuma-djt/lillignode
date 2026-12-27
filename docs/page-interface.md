@@ -282,7 +282,7 @@ The Board (`GET board`) answers `{board, adapter, acting_off}`; the two tables a
 | `problem` | why the teams could not be read |
 | `starting`, `turning_off`, `signing_in` | a token when that may be done from here, or null |
 | `connector`, `connector_tools`, `tell_sender`, `untied` | whether agents have the crew's tools, which, whether a sender hears back, and why messages are not tied to agents |
-| `projects`, `projects_folder`, `trust_new_folders`, `browse` | the projects known, where new ones go, whether their folders are trusted, and whether a folder can be picked in the system's own dialog |
+| `projects`, `projects_folder`, `trust_new_folders`, `browse` | the projects known, each with its `folder` as shown, its `folder_path` in full and the `name` the user gave it, or null, where new ones go, whether their folders are trusted, and whether a folder can be picked in the system's own dialog |
 | `about` | whether About is offered |
 | `board`, `adapter`, `acting_off` | on `GET board`: the Board, its program, and why no card can be acted on |
 | `order` | on `GET tabs`: the hub's tabs in order |
@@ -358,6 +358,7 @@ Each is a POST of JSON with the page's own Origin and the token named above. An 
 | `handoff` | act on a hand-off or a crew |
 | `act` | act on a Board card |
 | `start`, `project`, `folder` | start a team, agents or a project; check a new project's name; open the folder dialog |
+| `project-page`, `project-file` | read or change one project's name and instructions, and read which files it has; copy one file into its folder |
 | `seat` | change one agent: its name, its instructions, its crew's lead, or taking it out; the same body as `handoff` |
 | `setup`, `signin` | install or sign in an agent, with the program's own commands |
 | `skill`, `tabs` | work on a skill; keep the order of the tabs |
@@ -455,6 +456,25 @@ Each is a POST of JSON with the page's own Origin and the token named above. An 
 | `from` | `folder`: where the dialog opens |
 | `run` | `off`: the state's `run` |
 | `order` | `tabs`: the tabs in their new order |
+
+<!-- names: fields src/page.rs struct ProjectPageBody + fields src/page.rs struct ProjectFileBody -->
+
+| `project-page`, `project-file` | What it is |
+| --- | --- |
+| `token` | the state's `typing` |
+| `folder` | the project's folder in full; one Lillignode does not know is refused |
+| `action` | `project-page`: `open` to read it, `save` to keep what follows |
+| `name`, `instructions` | `project-page`: what to call it, and what each of its agents is told when it starts a new conversation; left empty, there is none. `project-file`: the file's `name` |
+| `bytes` | `project-file`: what is in the file, as base64. A file of that name already there is left as it is and the answer is `refused` |
+
+<!-- names: keys src/page.rs fn take_project -->
+
+| Answer | What it is |
+| --- | --- |
+| `name`, `instructions` | on `open`: what the user gave, or null |
+| `files`, `is_folder`, `more` | what is in the folder's top level, each with its `name`; `more` counts those left out of a long list |
+| `problem` | why the folder could not be read, or null |
+| `outcome`, `words` | on `save`: whether it was kept |
 
 <!-- names: words src/skill_files.rs fn answer -->
 

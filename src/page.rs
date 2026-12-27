@@ -1073,7 +1073,7 @@ fn read_request(stream: &TcpStream, port: u16, can_type: bool, word: &str) -> Re
                         "The request did not say how long it is.".to_string(),
                     ));
                 };
-                let file = has_word && path.ends_with("/attach");
+                let file = has_word && (path.ends_with("/attach") || path.ends_with("/project-file"));
                 if length > if file { MAX_FILE_BODY } else { MAX_BODY } {
                     return Err((
                         "413 Content Too Large",
@@ -1242,6 +1242,12 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
             (token, rest, &serving.typing, &serving.folder)
         {
             return take_attached(stream, &request.body, folder, token);
+        }
+        if let (Some(token), Some(to @ ("project-page" | "project-file")), Some(_), Some(folder)) =
+            (token, rest, &serving.typing, &serving.folder)
+        {
+            let take = if to == "project-page" { take_project } else { take_project_file };
+            return take(stream, &request.body, &serving.reader, folder, token);
         }
         if let (Some(token), Some("mod"), Some(mods), Some(_)) = (token, rest, &serving.mods, &serving.typing)
         {
@@ -2035,6 +2041,109 @@ fn take_attached(stream: &TcpStream, body: &[u8], folder: &Path, token: &str) ->
     send(stream, "200 OK", "application/json", &body.to_string())
 }
 
+/// The project whose folder a page names: one with an agent open or in the
+/// record of projects. No other folder is touched.
+fn project_named(reader: &Reader, state: &Path, named: &str) -> Option<PathBuf> {
+    let open = reader.latest().map(|(_, p)| p.state.agents.iter().map(|a| a.folder.clone()).collect());
+    let known = crate::projects::read(Some(state)).into_iter().map(|k| k.folder);
+    let mut all = Option::<Vec<PathBuf>>::unwrap_or_default(open).into_iter().chain(known);
+    all.find(|f| crate::projects::same(f, Path::new(named)))
+}
+
+/// What the page's screen of one project sends, and nothing else: `open`
+/// reads it, `save` keeps its name and instructions.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectPageBody {
+    token: String,
+    folder: String,
+    action: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    instructions: String,
+}
+
+/// One project: its name, what its agents are told first, and its files.
+fn take_project(
+    stream: &TcpStream,
+    body: &[u8],
+    reader: &Reader,
+    state: &Path,
+    token: &str,
+) -> std::io::Result<()> {
+    let Ok(sent) = serde_json::from_slice::<ProjectPageBody>(body) else {
+        return refuse(stream, "400 Bad Request", "The request could not be read.");
+    };
+    if !same(&sent.token, token) {
+        return refuse(stream, "403 Forbidden", STALE);
+    }
+    let Some(folder) = project_named(reader, state, &sent.folder) else {
+        return refuse(stream, "404 Not Found", "Lillignode knows no project in that folder.");
+    };
+    let answer = match sent.action.as_str() {
+        "save" => match crate::projects::describe(state, &folder, &sent.name, &sent.instructions) {
+            Ok(()) => json!({ "outcome": "sent", "words": "Saved." }),
+            Err(why) => json!({ "outcome": "refused", "words": why }),
+        },
+        "open" => {
+            let known = crate::projects::read(Some(state));
+            let kept = known.iter().find(|k| crate::projects::same(&k.folder, &folder));
+            let (files, more, problem) = match crate::projects::files(&folder) {
+                Ok((files, more)) => (files, more, None),
+                Err(why) => (Vec::new(), 0, Some(why)),
+            };
+            json!({
+                "name": kept.and_then(|k| k.name.clone()),
+                "instructions": kept.and_then(|k| k.instructions.clone()),
+                "files": files.iter().map(|(n, dir)| json!({ "name": n, "is_folder": dir })).collect::<Vec<_>>(),
+                "more": more,
+                "problem": problem,
+            })
+        }
+        _ => return refuse(stream, "400 Bad Request", "The request could not be read."),
+    };
+    send(stream, "200 OK", "application/json", &answer.to_string())
+}
+
+/// A file the user adds to a project, and nothing else.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ProjectFileBody {
+    token: String,
+    folder: String,
+    name: String,
+    /// What is in it, as base64.
+    bytes: String,
+}
+
+/// Puts a copy of a file in a project's folder, never over another.
+fn take_project_file(
+    stream: &TcpStream,
+    body: &[u8],
+    reader: &Reader,
+    state: &Path,
+    token: &str,
+) -> std::io::Result<()> {
+    let Ok(sent) = serde_json::from_slice::<ProjectFileBody>(body) else {
+        return refuse(stream, "400 Bad Request", "The request could not be read.");
+    };
+    if !same(&sent.token, token) {
+        return refuse(stream, "403 Forbidden", STALE);
+    }
+    let Some(folder) = project_named(reader, state, &sent.folder) else {
+        return refuse(stream, "404 Not Found", "Lillignode knows no project in that folder.");
+    };
+    let Some(bytes) = crate::host::b64_decode(&sent.bytes) else {
+        return refuse(stream, "400 Bad Request", "The request could not be read.");
+    };
+    let answer = match crate::projects::add_file(&folder, &sent.name, &bytes) {
+        Ok(()) => json!({ "outcome": "sent", "words": "" }),
+        Err(why) => json!({ "outcome": "refused", "words": why }),
+    };
+    send(stream, "200 OK", "application/json", &answer.to_string())
+}
+
 /// The events to send to a reader that has read up to `after` in the run
 /// it names: everything, if that was another run.
 fn after_in(query: &str, published: &Published) -> u64 {
@@ -2820,6 +2929,43 @@ mod tests {
         let said: Value = serde_json::from_str(answer.split("\r\n\r\n").nth(1).unwrap()).unwrap();
         assert_eq!(std::fs::read(said["path"].as_str().unwrap()).unwrap(), large);
         assert_eq!(kept(), 1);
+    }
+
+    /// A project's words and files are changed only with this page's token,
+    /// and only in a folder that is a project's.
+    #[test]
+    fn a_projects_page_reaches_its_own_folder_and_no_other() {
+        let folder = crate::Scratch::new("lillignode-page-project");
+        let (shop, other) = (folder.join("shop"), folder.join("other"));
+        std::fs::create_dir_all(&shop).unwrap();
+        std::fs::create_dir_all(&other).unwrap();
+        crate::projects::note(Some(&folder), &shop).unwrap();
+        let (_publisher, reader) = crate::snapshot::channel();
+        let typing: Typing = Arc::new(|_| true);
+        let ways = Ways { typing: Some(typing), ..Ways::default() };
+        let served = serve(reader, 0, Some(&folder), ways).unwrap();
+        let word: &'static str = Box::leak(word_now(&served.word).into_boxed_str());
+        let token = served.token.as_ref().unwrap().lock().unwrap().clone();
+        let at = At { address: served.address, word };
+        let ask = |to: &str, body: Value| post_to(at, &format!("/{word}/{to}"), &own(at), &body.to_string());
+        let file = |token: &str, to: &Path, name: &str, bytes: &[u8]| {
+            let bytes = crate::host::b64_encode(bytes);
+            ask("project-file", json!({ "token": token, "folder": to, "name": name, "bytes": bytes }))
+        };
+        assert!(file("not-it", &shop, "a.md", b"a").starts_with("HTTP/1.1 403"));
+        assert!(file(&token, &other, "a.md", b"a").starts_with("HTTP/1.1 404"));
+        assert!(file(&token, &shop.join("..").join("other"), "a.md", b"a").starts_with("HTTP/1.1 404"));
+        assert!(!shop.join("a.md").exists() && !other.join("a.md").exists());
+        let large = vec![7u8; 200_000];
+        assert!(file(&token, &shop, "a.md", &large).contains(r#""outcome":"sent""#));
+        assert!(file(&token, &shop, "a.md", b"b").contains(r#""outcome":"refused""#));
+        assert_eq!(std::fs::read(shop.join("a.md")).unwrap(), large);
+        let save = json!({ "token": token, "folder": shop, "action": "save", "name": "Tea", "instructions": "Be brief." });
+        assert!(ask("project-page", save).contains(r#""outcome":"sent""#));
+        let open = ask("project-page", json!({ "token": token, "folder": shop, "action": "open" }));
+        let said: Value = serde_json::from_str(open.split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        assert_eq!((&said["name"], &said["instructions"]), (&json!("Tea"), &json!("Be brief.")));
+        assert_eq!(said["files"], json!([{ "name": "a.md", "is_folder": false }]));
     }
 
     #[test]

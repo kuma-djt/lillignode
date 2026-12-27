@@ -924,8 +924,8 @@ pub struct Engine<B: AgentBackend> {
     /// Words to send an agent as its first message once it is ready, until when.
     first_sends: Vec<(AgentKey, String, std::time::Instant)>,
     /// Each start Lillignode has looked at for standing instructions: the
-    /// agent and its program's id for that start.
-    instructed: Vec<(AgentKey, crate::agent::AgentId)>,
+    /// agent, its program's id for that start, and what it is told first.
+    instructed: Vec<(AgentKey, crate::agent::AgentId, Option<String>)>,
 }
 
 impl<B: AgentBackend> Engine<B> {
@@ -4592,7 +4592,7 @@ impl<B: AgentBackend> Engine<B> {
         // Its standing instructions, already waiting, stay first.
         let kept =
             self.first_sends.iter().position(|(a, _, _)| *a == agent).map(|at| self.first_sends.remove(at).1);
-        let standing = self.ws.by_key(agent).and_then(|e| e.instructions()).map(str::to_string);
+        let standing = self.instructed.iter().rev().find(|t| t.0 == agent).and_then(|t| t.2.clone());
         let words = match (kept, standing) {
             (Some(kept), Some(i)) if kept.starts_with(&i) && !words.starts_with(&i) => {
                 format!("{i}\n\n{words}")
@@ -4631,31 +4631,38 @@ impl<B: AgentBackend> Engine<B> {
         }
     }
 
-    /// An agent with standing instructions that has just started a new
-    /// conversation gets them as its first message, before any first
-    /// message a saved setup gives it. One asked to continue a conversation
-    /// has had them already, and is not sent them again.
+    /// An agent that has just started a new conversation gets its project's
+    /// instructions and its own as its first message, before any first
+    /// message a saved setup gives it. A program Lillignode has no row for
+    /// gets only its own: it could be a shell, which would run the words.
+    /// One asked to continue a conversation has had them already, and is not
+    /// sent them again.
     fn tend_instructions(&mut self) {
         let mut due = Vec::new();
         for e in self.ws.entries() {
             let Some(id) = e.process().filter(|_| e.is_running()) else { continue };
-            if self.instructed.contains(&(e.key(), id)) {
+            if self.instructed.iter().any(|t| (t.0, t.1) == (e.key(), id)) {
                 continue;
             }
-            self.instructed.push((e.key(), id));
             // One given back still running was sent them when it first started, or has
             // them kept with it, in the first message it was not ready for.
             let words = if self.ws.gave_back(id) {
-                e.first_message()
+                e.first_message().map(str::to_string)
+            } else if e.begun() {
+                None
             } else {
-                e.instructions().filter(|_| !e.begun())
+                let known = self.save_in.as_deref().filter(|_| !e.row().command.is_empty());
+                let project = known.and_then(|s| crate::projects::instructions(Some(s), &e.saved.folder));
+                let all: Vec<_> = project.into_iter().chain(e.instructions().map(str::to_string)).collect();
+                (!all.is_empty()).then(|| all.join("\n\n"))
             };
+            self.instructed.push((e.key(), id, words.clone()));
             if let Some(words) = words {
-                due.push((e.key(), words.to_string()));
+                due.push((e.key(), words));
             }
         }
         let open: Vec<AgentKey> = self.ws.entries().iter().map(Entry::key).collect();
-        self.instructed.retain(|(a, _)| open.contains(a));
+        self.instructed.retain(|t| open.contains(&t.0));
         for (agent, words) in due {
             match self.first_sends.iter_mut().find(|(a, _, _)| *a == agent) {
                 Some((_, first, _)) => *first = format!("{words}\n\n{first}"),
@@ -7094,6 +7101,38 @@ mod tests {
         assert_eq!(got(&sent).len(), n);
         assert!(!e.first_waiting(a));
         let _ = std::fs::remove_dir_all(work);
+    }
+
+    /// What a project's agents are told goes before an agent's own words and before a message
+    /// given at once; a program that could be a shell is not told it.
+    #[test]
+    fn a_projects_instructions_go_first_and_only_to_an_agent_lillignode_knows() {
+        let base = std::env::temp_dir().join(format!("lillignode-told-{}", uuid::Uuid::new_v4().simple()));
+        std::fs::create_dir_all(&base).unwrap();
+        for (kind, command) in [(AgentKind::ClaudeCode, "claude"), (AgentKind::Program, "bash")] {
+            let fake = Fake::default();
+            let sent = fake.sent.clone();
+            let mut ws = Workspace::new(fake, Size { rows: 24, cols: 80 });
+            ws.start_new(command, Vec::new(), kind, base.clone()).unwrap();
+            let mut e = Engine::new(ws);
+            e.save_in(base.clone());
+            crate::projects::describe(&base, &base, "", "Use British spelling.").unwrap();
+            let a = key(&e, 0);
+            e.set_instructions(a, "Answer in French.").unwrap();
+            e.settle();
+            e.send_when_ready(a, "Build a recipe tracker".into());
+            e.ws.handle(AgentEvent::Output(AgentId(1), b"\x1b[?2004h\x1b]7501;state=idle\x1b\\> ".to_vec()));
+            e.settle();
+            std::thread::sleep(std::time::Duration::from_millis(400));
+            e.settle();
+            let typed: String = got(&sent).into_iter().map(|(_, s)| s).collect();
+            let at = |words: &str| typed.find(words);
+            let (project, own, first) = (at("British"), at("French"), at("recipe tracker"));
+            assert!(own.is_some() && own < first, "{typed:?}");
+            assert_eq!(project.is_some(), command == "claude", "{typed:?}");
+            assert!(project < own, "{typed:?}");
+        }
+        let _ = std::fs::remove_dir_all(base);
     }
 
     /// One given back still running had them when it first started; and one the person is typing into
