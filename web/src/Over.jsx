@@ -77,11 +77,12 @@ export function useStarts(source, show, sent) {
     const before = new Set(source.get().state.agents.map((a) => a.key)), answer = await source.start(token, what);
     return answer.outcome !== "sent" ? answer.words : (await started(before)) ? "" : answer.words;
   }, [source, started]);
-  // One more agent of a kind, in a project that has agents or had them, at that project's `path`.
-  const add = useCallback((path, token, kind) => {
-    const { state: s } = source.get(), beside = s.agents.filter((a) => a.folder_path === path && a.running).sort((a, b) => b.lead - a.lead)[0];
-    const { name, model } = member(kind, [], s);
-    return startIn(token, { ...(beside ? { beside: beside.key, helper: false } : { folder: path, join: true }), members: [{ kind, name, model }] });
+  // One more agent of a kind, in a project that has agents or had them, at that project's `path`: as a `helper`,
+  // where Adder gives one.
+  const add = useCallback((path, token, kind, helper) => {
+    const { state: s } = source.get(), beside = helper ? { key: helper.of } : s.agents.filter((a) => a.folder_path === path && a.running).sort((a, b) => b.lead - a.lead)[0];
+    const { name } = member(kind, [], s, helper && helper.name), model = helper ? helper.model : "";
+    return startIn(token, { ...(beside ? { beside: beside.key, helper: !!helper, ...(helper && { instructions: helper.instructions }) } : { folder: path, join: true }), members: [{ kind, name, model }] });
   }, [source, startIn]);
   return useMemo(() => ({ started, startIn, add }), [started, startIn, add]);
 }
@@ -139,7 +140,7 @@ export function Over({ layer, source, state, agents, lost, show, setOver, leave,
   if (layer.mods) return <Mods source={source} state={state} lost={lost} mods={mods} go={starts.startIn} close={leave} show={showMod} look={worn} wear={wear} />;
   if (layer.home) return <Home key={layer.n} source={source} state={state} lost={lost} open={openProject} add={starts.add} started={starts.started} back={state.agents.length ? leave : null} setUp={setUp} byPhone={state.phone && !ON_A_PHONE ? byPhone : null} />;
   if (layer.settings) return <Settings source={source} state={state} lost={lost} close={leave} off={turnOff} sides={sides} />;
-  if (layer.project) return <Project key={layer.project} path={layer.project} agents={agents.filter((a) => a.folder_path === layer.project)} source={source} lost={lost} open={show} add={starts.add} setUp={setUp} named={readNames} close={leave} />;
+  if (layer.project) return <Project key={layer.project} path={layer.project} talk={!!state.crew_talk} agents={agents.filter((a) => a.folder_path === layer.project)} source={source} lost={lost} open={show} add={starts.add} setUp={setUp} named={readNames} close={leave} />;
   if (layer.phone) return <Phone source={source} close={leave} />;
   return <Setup key={layer.kind} source={source} state={state} lost={lost} kind={layer.kind} open={show} close={leave} />;
 }

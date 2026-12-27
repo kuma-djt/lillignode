@@ -5,8 +5,8 @@
 //!       { "name": "Claude Code", "command": "claude", "kind": "claude-code",
 //!         "args": [], "folder": "C:/work/web" } ] } ] }
 //!
-//! A team holds each agent's program, kind, options and folder: no
-//! conversation. Started again, a team's agents start new conversations.
+//! A team holds each agent's program, kind, options and folder, whose helper
+//! it is and its instructions: no conversation. Started again, a team's agents start new conversations.
 //!
 //! The file is written whole and kept private, as the other files beside
 //! the workspace are. A file that is there and cannot be read is never
@@ -59,6 +59,12 @@ pub struct TeamAgent {
     #[serde(default)]
     pub args: Vec<String>,
     pub folder: PathBuf,
+    /// The agent of this team that it helps, by name; none: it is no helper.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub helper_of: Option<String>,
+    /// Its standing instructions.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instructions: Option<String>,
 }
 
 impl TeamAgent {
@@ -97,6 +103,16 @@ impl TeamAgent {
             return Some(format!(
                 "\"{}\" has a name, program or option longer than {LONGEST_TEXT} characters",
                 cut_name(&self.name)
+            ));
+        }
+        let told = self.instructions.iter().chain(&self.helper_of);
+        if told.clone().any(|t| t.chars().count() > crate::projects::INSTRUCTIONS_MAX) {
+            return Some(format!("the instructions of \"{}\" are too long", self.name.escape_debug()));
+        }
+        if told.clone().any(|t| t.chars().any(|c| hidden(c) && !"\n\t".contains(c))) {
+            return Some(format!(
+                "the instructions of \"{}\" hold a character that cannot be shown",
+                self.name.escape_debug()
             ));
         }
         let texts = [&self.name, &self.command].into_iter().chain(self.args.iter());
@@ -366,6 +382,8 @@ mod tests {
             kind: Some("program".into()),
             args: vec![],
             folder: full(folder),
+            helper_of: None,
+            instructions: None,
         }
     }
 

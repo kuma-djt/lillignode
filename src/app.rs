@@ -2801,6 +2801,7 @@ impl<B: AgentBackend> App<B> {
         beside: u64,
         members: &[(String, String)],
         helper: bool,
+        instructions: &str,
     ) -> (TypedOutcome, String) {
         if !self.config.page_can_start {
             return (
@@ -2816,7 +2817,7 @@ impl<B: AgentBackend> App<B> {
                     .to_string(),
             );
         }
-        match self.add_to_crew(beside, members, helper) {
+        match self.add_to_crew(beside, members, helper, instructions) {
             Ok(words) => {
                 self.said_from_page(&words);
                 (TypedOutcome::Sent, words)
@@ -2826,38 +2827,34 @@ impl<B: AgentBackend> App<B> {
     }
 
     /// Adds one agent to the crew of the agent numbered `beside`, in its
-    /// folder: one member, an agent Lillignode knows, by the name given. As a helper, it is marked as the helper of the crew's lead,
-    /// which must be in that folder. The lead does not change.
+    /// folder: one member, an agent Lillignode knows, by the name given. As a helper, it
+    /// is marked as the helper of the agent numbered `beside`, which may not be a helper itself. Any
+    /// `instructions` are kept with it, and are its first message. The lead does not change.
     pub fn add_to_crew(
         &mut self,
         beside: u64,
         members: &[(String, String)],
         helper: bool,
+        instructions: &str,
     ) -> Result<String, String> {
         let [(kind_name, name)] = members else {
             return Err("Add one agent at a time. Nothing was started.".to_string());
         };
-        let Some(folder) = self
-            .engine
-            .ws
-            .entries()
-            .iter()
-            .find(|e| e.key().number() == beside && e.is_running())
-            .map(|e| e.saved.folder.clone())
-        else {
+        let entries = self.engine.ws.entries();
+        let Some(parent) = entries.iter().find(|e| e.key().number() == beside && e.is_running()) else {
             return Err("That agent is no longer running. Nothing was started.".to_string());
         };
+        let (folder, parent_name) = (parent.saved.folder.clone(), parent.name());
+        let helps = parent.saved.other.get(crate::workspace::HELPER_OF).and_then(|v| v.as_str());
+        // One whose own parent is gone stands by itself, and may have a helper.
+        let helps = helps.filter(|of| entries.iter().any(|e| e.name() == *of && e.saved.folder == folder));
+        if let (true, Some(of)) = (helper, helps) {
+            return Err(format!(
+                "{parent_name} is a helper of {of}, and a helper has none of its own. Nothing was started."
+            ));
+        }
         // Its folder must pass the same check as a new crew's.
         check_crew_folder(&folder.to_string_lossy())?;
-        let lead = self
-            .engine
-            .ws
-            .lead_of(&folder)
-            .and_then(|k| self.engine.ws.by_key(k))
-            .map(|e| e.saved.name.clone());
-        if helper && lead.is_none() {
-            return Err("This crew has no lead to help. Add it as a crew member, or make one agent the lead first. Nothing was started.".to_string());
-        }
         let Some(known) = crate::guide::AGENTS.iter().find(|a| a.name == kind_name.as_str()) else {
             return Err(format!(
                 "\"{}\" is not an agent Lillignode knows. Nothing was started.",
@@ -2878,12 +2875,18 @@ impl<B: AgentBackend> App<B> {
             "codex" => "codex",
             _ => "program",
         };
+        if instructions.chars().count() > crate::workspace::INSTRUCTIONS_MAX {
+            let most = crate::workspace::INSTRUCTIONS_MAX;
+            return Err(format!("Instructions are at most {most} characters. Nothing was started."));
+        }
         let one = crate::teams::TeamAgent {
             name: name.to_string(),
             command: known.command.to_string(),
             kind: Some(kind.to_string()),
             args: self.launch_args(0, known.name)?,
             folder: folder.clone(),
+            helper_of: None,
+            instructions: None,
         };
         let done = self.engine.start_crew(std::slice::from_ref(&one));
         self.say_events();
@@ -2892,12 +2895,16 @@ impl<B: AgentBackend> App<B> {
             Some(Err(why)) => return Err(format!("{name} was not started: {why}. Nothing was started.")),
             None => return Err(format!("{name} was not started. Nothing was started.")),
         };
+        if !instructions.trim().is_empty() {
+            // Its length was checked above, and it is there: nothing else can refuse them.
+            let _ = self.engine.set_instructions(added, instructions);
+        }
         self.note_project(&folder);
         let label = self.engine.ws.by_key(added).map(|e| e.label()).unwrap_or_default();
-        if let (true, Some(lead)) = (helper, lead.as_deref()) {
-            self.engine.mark_helper(added, lead);
+        if helper {
+            self.engine.mark_helper(added, &parent_name);
             return Ok(format!(
-                "Added {label} to the crew in {}, as a helper of {lead}. In a new conversation.",
+                "Added {label} to the crew in {}, as a helper of {parent_name}. In a new conversation.",
                 crate::agent_settings::shown_path(&folder)
             ));
         }
@@ -2974,6 +2981,8 @@ impl<B: AgentBackend> App<B> {
                 kind: Some(kind.to_string()),
                 args,
                 folder: folder.clone(),
+                helper_of: None,
+                instructions: None,
             });
         }
         // Made only now, when nothing else stands in the way.
@@ -4865,6 +4874,11 @@ fn update_setup(folder: Option<&std::path::Path>, ask: &crate::page::SetupAsk) -
         return Err(format!("\"{lead}\" is not one of its agents, so it cannot lead"));
     };
     team.first_message = ask.first_message;
+    // A helper whose agent was taken out stays, as an agent of its own.
+    let names: Vec<String> = team.agents.iter().map(|a| a.name.clone()).collect();
+    for a in &mut team.agents {
+        a.helper_of.take_if(|of| !names.contains(of));
+    }
     let old = team.name.clone();
     team.name = new_name.clone();
     crate::teams::save(folder, team)?;
@@ -5573,6 +5587,8 @@ mod tests {
                     kind: Some("codex".into()),
                     args: vec![],
                     folder: here.clone(),
+                    helper_of: None,
+                    instructions: None,
                 },
                 crate::teams::TeamAgent {
                     name: "Claude Code".into(),
@@ -5580,6 +5596,8 @@ mod tests {
                     kind: Some("claude-code".into()),
                     args: vec![],
                     folder: folder.join("gone"),
+                    helper_of: None,
+                    instructions: None,
                 },
             ],
             lead: None,
@@ -5721,7 +5739,7 @@ mod tests {
         let beside =
             app.engine.ws.entries().iter().find(|e| e.saved.name == "picked").unwrap().key().number();
         let added = vec![("Claude Code".to_string(), "added".to_string())];
-        app.add_to_crew(beside, &added, false).unwrap();
+        app.add_to_crew(beside, &added, false, "").unwrap();
         assert_eq!(args_of(&app, "added"), Some(vec!["--model".to_string(), "haiku".to_string()]));
         let _ = std::fs::remove_dir_all(&base);
     }
@@ -5790,7 +5808,7 @@ mod tests {
         assert_eq!(lead_in(&app, &one).as_deref(), Some("planner"), "the project keeps its lead");
         // Added to a crew: the lead does not change.
         let scout = app.engine.ws.entries().iter().find(|e| e.name() == "scout").unwrap().key().number();
-        let (o, w) = app.add_to_crew_from_page(&run, scout, &m(&[("Codex", "aide")]), true);
+        let (o, w) = app.add_to_crew_from_page(&run, scout, &m(&[("Codex", "aide")]), true, "");
         assert_eq!(o, TypedOutcome::Sent, "{w}");
         check(&app, "an agent added to a crew");
         assert_eq!(lead_in(&app, &two).as_deref(), Some("scout"));
@@ -5853,6 +5871,8 @@ mod tests {
             kind: Some("claude-code".into()),
             args: Vec::new(),
             folder: std::fs::canonicalize(&here).map(|f| plain_path(&f)).unwrap(),
+            helper_of: None,
+            instructions: None,
         };
         let team =
             crate::teams::Team { name: "web".into(), agents: vec![a], lead: None, first_message: false };
@@ -6085,9 +6105,9 @@ mod tests {
         let saved = app.engine.ws.to_saved();
         assert_eq!(saved.other["leads"].as_array().map(Vec::len), Some(2), "{:?}", saved.other);
 
-        // Adding to that running crew: one agent, its own name, as a helper of the lead.
+        // Adding to that running crew: one agent, its own name, as a helper of the one it is added to.
         let add = |app: &mut App<_>, beside: u64, members: &[(String, String)], helper: bool| {
-            app.add_to_crew_from_page(&run, beside, members, helper)
+            app.add_to_crew_from_page(&run, beside, members, helper, if helper { "Advise." } else { "" })
         };
         // Beside the writer: its crew, in its folder.
         let writer = app.engine.ws.entries().iter().find(|e| e.name() == "writer").unwrap().key().number();
@@ -6101,12 +6121,22 @@ mod tests {
         assert_eq!(app.engine.ws.entries().len(), before, "nothing started");
         let (outcome, words) = add(&mut app, writer, &m(&[("Claude Code", "docs")]), true);
         assert_eq!(outcome, TypedOutcome::Sent, "{words}");
-        assert!(words.contains("as a helper of planner"), "{words}");
+        assert!(words.contains("as a helper of writer"), "{words}");
         let docs = app.engine.ws.entries().iter().find(|e| e.name() == "docs").unwrap();
         assert_eq!(
             docs.saved.other.get(crate::workspace::HELPER_OF).and_then(|v| v.as_str()),
-            Some("planner")
+            Some("writer")
         );
+        assert_eq!(docs.instructions(), Some("Advise."));
+        // A setup saved from them keeps both.
+        let kept = app.engine.team_of_open("x").agents.into_iter().find(|a| a.name == "docs").unwrap();
+        assert_eq!(
+            (kept.helper_of.as_deref(), kept.instructions.as_deref()),
+            (Some("writer"), Some("Advise."))
+        );
+        let docs = docs.key().number();
+        let (outcome, words) = add(&mut app, docs, &m(&[("Codex", "more")]), true);
+        assert!(outcome == TypedOutcome::Refused && words.contains("docs is a helper of writer"), "{words}");
         let docs_folder =
             &app.engine.ws.entries().iter().find(|e| e.name() == "docs").unwrap().saved.folder.clone();
         let lead = app.engine.ws.lead_of(docs_folder).and_then(|k| app.engine.ws.by_key(k)).map(|e| e.name());

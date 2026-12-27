@@ -28,6 +28,8 @@ function useRoom() {
     read(); view.addEventListener("resize", read); view.addEventListener("scroll", read);
     return () => { view.removeEventListener("resize", read); view.removeEventListener("scroll", read); };
   }, []);
+  // What is being typed in may have been where the keyboard now is.
+  useEffect(() => { if (room) document.activeElement?.scrollIntoView({ block: "nearest" }); }, [room]);
   return room;
 }
 
@@ -66,7 +68,7 @@ function Agents({ agents, cards, show, setOver, source, add, setUp }) {
   return (
     <section className="page" aria-label="Agents">
       <h1>Agents</h1>
-      {projects.map((p) => <section key={p.path} aria-label={p.name}><div className="whose"><h2><button type="button" onClick={() => setOver(projectOf(p.path))}>{p.name}<span aria-hidden="true">›</span></button></h2><Adder project={p.name} add={(token, kind) => add(p.path, token, kind)} source={source} setUp={setUp} /></div><ul>{p.rows.map((a) => (
+      {projects.map((p) => <section key={p.path} aria-label={p.name}><div className="whose"><h2><button type="button" onClick={() => setOver(projectOf(p.path))}>{p.name}<span aria-hidden="true">›</span></button></h2><Adder project={p.name} agents={p.all} add={(...what) => add(p.path, ...what)} source={source} setUp={setUp} /></div><ul>{p.rows.map((a) => (
         <li key={a.key} data-agent={a.name} className={isHelper(a, p.all) ? "helper" : ""}><Who agent={a} folder={wordsOf(a, cards[a.key] ? cards[a.key].length : 0)} onClick={() => show(a)} /></li>
       ))}</ul></section>)}
       <div className="acts"><button type="button" className="btn sec" onClick={() => setOver(setupOf())}>Set up</button><button type="button" className="btn sec" onClick={() => setOver(MODS)}>Mods</button><button type="button" className="btn sec" onClick={() => setOver(SETTINGS)}>Settings</button></div>
@@ -101,12 +103,12 @@ export function Small({ source }) {
   const close = useCallback((path, off) => { const { layout } = readLayout(), planShut = { ...layout.planShut, [path]: off }; keepLayout({ ...layout, planShut }); setShut(planShut); }, []);
   const go = (to) => { setOver(null); setTab(to); choose(null); };
   return (
-    <div className={"app small touch" + (own.id && " look-" + own.id)} style={room ? { height: room } : undefined}>
+    <div className={"app small touch" + (own.id && " look-" + own.id)} style={room ? { height: room, "--room": room + "px" } : undefined}>
       <main>
         <Bars state={state} agents={agents} lost={lost} off={off} layer={layer} show={show} setOver={setOver} mods={mods}
           draftActs={(m) => m.pane && m.on && <button type="button" className="btn sec" onClick={() => showMod(m.id)}>Show it</button>} />
         <Over layer={layer} source={source} state={state} agents={agents} lost={lost} show={show} setOver={setOver} leave={leave} starts={starts} readNames={readNames} turnOff={turnOff} mods={mods} showMod={showMod} worn={own.id} wear={wear} />
-        <div className="one" inert={!!layer}>
+        <div className="at-hand" inert={!!layer}>
           {state && !agent && !mod && <header className="top-bar"><button type="button" className="mark" aria-label="Home" onClick={() => setOver(HOME)}><Drawn className="logo" svg={MARK} />Lillignode</button><button type="button" className="btn sec" onClick={() => setOver(freshHome())}>New project</button></header>}
           {!state ? <p className="quiet page">Reading your workspace.</p>
             : agent ? <article className="pane"><Pane key={key} agent={agent} cards={cards[key]} canHand={hears} told={told[key]} wordsBack={unsent.back === key} setUp={setUp} screen={screens[key]} canType={!!state.typing && !lost} source={source} back={() => choose(null)} /></article>

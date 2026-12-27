@@ -7,7 +7,9 @@ export const Drawn = memo(({ svg, className }) => <span className={className} ar
 // How an agent stands, in a line. `waits` is how many of its cards wait for the user.
 export const wordsOf = (a, waits) => (stateOf(a) === "need" && a.needs ? "Needs you: " + a.needs : waits ? (waits === 1 ? "A card for you" : waits + " cards for you") : WORD[stateOf(a)]);
 
-export const isHelper = (a, all) => !!a.helper_of && all.some((x) => x !== a && x.name === a.helper_of && x.folder_path === a.folder_path);
+// The key of the agent this one helps, or null.
+export const helpedBy = (a, all) => { const one = a.helper_of && all.find((x) => x !== a && x.name === a.helper_of && x.folder_path === a.folder_path); return one ? one.key : null; };
+export const isHelper = (a, all) => helpedBy(a, all) !== null;
 
 // The agents by project, each lead first and each helper under the agent it helps.
 export function crews(agents) {

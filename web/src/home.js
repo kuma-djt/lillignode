@@ -78,9 +78,9 @@ export const nextName = (name) => { const [, base, n] = name.match(/^(.*?)(?:-(\
 
 const openNames = (state) => state.agents.map((a) => a.name.toLowerCase());
 let made = 0;
-// One more agent of a kind, under a name no other has.
-export function member(kind, crew, state) {
-  const base = (kindNamed(kind).command || kind).toLowerCase().replace(/[^a-z0-9]+/g, "-"), taken = [...openNames(state), ...crew.map((m) => m.name.toLowerCase())];
+// One more agent of a kind, under a name no other has: its program's, or the one `called`.
+export function member(kind, crew, state, called) {
+  const base = (called || kindNamed(kind).command || kind).toLowerCase().replace(/[^a-z0-9]+/g, "-"), taken = [...openNames(state), ...crew.map((m) => m.name.toLowerCase())];
   let name = base;
   while (taken.includes(name)) name = nextName(name);
   return { id: ++made, kind, name, model: "" };

@@ -1075,7 +1075,13 @@ fn main() -> ExitCode {
                     } else if started.members.is_empty() {
                         app.start_team_from_page(&started.run, &started.name, &started.shown, started.join)
                     } else if let Some(beside) = started.beside {
-                        app.add_to_crew_from_page(&started.run, beside, &started.members, started.helper)
+                        app.add_to_crew_from_page(
+                            &started.run,
+                            beside,
+                            &started.members,
+                            started.helper,
+                            &started.instructions,
+                        )
                     } else {
                         let place = if started.project.trim().is_empty() {
                             lillignode::app::Place::Folder {

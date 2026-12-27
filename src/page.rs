@@ -181,9 +181,11 @@ pub struct Started {
     pub models: Vec<String>,
     /// Adding to the running crew of the agent with this key (its folder),
     /// not starting a new one; with `helper`, the one member joins as a
-    /// helper of the crew's lead.
+    /// helper of that agent.
     pub beside: Option<u64>,
     pub helper: bool,
+    /// Standing instructions for that one member, kept with it. Empty for none.
+    pub instructions: String,
     /// The person chose to add these agents to the crew already running in
     /// that folder. Without it, a folder where a crew runs starts nothing.
     pub join: bool,
@@ -1439,6 +1441,8 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
                             "runs": a.runs(),
                             "folder": a.folder.file_name().map(|f| f.to_string_lossy().to_string()),
                             "folder_path": a.folder.display().to_string(),
+                            "helper_of": a.helper_of,
+                            "instructions": a.instructions,
                         })).collect::<Vec<_>>(),
                     })).collect::<Vec<_>>(),
                     "problem": null,
@@ -1654,6 +1658,8 @@ struct StartBody {
     #[serde(default)]
     helper: bool,
     #[serde(default)]
+    instructions: String,
+    #[serde(default)]
     join: bool,
     #[serde(default)]
     create: bool,
@@ -1813,6 +1819,7 @@ fn take_started(stream: &TcpStream, body: &[u8], starting: &Starting, token: &st
         beside: sent.beside,
         setup: sent.setup,
         helper: sent.helper,
+        instructions: sent.instructions,
         join: sent.join,
         create: sent.create,
         project: sent.project,
@@ -2126,7 +2133,7 @@ fn project_named(reader: &Reader, state: &Path, named: &str) -> Option<PathBuf> 
 }
 
 /// What the page's screen of one project sends, and nothing else: `open`
-/// reads it, `save` keeps its name and instructions.
+/// reads it, `save` keeps its name, its instructions and, if sent, its goal.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ProjectPageBody {
@@ -2137,9 +2144,11 @@ struct ProjectPageBody {
     name: String,
     #[serde(default)]
     instructions: String,
+    #[serde(default)]
+    goal: Option<String>,
 }
 
-/// One project: its name, what its agents are told first, and its files.
+/// One project: its name, its goal, what its agents are told first, and its files.
 fn take_project(
     stream: &TcpStream,
     body: &[u8],
@@ -2157,7 +2166,13 @@ fn take_project(
         return refuse(stream, "404 Not Found", "Lillignode knows no project in that folder.");
     };
     let answer = match sent.action.as_str() {
-        "save" => match crate::projects::describe(state, &folder, &sent.name, &sent.instructions) {
+        "save" => match crate::projects::describe(
+            state,
+            &folder,
+            &sent.name,
+            &sent.instructions,
+            sent.goal.as_deref(),
+        ) {
             Ok(()) => json!({ "outcome": "sent", "words": "Saved." }),
             Err(why) => json!({ "outcome": "refused", "words": why }),
         },
@@ -2170,6 +2185,7 @@ fn take_project(
             };
             json!({
                 "name": kept.and_then(|k| k.name.clone()),
+                "goal": kept.and_then(|k| k.goal.clone()),
                 "instructions": kept.and_then(|k| k.instructions.clone()),
                 "files": files.iter().map(|(n, dir)| json!({ "name": n, "is_folder": dir })).collect::<Vec<_>>(),
                 "more": more,
@@ -3043,11 +3059,12 @@ mod tests {
         assert!(file(&token, &shop, "a.md", &large).contains(r#""outcome":"sent""#));
         assert!(file(&token, &shop, "a.md", b"b").contains(r#""outcome":"refused""#));
         assert_eq!(std::fs::read(shop.join("a.md")).unwrap(), large);
-        let save = json!({ "token": token, "folder": shop, "action": "save", "name": "Tea", "instructions": "Be brief." });
+        let save = json!({ "token": token, "folder": shop, "action": "save", "name": "Tea", "goal": "Sell tea", "instructions": "Be brief." });
         assert!(ask("project-page", save).contains(r#""outcome":"sent""#));
         let open = ask("project-page", json!({ "token": token, "folder": shop, "action": "open" }));
         let said: Value = serde_json::from_str(open.split("\r\n\r\n").nth(1).unwrap()).unwrap();
         assert_eq!((&said["name"], &said["instructions"]), (&json!("Tea"), &json!("Be brief.")));
+        assert_eq!(said["goal"], "Sell tea");
         assert_eq!(said["files"], json!([{ "name": "a.md", "is_folder": false }]));
     }
 

@@ -167,7 +167,9 @@ function Panes({ source, touch }) {
   if (byId.has(at.agent)) working.current = byId.get(at.agent).folder_path;
   // What the handlers below read, so that they stay the same from one drawing to the next.
   const now = useRef(null);
-  now.current = { tree, layout, at: at.pane };
+  // Whether the plan is there to be read: not folded, and not under Home or another screen over the panes.
+  const planned = !layer && !strip && panes.some((p) => p.agent === PLAN);
+  now.current = { tree, layout, at: at.pane, planned };
 
   const shown = panes.map((p) => byId.get(p.agent)).filter(Boolean).map((a) => a.key).sort((a, b) => a - b).join();
   useEffect(() => { source.show(shown ? shown.split(",").map(Number) : []); }, [source, shown]);
@@ -214,10 +216,13 @@ function Panes({ source, touch }) {
   const fold = useCallback(() => change({ folded: !now.current.layout.folded }), [change]);
   const hide = useCallback((path, off) => { const { hidden = [] } = now.current.layout; change({ hidden: off ? [...hidden, path] : hidden.filter((p) => p !== path) }); }, [change]);
   const lift = useCallback(() => change({ top: !now.current.layout.top }), [change]);
+  // The list's button opens the plan, or folds it if it is there to be read.
   const plan = useCallback(() => {
     setOver(null);
-    change({ tree: withPlan(now.current.tree) });
+    const { tree: t, planned } = now.current;
+    change({ tree: held(t, { agent: PLAN }) ? t : withPlan(t), planFolded: planned });
   }, [change]);
+  const closePlan = useCallback(() => change({ tree: withPlan(now.current.tree) }), [change]);
   const foldPlan = useCallback(() => change({ planFolded: !now.current.layout.planFolded }), [change]);
   const shutPlan = useCallback((path, off) => { const next = { ...now.current.layout, planShut: { ...now.current.layout.planShut, [path]: off } }; keepLayout(next); setLayout(next); }, []);
   // What stands over the panes, and the way out of it: the keyboard goes back to the button that opened it.
@@ -374,7 +379,7 @@ function Panes({ source, touch }) {
       onDragStart={(e) => { const what = dragged(e.active.id); if (what.project) lanes.current = lanesOf(layout.top ? 0 : 1); setDrag(what); }} onDragOver={(e) => go(e.over ? e.over.id : null)}
       onDragEnd={(e) => drop(e, e.over && e.over.id)} onDragCancel={(e) => drop(e, null)}>
       <div className={"app" + (layout.folded ? " folded" : "") + (layout.top ? " top" : "") + (layout.locked ? " locked" : "") + (own.id && " look-" + own.id) + (touch ? " touch" : "")}>
-        <Rail source={source} agents={drag && drag.project && to ? inOrder(agents, movedTo(agents, layout.order, drag.project, projectIn(to))) : agents} hidden={layout.hidden || NONE} hide={hide} taken={project ? drag.project : null} cards={cards} layer={layer} goHome={goHome} fresh={newProject} setUp={setUp} settings={settings} openMods={openMods} openProject={openProject} add={starts.add} locked={!!layout.locked} lock={lock} front={layer ? null : at.agent} shown={shown} choose={choose} folded={layout.folded} fold={fold} top={layout.top} plan={plan} planned={panes.some((p) => p.agent === PLAN)} waits={needing(steps)} />
+        <Rail source={source} agents={drag && drag.project && to ? inOrder(agents, movedTo(agents, layout.order, drag.project, projectIn(to))) : agents} hidden={layout.hidden || NONE} hide={hide} taken={project ? drag.project : null} cards={cards} layer={layer} goHome={goHome} fresh={newProject} setUp={setUp} settings={settings} openMods={openMods} openProject={openProject} add={starts.add} locked={!!layout.locked} lock={lock} front={layer ? null : at.agent} shown={shown} choose={choose} folded={layout.folded} fold={fold} top={layout.top} plan={plan} planned={planned} waits={needing(steps)} />
         <main>
           <Bars state={state} agents={agents} lost={lostAt !== null} off={off} layer={layer} show={show} setOver={lay} mods={mods}
             draftActs={() => <button type="button" className="btn sec" onClick={lock}>{layout.locked ? "Unlock the layout" : "Lock the layout"}</button>} />
@@ -390,7 +395,7 @@ function Panes({ source, touch }) {
                 return (
                   <Held key={pane} pane={pane} box={box} front={pane === at.pane} keep={keep} focus={focus} locked={layout.locked}>
                     {(handle) => state && <Plan state={state} agents={agents} plan={steps} front={working.current} hidden={layout.hidden || NONE} shut={layout.planShut || NOTHING} close={shutPlan} beside={beside} choose={show} hand={source.hand} handle={handle} lost={lostAt !== null} folded={strip} fold={foldPlan}
-                      tools={<><Tool label="Fold the plan" d="M4 8h8" onClick={foldPlan} /><Tool label="Close the plan" d="M4 4l8 8M12 4l-8 8" onClick={plan} /></>} />}
+                      tools={<><Tool label="Fold the plan" d="M4 8h8" onClick={foldPlan} /><Tool label="Close the plan" d="M4 4l8 8M12 4l-8 8" onClick={closePlan} /></>} />}
                   </Held>
                 );
               }

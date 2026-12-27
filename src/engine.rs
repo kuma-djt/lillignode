@@ -619,16 +619,17 @@ struct Crew {
     /// Each project's members at the last look: key number and how a line
     /// names it. None before the first look.
     members: Option<std::collections::HashMap<std::path::PathBuf, Vec<(u64, String)>>>,
-    /// Each project's goal: the person's first words to it, as the projects
-    /// record keeps them. None: the record has none.
+    /// Each project's goal, as the projects record keeps it. None: the
+    /// record has none.
     goals: std::collections::HashMap<std::path::PathBuf, Option<String>>,
+    /// Each project's instructions, the same way.
+    told: std::collections::HashMap<std::path::PathBuf, Option<String>>,
+    /// When the projects record had last been written, at the last look.
+    record_at: Option<std::time::SystemTime>,
     /// Agents not briefed at start that have since been told their goal and
     /// crew, in the first crew message typed to them.
     briefed: std::collections::HashSet<u64>,
 }
-
-/// The longest goal kept: the first words the person sent a project.
-const GOAL_MAX: usize = 600;
 
 /// How long a note may wait for its agent to be free before it is held for
 /// that agent's next message instead.
@@ -707,6 +708,16 @@ const WATCH_FOR: std::time::Duration = std::time::Duration::from_secs(4 * 3600);
 /// How long a receiver must have been free before its hand-off counts as
 /// finished: a card it raised as its last act is taken in by then.
 const FINISHED_AFTER: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// What a helper is for, for the agents it works with: the start of its
+/// instructions, on one line.
+fn gist(words: &str) -> String {
+    let line = words.split_whitespace().collect::<Vec<_>>().join(" ");
+    match line.char_indices().nth(160) {
+        Some((at, _)) => format!("{}…", &line[..at]),
+        None => line,
+    }
+}
 
 /// A name from a card, made safe to put in a line: no control, format or
 /// direction characters, short. Only ever an open agent's own label (see
@@ -1068,6 +1079,8 @@ impl<B: AgentBackend> Engine<B> {
             talks: std::collections::HashMap::new(),
             members: None,
             goals: std::collections::HashMap::new(),
+            told: std::collections::HashMap::new(),
+            record_at: None,
             briefed: std::collections::HashSet::new(),
         });
     }
@@ -1094,7 +1107,11 @@ impl<B: AgentBackend> Engine<B> {
                 .other
                 .get(crate::workspace::HELPER_OF)
                 .and_then(|v| v.as_str())
-                .map(|p| format!(", a helper of {}", note_name(p)))
+                .map(|p| {
+                    let does =
+                        e.instructions().map(|w| format!(", told: \"{}\"", gist(w))).unwrap_or_default();
+                    format!(", a helper of {}{does}", note_name(p))
+                })
                 .unwrap_or_default();
             now.entry(e.saved.folder.clone())
                 .or_default()
@@ -1138,7 +1155,7 @@ impl<B: AgentBackend> Engine<B> {
     }
 
     /// The person's first words to a project are its goal, kept in the
-    /// projects record; later words do not change it.
+    /// projects record; later words do not change it, its page does.
     fn note_goal(&mut self, agent: AgentKey, words: &str) {
         if self.crew.is_none() || self.handing {
             return;
@@ -1147,7 +1164,7 @@ impl<B: AgentBackend> Engine<B> {
         if self.goal_of(&folder).is_some() {
             return;
         }
-        let goal: String = words.trim().chars().take(GOAL_MAX).collect();
+        let goal: String = words.trim().chars().take(crate::projects::GOAL_MAX).collect();
         // A slash command is the agent's own command, not what the project is for.
         if goal.is_empty() || goal.starts_with('/') {
             return;
@@ -1156,8 +1173,12 @@ impl<B: AgentBackend> Engine<B> {
         if let Some(crew) = self.crew.as_mut() {
             crew.goals.insert(folder.clone(), Some(goal.clone()));
         }
-        // The project's other agents started before these words: told the goal (held for
-        // them). One not briefed yet hears it in its brief, so not twice.
+        self.tell_goal(&folder, Some(agent), &format!("The person set this project's goal: \"{goal}\""));
+    }
+
+    /// Tells a project's agents about its goal, but for the one it came
+    /// from. One not briefed yet hears it in its brief, so not twice.
+    fn tell_goal(&mut self, folder: &std::path::Path, but: Option<AgentKey>, line: &str) {
         let briefed = |e: &Entry| {
             e.kind() == AgentKind::ClaudeCode
                 || self.crew.as_ref().is_some_and(|c| c.briefed.contains(&e.key().number()))
@@ -1166,11 +1187,60 @@ impl<B: AgentBackend> Engine<B> {
             .ws
             .entries()
             .iter()
-            .filter(|e| e.saved.folder == folder && e.key() != agent && briefed(e))
+            .filter(|e| e.saved.folder == folder && Some(e.key()) != but && briefed(e))
             .map(|e| e.key().number())
             .collect();
         for other in others {
-            self.crew_note(other, &format!("The person set this project's goal: \"{goal}\""));
+            self.crew_note(other, line);
+        }
+    }
+
+    /// The projects record is read again once it has been written, as the
+    /// page does. A goal or instructions the person changed there go to the
+    /// project's running agents, held for their next message.
+    fn tend_projects(&mut self) {
+        let folders: std::collections::BTreeSet<_> =
+            self.ws.entries().iter().map(|e| e.saved.folder.clone()).collect();
+        let (Some(state), Some(crew)) = (self.state_folder(), self.crew.as_mut()) else { return };
+        let written = std::fs::metadata(state.join(crate::projects::FILE)).and_then(|m| m.modified()).ok();
+        if written == crew.record_at && folders.iter().all(|f| crew.told.contains_key(f)) {
+            return;
+        }
+        crew.record_at = written;
+        let known = crate::projects::read(Some(&state));
+        let mut changed = Vec::new();
+        for folder in folders {
+            let kept = known.iter().find(|k| crate::projects::same(&k.folder, &folder));
+            let goal = kept.and_then(|k| k.goal.clone());
+            let told = kept.and_then(|k| k.instructions.clone());
+            // A project seen for the first time has changed nothing.
+            let new = |was: Option<Option<String>>, now: &Option<String>, what: &str| {
+                was.filter(|was| was != now).map(|_| match now {
+                    Some(words) => format!("The person changed this project's {what}: \"{words}\""),
+                    None => format!("The person took away this project's {what}."),
+                })
+            };
+            let goal = new(crew.goals.insert(folder.clone(), goal.clone()), &goal, "goal");
+            let told = new(crew.told.insert(folder.clone(), told.clone()), &told, "instructions");
+            changed.push((folder, goal, told));
+        }
+        for (folder, goal, told) in changed {
+            if let Some(line) = goal {
+                self.tell_goal(&folder, None, &line);
+            }
+            let Some(line) = told else { continue };
+            // One not looked at since it started gets them as its first message.
+            let running: Vec<u64> = self
+                .ws
+                .entries()
+                .iter()
+                .filter(|e| e.saved.folder == folder && e.is_running() && !e.row().command.is_empty())
+                .filter(|e| self.instructed.iter().any(|t| (t.0, Some(t.1)) == (e.key(), e.process())))
+                .map(|e| e.key().number())
+                .collect();
+            for agent in running {
+                self.crew_note(agent, &line);
+            }
         }
     }
 
@@ -2284,7 +2354,14 @@ impl<B: AgentBackend> Engine<B> {
                 }
             }
             Some(crate::connector::Talking {
-                seats: copy.agents.iter().map(|a| (a.folder_shown.clone(), a.helper_of.clone())).collect(),
+                seats: copy
+                    .agents
+                    .iter()
+                    .map(|a| {
+                        let does = a.helper_of.as_ref().and(a.instructions.as_deref()).map(gist);
+                        (a.folder_shown.clone(), a.helper_of.clone(), does)
+                    })
+                    .collect(),
                 goals,
             })
         } else {
@@ -2593,6 +2670,8 @@ impl<B: AgentBackend> Engine<B> {
                         kind: Some(word.into()),
                         args,
                         folder: folder.clone(),
+                        helper_of: None,
+                        instructions: None,
                     });
                 }
                 if self.started_from_cards + agents.len() > MOST_FROM_CARDS {
@@ -3277,6 +3356,7 @@ impl<B: AgentBackend> Engine<B> {
         self.consult_helper(SystemTime::now(), std::time::Instant::now());
         self.tend_lead(SystemTime::now(), std::time::Instant::now());
         self.tend_handoffs(SystemTime::now(), std::time::Instant::now());
+        self.tend_projects();
         self.tend_crew();
         self.tend_notes(std::time::Instant::now());
         self.read_models();
@@ -3824,6 +3904,13 @@ impl<B: AgentBackend> Engine<B> {
                 ),
                 args: e.saved.args.clone(),
                 folder: e.saved.folder.clone(),
+                helper_of: e
+                    .saved
+                    .other
+                    .get(crate::workspace::HELPER_OF)
+                    .and_then(|v| v.as_str())
+                    .map(str::to_string),
+                instructions: e.instructions().map(str::to_string),
             })
             .collect();
         Team { name: name.to_string(), agents, lead: None, first_message: false }
@@ -3897,6 +3984,7 @@ impl<B: AgentBackend> Engine<B> {
 
     pub fn start_team(&mut self, team: &Team, front: bool) -> TeamStarted {
         let mut out = TeamStarted::default();
+        let mut helpers = Vec::new();
         let open = self.already_open(team);
         for (agent, open) in team.agents.iter().zip(open) {
             if open {
@@ -3910,6 +3998,7 @@ impl<B: AgentBackend> Engine<B> {
             let kind = AgentKind::of_saved(agent.kind.as_deref(), &agent.command);
             let name =
                 if agent.name.trim().is_empty() { kind.name(&agent.command) } else { agent.name.clone() };
+            let before: Vec<AgentKey> = self.ws.entries().iter().map(Entry::key).collect();
             match self.ws.start_placed_as(
                 &name,
                 &agent.command,
@@ -3918,8 +4007,24 @@ impl<B: AgentBackend> Engine<B> {
                 agent.folder.clone(),
                 front,
             ) {
-                Ok(()) => out.started.push(agent.label()),
+                Ok(()) => {
+                    out.started.push(agent.label());
+                    let added = self.ws.entries().iter().map(Entry::key).find(|k| !before.contains(k));
+                    let Some(added) = added else { continue };
+                    if let Some(words) = &agent.instructions {
+                        let _ = self.ws.set_instructions(added, words);
+                    }
+                    helpers.extend(agent.helper_of.clone().map(|of| (added, of)));
+                }
                 Err(why) => out.not_started.push((agent.label(), why.to_string())),
+            }
+        }
+        // Once all are there: a helper may be saved before the agent it helps.
+        for (helper, of) in helpers {
+            let there = |k: AgentKey| self.ws.by_key(k).map(|e| e.saved.folder.clone());
+            let folder = there(helper);
+            if self.ws.entries().iter().any(|e| e.name() == of && Some(&e.saved.folder) == folder.as_ref()) {
+                self.ws.set_helper_of(helper, Some(&of));
             }
         }
         // The setup's lead leads its crew, where it is running there and its folder has no
@@ -6314,6 +6419,8 @@ mod tests {
                 kind: Some("program".into()),
                 args: Vec::new(),
                 folder: folder.clone(),
+                helper_of: None,
+                instructions: None,
             }],
             lead: Some(agent.into()),
             first_message: false,
@@ -7116,7 +7223,7 @@ mod tests {
             ws.start_new(command, Vec::new(), kind, base.clone()).unwrap();
             let mut e = Engine::new(ws);
             e.save_in(base.clone());
-            crate::projects::describe(&base, &base, "", "Use British spelling.").unwrap();
+            crate::projects::describe(&base, &base, "", "Use British spelling.", None).unwrap();
             let a = key(&e, 0);
             e.set_instructions(a, "Answer in French.").unwrap();
             e.settle();
@@ -8776,6 +8883,67 @@ mod crew_tests {
         assert_eq!(to_cc.matches("Build a recipe tracker").count(), 1, "{to_cc}");
         assert!(!to_cc.contains("Now add search"), "{to_cc}");
         assert!(typed_to(&sent, 2).is_empty(), "b hears it in its brief");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// The goal is not for good: one written on the project's page replaces
+    /// it, and the running agents hear of it, once, with the instructions
+    /// changed there. A record written with nothing new in it tells nobody.
+    #[test]
+    fn a_goal_and_instructions_changed_on_the_page_reach_the_running_agents_once() {
+        let (mut e, sent, root) = crew_of(&["a"], Some(Bounds::default()));
+        let work = root.join("work");
+        e.start_new("cc", Vec::new(), AgentKind::ClaudeCode, work.clone()).unwrap();
+        e.ws.handle(AgentEvent::Output(AgentId(2), b"\x1b]7501;state=idle\x1b\\".to_vec()));
+        e.settle();
+        let cc = e.ws.entries()[1].key();
+        let _ = e.type_from_page(cc, "Hi there".into(), vec![], false).unwrap();
+        e.settle();
+        assert_eq!(e.goal_of(&work).as_deref(), Some("Hi there"));
+        let describe = |goal, told| {
+            std::thread::sleep(std::time::Duration::from_millis(20)); // a file's time has its own steps
+            crate::projects::describe(&root, &work, "", told, goal).unwrap();
+        };
+        describe(Some("Sell tea"), "Be brief.");
+        e.settle();
+        describe(None, "Be brief.");
+        e.settle();
+        assert_eq!(e.goal_of(&work).as_deref(), Some("Sell tea"));
+        let _ = e.type_from_page(cc, "Go on".into(), vec![], false).unwrap();
+        e.tend_notes(Instant::now());
+        let to_cc = typed_to(&sent, 2).join("\n");
+        assert_eq!(to_cc.matches("project's goal: \"Sell tea\"").count(), 1, "{to_cc}");
+        assert_eq!(to_cc.matches("project's instructions: \"Be brief.\"").count(), 1, "{to_cc}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A setup starts its helpers as helpers, of the agents they were saved
+    /// under, with their instructions; in whatever order they were saved.
+    #[test]
+    fn a_setup_keeps_whose_helper_an_agent_is_and_what_it_is_told() {
+        let (mut e, _, root) = crew_of(&[], Some(Bounds::default()));
+        let one = |name: &str, of: Option<&str>, told: Option<&str>| crate::teams::TeamAgent {
+            name: name.into(),
+            command: "claude".into(),
+            kind: Some("claude-code".into()),
+            args: vec![],
+            folder: root.join("work"),
+            helper_of: of.map(str::to_string),
+            instructions: told.map(str::to_string),
+        };
+        let agents = vec![
+            one("advisor", Some("main"), Some("Advise.")),
+            one("main", None, None),
+            one("lost", Some("gone"), None),
+        ];
+        let team = Team { name: "x".into(), agents, lead: Some("main".into()), first_message: false };
+        assert_eq!(e.start_team(&team, false).started.len(), 3);
+        let of = |name| {
+            let entry = e.ws.by_key(key_of(&e, name)).unwrap();
+            entry.saved.other.get(crate::workspace::HELPER_OF).and_then(|v| v.as_str()).map(str::to_string)
+        };
+        assert_eq!((of("advisor").as_deref(), of("main"), of("lost")), (Some("main"), None, None));
+        assert_eq!(e.team_of_open("x").agents[0], team.agents[0], "saved again, it is the same");
         let _ = std::fs::remove_dir_all(root);
     }
 
