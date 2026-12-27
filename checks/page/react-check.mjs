@@ -1401,13 +1401,14 @@ const checks = {
   async popup() {
     const folder = at("state", "mods", "popper"); mkdirSync(folder, { recursive: true });
     writeFileSync(join(folder, "mod.json"), JSON.stringify({ name: "Popper", reads: ["agents"], asks: ["open"], layout: { row: ["pane", "agent"], shares: [0.6, 0.4] } }));
-    writeFileSync(join(folder, "mod.js"), `lillignode.on((s) => document.getElementById("mod").replaceChildren(...s.agents.map((a) => lillignode.el("button", { onclick: () => lillignode.open(a.key, { beside: true }) }, a.name))));`);
+    // A button is made once: one made again at every change can be gone between being found and being pressed.
+    writeFileSync(join(folder, "mod.js"), `const made = new Set(); lillignode.on((s) => { for (const a of s.agents) if (!made.has(a.key)) { made.add(a.key); document.getElementById("mod").append(lillignode.el("button", { onclick: () => lillignode.open(a.key, { beside: true }) }, a.name)); } });`);
     const p = await open(undefined, null, 1); await ready(p); await p.click('.foot [aria-label="Mods"]'); await p.locator('[data-mod="popper"] [role=switch]').click(); await p.click("text=Turn it on"); await p.click("text=Done");
     const inside = p.frameLocator(".mod iframe").locator("#mod button"); await inside.first().waitFor(); const names = await inside.allInnerTexts();
     // The agents' panes from the top, by name, and whether they stand under each other, about as high as each other.
     const stand = async () => { const all = await p.locator(".area article:has(.message)").evaluateAll((l) => l.map((x) => { const r = x.getBoundingClientRect(); return { name: x.querySelector("h1").innerText, x: r.x, y: r.y, h: r.height }; }).sort((a, b) => a.y - b.y)); return { names: all.map((x) => x.name), even: all.every((x) => near(x.x, all[0].x, 4) && near(x.h, all[0].h, 12)) }; };
     // Pressed until it stands in front: a mod may ask once a second, and a press for one that has a pane adds none.
-    const go = async (name) => { await until(async () => { await press(p, inside.nth(names.indexOf(name))); return await p.locator(".pane.front h1").innerText() === name; }); await settled(p); return stand(); };
+    const go = async (name) => { await until(async () => { await press(p, inside.and(p.frameLocator(".mod iframe").getByRole("button", { name, exact: true }))); return await p.locator(".pane.front h1").innerText() === name; }); await settled(p); return stand(); };
     await p.setViewportSize({ width: 1280, height: 500 }); const seen = [await stand()], [a] = seen[0].names, [b, c, d, e] = names.filter((n) => n !== a);
     for (const n of [b, c]) seen.push(await go(n));
     await p.setViewportSize({ width: 1280, height: 800 }); for (const n of [d, e, a]) seen.push(await go(n));
