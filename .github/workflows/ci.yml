@@ -1,5 +1,5 @@
 # Builds Lillignode, runs its unit tests and the lint, on Windows, Linux
-# and macOS on every push. The format check runs once, on Linux.
+# and macOS on every push to any branch but main. The format check runs once, on Linux.
 #
 # On every system it also runs the end-to-end check, which drives the real
 # program against the stand-in agent. On Windows that check needs
@@ -19,8 +19,11 @@
 
 name: CI
 
+# Not on main: a commit goes there only once it is green on its own branch, and running the same checks
+# on it again would keep the work branch from following, and take the Macs the release needs.
 on:
   push:
+    branches-ignore: [main]
 
 permissions:
   contents: read
