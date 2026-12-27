@@ -152,9 +152,21 @@ h1+.tools,.state+.tools{margin-left:auto}
 .plan section+section{margin-top:var(--s2)}
 .plan h2{display:flex;justify-content:space-between;gap:var(--s4);margin:0 0 var(--s4);padding:0;font:600 var(--t-md)/var(--lh-md) var(--ui)}
 .far{flex:none;color:var(--muted);font-weight:400;font-variant-numeric:tabular-nums}
-.plan ol{display:grid;gap:var(--s4);margin:0;padding:0;list-style:none}
+.plan ol{--gap:var(--s4);display:grid;gap:var(--gap);margin:0;padding:0;list-style:none}
 .step{display:grid;grid-template-columns:20px minmax(0,1fr);gap:var(--s4);position:relative}
-.step .node{margin:0}
+.step .node,.stop .node{margin:0}
+.lands{display:flex;align-self:start}
+/* The way through the plan: a line from each step to the next and on to the end, drawn solid from the top as the
+   steps are finished. */
+.step::before,.step::after,.stop::before,.stop::after{content:"";position:absolute;left:9px;top:25px;bottom:calc(1px - var(--gap));width:2px;border-radius:1px;background:var(--line2)}
+.step::after,.stop::after{background:var(--dim);transform:scaleY(0);transform-origin:top;transition:transform var(--d-settle) var(--ease)}
+.passed::after{transform:none}
+.flag{display:grid;place-items:center;width:20px;height:20px;flex:none;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--dim);color:var(--text)}
+.flag.there{background:var(--text);color:var(--ground)}
+.end{display:grid;grid-template-columns:20px minmax(0,1fr);gap:var(--s4);margin:0 calc(-1*var(--s4)) calc(-1*var(--s4));padding:0 var(--s4) var(--s4);border-radius:0 0 var(--r-md) var(--r-md);background:linear-gradient(var(--surface-2),var(--surface-2)),var(--ground)}
+/* What was asked stays in view while its steps are scrolled under it. */
+.end:has(.goal){position:sticky;bottom:calc(-1*var(--s4));z-index:1;padding-top:2px;box-shadow:0 -10px 10px -8px var(--ground)}
+.goal{font-weight:600;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .step .badge{background:var(--surface-2)}
 .step .what{display:flex;justify-content:space-between;gap:var(--s4)}
 .step.idle .what,.step.dropped .what{color:var(--muted)}
@@ -174,13 +186,17 @@ h1+.tools,.state+.tools{margin-left:auto}
 .pane:has(>.strip){container-type:size}
 .pane>.strip{display:flex;flex-direction:column;align-items:center;gap:var(--s2);flex:1;min-height:0;height:auto;padding:var(--s3) 0}
 .signs{display:flex;flex-direction:column;align-items:center;gap:var(--s3);flex:1;min-width:0;min-height:0;width:calc(100% - 8px);padding:var(--s2);overflow:hidden;border-radius:var(--r-md)}
-.signs>span{display:flex;flex-direction:column;gap:var(--s3);padding-top:var(--s3);border-top:1px solid var(--line)}
+.signs>span{--gap:var(--s3);display:flex;flex-direction:column;gap:var(--gap);padding-top:var(--s3);border-top:1px solid var(--line)}
+.stop{position:relative}
+.stop::before,.stop::after{top:21px}
 .signs b{font-weight:600;font-variant-numeric:tabular-nums}
-.signs .count,.pinged i{min-width:15px;padding:0 4px;border-radius:8px;background:var(--orange);color:var(--ground);font:600 10px/15px var(--ui);text-align:center}
+.signs .count,.pinged i,.count-of i{min-width:15px;padding:0 4px;border-radius:8px;background:var(--orange);color:var(--ground);font:600 10px/15px var(--ui);text-align:center}
 .signs:hover{background:var(--hover)}
 @container (min-aspect-ratio:1){
   .strip,.signs,.signs>span{flex-direction:row!important}
   .signs>span{padding:0 0 0 var(--s3);border:0;border-left:1px solid var(--line)}
+  .stop::before,.stop::after{left:21px;top:9px;right:calc(1px - var(--gap));bottom:auto;width:auto;height:2px}
+  .stop:not(.passed)::after{transform:scaleX(0)}
 }
 .pinged{position:relative;display:flex}
 .pinged i{position:absolute;left:9px;top:-7px}

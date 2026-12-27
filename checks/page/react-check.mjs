@@ -597,6 +597,29 @@ const checks = {
     await p.click('[aria-label="Move the agents to the top"]'); await each("top"); await p.context().close();
     return [got.side.high <= 52 && ["side", "folded", "top"].every((n) => !got[n].cut && got[n].tips === 7), JSON.stringify(got)];
   },
+  // The plan reads as a way to an end: a line from each step to the next, solid only past the finished ones, up to what
+  // was asked, which stays in view while the steps are scrolled. It says what comes next and how much is left.
+  async path() {
+    const asked = "Tides on every page.", look = async (states) => {
+      const p = await open({ width: 1280, height: 420 }, (q) => q.addInitScript(([goal, all]) => {
+        const read = JSON.parse;
+        JSON.parse = (t) => {
+          const v = read(t), a = v && v.state && v.state.agents && v.state.agents.find((x) => x.name === "planner"); if (!a) return v;
+          v.state.agents = [a]; if (v.state.handoffs) v.state.handoffs.cards = []; a.lead = true; a.asked = [{ words: goal, at: 1 }]; v.state.plans = [{ folder_path: a.folder_path, by: a.label, at: 2, steps: all.map((state, i) => ({ words: "Step " + i, state, record: null, handed: [] })) }]; return v;
+        };
+      }, [asked, states]));
+      await ready(p); await p.waitForSelector(".goal"); await settled(p);
+      const got = await p.locator(".plan section:has(.goal)").evaluate((s) => {
+        const steps = [...s.querySelectorAll(".step[data-step=done],.step[data-step=idle]")], y = (e) => e.getBoundingClientRect(), view = y(s.closest(".plan")), end = y(s.querySelector(".end"));
+        const solid = steps.map((e) => getComputedStyle(e, "::after").transform).map((t) => t === "none" || t === "matrix(1, 0, 0, 1, 0, 0)");
+        const gaps = steps.slice(1).map((e, i) => y(e.querySelector(".node")).top - (y(steps[i]).top + parseFloat(getComputedStyle(steps[i], "::before").top) + parseFloat(getComputedStyle(steps[i], "::before").height)));
+        return { solid, gaps, last: s.querySelector("ol").lastElementChild.className, end: s.querySelector(".end").innerText.split("\n").filter(Boolean), next: [...s.querySelectorAll(".doing")].map((e) => e.closest(".step").querySelector(".what span").textContent + " " + e.textContent).join(), there: !!s.querySelector(".flag.there"), far: s.scrollHeight > view.height, inView: end.top >= view.top && end.bottom <= view.bottom + 17 };
+      });
+      await shot(p, "path-" + states.filter((s) => s === "open").length); await p.context().close(); return got;
+    };
+    const some = await look(["done", "done", "open", "open", "open", "open", "open", "open", "open"]), all = await look(["done", "done"]);
+    return [some.solid.join() === "true,true" + ",false".repeat(7) && some.gaps.every((g) => g >= 0 && g < 6) && some.last === "end" && some.end.join("|") === asked + "|7 steps to go" && some.next === "Step 2 Next" && !some.there && some.far && some.inView && all.end.at(-1) === "Every step is done" && all.there, JSON.stringify({ some, all })];
+  },
   // A press is felt: a button goes down at once, the answer pressed keeps its look until it is heard, and what was sent
   // is seen to leave, once it was sent and not before. With reduced motion nothing flies, and Send still says it went.
   async felt() {
