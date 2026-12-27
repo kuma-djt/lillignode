@@ -855,7 +855,7 @@ const checks = {
     await settled(p); await shot(p, "home-started");
     const made = await p.locator('section[aria-label="tide-table-2"] [data-agent]').evaluateAll((l) => l.map((e) => e.dataset.agent + (e.querySelector(".cap") ? " leads" : "")).join());
     await p.context().close();
-    return [/^Enter starts it\. Your agents run on this computer/.test(first[0]) && first[1] && free[1] && kinds.join() === "Claude Code,Codex,Grok Build: Set up,Pi: Set up,Antigravity: Set up,OpenCode: Set up,Copilot CLI: Set up,Qwen Code: Set up,Kimi Code: Set up" && /^Codex is not signed in/.test(held[0]) && held[1] && early === 0 && asked.length === 1 && shows === "claude" && made === "claude leads,codex",
+    return [first[0] === "" && first[1] && free[1] && kinds.join() === "Claude Code,Codex,Grok Build: Set up,Pi: Set up,Antigravity: Set up,OpenCode: Set up,Copilot CLI: Set up,Qwen Code: Set up,Kimi Code: Set up" && /^Codex is not signed in/.test(held[0]) && held[1] && early === 0 && asked.length === 1 && shows === "claude" && made === "claude leads,codex",
       JSON.stringify({ first, free: free[1], kinds, held, early, asked: asked.length, shows, made })];
   },
   // What an agent raised is answered in that agent's own pane, and counted at its name: words for another agent, sent
