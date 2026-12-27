@@ -369,6 +369,14 @@
     "run": "node checks/page/next-check.mjs target/break slowpage"
   },
   {
+    "proves": "slowpage",
+    "file": "checks/page/next-check.mjs",
+    "find": "document.body?.classList.contains('home') ||",
+    "with": "document.body.classList.contains('home') ||",
+    "build": "cargo build --release --locked",
+    "run": "node checks/page/next-check.mjs target/break slowpage"
+  },
+  {
     "proves": "ask_me_first_outlives_a_quit_and_holds_what_was_held_before_it",
     "file": "src/engine.rs",
     "find": ".chain(asked.iter().map(|folder| (folder, &unsaid)))",
