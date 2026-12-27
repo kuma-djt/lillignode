@@ -463,5 +463,14 @@
     "with": "if (!/^Signed",
     "build": "node --check checks/gate.mjs",
     "run": "node --test --test-name-pattern=\"a merge needs no sign-off, and its words are still read\" checks/gate.test.mjs"
+  },
+  {
+    "proves": "the release check reads the version as Windows PowerShell writes it",
+    "system": "linux",
+    "file": ".github/workflows/release-check.yml",
+    "find": "tr -d '\\r\\0' < said.txt",
+    "with": "tr -d '\\r' < said.txt",
+    "build": "node --check checks/gate.test.mjs",
+    "run": "node --test --test-name-pattern=\"the release check reads the version as Windows PowerShell writes it\" checks/gate.test.mjs"
   }
 ]

@@ -2,6 +2,7 @@
 //   node --test checks/gate.test.mjs
 
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { releaseWrong, share, wordsWrong } from "./gate.mjs";
@@ -93,4 +94,15 @@ test("the job a merge waits for runs even when a part of breaks.json failed", ()
   const job = /\n  breaks:\r?\n[^]*?steps:/.exec(beside("../.github/workflows/browser-checks.yml"))[0];
   assert.match(job, /needs: breaks-part/);
   assert.match(job, /if: always\(\)/);
+});
+
+// The step runs in bash, and so does this: on Windows, "bash" from here can be another program.
+test("the release check reads the version as Windows PowerShell writes it", () => {
+  const line = beside("../.github/workflows/release-check.yml").match(/^ *(tr -d .*) < said\.txt (\| grep .*?)\r?$/m);
+  const finds = (said, latest) => { try { execFileSync("bash", ["-c", `${line[1]} ${line[2]}`], { input: said, env: { ...process.env, latest } }); return true; } catch { return false; } };
+  const windows = Buffer.from("\ufeffLillignode 0.5.1\r\n", "utf16le");
+  for (const said of [windows, "Lillignode 0.5.1\n"]) {
+    assert.equal(finds(said, "releases/tag/v0.5.1"), true);
+    assert.equal(finds(said, "releases/tag/v0.5.2"), false);
+  }
 });

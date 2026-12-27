@@ -51,4 +51,5 @@ jobs:
         run: |
           latest=$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/kuma-djt/lillignode/releases/latest)
           echo "latest release: ${latest##*/}"
-          tr -d '\r' < said.txt | grep -qwF "${latest##*/v}"
+          # Windows PowerShell writes the file two bytes a letter.
+          tr -d '\r\0' < said.txt | grep -qwF "${latest##*/v}"
