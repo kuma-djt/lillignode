@@ -350,7 +350,7 @@ The Board (`GET board`) answers `{board, adapter, acting_off}`; the two tables a
 
 ## A phone
 
-With `page_phone` on, a phone reaches this page through Tailscale and a door of Lillignode's own that asks for a PIN. The phone gets the same page and the same data. It may send `send`, `act`, `start`, `project`, `project-page`, `project-file`, `handoff`, `seat`, `skill`, `attach` and `tabs`; everything else, and `GET phone`, is refused there and is done at the computer.
+With `page_phone` on, a phone reaches this page through Tailscale and a door of Lillignode's own that asks for a PIN. The phone gets the same page and the same data. It may send `send`, `act`, `start`, `project`, `project-page`, `project-file`, `handoff`, `seat`, `skill`, `attach`, `tabs`, `mod`, `setup` and `folders`; everything else, and `GET phone`, is refused there and is done at the computer.
 
 <!-- names: keys src/phone_setup.rs fn picture -->
 
@@ -388,6 +388,7 @@ Each is a POST of JSON with the page's own Origin and the token named above. An 
 | `handoff` | act on a hand-off or a crew |
 | `act` | act on a Board card |
 | `start`, `project`, `folder` | start a team, agents or a project; check a new project's name; open the folder dialog |
+| `folders` | the folders in one, for a phone, which cannot see that dialog |
 | `project-page`, `project-file` | read or change one project's name and instructions, and read which files it has; copy one file into its folder |
 | `seat` | change one agent: its name, its instructions, its crew's lead, or taking it out; the same body as `handoff` |
 | `setup`, `signin` | install or sign in an agent, with the program's own commands |
@@ -498,9 +499,17 @@ Each is a POST of JSON with the page's own Origin and the token named above. An 
 | --- | --- |
 | `token` | the token for that command |
 | `name` | `project`: the name typed |
-| `from` | `folder`: where the dialog opens |
+| `from` | `folder`: where the dialog opens. `folders`: the folder to look in; the home folder when empty, and the nearest one above it when it is not there |
 | `run` | `off`: the state's `run` |
 | `order` | `tabs`: the tabs in their new order |
+
+<!-- names: keys src/page.rs fn take_folders_asked -->
+
+| `folders` answers | What it is |
+| --- | --- |
+| `folder`, `up` | the folder looked in, and the one it is in, or null |
+| `folders`, `name`, `path`, `more` | the folders in it, each with its name and full path; `more` counts those left out of a long list. Hidden ones are not listed |
+| `problem` | why it could not be read, in words |
 
 <!-- names: fields src/page.rs struct ProjectPageBody + fields src/page.rs struct ProjectFileBody -->
 

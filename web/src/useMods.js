@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { layoutWrong, lookOf } from "./mods.js";
-import { ON_A_PHONE } from "./Phone.jsx";
 import { kept } from "./source.js";
 
 const DRAFT_READ_EVERY = 700;
@@ -28,11 +27,9 @@ export function useMods(source, ready) {
     return was ? { ...was, problem: now.problem, saved: m.check, waits: m.waits, new: m.new } : { ...now, on: false };
   }), [got]);
 
-  // Tells whoever writes a draft how its newest save went, in a file beside it. Once for each save and answer. The
-  // page on the computer does this, not a phone.
+  // Tells whoever writes a draft how its newest save went, in a file beside it. Once for each save and answer.
   const heard = useCallback((id, check, words) => setBroken((was) => ({ ...was, [id]: { check, words } })), []);
   useEffect(() => {
-    if (ON_A_PHONE) return;
     for (const m of list.filter((d) => d.draft && (d.on || d.waits))) {
       const ran = broken[m.id] && broken[m.id].check === m.saved ? broken[m.id].words : null;
       const words = m.problem || (m.waits ? "It wants something new, and waits for the person to allow it on the page." : m.pane ? ran : "");

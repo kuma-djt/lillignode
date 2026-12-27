@@ -508,8 +508,8 @@
   {
     "proves": "what_opens_or_ends_things_is_done_at_the_computer",
     "file": "src/phone_door.rs",
-    "find": "    \"tabs\",\n];",
-    "with": "    \"tabs\",\n    \"mod\",\n];",
+    "find": "    \"folders\",\n];",
+    "with": "    \"folders\",\n    \"off\",\n];",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib what_opens_or_ends_things_is_done_at_the_computer"
   },

@@ -58,6 +58,9 @@ const FROM_A_PHONE: &[&str] = &[
     "skill",
     "attach",
     "tabs",
+    "mod",
+    "setup",
+    "folders",
 ];
 
 /// A PIN as it is kept, salted and slow to guess, and the wrong ones so far.
@@ -839,13 +842,14 @@ mod tests {
     fn what_opens_or_ends_things_is_done_at_the_computer() {
         let s = stand();
         let cookie = s.come_in();
-        for path in
-            ["phone", "folder", "setup", "signin", "off", "off?x", "", "send/../off", "mod", "made-up-later"]
-        {
+        for path in ["phone", "folder", "signin", "off", "off?x", "", "send/../off", "made-up-later"] {
             let got = s.ask("POST", &format!("/page/{path}"), &[("Cookie", &cookie)], "{}");
             assert!(got.starts_with("HTTP/1.1 403") && got.contains("at the computer"), "{path}: {got}");
         }
         assert_eq!(status(&s.ask("GET", "/page/phone?x", &[("Cookie", &cookie)], "")), "403");
+        for path in ["mod", "setup", "folders"] {
+            assert_eq!(status(&s.ask("POST", &format!("/page/{path}"), &[("Cookie", &cookie)], "{}")), "200");
+        }
     }
 
     /// A page that says on the channel that it was asked at all.

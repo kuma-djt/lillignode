@@ -117,6 +117,8 @@ export function lillignode() {
     project: (token, name) => post("project", { token, name }, 5000),
     // Asks for a folder in the system's own dialog, on the computer Lillignode runs on: {outcome, words, folder}.
     folder: (token, from) => post("folder", { token, from }, 30 * 60 * 1000),
+    // The folders in one, for a phone: {folder, up, folders: [{name, path}], more}, or a `problem`.
+    folders: (token, from) => ask("folders", { token, from }),
     // Installing a program with its maker's own line: without `action`, where that stands; else "run", "stop" or
     // "check". Answers what it printed and its `state`, or {problem}.
     setup: (token, agent, action) => ask("setup" + (action ? "" : "?agent=" + encodeURIComponent(agent)), action && { token, agent, action }),

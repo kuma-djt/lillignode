@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { Adder } from "./Adder.jsx";
 import { Crew } from "./Crew.jsx";
 import { crewFrom, firstCrew, folderKey, isFull, keepCrew, member, nameFrom, nextName, pathIn, projects, savedCrew, trouble } from "./home.js";
+import { ON_A_PHONE } from "./Phone.jsx";
 import { kindNamed, Node, Shape, SIGN, Drawn, SignIn, signedOut, stateOf } from "./signs.jsx";
 import { useTeams } from "./useTeams.js";
 import { Workshop, workshopOn } from "./Workshop.jsx";
@@ -53,9 +54,12 @@ function Drop({ label, name, className = "", open, set, children }) {
 // Where the work goes: a new folder, one there already, or a project Lillignode knows.
 function Where({ place, list, teams, source, read, choose, done }) {
   const [typed, setTyped] = useState(place.how === "folder" ? place.folder : ""), [said, setSaid] = useState("");
+  const [seen, look] = useState(null); // the folders a phone looks through, as the system's dialog opens on the computer
+  const lookIn = (from) => source.folders(teams.starting, from).then((got) => { setSaid(got.problem || ""); if (!got.problem) look(got); });
   const browse = () => {
+    if (ON_A_PHONE) return lookIn(typed || teams.projects_folder || "");
     setSaid("Choose the folder in the window that opened.");
-    source.folder(teams.starting, typed || teams.projects_folder || "").then((heard) => {
+    return source.folder(teams.starting, typed || teams.projects_folder || "").then((heard) => {
       if (heard.folder) { choose({ how: "folder", folder: heard.folder }); done(); } else setSaid(heard.words || "");
     });
   };
@@ -68,9 +72,15 @@ function Where({ place, list, teams, source, read, choose, done }) {
       {teams.starting && <Folder teams={teams} source={source} read={read} />}
       <label>A folder you have
         <span className="line-of"><input value={typed} placeholder="Its full path" spellCheck={false} onChange={(e) => setTyped(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); use(); } }} />
-          <button type="button" className="btn sec" onClick={use}>Use it</button>{teams.browse && <button type="button" className="btn sec" onClick={browse}>Browse</button>}</span>
+          <button type="button" className="btn sec" onClick={use}>Use it</button>{(ON_A_PHONE ? teams.starting : teams.browse) && <button type="button" className="btn sec" onClick={browse}>Browse</button>}</span>
       </label>
       {said && <p className="quiet" role="status">{said}</p>}
+      {seen && <div className="folders" role="group" aria-label="Folders on the computer">
+        <p>{seen.folder}</p>
+        <ul>{seen.up && <li><button type="button" className="pick" onClick={() => lookIn(seen.up)}>Up one folder</button></li>}{seen.folders.map((f) => <li key={f.path}><button type="button" className="pick" onClick={() => lookIn(f.path)}><b>{f.name}</b><span className="quiet" aria-hidden="true">›</span></button></li>)}</ul>
+        {seen.more > 0 && <p className="quiet">And {seen.more} more. Type the full path for one of those.</p>}
+        <button type="button" className="btn pri" onClick={() => { choose({ how: "folder", folder: seen.folder }); done(); }}>Use this folder</button>
+      </div>}
       {list.length > 0 && <><p className="quiet">A project here</p><ul>{list.map((p) => <li key={p.key}><button type="button" className="pick" onClick={() => { choose({ how: "project", key: p.key }); done(); }}><b>{p.name}</b><span className="quiet">{p.folder}</span></button></li>)}</ul></>}
     </>
   );

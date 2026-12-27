@@ -1240,6 +1240,9 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
         {
             return take_folder_asked(stream, &request.body, choose, &serving.choosing, token);
         }
+        if let (Some(token), Some("folders"), Some(_)) = (token, rest, &serving.starting) {
+            return take_folders_asked(stream, &request.body, token);
+        }
         if let (Some(token), Some("project"), Some(_), Some(projects)) =
             (token, rest, &serving.starting, &serving.projects)
         {
@@ -1694,7 +1697,7 @@ fn take_project_asked(
     send(stream, "200 OK", "application/json", &projects(Some(&name)).to_string())
 }
 
-/// What the page's Browse sends: its token, and the folder to open at.
+/// What the page's Browse sends: its token, and the folder to look in.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FolderBody {
@@ -1736,6 +1739,27 @@ fn take_folder_asked(
         }
     };
     send(stream, "200 OK", "application/json", &body.to_string())
+}
+
+/// The folders in one, by name: for a phone, which cannot see the system's
+/// folder dialog. Reads names, and changes nothing.
+fn take_folders_asked(stream: &TcpStream, body: &[u8], token: &str) -> std::io::Result<()> {
+    let Ok(sent) = serde_json::from_slice::<FolderBody>(body) else {
+        return refuse(stream, "400 Bad Request", "The request could not be read.");
+    };
+    if !same(&sent.token, token) {
+        return refuse(stream, "403 Forbidden", STALE);
+    }
+    let answer = match crate::projects::inside(&sent.from) {
+        Ok(found) => json!({
+            "folder": found.folder.display().to_string(),
+            "up": found.up.map(|up| up.display().to_string()),
+            "folders": found.folders.iter().map(|n| json!({ "name": n, "path": found.folder.join(n).display().to_string() })).collect::<Vec<_>>(),
+            "more": found.more,
+        }),
+        Err(why) => json!({ "problem": why }),
+    };
+    send(stream, "200 OK", "application/json", &answer.to_string())
 }
 
 /// Something done to a saved setup from the page: `save` the crew of the
@@ -3495,6 +3519,20 @@ mod tests {
         assert_eq!(said["outcome"], "refused");
         assert_eq!(said["type_instead"], true, "{said}");
         assert!(said["words"].as_str().unwrap().contains("could not be shown"), "{said}");
+        // The folders in one, for a phone: with the token only.
+        let path = format!("/{word}/folders");
+        let ask = |token: &str| {
+            post_to(
+                at,
+                &path,
+                &own(at),
+                &json!({ "token": token, "from": env!("CARGO_MANIFEST_DIR") }).to_string(),
+            )
+        };
+        assert!(ask("nope").starts_with("HTTP/1.1 403"));
+        let said: Value = serde_json::from_str(ask(&token).split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src").display().to_string();
+        assert!(said["folders"].as_array().unwrap().iter().any(|f| f["path"] == src), "{said}");
         // A page that may not start crews has no Browse at all.
         let (_p, reader) = channel();
         let choose: ChooseFolder = Arc::new(|_| Ok(None));

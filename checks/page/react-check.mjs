@@ -633,7 +633,9 @@ const checks = {
     await p.click('[aria-label="Edit writer"]'); await p.waitForSelector(".edit"); await settled(p); await shot(p, "small-edit"); out.thumbs += await thumbs(p); out.wide += await wide(p);
     await p.click('[aria-label="Back to your agents"]'); out.back = await p.locator("[data-agent]").count();
     await tab("Plan"); await p.waitForSelector(".pane h1:text-is('Plan')"); await settled(p); await shot(p, "small-plan"); out.thumbs += await thumbs(p); out.wide += await wide(p);
-    await tab("Agents"); await p.getByRole("button", { name: "New project" }).click(); await p.waitForSelector(".maker"); await settled(p); await shot(p, "small-home"); out.thumbs += await thumbs(p); out.wide += await wide(p);
+    // Home and a new project are a press away on every tab, and beside nothing else that is open.
+    out.near = []; for (const name of ["Waiting on you", "Agents", "Plan"]) for (const to of ["Home", "New project"]) { await tab(name); await p.locator(".top-bar").getByRole("button", { name: to }).click(); out.near.push(await p.waitForSelector(".maker", { timeout: 5000 }).then(() => 1, () => 0)); }
+    await settled(p); await shot(p, "small-home"); out.thumbs += await thumbs(p); out.wide += await wide(p);
     // Nothing in Home is wider than it, its sheets are inside it, and a saved setup's name is there to read.
     await p.waitForSelector(".saved"); await p.click(".where-to"); await settled(p); await shot(p, "small-folder"); out.thumbs += await thumbs(p); out.wide += await wide(p);
     out.home = await p.evaluate(() => { const h = document.querySelector(".home"), r = h.getBoundingClientRect(), sheet = h.querySelector(".sheet"), s = sheet.getBoundingClientRect();
@@ -653,7 +655,7 @@ const checks = {
     await mods(); await p.click('[data-look="standard"]'); out.look = await p.locator(".look-terminal").count(); await mine.getByRole("button", { name: "Take out" }).click(); await mine.waitFor({ state: "detached" });
     await tab("Waiting on you"); out.left = await p.locator(".home").count();
     await p.context().close();
-    return [out.first.startsWith("1") && out.first.includes("Waiting on you") && out.newest && out.early === 1 && !out.thumbs && !out.wide && out.answer && out.told && out.agents === 6 && out.whole && !out.zooms && out.above && out.back === 6 && out.mod && out.squeezed === 0 && out.home && out.sides === 0 && out.adder && out.look === 0 && out.left === 0, JSON.stringify(out)];
+    return [out.first.startsWith("1") && out.first.includes("Waiting on you") && out.newest && out.early === 1 && !out.thumbs && !out.wide && out.answer && out.told && out.agents === 6 && out.whole && !out.zooms && out.above && out.back === 6 && out.near.join("") === "111111" && out.mod && out.squeezed === 0 && out.home && out.sides === 0 && out.adder && out.look === 0 && out.left === 0, JSON.stringify(out)];
   },
   // An iPad keeps the panes, upright or not, with buttons for a thumb. A phone on its side is still a small screen.
   async touch() {
@@ -1301,9 +1303,15 @@ const checks = {
     await far.fill("input", "402917"); await far.keyboard.press("Enter"); await far.waitForSelector("[data-waits]"); await far.click(".tabs button:nth-child(2)"); out.agents = await far.locator("[data-agent]").count(); out.here = await p.locator("[data-agent]").count();
     await settled(far); await shot(far, "phone-itself");
     await far.click("text=New project"); await far.waitForSelector(".maker"); await drawn(far); await settled(far); await shot(far, "phone-start"); out.own = await far.getByText("Phone access is on").count();
-    // What the computer turned on is drawn here too. Turning one on or off is not offered.
+    // The computer's folders, looked through here: up from where new projects go, and down again to one of them.
+    await far.click(".where-to"); await far.getByRole("button", { name: "Browse" }).click(); const seen = far.locator(".folders"); await seen.waitFor(); const from = await seen.locator("p").first().innerText();
+    const down = seen.locator(".pick").nth(1), there = await down.locator("b").innerText(); await down.click(); await far.waitForFunction((was) => document.querySelector(".folders p").innerText !== was, from); out.browsed = (await seen.locator("p").first().innerText()) === join(from, there);
+    await settled(far); await shot(far, "phone-folders"); out.thumbs = await thumbs(far); out.wide = await wide(far); await far.click("text=Up one folder"); await far.waitForFunction((was) => document.querySelector(".folders p").innerText === was, from);
+    await down.click(); await far.waitForFunction((was) => document.querySelector(".folders p").innerText !== was, from); await far.click("text=Use this folder"); out.works = (await far.locator(".where-to").innerText()).includes(there);
+    // What the computer turned on is drawn here too, and is turned off and on again from here, with its notice read first.
     const mods = async () => { await far.click(".tabs button:nth-child(2)"); await far.getByRole("button", { name: "Mods" }).click(); await far.waitForSelector("[data-mod=pocket]"); };
-    await mods(); out.turns = await far.locator("[role=switch], .maker, [data-mod] button:text-is('Take out')").count(); await settled(far); await shot(far, "phone-mods"); await far.getByRole("button", { name: "Show" }).click(); out.mod = await drawnBy(far); await settled(far); await shot(far, "phone-mod");
+    await mods(); const flip = far.locator("[data-mod=pocket] [role=switch]"); await flip.click(); await far.waitForSelector("[data-mod=pocket] [aria-checked=false]"); await flip.click(); await far.waitForSelector("[data-mod=pocket] .notice"); await settled(far); await shot(far, "phone-mods"); out.thumbs += await thumbs(far); out.wide += await wide(far);
+    await far.getByRole("button", { name: "Turn it on" }).click(); await far.waitForSelector("[data-mod=pocket] [aria-checked=true]"); const read = asked.length; await far.click("text=Look for mods"); out.shelf = await far.waitForSelector("[data-shelf]").then(() => true); asked.length = read; /* `mods` counts what is asked for by itself */ out.make = await far.getByRole("button", { name: "Make it" }).count(); await far.getByRole("button", { name: "Show" }).click(); out.mod = await drawnBy(far); await settled(far); await shot(far, "phone-mod");
     await far.click(".tabs button:nth-child(2)"); await far.getByRole("button", { name: "Settings" }).click(); await far.waitForSelector("text=This is done at the computer"); out.offers = await far.getByRole("button", { name: "Turn off" }).count();
     // A project's words are changed from a phone, and files are put in its folder, never over one it has.
     await far.click(".tabs button:nth-child(2)"); await far.locator(".whose button", { hasText: "docs" }).first().click(); await far.waitForSelector(".files-of li"); await far.fill('[aria-label="Instructions"]', "From a phone."); await far.locator(".project").getByRole("button", { name: "Save", exact: true }).click(); out.told = await far.waitForSelector(".project >> text=Saved.").then(() => true);
@@ -1321,7 +1329,7 @@ const checks = {
     await phone.close(); await p.click('.foot [aria-label="Mods"]'); await p.click("[data-mod=pocket] >> text=Take out"); await p.locator("[data-mod=pocket]").waitFor({ state: "detached" }); await p.context().close();
     // The refusals, of the easy PIN and the made-up token, are not faults.
     for (const code of ["409", "403"]) { const no = errors.findIndex((e) => e.includes(code)); if (no >= 0) errors.splice(no, 1); }
-    return [out.signIn.startsWith("https://login.tailscale.com/") && out.list && /too easy/.test(out.easy) && out.allow.startsWith("https://login.tailscale.com/") && out.untold === 403 && out.wrong === 0 && out.agents === out.here && out.own === 0 && out.turns === 0 && out.mod && out.offers === 0 && out.told && out.file && /already/.test(out.no) && out.line && out.ended && out.asked === 1 && out.off === 403, JSON.stringify(out)];
+    return [out.signIn.startsWith("https://login.tailscale.com/") && out.list && /too easy/.test(out.easy) && out.allow.startsWith("https://login.tailscale.com/") && out.untold === 403 && out.wrong === 0 && out.agents === out.here && out.own === 0 && out.browsed && out.works && !out.thumbs && !out.wide && out.shelf && out.make === 1 && out.mod && out.offers === 0 && out.told && out.file && /already/.test(out.no) && out.line && out.ended && out.asked === 1 && out.off === 403, JSON.stringify(out)];
   },
   // One is got only when asked for, arrives off, and turns on only once what it wants was read.
   async mods() {

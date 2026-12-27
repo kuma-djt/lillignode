@@ -173,6 +173,40 @@ pub fn files(folder: &Path) -> Result<(Vec<(String, bool)>, usize), String> {
     Ok((list, more))
 }
 
+/// A folder to look in for one to work in: itself, the one it is in, and the
+/// folders in it by name, with how many more there are.
+#[derive(Debug)]
+pub struct Inside {
+    pub folder: PathBuf,
+    pub up: Option<PathBuf>,
+    pub folders: Vec<String>,
+    pub more: usize,
+}
+
+/// Looks in `from`, or the nearest folder above it that is there; in the home
+/// folder when it names none. Hidden folders are left out.
+pub fn inside(from: &str) -> Result<Inside, String> {
+    let home = std::env::home_dir().unwrap_or_default();
+    let named = match from.trim().strip_prefix('~') {
+        Some(rest) => home.join(rest.trim_start_matches(['/', '\\'])),
+        None => PathBuf::from(from.trim()),
+    };
+    let named = if named.is_absolute() { named } else { home };
+    let folder = named.ancestors().find(|f| f.is_dir()).unwrap_or(&named).to_path_buf();
+    let read =
+        std::fs::read_dir(&folder).map_err(|e| format!("{} could not be read ({e}).", folder.display()))?;
+    let mut folders: Vec<String> = read
+        .flatten()
+        .filter(|f| f.path().is_dir())
+        .map(|f| f.file_name().to_string_lossy().into_owned())
+        .filter(|name| !name.starts_with(['.', '$']))
+        .collect();
+    folders.sort_by_key(|name| name.to_lowercase());
+    let more = folders.len().saturating_sub(LISTED);
+    folders.truncate(LISTED);
+    Ok(Inside { up: folder.parent().map(Path::to_path_buf), folder, folders, more })
+}
+
 /// Puts a copy of a file in a project's folder. One that is there already
 /// is left as it is.
 pub fn add_file(folder: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
@@ -304,6 +338,26 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn a_folder_is_looked_in_from_the_nearest_one_that_is_there() {
+        let dir = tmp("inside");
+        for name in ["b", "A", ".hidden", "$bin"] {
+            std::fs::create_dir(dir.join(name)).unwrap();
+        }
+        std::fs::write(dir.join("a file"), "").unwrap();
+        let found = inside(&dir.join("not").join("there").display().to_string()).unwrap();
+        assert_eq!(
+            (found.folder.as_path(), found.folders, found.more),
+            (dir.as_path(), vec!["A".into(), "b".into()], 0)
+        );
+        assert_eq!(found.up.as_deref(), dir.parent());
+        let home = std::env::home_dir().unwrap_or_default();
+        for none in ["", "~", "src"] {
+            assert_eq!(inside(none).unwrap().folder, home, "{none:?}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

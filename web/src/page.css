@@ -583,6 +583,11 @@ button.thing-of:hover b,button.thing-of:hover .path{color:var(--copper)}
 .tabs button{display:grid;justify-items:center;align-content:center;gap:2px;height:56px;color:var(--muted);font:var(--sm)}
 .tabs button[aria-current]{color:var(--text)}
 .tabs .pinged i{left:14px}
+.top-bar{display:flex;align-items:center;justify-content:space-between;flex:none;padding:0 var(--s2) var(--s2) 0}
+.top-bar .mark{margin:0;padding:0 var(--s3) 0 var(--s2)}
+.folders{display:grid;gap:var(--s2);overflow-wrap:anywhere}
+.folders p{margin:0}
+.folders ul{max-height:40vh;overflow:auto}
 .page{flex:1;min-height:0;overflow:auto;padding:var(--s2)}
 .page h1{margin:var(--s2) 0 var(--s4);font:600 var(--t-xl)/var(--lh-xl) var(--ui)}
 .page h2{margin:var(--s4) 0 var(--s1);font:600 var(--t-md)/var(--lh-md) var(--ui);color:var(--muted)}

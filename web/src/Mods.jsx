@@ -2,7 +2,6 @@ import { memo, useEffect, useState } from "react";
 import { firstCrew, member, nameFrom, nextName } from "./home.js";
 import { LOOKS } from "./looks.js";
 import { WANTS } from "./mods.js";
-import { ON_A_PHONE } from "./Phone.jsx";
 import { Toggle } from "./Skill.jsx";
 import { useTeams } from "./useTeams.js";
 
@@ -14,7 +13,7 @@ export function Notice({ mod, yes, no, news }) {
       <p className="asked">{news ? (mod.new.length ? mod.name + " now also wants to:" : mod.name + " changed since you turned it on. It wants to:") : mod.name + " will be able to:"}</p>
       <ul>{list.length ? list.map((w) => <li key={w}>{WANTS[w]}</li>) : <li>Show its own pane</li>}</ul>
       <p className="quiet">It cannot reach the network, your files or your sign-ins, and it sends nothing by itself.</p>
-      {ON_A_PHONE ? <p>Answer this at the computer. Until then it stays as it was.</p> : <div className="acts"><button type="button" className="btn pri" onClick={yes}>{news ? "Allow it" : "Turn it on"}</button><button type="button" className="btn sec" onClick={no}>{news && mod.draft ? "Turn it off" : "Not now"}</button></div>}
+      <div className="acts"><button type="button" className="btn pri" onClick={yes}>{news ? "Allow it" : "Turn it on"}</button><button type="button" className="btn sec" onClick={no}>{news && mod.draft ? "Turn it off" : "Not now"}</button></div>
     </div>
   );
 }
@@ -52,21 +51,20 @@ export const Mods = memo(({ source, state, lost, mods, go, close, show, look: wo
         </section>
         {lost ? <p className="note">Lillignode does not answer, so nothing here can be changed.</p> : mods.problem ? <p className="note">{mods.problem}</p> : (
           <>
-            {ON_A_PHONE ? <p className="note">Mods are made, got and turned on at the computer, not from a phone.</p> : <Make source={source} state={state} list={list} act={act} go={go} />}
+            <Make source={source} state={state} list={list} act={act} go={go} />
             {said && <p className="note" role="status">{said}</p>}
             <section>
               <h2>Your mods</h2>
-              {!list.length && <p className="note">None yet.{!ON_A_PHONE && " Have an agent make one, or get one below."}</p>}
+              {!list.length && <p className="note">None yet. Have an agent make one, or get one below.</p>}
               {list.map((m) => (
                 <div key={m.id} className="one-mod" data-mod={m.id}>
                   <div className="choice">
                     <div><b>{m.name || m.id}</b><p className="quiet">{[m.draft && "Draft", m.about].filter(Boolean).join(": ")}</p>{m.problem && <p>{m.problem}</p>}</div>
                     <div className="acts">
                       {m.on && m.pane && <button type="button" className="btn qui" onClick={() => show(m.id)}>Show</button>}
-                      {ON_A_PHONE ? <span className="quiet">{m.on ? "On" : "Off"}</span> : <>
                       {m.draft && <button type="button" className="btn qui" disabled={!!busy || !!m.problem} onClick={() => does({ action: "keep", id: m.id })}>Keep it</button>}
                       <button type="button" className="btn qui" disabled={!!busy} onClick={() => does({ action: "remove", id: m.id })}>Take out</button>
-                      <Toggle name={"Turn " + (m.name || m.id) + (m.on ? " off" : " on")} on={m.on} press={() => flip(m)} /></>}
+                      <Toggle name={"Turn " + (m.name || m.id) + (m.on ? " off" : " on")} on={m.on} press={() => flip(m)} />
                     </div>
                   </div>
                   {(asked === m.id || m.waits) && !m.problem && <Notice mod={m} news={m.waits} yes={() => { setAsked(null); does({ action: "on", id: m.id, check: m.saved }); }} no={() => { setAsked(null); if (m.waits) does({ action: "off", id: m.id }); }} />}
@@ -74,12 +72,12 @@ export const Mods = memo(({ source, state, lost, mods, go, close, show, look: wo
               ))}
               {mods.folder && <p className="note">Their files are in {mods.folder}.</p>}
             </section>
-            {!ON_A_PHONE && <section>
+            <section>
               <h2>Get a mod</h2>
               <p className="note">From Lillignode's list on GitHub. Each arrives turned off. <button type="button" className="btn sec" disabled={!!busy} onClick={look}>{busy === "shelf" ? "Looking" : "Look for mods"}</button></p>
               {shelf && !shelf.length && <p className="note">There are none to get yet.</p>}
               {shelf && shelf.map((m) => <div key={m.id} className="choice" data-shelf={m.id}><div><b>{m.name}</b><p className="quiet">{m.about}</p></div><button type="button" className="btn sec" disabled={!!busy} onClick={() => get(m.id)}>{busy === m.id ? "Getting it" : m.here ? "Get it again" : "Get"}</button></div>)}
-            </section>}
+            </section>
           </>
         )}
       </div>

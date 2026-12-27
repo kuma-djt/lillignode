@@ -153,6 +153,6 @@ export const Bars = ({ state, agents, lost, off, layer, show, setOver, mods, dra
   <Away agents={agents} open={show} />
   {mods.list.filter((m) => m.draft && (m.on || m.waits)).map((m) => (
     <p key={m.id} className="bar" role="status"><span><b>{m.name}</b> is a draft. The page changes each time it is saved.{(m.problem || (mods.broken[m.id] && mods.broken[m.id].check === m.saved && mods.broken[m.id].words)) && <span className="quiet"> The newest save does not work yet, so you see the one before.</span>}</span>
-      <span className="acts">{draftActs(m)}{!ON_A_PHONE && <><button type="button" className="btn qui" disabled={!!m.problem} onClick={() => mods.act({ action: "keep", id: m.id })}>Keep it</button><button type="button" className="btn qui" onClick={() => mods.act({ action: "off", id: m.id })}>Turn it off</button></>}</span></p>
+      <span className="acts">{draftActs(m)}<button type="button" className="btn qui" disabled={!!m.problem} onClick={() => mods.act({ action: "keep", id: m.id })}>Keep it</button><button type="button" className="btn qui" onClick={() => mods.act({ action: "off", id: m.id })}>Turn it off</button></span></p>
   ))}
 </>;
