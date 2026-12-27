@@ -98,10 +98,10 @@ export function lillignode() {
     send: (agent, what) => post("send", { token: now.state.typing, run: now.state.run, agent, text: "", agreed: false, ...what }),
     // Keeps a file on this computer for a message to name: {outcome, words, path}.
     attach: (file) => base64(file).then((bytes) => post("attach", { token: now.state.typing, name: file.name, bytes }), () => ({ outcome: "refused", words: "The browser could not read it." })),
-    // One project, by its folder: {name, instructions, files, more}, or a `problem`.
+    // One project, by its folder: {name, goal, instructions, files, more}, or a `problem`.
     projectPage: (folder) => (now.state.typing ? ask("project-page", { token: now.state.typing, folder, action: "open" }) : Promise.resolve({ problem: "This page may not change anything here. \"page_can_type\" is off in Lillignode's settings." })),
-    // Keeps its name and what its agents are told first.
-    describe: (folder, name, instructions) => post("project-page", { token: now.state.typing, folder, action: "save", name, instructions }),
+    // Keeps its name, what its agents are told first and, where one is given, its goal.
+    describe: (folder, name, instructions, goal) => post("project-page", { token: now.state.typing, folder, action: "save", name, instructions, goal }),
     // Puts a copy of a file in its folder, never over one that is there.
     addFile: (folder, file) => base64(file).then((bytes) => post("project-file", { token: now.state.typing, folder, name: file.name, bytes }, 60000), () => ({ outcome: "refused", words: "The browser could not read it." })),
     // What an agent can call: its `skills` and tool `servers`, or a `problem`.

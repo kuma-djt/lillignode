@@ -22,6 +22,8 @@ const KEEP: usize = 200;
 /// The longest name and instructions a project may have, in characters.
 pub const NAME_MAX: usize = 64;
 pub const INSTRUCTIONS_MAX: usize = 4000;
+/// The longest goal a project may have, in characters.
+pub const GOAL_MAX: usize = 600;
 
 /// At most this many of a project's files are listed.
 const LISTED: usize = 200;
@@ -33,8 +35,8 @@ pub struct Known {
     pub folder: PathBuf,
     /// When an agent was last started there, in milliseconds since 1970.
     pub used_at: u64,
-    /// The project's goal: the person's first words to it, kept only while
-    /// crew talk is on (see `set_goal`).
+    /// The project's goal: what the person wrote on its page or, until then,
+    /// their first words to it while crew talk is on (see `set_goal`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub goal: Option<String>,
     /// What the person calls it, where that is not its folder's name.
@@ -127,7 +129,8 @@ pub fn goal(state: Option<&Path>, folder: &Path) -> Option<String> {
     read(state).into_iter().find(|k| same(&k.folder, folder)).and_then(|k| k.goal)
 }
 
-/// Keeps a project's goal, once: a goal already kept is not changed.
+/// Keeps the person's first words to a project as its goal. A goal already
+/// kept is not changed: that is for its page (`describe`).
 pub fn set_goal(state: Option<&Path>, folder: &Path, goal: &str) -> Result<(), String> {
     change(state, folder, |k| {
         k.goal.get_or_insert_with(|| goal.to_string());
@@ -139,15 +142,23 @@ pub fn instructions(state: Option<&Path>, folder: &Path) -> Option<String> {
     read(state).into_iter().find(|k| same(&k.folder, folder)).and_then(|k| k.instructions)
 }
 
-/// Keeps a project's name and instructions. An empty one is taken away: the
-/// project goes by its folder's name, or its agents are told nothing.
-pub fn describe(state: &Path, folder: &Path, name: &str, instructions: &str) -> Result<(), String> {
+/// Keeps a project's name, its instructions and, where one is given, its
+/// goal. An empty one is taken away: the project goes by its folder's name,
+/// its agents are told nothing, or the person's next words become the goal.
+pub fn describe(
+    state: &Path,
+    folder: &Path,
+    name: &str,
+    instructions: &str,
+    goal: Option<&str>,
+) -> Result<(), String> {
     let plain = |s: &str, lines: bool| {
         let s = s.replace("\r\n", "\n");
         let s: String = s.chars().filter(|c| !c.is_control() || (lines && "\n\t".contains(*c))).collect();
         Some(s.trim().to_string()).filter(|s| !s.is_empty())
     };
     let (name, instructions) = (plain(name, false), plain(instructions, true));
+    let goal = goal.map(|g| plain(g, true));
     let long = |s: &Option<String>, most: usize| s.as_ref().is_some_and(|s| s.chars().count() > most);
     if long(&name, NAME_MAX) {
         return Err(format!("A project's name is {NAME_MAX} characters at most."));
@@ -155,7 +166,13 @@ pub fn describe(state: &Path, folder: &Path, name: &str, instructions: &str) -> 
     if long(&instructions, INSTRUCTIONS_MAX) {
         return Err(format!("A project's instructions are {INSTRUCTIONS_MAX} characters at most."));
     }
+    if goal.as_ref().is_some_and(|g| long(g, GOAL_MAX)) {
+        return Err(format!("A project's goal is {GOAL_MAX} characters at most."));
+    }
     change(Some(state), folder, |k| {
+        if let Some(goal) = goal {
+            k.goal = goal;
+        }
         k.name = name;
         k.instructions = instructions;
     })
@@ -339,16 +356,17 @@ mod tests {
     #[test]
     fn a_projects_name_and_instructions_stay_when_agents_start_there_again() {
         let (dir, shop) = (tmp("words"), Path::new("/w/shop"));
-        describe(&dir, shop, " The shop ", "Use British spelling.\r\nKeep it short.\x07").unwrap();
+        describe(&dir, shop, " The shop ", "Use British spelling.\r\nKeep it short.\x07", None).unwrap();
         set_goal(Some(&dir), shop, "Sell tea").unwrap();
         note_at(Some(&dir), shop, 9).unwrap();
         let one = read(Some(&dir)).remove(0);
         assert_eq!((one.name.as_deref(), one.goal.as_deref()), (Some("The shop"), Some("Sell tea")));
         assert_eq!(instructions(Some(&dir), shop).unwrap(), "Use British spelling.\nKeep it short.");
-        assert!(describe(&dir, shop, &"x".repeat(NAME_MAX + 1), "").is_err());
-        assert!(describe(&dir, shop, "", &"x".repeat(INSTRUCTIONS_MAX + 1)).is_err());
+        assert!(describe(&dir, shop, &"x".repeat(NAME_MAX + 1), "", None).is_err());
+        assert!(describe(&dir, shop, "", &"x".repeat(INSTRUCTIONS_MAX + 1), None).is_err());
         assert!(instructions(Some(&dir), shop).is_some(), "refused, and nothing was changed");
-        describe(&dir, shop, "", "  ").unwrap();
+        assert!(describe(&dir, shop, "", "", Some(&"x".repeat(GOAL_MAX + 1))).is_err());
+        describe(&dir, shop, "", "  ", None).unwrap();
         let one = read(Some(&dir)).remove(0);
         assert_eq!((one.name, one.instructions, one.goal.as_deref()), (None, None, Some("Sell tea")));
         let _ = std::fs::remove_dir_all(&dir);

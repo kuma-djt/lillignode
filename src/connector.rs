@@ -594,7 +594,8 @@ pub fn crew_text(seats: &[Seat], cards_waiting: usize, handoffs: bool) -> String
 /// as shown) and, for a helper, its parent's name, in the seats' order; and
 /// each project's goal.
 pub struct Talking {
-    pub seats: Vec<(String, Option<String>)>,
+    /// Each seat's project, the agent it helps, and what a helper is for: the start of its instructions.
+    pub seats: Vec<(String, Option<String>, Option<String>)>,
     pub goals: std::collections::BTreeMap<String, String>,
 }
 
@@ -614,9 +615,12 @@ pub fn crew_text_with(
             let mut a = json!({
                 "label": s.label, "kind": s.kind, "words": s.words, "lead": s.lead, "reported_at_s": s.reported_at_s,
             });
-            if let Some((project, helper_of)) = talk.and_then(|t| t.seats.get(i)) {
+            if let Some((project, helper_of, does)) = talk.and_then(|t| t.seats.get(i)) {
                 a["project"] = json!(project);
                 a["helper_of"] = json!(helper_of);
+                if let Some(does) = does {
+                    a["does"] = json!(does);
+                }
             }
             a
         }).collect::<Vec<_>>(),
@@ -662,6 +666,9 @@ fn crew_brief(crew: &Value, seat: Option<&str>) -> Option<String> {
         }
         if let Some(parent) = a["helper_of"].as_str() {
             line.push_str(&format!(", a helper of {}", safe(parent)));
+            if let Some(does) = a["does"].as_str() {
+                line.push_str(&format!(", told: \"{}\"", safe(does)));
+            }
         }
         if a["label"] == me["label"] {
             line.push_str(" (you)");
@@ -1208,10 +1215,10 @@ mod tests {
         ];
         let talk = Talking {
             seats: vec![
-                ("C:\\p\\shop".into(), None),
-                ("C:\\p\\shop".into(), None),
-                ("C:\\p\\shop".into(), Some("planner".into())),
-                ("C:\\p\\blog".into(), None),
+                ("C:\\p\\shop".into(), None, None),
+                ("C:\\p\\shop".into(), None, None),
+                ("C:\\p\\shop".into(), Some("planner".into()), Some("Advise before a big change.".into())),
+                ("C:\\p\\blog".into(), None, None),
             ],
             goals: [("C:\\p\\shop".to_string(), "A shop that takes coupons".to_string())]
                 .into_iter()

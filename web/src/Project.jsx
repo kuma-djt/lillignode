@@ -3,34 +3,39 @@ import { Adder } from "./Adder.jsx";
 import { Save } from "./Crew.jsx";
 import { Node, progOf, stateOf, WORD } from "./signs.jsx";
 
-const MOST_BYTES = 10 * 1024 * 1024, MOST_WORDS = 4000;
-// Instructions typed and not saved, by project, kept while its page is closed.
+const MOST_BYTES = 10 * 1024 * 1024, MOST_WORDS = 4000, MOST_GOAL = 600;
+// A goal and instructions typed and not saved, by project, kept while its page is closed.
 const unsaved = new Map();
 const hasFiles = (e) => [...e.dataTransfer.types].includes("Files");
 
-// One project: its name, its agents, what each of them is told first, and the files in its folder.
-export const Project = memo(({ path, agents, source, lost, open, add, setUp, named, close }) => {
-  const [now, setNow] = useState(null), [name, setName] = useState(""), [words, setWords] = useState(unsaved.get(path) ?? "");
+// One project: its name, its goal, its agents, what each of them is told first, and the files in its folder. The goal
+// is told to them only where agents may talk to each other (`talk`), so without that it is not shown.
+export const Project = memo(({ path, agents, talk, source, lost, open, add, setUp, named, close }) => {
+  const [now, setNow] = useState(null), [name, setName] = useState(""), [typed, setTyped] = useState(unsaved.get(path) || null);
   const [saving, setSaving] = useState(false), [said, setSaid] = useState("");
   const folder = agents.length ? agents[0].folder_shown : path, plain = folder.split(/[\\/]/).filter(Boolean).pop() || folder;
   const read = useCallback(() => source.projectPage(path).then((got) => { setNow(got); return got; }), [source, path]);
   useEffect(() => {
-    read().then((got) => { setName(got.name || plain); if (!unsaved.has(path)) setWords(got.instructions || ""); });
+    read().then((got) => { setName(got.name || plain); });
   }, [read]);
-  const can = !!now && !now.problem && !lost, was = (now && now.instructions) || "", title = (now && now.name) || plain;
-  const write = (text) => { if (text === was) unsaved.delete(path); else unsaved.set(path, text); setWords(text); setSaid(""); };
-  const keep = async (called, told) => {
-    const heard = await source.describe(path, called === plain ? "" : called, told);
+  const can = !!now && !now.problem && !lost, was = { goal: (now && now.goal) || "", words: (now && now.instructions) || "" }, { goal, words } = typed || was, title = (now && now.name) || plain;
+  const write = (part) => {
+    const next = { goal, words, ...part }, same = next.goal === was.goal && next.words === was.words;
+    if (same) unsaved.delete(path); else unsaved.set(path, next);
+    setTyped(same ? null : next); setSaid("");
+  };
+  const keep = async (called, told, aim) => {
+    const heard = await source.describe(path, called === plain ? "" : called, told, aim);
     if (heard.outcome === "sent") { await read(); named(); }
     return heard;
   };
   const rename = async () => {
     const wanted = name.trim();
     if (!wanted || wanted === title) return setName(title);
-    const heard = await keep(wanted, was);
+    const heard = await keep(wanted, was.words);
     return setSaid(heard.outcome === "sent" ? "" : heard.words);
   };
-  const tell = async () => { const heard = await keep(title, words); if (heard.outcome === "sent") unsaved.delete(path); setSaid(heard.words); };
+  const tell = async () => { const heard = await keep(title, words, goal === was.goal ? undefined : goal); if (heard.outcome === "sent") { unsaved.delete(path); setTyped(null); } setSaid(heard.words); };
   const setup = (what, beside) => source.teams().then((t) => (t && t.starting ? source.start(t.starting, { setup: what, ...(beside && { beside }) }) : { outcome: "refused", words: "This page may not save setups just now." }));
   return (
     <div className="home whole project">
@@ -45,14 +50,16 @@ export const Project = memo(({ path, agents, source, lost, open, add, setUp, nam
         <section aria-label="Agents">
           <h2>Agents</h2>
           <ul>{agents.map((a) => <li key={a.key}><button type="button" className="pick" onClick={() => open(a)}><Node state={stateOf(a)} shape={progOf(a)} small lead={a.lead} /><b>{a.name}</b><span className={"doing " + stateOf(a)}>{WORD[stateOf(a)]}</span></button></li>)}</ul>
-          <div className="acts"><Adder project={title} add={(token, kind) => add(path, token, kind)} source={source} setUp={setUp} word="+ Agent" />
+          <div className="acts"><Adder project={title} agents={agents} add={(...what) => add(path, ...what)} source={source} setUp={setUp} word="+ Agent" />
             {agents.some((a) => a.running) && !saving && <button type="button" className="btn qui" title="To start the same agents again later" onClick={() => setSaving(true)}>Save as a setup</button>}</div>
           {saving && <Save project={{ name: title, agents }} act={setup} close={() => setSaving(false)} />}
         </section>
         <section>
+          {talk && <><h2>Goal</h2>
+            <textarea rows={2} value={goal} data-saved={was.goal} maxLength={MOST_GOAL} disabled={!can} aria-label="Goal" placeholder="What this project is for. Left empty, your next message says it" onChange={(e) => write({ goal: e.target.value })} /></>}
           <h2>Instructions</h2>
-          <textarea rows={4} value={words} data-saved={was} maxLength={MOST_WORDS} disabled={!can} aria-label="Instructions" placeholder="What every agent here should know" onChange={(e) => write(e.target.value)} />
-          <div className="acts">{words !== was && can && <button type="button" className="btn pri" onClick={tell}>Save</button>}<span className="quiet" role="status">{said || "Each agent gets this at the start of a new conversation."}</span></div>
+          <textarea rows={4} value={words} data-saved={was.words} maxLength={MOST_WORDS} disabled={!can} aria-label="Instructions" placeholder="What every agent here should know" onChange={(e) => write({ words: e.target.value })} />
+          <div className="acts">{typed && can && <button type="button" className="btn pri" onClick={tell}>Save</button>}<span className="quiet" role="status">{said || (talk ? "New agents start with this. Those here get it with their next message." : "Each agent gets this at the start of a new conversation.")}</span></div>
         </section>
         {now && !now.problem && <Files path={path} now={now} read={read} source={source} can={can} />}
       </div>

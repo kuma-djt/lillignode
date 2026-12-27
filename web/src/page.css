@@ -43,7 +43,9 @@ main{position:relative;display:flex;flex-direction:column;min-width:0;min-height
 .rail{display:flex;flex-direction:column;min-height:0;overflow:hidden;width:var(--rail)}
 .rail .names{opacity:1;transition:opacity var(--d-swap) var(--ease);min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .rail.folded .names{opacity:0;pointer-events:none}
-.mark{display:flex;align-items:center;gap:var(--s3);height:48px;flex:none;margin:0 6px;padding-left:14px;border-radius:var(--r-md);font-weight:600;text-align:left}
+.head{display:flex;align-items:center;flex:none;padding:var(--s1) 6px}
+.folded .head{flex-direction:column;align-items:stretch}
+.mark{display:flex;align-items:center;gap:var(--s3);height:36px;flex:none;padding:0 var(--s3) 0 14px;border-radius:var(--r-md);font-weight:600;text-align:left}
 .mark:hover{background:var(--hover)}
 .mark.on{background:var(--sel)}
 .logo{display:flex;width:16px}
@@ -56,29 +58,45 @@ main{position:relative;display:flex;flex-direction:column;min-width:0;min-height
 /* More above or below shows as a shade at that end, which the list's own ground covers once it is scrolled there. */
 .list{--more:rgba(var(--rgb),.2);flex:1;min-height:0;overflow:hidden auto;background:linear-gradient(var(--deep) 30%,transparent) local,linear-gradient(transparent,var(--deep) 70%) bottom local,linear-gradient(var(--more),transparent),linear-gradient(transparent,var(--more)) bottom;background-size:100% 28px,100% 28px,100% 10px,100% 10px;background-repeat:no-repeat}
 .folded .list{scrollbar-width:none}
-.rail h2{position:relative;height:28px;display:flex;align-items:center;padding-left:var(--s4);font:600 var(--t-sm)/var(--lh-sm) var(--ui);color:var(--muted)}
-.rail h2::after{content:"";position:absolute;left:18px;width:20px;height:1px;background:var(--line2);opacity:0;transition:opacity var(--d-swap) var(--ease)}
+/* The whole line of a project lights up and opens it; its plus is a button of its own at the end. */
+.rail h2{position:relative;height:32px;display:flex;align-items:center;margin:0 6px;border-radius:var(--r-md);font:600 var(--t-sm)/var(--lh-sm) var(--ui);color:var(--muted);transition:background var(--d-quick) var(--ease)}
+.rail h2:hover{background:var(--hover);color:var(--text)}
+.rail h2:has(.hold.on){background:var(--sel);color:var(--text)}
+.rail h2::after{content:"";position:absolute;left:12px;width:20px;height:1px;background:var(--line2);opacity:0;transition:opacity var(--d-swap) var(--ease)}
 .rail.folded h2::after{opacity:1}
-section+section h2{margin-top:var(--s2)}
+section+section{margin-top:var(--s2)}
 /* A project's name opens it, and moves it when dragged. */
-.hold{flex:1;min-width:0;height:100%;overflow:hidden;font:inherit;text-align:left;cursor:grab;touch-action:none;border-radius:var(--r-sm)}
+.hold{flex:1;min-width:0;height:100%;padding-left:10px;overflow:hidden;font:inherit;text-align:left;cursor:grab;touch-action:none;border-radius:var(--r-md)}
 .hold.still{cursor:pointer}
-.hold:hover,.hold.on{color:var(--text)}
 .rail section{position:relative}
 .rail section.taken{opacity:.35}
 .plus{display:grid;place-items:center;flex:none;width:28px;height:28px;border-radius:var(--r-sm);color:var(--muted)}
 .plus:hover,.plus[aria-expanded=true]{background:var(--sel);color:var(--text)}
-.rail h2{padding-right:6px}
 .unlock{display:flex;align-items:center;gap:var(--s3);flex:none;height:32px;margin:0 6px;padding-left:14px;border-radius:var(--r-md);color:var(--muted)}
 .unlock:hover{background:var(--hover);color:var(--text)}
 .unlock svg{flex:none}
-.adder{position:fixed;inset:auto;width:260px;max-height:400px;margin:0;border:0;color:var(--text);font:400 var(--t-md)/var(--lh-md) var(--ui)}
-.adder:not(:popover-open){display:none}
+.sheet.adder{position:fixed;inset:auto;width:min(320px,100vw - 16px);min-width:0;max-width:none;max-height:min(480px,100vh - 16px);overflow:auto;margin:0;border:0;color:var(--text);font:400 var(--t-md)/var(--lh-md) var(--ui)}
+.sheet.adder:not(:popover-open){display:none}
 .adder>b{font-weight:600;overflow-wrap:anywhere}
 .adder .pick .quiet{margin-left:auto}
+.either{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:var(--s1);margin:0;padding:0;border:0}
+.either label{display:flex;flex-direction:column;gap:2px;padding:var(--s2);border-radius:var(--r-md);box-shadow:inset 0 0 0 1px var(--line2);overflow-wrap:anywhere;cursor:pointer}
+.either label:hover{background:var(--hover)}
+.either label:has(input:checked){background:var(--sel);box-shadow:inset 0 0 0 1.5px var(--copper)}
+.either label:has(input:focus-visible){outline:2px solid var(--focus);outline-offset:1px}
+.either input{position:absolute;opacity:0;pointer-events:none}
+.either b{color:var(--text)}
+.either .quiet{font:var(--sm)}
+.adder>label,.pair>label{min-width:0;font:var(--sm)}
+.sheet.adder :is(select,textarea){width:100%;padding:0 var(--s2);border-radius:var(--r-sm);background:var(--deep);color:var(--text);box-shadow:inset 0 0 0 1px var(--line2);font:400 var(--t-md)/var(--lh-md) var(--ui)}
+.sheet.adder textarea{padding:var(--s1) var(--s2);resize:vertical}
+.pair{display:grid;grid-template-columns:repeat(auto-fit,minmax(0,1fr));gap:var(--s2);grid-auto-flow:column}
+.starts{display:flex;flex-wrap:wrap;gap:var(--s1)}
+.starts .btn{height:28px;padding:0 var(--s2)}
+.starts .btn[aria-pressed=true]{box-shadow:inset 0 0 0 1.5px var(--copper)}
 .whole-one{padding-left:var(--s4)}
-.which{display:flex;align-items:center;flex:none;height:32px;padding:0 6px}
-.count-of{display:flex;align-items:center;justify-content:space-between;gap:var(--s1);flex:1;min-width:0;height:28px;padding:0 var(--s2) 0 10px;border-radius:var(--r-md);font:var(--sm);color:var(--muted);white-space:nowrap}
+.which{display:flex;align-items:center;flex:1;min-width:0;height:28px}
+.count-of{display:flex;align-items:center;justify-content:flex-end;gap:var(--s1);flex:1;min-width:0;height:28px;padding:0 var(--s2);border-radius:var(--r-md);font:var(--sm);color:var(--muted);white-space:nowrap}
 button.count-of:hover,.count-of[aria-expanded=true]{background:var(--hover);color:var(--text)}
 .which .sheet{position:fixed;top:auto;left:auto;width:min(300px,100vw - 16px);max-width:none;min-width:0}
 .which .sheet>b{font-weight:600}
@@ -86,19 +104,29 @@ button.count-of:hover,.count-of[aria-expanded=true]{background:var(--hover);colo
 .which .tick .quiet{margin-left:auto}
 .which .sheet .tick input{width:auto;height:auto;padding:0}
 .folded .count-of{justify-content:center;padding:0}
-.folded .long,.folded button.count-of+.plus,.folded span.count-of,.folded h2 .plus{display:none}
-.folded .which{justify-content:center}
-.row{position:relative;display:flex;align-items:center;gap:var(--s3);width:calc(100% - 12px);height:46px;margin:0 6px;padding-left:8px;border-radius:var(--r-md);text-align:left;transition:background var(--d-quick) var(--ease)}
-.row:hover{background:var(--hover)}
-.row.on{background:var(--sel)}
-.row .names{display:flex;flex-direction:column;flex:1;padding-right:var(--s2)}
+.folded .long,.folded button.count-of+.plus,.folded span.count-of,.folded h2 .plus,.folded .one>.plus{display:none}
+.folded .which{justify-content:center;flex:none}
+/* With every project shown it has nothing to say there, and the nodes below stay where they were. */
+.folded:not(.top) .which.all{display:none}
+.row{position:relative;display:flex;align-items:center;gap:10px;width:calc(100% - 12px);height:36px;margin:0 6px;padding:0 28px 0 8px;border-radius:var(--r-md);text-align:left;transition:background var(--d-quick) var(--ease)}
+.one{position:relative}
+.one:hover>.row{background:var(--hover)}
+.one>.row.on{background:var(--sel)}
+.one>.plus{position:absolute;right:6px;top:4px;opacity:0}
+.one:hover>.plus,.one>.plus:is(:focus-visible,[aria-expanded=true]){opacity:1}
+/* With no pointer to hover with, it is always there. */
+@media (hover:none){.one>.plus{opacity:1}}
+/* A finger needs more room than a pointer. */
+@media (pointer:coarse){.app:not(.top) :is(.row,.rail h2,.mark){height:44px}.app:not(.top) .plus{width:36px;height:44px}.app:not(.top) .one>.plus{top:0}.app:not(.top) .row{padding-right:36px}.app:not(.top) :is(.which,.count-of){height:44px}}
+.row .names{display:flex;align-items:baseline;justify-content:space-between;gap:var(--s2);flex:1;padding-right:var(--s1)}
 .row .names>*{overflow:hidden;text-overflow:ellipsis}
 .name{font-weight:600}
 .doing{font:var(--sm);color:var(--muted)}
+.row .doing{flex:none}
 .doing.need{color:var(--orange)}
 .doing.work{color:var(--teal)}
-.row.helper{height:38px}
-.row.helper::before{content:"";position:absolute;left:21px;top:-9px;height:18px;width:2px;background:var(--line2)}
+.row.helper{height:32px}
+.row.helper::before{content:"";position:absolute;left:21px;top:-5px;height:11px;width:2px;background:var(--line2)}
 
 .node{position:relative;display:grid;place-items:center;width:var(--node);height:var(--node);flex:none;color:var(--text)}
 .node.small{--node:20px;margin:0 4px}
@@ -128,25 +156,23 @@ button.count-of:hover,.count-of[aria-expanded=true]{background:var(--hover);colo
 .app.top{grid-template:48px minmax(0,1fr)/minmax(0,1fr)}
 .top .rail{flex-direction:row;align-items:center;width:auto}
 .top main{padding:0 var(--s2) var(--s2)}
-.top .mark{padding:0 var(--s3) 0 20px}
+.top .head{flex-direction:row;padding:0 0 0 6px}
 .top .list{display:flex;align-items:center;height:100%;overflow:auto hidden;scrollbar-width:none;background:none}
 .top .list section{display:flex;align-items:center;flex:none}
-.top .rail h2{height:auto;padding:0 var(--s1) 0 var(--s3);white-space:nowrap}
-.top .rail section+section{margin-left:var(--s2);border-left:1px solid var(--line2)}
-.top .rail section+section h2{margin:0}
-.top .rail h2::after,.top .row.helper::before,.top .doing{display:none}
+.top .rail h2{margin:0;white-space:nowrap}
+.top .rail section+section{margin-top:0;margin-left:var(--s2);border-left:1px solid var(--line2)}
+.top .rail h2::after,.top .row.helper::before,.top .doing,.top .one>.plus{display:none}
 .top.folded .rail h2,.top.folded .row .names{display:none}
 .top .row,.top .row.helper{width:auto;height:36px;margin:0 1px;padding:0 var(--s2);gap:10px;flex:none}
 .top .row .names{padding-right:var(--s1)}
 .top .node{--node:24px}
 .top .node.small{--node:20px;margin:0}
-.top .which{padding:0 var(--s1)}
+.top .which{flex:none;padding:0 var(--s1)}
 .top span.count-of{display:none}
 .top .foot{display:flex;padding:0 var(--s2) 0 0}
 .top .fold{width:32px;height:32px}
 .top .word,.top .unlock .names{display:none}
 .top .unlock{width:32px;margin:0;padding:0 8px}
-.top .rail h2{padding-right:2px}
 .top .tip{translate:none}
 
 /* ---------- the work area: the panes, the dividers and free room. Each stands by its own box, so none is

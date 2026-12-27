@@ -16,6 +16,7 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { FIRST } from "../../web/src/layout.js";
 
 const { chromium } = process.env.CHROME ? createRequire(new URL("../../web/", import.meta.url))("playwright-core") : createRequire(import.meta.url)("playwright");
 const EXT = process.platform === "win32" ? ".exe" : "";
@@ -85,7 +86,7 @@ if (process.env.HOLD) { console.log(url); await new Promise(() => {}); }
 // ---------- the checks ----------
 const errors = [];
 let latest; // the page opened last, for the picture of a check that failed
-async function open(size = { width: 1280, height: 800 }, before, scale = 2, more) {
+async function open(size = { width: 1280, height: 800 }, before, scale = 2, { first, ...more } = {}) {
   const context = await browser.newContext({ viewport: size, deviceScaleFactor: scale, ...more });
   const page = await context.newPage();
   page.on("console", (m) => { if (m.type() === "error") errors.push(m.text() + " " + m.location().url); });
@@ -107,6 +108,8 @@ async function open(size = { width: 1280, height: 800 }, before, scale = 2, more
       .observe(document, { subtree: true, attributes: true, attributeFilter: ["data-state"] });
   });
   if (process.env.FRESH) for (const f of ["web/dist/react.js", "web/dist/react.css", "src/react-start.js"]) await page.route("**/" + f.split("/").pop(), (r) => r.fulfill({ path: join(source, f) }));
+  // The plan starts folded: here it is open from the start, but for the check of the first start itself.
+  if (!first) await page.addInitScript((l) => { if (window === top && !localStorage.getItem("lillignode.panes")) localStorage.setItem("lillignode.panes", l); }, JSON.stringify({ ...FIRST, planFolded: false }));
   if (before) await before(page);
   latest = page;
   await page.goto(url);
@@ -155,8 +158,8 @@ const tellAs = (seat, name, args) => execFileSync(join(built, "lillignode" + EXT
 ].map((l) => JSON.stringify(l) + "\n").join("") });
 const raise = (seat, card) => tellAs(seat, "raise_card", card);
 const propose = (seat, agents) => tellAs(seat, "propose_agents", { agents, why: "Two hands are quicker." });
-// Clicks the plan open or closed. The checks of the agents' own panes run without it.
-const plan = async (page) => { await planButton(page).click(); await settled(page); };
+// Closes the plan, or opens it again. The checks of the agents' own panes run without it.
+const plan = async (page) => { const shut = page.locator('[aria-label="Close the plan"]'); await (await shut.count() ? shut : planButton(page)).click(); await settled(page); };
 const shot = (page, name) => page.screenshot({ path: join(pictures, name + ".png") });
 const near = (a, b, by = 2) => Math.abs(a - b) <= by;
 // Takes the pane by its header and moves it over a point of the work area, given as parts of it.
@@ -619,9 +622,32 @@ const checks = {
       }
       await shot(p, "foot-" + name); await p.mouse.move(700, 300); await p.waitForSelector(".tip", { state: "detached" });
     };
-    await each("side"); await p.click('[aria-label="Fold to the signs"]'); await each("folded"); await p.click('[aria-label="Show the names"]');
+    await each("side"); await p.click('[aria-label="Hide the names"]'); await each("folded"); await p.click('[aria-label="Show the names"]');
     await turn(p, "Agents along the top"); await each("top"); await p.context().close();
     return [got.side.high <= 56 && ["side", "folded", "top"].every((n) => !got[n].cut && got[n].tips === 5), JSON.stringify(got)];
+  },
+  // The list spends one line on an agent. A project's whole line lights up, and opens it wherever it is pressed.
+  // What a button at the foot is for is said beside that button.
+  async lines() {
+    const p = await open({ width: 1024, height: 768 }), got = {}; await ready(p); await settled(p);
+    const line = p.locator('.rail section[aria-label="shop"] h2'), b = await line.boundingBox(), rail = await box(p, ".rail"), ground = () => line.evaluate((e) => getComputedStyle(e).backgroundColor);
+    got.high = Math.max(...await p.locator(".rail .row").evaluateAll((l) => l.map((e) => e.offsetHeight))); got.top = Math.round(b.y); got.wide = b.width / rail.width > 0.9;
+    await p.mouse.move(700, 300); await settled(p); const rest = await ground(); got.lit = []; got.opened = [];
+    for (const x of [b.x + 3, b.x + b.width - 34]) {
+      await p.mouse.move(x, b.y + b.height / 2); await settled(p); got.lit.push(await ground() !== rest); await shot(p, "lines");
+      await p.mouse.click(x, b.y + b.height / 2); got.opened.push(await p.locator(".project").count()); await p.click(".project >> text=Done"); await p.waitForSelector(".project", { state: "detached" });
+    }
+    const button = p.locator('[aria-label="Hide the names"]'); await button.hover(); await p.waitForSelector(".tip"); await settled(p); const tip = await box(p, ".tip"); got.off = Math.round(Math.abs(tip.x - (await button.boundingBox()).x)); got.tip = await p.locator(".tip").innerText(); await shot(p, "lines-tip");
+    await p.context().close();
+    return [got.high <= 40 && got.top <= 48 && got.wide && got.lit.every(Boolean) && got.opened.join() === "1,1" && got.off <= 8, JSON.stringify(got)];
+  },
+  // At the very first start the plan is there, folded to its signs. The list's button opens it and folds it again.
+  async start() {
+    const p = await open(undefined, null, 2, { first: true }), wide = async () => { await settled(p); return Math.round((await panes(p)).Plan?.w || 0); }, got = []; await ready(p);
+    got.push(await wide()); await shot(p, "start");
+    await planButton(p).click(); got.push(await wide()); await shot(p, "start-plan");
+    await planButton(p).click(); got.push(await wide()); await p.context().close();
+    return [near(got[0], 48) && got[1] > 250 && near(got[2], 48), "the plan is " + got.join(", then ") + " wide"];
   },
   // Each project has its own place in the plan, under its name, and folds by itself. The one the agent in front works
   // in is marked.
@@ -925,6 +951,25 @@ const checks = {
     await p.context().close();
     return [got.inside && got.says === "Add to shop" && got.both && !got.gone && got.more === 2, JSON.stringify(got)];
   },
+  // An agent's own plus gives it a helper, whether it leads or not, with instructions that are kept with it. The helper
+  // stands under the agent it helps, and has no plus itself. The project's plus says who gives each kind its work, and
+  // asks whom a helper is for.
+  async helper() {
+    const p = await open(), got = {}; await ready(p); await settled(p);
+    const rows = () => p.locator(".rail [data-agent]").evaluateAll((l) => l.map((e) => e.getAttribute("aria-label").replace(/: .*/, ""))), was = await rows();
+    const plus = p.locator('.rail button[aria-label="Add a helper to writer"]'), seen = () => plus.evaluate((e) => getComputedStyle(e).opacity);
+    await p.mouse.move(700, 300); got.rest = await seen(); await row(p, "writer").hover(); got.over = await seen();
+    await plus.click(); await p.waitForSelector(".adder .btn.pri"); const sheet = p.locator(".adder:popover-open");
+    await sheet.getByRole("button", { name: "Advisor" }).click(); await sheet.locator("textarea").fill("Ask before a big change."); await sheet.getByLabel("Runs").selectOption("Claude Code"); await sheet.getByLabel("Model").selectOption("opus"); await settled(p); await shot(p, "helper");
+    const whole = () => sheet.evaluate((e) => e.scrollHeight <= e.clientHeight + 1 && e.getBoundingClientRect().bottom <= innerHeight); got.whole = await whole();
+    await sheet.getByRole("button", { name: "Add helper" }).click(); await until(async () => (await rows()).length > was.length); await settled(p);
+    const now = await rows(), at_ = now.findIndex((n) => n.startsWith("advisor, helper of writer")); got.under = at_ > 0 && now[at_ - 1].startsWith("writer,"); got.own = await p.locator(".rail .one:has(.helper) .plus").count();
+    const kept = () => JSON.parse(readFileSync(at("state", "workspace.json"), "utf8")).agents.find((a) => a.name === "advisor") || {}; await until(async () => !!kept().instructions); got.kept = [kept().helper_of, kept().instructions, (kept().args || []).join(" ")].join("; ");
+    await p.click('.rail [aria-label="Add an agent to docs"]'); await p.waitForSelector(".adder .pick"); got.kinds = (await sheet.locator(".either label").allInnerTexts()).map((t) => t.replace(/\s+/g, " ")); got.first = await sheet.locator("label:has(input:checked) b").innerText(); await settled(p); await shot(p, "adder");
+    await sheet.locator('.either label:has-text("Helper")').click(); got.whom = (await sheet.getByLabel("Helps").locator("option").allInnerTexts()).sort().join(); await settled(p); await shot(p, "helper-whom"); got.whole &&= await whole();
+    await p.context().close();
+    return [got.rest === "0" && got.over === "1" && got.whole && got.under && !got.own && got.kept === "writer; Ask before a big change.; --model opus" && got.kinds.join() === "Agent Works for you,Helper Works for one agent" && got.first === "Agent" && got.whom === "log,reader,writer", JSON.stringify(got)];
+  },
   // A project's own page: its name shows everywhere, what its agents are told reaches a new one first, and a file
   // let go there is copied into its folder, never over one it has.
   async project() {
@@ -934,7 +979,7 @@ const checks = {
     const b = await p.locator(".home").boundingBox(), seen = () => p.screenshot({ clip: { x: b.x + 20, y: b.y + 20, width: b.width - 40, height: b.height - 40 } }); // inside its rounded corners
     const over = await seen(); await p.evaluate(() => { document.querySelector(".area").style.opacity = "0"; }); got.covers = over.equals(await seen());
     await p.reload(); await ready(p); await p.click('.rail [aria-label="Open docs"]'); await p.waitForSelector(".files-of li");
-    await p.fill('[aria-label="Instructions"]', "Write for a sailor."); await p.locator(".project").getByRole("button", { name: "Save", exact: true }).click(); await p.waitForSelector(".project >> text=Saved.");
+    await p.fill('[aria-label="Goal"]', "A handbook for a small boat."); await p.fill('[aria-label="Instructions"]', "Write for a sailor."); await p.locator(".project").getByRole("button", { name: "Save", exact: true }).click(); await p.waitForSelector(".project >> text=Saved.");
     await p.fill('[aria-label="Project name"]', "Handbook"); await p.keyboard.press("Enter"); await p.waitForSelector('.rail section[aria-label="Handbook"]'); got.named = existsSync(at("docs"));
     await p.evaluate(() => { const d = new DataTransfer(); d.items.add(new File(["tides"], "a tide table.md")); d.items.add(new File(["other"], "theirs.md")); for (const n of ["dragover", "drop"]) document.querySelector(".files-of").dispatchEvent(new DragEvent(n, { bubbles: true, cancelable: true, dataTransfer: d })); });
     got.no = await p.locator(".files-of [role=alert]").innerText(); await p.waitForSelector(".files-of li:has-text('a tide table.md')"); await settled(p); await shot(p, "project-files");
@@ -943,9 +988,9 @@ const checks = {
     const trust = p.locator('.pane.front .ask .btn:has-text("Yes, I trust")'); await trust.click({ timeout: 15000 }).catch(() => {});
     got.told = await until(async () => (await p.locator(".pane.front .screen pre").innerText()).includes("Write for a sailor.")); await shot(p, "project-told");
     await p.reload(); await ready(p); got.kept = await until(() => p.locator('.rail section[aria-label="Handbook"]').count());
-    await p.click('.rail [aria-label="Open Handbook"]'); await p.waitForSelector(".files-of"); await p.fill('[aria-label="Project name"]', "docs"); await p.keyboard.press("Enter"); got.back = await until(() => p.locator('.rail section[aria-label="docs"]').count());
+    await p.click('.rail [aria-label="Open Handbook"]'); await p.waitForSelector(".files-of"); got.goal = await p.inputValue('[aria-label="Goal"]'); await p.fill('[aria-label="Project name"]', "docs"); await p.keyboard.press("Enter"); got.back = await until(() => p.locator('.rail section[aria-label="docs"]').count());
     await p.context().close();
-    return [got.covers && got.named && /theirs\.md in the project already/.test(got.no) && got.files === "tides,mine" && got.told && got.kept && !!got.back, JSON.stringify(got)];
+    return [got.covers && got.named && /theirs\.md in the project already/.test(got.no) && got.files === "tides,mine" && got.told && got.kept && got.goal === "A handbook for a small boat." && !!got.back, JSON.stringify(got)];
   },
   // A saved setup lends its agents to a new project, or starts as saved, its command lines shown first. Where new
   // projects go is changed here, and a refusal says why and keeps what was typed.

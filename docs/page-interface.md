@@ -278,6 +278,7 @@ The Board (`GET board`) answers `{board, adapter, acting_off}`; the two tables a
 | --- | --- |
 | `teams`, `name`, `shown`, `lead`, `first_message` | a saved team; `shown` goes back with a start, so that only the team shown is started |
 | `agents`, `label`, `runs`, `folder`, `folder_path` | in a team, each agent; outside it, each program Lillignode knows, with the next row |
+| `helper_of`, `instructions` | in a team, the agent this one helps, by name, and what it is told first, or null |
 | `found`, `sign_in`, `plan`, `signing_in`, `own_screen`, `what`, `install`, `docs` | whether the program is installed, how it is signed in and on what plan, where a sign-in from here stands, whether it signs in on its own screen only, and how to get it |
 | `problem` | why the teams could not be read |
 | `starting`, `turning_off`, `signing_in` | a token when that may be done from here, or null |
@@ -423,7 +424,7 @@ Each is a POST of JSON with the page's own Origin and the token named above. An 
 | `token`, `run` | the `starting` token and the state's `run` |
 | `name`, `shown` | a saved team, as shown |
 | `folder`, `members`, `kind`, `model` | a folder and the agents to start there |
-| `beside`, `helper`, `join` | the agent to start beside, whether as its helper, and whether to join the crew there |
+| `beside`, `helper`, `instructions`, `join` | the agent to start beside, whether as its helper, what that one agent is told first, and whether to join the crew there |
 | `create`, `project`, `first_message` | make a new project, and what to say to its lead |
 | `setup`, `projects_folder`, `trust_new_folders` | save as a team; where new projects go; whether to trust their folders |
 
@@ -465,13 +466,14 @@ Each is a POST of JSON with the page's own Origin and the token named above. An 
 | `folder` | the project's folder in full; one Lillignode does not know is refused |
 | `action` | `project-page`: `open` to read it, `save` to keep what follows |
 | `name`, `instructions` | `project-page`: what to call it, and what each of its agents is told when it starts a new conversation; left empty, there is none. `project-file`: the file's `name` |
+| `goal` | `project-page`: what the project is for, told to its agents. Left out, it stays as it is; left empty, the user's next message becomes it |
 | `bytes` | `project-file`: what is in the file, as base64. A file of that name already there is left as it is and the answer is `refused` |
 
 <!-- names: keys src/page.rs fn take_project -->
 
 | Answer | What it is |
 | --- | --- |
-| `name`, `instructions` | on `open`: what the user gave, or null |
+| `name`, `goal`, `instructions` | on `open`: what the user gave, or null. A goal not written on the page is the user's first message to the project |
 | `files`, `is_folder`, `more` | what is in the folder's top level, each with its `name`; `more` counts those left out of a long list |
 | `problem` | why the folder could not be read, or null |
 | `outcome`, `words` | on `save`: whether it was kept |
@@ -585,7 +587,7 @@ The connector gives an agent five tools over MCP (JSON-RPC, a line at a time, on
 | --- | --- |
 | `version`, `handoffs`, `cards_waiting` | its version, whether hand-offs are on, and how many cards wait |
 | `agents`, `label`, `kind`, `words`, `lead`, `reported_at_s` | each agent, its status, and when it reported, in seconds |
-| `project`, `helper_of`, `crew_talk`, `goals` | with crew talk on: each agent's project and parent, and each project's goal |
+| `project`, `helper_of`, `does`, `crew_talk`, `goals` | with crew talk on: each agent's project and parent, how a helper's instructions begin, and each project's goal |
 
 <!-- names: keys src/handoff.rs fn propose_with -->
 

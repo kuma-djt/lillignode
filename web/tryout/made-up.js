@@ -156,9 +156,9 @@ export function madeUp() {
   };
   const setups = [{ name: "Review crew", shown: "made up", lead: "lead", first_message: false, agents: [["lead (site)", "claude --model opus"], ["second-look (site)", "codex"]].map(([label, runs]) => ({ label, runs, folder: "site", folder_path: "~/projects/site" })) }];
   // What the user gave each project, and the files in it: a made-up one keeps the names of those added, never a file.
-  const pages = new Map(), page = (folder) => pages.get(folder) || pages.set(folder, { name: null, instructions: null, files: [{ name: "src", is_folder: true }, { name: "README.md", is_folder: false }], more: 0, problem: null }).get(folder);
+  const pages = new Map(), page = (folder) => pages.get(folder) || pages.set(folder, { name: null, instructions: null, goal: folder.endsWith("/shop") ? "The cart and the receipt show the same total." : null, files: [{ name: "src", is_folder: true }, { name: "README.md", is_folder: false }], more: 0, problem: null }).get(folder);
   const projectPage = async (folder) => ({ ...page(folder) });
-  const describe = async (folder, name, instructions) => { Object.assign(page(folder), { name: name || null, instructions: instructions || null }); return { outcome: "sent", words: "Saved." }; };
+  const describe = async (folder, name, instructions, goal) => { Object.assign(page(folder), { name: name || null, instructions: instructions || null, ...(goal !== undefined && { goal: goal || null }) }); return { outcome: "sent", words: "Saved." }; };
   const addFile = async (folder, { name }) => {
     const { files } = page(folder);
     if (files.some((f) => f.name === name)) return { outcome: "refused", words: `There is a ${name} in the project already. It was left as it is.` };
@@ -175,7 +175,7 @@ export function madeUp() {
     const members = what.members || saved.agents.map((a) => ({ name: a.label.split(" ")[0], kind: a.runs.startsWith("codex") ? "Codex" : "Claude Code" }));
     const path = beside ? beside.folder_path : what.folder || (what.project ? home + "/" + what.project : "~/projects/site"), folder = path.split("/").pop();
     members.forEach((m, i) => {
-      const one = { ...agent(m.name, folder, m.kind, m.model || null, "starting", { lead: !beside && !what.join && i === 0, helper_of: what.helper ? beside.name : null }), folder_path: path, folder_shown: path };
+      const one = { ...agent(m.name, folder, m.kind, m.model || null, "starting", { lead: !beside && !what.join && i === 0, helper_of: what.helper ? beside.name : null, instructions: what.instructions || null }), folder_path: path, folder_shown: path };
       agents = [...agents, one];
       wrote.set(one.key, i === 0 && what.first_message ? [line("> " + what.first_message, { b: 1 }), []] : []);
       later(1500, () => set(one.key, { state: i === 0 && what.first_message ? "working" : "idle" }));
