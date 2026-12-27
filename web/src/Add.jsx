@@ -58,7 +58,7 @@ export function Add({ ref, agent, has, mark, typed, call, attach, full, close })
         ))}
       </ul>
       {!found.length && <p className="quiet">{none}</p>}
-      {typed !== null && <p className="quiet">Enter puts it in your message. Esc leaves what you typed.</p>}
+      {typed !== null && <p className="quiet">Enter adds it. Esc leaves what you typed.</p>}
     </div>
   );
 }
