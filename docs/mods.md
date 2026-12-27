@@ -35,8 +35,8 @@ Only `name` is needed, and one of `mod.js`, `look` and `layout`. A name not list
 
 | `reads` | What the state then has |
 |---|---|
-| `agents` | `agents`: `key`, `name`, `project`, `kind`, `state`, `words` (what the list says), `lead`, `question` |
-| `cards` | `cards`: what waits for the person. `id`, `agent` (a key, or null), `title`, `words`, `answers` |
+| `agents` | `agents`: `key`, `name`, `project`, `kind`, `state`, `words` (what the list says), `lead`, `helps` (the key of the agent it helps, or null), `question` |
+| `cards` | `cards`: what waits for the person. `id`, `agent` (a key, or null), `title` (one line), `words` (all of it), `answers` |
 | `plan` | `plan`: one for each project. `project`, `goal`, `done`, `of`, `steps` with `words`, `state`, `agent` |
 
 An agent's `state` is `need`, `work`, `done`, `idle`, `stop`, `unknown`, `start` or `exit`. A step's is one of those or `dropped`.
@@ -65,6 +65,8 @@ on((state) => {
 
 - `on(draw)` calls `draw` with the state now and at every change. Draw everything from the state each time.
 - `el(tag, props, ...inside)` makes an element. Words given to it are shown as words, never read as HTML.
+- For drawings use a `canvas`, or make SVG with `document.createElementNS`: `el` makes HTML only.
+- The state can change several times a second while agents work. Where something moves, or is held open or typed in, keep its element and change only what is new: one made again starts over.
 - The page's colours, sizes and type are there as variables: `--ground`, `--text`, `--muted`, `--copper`, `--s1` to `--s6`, `--t-sm`, `--t-md`, `--r-md`. Plain `button`, `h2` and `ul` are styled already. `.quiet` is quiet text, and `button.main` the one main button.
 - Orange (`.need`) means "needs you" and teal (`.work`) means "working". Use them for nothing else.
 - The pane can be as narrow as 240 pixels, and as wide as the window.

@@ -1368,8 +1368,8 @@ const checks = {
   async press() {
     const folder = at("state", "mods", "presser"); mkdirSync(folder, { recursive: true });
     writeFileSync(join(folder, "mod.json"), JSON.stringify({ name: "Presser", reads: ["agents", "cards"], asks: ["draft", "answer"] }));
-    writeFileSync(join(folder, "mod.js"), `const { on, el, draft, open, answer } = lillignode; on((s) => { const w = s.agents.find((a) => a.name === "writer"), c = s.cards.find((x) => x.words.includes("PRESSED"));
-      document.getElementById("mod").replaceChildren(el("button", { onclick: () => { draft(w.key, "FROM A MOD"); draft(w.key, "TWICE"); } }, "Words"), el("button", { onclick: () => open(w.key) }, "Open"), c ? el("button", { onclick: () => { answer(c.id, "dismiss"); answer(s.cards.find((x) => x.words.includes("SECOND")).id, "dismiss"); } }, "Answer") : "no card"); });`);
+    writeFileSync(join(folder, "mod.js"), `const { on, el, draft, open, answer } = lillignode; on((s) => { const w = s.agents.find((a) => a.name === "writer"), c = s.cards.find((x) => x.words.includes("PRESSED")), key = (n) => s.agents.find((a) => a.name === n);
+      document.getElementById("mod").replaceChildren(el("p", {}, "tests helps planner: " + (key("tests").helps === key("planner").key && key("planner").helps === null) + ", asked: " + (c ? c.title : "")), el("button", { onclick: () => { draft(w.key, "FROM A MOD"); draft(w.key, "TWICE"); } }, "Words"), el("button", { onclick: () => open(w.key) }, "Open"), c ? el("button", { onclick: () => { answer(c.id, "dismiss"); answer(s.cards.find((x) => x.words.includes("SECOND")).id, "dismiss"); } }, "Answer") : "no card"); });`);
     handOff("log", "writer", "Do: PRESSED.\nReport: done.");
     handOff("planner", "writer", "Do: SECOND.\nReport: done.");
     // Chrome loses a press in a frame with rounded corners where a scale of 2 is made up, as it is here. On a
@@ -1377,6 +1377,8 @@ const checks = {
     const p = await open(undefined, null, 1);
     await ready(p); await p.click('.foot [aria-label="Mods"]'); await p.locator('[data-mod="presser"] [role=switch]').click(); await p.click("text=Turn it on"); await p.click("text=Done");
     const inside = p.frameLocator(".mod iframe").locator("#mod"); await inside.getByText("Answer").waitFor();
+    // It is told whose helper an agent is, and a card's first line without the word it is written with.
+    const told = await inside.locator("p").innerText();
     // It did not say that it opens agents, so that press does nothing.
     const shown = () => p.locator(".pane h1").allInnerTexts(), had = (await shown()).join(); await press(p, inside.getByText("Open")); await sleep(400); const same = (await shown()).join() === had;
     await sleep(1000); await press(p, inside.getByText("Words")); await p.waitForSelector(".message textarea >> visible=true"); await until(async () => (await p.locator('[aria-label="Message writer"], .message textarea').evaluateAll((l) => l.map((t) => t.value))).includes("FROM A MOD"));
@@ -1392,7 +1394,7 @@ const checks = {
     const b = await there.boundingBox(); await t.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2);
     await until(async () => (await t.locator(".message textarea").evaluateAll((l) => l.map((x) => x.value).join())) !== ""); const tapped = (await t.locator(".message textarea").evaluateAll((l) => l.map((x) => x.value))).filter(Boolean).join(); await t.context().close();
     await p.click('.foot [aria-label="Mods"]'); await p.locator('[data-mod="presser"]').getByText("Take out").click(); await p.locator('[data-mod="presser"]').waitFor({ state: "detached" }); await p.context().close();
-    return [same && uncut && tapped === "FROM A MOD" && words.includes("FROM A MOD") && !words.join().includes("TWICE") && /PRESSED.*with "(Got it|Do not send)"/.test(asked) && waits === 1 && gone, JSON.stringify({ same, words, asked, waits, gone, tapped, uncut })];
+    return [told === "tests helps planner: true, asked: PRESSED." && same && uncut && tapped === "FROM A MOD" && words.includes("FROM A MOD") && !words.join().includes("TWICE") && /PRESSED.*with "(Got it|Do not send)"/.test(asked) && waits === 1 && gone, JSON.stringify({ told, same, words, asked, waits, gone, tapped, uncut })];
   },
   async quiet() { return [errors.length === 0, errors.length ? errors.join(" | ") : "no error in the browser's console"]; },
   // Turning Lillignode off is asked first, says who is still at work, and the page then says it is off, not lost.

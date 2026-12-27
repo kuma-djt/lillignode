@@ -2,8 +2,9 @@
 // its pane is told, and what a press in it does. docs/mods.md says the same to whoever writes one.
 import { agentPanes, close, isMod, leaves, LEAST, MOST, MOST_PANES, PLAN, withPane } from "./layout.js";
 import { LOOK } from "./looks.js";
+import { line } from "./Plan.jsx";
 import { forYou } from "./progress.js";
-import { stateOf } from "./signs.jsx";
+import { helpedBy, stateOf } from "./signs.jsx";
 
 // ---------- the look ----------
 const SIZES = { "--t-sm": [10, 20], "--t-md": [10, 20], "--t-lg": [10, 20], "--r-sm": [0, 24], "--r-md": [0, 24], "--r-lg": [0, 24] };
@@ -130,8 +131,8 @@ export function answerTo(cards, id, answer) {
 // What one mod is shown: only what it was allowed, field by field, so nothing new in the state gets out by itself.
 export function shownTo(mod, state, cards, plan) {
   const may = (what) => mod.wants.includes("read " + what), out = {};
-  if (may("agents")) out.agents = state.agents.map((a) => ({ key: a.key, name: a.name, project: a.folder, kind: a.kind_name, state: stateOf(a), words: a.words || "", lead: !!a.lead, question: (a.question && a.question.text) || "" }));
-  if (may("cards")) out.cards = Object.entries(cards).flatMap(([key, list]) => list.map((c) => ({ id: c.id, agent: Number(key), title: c.words.split("\n")[0], words: c.words, answers: Object.keys(answersOf(c)) })));
-  if (may("plan")) out.plan = plan.map((p) => ({ project: p.name, goal: p.goal || "", done: p.done, of: p.of, steps: p.steps.map((s) => ({ words: s.words, state: s.state, agent: s.agent ? s.agent.key : null })) }));
+  if (may("agents")) out.agents = state.agents.map((a) => ({ key: a.key, name: a.name, project: a.folder, kind: a.kind_name, state: stateOf(a), words: a.words || "", lead: !!a.lead, helps: helpedBy(a, state.agents), question: (a.question && a.question.text) || "" }));
+  if (may("cards")) out.cards = Object.entries(cards).flatMap(([key, list]) => list.map((c) => ({ id: c.id, agent: Number(key), title: line(c.words), words: c.words, answers: Object.keys(answersOf(c)) })));
+  if (may("plan")) out.plan = plan.map((p) => ({ project: p.name, goal: p.goal || "", done: p.done, of: p.of, steps: p.steps.map((s) => ({ words: line(s.words), state: s.state, agent: s.agent ? s.agent.key : null })) }));
   return out;
 }

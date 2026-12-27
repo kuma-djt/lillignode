@@ -4,7 +4,9 @@ export const { SIGN, WORD, PROG, HAT, MARK, stateOf, progOf, useKinds, kindOf, k
 
 export const Drawn = memo(({ svg, className }) => <span className={className} aria-hidden="true" dangerouslySetInnerHTML={{ __html: svg }} />);
 
-export const isHelper = (a, all) => !!a.helper_of && all.some((x) => x !== a && x.name === a.helper_of && x.folder_path === a.folder_path);
+// The key of the agent this one helps, or null.
+export const helpedBy = (a, all) => { const one = a.helper_of && all.find((x) => x !== a && x.name === a.helper_of && x.folder_path === a.folder_path); return one ? one.key : null; };
+export const isHelper = (a, all) => helpedBy(a, all) !== null;
 
 // The agents by project, each lead first and each helper under the agent it helps.
 export function crews(agents) {
