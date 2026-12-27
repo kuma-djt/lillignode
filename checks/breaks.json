@@ -508,9 +508,25 @@
   {
     "proves": "what_opens_or_ends_things_is_done_at_the_computer",
     "file": "src/phone_door.rs",
-    "find": "\"attach\", \"tabs\"];",
-    "with": "\"attach\", \"tabs\", \"project-file\"];",
+    "find": "    \"tabs\",\n];",
+    "with": "    \"tabs\",\n    \"mod\",\n];",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib what_opens_or_ends_things_is_done_at_the_computer"
+  },
+  {
+    "proves": "a_file_from_a_phone_is_passed_on_only_once_all_of_it_came",
+    "file": "src/phone_door.rs",
+    "find": ".is_err() || body.len() as u64 != asked.length",
+    "with": ".is_err()",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_file_from_a_phone_is_passed_on_only_once_all_of_it_came"
+  },
+  {
+    "proves": "a_file_still_coming_when_the_visit_is_ended_is_not_taken",
+    "file": "src/phone_door.rs",
+    "find": "if !self.goes_on(visit) {",
+    "with": "if false {",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_file_still_coming_when_the_visit_is_ended_is_not_taken"
   }
 ]

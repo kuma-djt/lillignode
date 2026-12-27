@@ -10,7 +10,7 @@
 //! on this computer can write Tailscale's headers itself, so the PIN is
 //! asked for whatever they say.
 
-use crate::page::{close_unread, listen_alone, same};
+use crate::page::{close_unread, listen_alone, same, MAX_FILE_BODY};
 use serde::{Deserialize, Serialize};
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
@@ -37,14 +37,28 @@ const MAX_OPEN: usize = 32;
 const MAX_HEAD: u64 = 16 * 1024;
 const MAX_PIN_BODY: u64 = 200;
 const HEAD_WITHIN: Duration = Duration::from_secs(10);
+/// How long what a phone sends may pause on its way, as it does between Wi-Fi and mobile data.
+const BODY_PAUSE: Duration = Duration::from_secs(30);
+const VISIT_OVER: &str = "This visit has ended. Reload the page and enter your PIN.";
 
 /// What a phone may send. Anything else is done at the computer: opening the
 /// door, a dialog, an install or a sign-in, and turning Lillignode off, which
 /// a phone could not turn on again. So is putting a file in a project's folder:
 /// an agent there may run it, and asks nobody first. A project's name and
 /// instructions are words to agents, which a phone may send anyway.
-const FROM_A_PHONE: &[&str] =
-    &["send", "act", "start", "project", "project-page", "handoff", "seat", "skill", "attach", "tabs"];
+const FROM_A_PHONE: &[&str] = &[
+    "send",
+    "act",
+    "start",
+    "project",
+    "project-page",
+    "project-file",
+    "handoff",
+    "seat",
+    "skill",
+    "attach",
+    "tabs",
+];
 
 /// A PIN as it is kept, salted and slow to guess, and the wrong ones so far.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -245,11 +259,7 @@ impl Door {
         }
         let Some(visit) = self.visit(&asked) else {
             if asked.post || (path.starts_with("/page/") && !asked.navigates) {
-                return say(
-                    stream,
-                    "401 Unauthorized",
-                    "This visit has ended. Reload the page and enter your PIN.",
-                );
+                return say(stream, "401 Unauthorized", VISIT_OVER);
             }
             return match self.shut_for() {
                 Some(minutes) => show(stream, &closed_for_now(minutes)),
@@ -351,6 +361,19 @@ impl Door {
                 "That is done at the computer, not from a phone. Nothing was changed.",
             );
         }
+        // All of it before the page is asked: the page waits only moments for a
+        // request, and a file from a phone can take minutes.
+        if asked.length > MAX_FILE_BODY as u64 {
+            return say(stream, "413 Content Too Large", "That is too much to send. Nothing was changed.");
+        }
+        let mut body = Vec::new();
+        stream.set_read_timeout(Some(BODY_PAUSE))?;
+        if reading.take(asked.length).read_to_end(&mut body).is_err() || body.len() as u64 != asked.length {
+            return say(stream, "400 Bad Request", "Not all of it arrived. Nothing was changed.");
+        }
+        if !self.goes_on(visit) {
+            return say(stream, "401 Unauthorized", VISIT_OVER);
+        }
         let (port, word) = (self.page)();
         let path = match rest {
             Some(rest) => format!("/{word}/{rest}"),
@@ -378,7 +401,7 @@ impl Door {
         page.set_read_timeout(Some(Duration::from_secs(1)))?;
         page.write_all(format!("{head}\r\n").as_bytes())?;
         // A page that refuses may stop reading: what it says is still passed on.
-        let _ = std::io::copy(&mut reading.take(asked.length), &mut page);
+        let _ = page.write_all(&body);
         let mut piece = [0; 16 * 1024];
         while self.goes_on(visit) {
             match page.read(&mut piece) {
@@ -816,22 +839,75 @@ mod tests {
     fn what_opens_or_ends_things_is_done_at_the_computer() {
         let s = stand();
         let cookie = s.come_in();
-        for path in [
-            "phone",
-            "folder",
-            "setup",
-            "signin",
-            "off",
-            "off?x",
-            "",
-            "send/../off",
-            "project-file",
-            "made-up-later",
-        ] {
+        for path in
+            ["phone", "folder", "setup", "signin", "off", "off?x", "", "send/../off", "mod", "made-up-later"]
+        {
             let got = s.ask("POST", &format!("/page/{path}"), &[("Cookie", &cookie)], "{}");
             assert!(got.starts_with("HTTP/1.1 403") && got.contains("at the computer"), "{path}: {got}");
         }
         assert_eq!(status(&s.ask("GET", "/page/phone?x", &[("Cookie", &cookie)], "")), "403");
+    }
+
+    /// A page that says on the channel that it was asked at all.
+    fn stand_heard() -> (Stand, std::sync::mpsc::Receiver<usize>) {
+        let (asked, heard) = std::sync::mpsc::channel();
+        let asked = Mutex::new(asked);
+        let stand = stand_with(move |mut stream| {
+            let mut all = [0; 64];
+            let read = stream.read(&mut all).unwrap_or(0);
+            let _ = asked.lock().unwrap().send(read);
+            let _ = stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+        });
+        (stand, heard)
+    }
+
+    /// A file on its way from a phone, half of it sent: the connection it comes on.
+    fn half_a_file(s: &Stand, cookie: &str) -> TcpStream {
+        let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, s.door.port())).unwrap();
+        stream.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+        let head = format!(
+            "POST /page/project-file HTTP/1.1\r\nHost: {ADDRESS}\r\nTailscale-User-Login: {PERSON}\r\n\
+             Origin: https://{ADDRESS}\r\nSec-Fetch-Site: same-origin\r\nCookie: {cookie}\r\n\
+             Content-Length: 8\r\n\r\nhalf"
+        );
+        stream.write_all(head.as_bytes()).unwrap();
+        stream
+    }
+
+    #[test]
+    fn a_file_from_a_phone_is_passed_on_only_once_all_of_it_came() {
+        let (s, heard) = stand_heard();
+        let cookie = s.come_in();
+        let mut said = String::new();
+        let mut short = half_a_file(&s, &cookie);
+        short.shutdown(std::net::Shutdown::Write).unwrap();
+        short.read_to_string(&mut said).unwrap();
+        assert!(said.contains("400 Bad Request") && said.contains("Nothing was changed"), "{said}");
+        assert!(heard.try_recv().is_err(), "half a file reached the page");
+        let too_long = (MAX_FILE_BODY + 1).to_string();
+        let got =
+            s.ask("POST", "/page/project-file", &[("Cookie", &cookie), ("Content-Length", &too_long)], "");
+        assert_eq!(status(&got), "413", "{got}");
+        assert_eq!(status(&s.ask("POST", "/page/project-file", &[("Cookie", &cookie)], "whole")), "200");
+        assert!(heard.recv().unwrap() > 0);
+    }
+
+    #[test]
+    fn a_file_still_coming_when_the_visit_is_ended_is_not_taken() {
+        let (s, heard) = stand_heard();
+        let cookie = s.come_in();
+        s.later(1);
+        let mut coming = half_a_file(&s, &cookie);
+        // The door has let the request in once it has noted the press.
+        while s.door.inside().visits[0].seen == START {
+            std::thread::yield_now();
+        }
+        s.door.end_visits();
+        coming.write_all(b"rest").unwrap();
+        let mut said = String::new();
+        coming.read_to_string(&mut said).unwrap();
+        assert!(said.contains("401 Unauthorized"), "{said}");
+        assert!(heard.try_recv().is_err(), "it was taken after the visit was ended");
     }
 
     #[test]

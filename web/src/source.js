@@ -29,6 +29,8 @@ const base64 = (file) => new Promise((done, failed) => {
   r.readAsDataURL(file);
 });
 
+// A phone on mobile data can take minutes to send the largest file there may be.
+const FILE_WAIT = 5 * 60 * 1000;
 const post = (path, body, wait = 10000) => fetch(path, { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(wait) })
   .then((r) => (r.ok ? r.json() : r.text().then((words) => ({ outcome: "refused", words }))))
   .catch(() => ({ outcome: "refused", words: NO_ANSWER }));
@@ -97,13 +99,13 @@ export function lillignode() {
     // Answers {outcome, words}: "sent", "ask" (send again with `agreed` once the person said yes) or "refused".
     send: (agent, what) => post("send", { token: now.state.typing, run: now.state.run, agent, text: "", agreed: false, ...what }),
     // Keeps a file on this computer for a message to name: {outcome, words, path}.
-    attach: (file) => base64(file).then((bytes) => post("attach", { token: now.state.typing, name: file.name, bytes }), () => ({ outcome: "refused", words: "The browser could not read it." })),
+    attach: (file) => base64(file).then((bytes) => post("attach", { token: now.state.typing, name: file.name, bytes }, FILE_WAIT), () => ({ outcome: "refused", words: "The browser could not read it." })),
     // One project, by its folder: {name, instructions, files, more}, or a `problem`.
     projectPage: (folder) => (now.state.typing ? ask("project-page", { token: now.state.typing, folder, action: "open" }) : Promise.resolve({ problem: "This page may not change anything here. \"page_can_type\" is off in Lillignode's settings." })),
     // Keeps its name and what its agents are told first.
     describe: (folder, name, instructions) => post("project-page", { token: now.state.typing, folder, action: "save", name, instructions }),
     // Puts a copy of a file in its folder, never over one that is there.
-    addFile: (folder, file) => base64(file).then((bytes) => post("project-file", { token: now.state.typing, folder, name: file.name, bytes }, 60000), () => ({ outcome: "refused", words: "The browser could not read it." })),
+    addFile: (folder, file) => base64(file).then((bytes) => post("project-file", { token: now.state.typing, folder, name: file.name, bytes }, FILE_WAIT), () => ({ outcome: "refused", words: "The browser could not read it." })),
     // What an agent can call: its `skills` and tool `servers`, or a `problem`.
     about: (agent) => ask("about?agent=" + agent),
     // The projects, the saved setups, each program found here and how it is signed in, and the token to start with.

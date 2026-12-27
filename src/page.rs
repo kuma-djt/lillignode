@@ -74,7 +74,7 @@ const HEAD_WITHIN: Duration = Duration::from_secs(10);
 /// The most text one Send may carry, with what wraps it.
 const MAX_BODY: usize = 64 * 1024;
 /// The same for a file added to a message: its bytes as base64, and a little beside them.
-const MAX_FILE_BODY: usize = crate::attached::MOST_BYTES / 3 * 4 + 4096;
+pub(crate) const MAX_FILE_BODY: usize = crate::attached::MOST_BYTES / 3 * 4 + 4096;
 
 /// How long a Send waits to be told what became of it. After that its
 /// sender is told it is not known whether it was sent, and it is no longer

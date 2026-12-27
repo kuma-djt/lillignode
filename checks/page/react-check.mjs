@@ -665,7 +665,7 @@ const checks = {
       if (device === "iPad (gen 7) landscape") is.end = await p.locator(".plan section:has(.end)").first().evaluate((e) => { const [card, end, step, last, name] = [e, e.querySelector(".end"), e.querySelector(".step > div"), e.querySelector(".end > div"), e.querySelector("h2")].map((x) => x.getBoundingClientRect()); return Math.max(Math.abs(card.left - end.left), Math.abs(card.right - end.right), Math.abs(card.left - name.left), Math.abs(card.right - name.right), Math.abs(step.left - last.left)) < 1; });
       if (!tabs) is.cut = await p.locator(".screen pre").first().evaluate((s) => s.scrollWidth > s.clientWidth);
       if (!tabs) { await p.click('.foot [aria-label="Mods"]'); await p.waitForSelector(".maker option", { state: "attached" }); await settled(p); await shot(p, "touch-mods-" + device.replace(/\W+/g, "-")); is.thumbs += await thumbs(p); is.wide += await wide(p); }
-      if (!tabs) for (const [name, on] of [["Settings", ".signs"], ["Open docs", ".files-of li"]]) { await p.click(`.rail [aria-label="${name}"]`); await p.waitForSelector(".home " + on); await settled(p); await shot(p, "touch-" + name.replace(" ", "-") + "-" + device.replace(/\W+/g, "-")); is.thumbs += await thumbs(p); is.wide += await wide(p); }
+      if (!tabs) for (const [name, on] of [["Settings", ".legend"], ["Open docs", ".files-of li"]]) { await p.click(`.rail [aria-label="${name}"]`); await p.waitForSelector(".home " + on); await settled(p); await shot(p, "touch-" + name.replace(" ", "-") + "-" + device.replace(/\W+/g, "-")); is.thumbs += await thumbs(p); is.wide += await wide(p); }
       if (!tabs) await p.keyboard.press("Escape"); await goHome(p); await shot(p, "touch-home-" + device.replace(/\W+/g, "-")); is.thumbs += await thumbs(p); is.wide += await wide(p);
       out.push([is.tabs === tabs && !is.thumbs && !is.wide && !is.cut && is.end !== false, device + " " + JSON.stringify(is)]);
       await p.context().close();
@@ -1305,9 +1305,13 @@ const checks = {
     const mods = async () => { await far.click(".tabs button:nth-child(2)"); await far.getByRole("button", { name: "Mods" }).click(); await far.waitForSelector("[data-mod=pocket]"); };
     await mods(); out.turns = await far.locator("[role=switch], .maker, [data-mod] button:text-is('Take out')").count(); await settled(far); await shot(far, "phone-mods"); await far.getByRole("button", { name: "Show" }).click(); out.mod = await drawnBy(far); await settled(far); await shot(far, "phone-mod");
     await far.click(".tabs button:nth-child(2)"); await far.getByRole("button", { name: "Settings" }).click(); await far.waitForSelector("text=This is done at the computer"); out.offers = await far.getByRole("button", { name: "Turn off" }).count();
-    // A project's words are changed from a phone; a file is put in its folder only at the computer.
-    await far.click(".tabs button:nth-child(2)"); await far.locator(".whose button", { hasText: "docs" }).first().click(); await far.waitForSelector(".files-of li"); await far.fill('[aria-label="Instructions"]', "From a phone."); await far.locator(".project").getByRole("button", { name: "Save", exact: true }).click(); out.told = await far.waitForSelector(".project >> text=Saved.").then(() => true); out.offers += await far.getByRole("button", { name: "Add files" }).count(); await settled(far); await shot(far, "phone-project");
-    out.file = await far.evaluate(() => fetch("project-file", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).then((r) => r.status)); await far.fill('[aria-label="Instructions"]', ""); await far.locator(".project").getByRole("button", { name: "Save", exact: true }).click(); await far.waitForFunction(() => !document.querySelector(".project .btn.pri"));
+    // A project's words are changed from a phone, and files are put in its folder, never over one it has.
+    await far.click(".tabs button:nth-child(2)"); await far.locator(".whose button", { hasText: "docs" }).first().click(); await far.waitForSelector(".files-of li"); await far.fill('[aria-label="Instructions"]', "From a phone."); await far.locator(".project").getByRole("button", { name: "Save", exact: true }).click(); out.told = await far.waitForSelector(".project >> text=Saved.").then(() => true);
+    const chosen = far.waitForEvent("filechooser"); await far.getByRole("button", { name: "Add files" }).click();
+    const big = Buffer.alloc(9 * 1024 * 1024, "far away "), theirs = join(at("docs"), "kept as it is.md"); writeFileSync(theirs, "mine");
+    await (await chosen).setFiles([{ name: "from a phone.bin", mimeType: "application/octet-stream", buffer: big }, { name: "kept as it is.md", mimeType: "text/plain", buffer: Buffer.from("other") }]);
+    await far.waitForSelector(".files-of li.came:has-text('from a phone.bin')"); out.no = await far.locator(".files-of [role=alert]").innerText();
+    out.file = readFileSync(join(at("docs"), "from a phone.bin")).equals(big) && readFileSync(theirs, "utf8") === "mine"; await settled(far); await shot(far, "phone-project"); rmSync(theirs); rmSync(join(at("docs"), "from a phone.bin")); await far.fill('[aria-label="Instructions"]', ""); await far.locator(".project").getByRole("button", { name: "Save", exact: true }).click(); await far.waitForFunction(() => !document.querySelector(".project .btn.pri"));
     await p.waitForSelector("text=1 phone visit is open."); await settled(p); await shot(p, "phone-in");
     await press("Close"); out.line = await p.waitForSelector(".bar:has-text('A phone is using this page.')").then(() => true);
     await press("See or end it"); await press("End every phone visit"); await p.waitForSelector("text=No phone is in now.");
@@ -1315,9 +1319,9 @@ const checks = {
     await press("Turn off phone access"); await p.waitForSelector(".phone section", { state: "detached" });
     out.off = (await far.reload()).status();
     await phone.close(); await p.click('.foot [aria-label="Mods"]'); await p.click("[data-mod=pocket] >> text=Take out"); await p.locator("[data-mod=pocket]").waitFor({ state: "detached" }); await p.context().close();
-    // The refusals, of the easy PIN, the made-up token and the file from a phone, are not faults.
-    for (const code of ["409", "403", "403"]) { const no = errors.findIndex((e) => e.includes(code)); if (no >= 0) errors.splice(no, 1); }
-    return [out.signIn.startsWith("https://login.tailscale.com/") && out.list && /too easy/.test(out.easy) && out.allow.startsWith("https://login.tailscale.com/") && out.untold === 403 && out.wrong === 0 && out.agents === out.here && out.own === 0 && out.turns === 0 && out.mod && out.offers === 0 && out.told && out.file === 403 && out.line && out.ended && out.asked === 1 && out.off === 403, JSON.stringify(out)];
+    // The refusals, of the easy PIN and the made-up token, are not faults.
+    for (const code of ["409", "403"]) { const no = errors.findIndex((e) => e.includes(code)); if (no >= 0) errors.splice(no, 1); }
+    return [out.signIn.startsWith("https://login.tailscale.com/") && out.list && /too easy/.test(out.easy) && out.allow.startsWith("https://login.tailscale.com/") && out.untold === 403 && out.wrong === 0 && out.agents === out.here && out.own === 0 && out.turns === 0 && out.mod && out.offers === 0 && out.told && out.file && /already/.test(out.no) && out.line && out.ended && out.asked === 1 && out.off === 403, JSON.stringify(out)];
   },
   // One is got only when asked for, arrives off, and turns on only once what it wants was read.
   async mods() {

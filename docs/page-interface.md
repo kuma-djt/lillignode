@@ -350,7 +350,7 @@ The Board (`GET board`) answers `{board, adapter, acting_off}`; the two tables a
 
 ## A phone
 
-With `page_phone` on, a phone reaches this page through Tailscale and a door of Lillignode's own that asks for a PIN. The phone gets the same page and the same data. It may send `send`, `act`, `start`, `project`, `project-page`, `handoff`, `seat`, `skill`, `attach` and `tabs`; everything else, and `GET phone`, is refused there and is done at the computer.
+With `page_phone` on, a phone reaches this page through Tailscale and a door of Lillignode's own that asks for a PIN. The phone gets the same page and the same data. It may send `send`, `act`, `start`, `project`, `project-page`, `project-file`, `handoff`, `seat`, `skill`, `attach` and `tabs`; everything else, and `GET phone`, is refused there and is done at the computer.
 
 <!-- names: keys src/phone_setup.rs fn picture -->
 
