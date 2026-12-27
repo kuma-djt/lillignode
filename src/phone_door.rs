@@ -40,9 +40,11 @@ const HEAD_WITHIN: Duration = Duration::from_secs(10);
 
 /// What a phone may send. Anything else is done at the computer: opening the
 /// door, a dialog, an install or a sign-in, and turning Lillignode off, which
-/// a phone could not turn on again.
+/// a phone could not turn on again. So is putting a file in a project's folder:
+/// an agent there may run it, and asks nobody first. A project's name and
+/// instructions are words to agents, which a phone may send anyway.
 const FROM_A_PHONE: &[&str] =
-    &["send", "act", "start", "project", "handoff", "seat", "skill", "attach", "tabs"];
+    &["send", "act", "start", "project", "project-page", "handoff", "seat", "skill", "attach", "tabs"];
 
 /// A PIN as it is kept, salted and slow to guess, and the wrong ones so far.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -814,8 +816,18 @@ mod tests {
     fn what_opens_or_ends_things_is_done_at_the_computer() {
         let s = stand();
         let cookie = s.come_in();
-        for path in ["phone", "folder", "setup", "signin", "off", "off?x", "", "send/../off", "made-up-later"]
-        {
+        for path in [
+            "phone",
+            "folder",
+            "setup",
+            "signin",
+            "off",
+            "off?x",
+            "",
+            "send/../off",
+            "project-file",
+            "made-up-later",
+        ] {
             let got = s.ask("POST", &format!("/page/{path}"), &[("Cookie", &cookie)], "{}");
             assert!(got.starts_with("HTTP/1.1 403") && got.contains("at the computer"), "{path}: {got}");
         }

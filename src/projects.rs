@@ -1,20 +1,30 @@
 //! Projects: the folders Lillignode has started agents in. A folder is a
 //! project because this record says so, not because of anything put in
-//! the folder itself: nothing is ever written into the person's folders.
+//! the folder itself. Lillignode writes one thing into it: a copy of a
+//! file the person adds on the page ([`add_file`]), never over another.
 //!
 //! The record is `projects.json` in Lillignode's own state folder: each
-//! folder once, with when an agent was last started there. A record that
-//! cannot be read is treated as empty and is replaced on the next write;
-//! the folders themselves are never touched.
+//! folder once, with when an agent was last started there, and the name and
+//! the instructions the person gave it. A record that cannot be read is
+//! treated as empty and is replaced on the next write.
 
 use serde::{Deserialize, Serialize};
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// The record's file, in the state folder.
 pub const FILE: &str = "projects.json";
 
 /// At most this many folders are kept, the most recently used.
 const KEEP: usize = 200;
+
+/// The longest name and instructions a project may have, in characters.
+pub const NAME_MAX: usize = 64;
+pub const INSTRUCTIONS_MAX: usize = 4000;
+
+/// At most this many of a project's files are listed.
+const LISTED: usize = 200;
 
 /// One project in the record.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -27,6 +37,18 @@ pub struct Known {
     /// crew talk is on (see `set_goal`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub goal: Option<String>,
+    /// What the person calls it, where that is not its folder's name.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+    /// What each agent there is told first in a new conversation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub instructions: Option<String>,
+}
+
+impl Known {
+    fn new(folder: &Path, used_at: u64) -> Self {
+        Self { folder: folder.to_path_buf(), used_at, goal: None, name: None, instructions: None }
+    }
 }
 
 #[derive(Serialize, Deserialize, Default)]
@@ -42,8 +64,15 @@ fn now_ms() -> u64 {
         .unwrap_or(0)
 }
 
+/// Held from reading the record to writing it: the page changes it on a
+/// thread of its own.
+fn changing() -> MutexGuard<'static, ()> {
+    static CHANGING: Mutex<()> = Mutex::new(());
+    CHANGING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// Two ways of writing one folder are the same project.
-fn same(a: &Path, b: &Path) -> bool {
+pub fn same(a: &Path, b: &Path) -> bool {
     let key = |p: &Path| {
         let s = p.display().to_string().replace('/', "\\");
         let s = s.trim_end_matches('\\').to_string();
@@ -73,12 +102,23 @@ pub fn note(state: Option<&Path>, folder: &Path) -> Result<(), String> {
 }
 
 fn note_at(state: Option<&Path>, folder: &Path, at: u64) -> Result<(), String> {
+    change(state, folder, |k| {
+        k.folder = folder.to_path_buf();
+        k.used_at = at;
+    })
+}
+
+/// Changes one project in the record, which is added if it is not there.
+fn change(state: Option<&Path>, folder: &Path, with: impl FnOnce(&mut Known)) -> Result<(), String> {
     let Some(dir) = state else { return Ok(()) };
+    let _alone = changing();
     let mut list = read(Some(dir));
-    // Its goal stays with it.
-    let goal = list.iter().find(|k| same(&k.folder, folder)).and_then(|k| k.goal.clone());
-    list.retain(|k| !same(&k.folder, folder));
-    list.insert(0, Known { folder: folder.to_path_buf(), used_at: at, goal });
+    let at = list.iter().position(|k| same(&k.folder, folder)).unwrap_or_else(|| {
+        list.push(Known::new(folder, now_ms()));
+        list.len() - 1
+    });
+    with(&mut list[at]);
+    list.sort_by_key(|k| std::cmp::Reverse(k.used_at));
     write(dir, list)
 }
 
@@ -89,17 +129,77 @@ pub fn goal(state: Option<&Path>, folder: &Path) -> Option<String> {
 
 /// Keeps a project's goal, once: a goal already kept is not changed.
 pub fn set_goal(state: Option<&Path>, folder: &Path, goal: &str) -> Result<(), String> {
-    let Some(dir) = state else { return Ok(()) };
-    let mut list = read(Some(dir));
-    match list.iter_mut().find(|k| same(&k.folder, folder)) {
-        Some(k) if k.goal.is_some() => return Ok(()),
-        Some(k) => k.goal = Some(goal.to_string()),
-        None => {
-            list.push(Known { folder: folder.to_path_buf(), used_at: now_ms(), goal: Some(goal.to_string()) })
-        }
+    change(state, folder, |k| {
+        k.goal.get_or_insert_with(|| goal.to_string());
+    })
+}
+
+/// What the person told every agent in a project, as the record keeps it.
+pub fn instructions(state: Option<&Path>, folder: &Path) -> Option<String> {
+    read(state).into_iter().find(|k| same(&k.folder, folder)).and_then(|k| k.instructions)
+}
+
+/// Keeps a project's name and instructions. An empty one is taken away: the
+/// project goes by its folder's name, or its agents are told nothing.
+pub fn describe(state: &Path, folder: &Path, name: &str, instructions: &str) -> Result<(), String> {
+    let plain = |s: &str, lines: bool| {
+        let s = s.replace("\r\n", "\n");
+        let s: String = s.chars().filter(|c| !c.is_control() || (lines && "\n\t".contains(*c))).collect();
+        Some(s.trim().to_string()).filter(|s| !s.is_empty())
+    };
+    let (name, instructions) = (plain(name, false), plain(instructions, true));
+    let long = |s: &Option<String>, most: usize| s.as_ref().is_some_and(|s| s.chars().count() > most);
+    if long(&name, NAME_MAX) {
+        return Err(format!("A project's name is {NAME_MAX} characters at most."));
     }
-    list.sort_by_key(|a| std::cmp::Reverse(a.used_at));
-    write(dir, list)
+    if long(&instructions, INSTRUCTIONS_MAX) {
+        return Err(format!("A project's instructions are {INSTRUCTIONS_MAX} characters at most."));
+    }
+    change(Some(state), folder, |k| {
+        k.name = name;
+        k.instructions = instructions;
+    })
+}
+
+/// What is in a project's folder, one level deep: its folders first, then
+/// its files, each by name. With them, how many more there are.
+pub fn files(folder: &Path) -> Result<(Vec<(String, bool)>, usize), String> {
+    let read = std::fs::read_dir(folder).map_err(|e| format!("Its folder could not be read ({e})."))?;
+    let mut list: Vec<(String, bool)> =
+        read.flatten().map(|f| (f.file_name().to_string_lossy().into_owned(), f.path().is_dir())).collect();
+    list.sort_by_key(|(name, dir)| (!dir, name.to_lowercase()));
+    let more = list.len().saturating_sub(LISTED);
+    list.truncate(LISTED);
+    Ok((list, more))
+}
+
+/// Puts a copy of a file in a project's folder. One that is there already
+/// is left as it is.
+pub fn add_file(folder: &Path, name: &str, bytes: &[u8]) -> Result<(), String> {
+    let shown: String = name.chars().take(60).collect();
+    if name.is_empty()
+        || name.len() > 255
+        || not_in_a_name(name)
+        || name.ends_with(['.', ' '])
+        || reserved(name)
+    {
+        return Err(format!(
+            "\"{shown}\" cannot be a file's name on every computer. Rename it and add it again."
+        ));
+    }
+    let at = folder.join(name);
+    let mut file = match std::fs::OpenOptions::new().write(true).create_new(true).open(&at) {
+        Ok(file) => file,
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+            return Err(format!("There is a {shown} in the project already. It was left as it is."))
+        }
+        Err(e) => return Err(format!("{shown} could not be put in the project ({e}).")),
+    };
+    file.write_all(bytes).map_err(|e| {
+        drop(file);
+        let _ = std::fs::remove_file(&at);
+        format!("{shown} could not be put in the project ({e}).")
+    })
 }
 
 fn write(dir: &Path, mut list: Vec<Known>) -> Result<(), String> {
@@ -112,16 +212,30 @@ fn write(dir: &Path, mut list: Vec<Known>) -> Result<(), String> {
     std::fs::rename(&part, &path).map_err(|e| format!("{} could not be written ({e})", path.display()))
 }
 
+/// Whether a name has a character no file or folder can have on Windows.
+fn not_in_a_name(name: &str) -> bool {
+    name.chars().any(|c| c.is_control() || "\\/:*?\"<>|".contains(c))
+}
+
+/// Whether Windows keeps a name for itself, with any ending.
+fn reserved(name: &str) -> bool {
+    let stem = name.split('.').next().unwrap_or(name).trim_end().to_ascii_uppercase();
+    ["CON", "PRN", "AUX", "NUL"].contains(&stem.as_str())
+        || (stem.len() == 4
+            && (stem.starts_with("COM") || stem.starts_with("LPT"))
+            && stem.as_bytes()[3].is_ascii_digit())
+}
+
 /// Why a project's name cannot be a folder's name, if it cannot.
 pub fn name_problem(name: &str) -> Option<String> {
     let name = name.trim();
     if name.is_empty() {
         return Some("Give the project a name.".to_string());
     }
-    if name.chars().count() > 64 {
-        return Some("A project's name is 64 characters at most.".to_string());
+    if name.chars().count() > NAME_MAX {
+        return Some(format!("A project's name is {NAME_MAX} characters at most."));
     }
-    if name.chars().any(|c| c.is_control() || "\\/:*?\"<>|".contains(c)) {
+    if not_in_a_name(name) {
         let shown: String = name.chars().take(40).collect();
         return Some(format!(
             "\"{shown}\" has a character a folder's name cannot have (\\ / : * ? \" < > |)."
@@ -130,12 +244,8 @@ pub fn name_problem(name: &str) -> Option<String> {
     if name.ends_with('.') || name.starts_with('.') {
         return Some("A project's name cannot start or end with a dot.".to_string());
     }
-    let stem = name.split('.').next().unwrap_or(name).to_ascii_uppercase();
-    let reserved = ["CON", "PRN", "AUX", "NUL"].contains(&stem.as_str())
-        || (stem.len() == 4
-            && (stem.starts_with("COM") || stem.starts_with("LPT"))
-            && stem.as_bytes()[3].is_ascii_digit());
-    reserved.then(|| format!("\"{name}\" is a name Windows keeps for itself; give the project another."))
+    reserved(name)
+        .then(|| format!("\"{name}\" is a name Windows keeps for itself; give the project another."))
 }
 
 /// What starting a new project of this name in `home` would do: the folder
@@ -224,6 +334,45 @@ mod tests {
     fn no_state_folder_writes_nothing() {
         assert!(note(None, Path::new("/w/a")).is_ok());
         assert!(read(None).is_empty());
+    }
+
+    #[test]
+    fn a_projects_name_and_instructions_stay_when_agents_start_there_again() {
+        let (dir, shop) = (tmp("words"), Path::new("/w/shop"));
+        describe(&dir, shop, " The shop ", "Use British spelling.\r\nKeep it short.\x07").unwrap();
+        set_goal(Some(&dir), shop, "Sell tea").unwrap();
+        note_at(Some(&dir), shop, 9).unwrap();
+        let one = read(Some(&dir)).remove(0);
+        assert_eq!((one.name.as_deref(), one.goal.as_deref()), (Some("The shop"), Some("Sell tea")));
+        assert_eq!(instructions(Some(&dir), shop).unwrap(), "Use British spelling.\nKeep it short.");
+        assert!(describe(&dir, shop, &"x".repeat(NAME_MAX + 1), "").is_err());
+        assert!(describe(&dir, shop, "", &"x".repeat(INSTRUCTIONS_MAX + 1)).is_err());
+        assert!(instructions(Some(&dir), shop).is_some(), "refused, and nothing was changed");
+        describe(&dir, shop, "", "  ").unwrap();
+        let one = read(Some(&dir)).remove(0);
+        assert_eq!((one.name, one.instructions, one.goal.as_deref()), (None, None, Some("Sell tea")));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_file_is_added_beside_what_is_there_and_never_over_it_or_outside() {
+        let shop = tmp("files");
+        std::fs::create_dir(shop.join("src")).unwrap();
+        std::fs::write(shop.join("notes.md"), "mine").unwrap();
+        add_file(&shop, "A plan (2).md", b"\x00\xffplan").unwrap();
+        assert_eq!(std::fs::read(shop.join("A plan (2).md")).unwrap(), b"\x00\xffplan");
+        assert!(add_file(&shop, "notes.md", b"other").unwrap_err().contains("already"));
+        assert!(add_file(&shop, "src", b"other").is_err());
+        assert_eq!(std::fs::read(shop.join("notes.md")).unwrap(), b"mine");
+        for name in ["", "../up.md", "..\\up.md", "a/b", "C:x", "con.txt", "end.", ".."] {
+            assert!(add_file(&shop, name, b"x").is_err(), "{name}");
+        }
+        assert!(!shop.parent().unwrap().join("up.md").exists());
+        let listed = |n: &str, dir| (n.to_string(), dir);
+        let all = vec![listed("src", true), listed("A plan (2).md", false), listed("notes.md", false)];
+        assert_eq!(files(&shop).unwrap(), (all, 0));
+        assert!(files(&shop.join("gone")).is_err());
+        let _ = std::fs::remove_dir_all(&shop);
     }
 
     #[test]

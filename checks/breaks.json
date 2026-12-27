@@ -314,7 +314,7 @@
   {
     "proves": "a_first_message_not_sent_before_a_quit_is_sent_after_it_and_once",
     "file": "src/engine.rs",
-    "find": "                e.first_message()\n",
+    "find": "                e.first_message().map(str::to_string)\n",
     "with": "                None\n",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib a_first_message_not_sent_before_a_quit_is_sent_after_it_and_once"
@@ -488,5 +488,29 @@
     "with": "false",
     "build": "node --check checks/merge.mjs",
     "run": "node --test --test-name-pattern=\"a cancelled check that a newer run replaced is not named\" checks/gate.test.mjs"
+  },
+  {
+    "proves": "a_projects_instructions_go_first_and_only_to_an_agent_lillignode_knows",
+    "file": "src/engine.rs",
+    "find": ".filter(|_| !e.row().command.is_empty())",
+    "with": "",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_projects_instructions_go_first_and_only_to_an_agent_lillignode_knows"
+  },
+  {
+    "proves": "a_projects_page_reaches_its_own_folder_and_no_other",
+    "file": "src/page.rs",
+    "find": "all.find(|f| crate::projects::same(f, Path::new(named)))",
+    "with": "all.next().map(|_| PathBuf::from(named))",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_projects_page_reaches_its_own_folder_and_no_other"
+  },
+  {
+    "proves": "what_opens_or_ends_things_is_done_at_the_computer",
+    "file": "src/phone_door.rs",
+    "find": "\"attach\", \"tabs\"];",
+    "with": "\"attach\", \"tabs\", \"project-file\"];",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib what_opens_or_ends_things_is_done_at_the_computer"
   }
 ]

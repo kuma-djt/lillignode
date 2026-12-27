@@ -915,7 +915,10 @@ fn main() -> ExitCode {
                             "problem": lillignode::projects::cannot_make_in(&home, &shown),
                             "known": lillignode::projects::read(state.as_deref())
                                 .iter()
-                                .map(|k| serde_json::json!({ "folder": shown(&k.folder), "used_at": k.used_at }))
+                                .map(|k| {
+                                    let (folder, path) = (shown(&k.folder), k.folder.display().to_string());
+                                    serde_json::json!({ "folder": folder, "folder_path": path, "used_at": k.used_at, "name": k.name })
+                                })
                                 .collect::<Vec<_>>(),
                         }),
                     }

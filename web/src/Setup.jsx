@@ -50,7 +50,7 @@ export const Setup = memo(({ source, state, lost, kind: first, open, close }) =>
             ? <Lists hub={state.hub} kind={kind} agents={agents} find={find} setFind={setFind} opened={skill} shows={shows} />
             : <p className="note">Its skills, tools and hooks are listed here once "hub" is on in Lillignode's settings.</p>)}
           {agents.length > 0 && <Files key={agents[0].key} agent={agents[0]} source={source} />}
-          {row && row.found && !agents.length && <p className="note">No {kind} agent is open. Start one from Home, and its model, skills and tools show here.</p>}
+          {row && row.found && !agents.length && <p className="note">Its model, skills and tools show here once a {kind} agent is open.</p>}
         </div>
         {skill && skill.id === "new" && <NewSkill agents={agents} kind={kind} source={source} close={() => setSkill(null)} changed={changed} />}
         {one && skill.id !== "new" && <Skill key={skill.agent + skill.id + skill.how} agent={one} id={skill.id} how={skill.how} source={source} close={() => setSkill(null)} changed={changed} />}

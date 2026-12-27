@@ -49,7 +49,6 @@ export const Mods = memo(({ source, state, lost, mods, go, close, show, look: wo
               </button>
             ))}
           </div>
-          <p className="note">An agent's own screen stays as it draws it. The rest of the page changes around it.</p>
         </section>
         {lost ? <p className="note">Lillignode does not answer, so nothing here can be changed.</p> : mods.problem ? <p className="note">{mods.problem}</p> : (
           <>
@@ -73,11 +72,11 @@ export const Mods = memo(({ source, state, lost, mods, go, close, show, look: wo
                   {(asked === m.id || m.waits) && !m.problem && <Notice mod={m} news={m.waits} yes={() => { setAsked(null); does({ action: "on", id: m.id, check: m.saved }); }} no={() => { setAsked(null); if (m.waits) does({ action: "off", id: m.id }); }} />}
                 </div>
               ))}
-              {mods.folder && <p className="note">They are plain files in {mods.folder}. Taking one out moves it aside there.</p>}
+              {mods.folder && <p className="note">Their files are in {mods.folder}.</p>}
             </section>
             {!ON_A_PHONE && <section>
               <h2>Get a mod</h2>
-              <p className="note">From Lillignode's own list on GitHub, only when you ask. It arrives turned off. <button type="button" className="btn sec" disabled={!!busy} onClick={look}>{busy === "shelf" ? "Looking" : "Look for mods"}</button></p>
+              <p className="note">From Lillignode's list on GitHub. Each arrives turned off. <button type="button" className="btn sec" disabled={!!busy} onClick={look}>{busy === "shelf" ? "Looking" : "Look for mods"}</button></p>
               {shelf && !shelf.length && <p className="note">There are none to get yet.</p>}
               {shelf && shelf.map((m) => <div key={m.id} className="choice" data-shelf={m.id}><div><b>{m.name}</b><p className="quiet">{m.about}</p></div><button type="button" className="btn sec" disabled={!!busy} onClick={() => get(m.id)}>{busy === m.id ? "Getting it" : m.here ? "Get it again" : "Get"}</button></div>)}
             </section>}
@@ -116,7 +115,7 @@ function Make({ source, state, list, act, go }) {
           <button type="submit" className="btn pri" disabled={busy || !words.trim() || !!why || !by}>{busy ? "Starting" : "Make it"}</button>
         </div>
       </form>
-      <p className="note" role="status">{said || why || "An agent makes it while you watch the page change. Keep telling it what to change, then lock the layout and work in it."}</p>
+      <p className="note" role="status">{said || why || "The page changes as the agent works."}</p>
     </section>
   );
 }

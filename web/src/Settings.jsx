@@ -8,8 +8,9 @@ import { setWorkshop, workshopOn } from "./Workshop.jsx";
 
 const ORDER = ["need", "work", "done", "idle", "stop", "unknown", "start", "exit"];
 
-// What holds for the whole of Lillignode: the signs, what the browser and the page may do, and turning it off.
-export const About = memo(({ source, state, lost, close, off }) => {
+// What holds for the whole of Lillignode: where things stand, what the browser and the page may do, what the signs
+// mean, and turning it off.
+export const Settings = memo(({ source, state, lost, close, off, sides }) => {
   const [teams, read] = useTeams(source);
   const [tells, setTells] = useState(notifying), [trusts, setTrusts] = useState(""), [scene, setScene] = useState(workshopOn);
   const trust = async () => {
@@ -21,24 +22,25 @@ export const About = memo(({ source, state, lost, close, off }) => {
   return (
     <div className="home whole">
       <div className="mid">
-        <header className="top-line"><h1>Lillignode</h1><button type="button" className="btn qui" onClick={close}>Done</button></header>
+        <header className="top-line"><h1>Settings</h1><button type="button" className="btn qui" onClick={close}>Done</button></header>
         {lost && <p className="note">Lillignode does not answer, so nothing here can be changed.</p>}
-        <section aria-label="Turn off"><Off source={source} agents={state.agents.filter((a) => a.running)} token={!lost && teams && teams.turning_off} off={off} /></section>
-        <section><h2>What the signs mean</h2><ul className="signs">{ORDER.map((s) => <li key={s}><Drawn className="sign" svg={SIGN[s]} />{WORD[s]}</li>)}</ul></section>
+        <section>
+          <h2>Layout</h2>
+          {sides && <><div className="choice"><b>Agents along the top</b><Toggle name="Agents along the top" on={!!sides.top} press={sides.lift} /></div>
+            <div className="choice"><b>Lock the layout</b><Toggle name="Lock the layout" on={!!sides.locked} press={sides.lock} /></div></>}
+          <div className="choice"><b>The workshop on Home</b><Toggle name="The workshop on Home" on={scene} press={() => { setWorkshop(!scene); setScene(!scene); }} /></div>
+        </section>
         <section>
           <h2>What it may do</h2>
-          {canNotify && <div className="choice"><div><b>Notify me when I'm needed</b><p className="quiet">{tells && Notification.permission === "denied" ? "Your browser blocks this page's notifications. Its site settings allow them." : "A notification from your browser while this page is not in front. Clicking it opens that agent."}</p></div>
+          {canNotify && <div className="choice"><div><b>Notify me when I'm needed</b>{tells && Notification.permission === "denied" && <p className="quiet">Your browser blocks this page's notifications. Its site settings allow them.</p>}</div>
             <Toggle name="Notify me when I'm needed" on={tells} press={() => setNotify(!tells).then(() => setTells(!tells))} /></div>}
-          {teams && teams.starting && <div className="choice"><div><b>Trust new empty folders for Claude Code</b><p className="quiet" role="status">{trusts || "When Lillignode makes a project's folder, it answers Claude Code's trust question with Yes. Never for a folder that was there before."}</p></div>
+          {teams && teams.starting && <div className="choice"><div><b>Trust new empty folders for Claude Code</b><p className="quiet" role="status">{trusts || "Only folders Lillignode makes itself."}</p></div>
             <Toggle name="Trust new empty folders for Claude Code" on={!!teams.trust_new_folders} press={trust} /></div>}
-          <p className="note">{may.length ? "This page may " + may.join(", ").replace(/, ([^,]*)$/, " and $1") + "." : "This page may only show your agents."} Lillignode's settings file says so.</p>
+          <p className="note">{may.length ? "This page may " + may.join(", ").replace(/, ([^,]*)$/, " and $1") + "." : "This page may only show your agents."}</p>
         </section>
-        <section>
-          <h2>How it looks</h2>
-          <div className="choice"><div><b>The workshop on Home</b><p className="quiet">The gnome looks around, and pulls the lever when you press Start.</p></div>
-            <Toggle name="The workshop on Home" on={scene} press={() => { setWorkshop(!scene); setScene(!scene); }} /></div>
-        </section>
+        <section><h2>What the signs mean</h2><ul className="signs">{ORDER.map((s) => <li key={s}><Drawn className="sign" svg={SIGN[s]} />{WORD[s]}</li>)}</ul></section>
         <Servers source={source} />
+        <section aria-label="Turn off"><Off source={source} agents={state.agents.filter((a) => a.running)} token={!lost && teams && teams.turning_off} off={off} /></section>
       </div>
     </div>
   );
@@ -70,7 +72,7 @@ function Servers({ source }) {
   return (
     <section>
       <h2>Your agents' tool servers</h2>
-      <p className="note">Read from each program's own list. Nothing is changed and no server is started. <button type="button" className="btn sec" aria-busy={busy} onClick={show}>{busy ? "Reading" : got ? "Read again" : "Show them"}</button></p>
+      <p className="note"><button type="button" className="btn sec" aria-busy={busy} onClick={show}>{busy ? "Reading" : got ? "Read again" : "Show them"}</button></p>
       {got && got.problem && <p className="note" role="status">{got.problem}</p>}
       {got && got.agents && got.agents.map((a) => (
         <div key={a.agent} className="servers"><b>{a.agent}</b>

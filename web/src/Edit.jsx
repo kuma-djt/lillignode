@@ -10,7 +10,7 @@ export function Edit({ agent, source, close, model, say }) {
   const [said, setSaid] = useState(""), [busy, setBusy] = useState(false), [asked, setAsked] = useState(null);
   const saved = agent.instructions || "";
   const write = (text) => { if (text === saved) unsaved.delete(agent.key); else unsaved.set(agent.key, text); setWords(text); };
-  const save = async () => { if ((await change("instructions", words)).outcome === "sent") unsaved.delete(agent.key); };
+  const save = async () => { if ((await change("instructions", words)).outcome === "sent") { unsaved.delete(agent.key); say(""); } };
   // Closed with words not saved, that is said: they are here when this is opened again.
   const done = () => { if (unsaved.has(agent.key)) say(`${agent.name}'s new instructions are not saved yet. They wait under Edit.`); close(); };
   const change = async (action, text) => {
@@ -26,7 +26,7 @@ export function Edit({ agent, source, close, model, say }) {
       <form onSubmit={(e) => { e.preventDefault(); change("rename", name.trim()); }}>
         <label>Name<span className="line-of"><input autoFocus value={name} maxLength={40} spellCheck={false} onChange={(e) => setName(e.target.value)} /><button type="submit" className="btn sec" disabled={busy || !name.trim() || name.trim() === agent.name}>Rename</button></span></label>
       </form>
-      <label>Standing instructions, sent as its first message each time it starts a new conversation
+      <label>Instructions, sent when it starts a new conversation
         <textarea rows={3} value={words} maxLength={4000} placeholder="For example: Run the tests before you say a change is done." onChange={(e) => write(e.target.value)} /></label>
       <div className="acts">
         <button type="button" className="btn sec" disabled={busy || words === saved} onClick={save}>Save instructions</button>

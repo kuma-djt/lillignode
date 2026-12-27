@@ -155,8 +155,18 @@ export function madeUp() {
     ] })) };
   };
   const setups = [{ name: "Review crew", shown: "made up", lead: "lead", first_message: false, agents: [["lead (site)", "claude --model opus"], ["second-look (site)", "codex"]].map(([label, runs]) => ({ label, runs, folder: "site", folder_path: "~/projects/site" })) }];
+  // What the user gave each project, and the files in it: a made-up one keeps the names of those added, never a file.
+  const pages = new Map(), page = (folder) => pages.get(folder) || pages.set(folder, { name: null, instructions: null, files: [{ name: "src", is_folder: true }, { name: "README.md", is_folder: false }], more: 0, problem: null }).get(folder);
+  const projectPage = async (folder) => ({ ...page(folder) });
+  const describe = async (folder, name, instructions) => { Object.assign(page(folder), { name: name || null, instructions: instructions || null }); return { outcome: "sent", words: "Saved." }; };
+  const addFile = async (folder, { name }) => {
+    const { files } = page(folder);
+    if (files.some((f) => f.name === name)) return { outcome: "refused", words: `There is a ${name} in the project already. It was left as it is.` };
+    files.push({ name, is_folder: false });
+    return { outcome: "sent", words: "" };
+  };
   const teams = async () => ({
-    teams: setups, problem: null, starting: "made up", signing_in: "made up", projects_folder: home, projects: { known: [{ folder: "~/shop", used_at: ago(2) }, { folder: "~/handbook", used_at: ago(5) }, { folder: "~/projects/garden-log", used_at: ago(4000) }], chosen: true, problem: null, folder: home },
+    teams: setups, problem: null, starting: "made up", signing_in: "made up", projects_folder: home, projects: { known: [["~/shop", 2], ["~/handbook", 5], ["~/projects/garden-log", 4000]].map(([folder, minutes]) => ({ folder, folder_path: folder, used_at: ago(minutes), name: page(folder).name })), chosen: true, problem: null, folder: home },
     trust_new_folders: false, browse: false, agents: Object.keys(found).map((name) => ({ name, found: found[name], sign_in: found[name] ? signedIn[name] : null, signing_in: grok, plan: null, install: "curl -fsSL https://example.invalid/install.sh | bash", docs: null })),
   });
   const start = async (_, what) => {
@@ -225,7 +235,7 @@ export function madeUp() {
     get: () => now,
     subscribe: (r) => { readers.add(r); return () => readers.delete(r); },
     show: (keys) => { shown = keys; tell(); },
-    teams, start, setup, skillDo, mod, seat,
+    teams, start, setup, skillDo, mod, seat, projectPage, describe, addFile,
     mods: async () => ({ mods, box: "none", folder: "~/.lillignode/mods", problem: null }),
     servers: async () => ({ problem: "This try-out has no settings to read." }),
     picture: (file) => PICTURES["../../assets/scene/" + file],

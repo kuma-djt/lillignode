@@ -165,7 +165,8 @@ jobs:
           $ErrorActionPreference = 'Stop'
           powershell -ExecutionPolicy Bypass -File scripts\package-windows.ps1 -BesideBuild
           New-Item -ItemType Directory -Force C:\rig\lg | Out-Null
-          curl.exe -sSL -o C:\rig\wt.zip 'https://github.com/microsoft/terminal/releases/download/v1.25.3131.0/Microsoft.WindowsTerminal_1.25.3131.0_x64.zip'
+          # The server that says whether a certificate was withdrawn can be down. The hash below still decides what is used.
+          curl.exe --fail --ssl-revoke-best-effort -sSL -o C:\rig\wt.zip 'https://github.com/microsoft/terminal/releases/download/v1.25.3131.0/Microsoft.WindowsTerminal_1.25.3131.0_x64.zip'
           $h = (Get-FileHash C:\rig\wt.zip -Algorithm SHA256).Hash.ToLower()
           if ($h -ne '273d6f1502eca1b5bd95c43f5d4d7ec72cc503df340102f8659717e5bead3437') { throw "wt.zip has hash $h" }
           Expand-Archive C:\rig\wt.zip C:\rig\wt
