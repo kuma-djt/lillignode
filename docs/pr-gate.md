@@ -24,7 +24,7 @@ Small fixes that belong together share one pull request, since a full round of c
   - every review comment is answered and marked resolved;
   - no added line puts a fix off, skips a test or turns a lint off (`[shortcuts]` in `gate.toml`);
   - a change to how it looks shows pictures;
-  - every commit is signed off, and no text holds a private link or a path from somebody's machine;
+  - every commit but a merge is signed off, and no text holds a private link or a path from somebody's machine;
   - into `main`: the version is new and its notes are written.
 
 `checks/kitchen.sh` runs the parts that other projects share, from [agent-skills](https://github.com/kuma-djt/agent-skills), at one fixed commit.
@@ -45,7 +45,7 @@ It asks GitHub, not this machine, and then moves the branch forward to the very 
 ## A release
 
 1. One pull request from the work branch into `main`. It gives `Cargo.toml` the new version and adds `docs/releases/<version>.md`, the notes.
-2. The owner agrees, and it merges.
+2. The owner agrees, and it merges. The work branch then follows: `git fetch origin && git push origin origin/main:refs/heads/next-0.5`.
 3. `release.yml` builds the archives, installs each one, and makes a draft release with the files, their hashes and the notes.
 4. The owner reads the draft and presses Publish. No workflow does that.
 5. `release-check.yml` then fetches the release as a stranger would, checks every file, and runs the one-line installer on Windows and both kinds of Mac.

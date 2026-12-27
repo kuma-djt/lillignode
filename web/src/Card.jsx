@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useRef, useState } from "react";
+import { lift, usePress } from "./feel.js";
 import { forYou } from "./progress.js";
 import { Shape } from "./signs.jsx";
 
@@ -45,7 +46,7 @@ const Facts = ({ rows, title }) => <dl className="facts-of" title={title}>{rows.
 function Writing({ words, label, hint, needed, send, back, busy }) {
   const [text, setText] = useState(words);
   return (
-    <form className="writing" onSubmit={(e) => { e.preventDefault(); send(text); }}>
+    <form className="writing" onSubmit={(e) => { e.preventDefault(); const go = lift(e.currentTarget.querySelector(".pri"), true); send(text).then((heard) => { if (heard && heard.outcome === "sent") go(); }); }}>
       <textarea autoFocus rows={3} maxLength={2000} value={text} aria-label={hint} placeholder={hint} onChange={(e) => setText(e.target.value)} />
       <div className="acts"><button type="submit" className="btn pri" disabled={busy || (needed && !text.trim())}>{label}</button><button type="button" className="btn qui" onClick={back}>Back</button></div>
     </form>
@@ -58,11 +59,11 @@ export const MayStart = createContext(true);
 // What a card says and what can be done to it: a hand-off to send, a question with its options, agents to start,
 // finished work, or a stopped talk between agents. `titled` when its first line stands over it already.
 export function Card({ card: c, act, busy, can, titled }) {
-  const [writing, setWriting] = useState(null), mayStart = useContext(MayStart);
+  const [writing, setWriting] = useState(null), [pressed, onPress] = usePress(), mayStart = useContext(MayStart);
   const x = c.extra || {}, mine = forYou(c), done = x.finished, talk = x.crew_talk, waits = c.state === "waiting" || c.state === "not-sent";
   const reply = (action, more, follows) => act({ action, id: c.id, check: c.check, ...more }, follows);
-  const button = (label, kind, press) => <button key={label} type="button" className={"btn " + kind} disabled={busy} onClick={press}>{label}</button>;
-  const write = (label, hint, send, more) => setWriting({ label, hint, send: async (text) => { const heard = await send(text); if (heard && heard.outcome === "sent") setWriting(null); }, ...more });
+  const button = (label, kind, press) => <button key={label} type="button" className={"btn " + kind + (pressed === label ? " going" : "")} disabled={busy} onClick={(e) => onPress(e, label, press)}>{label}</button>;
+  const write = (label, hint, send, more) => setWriting({ label, hint, send: async (text) => { const heard = await send(text); if (heard && heard.outcome === "sent") setWriting(null); return heard; }, ...more });
   const revise = async (words) => {
     // The revised words are a new card, which waits like any other; this one is put away.
     const heard = await act({ action: "propose", to: c.to_label || c.to, from: (c.from || "Unknown") + ", revised by you", words });

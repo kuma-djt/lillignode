@@ -198,7 +198,10 @@ const thumbs = (page) => page.evaluate(() => [...document.querySelectorAll("butt
   const r = e.getBoundingClientRect(), a = getComputedStyle(e, "::after"), more = a.position === "absolute" ? [parseFloat(a.left), parseFloat(a.top)] : [0, 0];
   return [e, Math.round(r.width - 2 * more[0]), Math.round(r.height - 2 * more[1])];
 }).filter(([, w, h]) => w && h && (h < 44 || w < 44)).map(([e, w, h]) => `${e.getAttribute("aria-label") || e.textContent || e.tagName} ${w}x${h}, `).join(""));
-const wide = (page) => page.evaluate(() => { const within = (e) => (e ? Math.min(e.getBoundingClientRect().right, within(e.matches(".sheet") ? e.closest(".home") : e.parentElement)) : innerWidth); return [document.documentElement, ...document.querySelectorAll("main .btn, main h1, main p")].filter((e) => e.checkVisibility() && !e.closest(".kind-tabs, .sr")).map((e) => [e, Math.round(e === document.documentElement ? e.scrollWidth - innerWidth : e.getBoundingClientRect().right - within(e.parentElement))]).filter(([, by]) => by > 0).map(([e, by]) => `${e.textContent.slice(0, 40)} by ${by}, `).join(""); });
+const wide = (page) => page.evaluate(() => {
+  // How far a button's words go into the room it keeps at its right edge.
+  const words = (e) => { const all = document.createRange(); all.selectNodeContents(e); return all.getBoundingClientRect().right - e.getBoundingClientRect().right + parseFloat(getComputedStyle(e).paddingRight); };
+  const within = (e) => (e ? Math.min(e.getBoundingClientRect().right, within(e.matches(".sheet") ? e.closest(".home") : e.parentElement)) : innerWidth); return [document.documentElement, ...document.querySelectorAll("main .btn, main h1, main p")].filter((e) => e.checkVisibility() && !e.closest(".kind-tabs, .sr")).map((e) => [e, Math.round(e === document.documentElement ? e.scrollWidth - innerWidth : Math.max(e.getBoundingClientRect().right - within(e.parentElement), e.matches(".btn") ? words(e) : 0))]).filter(([, by]) => by > 0).map(([e, by]) => `${e.textContent.slice(0, 40)} by ${by}, `).join(""); });
 const near = (a, b, by = 2) => Math.abs(a - b) <= by;
 // Takes the pane by its header and moves it over a point of the work area, given as parts of it.
 async function carry(page, across, down, steps = 12) {
@@ -227,12 +230,12 @@ const checks = {
   async fold() {
     const nodes = () => page.locator(".node").evaluateAll((l) => l.map((e) => { const r = e.getBoundingClientRect(); return [r.x, r.y]; }));
     const was = await nodes(), wide = await box(page, ".pane");
-    await page.click("[aria-expanded]"); await settled(page);
+    await page.click(".foot [aria-expanded]"); await settled(page);
     const now = await nodes(), wider = await box(page, ".pane");
     await row(page, "tests").hover(); await page.waitForSelector(".tip"); await settled(page);
     await shot(page, "rail-folded");
     const tip = await page.locator(".tip").innerText();
-    await page.click("[aria-expanded]"); await settled(page);
+    await page.click(".foot [aria-expanded]"); await settled(page);
     return [JSON.stringify(was) === JSON.stringify(now) && wider.width > wide.width + 150 && /tests/.test(tip), `nodes stayed: ${JSON.stringify(was) === JSON.stringify(now)}, pane ${wide.width} to ${wider.width}, tip "${tip.replace(/\n/g, " ")}"`];
   },
   async choose() {
@@ -581,7 +584,7 @@ const checks = {
     // The buttons have just moved, so a press now is not taken.
     await p.getByRole("button", { name: "Blue" }).click(); out.early = await p.locator("text=so that press was not taken").count();
     await settled(p); await shot(p, "small-two"); out.thumbs = await thumbs(p); out.wide = await wide(p);
-    const blue = p.getByRole("button", { name: "Blue" }), gone = p.locator("[data-waits]:nth-child(2)"); for (let i = 0; i < 8 && await blue.count(); i++) { await blue.click(); await gone.waitFor({ state: "detached", timeout: 1000 }).catch(() => {}); }
+    /* what was pressed is seen to leave outside .app */ const blue = p.locator(".app").getByRole("button", { name: "Blue" }), gone = p.locator("[data-waits]:nth-child(2)"); for (let i = 0; i < 8 && await blue.count(); i++) { await blue.click(); await gone.waitFor({ state: "detached", timeout: 1000 }).catch(() => {}); }
     const asked = p.waitForRequest((r) => r.url().endsWith("/send")); await sleep(900);
     await p.route("**/send", (r) => r.fulfill({ json: { outcome: "refused", words: "Not sent, made up." } })); await p.locator("[data-waits] .ask .btn").first().click();
     out.answer = !!(await asked).postDataJSON().answer; out.told = await p.waitForSelector("text=Not sent, made up.").then(() => true); await p.unroute("**/send");
@@ -601,7 +604,10 @@ const checks = {
     await tab("Agents"); await p.getByRole("button", { name: "Start an agent" }).click(); await p.waitForSelector(".maker"); await settled(p); await shot(p, "small-home"); out.thumbs += await thumbs(p); out.wide += await wide(p);
     // Nothing in Home is wider than it, its sheets are inside it, and a saved setup's name is there to read.
     await p.waitForSelector(".saved"); await p.click(".where-to"); await settled(p); await shot(p, "small-folder"); out.thumbs += await thumbs(p); out.wide += await wide(p);
-    out.home = await p.evaluate(() => { const h = document.querySelector(".home"), r = h.getBoundingClientRect(), s = h.querySelector(".sheet").getBoundingClientRect(); return h.scrollWidth <= h.clientWidth && s.left >= r.left && s.right <= r.right && h.querySelector(".saved b").getBoundingClientRect().width > 20; });
+    out.home = await p.evaluate(() => { const h = document.querySelector(".home"), r = h.getBoundingClientRect(), sheet = h.querySelector(".sheet"), s = sheet.getBoundingClientRect();
+      // However long a project's folder is: Windows keeps the folders this check makes deep down.
+      const paths = [...sheet.querySelectorAll("*")].filter((e) => !e.children.length && /[\\/]/.test(e.textContent)); for (const e of paths) e.textContent += "/a-long-name".repeat(8);
+      return paths.length > 0 && sheet.scrollWidth <= sheet.clientWidth && h.scrollWidth <= h.clientWidth && s.left >= r.left && s.right <= r.right && h.querySelector(".saved b").getBoundingClientRect().width > 20; });
     await tab("Agents"); await p.getByRole("button", { name: "Set up" }).click(); await p.waitForSelector(".setup .kind-tab"); await settled(p); await shot(p, "small-setup"); out.thumbs += await thumbs(p); out.wide += await wide(p);
     await tab("Agents"); await p.getByRole("button", { name: "About, turn off" }).click(); await p.waitForSelector(".whole"); await settled(p); await shot(p, "small-about"); out.thumbs += await thumbs(p); out.wide += await wide(p);
     // Mods: a look is picked, and a mod's pane is one thing at a time too. A draft has the most to press.
@@ -621,9 +627,10 @@ const checks = {
       const p = await openOn(device); await p.waitForSelector(tabs ? "[data-waits]" : ".pane .line"); await settled(p);
       await shot(p, "touch-" + device.replace(/\W+/g, "-"));
       const is = { tabs: await p.locator(".tabs").count(), thumbs: await thumbs(p), wide: await wide(p) };
+      if (device === "iPad (gen 7) landscape") is.end = await p.locator(".plan section:has(.end)").first().evaluate((e) => { const [card, end, step, last] = [e, e.querySelector(".end"), e.querySelector(".step > div"), e.querySelector(".end > div")].map((x) => x.getBoundingClientRect()); return Math.max(Math.abs(card.left - end.left), Math.abs(card.right - end.right), Math.abs(step.left - last.left)) < 1; });
       if (!tabs) is.cut = await p.locator(".screen pre").first().evaluate((s) => s.scrollWidth > s.clientWidth);
       if (!tabs) { await p.click('.foot [aria-label="Mods"]'); await p.waitForSelector(".maker option", { state: "attached" }); await settled(p); await shot(p, "touch-mods-" + device.replace(/\W+/g, "-")); is.thumbs += await thumbs(p); is.wide += await wide(p); }
-      out.push([is.tabs === tabs && !is.thumbs && !is.wide && !is.cut, device + " " + JSON.stringify(is)]);
+      out.push([is.tabs === tabs && !is.thumbs && !is.wide && !is.cut && is.end !== false, device + " " + JSON.stringify(is)]);
       await p.context().close();
     }
     return [out.every((o) => o[0]), out.map((o) => o[1]).join("; ")];
@@ -677,6 +684,70 @@ const checks = {
     await each("side"); await p.click('[aria-label="Fold to the signs"]'); await each("folded"); await p.click('[aria-label="Show the names"]');
     await p.click('[aria-label="Move the agents to the top"]'); await each("top"); await p.context().close();
     return [got.side.high <= 52 && ["side", "folded", "top"].every((n) => !got[n].cut && got[n].tips === 7), JSON.stringify(got)];
+  },
+  // The user chooses which projects the list shows and in what order, by the pointer or the keyboard, and both are kept.
+  // The plan follows the order. One left out is counted while it waits for the user. Locked, nothing is dragged.
+  async projects() {
+    const p = await open(undefined, (q) => q.addInitScript(() => {
+      const read = JSON.parse; // every project with a step in the plan
+      JSON.parse = (t) => { const v = read(t), all = v && v.state && v.state.agents; if (all) v.state.plans = [...new Set(all.map((a) => a.folder_path))].map((folder_path) => ({ folder_path, by: "", at: 1, steps: [{ words: "A step", state: "open", record: null, handed: [] }] })); return v; };
+    })), got = {}; await ready(p); await settled(p);
+    const shown = () => p.locator(".rail section").evaluateAll((l) => l.map((e) => e.ariaLabel).join()), planned = () => p.locator(".plan section").evaluateAll((l) => l.map((e) => e.ariaLabel));
+    const was = (await shown()).split(","), asks = await p.locator('.rail section:has([data-agent="tests"])').getAttribute("aria-label"), rest = was.filter((n) => n !== asks);
+    const tick = (name) => p.locator(".which label", { hasText: name }).locator("input");
+    await p.click(".count-of"); await tick(asks).uncheck(); await settled(p); await shot(p, "projects-choose");
+    got.left = await shown() === rest.join(); got.counted = await p.locator(".count-of i").count(); await p.keyboard.press("Escape"); got.closed = await p.locator(".which .sheet").count();
+    await p.reload(); await ready(p); got.kept = await shown() === rest.join();
+    await p.click(".count-of"); await tick(asks).check(); await p.keyboard.press("Escape"); await settled(p); got.again = await shown() === was.join();
+    const from = await p.locator(".hold").last().boundingBox(), to = await box(p, ".rail section");
+    await p.mouse.move(from.x + 20, from.y + 10); await p.mouse.down(); await p.mouse.move(to.x + 40, to.y + 40, { steps: 8 }); await p.waitForSelector(".rail .into-before"); await shot(p, "projects-drag"); await p.mouse.up(); await settled(p);
+    const moved = [was.at(-1), ...was.slice(0, -1)]; got.dragged = await shown() === moved.join();
+    const list = await planned(); got.plan = list.join() === moved.filter((n) => list.includes(n)).join() && list.length > 1;
+    await p.reload(); await ready(p); await settled(p); got.order = await shown() === moved.join();
+    await p.locator(".hold").first().focus(); await p.keyboard.press("Space"); await p.waitForSelector(".rail .taken"); await p.keyboard.press("ArrowDown"); await p.waitForSelector(".rail .into-after"); await p.keyboard.press("Space"); await settled(p);
+    got.keys = await shown() === [moved[1], moved[0], ...moved.slice(2)].join();
+    await p.click('[aria-label="Lock the layout"]'); got.locked = await p.locator(".hold").count(); await p.context().close();
+    return [got.left && got.counted === 1 && !got.closed && got.kept && got.again && got.dragged && got.plan && got.order && got.keys && !got.locked, JSON.stringify({ was, asks, ...got })];
+  },
+  // The plan reads as a way to an end: a line from each step to the next, solid only past the finished ones, up to what
+  // was asked, which stays in view while the steps are scrolled. It says what comes next and how much is left.
+  async path() {
+    const asked = "Tides on every page.", look = async (states) => {
+      const p = await open({ width: 1280, height: 420 }, (q) => q.addInitScript(([goal, all]) => {
+        const read = JSON.parse;
+        JSON.parse = (t) => {
+          const v = read(t), a = v && v.state && v.state.agents && v.state.agents.find((x) => x.name === "planner"); if (!a) return v;
+          v.state.agents = [a]; if (v.state.handoffs) v.state.handoffs.cards = []; a.lead = true; a.asked = [{ words: goal, at: 1 }]; v.state.plans = [{ folder_path: a.folder_path, by: a.label, at: 2, steps: all.map((state, i) => ({ words: "Step " + i, state, record: null, handed: [] })) }]; return v;
+        };
+      }, [asked, states]));
+      await ready(p); await p.waitForSelector(".goal"); await settled(p);
+      const got = await p.locator(".plan section:has(.goal)").evaluate((s) => {
+        const steps = [...s.querySelectorAll(".step[data-step=done],.step[data-step=idle]")], y = (e) => e.getBoundingClientRect(), view = y(s.closest(".plan")), end = y(s.querySelector(".end"));
+        const solid = steps.map((e) => getComputedStyle(e, "::after").transform).map((t) => t === "none" || t === "matrix(1, 0, 0, 1, 0, 0)");
+        const gaps = steps.slice(1).map((e, i) => y(e.querySelector(".node")).top - (y(steps[i]).top + parseFloat(getComputedStyle(steps[i], "::before").top) + parseFloat(getComputedStyle(steps[i], "::before").height)));
+        return { solid, gaps, last: s.querySelector("ol").lastElementChild.className, end: s.querySelector(".end").innerText.split("\n").filter(Boolean), next: [...s.querySelectorAll(".doing")].map((e) => e.closest(".step").querySelector(".what span").textContent + " " + e.textContent).join(), there: !!s.querySelector(".flag.there"), far: s.scrollHeight > view.height, inView: end.top >= view.top && end.bottom <= view.bottom + 17 };
+      });
+      await shot(p, "path-" + states.filter((s) => s === "open").length); await p.context().close(); return got;
+    };
+    const some = await look(["done", "done", "open", "open", "open", "open", "open", "open", "open"]), all = await look(["done", "done"]);
+    return [some.solid.join() === "true,true" + ",false".repeat(7) && some.gaps.every((g) => g >= 0 && g < 6) && some.last === "end" && some.end.join("|") === asked + "|7 steps to go" && some.next === "Step 2 Next" && !some.there && some.far && some.inView && all.end.at(-1) === "Every step is done" && all.there, JSON.stringify({ some, all })];
+  },
+  // A press is felt: a button goes down at once, the answer pressed keeps its look until it is heard, and what was sent
+  // is seen to leave, once it was sent and not before. With reduced motion nothing flies, and Send still says it went.
+  async felt() {
+    const got = {}, watch = (o) => o.addInitScript(() => { window.left_ = []; new MutationObserver((all) => { for (const m of all) for (const n of m.addedNodes) if (n.classList && n.classList.contains("ghost")) window.left_.push([n.querySelector("textarea") ? n.querySelector("textarea").value : n.textContent, n.getAnimations()[0].effect.getTiming().duration]); }).observe(document, { childList: true, subtree: true }); });
+    const p = await open(undefined, watch), left = (q) => q.evaluate(() => window.left_); await ready(p); await settled(p);
+    await p.evaluate(() => document.documentElement.style.setProperty("--d-land", ".32s")); // as a tool that makes the page smaller writes it
+    handOff("planner", "writer", "Do: weigh the parcel."); const send = p.locator(".pane.front .ask .btn.pri"), other = p.locator(".pane.front .ask .btn.sec"); await send.waitFor({ timeout: 8000 }); await settled(p);
+    const colour = await send.evaluate((e) => getComputedStyle(e).backgroundColor); let go; const held = new Promise((done) => { go = done; });
+    await p.route((u) => u.pathname.endsWith("/handoff"), async (r) => { await held; await r.continue(); });
+    const b = await send.boundingBox(); await p.mouse.move(b.x + 20, b.y + 10); await p.mouse.down(); got.down = await send.evaluate((e) => Number(getComputedStyle(e).scale)); await p.mouse.up();
+    await until(async () => await p.locator(".btn.going").count() || void await send.click({ timeout: 300 }).catch(() => {})); await settled(p); await shot(p, "felt-going"); // a press right after it changed is not taken
+    got.going = [await send.evaluate((e) => getComputedStyle(e).backgroundColor) === colour, Number(await other.evaluate((e) => getComputedStyle(e).opacity)) < 0.5, (await left(p)).length];
+    go(); await until(async () => (await left(p)).length); got.left = await left(p);
+    await p.fill(".pane.front .message textarea", "It is on the scale."); await p.click(".send"); await p.waitForSelector('.send:text-is("Sent")', { timeout: 8000 }); await shot(p, "felt-sent"); got.message = (await left(p)).at(-1); await p.waitForSelector('.send:text-is("Send")'); await p.context().close();
+    const q = await open(undefined, watch, 1, { reducedMotion: "reduce" }); await ready(q); await q.fill(".message textarea", "Quietly."); await q.click(".send"); await q.waitForSelector('.send:text-is("Sent")', { timeout: 8000 }); got.still = (await left(q)).length; await q.context().close();
+    return [got.down === 0.96 && got.going.join() === "true,true,0" && got.left.length === 1 && got.left[0][0] === "Send it to writer (docs)" && got.left[0][1] === 640 && got.message[0] === "It is on the scale." && got.still === 0, JSON.stringify(got)];
   },
   // A card is asked about in one place: the open pane of the agent that raised it, or the plan while there is none. A
   // phone shows one pane at a time, so there the plan keeps the card's buttons.

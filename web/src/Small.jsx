@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { asks, Card, useHand } from "./Card.jsx";
-import { keepLayout, readLayout } from "./layout.js";
+import { inOrder, keepLayout, readLayout } from "./layout.js";
 import { lookBy } from "./looks.js";
 import { ABOUT, Bars, HOME, ModPane, MODS, Over, setupOf, useCards, useLook, useOff, useUnsent } from "./Over.jsx";
 import { Pane, Question } from "./Pane.jsx";
@@ -78,8 +78,8 @@ export function Small({ source }) {
   const [tab, setTab] = useState("waiting"), [chosen, choose] = useState(null), [over, setOver] = useState(null);
   const room = useRoom(), lost = lostAt !== null;
   if (state) useKinds(state.kinds);
-  const agents = state ? state.agents : [], layer = state && (over || (agents.length ? null : HOME));
-  const steps = useMemo(() => (state ? progress(state) : []), [state]), list = useMemo(() => allWaiting(agents, steps), [agents, steps]);
+  const [order] = useState(() => readLayout().layout.order), agents = useMemo(() => (state ? inOrder(state.agents, order) : []), [state, order]), layer = state && (over || (agents.length ? null : HOME));
+  const steps = useMemo(() => (state ? progress({ ...state, agents }) : []), [state, agents]), list = useMemo(() => allWaiting(agents, steps), [agents, steps]);
   // Keys are given anew each time Lillignode starts.
   const agent = tab === "agents" && chosen && chosen.run === state.run && agents.find((a) => a.key === chosen.key), key = agent ? agent.key : null;
   useEffect(() => source.show(key === null ? [] : [key]), [source, key]);

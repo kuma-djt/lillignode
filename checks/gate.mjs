@@ -4,7 +4,8 @@
 //   node checks/gate.mjs stale            no check names a part of the page that is gone
 //   node checks/gate.mjs rust             one file names the Rust used, by its exact version
 //   node checks/gate.mjs changed <base>   the browser checks added or changed since <base>, as a list
-//   node checks/gate.mjs breaks [name]    each check in breaks.json fails when its fix is taken out
+//   node checks/gate.mjs breaks [name]    each check in breaks.json fails when its fix is taken out;
+//                                         2/3 in place of a name runs the second of three parts
 //   node checks/gate.mjs words <base> [file]  what a pull request says in public: its commits since <base>, and its text
 //   node checks/gate.mjs release          the version in Cargo.toml is new, and has its release notes
 //
@@ -90,12 +91,22 @@ const unix = (text) => text.replaceAll("\r\n", "\n");
 const once = (b, text) => text.split(b.find).length === 2;
 const outOfDate = (b) => `${b.proves}: its line is not in ${b.file} exactly once, so breaks.json is out of date.`;
 
+// The entries in one part of several, such as "2/3", so that several machines share the work. They are
+// sorted by how they build, so each part gets as many of the slow release builds as the others.
+export function share(entries, part) {
+  const [which, of] = part.split("/").map(Number);
+  return entries.toSorted((a, b) => a.build.localeCompare(b.build)).filter((_, at) => at % of === which - 1);
+}
+
 // A check that cannot fail proves nothing. Each entry names a check, the one line its fix lives on, and
 // that line broken. The line is broken, the program is built, the check is run, and it must fail.
 // All are run on Windows, but for one with a "system" of its own, whose check exists only there.
 function breaks(only) {
-  const wrong = [];
-  for (const b of json("breaks.json").filter((x) => (only ? x.proves === only : (x.system ?? "win32") === process.platform))) {
+  const wrong = [], part = /^\d+\/\d+$/.test(only) && only;
+  let entries = json("breaks.json").filter((x) => (only && !part ? x.proves === only : (x.system ?? "win32") === process.platform));
+  if (part) entries = share(entries, part);
+  if (!entries.length) return [`nothing in breaks.json to run for ${only || process.platform}.`];
+  for (const b of entries) {
     const whole = read(b.file), text = unix(whole);
     if (!once(b, text)) { wrong.push(outOfDate(b)); continue; }
     writeFileSync(join(ROOT, b.file), text.replace(b.find, () => b.with));
@@ -115,8 +126,9 @@ function breaks(only) {
 // (CONTRIBUTING.md), and none of it holds a link to a private chat or a path on the machine it was made on.
 export function wordsWrong(commits, text) {
   const wrong = [];
-  for (const { id, message } of commits) {
-    if (!/^Signed-off-by: .+ <.+@.+>$/m.test(message)) wrong.push(`commit ${id} is not signed off. "git commit -s" does it.`);
+  for (const { id, message, merge } of commits) {
+    // GitHub's own merge button signs nothing off. The commits it brings in are each asked.
+    if (!merge && !/^Signed-off-by: .+ <.+@.+>$/m.test(message)) wrong.push(`commit ${id} is not signed off. "git commit -s" does it.`);
   }
   for (const [where, said] of [...commits.map((c) => [`commit ${c.id}`, c.message]), ["the pull request's text", text]]) {
     for (const [found] of said.matchAll(/claude\.ai\/(?:code|chat)\/\S+|\b[A-Za-z]:\\Users\\\S+|\/home\/user\/\S*|\/mnt\/\S+/g)) wrong.push(`${where} holds "${found}", which is not for the public.`);
@@ -125,8 +137,8 @@ export function wordsWrong(commits, text) {
 }
 
 function words(base, file) {
-  const log = execSync(`git log --format=%h%x00%B%x01 ${base}..HEAD`, { cwd: ROOT, encoding: "utf8" });
-  const commits = log.split("\x01").map((c) => c.trim()).filter(Boolean).map((c) => { const [id, message] = c.split("\0"); return { id, message }; });
+  const log = execSync(`git log --format=%h%x00%p%x00%B%x01 ${base}..HEAD`, { cwd: ROOT, encoding: "utf8" });
+  const commits = log.split("\x01").map((c) => c.trim()).filter(Boolean).map((c) => { const [id, parents, message] = c.split("\0"); return { id, message, merge: parents.includes(" ") }; });
   return wordsWrong(commits, file ? readFileSync(file, "utf8") : "");
 }
 

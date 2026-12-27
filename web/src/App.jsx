@@ -1,6 +1,7 @@
 import { DndContext, DragOverlay, KeyboardSensor, PointerSensor, useDraggable, useDroppable, useSensor, useSensors } from "@dnd-kit/core";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { agentPanes, boxes, close, half, held, idOf, isAgent, isMod, keepLayout, LEAST, leaves, makeRoom, MOST, MOST_PANES, PLAN, put, readLayout, renamed, setShare, showIn, sideAt, SIDES, withPane, withPlan } from "./layout.js";
+import { still, time } from "./feel.js";
+import { agentPanes, boxes, close, half, held, idOf, inOrder, isAgent, isMod, isProject, keepLayout, LEAST, leaves, makeRoom, MOST, MOST_PANES, movedTo, PLAN, projectIn, put, readLayout, renamed, setShare, showIn, sideAt, SIDES, withPane, withPlan } from "./layout.js";
 import { LOOK, lookBy } from "./looks.js";
 import { paneOf, settle } from "./mods.js";
 import { ABOUT, Bars, HOME, ModPane, MODS, Over, setupOf, Starting, useCards, useLook, useOff, useUnsent } from "./Over.jsx";
@@ -13,7 +14,6 @@ import { Node, progOf, stateOf, useKinds } from "./signs.jsx";
 import { useMods } from "./useMods.js";
 
 const token = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-const still = matchMedia("(prefers-reduced-motion: reduce)");
 // Room for one thing at a time: a phone either way up, or a narrow window. An iPad has room for the panes.
 const SMALL = matchMedia("(max-width:767px), (max-height:500px) and (pointer:coarse)"), TOUCH = matchMedia("(pointer:coarse)");
 const useMatch = (what) => useSyncExternalStore(useCallback((on) => { what.addEventListener("change", on); return () => what.removeEventListener("change", on); }, [what]), () => what.matches);
@@ -22,17 +22,24 @@ function glide(el, was) {
   const now = el.getBoundingClientRect();
   if (still.matches || !now.width || (Math.abs(was.left - now.left) < 1 && Math.abs(was.top - now.top) < 1 && Math.abs(was.width - now.width) < 1)) return;
   el.animate([{ transformOrigin: "0 0", transform: `translate(${was.left - now.left}px,${was.top - now.top}px) scale(${was.width / now.width})` }, { transformOrigin: "0 0", transform: "none" }],
-    { duration: parseFloat(token("--d-move")), easing: token("--ease-move") });
+    { duration: time("--d-move"), easing: token("--ease-move") });
 }
 
+const keyOf = (n) => (n.dataset.path || n.closest("[data-key]").dataset.key);
+
 const WORDS = { left: "the left", right: "the right", top: "the top", bottom: "the bottom" };
+const NONE = [];
 const GAP = 8, LEAST_WIDE = 260, LEAST_HIGH = 170, WINDOW_EDGE = 40;
 const middle = (r) => [r.left + r.width / 2, r.top + r.height / 2];
 const css = ({ x, y, w, h }) => ({ left: `calc(${x * 100}% + ${GAP / 2}px)`, top: `calc(${y * 100}% + ${GAP / 2}px)`, width: `calc(${w * 100}% - ${GAP}px)`, height: `calc(${h * 100}% - ${GAP}px)` });
 
-// What is dragged, from its id: a pane by its header, or an agent out of the list.
-const dragged = (id) => (typeof id === "number" ? { pane: id } : { agent: id });
+// What is dragged, from its id: a pane by its header, or an agent or a whole project out of the list.
+const dragged = (id) => (typeof id === "number" ? { pane: id } : isProject(id) ? { project: projectIn(id) } : { agent: id });
 const placeOf = (id) => { const [pane, side] = id.split(":"); return [Number(pane), side]; };
+
+// The projects in the list as [id, from, to] along it, and the one at a point there, or else the nearest.
+const along = (rects, way) => [...rects.keys()].filter(isProject).map((id) => { const r = rects.get(id); return way ? [id, r.top, r.bottom] : [id, r.left, r.right]; }).sort((a, b) => a[1] - b[1]);
+const nearest = (all, at) => { const off = ([, from, to]) => Math.max(from - at, at - to, 0); return all.reduce((a, b) => (off(b) < off(a) ? b : a)); };
 
 // Whether something may be put down at a place, so that no pane gets too small to read and the browser can
 // keep a stream open for each.
@@ -119,7 +126,8 @@ function Panes({ source, touch }) {
     addEventListener("dragover", no); addEventListener("drop", no);
     return () => { removeEventListener("dragover", no); removeEventListener("drop", no); };
   }, []);
-  const agents = state ? state.agents : [];
+  // The agents in the order the user gave their projects: the list and the plan both follow it.
+  const agents = useMemo(() => (state ? inOrder(state.agents, layout.order) : []), [state, layout.order]);
   const layer = state && (chosenLayer || (agents.length ? null : HOME));
   const byId = new Map(agents.map((a) => [idOf(a), a]));
   // An agent renamed keeps its pane, and what is open in it: seen here, before anything is drawn without it.
@@ -133,7 +141,7 @@ function Panes({ source, touch }) {
   const tree = useMemo(() => (stand ? showIn(layout.tree, lone[0].pane, stand) : layout.tree), [layout.tree, stand]);
   const strip = !!layout.planFolded;
   const { panes, dividers } = useMemo(() => boxes(tree, size, strip), [tree, size, strip]);
-  const steps = useMemo(() => (state ? progress(state) : []), [state]);
+  const steps = useMemo(() => (state ? progress({ ...state, agents }) : []), [state, agents]);
   useLayoutEffect(() => {
     const read = () => setSize({ w: area.current.clientWidth, h: area.current.clientHeight }), seen = new ResizeObserver(read);
     read(); seen.observe(area.current);
@@ -147,10 +155,11 @@ function Panes({ source, touch }) {
   const shown = panes.map((p) => byId.get(p.agent)).filter(Boolean).map((a) => a.key).sort((a, b) => a - b).join();
   useEffect(() => { source.show(shown ? shown.split(",").map(Number) : []); }, [source, shown]);
 
-  // Changes the layout. Whatever moved, panes and agents' signs, slides there from where it was.
+  // Changes the layout. Whatever moved, panes, projects and agents' signs, slides there from where it was.
   const change = useCallback((part, start) => {
     const was = (el) => el.getBoundingClientRect();
-    from.current = { panes: new Map([...els.current].map(([p, el]) => [p, was(el)])), signs: "top" in part && new Map([...document.querySelectorAll(".rail .node")].map((n) => [n.closest("[data-agent]").dataset.key, was(n)])) };
+    const list = "top" in part ? ".rail [data-key] .node" : "order" in part || "hidden" in part ? ".rail section" : null;
+    from.current = { panes: new Map([...els.current].map(([p, el]) => [p, was(el)])), list, signs: list && new Map([...document.querySelectorAll(list)].map((n) => [keyOf(n), was(n)])) };
     if (start) from.current.panes.set(...start);
     const next = { ...now.current.layout, tree: now.current.tree, ...part };
     keepLayout(next);
@@ -158,10 +167,10 @@ function Panes({ source, touch }) {
   }, []);
   useLayoutEffect(() => {
     if (!from.current) return;
-    const { panes: was, signs } = from.current;
+    const { panes: was, list, signs } = from.current;
     from.current = null;
     for (const [pane, el] of els.current) if (was.has(pane)) glide(el, was.get(pane));
-    if (signs) for (const n of document.querySelectorAll(".rail .node")) { const w = signs.get(n.closest("[data-agent]").dataset.key); if (w) glide(n, w); }
+    if (signs) for (const n of document.querySelectorAll(list)) { const w = signs.get(keyOf(n)); if (w) glide(n, w); }
   });
 
   const focus = useCallback((pane) => setFront(pane), []);
@@ -173,10 +182,13 @@ function Panes({ source, touch }) {
     // With the plan or a mod in front, the first agent's pane is used. There always is one. A new agent takes free room.
     const into = room ? room.pane : isAgent(held(t, { pane }).agent) ? pane : agentPanes(t)[0].pane;
     setFront(into);
-    change({ tree: showIn(t, into, id) });
+    // One just started is in the list, also where its project was left out of it.
+    const { hidden = [] } = now.current.layout, own = id.slice(0, id.lastIndexOf("/"));
+    change({ tree: showIn(t, into, id), ...(isNew && hidden.includes(own) && { hidden: hidden.filter((p) => p !== own) }) });
   }, [change]);
   const show = useCallback((a, isNew) => choose(idOf(a), isNew), [choose]);
   const fold = useCallback(() => change({ folded: !now.current.layout.folded }), [change]);
+  const hide = useCallback((path, off) => { const { hidden = [] } = now.current.layout; change({ hidden: off ? [...hidden, path] : hidden.filter((p) => p !== path) }); }, [change]);
   const lift = useCallback(() => change({ top: !now.current.layout.top }), [change]);
   const plan = useCallback(() => {
     setOver(null);
@@ -240,8 +252,15 @@ function Panes({ source, touch }) {
   // Which place something is over: the pane under the pointer, by its middle or the side it is near; close to the
   // window's own edge, that whole side. The arrow keys move it, so then the place nearest its own middle.
   const over = ({ active, pointerCoordinates: p, collisionRect, droppableRects: rects }) => {
+    const what = dragged(active.id);
+    // A project goes to the place of the one it is nearest to, while it is over the list.
+    if (what.project) {
+      const way = layout.top ? 0 : 1, list = document.querySelector(".rail").getBoundingClientRect();
+      if (p && (p.x > list.right + WINDOW_EDGE || p.y > list.bottom + WINDOW_EDGE)) return [];
+      return [{ id: nearest(along(rects, way), p ? [p.x, p.y][way] : middle(collisionRect)[way])[0] }];
+    }
     // Locked, an agent out of the list still goes into a pane that is there.
-    const what = dragged(active.id), can = (id) => rects.get(id) && (!layout.locked || id.endsWith(":fill")) && offered(tree, what, id, rects.get(id));
+    const can = (id) => rects.get(id) && (!layout.locked || id.endsWith(":fill")) && offered(tree, what, id, rects.get(id));
     if (!p) {
       const c = middle(collisionRect), off = (id) => { const [a, b] = middle(rects.get(id)); return Math.hypot(a - c[0], b - c[1]); };
       const all = places.map((x) => x.id).filter(can);
@@ -264,6 +283,12 @@ function Panes({ source, touch }) {
     if (!way || !collisionRect) return undefined;
     event.preventDefault();
     const [x, y] = middle(collisionRect);
+    if (dragged(active).project) {
+      const down = layout.top ? 0 : 1, all = along(rects, down), to = way[down] && all[all.indexOf(nearest(all, [x, y][down])) + way[down]];
+      if (!to) return c;
+      const on = (to[1] + to[2]) / 2 - [x, y][down];
+      return down ? { x: c.x, y: c.y + on } : { x: c.x + on, y: c.y };
+    }
     const next = places.filter(({ id }) => rects.get(id) && offered(tree, dragged(active), id, rects.get(id))).map(({ id }) => {
       const [a, b] = middle(rects.get(id)), on = (a - x) * way[0] + (b - y) * way[1], off = Math.abs((a - x) * way[1]) + Math.abs((b - y) * way[0]);
       return { a, b, on, far: on + 2 * off };
@@ -282,7 +307,9 @@ function Panes({ source, touch }) {
   const drop = (event, place) => {
     setTo(null); setDrag(null);
     if (!place) return change({});
-    const what = dragged(event.active.id), was = event.active.rect.current.translated;
+    const what = dragged(event.active.id);
+    if (what.project) return change({ order: movedTo(agents, layout.order, what.project, projectIn(place)) });
+    const was = event.active.rect.current.translated;
     const done = put(tree, what, ...placeOf(place));
     setFront(done.pane);
     // An agent out of the list: its pane opens from where it was let go.
@@ -290,15 +317,15 @@ function Panes({ source, touch }) {
   };
   // Where it would stand, shown while it is dragged: worked out by putting it there.
   const zone = useMemo(() => {
-    if (!to || !drag) return null;
+    if (!to || !drag || drag.project) return null;
     const done = put(tree, drag, ...placeOf(to));
     return boxes(done.tree, size, strip).panes.find((p) => p.pane === done.pane).box;
   }, [tree, drag, to, size, strip]);
 
   const nameOf = (id) => { const p = panes.find((x) => x.pane === id), a = p && byId.get(p.agent); return a ? a.name : p && p.agent === PLAN ? "the plan" : p && isMod(p.agent) ? "the mod" : "the free room"; };
-  const say = (id) => { const [pane, side] = placeOf(id); return side === "fill" ? "the place of " + nameOf(pane) : WORDS[side] + (pane ? " of " + nameOf(pane) : " of the window"); };
+  const say = (id) => { if (isProject(id)) return "the place of " + id.split(/[\\/]/).pop(); const [pane, side] = placeOf(id); return side === "fill" ? "the place of " + nameOf(pane) : WORDS[side] + (pane ? " of " + nameOf(pane) : " of the window"); };
   const SAY = {
-    screenReaderInstructions: { draggable: "Press Space to pick up the pane, the arrow keys to choose a place, Space to put it down, or Escape to leave it where it was." },
+    screenReaderInstructions: { draggable: "Press Space to pick it up, the arrow keys to choose a place, Space to put it down, or Escape to leave it where it was." },
     announcements: {
       onDragStart: () => "Picked up.",
       onDragOver: ({ over: o }) => (o ? "Over " + say(o.id) + "." : "Outside the work area."),
@@ -306,14 +333,14 @@ function Panes({ source, touch }) {
       onDragCancel: () => "Nothing was moved.",
     },
   };
-  const many = panes.length > 1, taken = drag && drag.agent && byId.get(drag.agent);
+  const many = panes.length > 1, taken = drag && drag.agent && byId.get(drag.agent), project = drag && drag.project && agents.find((a) => a.folder_path === drag.project);
 
   return (
-    <DndContext sensors={sensors} collisionDetection={over} autoScroll={false} accessibility={SAY}
+    <DndContext sensors={sensors} collisionDetection={over} autoScroll={!!project} accessibility={SAY}
       onDragStart={(e) => setDrag(dragged(e.active.id))} onDragOver={(e) => setTo(e.over ? e.over.id : null)}
       onDragEnd={(e) => drop(e, e.over && e.over.id)} onDragCancel={(e) => drop(e, null)}>
       <div className={"app" + (layout.folded ? " folded" : "") + (layout.top ? " top" : "") + (layout.locked ? " locked" : "") + (own.id && " look-" + own.id) + (touch ? " touch" : "")}>
-        <Rail agents={agents} cards={cards} layer={layer} goHome={goHome} setUp={setUp} about={about} openMods={openMods} locked={!!layout.locked} lock={lock} front={layer ? null : at.agent} shown={shown} choose={choose} folded={layout.folded} fold={fold} top={layout.top} lift={lift} plan={plan} planned={panes.some((p) => p.agent === PLAN)} waits={needing(steps)} />
+        <Rail agents={agents} hidden={layout.hidden || NONE} hide={hide} taken={project ? drag.project : null} into={project && to ? projectIn(to) : null} cards={cards} layer={layer} goHome={goHome} setUp={setUp} about={about} openMods={openMods} locked={!!layout.locked} lock={lock} front={layer ? null : at.agent} shown={shown} choose={choose} folded={layout.folded} fold={fold} top={layout.top} lift={lift} plan={plan} planned={panes.some((p) => p.agent === PLAN)} waits={needing(steps)} />
         <main>
           <Bars state={state} lost={lostAt !== null} off={off} layer={layer} show={show} setOver={lay} mods={mods}
             draftActs={() => <button type="button" className="btn sec" onClick={lock}>{layout.locked ? "Unlock the layout" : "Lock the layout"}</button>} />
@@ -362,6 +389,7 @@ function Panes({ source, touch }) {
       </div>
       <DragOverlay dropAnimation={null}>
         {taken && <div className="chip"><Node state={stateOf(taken)} shape={progOf(taken)} small={false} lead={taken.lead} /><b>{taken.name}</b></div>}
+        {project && <div className="chip whole-one"><b>{project.folder}</b></div>}
       </DragOverlay>
     </DndContext>
   );

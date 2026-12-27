@@ -8,15 +8,30 @@ button{cursor:pointer;-webkit-tap-highlight-color:transparent}
 :focus-visible{outline:2px solid var(--focus);outline-offset:-2px;border-radius:var(--r-sm)}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
 .quiet{color:var(--muted)}
-.btn{height:30px;padding:0 var(--s3);border-radius:var(--r-sm);font-weight:600;white-space:nowrap;flex:none;transition:background var(--d-quick) var(--ease),opacity var(--d-quick) var(--ease),scale var(--d-press) var(--ease)}
-.btn:active{scale:.97}
-.btn.pri{background:var(--copper);color:var(--ground)}
-.btn.sec{box-shadow:inset 0 0 0 1px var(--line2)}
-.btn.qui{color:var(--muted)}
+.btn{height:30px;padding:0 var(--s3);border-radius:var(--r-sm);font-weight:600;white-space:nowrap;flex:none;transition:background var(--d-quick) var(--ease),opacity var(--d-quick) var(--ease),scale var(--d-swap) var(--ease),translate var(--d-swap) var(--ease),filter var(--d-swap) var(--ease)}
+/* A button stands a little out of the page and goes down at once under a press; it comes back up slower. */
+.btn.pri{background:var(--copper);color:var(--ground);box-shadow:inset 0 -2px 0 rgba(0,0,0,.28)}
+.btn.sec{box-shadow:inset 0 0 0 1px var(--line2),inset 0 -2px 0 var(--line2)}
 .btn.sec:hover,.btn.qui:hover{background:var(--sel);color:var(--text)}
+:is(.btn,.row,.fold,.part,.pick,.who,.count-of,.signs,.mark):active:not([disabled]){scale:.96;transition-duration:0s}
+.btn:active:not([disabled]){translate:0 1px;filter:brightness(.82)}
+:is(.btn.pri,.btn.sec):active:not([disabled]){box-shadow:inset 0 2px 4px rgba(0,0,0,.45)}
+.btn.qui{color:var(--muted)}
 .btn[disabled]{opacity:.4;cursor:default;scale:none}
 /* Copper is for what can be pressed now: until then it is grey, and as easy to read. */
-.btn.pri[disabled]{opacity:1;background:var(--sel);color:var(--muted)}
+.btn.pri[disabled]{opacity:1;background:var(--sel);color:var(--muted);box-shadow:none}
+/* The answer that was pressed keeps its look, held down, until it is heard; those beside it fade. */
+.btn.going[disabled]{opacity:1;box-shadow:inset 0 2px 4px rgba(0,0,0,.45)}
+.btn.pri.going[disabled]{background:var(--copper);color:var(--ground);filter:brightness(.82)}
+.tick-of{flex:none}
+.send>span{display:flex}
+.send{display:inline-flex;align-items:center;justify-content:center;gap:var(--s1);min-width:62px}
+/* What was sent, seen to leave (feel.js). It is not there for anything but the eye. */
+.ghost{position:fixed;z-index:9;margin:0;pointer-events:none;overflow:hidden}
+.btn.ghost{display:flex;align-items:center;gap:var(--s2);filter:none;white-space:normal;text-align:left}
+.btn.sec.ghost{background:var(--surface-float)}
+.box.ghost{background:var(--surface-float)}
+.box.ghost button{visibility:hidden}
 
 /* ---------- the frame ---------- */
 .app{--rail:232px;--node:28px;height:100%;display:grid;grid-template-columns:var(--rail) minmax(0,1fr)}
@@ -44,6 +59,25 @@ main{position:relative;display:flex;flex-direction:column;min-width:0;min-height
 .rail h2::after{content:"";position:absolute;left:18px;width:20px;height:1px;background:var(--line2);opacity:0;transition:opacity var(--d-swap) var(--ease)}
 .rail.folded h2::after{opacity:1}
 section+section h2{margin-top:var(--s2)}
+/* A project is moved by its name. Where it would go shows as a line at that end of the one it is over. */
+.hold{flex:1;min-width:0;height:100%;overflow:hidden;font:inherit;text-align:left;cursor:grab;touch-action:none}
+.hold:hover{color:var(--text)}
+.rail section{position:relative}
+.rail section.taken{opacity:.35}
+.rail section[class*=into-]::before{content:"";position:absolute;z-index:1;left:12px;right:12px;height:2px;border-radius:1px;background:var(--text)}
+.rail .into-before::before{top:0}
+.rail .into-after::before{bottom:-5px}
+.whole-one{padding-left:var(--s4)}
+.which{flex:none;padding:var(--s1) 6px 0}
+.count-of{display:flex;align-items:center;justify-content:space-between;gap:var(--s1);width:100%;height:28px;padding:0 var(--s2) 0 10px;border-radius:var(--r-md);font:var(--sm);color:var(--muted);white-space:nowrap}
+.count-of:hover,.count-of[aria-expanded=true]{background:var(--hover);color:var(--text)}
+.which .sheet{position:fixed;top:auto;left:auto;width:min(300px,100vw - 16px);max-width:none;min-width:0}
+.which .sheet>b{font-weight:600}
+.which .tick{display:flex;gap:var(--s2);min-height:24px;margin:0;padding:0;color:var(--text)}
+.which .tick .quiet{margin-left:auto}
+.which .sheet .tick input{width:auto;height:auto;padding:0}
+.folded .count-of{justify-content:center;padding:0}
+.folded .long{display:none}
 .row{position:relative;display:flex;align-items:center;gap:var(--s3);width:calc(100% - 12px);height:46px;margin:0 6px;padding-left:8px;border-radius:var(--r-md);text-align:left;transition:background var(--d-quick) var(--ease)}
 .row:hover{background:var(--hover)}
 .row.on{background:var(--sel)}
@@ -96,6 +130,9 @@ section+section h2{margin-top:var(--s2)}
 .top .row .names{padding-right:var(--s1)}
 .top .node{--node:24px}
 .top .node.small{--node:20px;margin:0}
+.top .which{padding:0 var(--s1)}
+.top .rail .into-before::before,.top .rail .into-after::before{left:-1px;right:auto;top:6px;bottom:6px;width:2px;height:auto}
+.top .rail .into-after::before{left:auto;right:-5px}
 .top .foot{display:flex;padding:0 var(--s2) 0 0}
 .top .fold{width:32px;height:32px}
 .top .tip{translate:none}
@@ -137,9 +174,21 @@ h1+.tools,.state+.tools{margin-left:auto}
 .plan section+section{margin-top:var(--s2)}
 .plan h2{display:flex;justify-content:space-between;gap:var(--s4);margin:0 0 var(--s4);padding:0;font:600 var(--t-md)/var(--lh-md) var(--ui)}
 .far{flex:none;color:var(--muted);font-weight:400;font-variant-numeric:tabular-nums}
-.plan ol{display:grid;gap:var(--s4);margin:0;padding:0;list-style:none}
+.plan ol{--gap:var(--s4);display:grid;gap:var(--gap);margin:0;padding:0;list-style:none}
 .step{display:grid;grid-template-columns:20px minmax(0,1fr);gap:var(--s4);position:relative}
-.step .node{margin:0}
+.step .node,.stop .node{margin:0}
+.lands{display:flex;align-self:start}
+/* The way through the plan: a line from each step to the next and on to the end, drawn solid from the top as the
+   steps are finished. */
+.step::before,.step::after,.stop::before,.stop::after{content:"";position:absolute;left:9px;top:25px;bottom:calc(1px - var(--gap));width:2px;border-radius:1px;background:var(--line2)}
+.step::after,.stop::after{background:var(--dim);transform:scaleY(0);transform-origin:top;transition:transform var(--d-settle) var(--ease)}
+.passed::after{transform:none}
+.flag{display:grid;place-items:center;width:20px;height:20px;flex:none;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--dim);color:var(--text)}
+.flag.there{background:var(--text);color:var(--ground)}
+.plan .end{display:grid;grid-template-columns:20px minmax(0,1fr);gap:var(--s4);margin:0 calc(-1*var(--s4)) calc(-1*var(--s4));padding:0 var(--s4) var(--s4);border-radius:0 0 var(--r-md) var(--r-md);background:linear-gradient(var(--surface-2),var(--surface-2)),var(--ground)}
+/* What was asked stays in view while its steps are scrolled under it. */
+.plan .end:has(.goal){position:sticky;bottom:calc(-1*var(--s4));z-index:1;padding-top:2px;box-shadow:0 -10px 10px -8px var(--ground)}
+.goal{font-weight:600;display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
 .step .badge{background:var(--surface-2)}
 .step .what{display:flex;justify-content:space-between;gap:var(--s4)}
 .step.idle .what,.step.dropped .what{color:var(--muted)}
@@ -159,13 +208,17 @@ h1+.tools,.state+.tools{margin-left:auto}
 .pane:has(>.strip){container-type:size}
 .pane>.strip{display:flex;flex-direction:column;align-items:center;gap:var(--s2);flex:1;min-height:0;height:auto;padding:var(--s3) 0}
 .signs{display:flex;flex-direction:column;align-items:center;gap:var(--s3);flex:1;min-width:0;min-height:0;width:calc(100% - 8px);padding:var(--s2);overflow:hidden;border-radius:var(--r-md)}
-.signs>span{display:flex;flex-direction:column;gap:var(--s3);padding-top:var(--s3);border-top:1px solid var(--line)}
+.signs>span{--gap:var(--s3);display:flex;flex-direction:column;gap:var(--gap);padding-top:var(--s3);border-top:1px solid var(--line)}
+.stop{position:relative}
+.stop::before,.stop::after{top:21px}
 .signs b{font-weight:600;font-variant-numeric:tabular-nums}
-.signs .count,.pinged i{min-width:15px;padding:0 4px;border-radius:8px;background:var(--orange);color:var(--ground);font:600 10px/15px var(--ui);text-align:center}
+.signs .count,.pinged i,.count-of i{min-width:15px;padding:0 4px;border-radius:8px;background:var(--orange);color:var(--ground);font:600 10px/15px var(--ui);text-align:center}
 .signs:hover{background:var(--hover)}
 @container (min-aspect-ratio:1){
   .strip,.signs,.signs>span{flex-direction:row!important}
   .signs>span{padding:0 0 0 var(--s3);border:0;border-left:1px solid var(--line)}
+  .stop::before,.stop::after{left:21px;top:9px;right:calc(1px - var(--gap));bottom:auto;width:auto;height:2px}
+  .stop:not(.passed)::after{transform:scaleX(0)}
 }
 .pinged{position:relative;display:flex}
 .pinged i{position:absolute;left:9px;top:-7px}
@@ -257,6 +310,7 @@ header:hover .grip{color:var(--muted)}
 .sheet .acts{margin-top:0}
 .sheet ul,.as-saved ul{margin:0;padding:0;list-style:none}
 .line-of{display:flex;gap:var(--s2)}
+.line-of .btn{flex:none}
 .pick{display:flex;align-items:center;gap:var(--s3);width:100%;min-height:34px;padding:0 var(--s2);border-radius:var(--r-sm);text-align:left;white-space:nowrap}
 .pick b{font-weight:600}
 .pick .quiet{overflow:hidden;text-overflow:ellipsis}
@@ -413,10 +467,14 @@ button.thing-of:hover b,button.thing-of:hover .path{color:var(--copper)}
 .touch .signs{width:100%}
 .touch .btn{min-width:44px}
 .touch .row,.touch .row.helper{height:48px}
+.touch .count-of{height:44px}
+/* A project is taken by its name: as high as a thumb needs. */
+.touch .rail h2{height:44px}
+.touch .which .tick{min-height:44px;align-items:center}
 .touch .fold{min-width:44px;min-height:44px}
 .touch:not(.top,.folded) .foot{grid-template-columns:repeat(4,1fr)}
 /* Its buttons take more of a narrow plan: what needs the user is said by the steps, and a name goes under the words. */
-@container (max-width:300px){.touch .pane header .needs{display:none}.touch .plan section{padding:var(--s3)}.touch .step{gap:var(--s3)}.touch .step .what{flex-direction:column;gap:0}.touch .plan .step .who{margin:0;text-align:left}}
+@container (max-width:300px){.touch .pane header .needs{display:none}.touch .plan section{padding:var(--s3)}.touch .step{gap:var(--s3)}.touch .step .what{flex-direction:column;gap:0}.touch .plan .step .who{margin:0;text-align:left}.touch .plan .end{gap:var(--s3);margin:0 calc(-1*var(--s3)) calc(-1*var(--s3));padding:0 var(--s3) var(--s3)}}
 .touch .switch{position:relative}
 .touch .switch::after{content:"";position:absolute;inset:-12px -6px}
 .touch .who{min-width:44px;min-height:44px;margin-block:-12px;text-align:right}

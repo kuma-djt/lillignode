@@ -2,8 +2,9 @@
 //   node --test checks/gate.test.mjs
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
-import { releaseWrong, wordsWrong } from "./gate.mjs";
+import { releaseWrong, share, wordsWrong } from "./gate.mjs";
 import { neverStarted, refusal as refuse } from "./merge.mjs";
 
 const SAFE = '[kitchen]\nversion = 1\nautonomy = "merge-safe"\n';
@@ -57,6 +58,11 @@ test("a commit that is not signed off is refused", () => {
   assert.match(wordsWrong([{ id: "abc", message: "Fix it" }], "")[0], /not signed off/);
 });
 
+test("a merge needs no sign-off, and its words are still read", () => {
+  assert.deepEqual(wordsWrong([{ id: "abc", message: "Merge pull request #5", merge: true }], ""), []);
+  assert.match(wordsWrong([{ id: "abc", message: "Merge /mnt/work/x", merge: true }], "")[0], /not for the public/);
+});
+
 test("a private link or a path on the machine it was made on is refused", () => {
   for (const bad of ["https://claude.ai/code/session_1", "C:\\Users\\someone\\x", "/home/user/x", "/mnt/work/x"]) {
     assert.equal(wordsWrong([{ id: "abc", message: `${bad}\n${signed}` }], "").length, 1, bad);
@@ -71,4 +77,20 @@ test("a release needs a new version and finished notes", () => {
   assert.match(releaseWrong("0.5.1", [], "")[0], /missing/);
   assert.match(releaseWrong("0.5.1", [], "SHA: [FILL IN]")[0], /blank/);
   assert.match(releaseWrong(undefined, [], "x")[0], /names no version/);
+});
+
+const beside = (file) => readFileSync(new URL(file, import.meta.url), "utf8");
+
+test("the parts of breaks.json hold every entry once, and share the slow builds", () => {
+  const all = JSON.parse(beside("breaks.json")), slow = (entries) => entries.filter((b) => b.build.includes("--release")).length;
+  const parts = ["1/3", "2/3", "3/3"].map((part) => share(all, part));
+  assert.equal(parts.flat().length, all.length);
+  assert.equal(new Set(parts.flat()).size, all.length);
+  assert.ok(Math.max(...parts.map(slow)) - Math.min(...parts.map(slow)) <= 1);
+});
+
+test("the job a merge waits for runs even when a part of breaks.json failed", () => {
+  const job = /\n  breaks:\r?\n[^]*?steps:/.exec(beside("../.github/workflows/browser-checks.yml"))[0];
+  assert.match(job, /needs: breaks-part/);
+  assert.match(job, /if: always\(\)/);
 });

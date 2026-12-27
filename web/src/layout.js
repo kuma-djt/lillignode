@@ -28,6 +28,23 @@ export const FIRST = { v: 2, top: false, folded: false, planFolded: innerWidth <
 // An agent's own name for the layout: its number is new at each start of Lillignode, its folder and name are not.
 export const idOf = (a) => a.folder_path + "/" + a.name;
 
+// The projects in the list, each by its folder: `order` is the user's own, and one that is not in it comes last.
+export const inOrder = (agents, order = []) => {
+  const at = ({ folder_path: p }) => (order.includes(p) ? order.indexOf(p) : order.length);
+  return order.length ? [...agents].sort((a, b) => at(a) - at(b)) : agents;
+};
+// That order with one project put where another is. Those with no agent now keep their place after the others.
+export function movedTo(agents, order = [], path, to) {
+  const all = [...new Set([...agents.map((a) => a.folder_path), ...order])], rest = all.filter((p) => p !== path);
+  rest.splice(all.indexOf(to), 0, path);
+  return rest;
+}
+// A project's own id while it is dragged. An agent's starts with its folder, so the two are never the same.
+const PROJECT = "project:";
+export const projectId = (path) => PROJECT + path;
+export const isProject = (id) => typeof id === "string" && id.startsWith(PROJECT);
+export const projectIn = (id) => id.slice(PROJECT.length);
+
 export const leaves = (t) => (t.pane ? [t] : [...leaves(t.a), ...leaves(t.b)]);
 const valid = (t) => (t.pane
   ? Number.isInteger(t.pane) && (t.agent === null || typeof t.agent === "string")
