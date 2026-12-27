@@ -19,6 +19,8 @@ const question = ({ text, context, choices }) => ({
   choices: choices.map((label, i) => ({ key: String(i + 1), label, detail: null, marked: i === 0, stops_asking: i === 1 ? "session" : null })),
 });
 
+const PICTURES = import.meta.glob("../../assets/scene/*.webp", { query: "?inline", import: "default", eager: true });
+
 export function madeUp() {
   let made = 0, shown = [], ticks = 0, at = 0;
   const agent = (name, folder, kind_name, model, state, more) => ({
@@ -226,6 +228,7 @@ export function madeUp() {
     teams, start, setup, skillDo, mod, seat,
     mods: async () => ({ mods, box: "none", folder: "~/.lillignode/mods", problem: null }),
     servers: async () => ({ problem: "This try-out has no settings to read." }),
+    picture: (file) => PICTURES["../../assets/scene/" + file],
     off: async () => ({ outcome: "refused", words: "This try-out has nothing to turn off." }),
     skill: async (_, id) => ({ ...skills.get(id) }),
     file: async () => ({ text: "Round once, at the end.\nEvery fix comes with a check." }),

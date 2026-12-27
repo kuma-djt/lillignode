@@ -128,6 +128,8 @@ export function lillignode() {
     mods: () => ask("mods"),
     // Turns a mod on or off, starts a draft, gets one: `action` says which (docs/page-interface.md).
     mod: (what) => (now.state.typing ? post("mod", { token: now.state.typing, ...what }, 60000) : Promise.resolve({ outcome: "refused", words: "This page may not change anything here. \"page_can_type\" is off in Lillignode's settings." })),
+    // Where one of the workshop's pictures is read from.
+    picture: (file) => "scene/" + file,
     // Turns Lillignode off, every agent with it.
     off: (token) => post("off", { token, run: String(now.state.run) }),
     // Acts on a hand-off or a card for the user, by its id and check, and answers the same way.

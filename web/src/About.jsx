@@ -4,13 +4,14 @@ import { canNotify, notifying, setNotify } from "./notify.js";
 import { Drawn, SIGN, stateOf, WORD } from "./signs.jsx";
 import { Toggle } from "./Skill.jsx";
 import { useTeams } from "./useTeams.js";
+import { setWorkshop, workshopOn } from "./Workshop.jsx";
 
 const ORDER = ["need", "work", "done", "idle", "stop", "unknown", "start", "exit"];
 
 // What holds for the whole of Lillignode: the signs, what the browser and the page may do, and turning it off.
 export const About = memo(({ source, state, lost, close, off }) => {
   const [teams, read] = useTeams(source);
-  const [tells, setTells] = useState(notifying), [trusts, setTrusts] = useState("");
+  const [tells, setTells] = useState(notifying), [trusts, setTrusts] = useState(""), [scene, setScene] = useState(workshopOn);
   const trust = async () => {
     const heard = await source.start(teams.starting, { trust_new_folders: !teams.trust_new_folders });
     await read();
@@ -31,6 +32,11 @@ export const About = memo(({ source, state, lost, close, off }) => {
           {teams && teams.starting && <div className="choice"><div><b>Trust new empty folders for Claude Code</b><p className="quiet" role="status">{trusts || "When Lillignode makes a project's folder, it answers Claude Code's trust question with Yes. Never for a folder that was there before."}</p></div>
             <Toggle name="Trust new empty folders for Claude Code" on={!!teams.trust_new_folders} press={trust} /></div>}
           <p className="note">{may.length ? "This page may " + may.join(", ").replace(/, ([^,]*)$/, " and $1") + "." : "This page may only show your agents."} Lillignode's settings file says so.</p>
+        </section>
+        <section>
+          <h2>How it looks</h2>
+          <div className="choice"><div><b>The workshop on Home</b><p className="quiet">The gnome looks around, and pulls the lever when you press Start.</p></div>
+            <Toggle name="The workshop on Home" on={scene} press={() => { setWorkshop(!scene); setScene(!scene); }} /></div>
         </section>
         <Servers source={source} />
       </div>

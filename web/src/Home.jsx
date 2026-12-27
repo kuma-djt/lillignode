@@ -2,6 +2,7 @@ import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useStat
 import { crewFrom, firstCrew, folderKey, isFull, keepCrew, member, nameFrom, nextName, pathIn, projects, savedCrew, trouble } from "./home.js";
 import { kindNamed, Node, Shape, SIGN, Drawn, SignIn, signedOut, stateOf } from "./signs.jsx";
 import { useTeams } from "./useTeams.js";
+import { Workshop, workshopOn } from "./Workshop.jsx";
 
 const DOWN = <svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M2.5 4 5 6.5 7.5 4" /></svg>;
 const TITLE = "Make it yours.";
@@ -86,7 +87,7 @@ export const Home = memo(({ source, state, lost, open, started, back, setUp, byP
   const [{ words, place: chosen, crew: picked, helps }, setForm] = useState(kept);
   const [sheet, setSheet] = useState(null), [check, setCheck] = useState(null), [own, setOwn] = useState(() => new Set());
   const [busy, setBusy] = useState(false), [said, setSaid] = useState(""), [saving, setSaving] = useState(null);
-  const box = useRef(null);
+  const box = useRef(null), lever = useRef(null);
   const form = useCallback((part) => { kept = { ...kept, ...part }; setForm(kept); setSaid(""); }, []);
   const shut = useCallback(() => setSheet(null), []);
   const sheetOf = (id) => ({ open: sheet === id, set: (on) => setSheet(on ? id : null) });
@@ -128,6 +129,7 @@ export const Home = memo(({ source, state, lost, open, started, back, setUp, byP
 
   // Asks for a start and waits for the first new agent, which App shows. Answers with why none came, or "".
   const go = async (what, draft, first) => {
+    if (lever.current) await lever.current();
     const before = new Set(state.agents.map((a) => a.key)), answer = await source.start(token, what);
     if (answer.outcome !== "sent") return answer.words;
     return (await started(before, draft, first)) ? "" : answer.words + " No new agent has shown up yet. Look in Lillignode's window.";
@@ -154,6 +156,7 @@ export const Home = memo(({ source, state, lost, open, started, back, setUp, byP
   const leads = !project && crew.length > 1;
   return (
     <div className="home">
+      {workshopOn() && <Workshop source={source} agents={state.agents} lever={lever} />}
       <div className="mid">
         <h1>{TITLE}</h1>
         <form className="maker" onSubmit={(e) => { e.preventDefault(); start(); }}>
