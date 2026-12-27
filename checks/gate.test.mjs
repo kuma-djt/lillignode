@@ -6,7 +6,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { releaseWrong, share, wordsWrong } from "./gate.mjs";
-import { neverStarted, refusal as refuse } from "./merge.mjs";
+import { neverStarted, newest, refusal as refuse } from "./merge.mjs";
 
 const SAFE = '[kitchen]\nversion = 1\nautonomy = "merge-safe"\n';
 const ours = { full_name: "kuma-djt/lillignode" };
@@ -50,6 +50,11 @@ test("a check GitHub had no machine for is told apart from one that failed or wa
     { id: 3, conclusion: "failure", steps: [{ name: "Build everything" }] },
   ];
   assert.deepEqual(neverStarted(jobs).map((job) => job.id), [1]);
+});
+
+test("a cancelled check that a newer run replaced is not named", () => {
+  const runs = [{ id: 2, name: "Gate", conclusion: "success" }, { id: 1, name: "Gate", conclusion: "cancelled" }, { id: 3, name: "Mac", conclusion: "cancelled" }];
+  assert.deepEqual(newest(runs).map((r) => r.id), [2, 3]);
 });
 
 const signed = "Fix it\n\nSigned-off-by: A Person <a@example.com>";

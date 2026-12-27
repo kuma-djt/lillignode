@@ -472,5 +472,13 @@
     "with": "tr -d '\\r' < said.txt",
     "build": "node --check checks/gate.test.mjs",
     "run": "node --test --test-name-pattern=\"the release check reads the version as Windows PowerShell writes it\" checks/gate.test.mjs"
+  },
+  {
+    "proves": "a cancelled check that a newer run replaced is not named",
+    "file": "checks/merge.mjs",
+    "find": "other.name === r.name && other.id > r.id",
+    "with": "false",
+    "build": "node --check checks/merge.mjs",
+    "run": "node --test --test-name-pattern=\"a cancelled check that a newer run replaced is not named\" checks/gate.test.mjs"
   }
 ]

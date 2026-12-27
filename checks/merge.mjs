@@ -34,9 +34,12 @@ export function neverStarted(jobs) {
   return jobs.filter((job) => job.conclusion === "cancelled" && !job.steps.length);
 }
 
+// The newest run of each check: an older one that a newer replaced says nothing any more.
+export const newest = (runs) => runs.filter((r) => !runs.some((other) => other.name === r.name && other.id > r.id));
+
 function cancelledJobs(sha) {
   const runs = JSON.parse(run("gh", ["api", `repos/${REPO}/commits/${sha}/check-runs?per_page=100`]).stdout).check_runs;
-  return runs.filter((r) => r.conclusion === "cancelled" && r.app.slug === "github-actions")
+  return newest(runs).filter((r) => r.conclusion === "cancelled" && r.app.slug === "github-actions")
     .map((r) => JSON.parse(run("gh", ["api", `repos/${REPO}/actions/jobs/${r.id}`]).stdout));
 }
 
