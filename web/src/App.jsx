@@ -1,11 +1,11 @@
 import { DndContext, DragOverlay, KeyboardSensor, PointerSensor, useDraggable, useDroppable, useSensor, useSensors } from "@dnd-kit/core";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { About } from "./About.jsx";
 import { Away } from "./Away.jsx";
 import { MayStart } from "./Card.jsx";
 import { still, time } from "./feel.js";
-import { Home } from "./Home.jsx";
-import { agentPanes, boxes, close, half, held, idOf, inOrder, isAgent, isMod, isProject, keepLayout, LEAST, leaves, makeRoom, MOST, MOST_PANES, movedTo, PLAN, projectIn, put, readLayout, renamed, setShare, showIn, sideAt, SIDES, withPane, withPlan } from "./layout.js";
+import { fresh, Home } from "./Home.jsx";
+import { member, withNames } from "./home.js";
+import { agentPanes, boxes, close, half, held, idOf, inOrder, isAgent, isMod, isProject, keepLayout, LEAST, leaves, makeRoom, MOST, MOST_PANES, movedTo, PLAN, projectId, projectIn, put, readLayout, renamed, setShare, showIn, sideAt, SIDES, withPane, withPlan } from "./layout.js";
 import { LOOK, lookBy } from "./looks.js";
 import { draftFor } from "./Message.jsx";
 import { Mod } from "./Mod.jsx";
@@ -14,8 +14,10 @@ import { lookOf, paneOf, settle } from "./mods.js";
 import { tell } from "./notify.js";
 import { Pane, Tool } from "./Pane.jsx";
 import { Plan } from "./Plan.jsx";
+import { Project } from "./Project.jsx";
 import { needing, progress, waiting } from "./progress.js";
 import { Rail } from "./Rail.jsx";
+import { Settings } from "./Settings.jsx";
 import { Setup } from "./Setup.jsx";
 import { kept } from "./source.js";
 import { Node, progOf, stateOf, useKinds } from "./signs.jsx";
@@ -23,19 +25,20 @@ import { useMods } from "./useMods.js";
 
 const token = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 const PHONE = matchMedia("(max-width:767px)");
-// Slides `el` from where it was drawn (`was`) to where it is now.
-function glide(el, was) {
+// Slides `el` from where it was drawn (`was`) to where it is now, in place of a slide it is still on.
+function glide(el, was, within = "--d-move") {
+  for (const a of el.getAnimations()) if (a.id === "glide") a.cancel();
   const now = el.getBoundingClientRect();
   if (still.matches || !now.width || (Math.abs(was.left - now.left) < 1 && Math.abs(was.top - now.top) < 1 && Math.abs(was.width - now.width) < 1)) return;
   el.animate([{ transformOrigin: "0 0", transform: `translate(${was.left - now.left}px,${was.top - now.top}px) scale(${was.width / now.width})` }, { transformOrigin: "0 0", transform: "none" }],
-    { duration: time("--d-move"), easing: token("--ease-move") });
+    { id: "glide", duration: time(within), easing: token("--ease-move") });
 }
 
 const keyOf = (n) => (n.dataset.path || n.closest("[data-key]").dataset.key);
 
 const WORDS = { left: "the left", right: "the right", top: "the top", bottom: "the bottom" };
-const HOME = { home: true }, NONE = [];
-const GAP = 8, LEAST_WIDE = 260, LEAST_HIGH = 170, WINDOW_EDGE = 40;
+const HOME = { home: true }, NONE = [], NOTHING = {};
+const GAP = 8, LEAST_WIDE = 260, LEAST_HIGH = 170, COMFORT = 340, WINDOW_EDGE = 40;
 const middle = (r) => [r.left + r.width / 2, r.top + r.height / 2];
 const css = ({ x, y, w, h }) => ({ left: `calc(${x * 100}% + ${GAP / 2}px)`, top: `calc(${y * 100}% + ${GAP / 2}px)`, width: `calc(${w * 100}% - ${GAP}px)`, height: `calc(${h * 100}% - ${GAP}px)` });
 
@@ -43,19 +46,29 @@ const css = ({ x, y, w, h }) => ({ left: `calc(${x * 100}% + ${GAP / 2}px)`, top
 const dragged = (id) => (typeof id === "number" ? { pane: id } : isProject(id) ? { project: projectIn(id) } : { agent: id });
 const placeOf = (id) => { const [pane, side] = id.split(":"); return [Number(pane), side]; };
 
-// The projects in the list as [id, from, to] along it, and the one at a point there, or else the nearest.
-const along = (rects, way) => [...rects.keys()].filter(isProject).map((id) => { const r = rects.get(id); return way ? [id, r.top, r.bottom] : [id, r.left, r.right]; }).sort((a, b) => a[1] - b[1]);
+// The projects in the list as [id, from, to] along it, as they stood when one was taken, and the one at a point
+// there, or else the nearest. They make room as it is dragged, so where they are now says nothing.
+const scrolled = (list, way) => (way ? list.scrollTop : list.scrollLeft);
+const lanesOf = (way) => {
+  const list = document.querySelector(".rail .list");
+  return { list, way, at: scrolled(list, way), all: [...list.querySelectorAll("section")].map((n) => { const r = n.getBoundingClientRect(); return [projectId(n.dataset.path), ...(way ? [r.top, r.bottom] : [r.left, r.right])]; }) };
+};
+const along = ({ list, way, at, all }) => { const off = scrolled(list, way) - at; return all.map(([id, a, b]) => [id, a - off, b - off]); };
 const nearest = (all, at) => { const off = ([, from, to]) => Math.max(from - at, at - to, 0); return all.reduce((a, b) => (off(b) < off(a) ? b : a)); };
 
-// Whether something may be put down at a place, so that no pane gets too small to read and the browser can
-// keep a stream open for each.
-function offered(tree, what, id, rect) {
-  const [to, side] = placeOf(id), all = leaves(tree), here = held(tree, what), there = all.find((l) => l.pane === to);
-  // An agent never takes the place of the plan or a mod: it goes beside it.
+const same = (a, b) => ["x", "y", "w", "h"].every((k) => Math.abs(a[k] - b[k]) < 0.002);
+// Whether something may be put down at a place: something has to change, no agent's pane may get too small to read,
+// and the browser has to be able to keep a stream open for each. `drawn` gives a tree's panes as they would stand.
+function offered(tree, what, id, drawn, size) {
+  const [to, side] = placeOf(id), here = held(tree, what), there = to && held(tree, { pane: to });
+  if (to && !there) return false;
+  // An agent never takes the place of the plan or a mod: it goes beside it. A pane is always welcome back in its own.
   if (side === "fill") return !!here || isAgent(there.agent);
   if (!here && agentPanes(tree).length >= MOST_PANES) return false;
-  if (!to ? all.length < 2 : there.agent === null || (here === there && all.length > 1)) return false;
-  return rect.width >= LEAST_WIDE && rect.height >= LEAST_HIGH;
+  if (there && (there.agent === null || (here === there && !tree.pane))) return false;
+  const was = new Map(drawn(tree).map((p) => [p.pane, p.box])), next = drawn(put(tree, what, to, side).tree);
+  const small = ({ pane, agent, box: b }) => { const old = was.get(pane); return isAgent(agent) && ((b.w * size.w < LEAST_WIDE && !(old && b.w > old.w - 0.002)) || (b.h * size.h < LEAST_HIGH && !(old && b.h > old.h - 0.002))); };
+  return !next.some(small) && !(next.length === was.size && next.every((p) => was.has(p.pane) && same(p.box, was.get(p.pane))));
 }
 
 const Place = ({ id, box }) => <div ref={useDroppable({ id }).setNodeRef} className="place" style={css(box)} />;
@@ -112,13 +125,13 @@ export function App({ source }) {
   const [layout, setLayout] = useState(first.layout);
   const [note, setNote] = useState(first.dropped ? "Your saved layout could not be read, so the panes are back in their first places. Your agents were not changed." : "");
   const [front, setFront] = useState(null);
-  // What stands over the panes: home, about, or the set-up screen at a program.
+  // What stands over the panes: home, a project, the settings, the mods, or the set-up screen at a program.
   const [chosenLayer, setOver] = useState(null);
   const [off, setOff] = useState(false);
   const [drag, setDrag] = useState(null);
   const [to, setTo] = useState(null);
   const [size, setSize] = useState(null);
-  const area = useRef(null), els = useRef(new Map()), from = useRef(null);
+  const area = useRef(null), lanes = useRef(null), els = useRef(new Map()), from = useRef(null);
   const keep = useCallback((pane, el) => { if (el) els.current.set(pane, el); else els.current.delete(pane); }, []);
 
   if (state) useKinds(state.kinds);
@@ -128,8 +141,12 @@ export function App({ source }) {
     addEventListener("dragover", no); addEventListener("drop", no);
     return () => { removeEventListener("dragover", no); removeEventListener("drop", no); };
   }, []);
+  // What the user calls each project, by its folder as shown.
+  const [names, setNames] = useState({});
+  const readNames = useCallback(() => source.teams().then((t) => { if (t && t.projects) setNames(Object.fromEntries((t.projects.known || []).filter((k) => k.name).map((k) => [k.folder, k.name]))); }), [source]);
+  useEffect(() => { readNames(); }, [readNames]);
   // The agents in the order the user gave their projects: the list and the plan both follow it.
-  const agents = useMemo(() => (state ? inOrder(state.agents, layout.order) : []), [state, layout.order]);
+  const agents = useMemo(() => (state ? inOrder(withNames(state.agents, names), layout.order) : []), [state, layout.order, names]);
   const layer = state && (chosenLayer || (agents.length ? null : HOME));
   const byId = new Map(agents.map((a) => [idOf(a), a]));
   // An agent renamed keeps its pane, and what is open in it: seen here, before anything is drawn without it.
@@ -141,8 +158,11 @@ export function App({ source }) {
   const lone = agentPanes(layout.tree), inFront = agents.find((a) => a.front) || agents[0];
   const stand = lone.length === 1 && !byId.has(lone[0].agent) && inFront ? idOf(inFront) : null;
   const tree = useMemo(() => (stand ? showIn(layout.tree, lone[0].pane, stand) : layout.tree), [layout.tree, stand]);
+  // The project the agent in front works in; with the plan in front, the last one that was.
+  const working = useRef(null);
   const strip = !!layout.planFolded && !PHONE.matches;
   const { panes, dividers } = useMemo(() => boxes(tree, size, strip), [tree, size, strip]);
+  const drawn = useCallback((t) => boxes(t, size, strip).panes, [size, strip]);
   const steps = useMemo(() => (state ? progress({ ...state, agents }) : []), [state, agents]);
   const cards = useRef({});
   cards.current = useMemo(() => (state ? kept(cards.current, waiting(state)) : {}), [state]);
@@ -152,6 +172,7 @@ export function App({ source }) {
     return () => seen.disconnect();
   }, []);
   const at = panes.find((p) => p.pane === front) || panes.find((p) => isAgent(p.agent)) || panes[0];
+  if (byId.has(at.agent)) working.current = byId.get(at.agent).folder_path;
   // What the handlers below read, so that they stay the same from one drawing to the next.
   const now = useRef(null);
   now.current = { tree, layout, at: at.pane };
@@ -164,22 +185,26 @@ export function App({ source }) {
   useEffect(() => { if (toStart) source.teams().then((t) => { if (t) setMayStart(!!t.starting); }); }, [source, toStart]);
   useEffect(() => { source.show(shown ? shown.split(",").map(Number) : []); }, [source, shown]);
 
-  // Changes the layout. Whatever moved, panes, projects and agents' signs, slides there from where it was.
-  const change = useCallback((part, start) => {
+  // Notes where things are drawn before the page changes: the panes, and what in the list `list` finds. After it,
+  // whatever moved slides there from where it was.
+  const mark = useCallback((list, within, start) => {
     const was = (el) => el.getBoundingClientRect();
-    const list = "top" in part ? ".rail [data-key] .node" : "order" in part || "hidden" in part ? ".rail section" : null;
-    from.current = { panes: new Map([...els.current].map(([p, el]) => [p, was(el)])), list, signs: list && new Map([...document.querySelectorAll(list)].map((n) => [keyOf(n), was(n)])) };
+    from.current = { within, panes: new Map([...els.current].map(([p, el]) => [p, was(el)])), list, signs: list && new Map([...document.querySelectorAll(list)].map((n) => [keyOf(n), was(n)])) };
     if (start) from.current.panes.set(...start);
+  }, []);
+  const change = useCallback((part, start) => {
+    mark("top" in part ? ".rail [data-key] .node" : "order" in part || "hidden" in part ? ".rail section" : null, undefined, start);
     const next = { ...now.current.layout, tree: now.current.tree, ...part };
     keepLayout(next);
     setLayout(next);
-  }, []);
+  }, [mark]);
   useLayoutEffect(() => {
     if (!from.current) return;
-    const { panes: was, list, signs } = from.current;
+    const { panes: was, list, signs, within } = from.current;
     from.current = null;
-    for (const [pane, el] of els.current) if (was.has(pane)) glide(el, was.get(pane));
-    if (signs) for (const n of document.querySelectorAll(list)) { const w = signs.get(keyOf(n)); if (w) glide(n, w); }
+    // The pane under the pointer goes where the pointer goes.
+    for (const [pane, el] of els.current) if (was.has(pane) && !el.classList.contains("held")) glide(el, was.get(pane), within);
+    if (signs) for (const n of document.querySelectorAll(list)) { const w = signs.get(keyOf(n)); if (w) glide(n, w, within); }
   });
 
   const focus = useCallback((pane) => setFront(pane), []);
@@ -189,11 +214,14 @@ export function App({ source }) {
     const { tree: t, at: pane } = now.current, has = held(t, { agent: id }), room = isNew && held(t, { agent: null });
     if (has) return setFront(has.pane);
     // With the plan or a mod in front, the first agent's pane is used. There always is one. A new agent takes free room.
-    const into = room ? room.pane : isAgent(held(t, { pane }).agent) ? pane : agentPanes(t)[0].pane;
+    const front = room ? room.pane : isAgent(held(t, { pane }).agent) ? pane : agentPanes(t)[0].pane;
+    // With none, a new agent opens beside the one in front, where both have the room to be read.
+    const wide = isNew && !room && !now.current.layout.locked && !PHONE.matches && agentPanes(t).length < MOST_PANES && els.current.get(front)?.offsetWidth >= 2 * COMFORT;
+    const { tree: made, pane: into } = wide ? makeRoom(t, front, "right") : { tree: t, pane: front };
     setFront(into);
     // One just started is in the list, also where its project was left out of it.
     const { hidden = [] } = now.current.layout, own = id.slice(0, id.lastIndexOf("/"));
-    change({ tree: showIn(t, into, id), ...(isNew && hidden.includes(own) && { hidden: hidden.filter((p) => p !== own) }) });
+    change({ tree: showIn(made, into, id), ...(isNew && hidden.includes(own) && { hidden: hidden.filter((p) => p !== own) }) });
   }, [change]);
   const show = useCallback((a) => choose(idOf(a)), [choose]);
   const fold = useCallback(() => change({ folded: !now.current.layout.folded }), [change]);
@@ -232,11 +260,15 @@ export function App({ source }) {
     if (tree !== t) change({ tree });
   }, [change]);
   const foldPlan = useCallback(() => change({ planFolded: !now.current.layout.planFolded }), [change]);
+  const shutPlan = useCallback((path, off) => { const next = { ...now.current.layout, planShut: { ...now.current.layout.planShut, [path]: off } }; keepLayout(next); setLayout(next); }, []);
   const opener = useRef(null);
   const lay = useCallback((it) => { if (!document.activeElement?.closest(".home")) opener.current = document.activeElement; setOver(it); }, []);
   const goHome = useCallback(() => lay(HOME), [lay]);
   const setUp = useCallback((kind) => lay({ setup: true, kind }), [lay]);
-  const about = useCallback(() => lay({ about: true }), [lay]);
+  const settings = useCallback(() => lay({ settings: true }), [lay]);
+  const openProject = useCallback((path) => lay({ project: path }), [lay]);
+  // Home with its box ready for a new project, whatever it was set to before.
+  const newProject = useCallback(() => { fresh(); lay({ home: true, n: Date.now() }); }, [lay]);
   const openMods = useCallback(() => lay({ mods: true }), [lay]);
   const lock = useCallback(() => change({ locked: !now.current.layout.locked }), [change]);
 
@@ -269,6 +301,12 @@ export function App({ source }) {
     const before = new Set(source.get().state.agents.map((a) => a.key)), answer = await source.start(token, what);
     return answer.outcome !== "sent" ? answer.words : (await started(before)) ? "" : answer.words;
   }, [source, started]);
+  // One more agent of a kind, in a project that has agents or had them, at that project's `path`.
+  const add = useCallback((path, token, kind) => {
+    const { state: s } = source.get(), beside = s.agents.filter((a) => a.folder_path === path && a.running).sort((a, b) => b.lead - a.lead)[0];
+    const { name, model } = member(kind, [], s);
+    return startIn(token, { ...(beside ? { beside: beside.key, helper: false } : { folder: path, join: true }), members: [{ kind, name, model }] });
+  }, [source, startIn]);
   // Agents started into a layout that was set out for them fill its free room, wherever they were started.
   const known = useRef(null);
   useEffect(() => {
@@ -295,7 +333,7 @@ export function App({ source }) {
   useEffect(() => {
     if (!layer || !agents.length) return undefined;
     const key = (e) => {
-      if (e.key === "Escape" && ![...document.querySelectorAll(".home :is(textarea,input:not([type=checkbox],[type=search]))")].some((x) => x.value && !(layer === HOME && x.closest(".maker")))) leave();
+      if (e.key === "Escape" && ![...document.querySelectorAll(".home :is(textarea,input:not([type=checkbox],[type=search]))")].some((x) => x.value !== (x.dataset.saved ?? "") && !(layer.home && x.closest(".maker")))) leave();
     };
     addEventListener("keydown", key);
     return () => removeEventListener("keydown", key);
@@ -319,11 +357,11 @@ export function App({ source }) {
     // A project goes to the place of the one it is nearest to, while it is over the list.
     if (what.project) {
       const way = layout.top ? 0 : 1, list = document.querySelector(".rail").getBoundingClientRect();
-      if (p && (p.x > list.right + WINDOW_EDGE || p.y > list.bottom + WINDOW_EDGE)) return [];
-      return [{ id: nearest(along(rects, way), p ? [p.x, p.y][way] : middle(collisionRect)[way])[0] }];
+      if (!lanes.current || (p && (p.x > list.right + WINDOW_EDGE || p.y > list.bottom + WINDOW_EDGE))) return [];
+      return [{ id: nearest(along(lanes.current), p ? [p.x, p.y][way] : middle(collisionRect)[way])[0] }];
     }
     // Locked, an agent out of the list still goes into a pane that is there.
-    const can = (id) => rects.get(id) && (!layout.locked || id.endsWith(":fill")) && offered(tree, what, id, rects.get(id));
+    const can = (id) => rects.get(id) && (!layout.locked || id.endsWith(":fill")) && offered(tree, what, id, drawn, size);
     if (!p) {
       const c = middle(collisionRect), off = (id) => { const [a, b] = middle(rects.get(id)); return Math.hypot(a - c[0], b - c[1]); };
       const all = places.map((x) => x.id).filter(can);
@@ -335,8 +373,12 @@ export function App({ source }) {
     const edge = Object.keys(near).reduce((a, b) => (near[b] < near[a] ? b : a));
     if (near[edge] < WINDOW_EDGE && can("0:" + edge)) return [{ id: "0:" + edge }];
     const one = panes.find(({ box: b }) => p.x <= r.left + (b.x + b.w) * r.width && p.y <= r.top + (b.y + b.h) * r.height);
-    const side = sideAt(rects.get(one.pane + ":fill") || r, p.x, p.y);
-    const wanted = [one.pane + ":" + side, one.agent === null && "0:" + side, one.pane + ":fill", one.pane + (p.y < r.top + (one.box.y + one.box.h / 2) * r.height ? ":top" : ":bottom")];
+    const b = one.box, on = { left: r.left + b.x * r.width, top: r.top + b.y * r.height, width: b.w * r.width, height: b.h * r.height };
+    const side = sideAt(on, p.x, p.y, to && to.startsWith(one.pane + ":") ? placeOf(to)[1] : null);
+    // The side it is near, then the middle, then the other sides, the nearest first.
+    const off = { left: p.x - on.left, right: on.left + on.width - p.x, top: p.y - on.top, bottom: on.top + on.height - p.y };
+    const others = Object.keys(off).sort((x, y) => off[x] - off[y]).map((s) => one.pane + ":" + s);
+    const wanted = [one.pane + ":" + side, one.agent === null && "0:" + side, one.pane + ":fill", ...others];
     const found = wanted.find((id) => id && can(id));
     return found ? [{ id: found }] : [];
   };
@@ -347,12 +389,12 @@ export function App({ source }) {
     event.preventDefault();
     const [x, y] = middle(collisionRect);
     if (dragged(active).project) {
-      const down = layout.top ? 0 : 1, all = along(rects, down), to = way[down] && all[all.indexOf(nearest(all, [x, y][down])) + way[down]];
+      const down = layout.top ? 0 : 1, all = along(lanes.current), to = way[down] && all[all.indexOf(nearest(all, [x, y][down])) + way[down]];
       if (!to) return c;
       const on = (to[1] + to[2]) / 2 - [x, y][down];
       return down ? { x: c.x, y: c.y + on } : { x: c.x + on, y: c.y };
     }
-    const next = places.filter(({ id }) => rects.get(id) && offered(tree, dragged(active), id, rects.get(id))).map(({ id }) => {
+    const next = places.filter(({ id }) => rects.get(id) && offered(tree, dragged(active), id, drawn, size)).map(({ id }) => {
       const [a, b] = middle(rects.get(id)), on = (a - x) * way[0] + (b - y) * way[1], off = Math.abs((a - x) * way[1]) + Math.abs((b - y) * way[0]);
       return { a, b, on, far: on + 2 * off };
     }).filter((q) => q.on > 8).sort((p, q) => p.far - q.far)[0];
@@ -369,8 +411,8 @@ export function App({ source }) {
   // Let go nowhere, or Escape: nothing changes, and it slides back to where it was.
   const drop = (event, place) => {
     setTo(null); setDrag(null);
-    if (!place) return change({});
     const what = dragged(event.active.id);
+    if (!place) return change(what.project ? { order: layout.order } : {});
     if (what.project) return change({ order: movedTo(agents, layout.order, what.project, projectIn(place)) });
     const was = event.active.rect.current.translated;
     const done = put(tree, what, ...placeOf(place));
@@ -378,12 +420,15 @@ export function App({ source }) {
     // An agent out of the list: its pane opens from where it was let go.
     change({ tree: done.tree }, held(tree, what) ? undefined : [done.pane, was]);
   };
-  // Where it would stand, shown while it is dragged: worked out by putting it there.
-  const zone = useMemo(() => {
+  // How the panes would stand, shown while something is dragged: worked out by putting it there. The others make
+  // room at once; `zone` is the room it would get itself.
+  const next = useMemo(() => {
     if (!to || !drag || drag.project) return null;
-    const done = put(tree, drag, ...placeOf(to));
-    return boxes(done.tree, size, strip).panes.find((p) => p.pane === done.pane).box;
-  }, [tree, drag, to, size, strip]);
+    const done = put(tree, drag, ...placeOf(to)), all = drawn(done.tree);
+    return { zone: all.find((p) => p.pane === done.pane).box, boxes: new Map(all.filter((p) => p.pane !== done.pane).map((p) => [p.pane, p.box])) };
+  }, [tree, drag, to, drawn]);
+  const zone = next && next.zone;
+  const go = (id) => { mark(drag && drag.project ? ".rail section" : null, "--d-swap"); setTo(id); };
 
   const nameOf = (id) => { const p = panes.find((x) => x.pane === id), a = p && byId.get(p.agent); return a ? a.name : p && p.agent === PLAN ? "the plan" : p && isMod(p.agent) ? "the mod" : "the free room"; };
   const say = (id) => { if (isProject(id)) return "the place of " + id.split(/[\\/]/).pop(); const [pane, side] = placeOf(id); return side === "fill" ? "the place of " + nameOf(pane) : WORDS[side] + (pane ? " of " + nameOf(pane) : " of the window"); };
@@ -401,10 +446,10 @@ export function App({ source }) {
   return (
     <MayStart value={mayStart}>
     <DndContext sensors={sensors} collisionDetection={over} autoScroll={!!project} accessibility={SAY}
-      onDragStart={(e) => setDrag(dragged(e.active.id))} onDragOver={(e) => setTo(e.over ? e.over.id : null)}
+      onDragStart={(e) => { const what = dragged(e.active.id); if (what.project) lanes.current = lanesOf(layout.top ? 0 : 1); setDrag(what); }} onDragOver={(e) => go(e.over ? e.over.id : null)}
       onDragEnd={(e) => drop(e, e.over && e.over.id)} onDragCancel={(e) => drop(e, null)}>
       <div className={"app" + (layout.folded ? " folded" : "") + (layout.top ? " top" : "") + (layout.locked ? " locked" : "") + (own.id && " look-" + own.id)}>
-        <Rail agents={agents} hidden={layout.hidden || NONE} hide={hide} taken={project ? drag.project : null} into={project && to ? projectIn(to) : null} cards={cards.current} layer={layer} goHome={goHome} setUp={setUp} about={about} openMods={openMods} locked={!!layout.locked} lock={lock} front={layer ? null : at.agent} shown={shown} choose={choose} folded={layout.folded} fold={fold} top={layout.top} lift={lift} plan={plan} planned={PHONE.matches ? at.agent === PLAN : panes.some((p) => p.agent === PLAN)} waits={needing(steps)} />
+        <Rail source={source} agents={drag && drag.project && to ? inOrder(agents, movedTo(agents, layout.order, drag.project, projectIn(to))) : agents} hidden={layout.hidden || NONE} hide={hide} taken={project ? drag.project : null} cards={cards.current} layer={layer} goHome={goHome} fresh={newProject} setUp={setUp} settings={settings} openMods={openMods} openProject={openProject} add={add} locked={!!layout.locked} lock={lock} front={layer ? null : at.agent} shown={shown} choose={choose} folded={layout.folded} fold={fold} top={layout.top} plan={plan} planned={PHONE.matches ? at.agent === PLAN : panes.some((p) => p.agent === PLAN)} waits={needing(steps)} />
         <main>
           {lostAt !== null && off && <p className="bar" role="status">Lillignode is off. To start it again, run lillignode in a terminal.</p>}
           {lostAt !== null && !off && <p className="bar" role="alert">Lost contact with Lillignode. This is what it last showed. Trying again every two seconds.</p>}
@@ -416,18 +461,20 @@ export function App({ source }) {
               <span className="acts"><button type="button" className="btn sec" onClick={lock}>{layout.locked ? "Unlock the layout" : "Lock the layout"}</button><button type="button" className="btn qui" disabled={!!m.problem} onClick={() => mods.act({ action: "keep", id: m.id })}>Keep it</button><button type="button" className="btn qui" onClick={() => mods.act({ action: "off", id: m.id })}>Turn it off</button></span></p>
           ))}
           {layer && layer.mods && <Mods source={source} state={state} lost={lostAt !== null} mods={mods} go={startIn} close={leave} show={showMod} look={own.id} wear={wear} />}
-          {layer && layer.about && <About source={source} state={state} lost={lostAt !== null} close={leave} off={turnOff} />}
-          {layer === HOME && <Home source={source} state={state} lost={lostAt !== null} open={show} started={started} back={agents.length ? leave : null} setUp={setUp} />}
+          {layer && layer.settings && <Settings source={source} state={state} lost={lostAt !== null} close={leave} off={turnOff} top={layout.top} lift={lift} locked={layout.locked} lock={lock} />}
+          {layer && layer.home && <Home key={layer.n} source={source} state={state} lost={lostAt !== null} open={openProject} add={add} started={started} back={agents.length ? leave : null} setUp={setUp} />}
+          {layer && layer.project && <Project key={layer.project} path={layer.project} agents={agents.filter((a) => a.folder_path === layer.project)} source={source} lost={lostAt !== null} open={show} add={add} setUp={setUp} named={readNames} close={leave} />}
           {layer && layer.setup && <Setup key={layer.kind} source={source} state={state} lost={lostAt !== null} kind={layer.kind} open={show} close={leave} />}
           <div inert={!!layer} className={"area" + (many ? " many" : "")} ref={area}>
             {places.map((p) => <Place key={p.id} {...p} />)}
             <div className={"zone" + (zone ? " on" : "")} style={zone ? css(zone) : undefined} />
-            {panes.map(({ pane, agent: id, box }) => {
+            {panes.map(({ pane, agent: id, box: stands }) => {
+              const box = (next && next.boxes.get(pane)) || stands;
               const agent = byId.get(id);
               if (id === PLAN) {
                 return (
                   <Held key={pane} pane={pane} box={box} front={pane === at.pane} keep={keep} focus={focus} locked={layout.locked}>
-                    {(handle) => state && <Plan state={state} plan={steps} beside={beside} choose={show} hand={source.hand} handle={handle} lost={lostAt !== null} folded={strip} fold={foldPlan}
+                    {(handle) => state && <Plan state={state} agents={agents} plan={steps} front={working.current} hidden={layout.hidden || NONE} shut={layout.planShut || NOTHING} close={shutPlan} beside={beside} choose={show} hand={source.hand} handle={handle} lost={lostAt !== null} folded={strip} fold={foldPlan}
                       tools={<><Tool label="Fold the plan" d="M4 8h8" onClick={foldPlan} /><Tool label="Close the plan" d="M4 4l8 8M12 4l-8 8" onClick={plan} /></>} />}
                   </Held>
                 );
@@ -457,7 +504,7 @@ export function App({ source }) {
                 </Held>
               );
             })}
-            {!layout.locked && dividers.map((d) => <Divider key={d.path + d.dir} {...d} area={area} set={(s, done) => share(d.path, s, done)} />)}
+            {!layout.locked && !next && dividers.map((d) => <Divider key={d.path + d.dir} {...d} area={area} set={(s, done) => share(d.path, s, done)} />)}
           </div>
         </main>
       </div>

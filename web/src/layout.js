@@ -95,6 +95,47 @@ export function makeRoom(tree, pane, side) {
 // The pane that `what` ({pane} or {agent}) already has.
 export const held = (tree, what) => leaves(tree).find((l) => (what.pane ? l.pane === what.pane : l.agent === what.agent));
 
+// The panes and splits that stand in one line along `dir`, each with its part of that line; and a tree of them again.
+const lineOf = (t, dir, part = 1) => (t.dir === dir ? [...lineOf(t.a, dir, part * t.share), ...lineOf(t.b, dir, part * (1 - t.share))] : [{ t, part }]);
+// The plan and the mods keep their part of a line; the agents share the rest.
+const keeps = ({ t }) => !!t.pane && !!t.agent && !isAgent(t.agent);
+function inLine(line, dir) {
+  if (line.length === 1) return line[0].t;
+  const all = line.reduce((n, l) => n + l.part, 0), first = !keeps(line.at(-1)) || keeps(line[0]);
+  const [a, b] = first ? [line.slice(0, 1), line.slice(1)] : [line.slice(0, -1), line.slice(-1)];
+  const share = Math.min(MOST, Math.max(LEAST, a.reduce((n, l) => n + l.part, 0) / all));
+  return { dir, share, a: inLine(a, dir), b: inLine(b, dir) };
+}
+// Puts `leaf` before or after the pane `to` in the line that pane stands in, or at an end of the whole work area when
+// `to` is 0. One that moves along its own line keeps its size there, and so do the others. One that comes from
+// elsewhere gets as much as the agents there have, one with another.
+function insert(tree, leaf, to, side) {
+  const dir = side === "left" || side === "right" ? "row" : "col", after = side === "right" || side === "bottom";
+  const into = (line, where) => {
+    const has = line.find((l) => l.t.pane === leaf.pane), rest = line.filter((l) => l !== has);
+    const at = where ? rest.findIndex((l) => l.t.pane === where) + after : after ? rest.length : 0;
+    if (has) return inLine(rest.toSpliced(at, 0, has), dir);
+    const all = rest.toSpliced(at, 0, { t: leaf }).map((l) => (keeps(l) ? { ...l, part: l.part < 1 ? l.part : dir === "row" ? 0.28 : 0.35 } : l));
+    const agents = all.filter((l) => !keeps(l)), old = agents.filter((l) => l.part), sum = old.reduce((n, l) => n + l.part, 0) || 1;
+    const left = 1 - all.filter(keeps).reduce((n, l) => n + l.part, 0), each = 1 / agents.length;
+    return inLine(all.map((l) => (keeps(l) ? l : { ...l, part: left * (l.part ? (l.part / sum) * (keeps({ t: leaf }) ? 1 : 1 - each) : each) })), dir);
+  };
+  const go = (t) => {
+    const line = lineOf(t, dir);
+    if (line.some((l) => l.t.pane === to)) return into(line, to);
+    return t.pane ? t : { ...t, a: go(t.a), b: go(t.b) };
+  };
+  const line = to ? lineWith(tree, to, dir) : lineOf(tree, dir), stays = line.some((l) => l.t.pane === leaf.pane);
+  const from = stays || !held(tree, leaf) ? tree : close(tree, leaf.pane);
+  return to ? go(from) : into(lineOf(from, dir));
+}
+// The whole line along `dir` that a pane stands in.
+function lineWith(t, pane, dir) {
+  const line = lineOf(t, dir);
+  if (t.pane || line.some((l) => l.t.pane === pane)) return line;
+  return lineWith(held(t.a, { pane }) ? t.a : t.b, pane, dir);
+}
+
 // Puts a pane, or an agent that has none yet, at a side of the pane `to`, or of the whole work area when `to`
 // is 0. "fill" is the middle: two panes change places, an agent is shown there, and free room is taken up.
 export function put(tree, what, to, side) {
@@ -110,10 +151,8 @@ export function put(tree, what, to, side) {
   }
   // Beside itself: the pane goes to that side of its own room, and the rest is free.
   if (here && here === there) next = edit(tree, to, () => beside({ pane: unused(tree), agent: null }, side, here));
-  else {
-    const rest = here ? close(tree, here.pane) : tree;
-    next = there ? edit(rest, to, (l) => beside(l, side, moved)) : beside(rest, side, moved);
-  }
+  else if (here && here === tree) next = beside({ pane: unused(tree), agent: null }, side, here);
+  else next = insert(tree, moved, to, side);
   return { tree: next, pane: moved.pane };
 }
 
@@ -139,11 +178,14 @@ export const half = ({ x, y, w, h }, side) => ({
   fill: { x, y, w, h }, left: { x, y, w: w / 2, h }, right: { x: x + w / 2, y, w: w / 2, h }, top: { x, y, w, h: h / 2 }, bottom: { x, y: y + h / 2, w, h: h / 2 },
 }[side]);
 
-// Which side of a rectangle a point is near; its middle is "fill".
-const EDGE = 0.24;
-export function sideAt(r, x, y) {
+// Which side of a rectangle a point is near; its middle is "fill". The side it is at already (`now`) reaches a little
+// further, so that a hand that shakes on the line between two does not turn from one to the other.
+const EDGE = 0.32, HOLD = 0.04;
+export function sideAt(r, x, y, now) {
   const across = (x - r.left) / r.width, down = (y - r.top) / r.height;
   const near = { left: across, right: 1 - across, top: down, bottom: 1 - down };
-  const side = Object.keys(near).reduce((a, b) => (near[b] < near[a] ? b : a));
-  return near[side] < EDGE ? side : "fill";
+  if (now === "fill") return Math.min(...Object.values(near)) < EDGE - HOLD ? sideAt(r, x, y) : now;
+  if (now) near[now] -= HOLD;
+  const [side, off] = Object.entries(near).reduce((a, b) => (b[1] < a[1] ? b : a));
+  return off < EDGE ? side : "fill";
 }

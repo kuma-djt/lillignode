@@ -29,7 +29,7 @@ export function projects(state, teams) {
     p.used = Math.max(p.used, used || 0);
     return p;
   };
-  for (const k of teams?.projects?.known || []) put(k.folder, k.used_at);
+  for (const k of teams?.projects?.known || []) Object.assign(put(k.folder, k.used_at), { called: k.name, path: k.folder_path });
   for (const a of state.agents) {
     const p = put(a.folder_shown || a.folder_path, a.reported_at ?? a.text_changed_at);
     p.agents.push(a);
@@ -41,12 +41,24 @@ export function projects(state, teams) {
     let n = 1;
     const end = (q) => parts(q.folder).slice(-n).join("/").toLowerCase();
     while (n < parts(p.folder).length && list.some((o) => o !== p && end(o) === end(p))) n++;
-    p.name = parts(p.folder).slice(-n).join(p.folder.includes("\\") ? "\\" : "/") || p.folder;
+    p.name = p.called || parts(p.folder).slice(-n).join(p.folder.includes("\\") ? "\\" : "/") || p.folder;
     p.lead = p.agents.find((a) => a.lead && a.running) || p.agents.find((a) => a.lead) || null;
     p.need = needing(waits.filter((w) => w.key === p.path));
     p.busy = p.agents.some((a) => stateOf(a) === "work");
   }
   return list.sort((a, b) => b.need - a.need || b.used - a.used);
+}
+
+// The agents with the name the user gave their project in place of its folder's: `names` has it by the folder as
+// shown. One is made once, so what drew it is not drawn again.
+const called = new WeakMap();
+export function withNames(agents, names) {
+  return agents.map((a) => {
+    const name = names[a.folder_shown] || a.folder;
+    if (name === a.folder) return a;
+    if (called.get(a)?.folder !== name) called.set(a, { ...a, folder: name });
+    return called.get(a);
+  });
 }
 
 // A folder named in full in the words ("Fix the tests in /home/me/shop"), in quotes when it has spaces.

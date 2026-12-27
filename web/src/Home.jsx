@@ -1,4 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { Adder } from "./Adder.jsx";
+import { Crew } from "./Crew.jsx";
 import { crewFrom, firstCrew, folderKey, isFull, keepCrew, member, nameFrom, nextName, pathIn, projects, savedCrew, trouble } from "./home.js";
 import { kindNamed, Node, Shape, SIGN, Drawn, SignIn, signedOut, stateOf } from "./signs.jsx";
 import { useTeams } from "./useTeams.js";
@@ -9,6 +11,8 @@ const TITLE = "Make it yours.";
 // What was typed and not started yet, kept while Home is closed.
 const EMPTY = { words: "", place: null, crew: null, helps: false };
 let kept = EMPTY;
+// The box goes back to a new project, with the words that were typed.
+export const fresh = () => { kept = { ...kept, place: null, helps: false }; };
 
 const since = (at) => {
   const minutes = Math.round((Date.now() - at) / 60000);
@@ -22,10 +26,12 @@ function Drop({ label, name, className = "", open, set, children }) {
   useEffect(() => {
     if (!open) return undefined;
     const out = (e) => { if (!at.current.contains(e.target)) latest.current(false); };
-    document.addEventListener("pointerdown", out);
+    // Heard wherever the keyboard is: what had it in the sheet may be gone.
+    const key = (e) => { if (e.key === "Escape") { e.stopPropagation(); latest.current(false); at.current.firstChild.focus(); } };
+    document.addEventListener("pointerdown", out); document.addEventListener("keydown", key);
     const first = at.current.querySelector(".sheet input,.sheet button");
     if (first) { first.focus(); if (first.select) first.select(); }
-    return () => document.removeEventListener("pointerdown", out);
+    return () => { document.removeEventListener("pointerdown", out); document.removeEventListener("keydown", key); };
   }, [open]);
   // Kept inside Home, whatever it stands under.
   useLayoutEffect(() => {
@@ -37,7 +43,7 @@ function Drop({ label, name, className = "", open, set, children }) {
     if (over > 0) sheet.style.translate = -over + "px";
   });
   return (
-    <span className="drop-at" ref={at} onKeyDown={(e) => { if (e.key === "Escape" && open) { e.stopPropagation(); set(false); at.current.firstChild.focus(); } }}>
+    <span className="drop-at" ref={at}>
       <button type="button" className={"part " + className} aria-expanded={open} aria-label={name} onClick={() => set(!open)}>{label}</button>
       {open && <div className="sheet" role="group" aria-label={name}>{children}</div>}
     </span>
@@ -45,7 +51,7 @@ function Drop({ label, name, className = "", open, set, children }) {
 }
 
 // Where the work goes: a new folder, one there already, or a project Lillignode knows.
-function Where({ place, list, teams, source, choose, done }) {
+function Where({ place, list, teams, source, read, choose, done }) {
   const [typed, setTyped] = useState(place.how === "folder" ? place.folder : ""), [said, setSaid] = useState("");
   const browse = () => {
     setSaid("Choose the folder in the window that opened.");
@@ -59,6 +65,7 @@ function Where({ place, list, teams, source, choose, done }) {
       <label>A new folder
         <input value={place.how === "new" ? place.name : ""} placeholder="Its name" maxLength={64} spellCheck={false} onChange={(e) => choose({ how: "new", name: e.target.value })} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); done(); } }} />
       </label>
+      {teams.starting && <Folder teams={teams} source={source} read={read} />}
       <label>A folder you have
         <span className="line-of"><input value={typed} placeholder="Its full path" spellCheck={false} onChange={(e) => setTyped(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); use(); } }} />
           <button type="button" className="btn sec" onClick={use}>Use it</button>{teams.browse && <button type="button" className="btn sec" onClick={browse}>Browse</button>}</span>
@@ -82,11 +89,11 @@ function Member({ one, lead, canLead, change, first, drop }) {
 }
 
 // Home: one box that says what to build, where, and who does it; under it the projects and the saved setups.
-export const Home = memo(({ source, state, lost, open, started, back, setUp }) => {
+export const Home = memo(({ source, state, lost, open, add, started, back, setUp }) => {
   const [teams, read] = useTeams(source);
   const [{ words, place: chosen, crew: picked, helps }, setForm] = useState(kept);
   const [sheet, setSheet] = useState(null), [check, setCheck] = useState(null), [own, setOwn] = useState(() => new Set());
-  const [busy, setBusy] = useState(false), [said, setSaid] = useState(""), [saving, setSaving] = useState(null);
+  const [busy, setBusy] = useState(false), [said, setSaid] = useState("");
   const box = useRef(null), lever = useRef(null);
   const form = useCallback((part) => { kept = { ...kept, ...part }; setForm(kept); setSaid(""); }, []);
   const shut = useCallback(() => setSheet(null), []);
@@ -134,10 +141,10 @@ export const Home = memo(({ source, state, lost, open, started, back, setUp }) =
     if (answer.outcome !== "sent") return answer.words;
     return (await started(before, draft, first)) ? "" : answer.words + " No new agent has shown up yet. Look in Lillignode's window.";
   };
-  // Saves a setup, changes one or removes it, and reads them again, unless there is `more` to do to it first.
-  const setup = async (what, beside, more) => {
-    const heard = await source.start(token, { setup: what, ...(beside && { beside }) });
-    if (!more) await read();
+  // Changes a setup or removes it, and reads them again.
+  const setup = async (what) => {
+    const heard = await source.start(token, { setup: what });
+    await read();
     return heard;
   };
   const start = async () => {
@@ -164,7 +171,7 @@ export const Home = memo(({ source, state, lost, open, started, back, setUp }) =
             onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); if (!e.repeat) start(); } }} />
           <div className="parts">
             {teams && <Drop {...sheetOf("where")} className="where-to" name="Where the work goes" label={<><span className="quiet">{project ? "Adds to" : place.how === "folder" ? "Works in" : "Makes"}</span><b title={folder || undefined}>{project ? project.name : folder || wanted || "a new folder"}</b>{DOWN}</>}>
-              <Where place={place} list={list} teams={teams} source={source} choose={(p) => form({ place: p })} done={shut} />
+              <Where place={place} list={list} teams={teams} source={source} read={read} choose={(p) => form({ place: p })} done={shut} />
             </Drop>}
             {crew.map((one, i) => (
               <Drop key={one.id} {...sheetOf(one.id)} name={one.name + ", " + one.kind + (leads && i === 0 ? ", the lead" : "")} label={<><Shape kind={one.kind} lead={leads && i === 0} /><b>{one.name}</b>{one.model && <span className="quiet">{(kindNamed(one.kind).model.shown || {})[one.model] || one.model}</span>}</>}>
@@ -176,13 +183,11 @@ export const Home = memo(({ source, state, lost, open, started, back, setUp }) =
             </Drop>}
             <button type="submit" className="btn pri" disabled={!!why || busy}>{busy ? "Starting" : project ? "Add to " + project.name : crew.length > 1 ? "Start " + crew.length + " agents" : "Start"}</button>
           </div>
-          {lead && <label className="tick"><input type="checkbox" checked={helps} onChange={(e) => form({ helps: e.target.checked })} />Helps {lead.name}: it sits under {lead.name}, and its finished work goes there</label>}
+          {lead && <label className="tick"><input type="checkbox" checked={helps} onChange={(e) => form({ helps: e.target.checked })} />Helps {lead.name}</label>}
         </form>
         <p className="note" role="status">{said || (quiet ? "" : why || (project ? "Your words wait in its message box until you press Send." : !state.typing && words.trim() ? "This page may not type to agents, so your words only name the folder." : teams.trust_new_folders && place.how === "new" && crew.some((m) => m.kind === "Claude Code") ? "Claude Code is told to trust the new folder." : ""))}</p>
         {signs.map((k) => <SignIn key={k.name} kind={k} teams={teams} read={read} own={() => setOwn((was) => new Set([...was, k.name]))} />)}
-        {teams && teams.starting && <Folder teams={teams} source={source} read={read} />}
-        {list.length > 0 && <section aria-label="Projects"><h2>Projects</h2><div className="tiles">{list.map((p) => <Tile key={p.key} p={p} open={open} add={() => { form({ place: { how: "project", key: p.key } }); box.current.focus(); }} can={!!token} save={() => setSaving(p.key)} />)}</div>
-          {saving && list.some((p) => p.key === saving) && <Save key={saving} project={list.find((p) => p.key === saving)} act={setup} close={() => setSaving(null)} />}</section>}
+        {list.length > 0 && <section aria-label="Projects"><h2>Projects</h2><div className="tiles">{list.map((p) => <Tile key={p.key} p={p} open={open} add={token && add} source={source} setUp={setUp} />)}</div></section>}
         {teams && teams.teams.length > 0 && <section aria-label="Saved setups"><h2>Saved setups</h2>{teams.teams.map((t) => <Saved key={t.name} team={t} token={token} state={state} go={go} act={setup} use={() => { setCrew(crewFrom(t, state)); box.current.focus(); }} />)}</section>}
         {teams && teams.problem && <p className="note">{teams.problem}</p>}
         {back && <button type="button" className="btn qui" onClick={back}>Back to your agents</button>}
@@ -212,48 +217,15 @@ function Folder({ teams, source, read }) {
   );
 }
 
-const Tile = ({ p, open, add, can, save }) => (
+const Tile = ({ p, open, add, source, setUp }) => (
   <article className="tile">
-    <button type="button" className="into" title={p.folder} aria-label={"Open " + p.name + (p.need ? ", " + p.need + " waiting for you" : "")} disabled={!p.agents.length} onClick={() => open(p.lead || p.agents[0])}>
+    <button type="button" className="into" title={p.folder} aria-label={"Open " + p.name + (p.need ? ", " + p.need + " waiting for you" : "")} onClick={() => open(p.path)}>
       <span className="top-line"><b>{p.name}</b>{p.need > 0 ? <span className="needs"><Drawn className="sign" svg={SIGN.need} />{p.need} {p.need === 1 ? "needs you" : "need you"}</span> : <span className="quiet">{p.busy ? "working" : p.used ? since(p.used) : ""}</span>}</span>
-      <span className="quiet path">{p.folder}</span>
       <span className="nodes">{p.agents.length ? p.agents.slice(0, 8).map((a) => <Node key={a.key} state={stateOf(a)} shape={kindNamed(a.kind_name).shape} small lead={a.lead} />) : <span className="quiet">No agents open</span>}</span>
     </button>
-    {can && p.agents.some((a) => a.running) && <button type="button" className="btn qui tool" aria-label={"Save " + p.name + "'s agents as a setup"} title="Save its agents as a setup, to start them again" onClick={save}><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" aria-hidden="true"><path d="M4 2.5h8v11L8 10.5l-4 3z" /></svg></button>}
-    {can && <button type="button" className="btn qui tool" aria-label={"Add an agent to " + p.name} title={"Add an agent to " + p.name} onClick={add}><svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg></button>}
+    {add && <Adder project={p.name} add={(token, kind) => add(p.path, token, kind)} source={source} setUp={setUp} />}
   </article>
 );
-
-// A setup's name, who is in it, which of them leads, and whether its first message is sent again.
-function Crew({ first, names, done, close, word, children }) {
-  const [form, setForm] = useState(first), [said, setSaid] = useState(""), [busy, setBusy] = useState(false);
-  const put = (part) => setForm({ ...form, ...part });
-  const save = async () => { setBusy(true); const heard = await done({ ...form, name: form.name.trim() }); if (heard.outcome === "sent") close(); else { setBusy(false); setSaid(heard.words); } };
-  return (
-    <form className="as-saved" onSubmit={(e) => { e.preventDefault(); save(); }}>
-      <label>Its name<input autoFocus value={form.name} maxLength={60} spellCheck={false} onChange={(e) => put({ name: e.target.value })} /></label>
-      <ul>{names.map((n) => { const on = form.keep.includes(n); return (
-        <li key={n}><label className="tick"><input type="checkbox" checked={on} onChange={() => put({ keep: on ? form.keep.filter((k) => k !== n) : [...form.keep, n], lead: on && form.lead === n ? "" : form.lead })} />{n}</label>
-          {on && (form.lead === n ? <span className="quiet">leads</span> : <button type="button" className="btn qui" onClick={() => put({ lead: n })}>Make it the lead</button>)}</li>); })}</ul>
-      {first.first_message !== undefined && <label className="tick"><input type="checkbox" checked={form.first_message} onChange={(e) => put({ first_message: e.target.checked })} />Send its first message again when it starts</label>}
-      {said && <p role="status">{said}</p>}
-      <div className="acts"><button type="submit" className="btn pri" disabled={busy || !form.name.trim() || !form.keep.length}>{word}</button>{children}<button type="button" className="btn qui" onClick={close}>Cancel</button></div>
-    </form>
-  );
-}
-
-// The agents running in a project, saved as a setup: all of them first, then those left out are taken out.
-function Save({ project, act, close }) {
-  const running = project.agents.filter((a) => a.running), names = running.map((a) => a.name), lead = running.find((a) => a.lead);
-  const first = { name: project.name + " crew", keep: names, lead: lead ? lead.name : "" };
-  const done = async ({ name, keep, lead: leads }) => {
-    const whole = keep.length === names.length && leads === first.lead;
-    const heard = await act({ action: "save", name }, running[0].key, !whole);
-    if (heard.outcome !== "sent" || whole) return heard;
-    return act({ action: "update", name, new_name: name, keep, lead: leads, first_message: false });
-  };
-  return <section className="saved" aria-label={"Save " + project.name + "'s agents"}><Crew first={first} names={names} done={done} close={close} word="Save this setup" /></section>;
-}
 
 // A saved setup starts as it was saved, options and folders too, or lends its agents to a new project.
 function Saved({ team, token, state, go, act, use }) {
@@ -275,7 +247,7 @@ function Saved({ team, token, state, go, act, use }) {
         done={(f) => act({ action: "update", name: team.name, new_name: f.name, keep: f.keep, lead: f.lead, first_message: f.first_message })}>
         <button type="button" className="btn qui" onClick={() => (sure ? act({ action: "remove", name: team.name }) : setSure(true))}>{sure ? "Yes, remove it" : "Remove this setup"}</button></Crew>}
       {open === "start" && <div className="as-saved">
-        <p className="quiet">Each starts in its folder with these words, on its own sign-in:</p>
+        <p className="quiet">What will run:</p>
         <ul>{team.agents.map((a) => <li key={a.label}><b>{a.label}</b><code>{a.runs}</code><span className="quiet">{a.folder_path}</span></li>)}</ul>
         {said && <p role="status">{said}</p>}
         <div className="acts"><button type="button" className="btn pri" disabled={!token || busy} onClick={start}>{there ? "Add them to the agents there" : crew.length > 1 ? "Start " + crew.length + " agents" : "Start"}</button><button type="button" className="btn qui" onClick={() => setOpen(null)}>Not now</button></div>

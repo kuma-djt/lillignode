@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState } from "react";
 import { Card, plain, useHand } from "./Card.jsx";
-import { land } from "./feel.js";
+import { land, still } from "./feel.js";
 import { Grip } from "./Pane.jsx";
 import { forYou, needing } from "./progress.js";
 import { Node, progOf } from "./signs.jsx";
@@ -23,10 +23,10 @@ function Talk({ talk: t, bounds, act, busy, can }) {
   const near = [t.in_a_row && t.in_a_row.n > 1 && `${t.in_a_row.a} and ${t.in_a_row.z}, ${t.in_a_row.n} of ${bounds.turns} in a row`, t.quiet > 1 && `${t.quiet} of ${bounds.no_progress} with no file changed`].filter(Boolean);
   return (
     <details className="between" open={open || !!t.held} onToggle={(e) => setOpen(e.currentTarget.open)}>
-      <summary>Between agents in {t.folder.split(/[\\/]/).pop()}: {t.count} of {t.limit}</summary>
+      <summary>Between agents: {t.count} of {t.limit}</summary>
       {t.held && <p>Held: {t.held}</p>}
       {near.length > 0 && <p className="quiet">{near.join(". ")}</p>}
-      <p className="quiet">{t.auto ? "Hand-offs here go at once. Money, publishing and common delete words still ask, but not every case is caught." : "You approve each hand-off here."}</p>
+      <p className="quiet">{t.auto ? "Hand-offs go at once. Money, publishing and deleting ask first, but not every case is caught." : "You approve each hand-off."}</p>
       {can && (
         <div className="acts">
           <button type="button" className="btn sec" disabled={busy} onClick={() => act({ action: t.auto ? "crew-ask" : "crew-pass", to: t.folder })}>{t.auto ? "Ask me first" : "Send at once"}</button>
@@ -38,17 +38,28 @@ function Talk({ talk: t, bounds, act, busy, can }) {
   );
 }
 
-// The plan, read from top to bottom: a line runs from step to step, solid as far as they are finished, and ends at
-// what was asked, which stays in view at the foot. Folded, it is the steps' signs alone. `beside` has the agent of each card that an open pane shows: here such a card has only the
-// way to that pane, so nothing is asked twice.
-export const Plan = memo(({ state, plan, beside, choose, hand, handle, folded, fold, tools, lost }) => {
+// Each project's plan, one under the other, each under its own name and folded by itself (`shut`). The one the agent in
+// front works in (`front`) is marked, and brought into view. A line runs from step to step, solid as far as they are
+// finished, and ends at what was asked, which stays in view at the foot. Folded, the plan is the steps' signs alone.
+// `beside` has the agent of each card that an open pane shows: here such a card has only the way to that pane, so
+// nothing is asked twice.
+export const Plan = memo(({ state, agents, plan, front, hidden, shut, close, beside, choose, hand, handle, folded, fold, tools, lost }) => {
   const [shown, setShown] = useState(null); // the finished step whose record is open
   const body = useRef(null);
   const steps = plan.flatMap((p) => p.steps), needs = needing(plan), done = steps.filter((s) => s.state === "done").length, of = steps.filter((s) => s.state !== "dropped").length;
 
   const { act, busy, said } = useHand(hand, steps.filter((s) => s.state === "need").map((s) => s.id).join());
   const can = !!(state.handoffs && state.handoffs.token) && !lost;
-  const next = () => body.current.querySelector(".step.need").scrollIntoView({ block: "center", behavior: "smooth" });
+  const next = () => {
+    for (const p of plan) if (shut[p.key] && needing([p])) close(p.key, false);
+    requestAnimationFrame(() => body.current.querySelector(".step.need").scrollIntoView({ block: "center", behavior: "smooth" }));
+  };
+  // Every project in the list has its place here, also before it has a plan.
+  const all = [...plan, ...[...new Map(agents.map((a) => [a.folder_path, a.folder]))].filter(([key]) => !hidden.includes(key) && !plan.some((p) => p.key === key)).map(([key, name]) => ({ key, name, steps: [], done: 0, of: 0 }))];
+  useEffect(() => {
+    const box = body.current, at = box && [...box.children].find((n) => n.dataset.path === front);
+    if (at && (at.offsetTop < box.scrollTop || at.offsetTop > box.scrollTop + box.clientHeight - 80)) box.scrollTo({ top: at.offsetTop, behavior: still.matches ? "auto" : "smooth" });
+  }, [front, folded]);
 
   const grip = <Grip handle={handle} label="Move the plan" />;
   const far = `${done} of ${of} done` + (needs ? `, ${needs} need${needs === 1 ? "s" : ""} you` : "");
@@ -65,10 +76,12 @@ export const Plan = memo(({ state, plan, beside, choose, hand, handle, folded, f
       </header>
     );
   }
-  // Every project where one agent can write to another. The program lists only those where something was said or
-  // chosen, each by its folder as shown, with ~ for the home folder.
-  const folders = state.agents.map((a) => a.folder_shown), crew = state.crew_talk;
-  const talks = crew ? [...new Set(folders.filter((f, i) => folders.indexOf(f) !== i))].map((folder) => crew.talks.find((t) => t.folder === folder) || { folder, count: 0, limit: crew.bounds.messages, quiet: 0, auto: true, lines: [] }) : [];
+  // What was said between a project's agents, where one can write to another. The program lists only the projects
+  // where something was said or chosen, each by its folder as shown, with ~ for the home folder.
+  const crew = state.crew_talk, talkIn = (key) => {
+    const here = agents.filter((a) => a.folder_path === key);
+    return crew && here.length > 1 ? crew.talks.find((t) => t.folder === here[0].folder_shown) || { folder: here[0].folder_shown, count: 0, limit: crew.bounds.messages, quiet: 0, auto: true, lines: [] } : null;
+  };
   return (
     <>
       <header>
@@ -79,13 +92,16 @@ export const Plan = memo(({ state, plan, beside, choose, hand, handle, folded, f
       </header>
       <div className="plan" ref={body}>
         {said && <p className="quiet" role="status">{said}</p>}
-        {plan.map((p) => {
-          const next = p.steps.find((s) => s.state === "idle" && !s.agent), left = p.of - p.done;
+        {!steps.length && <p className="quiet">{state.handoffs ? "No plan yet. When an agent hands work to another, it shows here." : "Hand-offs are off in Lillignode's settings, so there is no plan to show."}</p>}
+        {all.map((p) => {
+          const next = p.steps.find((s) => s.state === "idle" && !s.agent), left = p.of - p.done, talk = talkIn(p.key), waits = needing([p]);
+          const open = !(shut[p.key] ?? !(p.steps.length || (talk && talk.held)));
           return (
-          <section key={p.key} aria-label={p.name}>
-            <h2><span>{p.name}</span><span className="far">{p.done} of {p.of}</span></h2>
+          <section key={p.key} data-path={p.key} aria-label={p.name} className={p.key === front ? "front" : ""}>
+            <h2><button type="button" aria-expanded={open} onClick={() => close(p.key, open)}><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4.500 2.500 8 6l-3.500 3.500" /></svg><span className="named">{p.name}</span>{!open && waits > 0 && <span className="needs">{waits} need{waits === 1 ? "s" : ""} you</span>}<span className="far">{p.steps.length ? `${p.done} of ${p.of}` : "No plan yet"}</span></button></h2>
+            {open && <>
             {p.by && <p className="quiet">Listed by {p.by}</p>}
-            <ol>
+            {p.steps.length > 0 && <ol>
               {p.steps.map((s) => (
                 <li key={s.id} className={"step " + s.state + (passed(s) ? " passed" : "")} data-step={s.state} title={s.word}>
                   <Sign step={s} />
@@ -100,12 +116,12 @@ export const Plan = memo(({ state, plan, beside, choose, hand, handle, folded, f
                 </li>
               ))}
               <li className="end"><Flag left={left} /><div>{p.goal && <p className="goal">{line(p.goal)}</p>}<p className="quiet">{left ? `${left} ${left === 1 ? "step" : "steps"} to go` : "Every step is done"}</p></div></li>
-            </ol>
+            </ol>}
+            {talk && <Talk talk={talk} bounds={crew.bounds} act={act} busy={busy} can={can} />}
+            </>}
           </section>
           );
         })}
-        {!steps.length && <p className="quiet">{state.handoffs ? "No plan yet. When an agent hands work to another, it shows here." : "Hand-offs are off in Lillignode's settings, so there is no plan to show."}</p>}
-        {talks.map((t) => <Talk key={t.folder} talk={t} bounds={state.crew_talk.bounds} act={act} busy={busy} can={can} />)}
       </div>
     </>
   );
