@@ -1396,8 +1396,8 @@ const checks = {
     await p.click('.foot [aria-label="Mods"]'); await p.locator('[data-mod="presser"]').getByText("Take out").click(); await p.locator('[data-mod="presser"]').waitFor({ state: "detached" }); await p.context().close();
     return [told === "tests helps planner: true, asked: PRESSED." && same && uncut && tapped === "FROM A MOD" && words.includes("FROM A MOD") && !words.join().includes("TWICE") && /PRESSED.*with "(Got it|Do not send)"/.test(asked) && waits === 1 && gone, JSON.stringify({ told, same, words, asked, waits, gone, tapped, uncut })];
   },
-  // A mod's press can give an agent a pane of its own: under the others up to four, then in place of the one that
-  // stands first. One that has a pane keeps it, and locked the panes stay as many as they are.
+  // A mod's press can give an agent a pane of its own: under the others up to four, or as many as can be read in a low
+  // window, then the one that stands first makes way. One that has a pane keeps it, and locked the panes stay as many as they are.
   async popup() {
     const folder = at("state", "mods", "popper"); mkdirSync(folder, { recursive: true });
     writeFileSync(join(folder, "mod.json"), JSON.stringify({ name: "Popper", reads: ["agents"], asks: ["open"], layout: { row: ["pane", "agent"], shares: [0.6, 0.4] } }));
@@ -1408,13 +1408,15 @@ const checks = {
     const stand = async () => { const all = await p.locator(".area article:has(.message)").evaluateAll((l) => l.map((x) => { const r = x.getBoundingClientRect(); return { name: x.querySelector("h1").innerText, x: r.x, y: r.y, h: r.height }; }).sort((a, b) => a.y - b.y)); return { names: all.map((x) => x.name), even: all.every((x) => near(x.x, all[0].x, 4) && near(x.h, all[0].h, 12)) }; };
     // Pressed until it stands in front: a mod may ask once a second, and a press for one that has a pane adds none.
     const go = async (name) => { await until(async () => { await press(p, inside.nth(names.indexOf(name))); return await p.locator(".pane.front h1").innerText() === name; }); await settled(p); return stand(); };
-    const first = await stand(), rest = names.filter((n) => !first.names.includes(n)), seen = [first]; for (const n of rest.slice(0, 4)) seen.push(await go(n));
+    await p.setViewportSize({ width: 1280, height: 500 }); const seen = [await stand()], [a] = seen[0].names, [b, c, d, e] = names.filter((n) => n !== a);
+    for (const n of [b, c]) seen.push(await go(n));
+    await p.setViewportSize({ width: 1280, height: 800 }); for (const n of [d, e, a]) seen.push(await go(n));
     await settled(p); await shot(p, "mod-popup"); const again = await go(seen.at(-1).names[1]);
     await p.evaluate(() => { const k = "lillignode.panes"; localStorage.setItem(k, JSON.stringify({ ...JSON.parse(localStorage.getItem(k)), locked: true })); }); await p.reload(); await ready(p); await inside.first().waitFor();
     const out = names.find((n) => !again.names.includes(n)), locked = await go(out);
     await p.evaluate(() => localStorage.removeItem("lillignode.panes")); await p.click('.foot [aria-label="Mods"]'); await p.locator('[data-mod="popper"]').getByText("Take out").click(); await p.locator('[data-mod="popper"]').waitFor({ state: "detached" }); await p.context().close();
-    const all = [...first.names, ...rest.slice(0, 4)], right = seen.every((s, i) => s.even && s.names.join() === all.slice(Math.max(0, i - 3), i + 1).join());
-    return [rest.length >= 4 && right && again.names.join() === seen.at(-1).names.join() && locked.names.length === 4 && locked.names.includes(out), JSON.stringify({ seen: seen.map((s) => s.names.join() + (s.even ? "" : " uneven")), again: again.names, out, locked: locked.names })];
+    const right = seen.every((s) => s.even) && seen.map((s) => s.names.join()).join(" ") === [[a], [a, b], [b, c], [b, c, d], [b, c, d, e], [c, d, e, a]].join(" ");
+    return [right && again.names.join() === seen.at(-1).names.join() && locked.names.length === 4 && locked.names.includes(out), JSON.stringify({ seen: seen.map((s) => s.names.join() + (s.even ? "" : " uneven")), again: again.names, out, locked: locked.names })];
   },
   async quiet() { return [errors.length === 0, errors.length ? errors.join(" | ") : "no error in the browser's console"]; },
   // Turning Lillignode off is asked first, says who is still at work, and the page then says it is off, not lost.
