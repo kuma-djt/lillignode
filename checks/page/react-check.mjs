@@ -1005,11 +1005,14 @@ const checks = {
     await p.locator('.pane.front [aria-label="Edit third"]').click(); const back = await form.locator("textarea").inputValue(); await press("Save instructions");
     const kept = await until(async () => (await mine("third")).instructions === "Answer briefly.");
     await settled(p); await shot(p, "edit");
+    // Its buttons stand inside it with their words whole, also where the pane is narrow.
+    const whole = () => form.evaluate((e) => { const b = [...e.querySelectorAll(".btn")]; return b.length > 3 && b.every((x) => x.scrollWidth <= x.clientWidth && x.getBoundingClientRect().right <= e.getBoundingClientRect().right - 15); });
+    const fits = [await whole()]; await p.setViewportSize({ width: 390, height: 800 }); await settled(p); fits.push(await whole()); await shot(p, "edit-narrow"); await p.setViewportSize({ width: 1280, height: 800 }); await settled(p);
     await press("Remove third"); const asked = await form.locator("[role=alert] p").innerText();
     await press("Keep it"); const stays = await row(p, "third").count();
     await press("Remove third"); await press("Remove it"); await row(p, "third").waitFor({ state: "detached", timeout: 8000 });
     await p.context().close();
-    return [kept && /not saved yet/.test(waits) && back === "Answer briefly." && asked.includes("third") && stays === 1, JSON.stringify({ kept, waits, back, asked, stays })];
+    return [kept && /not saved yet/.test(waits) && back === "Answer briefly." && asked.includes("third") && stays === 1 && fits.join() === "true,true", JSON.stringify({ kept, waits, back, asked, stays, fits })];
   },
   // The agents of a project saved as a setup, one left out; then renamed, and removed on a second press.
   async setups() {
