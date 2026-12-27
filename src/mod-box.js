@@ -34,8 +34,8 @@ const lillignode = (() => {
   return Object.freeze({
     // Calls `read` with the state now and at every change.
     on: (read) => { readers.push(read); if (last) read(last); },
-    // Shows an agent, by its `key`.
-    open: (agent) => say({ ask: "open", agent }),
+    // Shows an agent, by its `key`: in the pane in front, or with `beside` in one of its own.
+    open: (agent, { beside = false } = {}) => say({ ask: "open", agent, beside }),
     // Puts words in an agent's message box. They are sent only when the person sends them.
     draft: (agent, words) => say({ ask: "draft", agent, words: String(words) }),
     // Answers a card, by its `id`, with one of its `answers`.

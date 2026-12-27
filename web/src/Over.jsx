@@ -115,8 +115,9 @@ export function useLook(own, modsOn) {
 }
 
 // A mod's pane, with what a press in it does.
-export function ModPane({ mod, mods, show, source, ...rest }) {
-  const does = useMemo(() => ({ open: show, draft: (a, words) => { draftFor(a.key, words); show(a); }, answer: source.hand }), [show, source]);
+// `popUp` gives an agent a pane of its own, on a screen that has room for more than one.
+export function ModPane({ mod, mods, show, popUp = show, source, ...rest }) {
+  const does = useMemo(() => ({ open: (a, own) => (own ? popUp(a) : show(a)), draft: (a, words) => { draftFor(a.key, words); show(a); }, answer: source.hand }), [show, popUp, source]);
   return <Mod {...rest} mod={mod} box={mods.box} does={does} heard={mods.heard}
     allow={mod.waits && <Notice news mod={mod} yes={() => mods.act({ action: "on", id: mod.id, check: mod.saved })} no={() => mods.act({ action: "off", id: mod.id })} />} />;
 }

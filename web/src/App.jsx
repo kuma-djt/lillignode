@@ -2,7 +2,7 @@ import { DndContext, DragOverlay, KeyboardSensor, PointerSensor, useDraggable, u
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { still, time } from "./feel.js";
 import { withNames } from "./home.js";
-import { agentPanes, boxes, close, half, held, idOf, inOrder, isAgent, isMod, isProject, keepLayout, LEAST, leaves, makeRoom, MOST, MOST_PANES, movedTo, PLAN, projectId, projectIn, put, readLayout, renamed, setShare, showIn, sideAt, SIDES, withPane, withPlan } from "./layout.js";
+import { added, agentPanes, boxes, close, half, held, idOf, inOrder, isAgent, isMod, isProject, keepLayout, LEAST, leaves, makeRoom, MOST, MOST_PANES, movedTo, PLAN, projectId, projectIn, put, readLayout, renamed, setShare, showIn, sideAt, SIDES, withPane, withPlan } from "./layout.js";
 import { LOOK, lookBy } from "./looks.js";
 import { paneOf, settle } from "./mods.js";
 import { Bars, freshHome, HOME, ModPane, MODS, Over, projectOf, SETTINGS, setupOf, Starting, useCards, useLook, useNames, useOff, useStarts, useUnsent } from "./Over.jsx";
@@ -50,6 +50,11 @@ const along = ({ list, way, at, all }) => { const off = scrolled(list, way) - at
 const nearest = (all, at) => { const off = ([, from, to]) => Math.max(from - at, at - to, 0); return all.reduce((a, b) => (off(b) < off(a) ? b : a)); };
 
 const same = (a, b) => ["x", "y", "w", "h"].every((k) => Math.abs(a[k] - b[k]) < 0.002);
+// Whether going from one tree to another makes an agent's pane too small to read. One that was, and gets no smaller, may stay.
+function cramped(tree, next, drawn, size) {
+  const was = new Map(drawn(tree).map((p) => [p.pane, p.box]));
+  return drawn(next).some(({ pane, agent, box: b }) => { const old = was.get(pane); return isAgent(agent) && ((b.w * size.w < LEAST_WIDE && !(old && b.w > old.w - 0.002)) || (b.h * size.h < LEAST_HIGH && !(old && b.h > old.h - 0.002))); });
+}
 // Whether something may be put down at a place: something has to change, no agent's pane may get too small to read,
 // and the browser has to be able to keep a stream open for each. `drawn` gives a tree's panes as they would stand.
 function offered(tree, what, id, drawn, size) {
@@ -59,9 +64,8 @@ function offered(tree, what, id, drawn, size) {
   if (side === "fill") return !!here || isAgent(there.agent);
   if (!here && agentPanes(tree).length >= MOST_PANES) return false;
   if (there && (there.agent === null || (here === there && !tree.pane))) return false;
-  const was = new Map(drawn(tree).map((p) => [p.pane, p.box])), next = drawn(put(tree, what, to, side).tree);
-  const small = ({ pane, agent, box: b }) => { const old = was.get(pane); return isAgent(agent) && ((b.w * size.w < LEAST_WIDE && !(old && b.w > old.w - 0.002)) || (b.h * size.h < LEAST_HIGH && !(old && b.h > old.h - 0.002))); };
-  return !next.some(small) && !(next.length === was.size && next.every((p) => was.has(p.pane) && same(p.box, was.get(p.pane))));
+  const was = new Map(drawn(tree).map((p) => [p.pane, p.box])), next = put(tree, what, to, side).tree, stands = drawn(next);
+  return !cramped(tree, next, drawn, size) && !(stands.length === was.size && stands.every((p) => was.has(p.pane) && same(p.box, was.get(p.pane))));
 }
 
 const Place = ({ id, box }) => <div ref={useDroppable({ id }).setNodeRef} className="place" style={css(box)} />;
@@ -213,6 +217,13 @@ function Panes({ source, touch }) {
     change({ tree: showIn(made, into, id), ...(isNew && hidden.includes(own) && { hidden: hidden.filter((p) => p !== own) }) });
   }, [change]);
   const show = useCallback((a, isNew) => choose(idOf(a), isNew), [choose]);
+  // Shows an agent in a pane of its own, under the others where each can still be read. Locked, there is no room to make.
+  const popUp = useCallback((a) => {
+    const { tree: t, layout: l } = now.current, id = idOf(a);
+    if (held(t, { agent: id }) || l.locked) return choose(id);
+    const { tree: made, pane } = added(t, id, (next) => !cramped(t, next, drawn, size));
+    setOver(null); setFront(pane); change({ tree: made });
+  }, [choose, change, drawn, size]);
   const fold = useCallback(() => change({ folded: !now.current.layout.folded }), [change]);
   const hide = useCallback((path, off) => { const { hidden = [] } = now.current.layout; change({ hidden: off ? [...hidden, path] : hidden.filter((p) => p !== path) }); }, [change]);
   const lift = useCallback(() => change({ top: !now.current.layout.top }), [change]);
@@ -403,7 +414,7 @@ function Panes({ source, touch }) {
                 const mod = modsOn.find((m) => paneOf(m.id) === id);
                 return mod && (
                   <Held key={pane} pane={pane} box={box} front={pane === at.pane} keep={keep} focus={focus} locked={layout.locked}>
-                    {(handle) => <ModPane key={mod.id} mod={mod} mods={mods} state={state} cards={cards} plan={steps} look={look} handle={handle} show={show} source={source}
+                    {(handle) => <ModPane key={mod.id} mod={mod} mods={mods} state={state} cards={cards} plan={steps} look={look} handle={handle} show={show} popUp={popUp} source={source}
                       tools={!layout.locked && <Tool label={"Close " + mod.name} d="M4 4l8 8M12 4l-8 8" onClick={() => does.close(pane)} />} />}
                   </Held>
                 );
