@@ -1567,10 +1567,10 @@ const checks = {
     await opens("Pane", p.locator(".mod iframe").nth(1)); await settled(p);
     await p.reload(); await ready(p); out.part = await until(async () => (await Promise.all([0, 1].map((i) => now(p.frameLocator(".mod iframe").nth(i)).catch(() => ({}))))).map((n) => n.part || "").sort().join() === ",one"); await settled(p); await shot(p, "mod-parts"); out.named = await p.locator(".pane:has(.connect) h1").evaluate((e) => e.scrollWidth <= e.clientWidth);
     await opens("Helper", p.locator(".adder:popover-open"));
-    out.helper = await p.locator(".adder:popover-open textarea").inputValue(); await p.keyboard.press("Escape"); out.left = await hears((t) => t.includes("helper refused"));
+    out.helper = await p.locator(".adder:popover-open textarea").inputValue(); const form = p.locator(".adder:popover-open"); await form.locator(":focus").waitFor(); await p.keyboard.press("Escape"); await form.waitFor({ state: "detached" }); out.left = await hears((t) => t.includes("helper refused"));
     // The steps to connect: from the mod, from its pane's top, from Mods and from Settings.
     const steps = p.getByRole("heading", { name: "Connect Maker" }), leave = async () => { await steps.waitFor(); await p.click("text=Done"); await steps.waitFor({ state: "detached" }); };
-    await opens("Connect", steps); await settled(p); await shot(p, "mod-connect");
+    out.asked = await opens("Connect", steps); await settled(p); await shot(p, "mod-connect");
     out.steps = await p.evaluate(() => [document.querySelector(".steps a").href, document.querySelector(".steps a").rel, document.querySelector(".run-line code").textContent].join(" ")); await leave();
     await p.locator(".pane .connect").click(); await leave(); await p.click('.foot [aria-label="Mods"]'); await mine.getByText("Connect", { exact: true }).click(); await leave();
     await p.click('.foot [aria-label="Settings"]'); await p.locator('[data-set="maker"]').getByText("Connect", { exact: true }).click(); await steps.waitFor(); await p.getByRole("button", { name: /^Write it to/ }).click();
@@ -1579,11 +1579,11 @@ const checks = {
     const t = await openIn({ ...devices["iPhone 13"], deviceScaleFactor: 1 }), inPhone = t.frameLocator(".mod iframe"), back = t.locator('[aria-label="Back to your agents"]'), part = async () => (await now(inPhone).catch(() => ({ part: "?" }))).part || "";
     await t.locator(".tabs button", { hasText: "Agents" }).click(); await t.getByRole("button", { name: "Mods" }).click(); await t.locator('[data-mod="maker"]').getByRole("button", { name: /^Show/ }).click(); await inPhone.locator("#now").waitFor(); await settled(t); await shot(t, "small-mod-maker"); out.phone = [await thumbs(t), await wide(t)].join("");
     const tap = async (name) => { const b = await inPhone.getByRole("button", { name, exact: true }).boundingBox(); await t.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2); };
-    out.small = await until(async () => { await tap("Pane"); await sleep(300); return await part() === "one"; }); await back.click(); out.back = await until(async () => await part() === "");
+    out.small = await until(async () => { await tap("Pane"); return inPhone.locator("#now", { hasText: '"part":"one"' }).waitFor({ timeout: 1500 }).then(() => true, () => false); }); await back.click(); out.back = await until(async () => await part() === "");
     await t.locator(".pane .connect").click(); await t.getByRole("heading", { name: "Connect Maker" }).waitFor(); await settled(t); await shot(t, "small-connect"); out.phone += [await thumbs(t), await wide(t)].join("");
     await t.getByRole("button", { name: /^Write it to/ }).click(); out.wrote = await until(async () => (await t.locator(".message textarea").inputValue().catch(() => "")).startsWith("Read ")); await t.locator(".message textarea").fill(""); await t.context().close();
     await p.click('.foot [aria-label="Mods"]'); await mine.locator("text=Take out").click(); await mine.waitFor({ state: "detached" }); out.gone = await until(async () => await p.locator(".mod iframe").count() === 0); await p.evaluate(() => localStorage.removeItem("lillignode.panes")); await p.context().close();
-    return [out.alone && out.no && out.sent && out.kept && out.apart && out.part && out.named && out.helper === "Sort them." && out.left && out.steps === "https://example.com/keys noopener noreferrer tool add bank" && out.words && !out.phone && out.small && out.back && out.wrote && out.gone, JSON.stringify(out)];
+    return [out.alone && out.no && out.sent && out.kept && out.apart && out.part && out.named && out.helper === "Sort them." && out.left && out.asked && out.steps === "https://example.com/keys noopener noreferrer tool add bank" && out.words && !out.phone && out.small && out.back && out.wrote && out.gone, JSON.stringify(out)];
   },
   // A mod that tries every way out reaches nothing, learns nothing it was not shown, and can do nothing by itself.
   // The same tries from a page with no box do arrive, or the check could not fail.
