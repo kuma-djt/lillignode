@@ -1,4 +1,5 @@
 import { memo, useState } from "react";
+import { ModSettings, Reading } from "./ModSettings.jsx";
 import { ON_A_PHONE } from "./Phone.jsx";
 import { canNotify, notifying, setNotify } from "./notify.js";
 import { Drawn, SIGN, stateOf, WORD } from "./signs.jsx";
@@ -10,7 +11,8 @@ const ORDER = ["need", "work", "done", "idle", "stop", "unknown", "start", "exit
 
 // What holds for the whole of Lillignode: where things stand, what the browser and the page may do, what the signs
 // mean, and turning it off.
-export const Settings = memo(({ source, state, lost, close, off, sides }) => {
+export const Settings = memo(({ source, state, lost, close, off, sides, mods, at, guide }) => {
+  const [reads, setReads] = useState(guide ? at : null), [came, setCame] = useState(at);
   const [teams, read] = useTeams(source);
   const [tells, setTells] = useState(notifying), [trusts, setTrusts] = useState(""), [scene, setScene] = useState(workshopOn);
   const trust = async () => {
@@ -19,6 +21,8 @@ export const Settings = memo(({ source, state, lost, close, off, sides }) => {
     setTrusts(heard.words);
   };
   const may = [state.typing ? "type to your agents" : "", state.handoffs && state.handoffs.token ? "send what they hand to each other" : "", teams && teams.starting ? "start agents" : ""].filter(Boolean);
+  const read1 = reads && mods.list.find((m) => m.id === reads);
+  if (read1) return <Reading mod={read1} source={source} back={() => { setCame(reads); setReads(null); }} />;
   return (
     <div className="home whole">
       <div className="mid">
@@ -30,6 +34,7 @@ export const Settings = memo(({ source, state, lost, close, off, sides }) => {
             <div className="choice"><b>Lock the layout</b><Toggle name="Lock the layout" on={!!sides.locked} press={sides.lock} /></div></>}
           <div className="choice"><b>The workshop on Home</b><Toggle name="The workshop on Home" on={scene} press={() => { setWorkshop(!scene); setScene(!scene); }} /></div>
         </section>
+        <ModSettings mods={mods} at={came} read={setReads} />
         <section>
           <h2>What it may do</h2>
           {canNotify && <div className="choice"><div><b>Notify me when I'm needed</b>{tells && Notification.permission === "denied" && <p className="quiet">Your browser blocks this page's notifications. Its site settings allow them.</p>}</div>

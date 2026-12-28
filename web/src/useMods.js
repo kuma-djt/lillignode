@@ -3,6 +3,22 @@ import { layoutWrong, lookOf } from "./mods.js";
 import { kept } from "./source.js";
 
 const DRAFT_READ_EVERY = 700;
+const FEEDS_READ_EVERY = 2000;
+
+// The feeds of the mods that are on, read again and again while one of them has any: {folder, feeds, problem}, or
+// null before the first read. While Lillignode does not answer it stays as it was; each feed says how old it is.
+export function useFeeds(source, wanted) {
+  const [got, setGot] = useState(null);
+  useEffect(() => {
+    if (!wanted) return undefined;
+    let mine = true;
+    const read = async () => { const now = await source.feeds(); if (mine && now.feeds) setGot((was) => kept(was, now)); };
+    read();
+    const timer = setInterval(() => { if (!document.hidden) read(); }, FEEDS_READ_EVERY);
+    return () => { mine = false; clearInterval(timer); };
+  }, [source, wanted]);
+  return wanted ? got : null;
+}
 
 // The mods, read when the page opens, when one is changed, and again and again while a draft is being written.
 // A draft that cannot be used as it was just saved is shown as it was before, with what is wrong in `problem`.
@@ -24,7 +40,7 @@ export function useMods(source, ready) {
     if (!wrong && m.on) { good.current.set(m.id, now); return now; }
     const was = good.current.get(m.id);
     // What it newly wants is not given until it is allowed; until then it runs as it was.
-    return was ? { ...was, problem: now.problem, saved: m.check, waits: m.waits, new: m.new } : { ...now, on: false };
+    return was ? { ...was, settings: m.problem ? was.settings : m.settings, problem: now.problem, saved: m.check, waits: m.waits, new: m.new } : { ...now, on: false };
   }), [got]);
 
   // Tells whoever writes a draft how its newest save went, in a file beside it. Once for each save and answer.

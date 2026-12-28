@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useState } from "react";
-import { answerTo, buttonOf, shownTo } from "./mods.js";
+import { answerTo, buttonOf, shownTo, wantsFeeds } from "./mods.js";
 import { Grip } from "./Pane.jsx";
 import { line } from "./Plan.jsx";
 
@@ -67,10 +67,10 @@ function Frame({ src, shown, tell, hidden, name }) {
 }
 
 // A mod's pane. A draft's next version comes in behind the one shown and takes its place once it works.
-export const Mod = memo(({ mod, box, state, cards, plan, look, handle, back, tools, does, heard, allow }) => {
+export const Mod = memo(({ mod, box, state, cards, plan, feeds, look, handle, back, tools, does, heard, allow }) => {
   const [shows, setShows] = useState(mod.check), [asks, setAsks] = useState(null), [said, setSaid] = useState("");
   const took = useRef(0);
-  const shown = { state: shownTo(mod, state, cards, plan), look };
+  const shown = { state: shownTo(mod, state, cards, plan, feeds), look };
   // The same object until something in it changes, so a mod draws only then.
   const kept = useRef(null), text = JSON.stringify(shown);
   if (!kept.current || kept.current.text !== text) kept.current = { text, shown };
@@ -103,6 +103,7 @@ export const Mod = memo(({ mod, box, state, cards, plan, look, handle, back, too
         <span className="tools">{tools}</span>
       </header>
       {allow}
+      {feeds && feeds.problem && wantsFeeds(mod) && <p className="quiet said" role="status">{feeds.problem}</p>}
       {asks && <div className="ask" role="alert"><p className="asked">Answer "{asks.words}" with "{asks.answer}"?</p><div className="acts"><button type="button" className="btn pri" onClick={() => answer(asks.sends)}>Yes</button><button type="button" className="btn sec" onClick={() => setAsks(null)}>No</button></div></div>}
       {said && <p className="quiet said" role="status">{said}</p>}
       <div className="mod">{frames.map((check) => <Frame key={check} name={mod.name} src={"../" + box + "/" + mod.id + "?" + check} shown={kept.current.shown} tell={tell(check)} hidden={check !== shows} />)}</div>

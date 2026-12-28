@@ -1,7 +1,7 @@
 import { memo, useEffect, useState } from "react";
 import { firstCrew, member, nameFrom, nextName } from "./home.js";
 import { LOOKS } from "./looks.js";
-import { WANTS } from "./mods.js";
+import { wantWords } from "./mods.js";
 import { Toggle } from "./Skill.jsx";
 import { useTeams } from "./useTeams.js";
 
@@ -11,7 +11,7 @@ export function Notice({ mod, yes, no, news }) {
   return (
     <div className="notice" role="alert">
       <p className="asked">{news ? (mod.new.length ? mod.name + " now also wants to:" : mod.name + " changed since you turned it on. It wants to:") : mod.name + " will be able to:"}</p>
-      <ul>{list.length ? list.map((w) => <li key={w}>{WANTS[w]}</li>) : <li>Show its own pane</li>}</ul>
+      <ul>{list.length ? list.map((w) => <li key={w}>{wantWords(w)}</li>) : <li>Show its own pane</li>}</ul>
       <p className="quiet">It cannot reach the network, your files or your sign-ins, and it sends nothing by itself.</p>
       <div className="acts"><button type="button" className="btn pri" onClick={yes}>{news ? "Allow it" : "Turn it on"}</button><button type="button" className="btn sec" onClick={no}>{news && mod.draft ? "Turn it off" : "Not now"}</button></div>
     </div>
@@ -19,7 +19,7 @@ export function Notice({ mod, yes, no, news }) {
 }
 
 // Every mod here, a way to have an agent make one, and the ones to get.
-export const Mods = memo(({ source, state, lost, mods, go, close, show, look: worn, wear }) => {
+export const Mods = memo(({ source, state, lost, mods, go, close, show, settings, look: worn, wear }) => {
   const { list, act, read } = mods;
   const [asked, setAsked] = useState(null), [said, setSaid] = useState(""), [shelf, setShelf] = useState(null), [busy, setBusy] = useState("");
   useEffect(() => { read(); }, [read]);
@@ -62,6 +62,7 @@ export const Mods = memo(({ source, state, lost, mods, go, close, show, look: wo
                     <div><b>{m.name || m.id}</b><p className="quiet">{[m.draft && "Draft", m.about].filter(Boolean).join(": ")}</p>{m.problem && <p>{m.problem}</p>}</div>
                     <div className="acts">
                       {m.on && m.pane && <button type="button" className="btn qui" onClick={() => show(m.id)}>Show</button>}
+                      {(m.guide || m.settings.length > 0) && <button type="button" className="btn qui" onClick={() => settings(m.id, m.guide && !m.on)}>{m.guide && !m.on ? "Guide" : "Settings"}</button>}
                       {m.draft && <button type="button" className="btn qui" disabled={!!busy || !!m.problem} onClick={() => does({ action: "keep", id: m.id })}>Keep it</button>}
                       <button type="button" className="btn qui" disabled={!!busy} onClick={() => does({ action: "remove", id: m.id })}>Take out</button>
                       <Toggle name={"Turn " + (m.name || m.id) + (m.on ? " off" : " on")} on={m.on} press={() => flip(m)} />

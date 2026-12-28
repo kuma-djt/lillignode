@@ -31,6 +31,8 @@ The page lives at `http://127.0.0.1:<port>/<word>/`. The word is new at each sta
 | `tabs` | the order of the hub's tabs |
 | `phone` | where setting a phone up stands, when `page_phone` is on; see "A phone" |
 | `mods` | the mods on this computer, for the `react` look |
+| `mod` | the guide of the mod named after `guide=`, as `text`, or a `problem` |
+| `feeds` | the numbers saved for the mods that are on, for the `react` look |
 
 A mod's own frame is not beside the page. It is read at `/<box>/<id>`, where `box` is the word `mods` gives. That word opens nothing else. A phone reads it at the same address, once it is let in.
 
@@ -320,15 +322,26 @@ The Board (`GET board`) answers `{board, adapter, acting_off}`; the two tables a
 | `box`, `folder`, `mods` | the word mods' frames are read under, where the mods are kept, and each one |
 | `id`, `draft`, `name`, `about`, `version`, `by` | a mod: its folder's name, after `drafts/` for a draft, and what it says of itself |
 | `pane`, `look`, `layout` | whether it has a pane, and the look and the layout it asks for |
-| `wants`, `new` | what it wants to do, and what of that was not allowed yet, as `read agents` or `ask open` |
+| `wants`, `new` | what it wants to do, and what of that was not allowed yet, as `read agents`, `ask open` or `feed desk-*` |
+| `settings`, `options`, `chosen` | what there is to choose about it, each with the options from its `mod.json`, and the one chosen |
+| `guide` | whether it has a guide |
 | `on`, `waits` | whether it runs, and whether it is off until what is new in it was allowed |
 | `check`, `problem` | its files as they are now, to send back when turning it on, and why it cannot be used |
+
+<!-- names: keys src/feeds.rs fn read + fields src/feeds.rs struct Feed -->
+
+| Feeds field | What it is |
+| --- | --- |
+| `folder`, `feeds` | where feeds are saved, and each one that a mod that is on was allowed, by name |
+| `from`, `at`, `made_up`, `data` | where its numbers come from, when they were read there in milliseconds, whether they are made up, and the numbers |
+| `problem` | why a feed is from before or has no numbers, in its writer's words or Lillignode's; beside `feeds`, that some were left out |
 
 <!-- names: words src/mods.rs fn act -->
 
 | `mod` action | What it is |
 | --- | --- |
 | `on`, `off` | turn the mod `id` on, as `check` says it was read, or off |
+| `choose` | keep `option` as what was chosen for the `setting` of the mod `id` |
 | `make`, `keep` | start a draft named `id`, and keep a draft as a mod |
 | `remove` | move a mod aside |
 | `problem` | write `words` beside a draft, for the agent that writes it |

@@ -13,6 +13,7 @@ After each save, read `problem.txt` in this folder. It says what went wrong, or 
 | `mod.json` | Its name, what it wants, its look and its layout |
 | `mod.js` | The code of its pane. Leave it out for a mod with only a look or a layout |
 | `mod.css` | The pane's own style, if it needs any |
+| `guide.md` | A guide for the person, if it needs one. They open it from Settings |
 
 ```json
 {
@@ -93,3 +94,49 @@ Text has to stay easy to read on both backgrounds, and nothing may be close to t
 `"shares"` gives each its part, adding up to 1. Without it they are equal. `"agents"` puts the list of agents at the `"side"` or the `"top"`.
 
 There is always at least one `"agent"`. A changed layout moves the panes at once, unless the person has locked them.
+
+## Settings and a guide
+
+![Settings, with radio buttons for one mod and a Guide button beside it](img/0.6/settings-your-mods.png)
+
+`settings` in `mod.json` gives the person something to choose, as radio buttons in the page's Settings:
+
+```json
+"settings": [
+  { "id": "money", "name": "Money", "options": [
+    { "id": "practice", "name": "Practice money", "note": "Shows practice accounts alone." },
+    { "id": "real", "name": "Real money", "note": "An order can spend real money." }
+  ] }
+]
+```
+
+It starts at the first option, so put the safest one first. Say in `note` what choosing it means. The mod reads the choice as `state.settings.money`, here `"practice"` or `"real"`, and it cannot change it.
+
+A setting changes what the mod shows and asks for, and nothing else. It does not hold back an agent, so never write that it does.
+
+`guide.md` says how the mod works, how to change it and what to be careful of. It takes headings, paragraphs, lists, `code`, **bold** and links to `https` addresses. Anything else is shown as it is written.
+
+## Feeds: numbers from somewhere else
+
+A mod cannot reach a bank, a calendar or any other service. An agent or a script that can does it instead, and saves what it read as a **feed**: one small file that Lillignode reads every two seconds and passes on.
+
+`"feeds": ["desk-*"]` in `mod.json` asks for every feed whose name starts with `desk-`, and `"feeds": ["weather"]` for that one. The person is shown the names before the mod is turned on. The state then has:
+
+- `feeds`: each feed by its name, with `from`, `at` (milliseconds), `made_up`, `problem` and `data`. It is `null` until they were read once, and has nothing in it when there are none.
+- `feeds_folder`: where feeds are saved, for words that ask an agent to save one.
+
+A feed is a file in that folder, `feeds` beside `mods`. Its name is small letters, digits and hyphens, with `.json` after it:
+
+```json
+{ "from": "Example Bank", "at": "2026-01-31T15:04:05Z", "data": { "balance": 1200.5 } }
+```
+
+- `from` and `at` are needed: where the numbers come from, and when they were read there, not when the file was saved.
+- `data` is whatever the mod wants. Its guide should say what that is.
+- `"made_up": true` marks an example. Show that wherever its numbers are shown.
+- `problem` says in words what went wrong the last time, with the `data` and the `at` from before.
+- Never put a password or a key in a feed. The mod is shown all of it.
+- Save under another name and rename it into place, so that it is never read half written.
+- One feed can be 256 KB, and 64 are read.
+
+A feed that cannot be used is given as it last could be, with what is wrong in `problem`. Show `problem`, and show how old the numbers are: a feed that nobody saves any more looks the same as before. Where a number is missing, say so. Never show it as zero.

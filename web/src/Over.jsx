@@ -6,17 +6,21 @@ import { member } from "./home.js";
 import { draftFor } from "./Message.jsx";
 import { Mod } from "./Mod.jsx";
 import { Mods, Notice } from "./Mods.jsx";
-import { lookOf } from "./mods.js";
+import { lookOf, wantsFeeds } from "./mods.js";
 import { tell } from "./notify.js";
+import { Tool } from "./Pane.jsx";
 import { ON_A_PHONE, Phone } from "./Phone.jsx";
 import { waiting } from "./progress.js";
 import { Project } from "./Project.jsx";
 import { Settings } from "./Settings.jsx";
 import { Setup } from "./Setup.jsx";
 import { kept } from "./source.js";
+import { useFeeds } from "./useMods.js";
 
 // What stands over the agents, on any screen: Home, a project, Settings, Mods, setting up a program (`kind`) or a phone, and the bars above.
 export const HOME = { home: true }, BY_PHONE = { phone: true }, SETTINGS = { settings: true }, MODS = { mods: true };
+// Settings, open at one mod's own, or at its guide.
+export const settingsOf = (mod, guide) => ({ settings: true, mod, guide });
 export const setupOf = (kind) => ({ setup: true, kind }), projectOf = (path) => ({ project: path });
 // Home with its box ready for a new project, whatever it was set to before.
 export const freshHome = () => { fresh(); return { home: true, n: Date.now() }; };
@@ -116,9 +120,11 @@ export function useLook(own, modsOn) {
 
 // A mod's pane, with what a press in it does.
 // `popUp` gives an agent a pane of its own, on a screen that has room for more than one.
-export function ModPane({ mod, mods, show, popUp = show, source, ...rest }) {
+export function ModPane({ mod, mods, show, popUp = show, settings, source, tools, ...rest }) {
+  const feeds = useFeeds(source, wantsFeeds(mod));
   const does = useMemo(() => ({ open: (a, own) => (own ? popUp(a) : show(a)), draft: (a, words) => { draftFor(a.key, words); show(a); }, answer: source.hand }), [show, popUp, source]);
-  return <Mod {...rest} mod={mod} box={mods.box} does={does} heard={mods.heard}
+  return <Mod {...rest} mod={mod} box={mods.box} feeds={feeds} does={does} heard={mods.heard}
+    tools={<>{(mod.settings.length > 0 || mod.guide) && <Tool label={"Settings of " + mod.name} d="M2 5h7M13 5h1M9 5a2 2 0 1 0 4 0a2 2 0 1 0-4 0M2 11h1M7 11h7M3 11a2 2 0 1 0 4 0a2 2 0 1 0-4 0" onClick={() => settings(mod.id)} />}{tools}</>}
     allow={mod.waits && <Notice news mod={mod} yes={() => mods.act({ action: "on", id: mod.id, check: mod.saved })} no={() => mods.act({ action: "off", id: mod.id })} />} />;
 }
 
@@ -138,9 +144,9 @@ export function Over({ layer, source, state, agents, lost, show, setOver, leave,
   const openProject = useCallback((path) => setOver(projectOf(path)), [setOver]);
   const byPhone = useCallback(() => setOver(BY_PHONE), [setOver]);
   if (!layer) return null;
-  if (layer.mods) return <Mods source={source} state={state} lost={lost} mods={mods} go={starts.startIn} close={leave} show={showMod} look={worn} wear={wear} />;
+  if (layer.mods) return <Mods source={source} state={state} lost={lost} mods={mods} go={starts.startIn} close={leave} show={showMod} settings={(mod, guide) => setOver(settingsOf(mod, guide))} look={worn} wear={wear} />;
   if (layer.home) return <Home key={layer.n} source={source} state={state} lost={lost} open={openProject} add={starts.add} started={starts.started} back={state.agents.length ? leave : null} setUp={setUp} byPhone={state.phone && !ON_A_PHONE ? byPhone : null} />;
-  if (layer.settings) return <Settings source={source} state={state} lost={lost} close={leave} off={turnOff} sides={sides} />;
+  if (layer.settings) return <Settings source={source} state={state} lost={lost} close={leave} off={turnOff} sides={sides} mods={mods} at={layer.mod} guide={layer.guide} />;
   if (layer.project) return <Project key={layer.project} path={layer.project} talk={!!state.crew_talk} agents={agents.filter((a) => a.folder_path === layer.project)} source={source} lost={lost} open={show} add={starts.add} setUp={setUp} named={readNames} close={leave} />;
   if (layer.phone) return <Phone source={source} close={leave} />;
   return <Setup key={layer.kind} source={source} state={state} lost={lost} kind={layer.kind} open={show} close={leave} />;

@@ -1308,6 +1308,19 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
             Some(mods) => send(stream, "200 OK", "application/json", &mods.list().to_string()),
             None => refuse(stream, "404 Not Found", "Lillignode was started without mods this time."),
         },
+        // A mod's guide, for a page that may change nothing too.
+        "mod" if serving.react => match &serving.mods {
+            Some(mods) => {
+                let id = request.query.strip_prefix("guide=").unwrap_or("");
+                send(stream, "200 OK", "application/json", &mods.guide(id).to_string())
+            }
+            None => refuse(stream, "404 Not Found", "Lillignode was started without mods this time."),
+        },
+        // The numbers an agent or a script saved for a mod that is on.
+        "feeds" if serving.react => match &serving.mods {
+            Some(mods) => send(stream, "200 OK", "application/json", &mods.feeds().to_string()),
+            None => refuse(stream, "404 Not Found", "Lillignode was started without mods this time."),
+        },
         "icon.svg" if serving.react => send(stream, "200 OK", "image/svg+xml", ICON),
         "react-start.js" if serving.react => {
             send(stream, "200 OK", "text/javascript; charset=utf-8", REACT_START_JS)

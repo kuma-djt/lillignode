@@ -5,7 +5,7 @@ import { withNames } from "./home.js";
 import { added, agentPanes, boxes, close, half, held, idOf, inOrder, isAgent, isMod, isProject, keepLayout, LEAST, leaves, makeRoom, MOST, MOST_PANES, movedTo, PLAN, projectId, projectIn, put, readLayout, renamed, setShare, showIn, sideAt, SIDES, withPane, withPlan } from "./layout.js";
 import { LOOK, lookBy } from "./looks.js";
 import { paneOf, settle } from "./mods.js";
-import { Bars, freshHome, HOME, ModPane, MODS, Over, projectOf, SETTINGS, setupOf, Starting, useCards, useLook, useNames, useOff, useStarts, useUnsent } from "./Over.jsx";
+import { Bars, freshHome, HOME, ModPane, MODS, Over, projectOf, SETTINGS, settingsOf, setupOf, Starting, useCards, useLook, useNames, useOff, useStarts, useUnsent } from "./Over.jsx";
 import { Pane, Tool } from "./Pane.jsx";
 import { Plan } from "./Plan.jsx";
 import { needing, progress } from "./progress.js";
@@ -242,7 +242,7 @@ function Panes({ source, touch }) {
   const leave = useCallback(() => { setOver(null); requestAnimationFrame(() => opener.current && opener.current.focus()); }, []);
   const goHome = useCallback(() => lay(HOME), [lay]);
   const setUp = useCallback((kind) => lay(setupOf(kind)), [lay]);
-  const settings = useCallback(() => lay(SETTINGS), [lay]);
+  const settings = useCallback((mod, guide) => lay(typeof mod === "string" ? settingsOf(mod, guide) : SETTINGS), [lay]);
   const openProject = useCallback((path) => lay(projectOf(path)), [lay]);
   const newProject = useCallback(() => lay(freshHome()), [lay]);
   const [off, turnOff] = useOff(source), cards = useCards(state, show), unsent = useUnsent(agents, told), starts = useStarts(source, show, unsent.sent);
@@ -414,7 +414,7 @@ function Panes({ source, touch }) {
                 const mod = modsOn.find((m) => paneOf(m.id) === id);
                 return mod && (
                   <Held key={pane} pane={pane} box={box} front={pane === at.pane} keep={keep} focus={focus} locked={layout.locked}>
-                    {(handle) => <ModPane key={mod.id} mod={mod} mods={mods} state={state} cards={cards} plan={steps} look={look} handle={handle} show={show} popUp={popUp} source={source}
+                    {(handle) => <ModPane key={mod.id} mod={mod} mods={mods} state={state} cards={cards} plan={steps} look={look} handle={handle} show={show} popUp={popUp} settings={settings} source={source}
                       tools={!layout.locked && <Tool label={"Close " + mod.name} d="M4 4l8 8M12 4l-8 8" onClick={() => does.close(pane)} />} />}
                   </Held>
                 );
