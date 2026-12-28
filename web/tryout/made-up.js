@@ -201,7 +201,7 @@ export function madeUp() {
   const mod = async ({ action, id }) => {
     const turn = (part) => { mods = mods.map((m) => (m.id === id ? { ...m, ...part } : m)); return { outcome: "sent", words: "" }; };
     if (action === "make") {
-      mods = [...mods, { id: "drafts/" + id, name: id, about: "", by: "", version: "", draft: true, on: true, waits: false, pane: false, problem: null, look: null, layout: null, settings: [], guide: false, wants: [], new: [], check: "1" }];
+      mods = [...mods, { id: "drafts/" + id, name: id, about: "", by: "", version: "", draft: true, on: true, waits: false, pane: false, problem: null, look: null, layout: null, settings: [], connect: [], guide: false, wants: [], new: [], check: "1" }];
       write("drafts/" + id);
       return { outcome: "sent", words: "", folder: "~/.lillignode/mods/drafts/" + id };
     }

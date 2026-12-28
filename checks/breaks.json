@@ -536,5 +536,21 @@
     "with": "crate::mods::is_a_name(name)",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib a_mod_gets_only_the_feeds_it_names"
+  },
+  {
+    "proves": "a_mod_keeps_something_for_each_project_and_writes_over_nothing_it_did_not_read",
+    "file": "src/mods.rs",
+    "find": "if kept.get(project).map_or(0, |k| k.n) != n {",
+    "with": "if false {",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_mod_keeps_something_for_each_project_and_writes_over_nothing_it_did_not_read"
+  },
+  {
+    "proves": "steps_to_connect_lead_to_https_and_hold_one_line_each",
+    "file": "src/mods.rs",
+    "find": "|| !(s.link.is_empty() || s.link.starts_with(\"https://\"))",
+    "with": "",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib steps_to_connect_lead_to_https_and_hold_one_line_each"
   }
 ]

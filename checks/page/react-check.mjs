@@ -1318,6 +1318,45 @@ const checks = {
     await p.click('.foot [aria-label="Mods"]'); for (const m of [mine, second]) { await m.locator("text=Take out").click(); await m.waitFor({ state: "detached" }); } await p.context().close();
     return [notice.length === 1 && /desk-\*$/.test(notice[0]) && first && moved && before && start && chosen && heard && kept && guide.links.join() === "https://example.com/a" && !guide.made && guide.bold === "careful" && guide.items === 2 && guide.words, JSON.stringify({ notice, first, moved, before, start, chosen, heard, kept, guide })];
   },
+  // A mod sends an agent a message at once, but only on a press in it, and asks first where the press may be the page's
+  // own. It keeps something for each project apart, opens a small pane, fills in a new helper, and leads to its steps.
+  async builds() {
+    const mod = (f) => at("state", "mods", "maker", f), ask = "Count the open orders";
+    mkdirSync(at("state", "mods", "maker"), { recursive: true });
+    writeFileSync(mod("mod.json"), JSON.stringify({ name: "Maker", reads: ["agents"], asks: ["send", "keep", "pane", "helper"], connect: [{ id: "bank", name: "A bank", note: "Play money.", steps: [{ words: "Sign in there.", link: "https://example.com/keys", line: { "*": "tool add bank" } }, { words: "Ask for it.", ask: "Read {feeds}" }] }] }));
+    writeFileSync(mod("mod.js"), `const { on, el, send, keep, pane, helper, connect } = lillignode, said = el("p", { id: "said" }), now = el("p", { id: "now" }); let s;
+      const lead = () => s.agents.find((a) => a.name === "planner").key, tell = (what) => (went) => { said.textContent += what + " " + went.outcome + "; "; };
+      const does = { Send: () => { keep(s.front.id, { of: s.front.name }).then(tell("keep")); send(lead(), "${ask}").then(tell("send")); }, Pane: () => pane("one"), Helper: () => helper({ of: lead(), name: "sorter", instructions: "Sort them." }).then(tell("helper")), Connect: connect };
+      document.getElementById("mod").append(...Object.entries(does).map(([name, onclick]) => el("button", { onclick }, name)), said, now);
+      on((state) => { const first = !s; s = state; now.textContent = JSON.stringify({ front: s.front?.name, kept: s.front && s.kept?.[s.front.id]?.value.of, all: s.kept && Object.keys(s.kept).length, part: s.part, path: JSON.stringify(s).includes(${JSON.stringify(JSON.stringify(root).slice(1, -1))}) }); if (first) send(lead(), "Never asked for").then(tell("alone")); });`);
+    const p = await open(); await ready(p); await row(p, "planner").click(); await p.click('.foot [aria-label="Mods"]');
+    const mine = p.locator('[data-mod="maker"]'); await mine.locator("[role=switch]").click(); await mine.locator("text=Turn it on").click(); await p.click("text=Done");
+    const big = p.frameLocator(".mod iframe").first(), press_ = (name) => press(p, big.getByRole("button", { name, exact: true })), said = () => big.locator("#said").innerText(), hears = (what) => until(async () => what(await said()));
+    const now = async (f = big) => JSON.parse(await f.locator("#now").innerText()), knows = (what) => until(async () => what(await now().catch(() => ({})))), out = {};
+    const screen = async () => (await p.locator("[data-pane]", { has: p.locator("h1", { hasText: "planner" }) }).locator(".screen").innerText()).replace(/\s+/g, " ");
+    // Alone it sends nothing. Just after a press on the page it is asked for in words, and a no is a no.
+    out.alone = await hears((t) => t.includes("alone refused"));
+    await press_("Send"); await p.locator(".mod .ask, .pane .ask").getByText(ask).waitFor(); await p.click(".ask >> text=No"); out.no = await hears((t) => t.includes("send refused")) && !(await screen()).includes(ask);
+    // A page that nobody pressed on yet needs no second yes.
+    await p.reload(); await ready(p); await big.locator("#now").waitFor(); await knows((n) => n.front === "shop");
+    await press_("Send"); out.sent = await hears((t) => t.includes("send sent")) && await until(async () => new RegExp(ask + ".* ENTER").test(await screen())) && !(await screen()).includes("Never asked for");
+    out.kept = await knows((n) => n.front === "shop" && n.kept === "shop" && !n.path);
+    await row(p, "log").click(); out.apart = await knows((n) => n.front === "docs" && n.kept === undefined && n.all === 1);
+    await row(p, "planner").click(); await knows((n) => n.front === "shop");
+    await until(async () => { await press_("Pane"); return await p.locator(".mod iframe").count() === 2; }); await settled(p);
+    await p.reload(); await ready(p); out.part = await until(async () => (await Promise.all([0, 1].map((i) => now(p.frameLocator(".mod iframe").nth(i)).catch(() => ({}))))).map((n) => n.part || "").sort().join() === ",one"); await settled(p); await shot(p, "mod-parts");
+    await until(async () => { await press_("Helper"); return await p.locator(".adder:popover-open").count() === 1; });
+    out.helper = await p.locator(".adder:popover-open textarea").inputValue(); await p.keyboard.press("Escape"); out.left = await hears((t) => t.includes("helper refused"));
+    // The steps to connect: from the mod, from its pane's top, from Mods and from Settings.
+    const steps = p.getByRole("heading", { name: "Connect Maker" }), leave = async () => { await steps.waitFor(); await p.click("text=Done"); await steps.waitFor({ state: "detached" }); };
+    await until(async () => { await press_("Connect"); return await steps.isVisible(); }); await settled(p); await shot(p, "mod-connect");
+    out.steps = await p.evaluate(() => [document.querySelector(".steps a").href, document.querySelector(".steps a").rel, document.querySelector(".run-line code").textContent].join(" ")); await leave();
+    await p.locator(".pane .connect").click(); await leave(); await p.click('.foot [aria-label="Mods"]'); await mine.getByText("Connect", { exact: true }).click(); await leave();
+    await p.click('.foot [aria-label="Settings"]'); await p.locator('[data-set="maker"]').getByText("Connect", { exact: true }).click(); await steps.waitFor(); await p.getByRole("button", { name: /^Write it to/ }).click();
+    out.words = await until(async () => (await p.locator(".message textarea").evaluateAll((l) => l.map((t) => t.value).join())).includes(at("state", "feeds"))); await p.locator(".message textarea").first().fill("");
+    await p.click('.foot [aria-label="Mods"]'); await mine.locator("text=Take out").click(); await mine.waitFor({ state: "detached" }); out.gone = await until(async () => await p.locator(".mod iframe").count() === 0); await p.evaluate(() => localStorage.removeItem("lillignode.panes")); await p.context().close();
+    return [out.alone && out.no && out.sent && out.kept && out.apart && out.part && out.helper === "Sort them." && out.left && out.steps === "https://example.com/keys noopener noreferrer tool add bank" && out.words && out.gone, JSON.stringify(out)];
+  },
   // A mod that tries every way out reaches nothing, learns nothing it was not shown, and can do nothing by itself.
   // The same tries from a page with no box do arrive, or the check could not fail.
   async box() {

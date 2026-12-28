@@ -10,7 +10,7 @@ const ORDER = ["need", "work", "done", "idle", "stop", "unknown", "start", "exit
 
 // What holds for the whole of Lillignode: where things stand, what the browser and the page may do, what the signs
 // mean, and turning it off.
-export const Settings = memo(({ source, state, lost, close, off, top, lift, locked, lock, mods, at, guide }) => {
+export const Settings = memo(({ source, state, lost, close, off, top, lift, locked, lock, mods, at, guide, connect }) => {
   const [reads, setReads] = useState(guide ? at : null), [came, setCame] = useState(at);
   const [teams, read] = useTeams(source);
   const [tells, setTells] = useState(notifying), [trusts, setTrusts] = useState(""), [scene, setScene] = useState(workshopOn);
@@ -33,7 +33,7 @@ export const Settings = memo(({ source, state, lost, close, off, top, lift, lock
           <div className="choice"><b>Lock the layout</b><Toggle name="Lock the layout" on={!!locked} press={lock} /></div>
           <div className="choice"><b>The workshop on Home</b><Toggle name="The workshop on Home" on={scene} press={() => { setWorkshop(!scene); setScene(!scene); }} /></div>
         </section>
-        <ModSettings mods={mods} at={came} read={setReads} />
+        <ModSettings mods={mods} at={came} read={setReads} connect={connect} />
         <section>
           <h2>What it may do</h2>
           {canNotify && <div className="choice"><div><b>Notify me when I'm needed</b>{tells && Notification.permission === "denied" && <p className="quiet">Your browser blocks this page's notifications. Its site settings allow them.</p>}</div>

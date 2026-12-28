@@ -1,5 +1,6 @@
 import { memo, useEffect, useRef, useState } from "react";
-import { answerTo, buttonOf, shownTo, wantsFeeds } from "./mods.js";
+import { Adder } from "./Adder.jsx";
+import { answerTo, buttonOf, isPart, placeOf, shownTo, wantsFeeds } from "./mods.js";
 import { Grip } from "./Pane.jsx";
 import { line } from "./Plan.jsx";
 
@@ -55,7 +56,8 @@ function Frame({ src, shown, tell, hidden, name }) {
     const pressed = () => entered.current && document.activeElement === frame.current && navigator.userActivation.isActive;
     const hear = async (what) => {
       for (let i = 0; what.ask && i < LOOKS && !pressed(); i++) await new Promise((done) => { setTimeout(done, 20); });
-      say.current(what, pressed());
+      // How it went goes back to it, whenever that is known: the next ask does not wait for it.
+      Promise.resolve(say.current(what, pressed())).then((went) => { if (Number.isInteger(what.id)) port1.postMessage({ answered: what.id, outcome: went ? went.outcome : "refused", words: went ? went.words : "That needs a press in the mod, and leave to do it." }); });
     };
     let heard = Promise.resolve();
     port1.onmessage = ({ data }) => { heard = heard.then(() => hear(data && typeof data === "object" ? data : {})); };
@@ -67,31 +69,61 @@ function Frame({ src, shown, tell, hidden, name }) {
 }
 
 // A mod's pane. A draft's next version comes in behind the one shown and takes its place once it works.
-export const Mod = memo(({ mod, box, state, cards, plan, feeds, look, handle, tools, does, heard, allow }) => {
-  const [shows, setShows] = useState(mod.check), [asks, setAsks] = useState(null), [said, setSaid] = useState("");
+export const Mod = memo(({ mod, box, state, cards, plan, feeds, look, handle, tools, does, heard, allow, front, part }) => {
+  const [shows, setShows] = useState(mod.check), [asks, setAsks] = useState(null), [said, setSaid] = useState(""), [helper, setHelper] = useState(null);
   const took = useRef(0);
-  const shown = { state: shownTo(mod, state, cards, plan, feeds), look };
+  const shown = { state: shownTo(mod, state, cards, plan, feeds, front, part), look };
   // The same object until something in it changes, so a mod draws only then.
   const kept = useRef(null), text = JSON.stringify(shown);
   if (!kept.current || kept.current.text !== text) kept.current = { text, shown };
 
-  const answer = async (what) => { setAsks(null); const done = await does.answer(what); setSaid(done.outcome === "sent" ? "" : done.words); };
+  const answer = async (what) => { const done = await does.answer(what); setSaid(done.outcome === "sent" ? "" : done.words); };
+  // Asks the person first, in the pane. Resolves once they said yes or no.
+  const waits = useRef(null);
+  const first = (words, yes) => {
+    if (waits.current) waits.current(false);
+    return new Promise((done) => {
+      waits.current = (is) => { waits.current = null; setAsks(null); done(is); };
+      setAsks({ words, yes, done: waits.current });
+    });
+  };
+  // A press elsewhere on the page a moment ago may be the one the browser counts, so then it is asked.
+  const sure = () => Date.now() - typedAt > PRESS_LASTS;
+  const NOT_SENT = { outcome: "refused", words: "You said no, so nothing was sent." };
+  const send = async (agent, words) => {
+    if (!sure() && !(await first(`Send this to ${agent.name}: "${line(words)}"?`, "Send it"))) return NOT_SENT;
+    const went = await does.send(agent, words, false);
+    if (went.outcome !== "ask") return went;
+    return (await first(went.words, "Send it")) ? does.send(agent, words, true) : NOT_SENT;
+  };
   const tell = (check) => (what, pressed) => {
-    if (what.ready) { setShows(check); heard(mod.id, check, ""); return; }
-    if (typeof what.problem === "string") { heard(mod.id, check, "mod.js: " + what.problem.slice(0, 500)); return; }
-    if (!pressed || !mod.wants.includes("ask " + what.ask) || Date.now() - took.current < ONE_PRESS) return;
+    if (what.ready) { setShows(check); heard(mod.id, check, ""); return undefined; }
+    if (typeof what.problem === "string") { heard(mod.id, check, "mod.js: " + what.problem.slice(0, 500)); return undefined; }
+    if (!pressed) return undefined;
+    // It opens a screen of the page's own, with what its mod.json says.
+    if (what.ask === "connect" && mod.connect.length) return void does.connect(mod);
+    if (!mod.wants.includes("ask " + what.ask)) return undefined;
+    // Moving things about on it changes nothing else, so it may follow or come before another ask.
+    if (what.ask === "keep") return placeOf(what.project) && what.value && typeof what.value === "object" ? does.store({ id: mod.id, project: placeOf(what.project), n: Number(what.n) || 0, value: what.value }) : undefined;
+    if (Date.now() - took.current < ONE_PRESS) return { outcome: "refused", words: "That was a moment after another press. Press again." };
     took.current = Date.now();
     setSaid("");
     const agent = state.agents.find((a) => a.key === what.agent);
     if (what.ask === "open" && agent) does.open(agent, what.beside === true);
     if (what.ask === "draft" && agent && typeof what.words === "string") does.draft(agent, what.words.slice(0, 20000));
+    if (what.ask === "send" && agent && typeof what.words === "string" && what.words.trim()) return send(agent, what.words.slice(0, 20000));
+    if (what.ask === "pane" && isPart(what.part)) setSaid(does.pane(mod.id, what.part));
+    if (what.ask === "helper" && agent && typeof what.name === "string" && typeof what.instructions === "string") {
+      return new Promise((done) => setHelper({ of: agent, begin: { name: what.name.slice(0, 40), words: what.instructions.slice(0, 4000) }, done: (is) => { setHelper(null); done(is ? { outcome: "sent", words: "" } : { outcome: "refused", words: "No helper was added." }); } }));
+    }
     if (what.ask === "answer") {
       const sends = answerTo(cards, what.card, what.answer);
-      if (!sends) return;
-      // A press elsewhere on the page a moment ago may be the one the browser counts, so then it is asked.
-      if (Date.now() - typedAt > PRESS_LASTS) answer(sends);
-      else { const card = Object.values(cards).flat().find((c) => c.id === what.card); setAsks({ sends, answer: buttonOf(card, what.answer), words: line(card.words) }); }
+      if (!sends) return undefined;
+      const card = Object.values(cards).flat().find((c) => c.id === what.card);
+      if (sure()) answer(sends);
+      else first(`Answer "${line(card.words)}" with "${buttonOf(card, what.answer)}"?`, "Yes").then((is) => { if (is) answer(sends); });
     }
+    return undefined;
   };
   const frames = [...new Set([shows, mod.check])];
   return (
@@ -100,11 +132,12 @@ export const Mod = memo(({ mod, box, state, cards, plan, feeds, look, handle, to
         <Grip handle={handle} label={"Move " + mod.name} />
         <h1>{mod.name}</h1>
         <span className="quiet where">{mod.draft ? "Draft" : "Mod"}</span>
-        <span className="tools">{tools}</span>
+        <span className="tools">{mod.connect.length > 0 && !part && <button type="button" className="btn sec connect" onClick={() => does.connect(mod)}>Connect</button>}{tools}</span>
       </header>
       {allow}
       {feeds && feeds.problem && wantsFeeds(mod) && <p className="quiet said" role="status">{feeds.problem}</p>}
-      {asks && <div className="ask" role="alert"><p className="asked">Answer "{asks.words}" with "{asks.answer}"?</p><div className="acts"><button type="button" className="btn pri" onClick={() => answer(asks.sends)}>Yes</button><button type="button" className="btn sec" onClick={() => setAsks(null)}>No</button></div></div>}
+      {asks && <div className="ask" role="alert"><p className="asked">{asks.words}</p><div className="acts"><button type="button" className="btn pri" onClick={() => asks.done(true)}>{asks.yes}</button><button type="button" className="btn sec" onClick={() => asks.done(false)}>No</button></div></div>}
+      {helper && <div><Adder key={helper.of.key} of={helper.of} begin={helper.begin} ended={helper.done} add={(token, kind, h) => does.add(helper.of.folder_path, token, kind, h)} source={does.source} setUp={does.setUp} /></div>}
       {said && <p className="quiet said" role="status">{said}</p>}
       <div className="mod">{frames.map((check) => <Frame key={check} name={mod.name} src={"../" + box + "/" + mod.id + "?" + check} shown={kept.current.shown} tell={tell(check)} hidden={check !== shows} />)}</div>
     </>

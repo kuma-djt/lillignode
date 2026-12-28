@@ -15,12 +15,13 @@ const STARTS = [
 // With a `word` it is a button that says it. Of the project's `agents`, any that runs and is no helper itself can be
 // given a helper instead. Beside an agent the plus is that agent's (`of`), and starts on a helper for it.
 // `add(token, kind, helper)` starts it, a `helper` being {of, name, model, instructions}, and answers with why it did
-// not, or "". One that is not signed in opens in Set up.
-export function Adder({ project, agents = NONE, of = null, add, source, setUp, word }) {
+// not, or "". One that is not signed in opens in Set up. With `begin`, {name, words}, it has no button: it is open from
+// the start, on a helper with those, and `ended` hears whether one was added.
+export function Adder({ project, agents = NONE, of = null, add, source, setUp, word, begin = null, ended }) {
   const id = useId(), sheet = useRef(null), [open, setOpen] = useState(false), [place, setPlace] = useState({});
   const [teams, setTeams] = useState(undefined), [busy, setBusy] = useState(""), [said, setSaid] = useState("");
   const parents = agents.filter((a) => a.running && !isHelper(a, agents)), [helping, setHelping] = useState(!!of), [chosen, setChosen] = useState(null);
-  const [form, setForm] = useState({ start: "", words: "", kind: "", model: "" }), change = (part) => { setForm({ ...form, ...part }); setSaid(""); };
+  const [form, setForm] = useState({ start: begin ? begin.name : "", words: begin ? begin.words : "", kind: "", model: "" }), change = (part) => { setForm({ ...form, ...part }); setSaid(""); };
   // One that has stopped since it was chosen gives way to the lead, or the first there is.
   const parent = of || parents.find((a) => a.key === chosen) || parents.find((a) => a.lead) || parents[0], helps = !!(helping && parent);
   useEffect(() => {
@@ -31,9 +32,10 @@ export function Adder({ project, agents = NONE, of = null, add, source, setUp, w
     return () => { mine = false; };
   }, [open, source]);
   useEffect(() => { if (open && teams) sheet.current.querySelector(".pick,.starts button")?.focus(); }, [open, teams]);
+  useEffect(() => { if (begin) sheet.current.showPopover(); }, [begin]);
   const beside = (e) => {
     if (e.newState !== "open") return;
-    const r = (word ? e.currentTarget.previousSibling : e.currentTarget.parentElement).getBoundingClientRect();
+    const r = (word && !begin ? e.currentTarget.previousSibling : e.currentTarget.parentElement).getBoundingClientRect();
     setPlace({ left: Math.max(8, Math.min(r.left, innerWidth - WIDE - 8)), top: Math.max(8, Math.min(r.bottom + 6, innerHeight - HIGH)) });
   };
   const start = async (k, helper) => {
@@ -42,6 +44,7 @@ export function Adder({ project, agents = NONE, of = null, add, source, setUp, w
     const why = await add(teams.starting, k.name, helper);
     setBusy("");
     if (why) return setSaid(why);
+    if (begin) return ended(true);
     setForm({ start: "", words: "", kind: "", model: "" });
     return sheet.current?.hidePopover();
   };
@@ -52,8 +55,8 @@ export function Adder({ project, agents = NONE, of = null, add, source, setUp, w
   const { names: models = [], shown = {} } = (kind && kindNamed(kind.name).model) || {};
   return (
     <>
-      <button type="button" className={word ? "btn sec" : "plus"} popoverTarget={id} aria-expanded={open} aria-label={name} title={name}>{word || <svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true"><path d="M8 3.500v9M3.500 8h9" /></svg>}</button>
-      <div ref={sheet} id={id} popover="auto" className="sheet adder" role="group" aria-label={name} style={place} onBeforeToggle={beside} onToggle={(e) => setOpen(e.newState === "open")} onKeyDown={(e) => { if (e.key === "Escape") e.stopPropagation(); }}>
+      {!begin && <button type="button" className={word ? "btn sec" : "plus"} popoverTarget={id} aria-expanded={open} aria-label={name} title={name}>{word || <svg width="16" height="16" viewBox="0 0 16 16" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true"><path d="M8 3.500v9M3.500 8h9" /></svg>}</button>}
+      <div ref={sheet} id={id} popover="auto" className="sheet adder" role="group" aria-label={name} style={place} onBeforeToggle={beside} onToggle={(e) => { setOpen(e.newState === "open"); if (begin && e.newState === "closed" && !busy) ended(false); }} onKeyDown={(e) => { if (e.key === "Escape") e.stopPropagation(); }}>
         {open && <>
           <b>Add to {of ? of.name : project}</b>
           {parent && !of && <fieldset className="either" aria-label="Agent or helper">

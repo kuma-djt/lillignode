@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { Guide } from "./Guide.jsx";
 
 // What there is to choose about the mods here, and their guides. It opens at the mod `at`, where one is given.
-export function ModSettings({ mods, at, read }) {
-  const list = mods.list.filter((m) => m.settings.length || m.guide), first = useRef(null);
+export function ModSettings({ mods, at, read, connect }) {
+  const list = mods.list.filter((m) => m.settings.length || m.guide || m.connect.length), first = useRef(null);
   useEffect(() => { if (first.current) first.current.scrollIntoView({ block: "center" }); }, []);
   if (!list.length) return null;
   return (
@@ -12,7 +12,8 @@ export function ModSettings({ mods, at, read }) {
       {list.map((m) => (
         <div key={m.id} className="mod-set" data-set={m.id} ref={m.id === at ? first : undefined}>
           <div className="choice"><div><b>{m.name}</b>{!m.on && <p className="quiet">Turned off</p>}</div>
-            {m.guide && <button type="button" className="btn sec" onClick={() => read(m.id)}>Guide</button>}</div>
+            <div className="acts">{m.connect.length > 0 && !m.problem && <button type="button" className="btn pri" onClick={() => connect(m)}>Connect</button>}
+              {m.guide && <button type="button" className="btn sec" onClick={() => read(m.id)}>Guide</button>}</div></div>
           {m.settings.map((s) => <Choose key={s.id} mod={m} setting={s} act={mods.act} />)}
         </div>
       ))}

@@ -7,10 +7,11 @@ import { fresh, Home } from "./Home.jsx";
 import { member, withNames } from "./home.js";
 import { added, agentPanes, boxes, half, held, idOf, inOrder, isAgent, isMod, isProject, keepLayout, LEAST, leaves, makeRoom, MOST, MOST_PANES, movedTo, PLAN, projectId, projectIn, put, readLayout, renamed, setShare, showIn, sideAt, SIDES, withPane, withPlan, without } from "./layout.js";
 import { LOOK, lookBy } from "./looks.js";
+import { Connect } from "./Connect.jsx";
 import { draftFor } from "./Message.jsx";
 import { Mod } from "./Mod.jsx";
 import { Mods, Notice } from "./Mods.jsx";
-import { lookOf, paneOf, settle, wantsFeeds } from "./mods.js";
+import { lookOf, modIn, paneOf, settle, wantsFeeds, wantsKept, withPart } from "./mods.js";
 import { tell } from "./notify.js";
 import { Pane, Places, Tool } from "./Pane.jsx";
 import { Plan } from "./Plan.jsx";
@@ -289,7 +290,7 @@ export function App({ source }) {
 
   // What the mods that are on ask for: their panes and layouts, as soon as they are saved, and their look.
   const mods = useMods(source, !!state), modsOn = useMemo(() => mods.list.filter((m) => m.on), [mods.list]);
-  const feeds = useFeeds(source, useMemo(() => modsOn.some(wantsFeeds), [modsOn]));
+  const [feeds, store] = useFeeds(source, useMemo(() => modsOn.some((m) => wantsFeeds(m) || wantsKept(m)), [modsOn]));
   const own = lookBy(layout.look || "");
   // Locked, a look changes how the panes are drawn and leaves them where they are.
   const wear = useCallback((id) => { const { locked, mods: placed } = now.current.layout, { layout: spec } = lookBy(id); change({ look: id, ...(locked && { mods: { ...placed, [LOOK]: spec ? JSON.stringify(spec) : "" } }) }); }, [change]);
@@ -305,7 +306,6 @@ export function App({ source }) {
     for (const [name, value] of Object.entries(look)) on.setProperty(name, value);
     return () => { for (const name of Object.keys(look)) on.removeProperty(name); };
   }, [look]);
-  const modDoes = useMemo(() => ({ open: (a, own) => (own ? popUp(a) : show(a)), draft: (a, words) => { draftFor(a.key, words); show(a); }, answer: source.hand }), [show, popUp, source]);
   const showMod = useCallback((id) => {
     setOver(null);
     const has = held(now.current.tree, { agent: paneOf(id) });
@@ -324,6 +324,19 @@ export function App({ source }) {
     const { name } = member(kind, [], s, helper && helper.name), model = helper ? helper.model : "";
     return startIn(token, { ...(beside ? { beside: beside.key, helper: !!helper, ...(helper && { instructions: helper.instructions }) } : { folder: path, join: true }), members: [{ kind, name, model }] });
   }, [source, startIn]);
+  const connect = useCallback((mod) => lay({ connect: mod.id }), [lay]);
+  const draft = useCallback((a, words) => { draftFor(a.key, words); show(a); }, [show]);
+  // A small pane of a mod, shown where it is or opened. Answers with why it was not, or "".
+  const showPart = useCallback((id, part) => {
+    const { tree: t, layout: l } = now.current, has = held(t, { agent: paneOf(id, part) });
+    if (has) { setFront(has.pane); return ""; }
+    if (l.locked) return "The layout is locked, so no pane was opened. Settings unlocks it.";
+    const made = withPart(t, id, part, (next) => drawn(next).every((p) => !isMod(p.agent) || p.box.h * size.h >= LEAST_HIGH));
+    if (!made) return "There are as many small panes as fit. Close one first.";
+    setFront(made.pane); change({ tree: made.tree });
+    return "";
+  }, [change, drawn, size]);
+  const modDoes = useMemo(() => ({ open: (a, own) => (own ? popUp(a) : show(a)), draft, answer: source.hand, send: (a, text, agreed) => source.send(a.key, { text, agreed }), store, pane: showPart, connect, add, source, setUp }), [show, popUp, draft, source, store, showPart, connect, add, setUp]);
   // Agents started into a layout that was set out for them fill its free room, wherever they were started.
   const known = useRef(null);
   useEffect(() => {
@@ -458,6 +471,8 @@ export function App({ source }) {
       onDragCancel: () => "Nothing was moved.",
     },
   };
+  // The project a mod works for: the one of the agent in front.
+  const worked = agents.find((a) => a.folder_path === working.current) || agents[0], inWork = worked ? { folder: worked.folder_path, name: worked.folder } : null;
   const many = panes.length > 1, canSplit = !layout.locked && (agentPanes(tree).length < MOST_PANES || panes.some((p) => p.agent === null)), taken = drag && drag.agent && byId.get(drag.agent), project = drag && drag.project && agents.find((a) => a.folder_path === drag.project);
 
   return (
@@ -477,8 +492,9 @@ export function App({ source }) {
             <p key={m.id} className="bar" role="status"><span><b>{m.name}</b> is a draft. The page changes each time it is saved.{(m.problem || (mods.broken[m.id] && mods.broken[m.id].check === m.saved && mods.broken[m.id].words)) && <span className="quiet"> The newest save does not work yet, so you see the one before.</span>}</span>
               <span className="acts"><button type="button" className="btn sec" onClick={lock}>{layout.locked ? "Unlock the layout" : "Lock the layout"}</button><button type="button" className="btn qui" disabled={!!m.problem} onClick={() => mods.act({ action: "keep", id: m.id })}>Keep it</button><button type="button" className="btn qui" onClick={() => mods.act({ action: "off", id: m.id })}>Turn it off</button></span></p>
           ))}
-          {layer && layer.mods && <Mods source={source} state={state} lost={lostAt !== null} mods={mods} go={startIn} close={leave} show={showMod} settings={settings} look={own.id} wear={wear} />}
-          {layer && layer.settings && <Settings source={source} state={state} lost={lostAt !== null} close={leave} off={turnOff} top={layout.top} lift={lift} locked={layout.locked} lock={lock} mods={mods} at={layer.mod} guide={layer.guide} />}
+          {layer && layer.mods && <Mods source={source} state={state} lost={lostAt !== null} mods={mods} go={startIn} close={leave} show={showMod} settings={settings} connect={connect} look={own.id} wear={wear} />}
+          {layer && layer.settings && <Settings source={source} state={state} lost={lostAt !== null} close={leave} off={turnOff} top={layout.top} lift={lift} locked={layout.locked} lock={lock} mods={mods} at={layer.mod} guide={layer.guide} connect={connect} />}
+          {layer && layer.connect && mods.list.some((m) => m.id === layer.connect) && <Connect mod={mods.list.find((m) => m.id === layer.connect)} state={{ ...state, agents }} source={source} folder={mods.folder || ""} windows={mods.windows} draft={draft} close={leave} />}
           {layer && layer.home && <Home key={layer.n} source={source} state={state} lost={lostAt !== null} open={openProject} add={add} started={started} back={agents.length ? leave : null} setUp={setUp} />}
           {layer && layer.project && <Project key={layer.project} path={layer.project} talk={!!state.crew_talk} agents={agents.filter((a) => a.folder_path === layer.project)} source={source} lost={lostAt !== null} open={show} add={add} setUp={setUp} named={readTeams} close={leave} />}
           {layer && layer.setup && <Setup key={layer.kind} source={source} state={state} lost={lostAt !== null} kind={layer.kind} open={show} close={leave} />}
@@ -497,12 +513,12 @@ export function App({ source }) {
                 );
               }
               if (isMod(id)) {
-                const mod = modsOn.find((m) => paneOf(m.id) === id);
+                const { id: whose, part } = modIn(id), mod = modsOn.find((m) => m.id === whose);
                 return mod && (
                   <Held key={pane} pane={pane} box={box} front={pane === at.pane} keep={keep} focus={focus} locked={layout.locked}>
-                    {(handle) => <Mod key={mod.id} mod={mod} box={mods.box} state={state} cards={cards.current} plan={steps} feeds={feeds} look={look} handle={handle} does={modDoes} heard={mods.heard}
+                    {(handle) => <Mod key={id} mod={mod} part={part} front={inWork} box={mods.box} state={state} cards={cards.current} plan={steps} feeds={feeds} look={look} handle={handle} does={modDoes} heard={mods.heard}
                       allow={mod.waits && <Notice news mod={mod} yes={() => mods.act({ action: "on", id: mod.id, check: mod.saved })} no={() => mods.act({ action: "off", id: mod.id })} />}
-                      tools={<>{(mod.settings.length > 0 || mod.guide) && <Tool label={"Settings of " + mod.name} d="M2 5h7M13 5h1M9 5a2 2 0 1 0 4 0a2 2 0 1 0-4 0M2 11h1M7 11h7M3 11a2 2 0 1 0 4 0a2 2 0 1 0-4 0" onClick={() => settings(mod.id)} />}<Places pane={pane} many={many && !layout.locked} canSplit={canSplit} canClose={!layout.locked} does={does} /></>} />}
+                      tools={<>{!part && (mod.settings.length > 0 || mod.guide) && <Tool label={"Settings of " + mod.name} d="M2 5h7M13 5h1M9 5a2 2 0 1 0 4 0a2 2 0 1 0-4 0M2 11h1M7 11h7M3 11a2 2 0 1 0 4 0a2 2 0 1 0-4 0" onClick={() => settings(mod.id)} />}<Places pane={pane} many={many && !layout.locked} canSplit={canSplit} canClose={!layout.locked} does={does} /></>} />}
                   </Held>
                 );
               }
