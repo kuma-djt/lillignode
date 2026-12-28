@@ -947,8 +947,12 @@ const checks = {
     await p.locator('.maker [type="submit"]').click();
     await p.waitForSelector('.pane.front h1:text-is("till")', { timeout: 20000 }); await p.waitForSelector(".pane .line"); await sleep(800);
     const box_ = await p.locator(".pane.front .message textarea").inputValue(), screen = await p.locator(".pane.front .screen pre").innerText(), helps = await row(p, "till").getAttribute("aria-label");
+    // Two at once join as agents, with nobody asked whose helper they are.
+    await p.click('.rail [aria-label="Home"]'); await p.click(".where-to"); await p.click('.sheet .pick:has-text("shop")');
+    await p.click('.maker [aria-label="Add an agent"]'); await p.click('.sheet .pick:has-text("Claude Code")'); const tick = await p.locator(".tick").count(), had = await p.locator(".rail [data-agent]").count();
+    await p.locator('.maker [type="submit"]').click(); const both = await until(async () => await p.locator(".rail [data-agent]").count() === had + 2);
     await p.context().close();
-    return [says === "Add to shop" && /^"two words!": an agent's name/.test(bad) && box_ === "look at the till" && !screen.includes("look at the till") && /^till, helper of planner/.test(helps), JSON.stringify({ says, bad, box_, helps })];
+    return [says === "Add to shop" && /^"two words!": an agent's name/.test(bad) && box_ === "look at the till" && !screen.includes("look at the till") && /^till, helper of planner/.test(helps) && !tick && !!both, JSON.stringify({ says, bad, box_, helps, tick, both })];
   },
   // The plus by a project's name starts one more agent there with one press, and the one in front stays in view.
   async adds() {
@@ -996,6 +1000,10 @@ const checks = {
     await p.reload(); await ready(p); await p.click('.rail [aria-label="Open docs"]'); await p.waitForSelector(".files-of li");
     await p.fill('[aria-label="Goal"]', "A handbook for a small boat."); await p.fill('[aria-label="Instructions"]', "Write for a sailor."); await p.locator(".project").getByRole("button", { name: "Save", exact: true }).click(); await p.waitForSelector(".project >> text=Saved.");
     await p.fill('[aria-label="Project name"]', "Handbook"); await p.keyboard.press("Enter"); await p.waitForSelector('.rail section[aria-label="Handbook"]'); got.named = existsSync(at("docs"));
+    // Leaving the name to press Save saves both at once, and neither takes the other back.
+    await p.fill('[aria-label="Instructions"]', "Write for a new sailor."); await p.fill('[aria-label="Project name"]', "Handbook two"); await p.locator(".project").getByRole("button", { name: "Save", exact: true }).click();
+    const kept = () => p.evaluate(() => ["Project name", "Instructions"].map((l) => document.querySelector(`[aria-label="${l}"]`).dataset.saved).join()); got.both = await until(async () => await kept() === "Handbook two,Write for a new sailor.");
+    await p.fill('[aria-label="Instructions"]', "Write for a sailor."); await p.fill('[aria-label="Project name"]', "Handbook"); await p.locator(".project").getByRole("button", { name: "Save", exact: true }).click(); await p.waitForSelector('.rail section[aria-label="Handbook"]'); await until(async () => await kept() === "Handbook,Write for a sailor.");
     await p.evaluate(() => { const d = new DataTransfer(); d.items.add(new File(["tides"], "a tide table.md")); d.items.add(new File(["other"], "theirs.md")); for (const n of ["dragover", "drop"]) document.querySelector(".files-of").dispatchEvent(new DragEvent(n, { bubbles: true, cancelable: true, dataTransfer: d })); });
     got.no = await p.locator(".files-of [role=alert]").innerText(); await p.waitForSelector(".files-of li:has-text('a tide table.md')"); await settled(p); await shot(p, "project-files");
     got.files = [readFileSync(join(at("docs"), "a tide table.md"), "utf8"), readFileSync(theirs, "utf8")].join();
@@ -1011,7 +1019,7 @@ const checks = {
     await p.click(".project >> text=Done"); if (!await p.locator(".plan").count()) await planButton(p).click(); await p.click('.plan [aria-label="Open Handbook"]'); await p.waitForSelector(".files-of"); got.fromPlan = await p.inputValue('[aria-label="Goal"]') === got.goal;
     await p.fill('[aria-label="Project name"]', "docs"); await p.keyboard.press("Enter"); got.back = await until(() => p.locator('.rail section[aria-label="docs"]').count());
     await p.context().close();
-    return [got.covers && got.named && /theirs\.md in the project already/.test(got.no) && got.files === "tides,mine" && got.told && got.kept && got.goal === "A handbook for a small boat." && got.fits && got.fromPlan && !!got.back, JSON.stringify(got)];
+    return [got.covers && got.named && got.both && /theirs\.md in the project already/.test(got.no) && got.files === "tides,mine" && got.told && got.kept && got.goal === "A handbook for a small boat." && got.fits && got.fromPlan && !!got.back, JSON.stringify(got)];
   },
   // A saved setup lends its agents to a new project, or starts as saved, its command lines shown first. Where new
   // projects go is changed here, and a refusal says why and keeps what was typed.

@@ -108,7 +108,8 @@ export const Home = memo(({ source, state, lost, open, add, started, back, setUp
   const place = chosen || (path ? { how: "folder", folder: path } : { how: "new", name: words.trim() ? nameFrom(words) : "", auto: true });
   const at = place.how === "project" ? place.key : place.how === "folder" ? folderKey(place.folder) : check && check.for === place.name && check.exists ? folderKey(check.folder) : null;
   const project = list.find((p) => p.key === at) || null;
-  const lead = project && project.agents.find((a) => a.lead && a.running), running = project && project.agents.find((a) => a.running);
+  // One agent can join as the lead's helper. Several join as agents.
+  const lead = project && crew.length === 1 && project.agents.find((a) => a.lead && a.running);
 
   // What the name would make, asked as it is typed. A name from the words that is taken gives way to the next free one.
   const wanted = place.how === "new" ? place.name.trim() : "", token = teams && teams.starting;
@@ -151,7 +152,7 @@ export const Home = memo(({ source, state, lost, open, add, started, back, setUp
     if (why || busy) return;
     setBusy(true); setSaid(""); shut();
     const members = crew.map((m) => ({ kind: m.kind, name: m.name.trim(), model: m.model })), first = words.trim();
-    const what = project ? (running ? { beside: (helps && lead ? lead : running).key, helper: !!(helps && lead) } : { folder: project.folder, join: true })
+    const what = project ? (helps && lead ? { beside: lead.key, helper: true } : { folder: project.folder, join: true })
       : { ...(place.how === "folder" ? { folder: place.folder, create: false } : { project: checked.name }), ...(first && state.typing ? { first_message: first } : {}) };
     const failed = await go({ ...what, members }, project ? first : "", what.first_message);
     if (!failed) { if (!project) keepCrew(crew); kept = EMPTY; }
