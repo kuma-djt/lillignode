@@ -7,6 +7,11 @@ on:
     branches-ignore: [main]
   workflow_dispatch:
 
+# A newer push to a branch stops the checks of the one before it: they would only hold the queue.
+concurrency:
+  group: browser-checks-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
