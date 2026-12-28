@@ -35,8 +35,15 @@ const post = (path, body, wait = 10000) => fetch(path, { method: "POST", cache: 
   .then((r) => (r.ok ? r.json() : r.text().then((words) => ({ outcome: "refused", words }))))
   .catch(() => ({ outcome: "refused", words: NO_ANSWER }));
 
+// Reads from Lillignode. A browser now and then loses a request on its way, so one that got no connection is made
+// once more. Only a read is: it changes nothing.
+const reads = (path, wait) => {
+  const get = () => fetch(path, { cache: "no-store", signal: AbortSignal.timeout(wait) });
+  return get().catch((e) => { if (e.name === "TimeoutError") throw e; return new Promise((done) => setTimeout(done, 300)).then(get); });
+};
+
 // Answers what was asked for, or {problem}: with a `body` it is sent, without one it is read.
-const ask = (path, body) => fetch(path, { cache: "no-store", signal: AbortSignal.timeout(40000), ...(body && { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }) })
+const ask = (path, body) => (body ? fetch(path, { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(40000) }) : reads(path, 40000))
   .then((r) => (r.ok ? r.json() : r.text().then((problem) => ({ problem }))))
   .catch(() => ({ problem: body ? NO_ANSWER : "Lillignode did not answer." }));
 
@@ -110,7 +117,7 @@ export function lillignode() {
     about: (agent) => ask("about?agent=" + agent),
     // The projects, the saved setups, each program found here and how it is signed in, and the token to start with.
     // Null when Lillignode does not answer. `again` looks for the programs afresh.
-    teams: (again) => fetch("teams" + (again ? "?again=1" : ""), { cache: "no-store", signal: AbortSignal.timeout(again ? 20000 : 5000) }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+    teams: (again) => reads("teams" + (again ? "?again=1" : ""), again ? 20000 : 5000).then((r) => (r.ok ? r.json() : null)).catch(() => null),
     // Starts agents, or keeps where new projects go: `token` is the one `teams` gave.
     start: (token, what) => post("start", { token, run: String(now.state.run), ...what }),
     // What a new project's name would make: {folder, exists, problem}. Makes nothing.
