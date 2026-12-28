@@ -1193,7 +1193,12 @@ impl<B: AgentBackend> Engine<B> {
         if self.goal_of(&folder).is_some() {
             return;
         }
-        let goal: String = words.trim().chars().take(crate::projects::GOAL_MAX).collect();
+        let words = words.trim();
+        let mut goal: String = words.chars().take(crate::projects::GOAL_MAX).collect();
+        if goal.len() < words.len() {
+            // Too long to keep whole: it ends with a whole word.
+            goal.truncate(goal.rfind(char::is_whitespace).unwrap_or(goal.len()));
+        }
         // A slash command is the agent's own command, not what the project is for.
         if goal.is_empty() || goal.starts_with('/') {
             return;
@@ -4268,7 +4273,8 @@ impl<B: AgentBackend> Engine<B> {
     ) -> Result<PageTyped, Refused> {
         let text_len = text.chars().count();
         let asked = self.asked_in(agent, &text).chars();
-        let words: String = asked.filter(|c| !c.is_control() || *c == '\n').take(200).collect();
+        let asked: String = asked.filter(|c| !c.is_control() || *c == '\n').collect();
+        let words: String = asked.chars().take(200).collect();
         // A waiting Enter is settled first, before this send touches the
         // box: one whose agent was typed into or started again is dropped
         // now, one that has settled is pressed now. Only what is left joins.
@@ -4332,7 +4338,7 @@ impl<B: AgentBackend> Engine<B> {
             Ok(sent) => sent,
             Err(done) => return done,
         };
-        self.note_goal(agent, &words);
+        self.note_goal(agent, &asked);
         if self.person_writes() {
             self.spoke_at.insert(agent, SystemTime::now());
             let folder = self.ws.by_key(agent).map(|e| &e.saved.folder);
@@ -8980,8 +8986,11 @@ mod crew_tests {
         let _ = e.type_from_page(b, told.clone(), vec![], false).unwrap();
         assert_eq!(e.goal_of(&work), None);
         assert!(!e.sent_from_page.contains_key(&b), "the plan would show it as the goal");
-        let _ = e.type_from_page(a, format!("{told}\n\nBuild a recipe tracker"), vec![], true).unwrap();
-        assert_eq!(e.goal_of(&work).as_deref(), Some("Build a recipe tracker"));
+        // Longer than a goal may be: it is kept to its last whole word there.
+        let asked = "Build a recipe tracker ".repeat(40);
+        let _ = e.type_from_page(a, format!("{told}\n\n{asked}"), vec![], true).unwrap();
+        let goal = e.goal_of(&work).unwrap();
+        assert!(goal.len() > 550 && asked.starts_with(&format!("{goal} ")), "{goal}");
         let _ = std::fs::remove_dir_all(root);
     }
 

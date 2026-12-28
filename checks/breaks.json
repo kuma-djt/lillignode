@@ -628,8 +628,8 @@
   {
     "proves": "a_task_that_only_names_such_words_goes_at_once",
     "file": "src/crew_talk.rs",
-    "find": "(verbs.contains(&word) && !named && !finding_out)",
-    "with": "verbs.iter().any(|v| word.contains(v))",
+    "find": "(verbs.contains(&word) && !named && !finding_out && !thing)",
+    "with": "(verbs.contains(&word) && !named && !finding_out)",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib a_task_that_only_names_such_words_goes_at_once"
   },

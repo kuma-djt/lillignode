@@ -319,8 +319,10 @@ pub fn needs_the_person(words: &str) -> Option<&'static str> {
 
 /// Whether one of `verbs` is asked for in `lower`, rather than named: "delete
 /// the fixtures" and "the fixtures are deleted" ask, and "the latest release",
-/// "a push button", "how to remove it" and "do not push" do not. What is not
-/// clear counts as asked.
+/// "a push button", "how to remove it" and "do not push" do not. A word that
+/// is a thing's name as often as an order ("the current RetroPie release")
+/// asks only where an order can stand, or with what it is done to after it.
+/// For any other, what is not clear counts as asked.
 fn asks_to(lower: &str, verbs: &[&str]) -> bool {
     // Before a verb's word, these make it a thing's name, or say not to.
     const NAMED: [&str; 26] = [
@@ -329,11 +331,25 @@ fn asks_to(lower: &str, verbs: &[&str]) -> bool {
         "never", "without",
     ];
     const FINDING_OUT: [&str; 8] = ["how", "what", "which", "where", "when", "whether", "easy", "best"];
+    const NAMES_TOO: [&str; 5] = ["release", "push", "purchase", "order", "transfer"];
+    // An order stands first in its clause, or after one of these.
+    const ORDER_AFTER: [&str; 24] = [
+        "", "and", "or", "then", "please", "to", "you", "we", "i", "now", "just", "must", "should", "will",
+        "can", "could", "may", "also", "finally", "let's", "let", "ahead", "me", "it",
+    ];
+    // What it is done to.
+    const DONE_TO: [&str; 10] =
+        ["it", "them", "the", "these", "those", "all", "everything", "my", "our", "your"];
+    // "Release notes" is a thing wherever it stands.
+    const RELEASE_THINGS: [&str; 9] =
+        ["note", "notes", "date", "dates", "page", "pages", "history", "schedule", "announcement"];
+    let bare = |part: &str| part.trim_matches(|c: char| !c.is_alphanumeric()).to_string();
     // What was said so far in the same clause.
     let mut before: Vec<&str> = Vec::new();
     for line in lower.lines() {
         before.clear();
-        for part in line.split_whitespace() {
+        let mut parts = line.split_whitespace().peekable();
+        while let Some(part) = parts.next() {
             let word = part.trim_matches(|c: char| !c.is_alphanumeric());
             if word.is_empty() {
                 before.clear();
@@ -347,11 +363,16 @@ fn asks_to(lower: &str, verbs: &[&str]) -> bool {
             // "0.6 release" names one, as "the release" does.
             let named = NAMED.contains(&last) || last.starts_with(|c: char| c.is_ascii_digit());
             let finding_out = last == "to" && before.iter().rev().take(5).any(|w| FINDING_OUT.contains(w));
-            if done || (verbs.contains(&word) && !named && !finding_out) {
+            let ends = part.ends_with(['.', '!', '?', ';', ':', ',', ')']);
+            let next = parts.peek().filter(|_| !ends).map(|p| bare(p)).unwrap_or_default();
+            let next = next.as_str();
+            let thing = NAMES_TOO.contains(&word) && !ORDER_AFTER.contains(&last) && !DONE_TO.contains(&next)
+                || word == "release" && RELEASE_THINGS.contains(&next);
+            if done || (verbs.contains(&word) && !named && !finding_out && !thing) {
                 return true;
             }
             before.push(word);
-            if part.ends_with(['.', '!', '?', ';', ':', ',', ')']) {
+            if ends {
                 before.clear();
             }
         }
@@ -516,6 +537,14 @@ mod tests {
             "Change the setting on production",
             "Decide which fixtures to delete and delete them",
             "Done when: the branch is pushed",
+            "Push the branch, then release it",
+            "Read the docs, publish the site",
+            "Once the checks pass release the build",
+            "After the build push it",
+            "Commit & push",
+            "Then quietly delete old fixtures",
+            "Go ahead and release 0.6",
+            "Write the release notes and publish them",
         ] {
             assert!(needs_the_person(asks).is_some(), "{asks}");
         }
@@ -535,6 +564,12 @@ mod tests {
             "Say how to remove the old shell, and which board to buy",
             "Add a push button and a payment form",
             "Explain the enforced rules. Do not push",
+            // As a real lead wrote it.
+            "Look up whether the current RetroPie release and the current Recalbox release each officially support \
+             the Raspberry Pi 5. The person wants to know this. Prefer the projects' own sites, docs, release notes or \
+             repositories, and note the current version and its date for each.",
+            "Compare RetroPie release dates with Recalbox release dates",
+            "Say which RetroPie release is out",
         ] {
             assert_eq!(needs_the_person(names), None, "{names}");
         }
