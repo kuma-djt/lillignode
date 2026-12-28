@@ -1396,9 +1396,13 @@ const checks = {
     out.asked = await opens("Connect", steps); await settled(p); await shot(p, "mod-connect");
     // A line that is only there for Windows makes the steps fit there, and nowhere else.
     const pick = (name) => p.locator(".services label", { hasText: name }).click(), other = p.getByText("These steps are written for Another");
-    const onWindows = (is) => p.route("**/mods", async (r) => { const got = await r.fetch(); await r.fulfill({ response: got, json: { ...await got.json(), windows: is } }); });
-    await pick("A shop"); await onWindows(false); out.elsewhere = await until(() => other.isVisible());
-    await p.unroute("**/mods"); await onWindows(true); await p.reload(); await ready(p); await big.locator("#now").waitFor(); await p.locator(".pane .connect").first().click(); await pick("A shop");
+    // The page asks once, as it opens, so it is opened again for each answer: on a real Windows machine it already has the first.
+    const onWindows = async (is) => {
+      await p.unroute("**/mods"); await p.route("**/mods", async (r) => { const got = await r.fetch(); await r.fulfill({ response: got, json: { ...await got.json(), windows: is } }); });
+      await p.reload(); await ready(p); await big.locator("#now").waitFor(); await p.locator(".pane .connect").first().click(); await pick("A shop");
+    };
+    await onWindows(false); out.elsewhere = await until(() => other.isVisible());
+    await onWindows(true);
     out.windows = await until(async () => (await p.locator(".run-line code").allInnerTexts()).join() === "windows add") && !(await other.isVisible());
     // Steps for a program that the lead does not run start with an agent that does.
     await p.unroute("**/mods"); await pick("A till"); out.fitting = await until(async () => (await p.locator(".run-line code").allInnerTexts()).join() === "codex add"); await pick("A bank");
