@@ -3,7 +3,7 @@
 Stand-ins only: no real agent, no real Board service, no real settings.
 
 - `page/next-check.mjs` drives the real Lillignode's page and its hub in Edge or Chrome with no window (Node 22 or later). It takes a folder for its pictures, then, if only some are wanted, their names: `node checks/page/next-check.mjs out open,scroll`. Build first: `cargo build --release --all-targets`.
-- `page/react-check.mjs` does the same for the React page (`"page_look": "react"`). `npm ci --ignore-scripts --prefix web` once, then `CHROME=1 node checks/page/react-check.mjs out rail,files`.
+- `page/react-check.mjs` does the same for the page in React, the one Lillignode serves unless its settings say `"page_look": "next"`. `npm ci --ignore-scripts --prefix web` once, then `CHROME=1 node checks/page/react-check.mjs out rail,files`.
 - `interface.mjs` compares `docs/page-interface.md`, the list of every name the page, the window's door and the connector read or send, with the source. `node checks/interface.mjs`; no build and no browser.
 - `add-ons.mjs` gives commands and answers to `src/pi-add-on.js` and `src/opencode-add-on.js`, which have Pi and OpenCode ask before they delete or push. `node checks/add-ons.mjs`; no agent, no build and no browser.
 - `window/*.ps1` start Lillignode in a real Windows Terminal window, press keys and read the screen. **They take the keyboard, the mouse and the clipboard of the desktop they run on**, so they refuse to start unless `-Seat ci` says the desktop belongs to the run (GitHub's Windows machine). Never run them on your own desktop.

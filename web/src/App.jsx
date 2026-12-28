@@ -1,11 +1,12 @@
 import { DndContext, DragOverlay, KeyboardSensor, PointerSensor, useDraggable, useDroppable, useSensor, useSensors } from "@dnd-kit/core";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { MayStart } from "./Card.jsx";
 import { still, time } from "./feel.js";
 import { withNames } from "./home.js";
 import { added, agentPanes, boxes, close, half, held, idOf, inOrder, isAgent, isMod, isProject, keepLayout, LEAST, leaves, makeRoom, MOST, MOST_PANES, movedTo, PLAN, projectId, projectIn, put, readLayout, renamed, setShare, showIn, sideAt, SIDES, withPane, withPlan } from "./layout.js";
 import { LOOK, lookBy } from "./looks.js";
 import { paneOf, settle } from "./mods.js";
-import { Bars, freshHome, HOME, ModPane, MODS, Over, projectOf, SETTINGS, settingsOf, setupOf, Starting, useCards, useLook, useNames, useOff, useStarts, useUnsent } from "./Over.jsx";
+import { Bars, freshHome, HOME, ModPane, MODS, Over, projectOf, SETTINGS, settingsOf, setupOf, useCards, useLook, useNames, useOff, useStarts, useUnsent } from "./Over.jsx";
 import { Pane, Tool } from "./Pane.jsx";
 import { Plan } from "./Plan.jsx";
 import { needing, progress } from "./progress.js";
@@ -118,7 +119,7 @@ function Divider({ dir, share, box, area, set }) {
 
 export function App({ source }) {
   const small = useMatch(SMALL), touch = useMatch(TOUCH);
-  return <Starting source={source}>{small ? <Small source={source} /> : <Panes source={source} touch={touch} />}</Starting>;
+  return small ? <Small source={source} /> : <Panes source={source} touch={touch} />;
 }
 
 function Panes({ source, touch }) {
@@ -142,7 +143,7 @@ function Panes({ source, touch }) {
     addEventListener("dragover", no); addEventListener("drop", no);
     return () => { removeEventListener("dragover", no); removeEventListener("drop", no); };
   }, []);
-  const [names, readNames] = useNames(source);
+  const [names, readTeams, teams, mayStart] = useNames(source);
   // The agents in the order the user gave their projects: the list and the plan both follow it.
   const agents = useMemo(() => (state ? inOrder(withNames(state.agents, names), layout.order) : []), [state, layout.order, names]);
   const layer = state && (chosenLayer || (agents.length ? null : HOME));
@@ -386,6 +387,7 @@ function Panes({ source, touch }) {
   const many = panes.length > 1, taken = drag && drag.agent && byId.get(drag.agent), project = drag && drag.project && agents.find((a) => a.folder_path === drag.project);
 
   return (
+    <MayStart value={mayStart}>
     <DndContext sensors={sensors} collisionDetection={over} autoScroll={!!project} accessibility={SAY}
       onDragStart={(e) => { const what = dragged(e.active.id); if (what.project) lanes.current = lanesOf(layout.top ? 0 : 1); setDrag(what); }} onDragOver={(e) => go(e.over ? e.over.id : null)}
       onDragEnd={(e) => drop(e, e.over && e.over.id)} onDragCancel={(e) => drop(e, null)}>
@@ -395,7 +397,7 @@ function Panes({ source, touch }) {
           <Bars state={state} agents={agents} lost={lostAt !== null} off={off} layer={layer} show={show} setOver={lay} mods={mods}
             draftActs={() => <button type="button" className="btn sec" onClick={lock}>{layout.locked ? "Unlock the layout" : "Lock the layout"}</button>} />
           {note && <p className="bar" role="status">{note}<button type="button" className="btn qui" onClick={() => setNote("")}>OK</button></p>}
-          <Over layer={layer} source={source} state={state} agents={agents} lost={lostAt !== null} show={show} setOver={lay} leave={leave} starts={starts} readNames={readNames} turnOff={turnOff} mods={mods} showMod={showMod} worn={own.id} wear={wear} sides={{ top: layout.top, lift, locked: layout.locked, lock }} />
+          <Over layer={layer} source={source} state={state} agents={agents} lost={lostAt !== null} show={show} setOver={lay} leave={leave} starts={starts} readNames={readTeams} turnOff={turnOff} mods={mods} showMod={showMod} worn={own.id} wear={wear} sides={{ top: layout.top, lift, locked: layout.locked, lock }} />
           <div inert={!!layer} className={"area" + (many ? " many" : "")} ref={area}>
             {places.map((p) => <Place key={p.id} {...p} />)}
             <div className={"zone" + (zone ? " on" : "")} style={zone ? css(zone) : undefined} />
@@ -429,7 +431,7 @@ function Panes({ source, touch }) {
               }
               return (
                 <Held key={pane} pane={pane} box={box} front={pane === at.pane} keep={keep} focus={focus} locked={layout.locked}>
-                  {(handle) => <Pane key={agent.key} agent={agent} cards={cards[agent.key]} canHand={!!(state.handoffs && state.handoffs.token) && lostAt === null} told={told[agent.key]} wordsBack={unsent.back === agent.key} screen={screens[agent.key]} canType={!!state.typing && lostAt === null} source={source} setUp={setUp} handle={handle}
+                  {(handle) => <Pane key={agent.key} agent={agent} cards={cards[agent.key]} canHand={!!(state.handoffs && state.handoffs.token) && lostAt === null} told={told[agent.key]} wordsBack={unsent.back === agent.key} screen={screens[agent.key]} canType={!!state.typing && lostAt === null} source={source} teams={teams} readTeams={readTeams} setUp={setUp} handle={handle}
                     pane={pane} many={many && !layout.locked} canClose={!layout.locked && agentPanes(tree).length > 1} canSplit={!layout.locked && (agentPanes(tree).length < MOST_PANES || panes.some((p) => p.agent === null))} does={does} />}
                 </Held>
               );
@@ -443,5 +445,6 @@ function Panes({ source, touch }) {
         {project && <div className="chip whole-one"><b>{project.folder}</b></div>}
       </DragOverlay>
     </DndContext>
+    </MayStart>
   );
 }

@@ -249,8 +249,7 @@ pub struct Config {
     /// The bounds crew talk is held at: `"crew_messages"` (20),
     /// `"crew_turns_in_a_row"` (4) and `"crew_no_progress"` (6).
     pub crew_bounds: crate::crew_talk::Bounds,
-    /// The page in React instead of the one served by default, while it is
-    /// tried: `"page_look": "react"`.
+    /// The page in React, unless `"page_look": "next"` asks for the one before it.
     pub react_page: bool,
     /// Where new projects live: each new project named N is this folder
     /// plus N, made only when the person presses Start. None until the
@@ -341,7 +340,7 @@ impl Default for Config {
             crew_bounds: crate::crew_talk::Bounds::default(),
             claude_supervisor: false,
             claude_background_all: false,
-            react_page: false,
+            react_page: true,
             projects_folder: None,
         }
     }
@@ -422,7 +421,7 @@ struct File {
     /// ignored, so a settings file that names it is not refused.
     #[serde(rename = "welcome_look")]
     _welcome_look: Option<serde::de::IgnoredAny>,
-    /// "react" chooses the React page. It once chose the 0.3 page, which is gone, so any other
+    /// "next" chooses the page 0.5 had. It once chose the 0.3 page, which is gone, so any other
     /// value is read and does nothing: a settings file that has one must not be thrown out whole.
     #[serde(rename = "page_look")]
     look: Option<serde_json::Value>,
@@ -629,7 +628,7 @@ fn parse(text: &str) -> Result<Config, String> {
         }
         *slot = n as usize;
     }
-    config.react_page = file.look.is_some_and(|look| look == "react");
+    config.react_page = file.look.is_none_or(|look| look != "next");
     config.projects_folder = match file.projects_folder {
         Some(f) if !f.is_absolute() => {
             return Err("give \"projects_folder\" as a full path, from the drive, or take it out".to_string());
@@ -953,11 +952,12 @@ mod tests {
 
     #[test]
     fn a_settings_file_that_names_the_old_page_keeps_its_other_settings() {
-        for old in [r#""cards""#, r#""plain""#, r#""next""#, r#""neon""#, "false", "null"] {
+        for old in [r#""cards""#, r#""plain""#, r#""react""#, r#""neon""#, "false", "null"] {
             let c = parse(&format!(r#"{{"page_look": {old}, "page_can_type": false}}"#)).unwrap();
-            assert!(c.page && !c.page_can_type && !c.react_page, "{old}");
+            assert!(c.page && !c.page_can_type && c.react_page, "{old}");
         }
-        assert!(parse(r#"{"page_look": "react"}"#).unwrap().react_page);
+        assert!(parse("{}").unwrap().react_page);
+        assert!(!parse(r#"{"page_look": "next"}"#).unwrap().react_page);
     }
 
     #[test]

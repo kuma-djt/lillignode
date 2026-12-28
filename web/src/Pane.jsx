@@ -1,10 +1,10 @@
-import { memo, useCallback, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { asks, Card, useHand } from "./Card.jsx";
 import { Edit } from "./Edit.jsx";
 import { usePress } from "./feel.js";
 import { Message } from "./Message.jsx";
 import { forYou } from "./progress.js";
-import { Drawn, modelWord, SIGN, stateOf, WORD } from "./signs.jsx";
+import { Drawn, kindOf, modelWord, SIGN, SignIn, signedOut, stateOf, WORD } from "./signs.jsx";
 import { Screen } from "./Screen.jsx";
 
 // What went wrong for an agent, in words, or "" once it no longer holds.
@@ -65,7 +65,7 @@ export const Tool = ({ label, d, onClick }) => (
 );
 
 // One agent: who it is and how it stands, its screen, its question, and a message to it.
-export const Pane = memo(({ agent, cards, canHand, told, wordsBack, screen, canType, source, setUp, handle, pane, many, canClose, canSplit, does, back }) => {
+export const Pane = memo(({ agent, cards, canHand, told, wordsBack, screen, canType, source, teams, readTeams, setUp, handle, pane, many, canClose, canSplit, does, back }) => {
   const [busy, setBusy] = useState(false);
   const [heard, setHeard] = useState(null);
   const [editing, setEditing] = useState(false);
@@ -84,6 +84,13 @@ export const Pane = memo(({ agent, cards, canHand, told, wordsBack, screen, canT
     return answer.outcome === "sent";
   }, [source, agent.key]);
   const say = useCallback((words) => setHeard({ words }), []);
+  // Its program says it is not signed in. Once it is, that is said where the button was.
+  const kind = teams && teams.agents.find((k) => k.name === agent.kind_name), out = agent.running && signedOut(kind), wasOut = useRef(false);
+  const signsIn = kindOf(agent).login; // what its own screen takes to sign in
+  useEffect(() => {
+    if (wasOut.current && !out && agent.running && /^signed in/.test(kind?.sign_in || "")) say(`${kind.name} is signed in. If ${agent.name} still asks you to, start it again.`);
+    wasOut.current = out;
+  }, [out]);
   return (
     <>
       <header>
@@ -102,6 +109,8 @@ export const Pane = memo(({ agent, cards, canHand, told, wordsBack, screen, canT
       <Screen screen={screen} name={agent.name} type={canType && agent.running ? type : null} say={say} />
       {editing && canType && <Edit agent={agent} source={source} close={() => setEditing(false)} model={setUp} say={say} />}
       {amiss && <section className="ask" role="alert"><p>{amiss}</p><button type="button" className="btn qui end" onClick={() => source.read(agent.key)}>OK</button></section>}
+      {out && <section className="ask" aria-label={kind.name + " is not signed in"}><div><p className="asked">{kind.name} is not signed in.</p>
+        <SignIn kind={kind} teams={teams} read={readTeams} own={signsIn && canType && !agent.needs_you ? () => act({ text: signsIn }) : undefined} /></div></section>}
       <Question agent={agent} answer={act} busy={busy || !canType} />
       {cards && <Waiting agent={agent} cards={cards} hand={source.hand} can={canHand} />}
       {!agent.running && (

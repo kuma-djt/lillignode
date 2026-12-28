@@ -1,4 +1,4 @@
-// Checks the React look ("page_look": "react") against the real Lillignode with stand-ins: the agents' list, the
+// Checks the page against the real Lillignode with stand-ins: the agents' list, the
 // panes that can be dragged, and what happens when either goes wrong.
 //
 //   node checks/page/react-check.mjs <folder for pictures> [names of checks to run, by commas]
@@ -40,7 +40,7 @@ copyFileSync(join(built, "lillignode" + EXT), at("bin", "lillignode" + EXT));
 for (const n of EXT ? ["conpty.dll", "OpenConsole.exe"] : []) copyFileSync(join(built, n), at("bin", n));
 for (const n of ["standin", "claude", "codex"]) copyFileSync(join(built, "examples", "standin" + EXT), at("bin", n + EXT));
 const port = await new Promise((done) => { const s = createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => done(p)); }); });
-writeFileSync(at("state", "config.json"), JSON.stringify({ page: true, page_can_type: true, page_can_start: true, page_look: "react", hub: true, page_port: port, projects_folder: at("projects"), handoffs: true, connector: true, crew_talk: true }));
+writeFileSync(at("state", "config.json"), JSON.stringify({ page: true, page_can_type: true, page_can_start: true, hub: true, page_port: port, projects_folder: at("projects"), handoffs: true, connector: true, crew_talk: true }));
 const agent = (name, folder, args, more) => ({ name, command: at("bin", "standin" + EXT), kind: "program", args, folder: at(folder), ...more });
 writeFileSync(at("state", "workspace.json"), JSON.stringify({ version: 1, focused: 0, leads: [{ name: "planner", folder: at("shop") }], agents: [
   agent("planner", "shop", ["status-echo"]),
@@ -364,6 +364,17 @@ const checks = {
     await page.locator(".ask .btn.pri").click();
     await page.waitForFunction(() => document.querySelector('[data-agent="tests"] .node').dataset.state !== "need", null, { timeout: 8000 });
     return [await page.locator(".ask").count() === 0, words + " Now: " + await signOf(page, "tests")];
+  },
+  // An agent whose program is not signed in says so, with the way to sign in, until it is. One that is says nothing.
+  async signin() {
+    const p = await open(), out = p.locator('.ask[aria-label="Codex is not signed in"]'), codex = (words) => writeFileSync(at("bin", "codex.sign-in"), words);
+    await ready(p); await row(p, "writer").click(); await settled(p); const other = await out.count();
+    await row(p, "reader").click(); await out.waitFor({ timeout: 8000 }); await settled(p); await shot(p, "not-signed-in");
+    const ways = await out.locator("button").allInnerTexts();
+    codex("Logged in using ChatGPT"); await out.waitFor({ state: "detached", timeout: 20000 });
+    const said = await p.locator(".pane.front").getByText("Codex is signed in.").count();
+    codex("Not logged in"); await until(() => p.evaluate(() => fetch("teams?again=1").then((r) => r.json()).then((t) => t.agents.find((k) => k.name === "Codex").sign_in === "not signed in"))); await p.context().close();
+    return [other === 0 && ways.includes("Sign in") && said === 1, JSON.stringify({ other, ways, said })];
   },
   async message() {
     await row(page, "writer").click();
@@ -1383,6 +1394,8 @@ const checks = {
     await far.fill("input", "111111"); await far.keyboard.press("Enter"); await far.waitForSelector("text=not right"); out.wrong = await far.locator(".small").count();
     await far.fill("input", "402917"); await far.keyboard.press("Enter"); await far.waitForSelector("[data-waits]"); await far.click(".tabs button:nth-child(2)"); out.agents = await far.locator("[data-agent]").count(); out.here = await p.locator("[data-agent]").count();
     await settled(far); await shot(far, "phone-itself");
+    // An agent whose program is not signed in says so here too, and where to do it: no button that a phone may not press.
+    await far.click('[data-agent="reader"] button'); const shut = far.locator('.ask[aria-label="Codex is not signed in"]'); await shut.waitFor(); out.signs = /at the computer/.test(await shut.innerText()) && !(await shut.locator("button").count()); await settled(far); await shot(far, "phone-not-signed-in"); await far.click(".tabs button:nth-child(2)");
     await far.click("text=New project"); await far.waitForSelector(".maker"); await drawn(far); await settled(far); await shot(far, "phone-start"); out.own = await far.getByText("Phone access is on").count();
     // The computer's folders, looked through here: up from where new projects go, and down again to one of them.
     await far.click(".where-to"); await far.getByRole("button", { name: "Browse" }).click(); const seen = far.locator(".folders"); await seen.waitFor(); const from = await seen.locator("p").first().innerText();
@@ -1418,7 +1431,7 @@ const checks = {
     await phone.close(); await p.click('.foot [aria-label="Mods"]'); await p.click("[data-mod=pocket] >> text=Take out"); await p.locator("[data-mod=pocket]").waitFor({ state: "detached" }); await p.context().close();
     // The refusals, of the easy PIN and the made-up token, are not faults.
     for (const code of ["409", "403"]) { const no = errors.findIndex((e) => e.includes(code)); if (no >= 0) errors.splice(no, 1); }
-    return [out.signIn.startsWith("https://login.tailscale.com/") && out.list && /too easy/.test(out.easy) && out.allow.startsWith("https://login.tailscale.com/") && out.untold === 403 && out.wrong === 0 && out.agents === out.here && out.own === 0 && out.browsed && out.works && !out.thumbs && !out.wide && out.shelf && out.make === 1 && out.mod && out.offers === 0 && out.told && out.file && /already/.test(out.no) && out.line && out.ended && /^Alerts are not on. Apple did not take it/.test(out.untaken) && out.still === "false" && out.alerts === true && out.around.join() === "409,403" && out.unasked === 0 && out.asked === 1 && out.off === 403, JSON.stringify(out)];
+    return [out.signIn.startsWith("https://login.tailscale.com/") && out.list && /too easy/.test(out.easy) && out.allow.startsWith("https://login.tailscale.com/") && out.untold === 403 && out.wrong === 0 && out.agents === out.here && out.own === 0 && out.signs && out.browsed && out.works && !out.thumbs && !out.wide && out.shelf && out.make === 1 && out.mod && out.offers === 0 && out.told && out.file && /already/.test(out.no) && out.line && out.ended && /^Alerts are not on. Apple did not take it/.test(out.untaken) && out.still === "false" && out.alerts === true && out.around.join() === "409,403" && out.unasked === 0 && out.asked === 1 && out.off === 403, JSON.stringify(out)];
   },
   // One is got only when asked for, arrives off, and turns on only once what it wants was read.
   async mods() {

@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Away } from "./Away.jsx";
-import { MayStart } from "./Card.jsx";
 import { fresh, Home } from "./Home.jsx";
 import { member } from "./home.js";
 import { draftFor } from "./Message.jsx";
@@ -16,6 +15,7 @@ import { Settings } from "./Settings.jsx";
 import { Setup } from "./Setup.jsx";
 import { kept } from "./source.js";
 import { useFeeds } from "./useMods.js";
+import { useTeams } from "./useTeams.js";
 
 // What stands over the agents, on any screen: Home, a project, Settings, Mods, setting up a program (`kind`) or a phone, and the bars above.
 export const HOME = { home: true }, BY_PHONE = { phone: true }, SETTINGS = { settings: true }, MODS = { mods: true };
@@ -91,20 +91,12 @@ export function useStarts(source, show, sent) {
   return useMemo(() => ({ started, startIn, add }), [started, startIn, add]);
 }
 
-// What the user calls each project, by its folder as shown, and what reads it again.
+// What Lillignode says of projects and programs, read once for the page: what the user calls each project, by its folder
+// as shown, what reads it again, all of it, and whether this page may start agents.
 export function useNames(source) {
-  const [names, setNames] = useState({});
-  const read = useCallback(() => source.teams().then((t) => { if (t && t.projects) setNames(Object.fromEntries((t.projects.known || []).filter((k) => k.name).map((k) => [k.folder, k.name]))); }), [source]);
-  useEffect(() => { read(); }, [read]);
-  return [names, read];
-}
-
-// Tells every card inside whether this page may start agents. Asked once a card wants to: only then does it matter.
-export function Starting({ source, children }) {
-  const { state } = useSyncExternalStore(source.subscribe, source.get);
-  const [may, setMay] = useState(true), wanted = !!(state && state.handoffs) && state.handoffs.cards.some((c) => c.extra && c.extra.start);
-  useEffect(() => { if (wanted) source.teams().then((t) => { if (t) setMay(!!t.starting); }); }, [source, wanted]);
-  return <MayStart value={may}>{children}</MayStart>;
+  const [teams, read] = useTeams(source), projects = teams && teams.projects && teams.projects.known;
+  const names = useMemo(() => Object.fromEntries((projects || []).filter((k) => k.name).map((k) => [k.folder, k.name])), [projects]);
+  return [names, read, teams, !teams || !!teams.starting];
 }
 
 // Puts on the look the person picked (`own`) and what the mods that are on change in it.

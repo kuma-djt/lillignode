@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import { Adder } from "./Adder.jsx";
-import { asks, Card, useHand } from "./Card.jsx";
+import { asks, Card, MayStart, useHand } from "./Card.jsx";
 import { withNames } from "./home.js";
 import { inOrder, keepLayout, readLayout } from "./layout.js";
 import { lookBy } from "./looks.js";
@@ -82,7 +82,7 @@ export function Small({ source }) {
   const [tab, setTab] = useState("waiting"), [chosen, choose] = useState(null), [over, setOver] = useState(null);
   const room = useRoom(), lost = lostAt !== null;
   if (state) useKinds(state.kinds);
-  const [order] = useState(() => readLayout().layout.order), [names, readNames] = useNames(source);
+  const [order] = useState(() => readLayout().layout.order), [names, readTeams, teams, mayStart] = useNames(source);
   const agents = useMemo(() => (state ? inOrder(withNames(state.agents, names), order) : []), [state, order, names]), layer = state && (over || (agents.length ? null : HOME));
   const steps = useMemo(() => (state ? progress({ ...state, agents }) : []), [state, agents]), list = useMemo(() => allWaiting(agents, steps), [agents, steps]);
   // Keys are given anew each time Lillignode starts.
@@ -103,15 +103,16 @@ export function Small({ source }) {
   const close = useCallback((path, off) => { const { layout } = readLayout(), planShut = { ...layout.planShut, [path]: off }; keepLayout({ ...layout, planShut }); setShut(planShut); }, []);
   const go = (to) => { setOver(null); setTab(to); choose(null); };
   return (
+    <MayStart value={mayStart}>
     <div className={"app small touch" + (own.id && " look-" + own.id)} style={room ? { height: room, "--room": room + "px" } : undefined}>
       <main>
         <Bars state={state} agents={agents} lost={lost} off={off} layer={layer} show={show} setOver={setOver} mods={mods}
           draftActs={(m) => m.pane && m.on && <button type="button" className="btn sec" onClick={() => showMod(m.id)}>Show it</button>} />
-        <Over layer={layer} source={source} state={state} agents={agents} lost={lost} show={show} setOver={setOver} leave={leave} starts={starts} readNames={readNames} turnOff={turnOff} mods={mods} showMod={showMod} worn={own.id} wear={wear} />
+        <Over layer={layer} source={source} state={state} agents={agents} lost={lost} show={show} setOver={setOver} leave={leave} starts={starts} readNames={readTeams} turnOff={turnOff} mods={mods} showMod={showMod} worn={own.id} wear={wear} />
         <div className="at-hand" inert={!!layer}>
           {state && !agent && !mod && <header className="top-bar"><button type="button" className="mark" aria-label="Home" onClick={() => setOver(HOME)}><Drawn className="logo" svg={MARK} />Lillignode</button><button type="button" className="btn sec" onClick={() => setOver(freshHome())}>New project</button></header>}
           {!state ? <p className="quiet page">Reading your workspace.</p>
-            : agent ? <article className="pane"><Pane key={key} agent={agent} cards={cards[key]} canHand={hears} told={told[key]} wordsBack={unsent.back === key} setUp={setUp} screen={screens[key]} canType={!!state.typing && !lost} source={source} back={() => choose(null)} /></article>
+            : agent ? <article className="pane"><Pane key={key} agent={agent} cards={cards[key]} canHand={hears} told={told[key]} wordsBack={unsent.back === key} setUp={setUp} screen={screens[key]} canType={!!state.typing && !lost} source={source} teams={teams} readTeams={readTeams} back={() => choose(null)} /></article>
               : mod ? <article className="pane"><ModPane key={mod.id} mod={mod} mods={mods} state={state} cards={cards} plan={steps} look={look} show={show} settings={(id) => setOver(settingsOf(id))} source={source} back={() => choose(null)} /></article>
                 : tab === "agents" ? <Agents agents={agents} cards={cards} show={show} setOver={setOver} source={source} add={starts.add} setUp={setUp} />
                 : tab === "plan" ? <article className="pane"><Plan state={state} agents={agents} plan={steps} hidden={NOWHERE} shut={shut} close={close} beside={NONE} choose={show} hand={source.hand} lost={lost} /></article>
@@ -125,5 +126,6 @@ export function Small({ source }) {
       ))}</nav>}
       <div className="sr" role="status">{list.length ? list.length + (list.length === 1 ? " thing waits for you" : " things wait for you") : ""}</div>
     </div>
+    </MayStart>
   );
 }

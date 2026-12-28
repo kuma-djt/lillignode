@@ -480,6 +480,7 @@ header:hover .grip{color:var(--muted)}
 .setup h2 .btn{margin-left:auto}
 .setup ul{margin:0;padding:0;list-style:none}
 .setup .signin{margin:var(--s2) 0 0}
+.ask .signin{padding:0;margin:0}
 .setup .path{font:var(--t-sm)/var(--lh-md) var(--mono);color:var(--muted)}
 .limit{display:grid;grid-template-columns:minmax(70px,auto) minmax(60px,1fr) auto;align-items:center;gap:var(--s4);margin-top:var(--s2)}
 .limit b{font-weight:600}
