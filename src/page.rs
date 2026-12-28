@@ -2377,6 +2377,7 @@ fn handoff_json(h: &crate::snapshot::HandoffCopy) -> Value {
         "why": match &c.state { CardState::NotSent(why) => Some(why.clone()), _ => None },
         // Held back by the person's unfinished line in that agent.
         "waiting_for": h.waiting_for,
+        "asks": h.asks,
         "checklist": h.checklist,
         // What a card raised for the person carries besides its words, as Lillignode checked it.
         "extra": c.extra,
@@ -2596,6 +2597,7 @@ mod tests {
             card,
             to_label: None,
             waiting_for: None,
+            asks: None,
             checklist: None,
             openable: None,
         };

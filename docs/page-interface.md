@@ -236,6 +236,7 @@ A hand-off is words one agent proposes for another. Nothing is typed until the u
 | `state`, `why` | where it stands (next table), and why it was not sent |
 | `made_at`, `sent_at`, `sent_to` | when it was made and sent, and to whom |
 | `waiting_for` | why an approved one has not gone yet |
+| `asks` | what in its words waits for the person, such as "it asks to spend money", or null |
 | `checklist` | its words as parts, when it was given as parts |
 | `extra`, `answer` | what a card for the user carries besides words (`options`, `finished` or `start`), and what the user answered |
 | `openable` | whether the finished work's file can be opened |
