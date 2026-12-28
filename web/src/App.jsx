@@ -473,6 +473,9 @@ export function App({ source }) {
   };
   // The project a mod works for: the one of the agent in front.
   const worked = agents.find((a) => a.folder_path === working.current) || agents[0], inWork = worked ? { folder: worked.folder_path, name: worked.folder } : null;
+  // A frame starts again when it is taken from where it stands in the document. So the mods stand last, by the numbers
+  // of their panes, and are never moved there, wherever they are on the page.
+  const stood = [...panes.filter((p) => !isMod(p.agent)), ...panes.filter((p) => isMod(p.agent)).sort((a, b) => a.pane - b.pane)];
   const many = panes.length > 1, canSplit = !layout.locked && (agentPanes(tree).length < MOST_PANES || panes.some((p) => p.agent === null)), taken = drag && drag.agent && byId.get(drag.agent), project = drag && drag.project && agents.find((a) => a.folder_path === drag.project);
 
   return (
@@ -501,7 +504,7 @@ export function App({ source }) {
           <div inert={!!layer} className={"area" + (many ? " many" : "")} ref={area}>
             {places.map((p) => <Place key={p.id} {...p} />)}
             <div className={"zone" + (zone ? " on" : "")} style={zone ? css(zone) : undefined} />
-            {panes.map(({ pane, agent: id, box: stands }) => {
+            {stood.map(({ pane, agent: id, box: stands }) => {
               const box = (next && next.boxes.get(pane)) || stands;
               const agent = byId.get(id);
               if (id === PLAN) {

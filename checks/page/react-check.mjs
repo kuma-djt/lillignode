@@ -1249,7 +1249,7 @@ const checks = {
     const before = asked.length; await p.click("text=Look for mods"); await p.waitForSelector("[data-shelf]");
     const offered = await p.locator("[data-shelf] b").allInnerTexts(); await p.click('[data-shelf="tally"] button');
     const mine = p.locator('[data-mod="tally"]'); await mine.waitFor();
-    const arrived = await mine.locator("[role=switch]").getAttribute("aria-checked"), panes = await p.locator(".mod iframe").count();
+    const arrived = await mine.locator("[role=switch]").getAttribute("aria-checked"), framed = await p.locator(".mod iframe").count();
     await mine.locator("[role=switch]").click(); const notice = await mine.locator(".notice li").allInnerTexts(); await settled(p); await shot(p, "mods-notice");
     await mine.locator("text=Turn it on").click(); await p.click("text=Done");
     const drawn = p.frameLocator(".mod iframe").locator("#mod"); await drawn.filter({ hasText: /^Tally \d+$/ }).waitFor(); await settled(p); await shot(p, "mods-on");
@@ -1259,6 +1259,11 @@ const checks = {
     await its("Make room beside it").click(); await settled(p); stood.push(await p.locator(".room").count()); await p.click("text=Close this room"); await settled(p);
     await its("Fill the window").click(); await settled(p); stood.push(await stand(), await p.locator("[data-pane]").count()); await shot(p, "mods-fill");
     await p.locator(".rail .row").first().click(); await settled(p); stood.push(await stand());
+    // Dragged past the agent's pane it stays as it was: a frame that is moved in the document starts again.
+    const inside = p.frames().find((f) => /tally/.test(f.url())); await inside.evaluate(() => { window.same = true; });
+    const sides = async () => { const all = await panes(p); return Math.sign(all.Tally.x - Object.entries(all).find(([n]) => n !== "Tally" && n !== "Plan")[1].x); }, wasAt = await sides();
+    await bring(p, p.locator("[data-pane]", { has: p.locator(".mod") }).locator("header h1"), wasAt < 0 ? 0.97 : 0.03, 0.5);
+    const carried = await sides() === -wasAt && !inside.isDetached() && await inside.evaluate(() => window.same === true).catch(() => false);
     await its("Fill the window").click(); await settled(p); await its("Close this pane").click(); await settled(p); stood.push(await stand());
     await p.click('.foot [aria-label="Mods"]'); await mine.getByRole("button", { name: /^Show/ }).click(); await drawn.filter({ hasText: /^Tally \d+$/ }).waitFor();
     // Its first request for the mods, and for the programs here, is lost on the way: each is asked for again.
@@ -1277,7 +1282,7 @@ const checks = {
     const typed = [await cli("list"), await cli("get", "tally"), await cli("get", "../out"), await cli("get", "nothing")], got = existsSync(at("state", "mods", "tally", "mod.js")); rmSync(at("state", "mods", "tally"), { recursive: true });
     const aside = existsSync(at("state", "mods", "removed", "tally-1", "mod.js"));
     await p.context().close();
-    return [before === 0 && offered.join() === "Tally" && arrived === "false" && panes === 0 && notice.length === 1 && /^See your agents/.test(notice[0]) && /changed since/.test(changed[0]) && changed[1] === 0 && lost.length === 2 && stood.join() === "agent,mod,1,mod,1,agent,mod,agent" && aside && got && typed[0] === "tally: Counts your agents." && /turned off/.test(typed[1]) && typed.slice(2).every((t) => t.startsWith("refused")), JSON.stringify({ stood, typed, before, offered, arrived, notice, changed, aside })];
+    return [before === 0 && offered.join() === "Tally" && arrived === "false" && framed === 0 && carried && notice.length === 1 && /^See your agents/.test(notice[0]) && /changed since/.test(changed[0]) && changed[1] === 0 && lost.length === 2 && stood.join() === "agent,mod,1,mod,1,agent,mod,agent" && aside && got && typed[0] === "tally: Counts your agents." && /turned off/.test(typed[1]) && typed.slice(2).every((t) => t.startsWith("refused")), JSON.stringify({ stood, carried, typed, before, offered, arrived, notice, changed, aside })];
   },
   // Each look that comes with the page changes how it is drawn and which panes are there. The one before, and its
   // panes, come back; a locked layout keeps its panes in any look.
@@ -1356,10 +1361,10 @@ const checks = {
     await opens("Pane", p.locator(".mod iframe").nth(1)); await settled(p);
     await p.reload(); await ready(p); out.part = await until(async () => (await Promise.all([0, 1].map((i) => now(p.frameLocator(".mod iframe").nth(i)).catch(() => ({}))))).map((n) => n.part || "").sort().join() === ",one"); await settled(p); await shot(p, "mod-parts"); out.named = await p.locator(".pane:has(.connect) h1").evaluate((e) => e.scrollWidth <= e.clientWidth);
     await opens("Helper", p.locator(".adder:popover-open"));
-    out.helper = await p.locator(".adder:popover-open textarea").inputValue(); await p.keyboard.press("Escape"); out.left = await hears((t) => t.includes("helper refused"));
+    out.helper = await p.locator(".adder:popover-open textarea").inputValue(); const form = p.locator(".adder:popover-open"); await form.locator(":focus").waitFor(); await p.keyboard.press("Escape"); await form.waitFor({ state: "detached" }); out.left = await hears((t) => t.includes("helper refused"));
     // The steps to connect: from the mod, from its pane's top, from Mods and from Settings.
     const steps = p.getByRole("heading", { name: "Connect Maker" }), leave = async () => { await steps.waitFor(); await p.click("text=Done"); await steps.waitFor({ state: "detached" }); };
-    await opens("Connect", steps); await settled(p); await shot(p, "mod-connect");
+    out.asked = await opens("Connect", steps); await settled(p); await shot(p, "mod-connect");
     // A line that is only there for Windows makes the steps fit there, and nowhere else.
     const pick = (name) => p.locator(".services label", { hasText: name }).click(), other = p.getByText("These steps are written for Another");
     const onWindows = (is) => p.route("**/mods", async (r) => { const got = await r.fetch(); await r.fulfill({ response: got, json: { ...await got.json(), windows: is } }); });
@@ -1372,7 +1377,7 @@ const checks = {
     await p.click('.foot [aria-label="Settings"]'); await p.locator('[data-set="maker"]').getByText("Connect", { exact: true }).click(); await steps.waitFor(); await pick("A bank"); await p.getByRole("button", { name: /^Write it to/ }).click();
     out.words = await until(async () => (await p.locator(".message textarea").evaluateAll((l) => l.map((t) => t.value).join())).includes(at("state", "feeds"))); await p.locator(".message textarea").first().fill("");
     await p.click('.foot [aria-label="Mods"]'); await mine.locator("text=Take out").click(); await mine.waitFor({ state: "detached" }); out.gone = await until(async () => await p.locator(".mod iframe").count() === 0); await p.evaluate(() => localStorage.removeItem("lillignode.panes")); await p.context().close();
-    return [out.alone && out.no && out.sent && out.kept && out.apart && out.part && out.named && out.helper === "Sort them." && out.left && out.steps === "https://example.com/keys noopener noreferrer tool add bank" && out.elsewhere && out.windows && out.words && out.gone, JSON.stringify(out)];
+    return [out.alone && out.no && out.sent && out.kept && out.apart && out.part && out.named && out.helper === "Sort them." && out.left && out.asked && out.steps === "https://example.com/keys noopener noreferrer tool add bank" && out.elsewhere && out.windows && out.words && out.gone, JSON.stringify(out)];
   },
   // A mod that tries every way out reaches nothing, learns nothing it was not shown, and can do nothing by itself.
   // The same tries from a page with no box do arrive, or the check could not fail.
