@@ -1263,6 +1263,34 @@ const checks = {
     return [[first, terminal, chat, project, held].every((x) => x.wide) && n(first) === 3 && terminal.font && terminal.round === "0px" && terminal.panes === first.panes && n(chat) === 1 && !chat.font && chat.panes !== "Plan" && n(project) === 2 && /Plan/.test(project.panes) && JSON.stringify(kept) === JSON.stringify(project)
       && JSON.stringify(back) === JSON.stringify(first) && held.panes === first.panes && held.round === chat.round && free.panes === first.panes, JSON.stringify({ first, terminal, chat, project, kept, back, held, free })];
   },
+  // Numbers saved in a file reach the mod that was allowed them, and no others do. A setting starts at its first
+  // option and the mod hears a change. A guide is drawn as words: nothing in it runs, and it links to https alone.
+  async feeds() {
+    const mod = (...f) => at("state", "mods", "desk", ...f), feed = (name, text) => writeFileSync(at("state", "feeds", name + ".json"), text), good = (n) => JSON.stringify({ from: "A bank", at: "2026-01-31T15:04:05Z", data: { n } });
+    mkdirSync(mod(), { recursive: true }); mkdirSync(at("state", "feeds"), { recursive: true });
+    writeFileSync(mod("mod.json"), JSON.stringify({ name: "Desk", feeds: ["desk-*"], settings: [{ id: "money", name: "Money", options: [{ id: "play", name: "Play money" }, { id: "real", name: "Real money", note: "You can lose it." }] }] }));
+    writeFileSync(mod("mod.js"), 'lillignode.on((s) => { document.getElementById("mod").textContent = JSON.stringify([s.settings.money, s.feeds]); });');
+    writeFileSync(mod("guide.md"), "# How it works\n\nBe **careful**.\n\n- one\n- two\n\n<img src=x onerror=alert(1)> [fine](https://example.com/a) [bad](javascript:alert(1)) [plain](http://example.com)\n");
+    feed("desk-a", good(1)); feed("other", good(99));
+    // A second mod, so that the page holds a feed the first was not allowed.
+    mkdirSync(at("state", "mods", "else")); writeFileSync(at("state", "mods", "else", "mod.json"), JSON.stringify({ name: "Else", feeds: ["other"] })); writeFileSync(at("state", "mods", "else", "mod.js"), 'lillignode.on((s) => { document.getElementById("mod").textContent = Object.keys(s.feeds || {}).join(); });');
+    const p = await open(); await ready(p); await p.click('.foot [aria-label="Mods"]');
+    const mine = p.locator('[data-mod="desk"]'); await mine.locator("[role=switch]").click(); const notice = await mine.locator(".notice li").allInnerTexts(); await mine.locator("text=Turn it on").click();
+    const second = p.locator('[data-mod="else"]'); await second.locator("[role=switch]").click(); await second.locator("text=Turn it on").click(); await p.click("text=Done");
+    const inside = (id) => p.frameLocator(`.mod iframe[src*="/${id}?"]`).locator("#mod"), pane = inside("desk"); await inside("else").filter({ hasText: /^other$/ }).waitFor();
+    const told = async () => JSON.parse(await pane.innerText()), hears = (what) => until(async () => { const [money, feeds] = await told().catch(() => []); return !!feeds && what(money, feeds); });
+    const first = await hears((money, f) => money === "play" && Object.keys(f).join() === "desk-a" && f["desk-a"].data.n === 1 && f["desk-a"].at === Date.parse("2026-01-31T15:04:05Z"));
+    feed("desk-a", good(2)); const moved = await hears((_, f) => f["desk-a"].data.n === 2);
+    feed("desk-a", "{"); const before = await hears((_, f) => f["desk-a"].data.n === 2 && /is from before/.test(f["desk-a"].problem));
+    await p.click('[aria-label="Settings of Desk"]'); const real = p.getByRole("radio", { name: /^Real money/ }), start = await p.getByRole("radio", { name: "Play money" }).isChecked();
+    await real.click(); const chosen = await until(() => real.isChecked()); await settled(p); await shot(p, "mod-settings");
+    await p.locator('[data-set="desk"]').getByText("Guide").click(); await p.waitForSelector(".guide h1"); await settled(p); await shot(p, "mod-guide");
+    const guide = await p.evaluate(() => { const g = document.querySelector(".guide"); return { links: [...g.querySelectorAll("a")].map((e) => e.href), made: g.querySelectorAll("img, script, iframe").length, bold: g.querySelector("b").textContent, items: g.querySelectorAll("li").length, words: g.textContent.includes("<img src=x") && g.textContent.includes("[bad](javascript:alert(1))") }; });
+    await p.click("text=Back to Settings"); await p.click("text=Done"); const heard = await hears((money) => money === "real");
+    await p.reload(); await ready(p); const kept = await hears((money) => money === "real");
+    await p.click('.foot [aria-label="Mods"]'); for (const m of [mine, second]) { await m.locator("text=Take out").click(); await m.waitFor({ state: "detached" }); } await p.context().close();
+    return [notice.length === 1 && /desk-\*$/.test(notice[0]) && first && moved && before && start && chosen && heard && kept && guide.links.join() === "https://example.com/a" && !guide.made && guide.bold === "careful" && guide.items === 2 && guide.words, JSON.stringify({ notice, first, moved, before, start, chosen, heard, kept, guide })];
+  },
   // A mod that tries every way out reaches nothing, learns nothing it was not shown, and can do nothing by itself.
   // The same tries from a page with no box do arrive, or the check could not fail.
   async box() {

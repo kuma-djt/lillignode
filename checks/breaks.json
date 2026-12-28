@@ -504,5 +504,37 @@
     "with": "all.next().map(|_| PathBuf::from(named))",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib a_projects_page_reaches_its_own_folder_and_no_other"
+  },
+  {
+    "proves": "feeds_reach_only_a_mod_that_is_on_and_was_allowed_them",
+    "file": "src/mods.rs",
+    "find": ".filter(|agreed| agreed.on).flat_map",
+    "with": ".flat_map",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib feeds_reach_only_a_mod_that_is_on_and_was_allowed_them"
+  },
+  {
+    "proves": "a_setting_starts_at_its_first_option_and_keeps_what_was_chosen",
+    "file": "src/mods.rs",
+    "find": "agreed.chose.get(&s.id).filter(known).or(first)",
+    "with": "agreed.chose.get(&s.id).or(first)",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_setting_starts_at_its_first_option_and_keeps_what_was_chosen"
+  },
+  {
+    "proves": "one_that_cannot_be_used_keeps_the_last_that_could",
+    "file": "src/feeds.rs",
+    "find": "good.insert(name.clone(), feed.clone());",
+    "with": "",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib one_that_cannot_be_used_keeps_the_last_that_could"
+  },
+  {
+    "proves": "a_mod_gets_only_the_feeds_it_names",
+    "file": "src/feeds.rs",
+    "find": "crate::mods::is_a_name(name) && asked.iter().any(|a| is_asked(a, name))",
+    "with": "crate::mods::is_a_name(name)",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_mod_gets_only_the_feeds_it_names"
   }
 ]
