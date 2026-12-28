@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Adder } from "./Adder.jsx";
 import { Save } from "./Crew.jsx";
 import { ON_A_PHONE } from "./Phone.jsx";
@@ -8,6 +8,15 @@ const MOST_BYTES = 10 * 1024 * 1024, MOST_WORDS = 4000, MOST_GOAL = 600;
 // A goal and instructions typed and not saved, by project, kept while its page is closed.
 const unsaved = new Map();
 const hasFiles = (e) => [...e.dataTransfer.types].includes("Files");
+
+// A box as high as its words, so that none are out of sight. The page is kept from moving while it is measured.
+function Words({ value, ...rest }) {
+  const box = useRef(null);
+  const fit = () => { const b = box.current, page = b.closest(".home"), at = page.scrollTop; b.style.height = "0"; b.style.height = b.scrollHeight + "px"; page.scrollTop = at; };
+  useLayoutEffect(fit, [value]);
+  useEffect(() => { addEventListener("resize", fit); return () => removeEventListener("resize", fit); }, []);
+  return <textarea ref={box} value={value} {...rest} />;
+}
 
 // One project: its name, its goal, its agents, what each of them is told first, and the files in its folder. The goal
 // is told to them only where agents may talk to each other (`talk`), so without that it is not shown.
@@ -57,9 +66,9 @@ export const Project = memo(({ path, agents, talk, source, lost, open, add, setU
         </section>
         <section>
           {talk && <><h2>Goal</h2>
-            <textarea rows={2} value={goal} data-saved={was.goal} maxLength={MOST_GOAL} disabled={!can} aria-label="Goal" placeholder="What this project is for. Left empty, your next message says it" onChange={(e) => write({ goal: e.target.value })} /></>}
+            <Words value={goal} data-saved={was.goal} maxLength={MOST_GOAL} disabled={!can} aria-label="Goal" placeholder="What this project is for. Left empty, your next message says it" onChange={(e) => write({ goal: e.target.value })} /></>}
           <h2>Instructions</h2>
-          <textarea rows={4} value={words} data-saved={was.words} maxLength={MOST_WORDS} disabled={!can} aria-label="Instructions" placeholder="What every agent here should know" onChange={(e) => write({ words: e.target.value })} />
+          <Words value={words} data-saved={was.words} maxLength={MOST_WORDS} disabled={!can} aria-label="Instructions" placeholder="What every agent here should know" onChange={(e) => write({ words: e.target.value })} />
           <div className="acts">{typed && can && <button type="button" className="btn pri" onClick={tell}>Save</button>}<span className="quiet" role="status">{said || (talk ? "New agents start with this. Those here get it with their next message." : "Each agent gets this at the start of a new conversation.")}</span></div>
         </section>
         {now && !now.problem && <Files path={path} now={now} read={read} source={source} can={can} />}

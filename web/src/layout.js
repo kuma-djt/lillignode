@@ -83,8 +83,13 @@ const beside = (t, side, added) => {
 };
 const unused = (tree) => Math.max(...leaves(tree).map((l) => l.pane)) + 1;
 
-export const close = (tree, pane) => edit(tree, pane, () => null);
+const close = (tree, pane) => edit(tree, pane, () => null);
 export const showIn = (tree, pane, agent) => edit(tree, pane, (l) => ({ ...l, agent }));
+// The tree without one pane. The last one beside the plan leaves free room, so there is always a pane to work in.
+export function without(tree, pane) {
+  const left = close(tree, pane);
+  return left && leaves(left).some((l) => l.agent !== PLAN) ? left : showIn(tree, pane, null);
+}
 // The same panes, for agents whose id changed: `now` gives each new id by its old one.
 export const renamed = (tree, now) => leaves(tree).reduce((t, l) => (now.has(l.agent) ? showIn(t, l.pane, now.get(l.agent)) : t), tree);
 // Free room at a side of a pane, or the free room there already is.
@@ -162,6 +167,7 @@ export function put(tree, what, to, side) {
 export function added(tree, agent, fits) {
   const all = agentPanes(tree), free = all.find((l) => l.agent === null), into = (pane) => ({ tree: showIn(tree, pane, agent), pane });
   if (free) return into(free.pane);
+  if (!all.length) return put(tree, { agent }, 0, "right"); // a mod fills the window
   const under = (t) => put(t, { agent }, all.at(-1).pane, "bottom"), more = all.length < MOST_PANES && under(tree);
   if (more && fits(more.tree)) return more;
   return all.length === 1 ? into(all[0].pane) : under(close(tree, all[0].pane));

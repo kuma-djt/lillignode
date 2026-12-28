@@ -58,8 +58,8 @@
   {
     "proves": "atonce",
     "file": "src/engine.rs",
-    "find": "if asks_first || crate::crew_talk::needs_the_person(&card.words).is_some() {",
-    "with": "if true || asks_first {",
+    "find": "let waits = self.ws.asks_first(&folder) || self.asks_the_person(&card).is_some();",
+    "with": "let waits = true;",
     "build": "cargo build --release --locked",
     "run": "node checks/page/next-check.mjs target/break atonce"
   },
@@ -608,5 +608,21 @@
     "with": "let _ = folder;",
     "build": "cargo test --locked --test phone_setup --no-run",
     "run": "cargo test --locked --test phone_setup a_phone_that_asked_for_alerts_is_forgotten_with_every_way_in"
+  },
+  {
+    "proves": "a_task_that_only_names_such_words_goes_at_once",
+    "file": "src/crew_talk.rs",
+    "find": "(verbs.contains(&word) && !named && !finding_out)",
+    "with": "verbs.iter().any(|v| word.contains(v))",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_task_that_only_names_such_words_goes_at_once"
+  },
+  {
+    "proves": "a_helpers_task_and_its_report_go_at_once",
+    "file": "src/engine.rs",
+    "find": "if parent == Some(to.as_str()) {",
+    "with": "if parent.is_none() && to.is_empty() {",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_helpers_task_and_its_report_go_at_once"
   }
 ]

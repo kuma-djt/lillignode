@@ -30,13 +30,12 @@ const Row = memo(({ agent, waits, helper, on, seen, choose, tip, add, source, se
   );
 });
 
-// A button of the row under the agents: a sign with its word under it, and what it is for said beside it when
-// pointed at.
+// A button under the agents: a sign and its word, and what it is for said beside it when pointed at.
 function Press({ word, label = word, says, on = false, pressed, opened, press, tip, children }) {
   const show = (e) => tip(e.currentTarget, says);
   return (
     <button type="button" className={"fold" + (on || pressed ? " on" : "")} aria-current={on || undefined} aria-pressed={pressed} aria-expanded={opened} aria-label={label} onClick={() => { tip(null); press(); }} onPointerEnter={show} onPointerLeave={() => tip(null)} onFocus={show} onBlur={() => tip(null)}>
-      {children}{word && <span className="word">{word}</span>}
+      {children}<span className="word">{word}</span>
     </button>
   );
 }
@@ -98,7 +97,7 @@ export const Rail = memo(({ source, agents, hidden, hide, taken, cards, layer, g
     const at = el.getBoundingClientRect(), foot = !words;
     // The names are there already, unless folded or along the top.
     if (!foot && !folded && !top) return undefined;
-    return setSaid({ name, words, style: top ? { top: at.bottom + 6, ...(foot ? { right: innerWidth - at.right } : { left: at.left }) } : foot && !folded ? { top: at.top - 16, left: at.left } : { top: at.top + at.height / 2, left: at.right + 8 } });
+    return setSaid({ name, words, style: top ? { top: at.bottom + 6, ...(foot ? { right: innerWidth - at.right } : { left: at.left }) } : { top: at.top + at.height / 2, left: at.right + 8 } });
   }, [top, folded]);
   const seen = shown.split(","), listed = projects.filter((p) => !hidden.includes(p.path));
   const needy = (of) => of.filter((a) => stateOf(a) === "need" || cards[a.key]).length, asking = needy(agents);
@@ -130,7 +129,7 @@ export const Rail = memo(({ source, agents, hidden, hide, taken, cards, layer, g
         <Press word="Settings" says="Layout, notifications, and turning Lillignode off" on={!!(layer && layer.settings)} press={settings} tip={tip}>
           <Icon><circle cx="8" cy="8" r="4.750" /><circle cx="8" cy="8" r="1.750" /><path d="M8 1.500v1.700M8 12.800v1.700M1.500 8h1.700M12.800 8h1.700M3.400 3.400l1.200 1.200M11.400 11.400l1.200 1.200M12.600 3.400l-1.200 1.200M4.600 11.400l-1.200 1.200" /></Icon>
         </Press>
-        <Press label={folded ? "Show the names" : "Hide the names"} says={folded ? "Show the names" : "Hide the names"} opened={!folded} press={fold} tip={tip}><Frame d={folded ? "M6 5.500 8.500 8 6 10.500" : "M9.500 5.500 7 8l2.500 2.500"} /></Press>
+        <Press word={folded ? "Show the names" : "Hide the names"} says={folded ? "Show the names" : "Make this list narrow"} opened={!folded} press={fold} tip={tip}><Frame d={folded ? "M6 5.500 8.500 8 6 10.500" : "M9.500 5.500 7 8l2.500 2.500"} /></Press>
       </div>
       {said && <div className="tip" style={said.style} role="presentation"><b>{said.name}</b>{said.words}</div>}
       <div className="sr" role="status">{asking ? asking + (asking === 1 ? " agent needs you" : " agents need you") : ""}</div>

@@ -211,6 +211,16 @@ impl Talk {
         self.quiet = 0;
     }
 
+    /// The person wrote to one of its agents, so the talk does not run by
+    /// itself: every bound counts again from here. One held stays held.
+    pub fn person_spoke(&mut self, b: &Bounds) {
+        if self.held.is_none() {
+            self.limit = self.count + b.messages;
+            self.streak = 0;
+            self.quiet = 0;
+        }
+    }
+
     /// The person said Keep going: the bound that held it gives as much
     /// room again; a pause or a stop is lifted.
     pub fn keep_going(&mut self, b: &Bounds) {
@@ -266,43 +276,87 @@ pub fn newest_change(folder: &Path) -> Option<SystemTime> {
     newest
 }
 
-/// Words in a hand-off that always wait for the person: spending money,
-/// publishing, or removing things. A hand-off with one of them waits for the
-/// person, as fire, money and high-risk cards on the Board always do. A list
-/// of common words: other ways of saying the same are not caught, and the
-/// words beside the button say so.
+/// Why a hand-off waits for the person: it asks to spend money, to publish
+/// or to remove something. None for one that only speaks of such things, as
+/// "which releases support it" does. A list of common ways to ask: others are
+/// not caught, and the words beside the button say so.
 ///
 /// What the "Don't" part of a four-part hand-off forbids is left out: "Don't:
 /// delete any files" is no ask to delete, so that hand-off goes at once.
 pub fn needs_the_person(words: &str) -> Option<&'static str> {
     let lower = asked_for(words).to_lowercase();
-    const MONEY: [&str; 8] = ["$", "€", "£", "pay ", "payment", "purchase", "buy ", "spend"];
-    const RISK: [&str; 17] = [
-        "push",
-        "deploy",
-        "publish",
-        "release",
-        "delete",
+    let any = |of: &[&str]| of.iter().any(|w| lower.contains(w));
+    let money = any(&["$", "€", "£", "money", "credits"]);
+    if asks_to(&lower, &["buy", "pay", "purchase"])
+        || any(&["make a payment", "make the payment", "send a payment"])
+        || (money && asks_to(&lower, &["spend", "order", "subscribe", "transfer", "donate"]))
+    {
+        return Some("it asks to spend money");
+    }
+    // Commands, and the places where a change is felt at once, count wherever they stand.
+    const ANYWHERE: [&str; 16] = [
         "rm -",
-        "remove",
         "rmdir",
         "del /",
-        "erase",
-        "wipe",
+        "remove-item",
         "reset --hard",
         "git clean",
+        "git push",
         "drop table",
-        "force",
-        "production",
+        "--force",
+        "force push",
+        "force-push",
+        "to production",
+        "on production",
+        "production database",
+        "production server",
         "credential",
     ];
-    if MONEY.iter().any(|w| lower.contains(w)) {
-        Some("it mentions money")
-    } else if RISK.iter().any(|w| lower.contains(w)) || truncates_a_table(&lower) {
-        Some("it mentions pushing, publishing, deleting or production")
-    } else {
-        None
+    const VERBS: [&str; 8] = ["push", "deploy", "publish", "release", "delete", "remove", "erase", "wipe"];
+    (any(&ANYWHERE) || asks_to(&lower, &VERBS) || truncates_a_table(&lower))
+        .then_some("it asks to push, publish, delete or change production")
+}
+
+/// Whether one of `verbs` is asked for in `lower`, rather than named: "delete
+/// the fixtures" and "the fixtures are deleted" ask, and "the latest release",
+/// "a push button", "how to remove it" and "do not push" do not. What is not
+/// clear counts as asked.
+fn asks_to(lower: &str, verbs: &[&str]) -> bool {
+    // Before a verb's word, these make it a thing's name, or say not to.
+    const NAMED: [&str; 26] = [
+        "a", "an", "the", "this", "that", "each", "every", "any", "no", "latest", "current", "new", "newest",
+        "next", "last", "previous", "first", "official", "stable", "of", "per", "since", "not", "don't",
+        "never", "without",
+    ];
+    const FINDING_OUT: [&str; 8] = ["how", "what", "which", "where", "when", "whether", "easy", "best"];
+    // What was said so far in the same clause.
+    let mut before: Vec<&str> = Vec::new();
+    for line in lower.lines() {
+        before.clear();
+        for part in line.split_whitespace() {
+            let word = part.trim_matches(|c: char| !c.is_alphanumeric());
+            if word.is_empty() {
+                before.clear();
+                continue;
+            }
+            let last = before.last().copied().unwrap_or("");
+            let done = verbs.iter().any(|v| {
+                let stem = v.strip_suffix('e').unwrap_or(v);
+                word.strip_prefix(stem) == Some("ed")
+            }) && ["is", "are", "be", "been", "get"].contains(&last);
+            // "0.6 release" names one, as "the release" does.
+            let named = NAMED.contains(&last) || last.starts_with(|c: char| c.is_ascii_digit());
+            let finding_out = last == "to" && before.iter().rev().take(5).any(|w| FINDING_OUT.contains(w));
+            if done || (verbs.contains(&word) && !named && !finding_out) {
+                return true;
+            }
+            before.push(word);
+            if part.ends_with(['.', '!', '?', ';', ':', ',', ')']) {
+                before.clear();
+            }
+        }
     }
+    false
 }
 
 /// A hand-off's words without what its "Don't" part forbids: the first
@@ -453,6 +507,54 @@ mod tests {
         assert!(needs_the_person("Do: buy the domain for $12").is_some());
         assert!(needs_the_person("Do: push the branch and open a PR").is_some());
         assert!(needs_the_person("Do: delete the old fixtures").is_some());
+        for asks in [
+            "1. Copy the folder\n2. Remove it",
+            "Tag it, then publish the package",
+            "- wipe the disk",
+            "Pay the invoice",
+            "Order two of them at $15 each",
+            "Change the setting on production",
+            "Decide which fixtures to delete and delete them",
+            "Done when: the branch is pushed",
+        ] {
+            assert!(needs_the_person(asks).is_some(), "{asks}");
+        }
+    }
+
+    /// A research task that asked which releases support a board waited for
+    /// the person, as if it asked to release something.
+    #[test]
+    fn a_task_that_only_names_such_words_goes_at_once() {
+        for names in [
+            "Do: Look up which current Raspberry Pi models are the best fit for a small console shell. Compare \
+             board size, HDMI connector type, and whether the current RetroPie and Recalbox releases officially \
+             support each one.\nDon't: Do not change or create any files. Do not guess: mark anything you could \
+             not confirm as unconfirmed.\nDone when: Each board has an answer.\nReport: one pick with the reason.",
+            "Read the 0.6 release notes and list what changed",
+            "Find the price of each, all under $50",
+            "Say how to remove the old shell, and which board to buy",
+            "Add a push button and a payment form",
+            "Explain the enforced rules. Do not push",
+        ] {
+            assert_eq!(needs_the_person(names), None, "{names}");
+        }
+    }
+
+    /// Someone who keeps asking is not a talk that runs by itself.
+    #[test]
+    fn the_bounds_count_again_when_the_person_writes() {
+        let b = Bounds::default();
+        let mut t = Talk::new(&b);
+        for i in 0..12 {
+            if i % 4 == 0 {
+                t.person_spoke(&b);
+            }
+            assert_eq!(t.check("a", "b", None, &b), None, "message {}", i + 1);
+            t.passed("a", "b", None);
+        }
+        assert!(t.check("a", "b", None, &b).is_some(), "with no word from the person it is held");
+        t.person_spoke(&b);
+        assert!(t.check("a", "b", None, &b).is_some(), "held stays held");
     }
 
     #[test]

@@ -52,7 +52,7 @@ pub fn instructions(seat: Option<&str>) -> String {
          - propose_hand_off: give another agent exact words, as four short parts: do, don't, done when, \
          report. To an agent in your own project they are typed at once, and the person sees them on \
          their Board. They wait for the person's yes instead where the person asked to approve each, \
-         where the words speak of money, publishing or deleting, or for an agent in another project. \
+         where the words ask to spend money, publish or delete, or for an agent in another project. \
          What that agent says does not come back by itself: Lillignode tells you when it has finished, \
          and what the person chose on a card it raised. For anything more, ask it in report to hand its \
          report back to you with this same tool; to report back yourself, use it with the words whole.\n\
@@ -95,7 +95,7 @@ fn tools() -> Value {
         },
         {
             "name": "propose_hand_off",
-            "description": "Give another agent in the crew exact words. To an agent in your own project they are typed at once and shown on the person's Board; they wait for the person's yes where the person asked to approve each, where the words speak of money, publishing or deleting, or for an agent in another project. That agent's answer does not come back by itself: ask in report for it to hand its report back with this tool. Give the four parts (do, dont, done_when, report) as a short list; or, only if they do not fit, the words whole.",
+            "description": "Give another agent in the crew exact words. To an agent in your own project they are typed at once and shown on the person's Board; they wait for the person's yes where the person asked to approve each, where the words ask to spend money, publish or delete, or for an agent in another project. That agent's answer does not come back by itself: ask in report for it to hand its report back with this tool. Give the four parts (do, dont, done_when, report) as a short list; or, only if they do not fit, the words whole.",
             "inputSchema": {
                 "type": "object",
                 "properties": {

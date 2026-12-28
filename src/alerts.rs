@@ -521,6 +521,7 @@ pub(crate) mod tests {
             check: String::new(),
             to_label: None,
             waiting_for: None,
+            asks: None,
             checklist: None,
             openable: None,
         }

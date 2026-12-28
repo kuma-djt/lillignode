@@ -1309,6 +1309,19 @@ impl<B: AgentBackend> Engine<B> {
             .then(|| (sender.name(), receiver.name(), receiver.saved.folder.clone(), receiver.key().number()))
     }
 
+    /// What in a crew hand-off's words waits for the person. Nothing in a
+    /// helper's report to the agent it helps: it tells, and that agent's own
+    /// program still asks before it acts.
+    fn asks_the_person(&self, card: &crate::handoff::Card) -> Option<&'static str> {
+        let (_, to, _, _) = self.crew_pair(card)?;
+        let sender = self.ws.by_key(self.handoff_target(card.from.as_deref()?)?)?;
+        let parent = sender.saved.other.get(crate::workspace::HELPER_OF).and_then(|v| v.as_str());
+        if parent == Some(to.as_str()) {
+            return None;
+        }
+        crate::crew_talk::needs_the_person(&card.words)
+    }
+
     /// Why a hand-off to a helper is refused: it came from anyone but the
     /// helper's parent, in its own project.
     fn helper_refuses(&self, card: &crate::handoff::Card) -> Option<String> {
@@ -1327,7 +1340,7 @@ impl<B: AgentBackend> Engine<B> {
     }
 
     /// A crew hand-off just taken in: it passes at once unless the person asked to approve each
-    /// in that project, a bound or a pause holds it, or its words need the person. A finished record from
+    /// in that project, a bound or a pause holds it, or its words ask for what is the person's to say. A finished record from
     /// a project's agent counts as progress.
     fn crew_take_in(&mut self, id: &str, now: SystemTime) {
         use crate::handoff::CardState;
@@ -1354,11 +1367,11 @@ impl<B: AgentBackend> Engine<B> {
             return;
         }
         let Some((from, to, folder, agent)) = self.crew_pair(&card) else { return };
-        let asks_first = self.ws.asks_first(&folder);
+        let waits = self.ws.asks_first(&folder) || self.asks_the_person(&card).is_some();
         let crew = self.crew.as_mut().expect("checked");
         let bounds = crew.bounds;
         let talk = crew.talks.entry(folder.clone()).or_insert_with(|| crate::crew_talk::Talk::new(&bounds));
-        if asks_first || crate::crew_talk::needs_the_person(&card.words).is_some() {
+        if waits {
             return;
         }
         let newest = crate::crew_talk::newest_change(&folder);
@@ -3663,6 +3676,9 @@ impl<B: AgentBackend> Engine<B> {
                             .is_some_and(|x| x["finished"]["path"].is_string())
                             .then(|| self.finished_file(&c.id, &c.check()).is_ok()),
                         waiting_for: self.draft_waits.get(&c.id).cloned(),
+                        asks: matches!(c.state, crate::handoff::CardState::Waiting)
+                            .then(|| self.asks_the_person(c))
+                            .flatten(),
                         checklist: self
                             .lead
                             .as_ref()
@@ -4289,6 +4305,12 @@ impl<B: AgentBackend> Engine<B> {
         self.note_goal(agent, &words);
         if !self.handing {
             self.spoke_at.insert(agent, SystemTime::now());
+            let folder = self.ws.by_key(agent).map(|e| &e.saved.folder);
+            if let (Some(crew), Some(folder)) = (self.crew.as_mut(), folder) {
+                if let Some(talk) = crew.talks.get_mut(folder) {
+                    talk.person_spoke(&crew.bounds);
+                }
+            }
         }
         // What was sent is kept for the lead's work, in memory only.
         let kept = self.sent_from_page.entry(agent).or_default();
@@ -8782,6 +8804,32 @@ mod crew_tests {
         assert!(propose(&mut e, &root2, "c", "b", "Do: read the logs", 0).is_some());
         let _ = std::fs::remove_dir_all(root);
         let _ = std::fs::remove_dir_all(root2);
+    }
+
+    /// A helper is given a task and reports back with no card, whatever its
+    /// report names. A task that asks to delete still waits, and says why.
+    #[test]
+    fn a_helpers_task_and_its_report_go_at_once() {
+        use crate::handoff::CardState;
+        let (mut e, _, root) = crew_of(&["a", "b", "c"], Some(Bounds::default()));
+        let b = key_of(&e, "b");
+        e.mark_helper(b, "a");
+        let went = |e: &Engine<_>, id: &str| {
+            let cards = e.copy(SystemTime::now()).handoffs.unwrap();
+            let c = cards.into_iter().find(|c| c.card.id == id).unwrap();
+            (!matches!(c.card.state, CardState::Waiting), c.asks)
+        };
+        let task = propose(&mut e, &root, "a", "b", "Do: list the releases that support it", 0).unwrap();
+        assert_eq!(went(&e, &task.id), (true, None));
+        let report = "PICK: the small one, $15. Buy it from the maker, and remove the old shell first.";
+        let back = propose(&mut e, &root, "b", "a", report, 1).unwrap();
+        assert_eq!(went(&e, &back.id), (true, None));
+        let risky = propose(&mut e, &root, "a", "b", "Do: delete the old fixtures", 2).unwrap();
+        let (sent, why) = went(&e, &risky.id);
+        assert!(!sent && why.is_some_and(|w| w.contains("delete")), "{why:?}");
+        let peer = propose(&mut e, &root, "c", "a", report, 3).unwrap();
+        assert!(!went(&e, &peer.id).0, "from one that is no helper of it, those words wait");
+        let _ = std::fs::remove_dir_all(root);
     }
 
     /// Every crew message is typed with its sender's name. The first one

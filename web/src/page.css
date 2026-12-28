@@ -49,10 +49,10 @@ main{position:relative;display:flex;flex-direction:column;min-width:0;min-height
 .mark:hover{background:var(--hover)}
 .mark.on{background:var(--sel)}
 .logo{display:flex;width:16px}
-.foot{display:grid;grid-template-columns:repeat(4,minmax(0,1fr)) 28px;flex:none;padding:var(--s1) 6px var(--s2)}
-.folded .foot{grid-template-columns:minmax(0,1fr)}
-.fold{display:grid;place-items:center;align-content:center;gap:2px;height:44px;border-radius:var(--r-md);color:var(--muted)}
-.fold .word{font:var(--xs)}
+/* Each sign stands under the agents' signs, folded or not. */
+.foot{display:grid;flex:none;padding:var(--s1) 6px var(--s2)}
+.fold{display:flex;align-items:center;gap:var(--s3);height:32px;padding:0 14px;border-radius:var(--r-md);color:var(--muted);white-space:nowrap}
+.folded .foot .word{display:none}
 .fold:hover,.fold.on{background:var(--hover);color:var(--text)}
 .fold.on{background:var(--sel)}
 /* More above or below shows as a shade at that end, which the list's own ground covers once it is scrolled there. */
@@ -168,8 +168,8 @@ button.count-of:hover,.count-of[aria-expanded=true]{background:var(--hover);colo
 .top .which{flex:none;padding:0 var(--s1)}
 .top span.count-of{display:none}
 .top .foot{display:flex;padding:0 var(--s2) 0 0}
-.top .fold{width:32px;height:32px}
-.top .word,.top .unlock .names{display:none}
+.top .fold{justify-content:center;width:32px;padding:0}
+.top .foot .word,.top .unlock .names{display:none}
 .top .unlock{width:32px;margin:0;padding:0 8px}
 .top .tip{translate:none}
 
@@ -212,9 +212,9 @@ h1+.tools,.state+.tools{margin-left:auto}
 .plan section+section{margin-top:var(--s2)}
 .plan section.front{outline:1px solid var(--dim);outline-offset:-1px}
 .plan section:has([aria-expanded=false]){padding-bottom:0}
-.plan h2{position:sticky;top:0;z-index:2;margin:0 calc(-1*var(--s4));padding:var(--s2);border-radius:var(--r-md);background:linear-gradient(var(--surface-2),var(--surface-2)),var(--ground);font:600 var(--t-md)/var(--lh-md) var(--ui)}
-.plan h2 button{display:flex;align-items:center;gap:var(--s2);width:100%;min-height:32px;padding:0 var(--s2);border-radius:var(--r-sm);color:var(--muted);text-align:left}
-.plan h2 button:hover{background:var(--hover)}
+.plan h2{position:sticky;display:flex;align-items:center;top:0;z-index:2;margin:0 calc(-1*var(--s4));padding:var(--s2);border-radius:var(--r-md);background:linear-gradient(var(--surface-2),var(--surface-2)),var(--ground);font:600 var(--t-md)/var(--lh-md) var(--ui)}
+.plan h2 [aria-expanded]{display:flex;align-items:center;gap:var(--s2);flex:1;min-width:0;min-height:32px;padding:0 var(--s2);border-radius:var(--r-sm);color:var(--muted);text-align:left}
+.plan h2 [aria-expanded]:hover{background:var(--hover)}
 .plan .front h2 button,.plan h2 button[aria-expanded=true]{color:var(--text)}
 .plan h2 svg{flex:none;transition:rotate var(--d-quick) var(--ease)}
 .plan h2 [aria-expanded=true] svg{rotate:90deg}
@@ -411,7 +411,7 @@ header:hover .grip{color:var(--muted)}
 .title:focus{outline:0;background:var(--deep);box-shadow:inset 0 0 0 1.5px var(--focus)}
 .project ul{margin:0;padding:0;list-style:none}
 .project .pick .doing{margin-left:auto}
-.project section>textarea{display:block;width:100%;padding:var(--s3);resize:vertical;border-radius:var(--r-md);background:var(--surface-2);box-shadow:inset 0 0 0 1px var(--line);outline:0;caret-color:var(--copper)}
+.project section>textarea{display:block;width:100%;min-height:72px;padding:var(--s3);resize:none;overflow:hidden;border-radius:var(--r-md);background:var(--surface-2);box-shadow:inset 0 0 0 1px var(--line);outline:0;caret-color:var(--copper)}
 .project section>textarea:focus{box-shadow:inset 0 0 0 1.5px var(--focus)}
 .project textarea::placeholder{color:var(--muted)}
 .project .acts{align-items:center}
@@ -568,7 +568,6 @@ button.thing-of:hover b,button.thing-of:hover .path{color:var(--copper)}
 .touch .rail h2{height:44px}
 .touch .which .tick{min-height:44px;align-items:center}
 .touch .fold{min-width:44px;min-height:44px}
-.touch:not(.top,.folded) .foot{grid-template-columns:repeat(5,minmax(44px,1fr))}
 .touch .plus{width:44px;height:44px}
 .touch .one>.plus{top:2px;right:2px}
 .touch .one>.row{padding-right:44px}

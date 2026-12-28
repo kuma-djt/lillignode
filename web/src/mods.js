@@ -1,6 +1,6 @@
 // What a mod may show and change, worked out before anything is drawn: the look and the layout it asks for, what
 // its pane is told, and what a press in it does. docs/mods.md says the same to whoever writes one.
-import { agentPanes, close, isMod, leaves, LEAST, MOST, MOST_PANES, PLAN, withPane } from "./layout.js";
+import { agentPanes, isMod, leaves, LEAST, MOST, MOST_PANES, PLAN, withPane, without } from "./layout.js";
 import { LOOK } from "./looks.js";
 import { line } from "./Plan.jsx";
 import { forYou } from "./progress.js";
@@ -83,7 +83,7 @@ export function settle(layout, on, known = true) {
   for (const id of Object.keys(placed).filter((p) => (known || p === LOOK) && !on.some((m) => m.id === p))) {
     const { [id]: gone, ...mods } = next.mods, back = next.before && next.before.by === id ? next.before : null;
     const tree = (back || next).tree, pane = leaves(tree).find((l) => l.agent === paneOf(id));
-    next = { ...next, mods, tree: pane ? close(tree, pane.pane) : tree, ...(back && { top: back.top, before: null }) };
+    next = { ...next, mods, tree: pane ? without(tree, pane.pane) : tree, ...(back && { top: back.top, before: null }) };
   }
   if (layout.locked) return next;
   for (const m of on) {

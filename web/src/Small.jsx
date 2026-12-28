@@ -90,7 +90,7 @@ export function Small({ source }) {
   useEffect(() => source.show(key === null ? [] : [key]), [source, key]);
   const show = useCallback((a) => { setOver(null); choose({ run: source.get().state.run, key: a.key }); setTab("agents"); }, [source]);
   const leave = useCallback(() => setOver(null), []), unsent = useUnsent(agents, told), starts = useStarts(source, show, unsent.sent);
-  const setUp = useCallback((kind) => setOver(setupOf(kind)), []);
+  const setUp = useCallback((kind) => setOver(setupOf(kind)), []), openProject = useCallback((path) => setOver(projectOf(path)), []);
   const [off, turnOff] = useOff(source), cards = useCards(state, show), hears = !!(state && state.handoffs && state.handoffs.token) && !lost;
   // The look is kept with the panes, which a wider window shows. A mod's pane is opened from Mods, one at a time too.
   const [worn, setWorn] = useState(() => readLayout().layout.look || ""), own = lookBy(worn), mods = useMods(source, !!state);
@@ -115,7 +115,7 @@ export function Small({ source }) {
             : agent ? <article className="pane"><Pane key={key} agent={agent} cards={cards[key]} canHand={hears} told={told[key]} wordsBack={unsent.back === key} setUp={setUp} screen={screens[key]} canType={!!state.typing && !lost} source={source} teams={teams} readTeams={readTeams} back={() => choose(null)} /></article>
               : mod ? <article className="pane"><ModPane key={mod.id} mod={mod} mods={mods} state={state} cards={cards} plan={steps} look={look} show={show} settings={(id) => setOver(settingsOf(id))} source={source} back={() => choose(null)} /></article>
                 : tab === "agents" ? <Agents agents={agents} cards={cards} show={show} setOver={setOver} source={source} add={starts.add} setUp={setUp} />
-                : tab === "plan" ? <article className="pane"><Plan state={state} agents={agents} plan={steps} hidden={NOWHERE} shut={shut} close={close} beside={NONE} choose={show} hand={source.hand} lost={lost} /></article>
+                : tab === "plan" ? <article className="pane"><Plan state={state} agents={agents} plan={steps} hidden={NOWHERE} shut={shut} close={close} beside={NONE} choose={show} openProject={openProject} hand={source.hand} lost={lost} /></article>
                   : <Waiting list={list} source={source} state={state} lost={lost} show={show} />}
         </div>
       </main>
