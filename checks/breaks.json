@@ -146,8 +146,8 @@
   {
     "proves": "a_note_before_a_hand_off_does_not_call_it_the_persons_message",
     "file": "src/engine.rs",
-    "find": "let follows = if self.handing {",
-    "with": "let follows = if false {",
+    "find": "let follows = if self.person_writes() {",
+    "with": "let follows = if true {",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib a_note_before_a_hand_off_does_not_call_it_the_persons_message"
   },
