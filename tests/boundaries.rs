@@ -45,6 +45,7 @@ const ENGINE: &[&str] = &[
     "skill_files",
     "skill_switch",
     "snapshot",
+    "stage",
     "state",
     "status",
     "steps",

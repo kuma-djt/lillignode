@@ -79,6 +79,9 @@ struct Manifest {
     /// The feeds it shows, by name, or by how their names start: `desk-*`.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     feeds: Vec<String>,
+    /// The one folder of a project whose pages it shows, in a closed box.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    shows: String,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     settings: Vec<Setting>,
     /// The services the person can connect for it, each with the steps.
@@ -180,11 +183,18 @@ impl Setting {
 }
 
 impl Manifest {
-    /// Everything it wants, as one list of "read agents", "ask open", "feed desk-*".
+    /// Everything it wants, as one list of "read agents", "ask open", "feed desk-*", "show previews".
     fn wants(&self) -> Vec<String> {
         let named =
             |verb: &str, list: &[String]| list.iter().map(|w| format!("{verb} {w}")).collect::<Vec<_>>();
-        [named("read", &self.reads), named("ask", &self.asks), named("feed", &self.feeds)].concat()
+        let shows = if self.shows.is_empty() { vec![] } else { vec![self.shows.clone()] };
+        [
+            named("read", &self.reads),
+            named("ask", &self.asks),
+            named("feed", &self.feeds),
+            named("show", &shows),
+        ]
+        .concat()
     }
 
     fn problem(&self) -> Option<String> {
@@ -203,6 +213,12 @@ impl Manifest {
             return Some(format!(
                 "\"feeds\" names \"{word}\". It takes a feed's name, or the start of one: \"desk-*\"."
             ));
+        }
+        if !self.shows.is_empty() && !is_a_name(&self.shows) {
+            return Some(
+                "\"shows\" takes the name of one folder in a project: small letters, digits and hyphens."
+                    .into(),
+            );
         }
         let ids: Vec<&str> = self.settings.iter().map(|s| s.id.as_str()).collect();
         if (1..ids.len()).any(|i| ids[..i].contains(&ids[i])) {
@@ -260,6 +276,7 @@ pub struct Mods {
     word: String,
     shelf: String,
     feeds: crate::feeds::Feeds,
+    stages: crate::stage::Stages,
     /// One change to the record at a time.
     changing: Mutex<()>,
 }
@@ -347,17 +364,23 @@ fn read_mod(folder: &Path) -> Found {
     found
 }
 
+/// What the mods in `on` were allowed that starts with `verb`, without it.
+fn allowed(on: &[(String, Agreed)], verb: &str) -> Vec<String> {
+    on.iter().flat_map(|(_, a)| &a.wants).filter_map(|w| w.strip_prefix(verb)).map(str::to_string).collect()
+}
+
 impl Mods {
-    /// The mods kept under `folder`. `word` is a word nobody has been told.
-    pub fn new(folder: &Path, word: String) -> Self {
+    /// The mods kept under `folder`. `new_word` gives a word nobody has been told, a new one each time.
+    pub fn new(folder: &Path, new_word: fn() -> String) -> Self {
         // Only a copy of the shelf on this machine may stand in for it: the checks have one.
         let stand_in =
             std::env::var("LILLIGNODE_MOD_SHELF").ok().filter(|at| at.starts_with("http://127.0.0.1:"));
         Mods {
             folder: folder.to_path_buf(),
-            word,
+            word: new_word(),
             shelf: stand_in.unwrap_or_else(|| SHELF.to_string()),
             feeds: crate::feeds::Feeds::new(folder),
+            stages: crate::stage::Stages::new(new_word),
             changing: Mutex::new(()),
         }
     }
@@ -454,11 +477,9 @@ impl Mods {
         })
     }
 
-    /// The feeds the mods that are on were allowed, and in `kept` what each of
-    /// them keeps. A mod whose files changed is off until it was looked at; a
-    /// draft then runs on as it was before.
-    pub fn feeds(&self) -> Value {
-        let record = self.record();
+    /// The mods that are on, each with what was agreed. One whose files changed
+    /// is off until it was looked at; a draft then runs on as it was before.
+    fn on(&self) -> Vec<(String, Agreed)> {
         let runs = |id: &str, agreed: &Agreed| {
             id.starts_with("drafts/")
                 || self.place(id).is_some_and(|at| {
@@ -466,11 +487,15 @@ impl Mods {
                     found.problem.is_none() && found.check == agreed.check
                 })
         };
-        let on: Vec<_> = record.iter().filter(|(id, agreed)| agreed.on && runs(id, agreed)).collect();
-        let wants = on.iter().flat_map(|(_, agreed)| &agreed.wants);
-        let mut read = self
-            .feeds
-            .read(&wants.filter_map(|w| w.strip_prefix("feed ")).map(str::to_string).collect::<Vec<_>>());
+        self.record().into_iter().filter(|(id, agreed)| agreed.on && runs(id, agreed)).collect()
+    }
+
+    /// The feeds the mods that are on were allowed, in `kept` what each of them
+    /// keeps, and in `shown` the pages they may show from `projects`.
+    pub fn feeds(&self, projects: &[PathBuf]) -> Value {
+        let on = self.on();
+        let mut read = self.feeds.read(&allowed(&on, "feed "));
+        read["shown"] = self.stages.open(projects, &allowed(&on, "show "));
         let keeps = on.iter().filter(|(_, agreed)| agreed.may_keep());
         read["kept"] = keeps
             .map(|(id, _)| {
@@ -537,6 +562,21 @@ impl Mods {
             .and_then(|()| crate::private::write_whole(&folder, &name, &text))
             .map_err(|e| format!("It could not be saved ({e}). Nothing was changed."))?;
         Ok(json!({ "words": "" }))
+    }
+
+    /// Whether `word` is one that a project's pages are read under.
+    pub fn shows_under(&self, word: &str) -> bool {
+        self.stages.place(word).is_some()
+    }
+
+    /// The file at `path` among a project's pages that are read under `word`,
+    /// while a mod that is on may show them. `here` is the address of all of them.
+    pub fn page(&self, word: &str, path: &str, here: &str) -> Option<crate::stage::Shown> {
+        let (project, name) = self.stages.place(word)?;
+        if !allowed(&self.on(), "show ").contains(&name) {
+            return None;
+        }
+        crate::stage::shown(&project, &name, path, here)
     }
 
     /// The document a mod's frame holds, or None where it has no pane. What
@@ -839,7 +879,7 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("lillignode-mods-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(&folder).unwrap();
-        (folder.clone(), Mods::new(&folder, "boxword".into()))
+        (folder.clone(), Mods::new(&folder, || "boxword".into()))
     }
 
     fn one(mods: &Mods, id: &str) -> Value {
@@ -986,11 +1026,32 @@ mod tests {
     }
 
     #[test]
+    fn a_mod_shows_one_plain_folder_and_the_person_is_told_which() {
+        let (folder, mods) = mods("shows");
+        act(&mods, "make", "viewer", &Value::Null);
+        let (id, at) = ("drafts/viewer", folder.join(FOLDER).join(DRAFTS).join("viewer"));
+        for wrong in ["..", ".git", "a/b", "/etc", "C:", "Previews", " "] {
+            std::fs::write(at.join("mod.json"), json!({ "name": "v", "shows": wrong }).to_string()).unwrap();
+            assert!(one(&mods, id)["problem"].as_str().unwrap().contains("\"shows\" takes"), "{wrong}");
+        }
+        // A draft that is on has no such folder before the person said so.
+        std::fs::write(at.join("mod.json"), r#"{"name":"v","shows":"previews"}"#).unwrap();
+        let (now, project) = (one(&mods, id), folder.join("project"));
+        assert_eq!((&now["on"], &now["new"]), (&json!(false), &json!(["show previews"])));
+        let shown = || mods.feeds(std::slice::from_ref(&project))["shown"].clone();
+        let key = project.display().to_string();
+        assert_eq!(shown()[&key], json!({}));
+        act(&mods, "on", id, &now["check"]);
+        assert_eq!(shown()[&key]["previews"]["files"], json!([]));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
     fn feeds_reach_only_a_mod_that_is_on_and_was_allowed_them() {
         let (folder, mods) = mods("feeds");
         act(&mods, "make", "desk", &Value::Null);
         let (id, at) = ("drafts/desk", folder.join(FOLDER).join(DRAFTS).join("desk"));
-        let count = || mods.feeds()["feeds"].as_object().unwrap().len();
+        let count = || mods.feeds(&[])["feeds"].as_object().unwrap().len();
         std::fs::write(at.join("mod.json"), r#"{"name":"d","feeds":["desk-*"]}"#).unwrap();
         let now = one(&mods, id);
         assert_eq!((&now["on"], &now["new"]), (&json!(false), &json!(["feed desk-*"])));
@@ -1043,16 +1104,16 @@ mod tests {
             assert!(!store("/a", 2, bad));
         }
         assert!(!store("", 0, json!({})));
-        let of = mods.feeds()["kept"]["board"]["of"].clone();
+        let of = mods.feeds(&[])["kept"]["board"]["of"].clone();
         assert_eq!((&of["/a"]["value"]["x"], &of["/b"]["value"]["x"]), (&json!(3), &json!(2)));
         // One that cannot be read is told, and stays as it is.
         let file = folder.join("mods-kept/board.json");
         std::fs::write(&file, "{ half").unwrap();
-        assert!(mods.feeds()["kept"]["board"]["problem"].is_string() && !store("/c", 0, json!({})));
+        assert!(mods.feeds(&[])["kept"]["board"]["problem"].is_string() && !store("/c", 0, json!({})));
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "{ half");
         // Off, it is given nothing.
         mods.act(&json!({ "action": "off", "id": "board" }));
-        assert!(mods.feeds()["kept"]["board"].is_null() && !store("/c", 0, json!({})));
+        assert!(mods.feeds(&[])["kept"]["board"].is_null() && !store("/c", 0, json!({})));
         std::fs::remove_dir_all(folder).unwrap();
     }
 

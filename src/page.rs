@@ -930,6 +930,8 @@ struct Request {
     method: Method,
     path: String,
     query: String,
+    /// The address it was asked at: this machine's, by one of its names.
+    host: String,
     /// What a `POST` carried. Empty for a `GET`.
     body: Vec<u8>,
 }
@@ -966,7 +968,18 @@ const TAKES_NOTHING: &str = "This page is read only: it takes nothing.";
 /// A requester without `word` learns nothing from how it is refused about
 /// whether the page may type: past the check of where it asks from, it is
 /// told the same nothing as for any address without the word.
-fn read_request(stream: &TcpStream, port: u16, can_type: bool, word: &str) -> Result<Request, Refusal> {
+///
+/// `in_box` says whether a word is one that a project's pages are read under.
+/// Such a page has no address of its own, so what it reads of its own folder
+/// comes from nowhere the browser can name. Knowing the word is then all
+/// there is to know, and it gives those files and nothing else.
+fn read_request(
+    stream: &TcpStream,
+    port: u16,
+    can_type: bool,
+    word: &str,
+    in_box: impl Fn(&str) -> bool,
+) -> Result<Request, Refusal> {
     let bad = |why: &str| ("400 Bad Request", why.to_string());
     let until = Until { stream, until: Instant::now() + HEAD_WITHIN };
     let mut all = BufReader::new(until);
@@ -1044,6 +1057,7 @@ fn read_request(stream: &TcpStream, port: u16, can_type: bool, word: &str) -> Re
             _ => return Err(("405 Method Not Allowed", TAKES_NOTHING.to_string())),
         };
         match method {
+            Method::Get if origin.as_ref().is_none_or(|origin| origin == "null") && in_box(given) => {}
             Method::Get => {
                 if origin
                     .as_ref()
@@ -1100,7 +1114,7 @@ fn read_request(stream: &TcpStream, port: u16, can_type: bool, word: &str) -> Re
         (status, _) if has_word || status.starts_with("403") => refusal,
         _ => ("404 Not Found", NOTHING.to_string()),
     })?;
-    Ok(Request { method, path: path.to_string(), query: query.to_string(), body })
+    Ok(Request { method, path: path.to_string(), query: query.to_string(), host, body })
 }
 
 /// The value of `name` in a query such as `after=3&agent=2`, as a number.
@@ -1141,6 +1155,24 @@ fn send_bytes(mut stream: &TcpStream, kind: &str, body: &[u8]) -> std::io::Resul
     let head = head("200 OK", kind);
     stream.write_all(format!("{head}Content-Length: {}\r\n\r\n", body.len()).as_bytes())?;
     stream.write_all(body)?;
+    stream.flush()
+}
+
+/// A file from a project, for the closed box a mod shows it in. The page in
+/// the box is a stranger to this one (`null`), and may read its own folder.
+fn send_shown(mut stream: &TcpStream, file: &crate::stage::Shown) -> std::io::Result<()> {
+    let head = format!(
+        "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nCache-Control: no-store\r\n\
+         X-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n\
+         Access-Control-Allow-Origin: null\r\nOrigin-Agent-Cluster: ?1\r\n\
+         Content-Security-Policy: {}\r\nX-DNS-Prefetch-Control: off\r\n\
+         Connection: close\r\nContent-Length: {}\r\n\r\n",
+        file.kind,
+        file.policy,
+        file.body.len()
+    );
+    stream.write_all(head.as_bytes())?;
+    stream.write_all(&file.body)?;
     stream.flush()
 }
 
@@ -1188,7 +1220,8 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
     stream.set_write_timeout(Some(Duration::from_secs(10)))?;
     // Everything is under the word: /<word>/ and what is beside it.
     let word = word_now(&serving.word);
-    let request = match read_request(stream, serving.port, serving.token.is_some(), &word) {
+    let in_box = |given: &str| serving.mods.as_ref().is_some_and(|mods| mods.shows_under(given));
+    let request = match read_request(stream, serving.port, serving.token.is_some(), &word, in_box) {
         Ok(request) => request,
         Err((status, why)) => {
             let said = refuse(stream, status, &why);
@@ -1204,6 +1237,13 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
             return match mods.document(id) {
                 Some(document) => send_under(stream, crate::mods::POLICY, &document),
                 None => refuse(stream, "404 Not Found", "There is no such mod."),
+            };
+        }
+        // So are the pages of a project that a mod may show.
+        if mods.shows_under(given) {
+            return match mods.page(given, id, &format!("http://{}/{given}/", request.host)) {
+                Some(file) => send_shown(stream, &file),
+                None => refuse(stream, "404 Not Found", "There is no such page."),
             };
         }
     }
@@ -1294,7 +1334,14 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
         },
         // The numbers an agent or a script saved for a mod that is on.
         "feeds" if serving.react => match &serving.mods {
-            Some(mods) => send(stream, "200 OK", "application/json", &mods.feeds().to_string()),
+            Some(mods) => {
+                // Only where an agent is open: a page can name no folder.
+                let agents = serving.reader.latest().map(|(_, copy)| copy);
+                let folders = agents.iter().flat_map(|copy| &copy.state.agents).map(|a| a.folder.clone());
+                let folders: Vec<PathBuf> =
+                    folders.collect::<std::collections::BTreeSet<_>>().into_iter().collect();
+                send(stream, "200 OK", "application/json", &mods.feeds(&folders).to_string())
+            }
             None => refuse(stream, "404 Not Found", "Lillignode was started without mods this time."),
         },
         "icon.svg" if serving.react => send(stream, "200 OK", "image/svg+xml", ICON),
@@ -3992,6 +4039,93 @@ mod tests {
         assert_eq!((&body["state"]["typing"], &body["state"]["acting"]), (&Value::Null, &Value::Null));
         let answer = act_to(at, &own(at), &act_body("anything"));
         assert!(answer.starts_with("HTTP/1.1 405") && answer.ends_with(TAKES_NOTHING), "{answer}");
+    }
+
+    #[test]
+    fn a_projects_pages_are_read_under_their_own_word_by_a_page_from_nowhere_and_open_nothing_else() {
+        let folder = scratch("in-the-box");
+        let (project, viewer) = (folder.join("project"), folder.join("mods").join("viewer"));
+        std::fs::create_dir_all(project.join("previews")).unwrap();
+        std::fs::create_dir_all(&viewer).unwrap();
+        std::fs::write(project.join("previews").join("a.html"), "<h1>Hello</h1>").unwrap();
+        std::fs::write(viewer.join("mod.json"), r#"{"name":"Viewer","shows":"previews"}"#).unwrap();
+        std::fs::write(viewer.join("mod.js"), "1").unwrap();
+        let mods = Arc::new(crate::mods::Mods::new(&folder, new_word));
+        let turn = |action: &str| {
+            let check = mods.list()["mods"][0]["check"].clone();
+            mods.act(&json!({ "action": action, "id": "viewer", "check": check }))["outcome"].clone()
+        };
+        let key = project.display().to_string();
+        let open = || mods.feeds(std::slice::from_ref(&project))["shown"][&key]["previews"].clone();
+        assert!(open().is_null(), "not allowed yet");
+        assert_eq!(turn("on"), "sent");
+        let word = open()["at"].as_str().unwrap().to_string();
+
+        let (publisher, reader) = channel();
+        let ways = Ways {
+            mods: Some(mods.clone()),
+            typing: None,
+            acting: Some(Arc::new(|_: Acted| false) as Acting),
+            adapter: None,
+            starting: None,
+            turning_off: None,
+            react: true,
+            notify: false,
+            handing: None,
+            seating: None,
+            agents: None,
+            setup: None,
+            signing_in: None,
+            sign_in: Default::default(),
+            settings: None,
+            connector: false,
+            tell_sender: false,
+            untied: None,
+            projects_folder: None,
+            choose_folder: None,
+            projects: None,
+            about: None,
+            skills: None,
+            hub: false,
+        };
+        let served = serve(reader, 0, None, ways).unwrap();
+        publisher.publish(published(1));
+        let at = At { address: served.address, word: Box::leak(word_now(&served.word).into_boxed_str()) };
+        let host = format!("Host: 127.0.0.1:{}", at.port());
+        let asked = |method: &str, path: &str, more: &str| {
+            ask_raw(at, &format!("{method} /{path} HTTP/1.1\r\n{host}\r\n{more}\r\n"))
+        };
+        let (page, boxed) = (format!("{word}/a.html"), "Origin: null\r\nSec-Fetch-Site: cross-site\r\n");
+        let got = asked("GET", &page, boxed);
+        assert!(got.starts_with("HTTP/1.1 200") && got.ends_with("<h1>Hello</h1>"), "{got}");
+        assert!(
+            got.contains("Access-Control-Allow-Origin: null\r\n")
+                && got.contains("; sandbox allow-scripts\r\n")
+        );
+        assert!(got.contains(&format!("connect-src http://127.0.0.1:{}/{word}/;", at.port())), "{got}");
+        assert!(!got.contains("Cross-Origin-Resource-Policy") && !got.contains(at.word));
+        // Nobody else asks for it, and nothing is sent to it.
+        let site = "Origin: https://evil.example\r\nSec-Fetch-Site: cross-site\r\n";
+        assert!(asked("GET", &page, site).starts_with("HTTP/1.1 403"));
+        let json = "Content-Type: application/json\r\nContent-Length: 0\r\n";
+        assert!(asked("POST", &page, &format!("{boxed}{json}")).starts_with("HTTP/1.1 403"));
+        let evil = format!("GET /{page} HTTP/1.1\r\nHost: evil.example:{}\r\n\r\n", at.port());
+        assert!(ask_raw(at, &evil).starts_with("HTTP/1.1 403"));
+        // Its word gives nothing of the page, and the page's own is as closed to it as before.
+        for path in ["", "state", "stream", "mods", "feeds", "viewer", "../state"] {
+            assert!(asked("GET", &format!("{word}/{path}"), boxed).starts_with("HTTP/1.1 404"), "{path}");
+        }
+        for path in ["state", "mods", "a.html"] {
+            assert!(
+                asked("GET", &format!("{}/{path}", at.word), boxed).starts_with("HTTP/1.1 403"),
+                "{path}"
+            );
+        }
+        // Off means off at once, not when the page looks again.
+        assert_eq!(turn("off"), "sent");
+        assert!(asked("GET", &page, "").starts_with("HTTP/1.1 404"));
+        assert!(open().is_null());
+        std::fs::remove_dir_all(folder).unwrap();
     }
 
     #[test]

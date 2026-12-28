@@ -277,7 +277,7 @@ fn mod_command(state_dir: &Result<std::path::PathBuf, String>) -> ExitCode {
     let args: Vec<String> = std::env::args().skip(2).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let mods = match state_dir {
-        Ok(dir) => lillignode::mods::Mods::new(dir, String::new()),
+        Ok(dir) => lillignode::mods::Mods::new(dir, page::new_word),
         Err(why) => {
             eprintln!("Lillignode has nowhere to keep mods: {why}.");
             return ExitCode::FAILURE;
@@ -806,7 +806,7 @@ fn main() -> ExitCode {
             mods: page_folder
                 .as_deref()
                 .filter(|_| with_mods)
-                .map(|folder| std::sync::Arc::new(lillignode::mods::Mods::new(folder, page::new_word()))),
+                .map(|folder| std::sync::Arc::new(lillignode::mods::Mods::new(folder, page::new_word))),
             handing,
             // Looked for the way Lillignode starts programs; nothing is run. Check again
             // first reads PATH as a new terminal would get it.

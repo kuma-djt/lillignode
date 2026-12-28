@@ -39,6 +39,7 @@ pub mod sign_in;
 pub mod skill_files;
 pub mod skill_switch;
 pub mod snapshot;
+pub mod stage;
 pub mod state;
 pub mod status;
 pub mod steps;

@@ -33,7 +33,7 @@ The page lives at `http://127.0.0.1:<port>/<word>/`. The word is new at each sta
 | `mod` | the guide of the mod named after `guide=`, as `text`, or a `problem` |
 | `feeds` | the numbers saved for the mods that are on, for the `react` look |
 
-A mod's own frame is not beside the page. It is read at `/<box>/<id>`, where `box` is the word `mods` gives. That word opens nothing else.
+A mod's own frame is not beside the page. It is read at `/<box>/<id>`, where `box` is the word `mods` gives. That word opens nothing else. A page that a mod shows from a project is read at `/<at>/<path>`, where `at` is the word `feeds` gives for that project and folder. Each such word opens the files of that one folder, while a mod that may show them is on.
 
 ## The state
 
@@ -335,6 +335,16 @@ The Board (`GET board`) answers `{board, adapter, acting_off}`; the two tables a
 | `folder`, `feeds` | where feeds are saved, and each one that a mod that is on was allowed, by name |
 | `from`, `at`, `made_up`, `data` | where its numbers come from, when they were read there in milliseconds, whether they are made up, and the numbers |
 | `problem` | why a feed is from before or has no numbers, in its writer's words or Lillignode's; beside `feeds`, that some were left out |
+
+<!-- names: keys src/stage.rs fn open + keys src/stage.rs fn listed -->
+
+| Shown field | What it is |
+| --- | --- |
+| `at` | the word the files of that folder are read under |
+| `files`, `path`, `size`, `changed` | each file there: its path in the folder, its size, and when it was changed, in milliseconds |
+| `problem` | that some files were left out |
+
+These are in `shown`: the pages that the mods that are on may show, as `{folder: {name: {…}}}`, with each open agent's folder and the name from `shows` in the mod's `mod.json`.
 
 With them comes `kept`: for each mod that is on and was allowed to keep something, by its `id`, `{"of": {folder: {"n", "value"}}}`, or `{"problem"}` when it could not be read.
 
