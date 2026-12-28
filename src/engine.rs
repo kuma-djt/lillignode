@@ -3572,7 +3572,7 @@ impl<B: AgentBackend> Engine<B> {
                     let why = self.hub.as_ref().and_then(|h| h.unread.get(&e.key()));
                     why.cloned().unwrap_or_else(|| model_unread(e))
                 }),
-                next_model: crate::agent_settings::model_in_args(&e.saved.args).filter(|next| {
+                next_model: crate::teams::model_in_args(&e.saved.args).filter(|next| {
                     !model.as_ref().is_some_and(|(m, _)| crate::agent_settings::same_model(m, next))
                 }),
                 model,
@@ -5108,7 +5108,7 @@ impl<B: AgentBackend> Engine<B> {
         let listed = crate::agent_settings::listed_models(kind);
         entry.saved.args =
             crate::agent_settings::with_model(kind, &entry.saved.args, model, listed.as_deref())?;
-        let model = crate::agent_settings::model_in_args(&entry.saved.args).unwrap_or_default();
+        let model = crate::teams::model_in_args(&entry.saved.args).unwrap_or_default();
         Ok(format!("{} starts on {model} next time.", entry.label()))
     }
 

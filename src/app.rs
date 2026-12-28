@@ -2991,7 +2991,7 @@ impl<B: AgentBackend> App<B> {
     fn launch_args(&self, i: usize, kind_name: &str, args: &[String]) -> Result<Vec<String>, String> {
         let picked = self.launch_models.get(i).map(|m| m.trim()).unwrap_or_default();
         // The model it was saved with stays as it was written.
-        if picked == crate::agent_settings::model_in_args(args).unwrap_or_default() {
+        if picked == crate::teams::model_in_args(args).unwrap_or_default() {
             return Ok(args.to_vec());
         }
         if picked.is_empty() {

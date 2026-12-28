@@ -158,6 +158,36 @@ struct TeamsFile {
     teams: Vec<Team>,
 }
 
+/// The model an agent's own options give it (`--model x`, `-m x`,
+/// `--model=x`, Codex's `-c model=x`), the first that does.
+pub fn model_in_args(args: &[String]) -> Option<String> {
+    let mut it = args.iter();
+    while let Some(a) = it.next() {
+        if let Some(v) = a.strip_prefix("--model=") {
+            return clean_model(v);
+        }
+        if a == "--model" || a == "-m" {
+            return it.next().and_then(|v| clean_model(v));
+        }
+        if a == "-c" || a == "--config" {
+            if let Some(v) = it.clone().next().and_then(|v| v.strip_prefix("model=")) {
+                return clean_model(v);
+            }
+        }
+    }
+    None
+}
+
+/// The longest model name kept.
+pub const MODEL_MOST: usize = 100;
+
+/// A model's name as it is kept: no quotes around it, nothing unseen in it.
+pub fn clean_model(v: &str) -> Option<String> {
+    let v = v.trim().trim_matches(['"', '\'']);
+    let v: String = v.chars().filter(|c| !c.is_control()).take(MODEL_MOST).collect();
+    (!v.is_empty()).then_some(v)
+}
+
 /// A character that is not shown as itself: a control character, or one
 /// that is invisible or turns the direction of text around it. A name or a
 /// program holding one could read as something it is not.

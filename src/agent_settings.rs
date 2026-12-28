@@ -16,6 +16,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
+use crate::teams::{clean_model, model_in_args, MODEL_MOST};
+
 /// How long an agent's list command may take.
 pub const LIST_LIMIT: Duration = Duration::from_secs(10);
 /// The most read from a list command's output.
@@ -317,26 +319,6 @@ pub fn readable_model(raw: &str, banner: Option<&str>) -> String {
     }
 }
 
-/// The model an agent's own options give it (`--model x`, `-m x`,
-/// `--model=x`, Codex's `-c model=x`), the first that does.
-pub fn model_in_args(args: &[String]) -> Option<String> {
-    let mut it = args.iter();
-    while let Some(a) = it.next() {
-        if let Some(v) = a.strip_prefix("--model=") {
-            return clean_model(v);
-        }
-        if a == "--model" || a == "-m" {
-            return it.next().and_then(|v| clean_model(v));
-        }
-        if a == "-c" || a == "--config" {
-            if let Some(v) = it.clone().next().and_then(|v| v.strip_prefix("model=")) {
-                return clean_model(v);
-            }
-        }
-    }
-    None
-}
-
 /// Whether the model an agent runs is the one it was asked to start on: the
 /// same name, or for Claude Code a full id of that family ("claude-opus-5-5"
 /// for "opus"), with or without "[1m]".
@@ -514,15 +496,6 @@ pub fn model_kind<'a>(shown: &'a str, command: &str) -> &'a str {
         .iter()
         .find(|k| k.saved_as.is_some() && k.command == stem)
         .map_or(shown, |k| k.name)
-}
-
-/// The longest model name kept.
-const MODEL_MOST: usize = 100;
-
-fn clean_model(v: &str) -> Option<String> {
-    let v = v.trim().trim_matches(['"', '\'']);
-    let v: String = v.chars().filter(|c| !c.is_control()).take(MODEL_MOST).collect();
-    (!v.is_empty()).then_some(v)
 }
 
 /// Claude Code's model where it reads it, in its own order: the

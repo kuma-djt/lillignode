@@ -1428,7 +1428,7 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
                         "agents": t.agents.iter().map(|a| json!({
                             "label": a.label(),
                             "runs": a.runs(),
-                            "model": crate::agent_settings::model_in_args(&a.args),
+                            "model": crate::teams::model_in_args(&a.args),
                             "folder": a.folder.file_name().map(|f| f.to_string_lossy().to_string()),
                             "folder_path": a.folder.display().to_string(),
                             "helper_of": a.helper_of,
