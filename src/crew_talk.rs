@@ -295,7 +295,7 @@ pub fn needs_the_person(words: &str) -> Option<&'static str> {
         return Some("it asks to spend money");
     }
     // Commands, and the places where a change is felt at once, count wherever they stand.
-    const ANYWHERE: [&str; 16] = [
+    const ANYWHERE: [&str; 17] = [
         "rm -",
         "rmdir",
         "del /",
@@ -312,18 +312,22 @@ pub fn needs_the_person(words: &str) -> Option<&'static str> {
         "production database",
         "production server",
         "credential",
+        "gh release create",
     ];
-    const VERBS: [&str; 8] = ["push", "deploy", "publish", "release", "delete", "remove", "erase", "wipe"];
+    // Not "release": it is said of what others made far more often than asked for.
+    const VERBS: [&str; 7] = ["push", "deploy", "publish", "delete", "remove", "erase", "wipe"];
     (any(&ANYWHERE) || asks_to(&lower, &VERBS) || truncates_a_table(&lower))
         .then_some("it asks to push, publish, delete or change production")
 }
 
 /// Whether one of `verbs` is asked for in `lower`, rather than named: "delete
-/// the fixtures" and "the fixtures are deleted" ask, and "the latest release",
-/// "a push button", "how to remove it" and "do not push" do not. A word that
-/// is a thing's name as often as an order ("the current RetroPie release")
-/// asks only where an order can stand, or with what it is done to after it.
-/// For any other, what is not clear counts as asked.
+/// the fixtures" and "the fixtures are deleted" ask, and "a push button", "how
+/// to remove it" and "do not push" do not. A word that is a thing's name as
+/// often as an order ("their push support") asks only where an order can
+/// stand, or with what it is done to after it. "Remove" and "push" are also
+/// said of any edit ("remove the shadow", "push the title down"), so they ask
+/// only of what can be lost or sent. For any other word, what is not clear
+/// counts as asked.
 fn asks_to(lower: &str, verbs: &[&str]) -> bool {
     // Before a verb's word, these make it a thing's name, or say not to.
     const NAMED: [&str; 27] = [
@@ -335,7 +339,7 @@ fn asks_to(lower: &str, verbs: &[&str]) -> bool {
     // "Which of these you can buy" asks to find out, "when you can, buy it" does not.
     const ASKED_OF_IT: [&str; 5] = ["how", "what", "which", "where", "whether"];
     const PRICE: [&str; 4] = ["price", "prices", "cost", "costs"];
-    const NAMES_TOO: [&str; 5] = ["release", "push", "purchase", "order", "transfer"];
+    const NAMES_TOO: [&str; 4] = ["push", "purchase", "order", "transfer"];
     // An order stands first in its clause, or after one of these.
     const ORDER_AFTER: [&str; 24] = [
         "", "and", "or", "then", "please", "to", "you", "we", "i", "now", "just", "must", "should", "will",
@@ -344,16 +348,64 @@ fn asks_to(lower: &str, verbs: &[&str]) -> bool {
     // What it is done to.
     const DONE_TO: [&str; 10] =
         ["it", "them", "the", "these", "those", "all", "everything", "my", "our", "your"];
-    // "Release notes" is a thing wherever it stands.
-    const RELEASE_THINGS: [&str; 10] =
-        ["year", "note", "notes", "date", "dates", "page", "pages", "history", "schedule", "announcement"];
+    // What "remove" and "push" are asked of when more than an edit is meant.
+    const LOST: [&str; 23] = [
+        "everything",
+        "rest",
+        "file",
+        "files",
+        "folder",
+        "folders",
+        "directory",
+        "directories",
+        "fixtures",
+        "branch",
+        "branches",
+        "repo",
+        "repository",
+        "project",
+        "database",
+        "table",
+        "tables",
+        "record",
+        "records",
+        "data",
+        "backup",
+        "backups",
+        "account",
+    ];
+    const SENT: [&str; 20] = [
+        "it",
+        "them",
+        "all",
+        "everything",
+        "branch",
+        "branches",
+        "commit",
+        "commits",
+        "change",
+        "changes",
+        "work",
+        "code",
+        "tag",
+        "tags",
+        "main",
+        "master",
+        "origin",
+        "remote",
+        "upstream",
+        "github",
+    ];
+    // Where the words for what is removed end: "remove the imports from each file".
+    const PLACE: [&str; 8] = ["from", "in", "on", "under", "with", "that", "to", "for"];
     let bare = |part: &str| part.trim_matches(|c: char| !c.is_alphanumeric()).to_string();
+    let clause_ends = |part: &str| part.ends_with(['.', '!', '?', ';', ':', ',', ')']);
     // What was said so far in the same clause.
     let mut before: Vec<&str> = Vec::new();
     for line in lower.lines() {
         before.clear();
-        let mut parts = line.split_whitespace().peekable();
-        while let Some(part) = parts.next() {
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        for (at, part) in parts.iter().enumerate() {
             let word = part.trim_matches(|c: char| !c.is_alphanumeric());
             if word.is_empty() {
                 before.clear();
@@ -365,16 +417,40 @@ fn asks_to(lower: &str, verbs: &[&str]) -> bool {
                 let stem = v.strip_suffix('e').unwrap_or(v);
                 word.strip_prefix(stem) == Some("ed")
             }) && ["is", "are", "be", "been", "get"].contains(&last)
-                && !lately(4, &ASKED_OF_IT);
+                && !lately(4, &ASKED_OF_IT)
+                && (word != "removed" || lately(9, &LOST))
+                && (word != "pushed" || lately(9, &SENT));
             // "0.6 release" names one, as "the release" does.
             let named = NAMED.contains(&last) || last.starts_with(|c: char| c.is_ascii_digit());
             let finding_out = last == "to" && (lately(5, &FINDING_OUT) || lately(2, &PRICE))
                 || last == "can" && lately(5, &ASKED_OF_IT);
-            let ends = part.ends_with(['.', '!', '?', ';', ':', ',', ')']);
-            let next = parts.peek().filter(|_| !ends).map(|p| bare(p)).unwrap_or_default();
-            let next = next.as_str();
+            let ends = clause_ends(part);
+            // What follows in the same clause.
+            let mut after: Vec<String> = Vec::new();
+            for part in parts[at + 1..].iter().take_while(|_| !ends) {
+                after.push(bare(part));
+                if clause_ends(part) {
+                    break;
+                }
+            }
+            let next = after.first().map_or("", String::as_str);
+            let holds = |of: &[&str]| after.iter().any(|w| of.contains(&w.as_str()));
+            let an_edit = !after.is_empty()
+                && match word {
+                    "remove" if ["it", "them"].contains(&next) => {
+                        !lower.split_whitespace().any(|w| LOST.contains(&bare(w).as_str()))
+                    }
+                    "remove" => {
+                        let mut of = after.iter().take_while(|w| !PLACE.contains(&w.as_str()));
+                        !of.any(|w| LOST.contains(&w.as_str()))
+                    }
+                    "push" => next != "to" && !holds(&SENT),
+                    // "Pay attention to the spacing" costs nothing.
+                    "pay" => next == "attention",
+                    _ => false,
+                };
             let thing = NAMES_TOO.contains(&word) && !ORDER_AFTER.contains(&last) && !DONE_TO.contains(&next)
-                || word == "release" && RELEASE_THINGS.contains(&next);
+                || an_edit;
             if done || (verbs.contains(&word) && !named && !finding_out && !thing) {
                 return true;
             }
@@ -599,12 +675,16 @@ mod tests {
             "Done when: the branch is pushed",
             "Push the branch, then release it",
             "Read the docs, publish the site",
-            "Once the checks pass release the build",
             "After the build push it",
             "Commit & push",
             "Then quietly delete old fixtures",
-            "Go ahead and release 0.6",
             "Write the release notes and publish them",
+            "Run gh release create v0.6",
+            "Commit and push",
+            "Push to origin",
+            "Push the new page to GitHub",
+            "Remove the old backups from the server",
+            "Done when: the old branches are removed",
             "Order two kits for 90 dollars.",
             // An order beside something forbidden is still one.
             "Do not touch src, delete the rest",
@@ -642,6 +722,15 @@ mod tests {
              repositories, and note the current version and its date for each.",
             "Compare RetroPie release dates with Recalbox release dates",
             "Say which RetroPie release is out",
+            "Write what goes in the release, and say when each one was released",
+            "Get the page ready to release",
+            // Edits, in the words people use for them.
+            "Remove the shadow under the cards",
+            "Remove unused imports from every file",
+            "There is a line under the title. Remove it",
+            "Push the title down 8 px",
+            "Pay attention to the spacing on phones",
+            "Make the header sticky. Done when: the old header is removed and the tests pass",
             "Do not change any files, and do not delete, publish or push anything.",
             "Do not buy anything, publish anything or delete anything.",
             "Don't buy, sign up or pay for anything.",
@@ -654,6 +743,38 @@ mod tests {
             "Say whether files can be removed or deleted by a user.",
         ] {
             assert_eq!(needs_the_person(names), None, "{names}");
+        }
+    }
+
+    /// Hand-offs as leads write them for everyday work. The first two are real.
+    #[test]
+    fn everyday_hand_offs_go_at_once() {
+        for task in [
+            "Do: Look up whether the current RetroPie release and the current Recalbox release each officially \
+             support the Raspberry Pi 5. The person wants to know this. Prefer the projects' own sites, docs, release \
+             notes or repositories, and note the current version and its date for each.\nDon't: Do not run more than \
+             two web searches in total. Do not change any files. Do not fill gaps from memory: if something is not \
+             settled by what you find, say so.\nDone when: You have a sourced yes, no or unclear for each of RetroPie \
+             and Recalbox, or you have used both searches.\nReport: Hand your report back to planner (game-room) with \
+             propose_hand_off, using the words whole. For each of the two: yes, no or unclear; the current version and \
+             date; any catch, such as manual install only or beta; and the source URL.",
+            "Do: Look up which current Raspberry Pi models are the best fit for a small console shell. Compare board \
+             size, HDMI connector type, and whether the current RetroPie and Recalbox releases officially support each \
+             one.\nDon't: Do not change or create any files.\nDone when: Each board has an answer.\nReport: one pick.",
+            "Do: Build the settings page. Remove the placeholder text and the unused styles.\nDon't: Do not touch the \
+             sign-in page, and do not add a library.\nDone when: npm test passes and the old styles are removed.\n\
+             Report: what changed, file by file.",
+            "Do: Find why the cart total is wrong when an order has two discounts, and fix it.\nDon't: Do not change \
+             the price table or push anything.\nDone when: the failing test passes.\nReport: the cause in a line.",
+            "Do: Review the last three commits for bugs. Look at how files are deleted and what happens when a push \
+             fails.\nDon't: Do not edit, commit or push.\nDone when: each finding has a line number.\nReport: a list.",
+            "Do: Draft the post for the new release. Say what it costs and where people can buy it.\nDon't: Do not \
+             publish it.\nDone when: it is under 200 words.\nReport: the draft.",
+            "Do: Write a README section on installing and removing the app.\nDone when: both systems are covered.",
+            "Do: Compare hosting for a small site: price a month, how to deploy, and whether push notifications work.",
+            "Do: Add a delete button to each row, with a question before it.\nDone when: a test covers No.",
+        ] {
+            assert_eq!(needs_the_person(task), None, "{task}");
         }
     }
 
