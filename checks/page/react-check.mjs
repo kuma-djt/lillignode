@@ -622,12 +622,13 @@ const checks = {
     await p.click('[role=tab]:has-text("Other programs")'); got.unknown = await p.getByText("does not know where").count(); await p.context().close();
     return [got.tab && !got.path.length && !got.seat.length && got.unknown === 1 && [820, 1024, 1280, 1440, 1920].every((w) => !got[w].length) && got.plan >= 250 && got.skill && got.numbers >= 4.5 && got.more, JSON.stringify(got)];
   },
-  // The buttons under the agents are one short row of signs, so the list has the room. Each says what it does beside
-  // it, inside the window, wherever the agents are.
+  // The buttons under the agents stand one under the other, each sign in line with the agents'. Folded, only the signs
+  // are left. Each says what it does beside it, inside the window, wherever the agents are.
   async foot() {
     const p = await open({ width: 1280, height: 800 }), got = {}; await ready(p);
     const each = async (name) => {
-      await settled(p); const all = p.locator(".foot button"), { width, height } = p.viewportSize(), rail = await box(p, ".rail"); got[name] = { cut: 0, tips: 0, high: Math.round((await box(p, ".foot")).height) };
+      await settled(p); const all = p.locator(".foot button"), { width, height } = p.viewportSize(), rail = await box(p, ".rail"); got[name] = { cut: 0, tips: 0, words: (await p.locator(".foot .word:visible").allInnerTexts()).join() };
+      got[name].signs = new Set(await p.locator(".foot button > :first-child").evaluateAll((l) => l.map((e) => Math.round(e.getBoundingClientRect().x)))).size; got[name].state = await p.locator(".pane .state .word:visible").count();
       for (let i = 0; i < await all.count(); i++) {
         const b = await all.nth(i).boundingBox(); if (b.x < rail.x || b.x + b.width > rail.x + rail.width + 1 || b.y + b.height > height) got[name].cut++;
         await all.nth(i).hover(); await p.waitForSelector(".tip", { timeout: 2000 }); await settled(p); const t = await box(p, ".tip"); if (t.x >= 0 && t.x + t.width <= width && t.y >= 0 && t.y + t.height <= height) got[name].tips++;
@@ -636,7 +637,7 @@ const checks = {
     };
     await each("side"); await p.click('[aria-label="Hide the names"]'); await each("folded"); await p.click('[aria-label="Show the names"]');
     await turn(p, "Agents along the top"); await each("top"); await p.context().close();
-    return [got.side.high <= 56 && ["side", "folded", "top"].every((n) => !got[n].cut && got[n].tips === 5), JSON.stringify(got)];
+    return [got.side.words === "Plan,Set up,Mods,Settings,Hide the names" && got.side.signs === 1 && got.folded.signs === 1 && !got.folded.words && !got.top.words && ["side", "folded", "top"].every((n) => !got[n].cut && got[n].tips === 5 && got[n].state), JSON.stringify(got)];
   },
   // The list spends one line on an agent. A project's whole line lights up, and opens it wherever it is pressed.
   // What a button at the foot is for is said beside that button.
@@ -649,9 +650,9 @@ const checks = {
       await p.mouse.move(x, b.y + b.height / 2); await settled(p); got.lit.push(await ground() !== rest); await shot(p, "lines");
       await p.mouse.click(x, b.y + b.height / 2); got.opened.push(await p.locator(".project").count()); await p.click(".project >> text=Done"); await p.waitForSelector(".project", { state: "detached" });
     }
-    const button = p.locator('[aria-label="Hide the names"]'); await button.hover(); await p.waitForSelector(".tip"); await settled(p); const tip = await box(p, ".tip"); got.off = Math.round(Math.abs(tip.x - (await button.boundingBox()).x)); got.tip = await p.locator(".tip").innerText(); await shot(p, "lines-tip");
+    const button = p.locator('[aria-label="Hide the names"]'); await button.hover(); await p.waitForSelector(".tip"); await settled(p); const tip = await box(p, ".tip"); const from = await button.boundingBox(); got.off = Math.round(tip.x - from.x - from.width); got.tip = await p.locator(".tip").innerText(); await shot(p, "lines-tip");
     await p.context().close();
-    return [got.high <= 40 && got.top <= 48 && got.wide && got.lit.every(Boolean) && got.opened.join() === "1,1" && got.off <= 8, JSON.stringify(got)];
+    return [got.high <= 40 && got.top <= 48 && got.wide && got.lit.every(Boolean) && got.opened.join() === "1,1" && got.off >= 0 && got.off <= 8, JSON.stringify(got)];
   },
   // At the very first start the plan is there, folded to its signs. The list's button opens it and folds it again.
   async start() {
@@ -668,7 +669,7 @@ const checks = {
     const part = (name) => p.locator(`.plan section[aria-label="${name}"]`), marked = () => p.locator(".plan section.front").evaluateAll((l) => l.map((e) => e.ariaLabel).join());
     got.all = await p.locator(".plan section").evaluateAll((l) => l.map((e) => e.ariaLabel).join()) === await p.locator(".rail section").evaluateAll((l) => l.map((e) => e.ariaLabel).join());
     await row(p, "tests").click(); got.first = await marked(); await row(p, "log").click(); got.then = await marked(); await shot(p, "heads");
-    await part("shop").locator("h2 button").click(); got.shut = await part("shop").locator(".step").count(); got.still = await part("shop").locator("h2").innerText();
+    await part("shop").locator("h2 [aria-expanded]").click(); got.shut = await part("shop").locator(".step").count(); got.still = await part("shop").locator("h2").innerText();
     await p.reload(); await ready(p); await p.waitForSelector(".plan section"); got.kept = await part("shop").locator(".step").count();
     await p.click(".pane .needs"); got.opened = await until(() => part("shop").locator(".step.need").count()); await p.context().close();
     return [got.all && got.first === "shop" && got.then === "docs" && !got.shut && /needs you/.test(got.still) && !got.kept && got.opened, JSON.stringify(got)];
@@ -1002,9 +1003,15 @@ const checks = {
     const trust = p.locator('.pane.front .ask .btn:has-text("Yes, I trust")'); await trust.click({ timeout: 15000 }).catch(() => {});
     got.told = await until(async () => (await p.locator(".pane.front .screen pre").innerText()).includes("Write for a sailor.")); await shot(p, "project-told");
     await p.reload(); await ready(p); got.kept = await until(() => p.locator('.rail section[aria-label="Handbook"]').count());
-    await p.click('.rail [aria-label="Open Handbook"]'); await p.waitForSelector(".files-of"); got.goal = await p.inputValue('[aria-label="Goal"]'); await p.fill('[aria-label="Project name"]', "docs"); await p.keyboard.press("Enter"); got.back = await until(() => p.locator('.rail section[aria-label="docs"]').count());
+    await p.click('.rail [aria-label="Open Handbook"]'); await p.waitForSelector(".files-of"); got.goal = await p.inputValue('[aria-label="Goal"]');
+    // A box is as high as its words, in a narrower window too.
+    const fits = () => p.locator('[aria-label="Instructions"]').evaluate((e) => [e.clientHeight, e.scrollHeight]); const low = await fits(); await p.fill('[aria-label="Instructions"]', "Say where each fact came from, and keep it short. ".repeat(30)); const high = await fits();
+    await shot(p, "project-long"); await p.setViewportSize({ width: 700, height: 800 }); await settled(p); const narrow = await fits(); await p.setViewportSize({ width: 1280, height: 800 }); await p.fill('[aria-label="Instructions"]', "Write for a sailor."); got.fits = high[0] > low[0] && narrow[0] > high[0] && [low, high, narrow].every(([a, b]) => a >= b);
+    // The plan leads to the page too.
+    await p.click(".project >> text=Done"); if (!await p.locator(".plan").count()) await planButton(p).click(); await p.click('.plan [aria-label="Open Handbook"]'); await p.waitForSelector(".files-of"); got.fromPlan = await p.inputValue('[aria-label="Goal"]') === got.goal;
+    await p.fill('[aria-label="Project name"]', "docs"); await p.keyboard.press("Enter"); got.back = await until(() => p.locator('.rail section[aria-label="docs"]').count());
     await p.context().close();
-    return [got.covers && got.named && /theirs\.md in the project already/.test(got.no) && got.files === "tides,mine" && got.told && got.kept && got.goal === "A handbook for a small boat." && !!got.back, JSON.stringify(got)];
+    return [got.covers && got.named && /theirs\.md in the project already/.test(got.no) && got.files === "tides,mine" && got.told && got.kept && got.goal === "A handbook for a small boat." && got.fits && got.fromPlan && !!got.back, JSON.stringify(got)];
   },
   // A saved setup lends its agents to a new project, or starts as saved, its command lines shown first. Where new
   // projects go is changed here, and a refusal says why and keeps what was typed.
