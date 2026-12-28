@@ -573,6 +573,7 @@ button.thing-of:hover b,button.thing-of:hover .path{color:var(--copper)}
 .touch .one>.row{padding-right:44px}
 .touch .mark{height:44px}
 .touch .adder :is(select,textarea){font-size:16px}
+.touch .sheet.adder{max-height:min(560px,100vh - 16px)}
 .touch .which{height:auto;min-height:44px}
 .touch .rail h2{padding-right:0}
 .touch .plan h2 button,.touch .unlock{min-height:44px}
@@ -588,6 +589,7 @@ button.thing-of:hover b,button.thing-of:hover .path{color:var(--copper)}
 .touch .tick input,.touch .radios input,.touch .sr{min-height:0}
 .touch .radios label{min-height:44px}
 .touch .box textarea{padding:12px 0}
+.box textarea::placeholder{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .touch .saved .top-line{flex-wrap:wrap}
 .touch .screen pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .touch .rule{white-space:pre;overflow:hidden}
@@ -646,11 +648,15 @@ button.thing-of:hover b,button.thing-of:hover .path{color:var(--copper)}
 .small .kind-tabs>[aria-expanded]{order:1;flex-basis:100%}
 
 /* A mod's pane: its frame fills it. The next version of a draft waits behind the one shown. */
+/* What it asks to send can be long: its words first, the buttons under them. */
+.ask:has(>.asked){flex-direction:column;gap:0}
 article:has(>.mod) .tools{margin-left:auto}
 /* Its settings stay in reach however narrow it is. */
 article:has(>.mod) .tools .tool{display:grid}
 /* Where the buttons leave no room for its name, they stand under it. On a phone there is one button, and room. */
 @container (max-width:400px){.app:not(.small) .pane header:has(.connect){flex-wrap:wrap;gap:0 var(--s2);height:auto;padding:0 var(--s2) var(--s1)}.app:not(.small) .pane header:has(.connect) h1{flex:1;line-height:40px}.app:not(.small) .pane header:has(.connect) .tools{flex:none;width:100%}}
+/* Buttons for a thumb take more room, so an iPad does that for every pane with several. With one more button, to connect, room beside it is not offered. */
+@container (max-width:340px){.touch:not(.small) .pane header:has(.tool:nth-child(3)){flex-wrap:wrap;gap:0 var(--s2);height:auto;padding:0 var(--s2) var(--s1)}.touch:not(.small) .pane header:has(.tool:nth-child(3)) h1{flex:1;line-height:44px}.touch:not(.small) .pane header:has(.tool:nth-child(3)) .tools{flex:none;flex-wrap:wrap;width:100%}.touch:not(.small) .pane .connect~[aria-label="Make room beside it"]{display:none}}
 .mod{position:relative;flex:1;min-height:0}
 .mod iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:var(--ground)}
 .mod .coming{visibility:hidden}
@@ -710,7 +716,8 @@ section:has(>.looks){margin-bottom:var(--s6)}
 [data-look=chat] .mini i:nth-child(3){display:none}
 [data-look=project] .mini{grid-template-columns:14px 2fr 1fr}
 .small .looks{grid-template-columns:repeat(2,minmax(0,1fr))}
-.small .one-mod .choice,.small .bar{flex-wrap:wrap}
+.small .one-mod .choice,.small .one-mod .acts,.small .bar{flex-wrap:wrap}
+.small .one-mod .choice .acts{flex:1 1 100%}
 
 .look-terminal .pane{box-shadow:none;border:1px solid var(--line2)}
 .look-terminal .many .pane.front{box-shadow:none;border-color:var(--dim)}

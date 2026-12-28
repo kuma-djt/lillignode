@@ -250,7 +250,7 @@ const thumbs = (page) => page.evaluate(() => [...document.querySelectorAll("butt
 const wide = (page) => page.evaluate(() => {
   // How far a button's words go into the room it keeps at its right edge.
   const words = (e) => { const all = document.createRange(); all.selectNodeContents(e); return all.getBoundingClientRect().right - e.getBoundingClientRect().right + parseFloat(getComputedStyle(e).paddingRight); };
-  const within = (e) => (e ? Math.min(e.getBoundingClientRect().right, within(e.matches(".sheet") ? e.closest(".home") : e.parentElement)) : innerWidth); return [document.documentElement, ...document.querySelectorAll("main .btn, main h1, main p")].filter((e) => e.checkVisibility() && !e.closest(".kind-tabs, .sr")).map((e) => [e, Math.round(e === document.documentElement ? e.scrollWidth - innerWidth : Math.max(e.getBoundingClientRect().right - within(e.parentElement), e.matches(".btn") ? words(e) : 0))]).filter(([, by]) => by > 0).map(([e, by]) => `${e.textContent.slice(0, 40)} by ${by}, `).join(""); });
+  const within = (e) => (e ? Math.min(e.getBoundingClientRect().right, within(e.matches(".sheet") ? e.closest(".home") : e.parentElement)) : innerWidth); return [document.documentElement, ...document.querySelectorAll("main .btn, main .switch, main h1, main p")].filter((e) => e.checkVisibility() && !e.closest(".kind-tabs, .sr")).map((e) => [e, Math.round(e === document.documentElement ? e.scrollWidth - innerWidth : Math.max(e.getBoundingClientRect().right - within(e.parentElement), e.matches(".btn") ? words(e) : 0))]).filter(([, by]) => by > 0).map(([e, by]) => `${e.textContent.slice(0, 40)} by ${by}, `).join(""); });
 const near = (a, b, by = 2) => Math.abs(a - b) <= by;
 // Takes the pane by its header and moves it over a point of the work area, given as parts of it.
 async function carry(page, across, down, steps = 12) {
@@ -733,13 +733,14 @@ const checks = {
   // At every width each pane's buttons are inside it, the plan keeps whole words, and the names left out of the list
   // are shown to be there. Set up with a skill open has one of them at a time where there is no room for both.
   async narrow() {
-    const got = {}, cut = (p) => p.evaluate(() => [...document.querySelectorAll(".pane header button, .pane header h1")].filter((b) => { const r = b.getBoundingClientRect(), q = b.closest(".pane").getBoundingClientRect(); return r.width < 8 || r.left < q.left || r.right > q.right; }).map((b) => (b.getAttribute("aria-label") || b.className || "a name") + " in " + b.closest(".pane").querySelector("h1").textContent));
-    for (const [width, height] of [[820, 1180], [1024, 640], [1280, 800], [1440, 900], [1920, 1080]]) {
-      const p = await open({ width, height }); await ready(p); const one = await cut(p);
+    const got = {}, cut = (p) => p.evaluate(() => [...document.querySelectorAll(".pane header button, .pane header h1")].filter((b) => !b.matches(".needs") || b.checkVisibility()).filter((b) => { const r = b.getBoundingClientRect(), q = b.closest(".pane").getBoundingClientRect(); return r.width < 8 || r.left < q.left || r.right > q.right; }).map((b) => (b.getAttribute("aria-label") || b.className || "a name") + " in " + b.closest(".pane").querySelector("h1").textContent));
+    // The iPad last: buttons for a thumb leave the least room for a name.
+    for (const [width, height, touch] of [[820, 1180], [1024, 640], [1280, 800], [1440, 900], [1920, 1080], [1080, 810, true]]) {
+      const p = await open({ width, height }, null, 2, touch && { hasTouch: true, isMobile: true }); await ready(p); const one = await cut(p);
       const many = async () => { for (const name of ["log", "checkout"]) { await p.locator('.pane.front [aria-label="Make room beside it"]').click(); await row(p, name).click(); await settled(p); } };
       await many();
       got[width] = [...one, ...await cut(p)];
-      if (width === 1280) await shot(p, "narrow-three");
+      if (width === 1280 || touch) await shot(p, "narrow-three" + (touch ? "-ipad" : ""));
       if (width === 820) {
         got.plan = await p.evaluate(() => [...document.querySelectorAll(".pane")].find((x) => x.querySelector("h1").textContent === "Plan").getBoundingClientRect().width);
         await shot(p, "narrow-tablet");
@@ -762,7 +763,7 @@ const checks = {
     const lost = (what) => p.locator(what).evaluateAll((l) => l.filter((e) => e.scrollWidth > e.clientWidth || e.getBoundingClientRect().right > innerWidth).map((e) => e.textContent)); got.path = await lost(".skill p.path");
     await p.locator(".skill").getByRole("button", { name: "Close" }).first().click(); await settled(p); await shot(p, "narrow-set-up"); got.seat = await lost(".seat .who-is, .seat .btn, .thing b");
     await p.click('[role=tab]:has-text("Other programs")'); got.unknown = await p.getByText("does not know where").count(); await p.context().close();
-    return [got.tab && !got.path.length && !got.seat.length && got.unknown === 1 && [820, 1024, 1280, 1440, 1920].every((w) => !got[w].length) && got.plan >= 250 && got.skill && got.numbers >= 4.5 && got.more, JSON.stringify(got)];
+    return [got.tab && !got.path.length && !got.seat.length && got.unknown === 1 && [820, 1024, 1280, 1440, 1920, 1080].every((w) => !got[w].length) && got.plan >= 250 && got.skill && got.numbers >= 4.5 && got.more, JSON.stringify(got)];
   },
   // The buttons under the agents stand one under the other, each sign in line with the agents'. Folded, only the signs
   // are left. Each says what it does beside it, inside the window, wherever the agents are.
@@ -1546,7 +1547,7 @@ const checks = {
   async builds() {
     const mod = (f) => at("state", "mods", "maker", f), ask = "Count the open orders";
     mkdirSync(at("state", "mods", "maker"), { recursive: true });
-    writeFileSync(mod("mod.json"), JSON.stringify({ name: "Maker", reads: ["agents"], asks: ["send", "keep", "pane", "helper"], connect: [{ id: "bank", name: "A bank", note: "Play money.", steps: [{ words: "Sign in there.", link: "https://example.com/keys", line: { "*": "tool add bank" } }, { words: "Ask for it.", ask: "Read {feeds}" }] }] }));
+    writeFileSync(mod("mod.json"), JSON.stringify({ name: "Maker", settings: [{ id: "size", name: "Size", options: [{ id: "s", name: "Small" }, { id: "l", name: "Large" }] }], reads: ["agents"], asks: ["send", "keep", "pane", "helper"], connect: [{ id: "bank", name: "A bank", note: "Play money.", steps: [{ words: "Sign in there.", link: "https://example.com/keys", line: { "*": "tool add bank" } }, { words: "Ask for it.", ask: "Read {feeds}" }] }] }));
     writeFileSync(mod("mod.js"), `const { on, el, send, keep, pane, helper, connect } = lillignode, said = el("p", { id: "said" }), now = el("p", { id: "now" }); let s;
       const lead = () => s.agents.find((a) => a.name === "planner").key, tell = (what) => (went) => { said.textContent += what + " " + went.outcome + "; "; };
       const does = { Send: () => { keep(s.front.id, { of: s.front.name }).then(tell("keep")); send(lead(), "${ask}").then(tell("send")); }, Pane: () => pane("one"), Helper: () => helper({ of: lead(), name: "sorter", instructions: "Sort them." }).then(tell("helper")), Connect: connect };
@@ -1582,9 +1583,11 @@ const checks = {
     out.words = await until(async () => (await p.locator(".message textarea").evaluateAll((l) => l.map((t) => t.value).join())).includes(at("state", "feeds"))); await p.locator(".message textarea").first().fill("");
     // On a phone a small pane is a screen of its own, Back leads to the mod, and the steps end in the agent's message box.
     const t = await openIn({ ...devices["iPhone 13"], deviceScaleFactor: 1 }), inPhone = t.frameLocator(".mod iframe"), back = t.locator('[aria-label="Back to your agents"]'), part = async () => (await now(inPhone).catch(() => ({ part: "?" }))).part || "";
-    await t.locator(".tabs button", { hasText: "Agents" }).click(); await t.getByRole("button", { name: "Mods" }).click(); await t.locator('[data-mod="maker"]').getByRole("button", { name: /^Show/ }).click(); await inPhone.locator("#now").waitFor(); await settled(t); await shot(t, "small-mod-maker"); out.phone = [await thumbs(t), await wide(t)].join(""); out.beside = await t.locator(".pane header:has(.connect)").evaluate((h) => h.querySelector("h1").getBoundingClientRect().bottom > h.querySelector(".connect").getBoundingClientRect().top);
+    await t.locator(".tabs button", { hasText: "Agents" }).click(); await t.getByRole("button", { name: "Mods" }).click(); const its = t.locator('[data-mod="maker"]'); await its.scrollIntoViewIfNeeded(); await settled(t); await shot(t, "small-mods-maker"); out.phone = [await thumbs(t), await wide(t)].join(""); await its.getByRole("button", { name: /^Show/ }).click(); await inPhone.locator("#now").waitFor(); await settled(t); await shot(t, "small-mod-maker"); out.phone += [await thumbs(t), await wide(t)].join(""); out.beside = await t.locator(".pane header:has(.connect)").evaluate((h) => h.querySelector("h1").getBoundingClientRect().bottom > h.querySelector(".connect").getBoundingClientRect().top);
     const tap = async (name) => { const b = await inPhone.getByRole("button", { name, exact: true }).boundingBox(); await t.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2); };
     out.small = await until(async () => { await tap("Pane"); return inPhone.locator("#now", { hasText: '"part":"one"' }).waitFor({ timeout: 1500 }).then(() => true, () => false); }); await back.click(); out.back = await until(async () => await part() === "");
+    // What it asks to send, with a yes and a no that are all there.
+    await tap("Send"); const sends = t.locator(".pane .ask"); await sends.waitFor(); await settled(t); await shot(t, "small-send"); out.phone += [await thumbs(t), await wide(t)].join(""); await sends.getByRole("button", { name: "No" }).click(); await sends.waitFor({ state: "detached" });
     await t.locator(".pane .connect").click(); await t.getByRole("heading", { name: "Connect Maker" }).waitFor(); await settled(t); await shot(t, "small-connect"); out.phone += [await thumbs(t), await wide(t)].join("");
     await t.getByRole("button", { name: /^Write it to/ }).click(); out.wrote = await until(async () => (await t.locator(".message textarea").inputValue().catch(() => "")).startsWith("Read ")); await t.locator(".message textarea").fill(""); await t.context().close();
     await p.click('.foot [aria-label="Mods"]'); await mine.locator("text=Take out").click(); await mine.waitFor({ state: "detached" }); out.gone = await until(async () => await p.locator(".mod iframe").count() === 0); await p.evaluate(() => localStorage.removeItem("lillignode.panes")); await p.context().close();
