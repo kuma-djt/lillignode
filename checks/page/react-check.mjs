@@ -1608,13 +1608,15 @@ const checks = {
     out.asked = await opens("Connect", steps); await settled(p); await shot(p, "mod-connect");
     // A line that is only there for Windows makes the steps fit there, and nowhere else.
     const pick = (name) => p.locator(".services label", { hasText: name }).click(), other = p.getByText("These steps are written for Another");
-    // The page is told which it runs on when it opens, so it opens again for each.
+    // The page asks once, as it opens, so it is opened again for each answer: on a real Windows machine it already has the first.
     const onWindows = async (is) => {
       await p.unroute("**/mods"); await p.route("**/mods", async (r) => { const got = await r.fetch(); await r.fulfill({ response: got, json: { ...await got.json(), windows: is } }); });
       await p.reload(); await ready(p); await big.locator("#now").waitFor(); await p.locator(".pane .connect").first().click(); await pick("A shop");
     };
     await onWindows(false); out.elsewhere = await until(() => other.isVisible());
-    await onWindows(true); out.windows = await until(async () => (await p.locator(".run-line code").allInnerTexts()).join() === "windows add") && !(await other.isVisible());
+    await onWindows(true);
+    out.windows = await until(async () => (await p.locator(".run-line code").allInnerTexts()).join() === "windows add") && !(await other.isVisible());
+    // Steps for a program that the lead does not run start with an agent that does.
     await p.unroute("**/mods"); await pick("A till"); out.fitting = await until(async () => (await p.locator(".run-line code").allInnerTexts()).join() === "codex add"); await pick("A bank");
     out.steps = await p.evaluate(() => [document.querySelector(".steps a").href, document.querySelector(".steps a").rel, document.querySelector(".run-line code").textContent].join(" ")); await leave();
     await p.locator(".pane .connect").click(); await leave(); await p.click('.foot [aria-label="Mods"]'); await mine.getByText("Connect", { exact: true }).click(); await leave();
@@ -1623,10 +1625,11 @@ const checks = {
     // On a phone a small pane is a screen of its own, Back leads to the mod, and the steps end in the agent's message box.
     const t = await openIn({ ...devices["iPhone 13"], deviceScaleFactor: 1 }), inPhone = t.frameLocator(".mod iframe"), back = t.locator('[aria-label="Back to your agents"]'), part = async () => (await now(inPhone).catch(() => ({ part: "?" }))).part || "";
     await t.locator(".tabs button", { hasText: "Agents" }).click(); await t.getByRole("button", { name: "Mods" }).click(); const its = t.locator('[data-mod="maker"]'); await its.scrollIntoViewIfNeeded(); await settled(t); await shot(t, "small-mods-maker"); out.phone = [await thumbs(t), await wide(t)].join(""); await its.getByRole("button", { name: /^Show/ }).click(); await inPhone.locator("#now").waitFor(); await settled(t); await shot(t, "small-mod-maker"); out.phone += [await thumbs(t), await wide(t)].join(""); out.beside = await t.locator(".pane header:has(.connect)").evaluate((h) => h.querySelector("h1").getBoundingClientRect().bottom > h.querySelector(".connect").getBoundingClientRect().top);
-    const tap = async (name) => { const b = await inPhone.getByRole("button", { name, exact: true }).boundingBox(); await t.touchscreen.tap(b.x + b.width / 2, b.y + b.height / 2); };
+    // A tap can go unheard while the frames change, so each is bounded and tried until it shows.
+    const tap = (name) => inPhone.getByRole("button", { name, exact: true }).tap({ timeout: 5000 }).catch(() => {});
     out.small = await until(async () => { await tap("Pane"); return inPhone.locator("#now", { hasText: '"part":"one"' }).waitFor({ timeout: 1500 }).then(() => true, () => false); }); await back.click(); out.back = await until(async () => await part() === "");
     // What it asks to send, with a yes and a no that are all there.
-    await tap("Send"); const sends = t.locator(".pane .ask"); await sends.waitFor(); await settled(t); await shot(t, "small-send"); out.phone += [await thumbs(t), await wide(t)].join(""); await sends.getByRole("button", { name: "No" }).click(); await sends.waitFor({ state: "detached" });
+    const sends = t.locator(".pane .ask"); await until(async () => { await tap("Send"); return sends.waitFor({ timeout: 1500 }).then(() => true, () => false); }); await settled(t); await shot(t, "small-send"); out.phone += [await thumbs(t), await wide(t)].join(""); await sends.getByRole("button", { name: "No" }).click(); await sends.waitFor({ state: "detached" });
     await t.locator(".pane .connect").click(); await t.getByRole("heading", { name: "Connect Maker" }).waitFor(); await t.locator(".services label", { hasText: "A bank" }).click(); await settled(t); await shot(t, "small-connect"); out.phone += [await thumbs(t), await wide(t)].join("");
     await t.getByRole("button", { name: /^Write it to/ }).click(); out.wrote = await until(async () => (await t.locator(".message textarea").inputValue().catch(() => "")).startsWith("Read ")); await t.locator(".message textarea").fill(""); await t.context().close();
     await p.click('.foot [aria-label="Mods"]'); await mine.locator("text=Take out").click(); await mine.waitFor({ state: "detached" }); out.gone = await until(async () => await p.locator(".mod iframe").count() === 0); await p.evaluate(() => localStorage.removeItem("lillignode.panes")); await p.context().close();
