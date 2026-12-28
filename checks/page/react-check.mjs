@@ -1049,6 +1049,20 @@ const checks = {
     await p.context().close();
     return [/file/.test(no) && typed === at("a-file") && kept === at("elsewhere") && lines.length === 2 && lines.every((l) => /standin\S* (echo|claude-trust)$/.test(l)) && both === 1 && back, JSON.stringify({ no, stopped, back, kept: kept === at("elsewhere"), lines: lines.length, both })];
   },
+  // "Use its agents" brings a saved crew to a new project with all it has: models, instructions, the lead, and who
+  // helps whom, though the lead's name is in use there and gets another.
+  async carries() {
+    const file = at("state", "teams.json"), was = readFileSync(file, "utf8"), one = (name, args, instructions, helper_of) => ({ name, command: "claude", kind: "claude-code", args, folder: at("work"), instructions, helper_of });
+    writeFileSync(file, JSON.stringify({ teams: [{ name: "Factory", lead: "planner", agents: [one("builder", ["--model", "sonnet"], "Build one part at a time.", "planner"), one("planner", ["--model", "opus"], "Plan the work."), one("checker", ["--model", "haiku"], "Try to break it.", "planner")] }] }));
+    const p = await open(), got = {}; await ready(p); await p.click('.rail [aria-label="Home"]');
+    await p.locator(".saved", { hasText: "Factory" }).getByRole("button", { name: "Use its agents" }).click(); got.named = await p.locator(".saved b", { hasText: "Factory" }).evaluate((e) => e.scrollWidth <= e.clientWidth); got.crew = await p.locator(".parts .part").allInnerTexts();
+    await p.locator('.parts [aria-label^="builder"]').click(); got.shows = await p.locator(".parts .sheet").innerText(); await settled(p); await shot(p, "carries"); await p.keyboard.press("Escape");
+    await p.fill(".maker textarea", "bird feeder"); await p.locator('.maker [type="submit"]:enabled').click(); await p.waitForSelector(".home", { state: "detached", timeout: 20000 });
+    const there = () => JSON.parse(readFileSync(at("state", "workspace.json"), "utf8")).agents.filter((a) => /bird-feeder$/.test(a.folder)).map((a) => [a.name, a.args.join(" "), a.helper_of || "", a.instructions].join("|")).sort().join("; ");
+    const all = "builder|--model sonnet|planner-2|Build one part at a time.; checker|--model haiku|planner-2|Try to break it.; planner-2|--model opus||Plan the work."; await until(() => there() === all); got.there = there();
+    writeFileSync(file, was); await p.context().close();
+    return [got.there === all && got.named && /Helps planner-2/.test(got.shows) && /Build one part at a time/.test(got.shows), JSON.stringify(got)];
+  },
   // Set up, from Home's list of agents: a program that is not here is installed only when asked, what it prints is
   // shown, and a check that does not find it says so. The answers are made up, so that nothing is installed.
   async install() {

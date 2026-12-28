@@ -99,11 +99,18 @@ export function firstCrew(teams, state) {
 export const keepCrew = (crew) => { try { localStorage.setItem(LAST_CREW, JSON.stringify(crew.map((m) => m.kind))); } catch { /* storage is off */ } };
 
 const plain = (label) => label.replace(/ \([^)]*\)$/, "");
-// A saved setup's agents, its lead first. A program Lillignode does not know goes by its file's name.
-export const savedCrew = (team) => team.agents.map((a) => { const { row, file } = runsOf(a.runs); return { name: plain(a.label), kind: row ? row.name : file }; }).sort((a, b) => (b.name === team.lead) - (a.name === team.lead));
+// A saved setup's agents, its lead first and its helpers last. A program Lillignode does not know goes by its file's name.
+export const savedCrew = (team) => team.agents.map((a, i) => { const { row, file } = runsOf(a.runs); return { name: plain(a.label), kind: row ? row.name : file, model: a.model || "", saved: i }; })
+  .sort((a, b) => (b.name === team.lead) - (a.name === team.lead) || !!team.agents[a.saved].helper_of - !!team.agents[b.saved].helper_of);
+// Those agents for a new project, each with all that is saved of it (`from`, `saved`). A name in use gets the next free one.
 export function crewFrom(team, state) {
   const taken = openNames(state);
-  return savedCrew(team).reduce((crew, m) => [...crew, taken.includes(m.name.toLowerCase()) ? member(m.kind, crew, state) : { id: ++made, ...m, model: "" }], []);
+  return savedCrew(team).reduce((crew, m) => [...crew, { ...member(m.kind, crew, state, m.name), ...(!taken.includes(m.name.toLowerCase()) && { name: m.name }), model: m.model, saved: m.saved, from: team }], []);
+}
+// What one of a crew brings from its saved setup: the agent it helps, as that one is called here, and what it is told first.
+export function brings(one, crew) {
+  const was = one.from && one.from.agents[one.saved], of = was && was.helper_of && crew[0] !== one && crew.find((m) => m.from === one.from && plain(one.from.agents[m.saved].label) === was.helper_of);
+  return { helps: of ? of.name : "", told: (was && was.instructions) || "" };
 }
 
 // Why these agents cannot start, or "". `own` holds the kinds that sign in on their own screen once started.

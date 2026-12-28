@@ -398,6 +398,13 @@ pub fn with_model(
     if !plain || !named_ok {
         return Err(format!("\"{model}\" is not a model name {kind_name} takes. Nothing was changed."));
     }
+    let mut out = without_model(args);
+    out.extend([flag.to_string(), model.to_string()]);
+    Ok(out)
+}
+
+/// The options an agent is started with, without the model they name.
+pub fn without_model(args: &[String]) -> Vec<String> {
     let mut out = Vec::new();
     let mut it = args.iter().peekable();
     while let Some(a) = it.next() {
@@ -414,8 +421,7 @@ pub fn with_model(
         }
         out.push(a.clone());
     }
-    out.extend([flag.to_string(), model.to_string()]);
-    Ok(out)
+    out
 }
 
 /// The models a program lists for its own sign-in, as (the id it takes, the
