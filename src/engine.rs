@@ -1166,8 +1166,21 @@ impl<B: AgentBackend> Engine<B> {
     /// What the person themselves asked in `words`: an agent's standing
     /// instructions go in front of its first message, and are left out.
     fn asked_in<'a>(&self, agent: AgentKey, words: &'a str) -> &'a str {
-        let told = self.instructed.iter().find(|t| t.0 == agent).and_then(|t| t.2.as_deref());
-        told.and_then(|t| words.strip_prefix(t)).unwrap_or(words).trim()
+        let last = self.instructed.iter().rev().find(|t| t.0 == agent);
+        // One given back still running has its whole first message there, the person's words too.
+        let told = last.filter(|t| !self.ws.gave_back(t.1)).and_then(|t| t.2.clone());
+        let told = told.or_else(|| self.ws.by_key(agent).and_then(|e| self.standing(e)));
+        told.and_then(|t| words.strip_prefix(t.as_str())).unwrap_or(words).trim()
+    }
+
+    /// The instructions a new conversation of `e` starts with: its project's,
+    /// then its own. A program Lillignode has no row for gets only its own: it
+    /// could be a shell, which would run the words.
+    fn standing(&self, e: &Entry) -> Option<String> {
+        let known = self.save_in.as_deref().filter(|_| !e.row().command.is_empty());
+        let project = known.and_then(|s| crate::projects::instructions(Some(s), &e.saved.folder));
+        let all: Vec<_> = project.into_iter().chain(e.instructions().map(str::to_string)).collect();
+        (!all.is_empty()).then(|| all.join("\n\n"))
     }
 
     /// The person's first words to a project are its goal, kept in the
@@ -4254,8 +4267,8 @@ impl<B: AgentBackend> Engine<B> {
         line_by_line: bool,
     ) -> Result<PageTyped, Refused> {
         let text_len = text.chars().count();
-        let words: String = text.chars().filter(|c| !c.is_control() || *c == '\n').collect();
-        let words: String = self.asked_in(agent, &words).chars().take(200).collect();
+        let asked = self.asked_in(agent, &text).chars();
+        let words: String = asked.filter(|c| !c.is_control() || *c == '\n').take(200).collect();
         // A waiting Enter is settled first, before this send touches the
         // box: one whose agent was typed into or started again is dropped
         // now, one that has settled is pressed now. Only what is left joins.
@@ -4781,10 +4794,8 @@ impl<B: AgentBackend> Engine<B> {
 
     /// An agent that has just started a new conversation gets its project's
     /// instructions and its own as its first message, before any first
-    /// message a saved setup gives it. A program Lillignode has no row for
-    /// gets only its own: it could be a shell, which would run the words.
-    /// One asked to continue a conversation has had them already, and is not
-    /// sent them again.
+    /// message a saved setup gives it (see [`Self::standing`]). One asked to
+    /// continue a conversation has had them already, and is not sent them again.
     fn tend_instructions(&mut self) {
         let mut due = Vec::new();
         for e in self.ws.entries() {
@@ -4799,10 +4810,7 @@ impl<B: AgentBackend> Engine<B> {
             } else if e.begun() {
                 None
             } else {
-                let known = self.save_in.as_deref().filter(|_| !e.row().command.is_empty());
-                let project = known.and_then(|s| crate::projects::instructions(Some(s), &e.saved.folder));
-                let all: Vec<_> = project.into_iter().chain(e.instructions().map(str::to_string)).collect();
-                (!all.is_empty()).then(|| all.join("\n\n"))
+                self.standing(e)
             };
             self.instructed.push((e.key(), id, words.clone()));
             if let Some(words) = words {
@@ -7355,6 +7363,7 @@ mod tests {
         e.settle();
         let said = typed(&sent);
         assert!(said.contains("Answer in French.") && said.contains("Build a recipe tracker"), "{said:?}");
+        assert_eq!(e.sent_from_page[&key(&e, 0)][0].0, "Build a recipe tracker", "the person's words alone");
 
         let (mut e, sent) = open(true, e.ws.to_saved());
         e.ws.handle(AgentEvent::Output(AgentId(1), b"\x1b[?2004h\x1b]7501;state=idle\x1b\\> ".to_vec()));
@@ -8961,9 +8970,11 @@ mod crew_tests {
     fn standing_instructions_are_not_the_goal() {
         let (mut e, _, root) = crew_of(&["a", "b"], Some(Bounds::default()));
         let (a, b, work) = (key_of(&e, "a"), key_of(&e, "b"), root.join("work"));
-        let told = "Look facts up. ".repeat(20).trim().to_string();
+        let told = "Look facts up.\t".repeat(20).trim().to_string();
         for (agent, id) in [(a, 1), (b, 2)] {
             e.instructed.retain(|t| t.0 != agent);
+            // It ran before, on older ones.
+            e.instructed.push((agent, AgentId(id + 10), Some("Look.".into())));
             e.instructed.push((agent, AgentId(id), Some(told.clone())));
         }
         let _ = e.type_from_page(b, told.clone(), vec![], false).unwrap();
