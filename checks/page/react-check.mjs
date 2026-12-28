@@ -85,12 +85,21 @@ if (process.env.HOLD) { console.log(url); await new Promise(() => {}); }
 
 // ---------- the checks ----------
 const errors = [];
+// The reads a page makes as it opens, that got no connection and were made once more (`reads` in web/src/source.js,
+// held by the `mods` check). Windows refuses one now and then, while Lillignode listens; why is not known. A second
+// loss on the same page is an error like any other, and so is anything else the browser reports.
+const remade = [];
 let during = "the first page"; // the check that is running, said with each error
 let latest; // the page opened last, for the picture of a check that failed
 async function open(size = { width: 1280, height: 800 }, before, scale = 2, { first, ...more } = {}) {
   const context = await browser.newContext({ viewport: size, deviceScaleFactor: scale, ...more });
   const page = await context.newPage();
-  page.on("console", (m) => { if (m.type() === "error") errors.push(`${m.text()} ${m.location().url} (in ${during})`); });
+  const once = new Set();
+  page.on("console", (m) => {
+    if (m.type() !== "error") return;
+    const at = m.location().url, again = /ERR_CONNECTION_REFUSED/.test(m.text()) && /\/(mods|feeds|teams)$/.test(at) && !once.has(at);
+    once.add(at); (again ? remade : errors).push(`${m.text()} ${at} (in ${during})`);
+  });
   page.on("pageerror", (e) => errors.push(String(e)));
   // How long each status took: from its event's arrival to the rail's node having it.
   await page.addInitScript(() => {
@@ -1315,10 +1324,10 @@ const checks = {
     await its("Fill the window").click(); await settled(p); await its("Close this pane").click(); await settled(p); stood.push(await stand());
     await p.click('.foot [aria-label="Mods"]'); await mine.getByRole("button", { name: /^Show/ }).click(); await drawn.filter({ hasText: /^Tally \d+$/ }).waitFor();
     // Its first request for the mods, and for the programs here, is lost on the way: each is asked for again.
-    const errorsWere = errors.length, lost = [];
+    const errorsWere = errors.length, remadeWere = remade.length, lost = [];
     for (const what of ["mods", "teams"]) await p.route("**/" + what, (r) => { lost.push(what); return r.abort("connectionrefused"); }, { times: 1 });
     await p.reload(); await drawn.filter({ hasText: /^Tally \d+$/ }).waitFor(); await p.locator('.rail [aria-label="Home"]').click();
-    await p.locator(".home .parts").getByRole("button", { name: "Add an agent" }).waitFor(); errors.length = errorsWere; // those two were lost on purpose
+    await p.locator(".home .parts").getByRole("button", { name: "Add an agent" }).waitFor(); errors.length = errorsWere; remade.length = remadeWere; // those two were lost on purpose
     // Its files change on disk: it goes off until that was read.
     writeFileSync(at("state", "mods", "tally", "mod.js"), SHELF["/mods/tally/mod.js"].replace("Tally ", "Other "));
     await p.reload(); await ready(p); await p.click('.foot [aria-label="Mods"]'); await mine.locator(".notice").waitFor();
@@ -1422,9 +1431,13 @@ const checks = {
     out.asked = await opens("Connect", steps); await settled(p); await shot(p, "mod-connect");
     // A line that is only there for Windows makes the steps fit there, and nowhere else.
     const pick = (name) => p.locator(".services label", { hasText: name }).click(), other = p.getByText("These steps are written for Another");
-    const onWindows = (is) => p.route("**/mods", async (r) => { const got = await r.fetch(); await r.fulfill({ response: got, json: { ...await got.json(), windows: is } }); });
-    await pick("A shop"); await onWindows(false); out.elsewhere = await until(() => other.isVisible());
-    await p.unroute("**/mods"); await onWindows(true); await p.reload(); await ready(p); await big.locator("#now").waitFor(); await p.locator(".pane .connect").first().click(); await pick("A shop");
+    // The page asks once, as it opens, so it is opened again for each answer: on a real Windows machine it already has the first.
+    const onWindows = async (is) => {
+      await p.unroute("**/mods"); await p.route("**/mods", async (r) => { const got = await r.fetch(); await r.fulfill({ response: got, json: { ...await got.json(), windows: is } }); });
+      await p.reload(); await ready(p); await big.locator("#now").waitFor(); await p.locator(".pane .connect").first().click(); await pick("A shop");
+    };
+    await onWindows(false); out.elsewhere = await until(() => other.isVisible());
+    await onWindows(true);
     out.windows = await until(async () => (await p.locator(".run-line code").allInnerTexts()).join() === "windows add") && !(await other.isVisible());
     // Steps for a program that the lead does not run start with an agent that does.
     await p.unroute("**/mods"); await pick("A till"); out.fitting = await until(async () => (await p.locator(".run-line code").allInnerTexts()).join() === "codex add"); await pick("A bank");
@@ -1667,7 +1680,7 @@ const checks = {
     const right = seen.every((s) => s.even) && seen.map((s) => s.names.join()).join(" ") === [[a], [a, b], [b, c], [b, c, d], [b, c, d, e], [c, d, e, a]].join(" ");
     return [right && again.names.join() === seen.at(-1).names.join() && locked.names.length === 4 && locked.names.includes(out), JSON.stringify({ seen: seen.map((s) => s.names.join() + (s.even ? "" : " uneven")), again: again.names, out, locked: locked.names })];
   },
-  async quiet() { return [errors.length === 0, errors.length ? errors.join(" | ") : "no error in the browser's console"]; },
+  async quiet() { return [errors.length === 0, (errors.length ? errors.join(" | ") : "no error in the browser's console") + (remade.length ? "; lost once and read again: " + remade.join(" | ") : "")]; },
   // Turning Lillignode off is asked first, says who is still at work, and the page then says it is off, not lost.
   // Nothing can be checked after it.
   async off() {

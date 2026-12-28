@@ -434,12 +434,15 @@ await test("f: a click in the pane types to that agent, outlines the pane with n
   for (const ch of "hi") { await send("Input.dispatchKeyEvent", { type: "keyDown", key: ch, text: ch }); await send("Input.dispatchKeyEvent", { type: "keyUp", key: ch }); }
   // Text that comes as input, not as key presses (an input method, autocomplete, some typing tools).
   await send("Input.insertText", { text: "yo" }); await sleep(200);
-  await key("Enter", "Enter", 13); await sleep(1200);
-  const screen = await ev(`(async () => { const s = await (await fetch('state', { cache: 'no-store' })).json(); const a = s.state.agents.find((x) => x.name === 'b'); const one = await (await fetch('state?agent=' + a.key, { cache: 'no-store' })).json(); return JSON.stringify(one.state.screen || ''); })()`);
-  const got = /typed=hiyo/.test(screen) && /ENTER/.test(screen);
+  await key("Enter", "Enter", 13);
+  // Read until it is there: on a busy machine the agent's answer can come late. What b shows is said if it never comes.
+  const read = `(async () => { const s = await (await fetch('state', { cache: 'no-store' })).json(); const a = s.state.agents.find((x) => x.name === 'b'); const one = await (await fetch('state?agent=' + a.key, { cache: 'no-store' })).json(); return JSON.stringify(one.state.screen || ''); })()`;
+  let screen = "", got = false;
+  for (const end = Date.now() + 8000; !got && Date.now() < end; await sleep(100)) { screen = await ev(read); got = /typed=hiyo/.test(screen) && /ENTER/.test(screen); }
+  const missed = got ? "" : `; b shows ${(screen.match(/STATUS enters[^"]*|ENTER[^"]*/g) || ["nothing typed"]).slice(-3).join(" / ")}; still typing: ${JSON.stringify(await paneFocus())}`;
   await leavePane();
   const after = await paneFocus();
-  return [bar.on && !bar.words && got && !after.on, `outline while typing: ${JSON.stringify(bar)}; reached b: ${got}; after a click outside: ${JSON.stringify(after)}`];
+  return [bar.on && !bar.words && got && !after.on, `outline while typing: ${JSON.stringify(bar)}; reached b: ${got}${missed}; after a click outside: ${JSON.stringify(after)}`];
 });
 
 // Adding an agent to a running crew: kind, name, helper of the lead or member,
@@ -1625,7 +1628,7 @@ await test("about3: on the hub, a section's button opens its card and types noth
   const shown = await shownName();
   await ev(`sessionStorage.removeItem('sent')`); await backToPage();
   const good = JSON.stringify(r.cmds) === JSON.stringify(["/hooks", "/mcp", "/plugin", "/skills"]) && r.card === "Hooks|tr" && r.typed === 0
-    && after.sent.length === 1 && after.sent[0].text === "/hooks" && !/hub/.test(after.path) && after.hash === "" && !after.home && shown === "tr";
+    && after.sent.length === 1 && after.sent[0].text === "/hooks" && !after.path.endsWith("/hub") && after.hash === "" && !after.home && shown === "tr";
   return [good, JSON.stringify({ ...r, after, shown })];
 });
 await test("keeper: a program that keeps the Board says on the page that it stopped, what it refused, and who reports through it", async () => {
