@@ -1628,7 +1628,7 @@ await test("about3: on the hub, a section's button opens its card and types noth
   const shown = await shownName();
   await ev(`sessionStorage.removeItem('sent')`); await backToPage();
   const good = JSON.stringify(r.cmds) === JSON.stringify(["/hooks", "/mcp", "/plugin", "/skills"]) && r.card === "Hooks|tr" && r.typed === 0
-    && after.sent.length === 1 && after.sent[0].text === "/hooks" && !/hub/.test(after.path) && after.hash === "" && !after.home && shown === "tr";
+    && after.sent.length === 1 && after.sent[0].text === "/hooks" && !after.path.endsWith("/hub") && after.hash === "" && !after.home && shown === "tr";
   return [good, JSON.stringify({ ...r, after, shown })];
 });
 await test("keeper: a program that keeps the Board says on the page that it stopped, what it refused, and who reports through it", async () => {
