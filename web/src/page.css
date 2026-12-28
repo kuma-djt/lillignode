@@ -649,8 +649,8 @@ button.thing-of:hover b,button.thing-of:hover .path{color:var(--copper)}
 article:has(>.mod) .tools{margin-left:auto}
 /* Its settings stay in reach however narrow it is. */
 article:has(>.mod) .tools .tool{display:grid}
-/* Where the buttons leave no room for its name, they stand under it. */
-@container (max-width:320px){.pane header:has(.connect){flex-wrap:wrap;gap:0 var(--s2);height:auto;padding:0 var(--s2) var(--s1)}.pane header:has(.connect) h1{flex:1;line-height:40px}.pane header:has(.connect) .tools{flex:none;width:100%}}
+/* Where the buttons leave no room for its name, they stand under it. On a phone there is one button, and room. */
+@container (max-width:400px){.app:not(.small) .pane header:has(.connect){flex-wrap:wrap;gap:0 var(--s2);height:auto;padding:0 var(--s2) var(--s1)}.app:not(.small) .pane header:has(.connect) h1{flex:1;line-height:40px}.app:not(.small) .pane header:has(.connect) .tools{flex:none;width:100%}}
 .mod{position:relative;flex:1;min-height:0}
 .mod iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:var(--ground)}
 .mod .coming{visibility:hidden}
