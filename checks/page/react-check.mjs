@@ -1356,16 +1356,16 @@ const checks = {
     await opens("Pane", p.locator(".mod iframe").nth(1)); await settled(p);
     await p.reload(); await ready(p); out.part = await until(async () => (await Promise.all([0, 1].map((i) => now(p.frameLocator(".mod iframe").nth(i)).catch(() => ({}))))).map((n) => n.part || "").sort().join() === ",one"); await settled(p); await shot(p, "mod-parts"); out.named = await p.locator(".pane:has(.connect) h1").evaluate((e) => e.scrollWidth <= e.clientWidth);
     await opens("Helper", p.locator(".adder:popover-open"));
-    out.helper = await p.locator(".adder:popover-open textarea").inputValue(); await p.keyboard.press("Escape"); out.left = await hears((t) => t.includes("helper refused"));
+    out.helper = await p.locator(".adder:popover-open textarea").inputValue(); const form = p.locator(".adder:popover-open"); await form.locator(":focus").waitFor(); await p.keyboard.press("Escape"); await form.waitFor({ state: "detached" }); out.left = await hears((t) => t.includes("helper refused"));
     // The steps to connect: from the mod, from its pane's top, from Mods and from Settings.
     const steps = p.getByRole("heading", { name: "Connect Maker" }), leave = async () => { await steps.waitFor(); await p.click("text=Done"); await steps.waitFor({ state: "detached" }); };
-    await opens("Connect", steps); await settled(p); await shot(p, "mod-connect");
+    out.asked = await opens("Connect", steps); await settled(p); await shot(p, "mod-connect");
     out.steps = await p.evaluate(() => [document.querySelector(".steps a").href, document.querySelector(".steps a").rel, document.querySelector(".run-line code").textContent].join(" ")); await leave();
     await p.locator(".pane .connect").click(); await leave(); await p.click('.foot [aria-label="Mods"]'); await mine.getByText("Connect", { exact: true }).click(); await leave();
     await p.click('.foot [aria-label="Settings"]'); await p.locator('[data-set="maker"]').getByText("Connect", { exact: true }).click(); await steps.waitFor(); await p.getByRole("button", { name: /^Write it to/ }).click();
     out.words = await until(async () => (await p.locator(".message textarea").evaluateAll((l) => l.map((t) => t.value).join())).includes(at("state", "feeds"))); await p.locator(".message textarea").first().fill("");
     await p.click('.foot [aria-label="Mods"]'); await mine.locator("text=Take out").click(); await mine.waitFor({ state: "detached" }); out.gone = await until(async () => await p.locator(".mod iframe").count() === 0); await p.evaluate(() => localStorage.removeItem("lillignode.panes")); await p.context().close();
-    return [out.alone && out.no && out.sent && out.kept && out.apart && out.part && out.named && out.helper === "Sort them." && out.left && out.steps === "https://example.com/keys noopener noreferrer tool add bank" && out.words && out.gone, JSON.stringify(out)];
+    return [out.alone && out.no && out.sent && out.kept && out.apart && out.part && out.named && out.helper === "Sort them." && out.left && out.asked && out.steps === "https://example.com/keys noopener noreferrer tool add bank" && out.words && out.gone, JSON.stringify(out)];
   },
   // A mod that tries every way out reaches nothing, learns nothing it was not shown, and can do nothing by itself.
   // The same tries from a page with no box do arrive, or the check could not fail.
