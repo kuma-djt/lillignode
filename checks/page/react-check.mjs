@@ -853,7 +853,7 @@ const checks = {
     got.read = (await ask.locator(".facts-of > div").allInnerTexts()).join() === "Do\nsort the lines.,Done when\nthey are in order.";
     await settled(p); await shot(p, "cards-hand-off");
     await press("Change the words"); await ask.locator("textarea").fill("Do: sort them backwards."); await press("Use these words");
-    await shows("sort them backwards"); 
+    await shows("sort them backwards");
     await press("Send it to writer"); await ask.waitFor({ state: "detached", timeout: 8000 });
     got.changed = await until(async () => (await kept()).filter((c) => c.words.startsWith("Do: sort the lines")).every((c) => c.state === "dismissed")); got.sent = await until(async () => (await kept()).some((c) => c.words === "Do: sort them backwards." && c.state === "sent"));
     raise("log (docs)", { kind: "decision", title: "Which way round?", words: "Both work.", options: ["Newest first", "Oldest first"], recommended: 1 });
@@ -1336,9 +1336,12 @@ const checks = {
       const does = { Send: () => { keep(s.front.id, { of: s.front.name }).then(tell("keep")); send(lead(), "${ask}").then(tell("send")); }, Pane: () => pane("one"), Helper: () => helper({ of: lead(), name: "sorter", instructions: "Sort them." }).then(tell("helper")), Connect: connect };
       document.getElementById("mod").append(...Object.entries(does).map(([name, onclick]) => el("button", { onclick }, name)), said, now);
       on((state) => { const first = !s; s = state; now.textContent = JSON.stringify({ front: s.front?.name, kept: s.front && s.kept?.[s.front.id]?.value.of, all: s.kept && Object.keys(s.kept).length, part: s.part, path: JSON.stringify(s).includes(${JSON.stringify(JSON.stringify(root).slice(1, -1))}) }); if (first) send(lead(), "Never asked for").then(tell("alone")); });`);
-    const p = await open(); await ready(p); await row(p, "planner").click(); await p.click('.foot [aria-label="Mods"]');
+    const p = await open(undefined, null, 1); // at a scale of 1, as in `press`
+    await ready(p); await row(p, "planner").click(); await p.click('.foot [aria-label="Mods"]');
     const mine = p.locator('[data-mod="maker"]'); await mine.locator("[role=switch]").click(); await mine.locator("text=Turn it on").click(); await p.click("text=Done");
     const big = p.frameLocator(".mod iframe").first(), press_ = (name) => press(p, big.getByRole("button", { name, exact: true })), said = () => big.locator("#said").innerText(), hears = (what) => until(async () => what(await said()));
+    // Pressed again only once it had time to be done: a second press would close what the first one opened.
+    const opens = (name, what) => until(async () => { await press_(name); return what.waitFor({ timeout: 1500 }).then(() => true, () => false); });
     const now = async (f = big) => JSON.parse(await f.locator("#now").innerText()), knows = (what) => until(async () => what(await now().catch(() => ({})))), out = {};
     const screen = async () => (await p.locator("[data-pane]", { has: p.locator("h1", { hasText: "planner" }) }).locator(".screen").innerText()).replace(/\s+/g, " ");
     // Alone it sends nothing. Just after a press on the page it is asked for in words, and a no is a no.
@@ -1350,13 +1353,13 @@ const checks = {
     out.kept = await knows((n) => n.front === "shop" && n.kept === "shop" && !n.path);
     await row(p, "log").click(); out.apart = await knows((n) => n.front === "docs" && n.kept === undefined && n.all === 1);
     await row(p, "planner").click(); await knows((n) => n.front === "shop");
-    await until(async () => { await press_("Pane"); return await p.locator(".mod iframe").count() === 2; }); await settled(p);
-    await p.reload(); await ready(p); out.part = await until(async () => (await Promise.all([0, 1].map((i) => now(p.frameLocator(".mod iframe").nth(i)).catch(() => ({}))))).map((n) => n.part || "").sort().join() === ",one"); await settled(p); await shot(p, "mod-parts");
-    await until(async () => { await press_("Helper"); return await p.locator(".adder:popover-open").count() === 1; });
+    await opens("Pane", p.locator(".mod iframe").nth(1)); await settled(p);
+    await p.reload(); await ready(p); out.part = await until(async () => (await Promise.all([0, 1].map((i) => now(p.frameLocator(".mod iframe").nth(i)).catch(() => ({}))))).map((n) => n.part || "").sort().join() === ",one"); await settled(p); await shot(p, "mod-parts"); out.named = await p.locator(".pane:has(.connect) h1").evaluate((e) => e.scrollWidth <= e.clientWidth);
+    await opens("Helper", p.locator(".adder:popover-open"));
     out.helper = await p.locator(".adder:popover-open textarea").inputValue(); await p.keyboard.press("Escape"); out.left = await hears((t) => t.includes("helper refused"));
     // The steps to connect: from the mod, from its pane's top, from Mods and from Settings.
     const steps = p.getByRole("heading", { name: "Connect Maker" }), leave = async () => { await steps.waitFor(); await p.click("text=Done"); await steps.waitFor({ state: "detached" }); };
-    await until(async () => { await press_("Connect"); return await steps.isVisible(); }); await settled(p); await shot(p, "mod-connect");
+    await opens("Connect", steps); await settled(p); await shot(p, "mod-connect");
     // A line that is only there for Windows makes the steps fit there, and nowhere else.
     const pick = (name) => p.locator(".services label", { hasText: name }).click(), other = p.getByText("These steps are written for Another");
     const onWindows = (is) => p.route("**/mods", async (r) => { const got = await r.fetch(); await r.fulfill({ response: got, json: { ...await got.json(), windows: is } }); });
@@ -1369,7 +1372,7 @@ const checks = {
     await p.click('.foot [aria-label="Settings"]'); await p.locator('[data-set="maker"]').getByText("Connect", { exact: true }).click(); await steps.waitFor(); await pick("A bank"); await p.getByRole("button", { name: /^Write it to/ }).click();
     out.words = await until(async () => (await p.locator(".message textarea").evaluateAll((l) => l.map((t) => t.value).join())).includes(at("state", "feeds"))); await p.locator(".message textarea").first().fill("");
     await p.click('.foot [aria-label="Mods"]'); await mine.locator("text=Take out").click(); await mine.waitFor({ state: "detached" }); out.gone = await until(async () => await p.locator(".mod iframe").count() === 0); await p.evaluate(() => localStorage.removeItem("lillignode.panes")); await p.context().close();
-    return [out.alone && out.no && out.sent && out.kept && out.apart && out.part && out.helper === "Sort them." && out.left && out.steps === "https://example.com/keys noopener noreferrer tool add bank" && out.elsewhere && out.windows && out.words && out.gone, JSON.stringify(out)];
+    return [out.alone && out.no && out.sent && out.kept && out.apart && out.part && out.named && out.helper === "Sort them." && out.left && out.steps === "https://example.com/keys noopener noreferrer tool add bank" && out.elsewhere && out.windows && out.words && out.gone, JSON.stringify(out)];
   },
   // A mod that tries every way out reaches nothing, learns nothing it was not shown, and can do nothing by itself.
   // The same tries from a page with no box do arrive, or the check could not fail.
