@@ -118,6 +118,9 @@ if (!browserPath) { console.log("No Edge or Chrome found."); holder.stdin.end();
 const profile = join(ROOT, "browser");
 const debugPort = await freePort();
 const browser = spawn(browserPath, ["--headless=new", `--remote-debugging-port=${debugPort}`, `--user-data-dir=${profile}`, "--no-first-run", "--no-default-browser-check", "--disable-extensions", "--disable-gpu",
+  // On Windows Chrome picks its own ports at random, now and then one Windows will not give, and that request is lost
+  // (microsoft/playwright#43605, which the React page's check has from Playwright).
+  "--disable-features=TcpPortRandomizationWin",
   // GitHub's Linux machines cannot give Chrome its sandbox; only there.
   ...(process.env.CI && process.platform === "linux" ? ["--no-sandbox"] : []), "about:blank"], { stdio: "ignore" });
 let ws, nextId = 0; const pending = new Map();
@@ -128,8 +131,8 @@ for (let i = 0; i < 300 && !target; i++) { try { target = (await (await fetch(`h
 ws = new WebSocket(target.webSocketDebuggerUrl);
 await new Promise((d, f) => ((ws.onopen = d), (ws.onerror = f)));
 // An error the page throws is printed as it happens: a check that fails for it then says why.
-ws.onmessage = (e) => { const m = JSON.parse(e.data); if (heard && m.method === "Runtime.consoleAPICalled") heard.push("  PAGE " + m.params.type + "  " + m.params.args.map((a) => a.value !== undefined ? String(a.value) : a.description || a.type).join(" ")); if (m.method === "Runtime.exceptionThrown") { const d = m.params.exceptionDetails; console.log("  PAGE ERROR  " + ((d.exception && d.exception.description) || d.text).split("\n").slice(0, 3).join(" | ") + " at " + d.lineNumber + ":" + d.columnNumber); } if (m.id && pending.has(m.id)) { const p = pending.get(m.id); pending.delete(m.id); m.error ? p.f(new Error(JSON.stringify(m.error))) : p.d(m.result); } };
-await send("Page.enable"); await send("Runtime.enable");
+ws.onmessage = (e) => { const m = JSON.parse(e.data); if (heard && m.method === "Log.entryAdded" && /net::ERR_/.test(m.params.entry.text)) heard.push("  LOST  " + m.params.entry.text + " " + (m.params.entry.url || "")); if (heard && m.method === "Runtime.consoleAPICalled") heard.push("  PAGE " + m.params.type + "  " + m.params.args.map((a) => a.value !== undefined ? String(a.value) : a.description || a.type).join(" ")); if (m.method === "Runtime.exceptionThrown") { const d = m.params.exceptionDetails; console.log("  PAGE ERROR  " + ((d.exception && d.exception.description) || d.text).split("\n").slice(0, 3).join(" | ") + " at " + d.lineNumber + ":" + d.columnNumber); } if (m.id && pending.has(m.id)) { const p = pending.get(m.id); pending.delete(m.id); m.error ? p.f(new Error(JSON.stringify(m.error))) : p.d(m.result); } };
+await send("Page.enable"); await send("Runtime.enable"); await send("Log.enable");
 // LG_SLOW=4 runs the page as on a machine four times slower: how a check that fails only on a slow one is seen here.
 if (process.env.LG_SLOW) await send("Emulation.setCPUThrottlingRate", { rate: Number(process.env.LG_SLOW) });
 await send("Emulation.setDeviceMetricsOverride", { width: 1400, height: 900, deviceScaleFactor: 1, mobile: false });
@@ -182,6 +185,8 @@ const test = async (name, fn) => {
     await picture(name.split(":")[0] + ".png");
   }
   catch (e) { results.push([false, name, String(e)]); console.log("  FAIL  " + name + "  (" + (e && e.stack || e) + ")"); }
+  // A request that never arrived is said beside the failure it may explain.
+  if (results.at(-1)[0] === false) for (const line of heard.filter((l) => l.startsWith("  LOST"))) say(line);
   if (results.at(-1)[0] === false) keepFailure(name, heard, said.slice(printed), Date.now() - began);
   heard = null;
 };
