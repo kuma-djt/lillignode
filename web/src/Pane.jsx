@@ -64,6 +64,15 @@ export const Tool = ({ label, d, onClick }) => (
   </button>
 );
 
+// The buttons that size and place a pane, an agent's or a mod's, by the pane's own number.
+export const Places = ({ pane, many, canSplit, canClose, does }) => (
+  <>
+    {canSplit && <Tool label="Make room beside it" d="M2 3h12v10H2zM8 3v10" onClick={() => does.room(pane)} />}
+    {many && <Tool label="Fill the window" d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13 3 9 7M3 13l4-4" onClick={() => does.fill(pane)} />}
+    {canClose && <Tool label="Close this pane" d="M4 4l8 8M12 4l-8 8" onClick={() => does.close(pane)} />}
+  </>
+);
+
 // One agent: who it is and how it stands, its screen, its question, and a message to it.
 export const Pane = memo(({ agent, cards, canHand, told, back, screen, canType, source, teams, readTeams, setUp, handle, pane, many, canClose, canSplit, does }) => {
   const [busy, setBusy] = useState(false);
@@ -101,9 +110,7 @@ export const Pane = memo(({ agent, cards, canHand, told, back, screen, canType, 
         {runs && <button type="button" className="quiet model" title={perUse ? "Signed in with a key: every turn is charged, not covered by a plan" : "Its model, skills and tools"} onClick={() => setUp(agent.kind_name)}>{runs}</button>}
         <span className="tools">
           {canType && <Tool label={"Edit " + agent.name} d="M10.5 3l2.5 2.5L5.5 13H3v-2.5z" onClick={() => setEditing(!editing)} />}
-          {canSplit && <Tool label="Make room beside it" d="M2 3h12v10H2zM8 3v10" onClick={() => does.room(pane)} />}
-          {many && <Tool label="Fill the window" d="M9.5 2.5h4v4M6.5 13.5h-4v-4M13 3 9 7M3 13l4-4" onClick={() => does.fill(pane)} />}
-          {canClose && <Tool label="Close this pane" d="M4 4l8 8M12 4l-8 8" onClick={() => does.close(pane)} />}
+          <Places pane={pane} many={many} canSplit={canSplit} canClose={canClose} does={does} />
         </span>
       </header>
       <Screen screen={screen} name={agent.name} type={canType && agent.running ? type : null} say={say} />

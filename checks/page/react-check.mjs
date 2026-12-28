@@ -1246,6 +1246,14 @@ const checks = {
     await mine.locator("[role=switch]").click(); const notice = await mine.locator(".notice li").allInnerTexts(); await settled(p); await shot(p, "mods-notice");
     await mine.locator("text=Turn it on").click(); await p.click("text=Done");
     const drawn = p.frameLocator(".mod iframe").locator("#mod"); await drawn.filter({ hasText: /^Tally \d+$/ }).waitFor(); await settled(p); await shot(p, "mods-on");
+    // Its pane is sized and placed like an agent's. It can fill the window, and then an agent chosen from the list opens
+    // beside it, and closing it brings an agent back.
+    const stand = () => p.evaluate(() => [...document.querySelectorAll("[data-pane]")].filter((e) => e.querySelector(".mod, .screen")).map((e) => (e.querySelector(".mod") ? "mod" : "agent")).sort().join()), its = (label) => p.locator("[data-pane]", { has: p.locator(".mod") }).locator(`[aria-label="${label}"]`), stood = [await stand()];
+    await its("Make room beside it").click(); await settled(p); stood.push(await p.locator(".room").count()); await p.click("text=Close this room"); await settled(p);
+    await its("Fill the window").click(); await settled(p); stood.push(await stand(), await p.locator("[data-pane]").count()); await shot(p, "mods-fill");
+    await p.locator(".rail .row").first().click(); await settled(p); stood.push(await stand());
+    await its("Fill the window").click(); await settled(p); await its("Close this pane").click(); await settled(p); stood.push(await stand());
+    await p.click('.foot [aria-label="Mods"]'); await mine.getByRole("button", { name: /^Show/ }).click(); await drawn.filter({ hasText: /^Tally \d+$/ }).waitFor();
     // Its first request for the mods, and for the programs here, is lost on the way: each is asked for again.
     const errorsWere = errors.length, lost = [];
     for (const what of ["mods", "teams"]) await p.route("**/" + what, (r) => { lost.push(what); return r.abort("connectionrefused"); }, { times: 1 });
@@ -1262,7 +1270,7 @@ const checks = {
     const typed = [await cli("list"), await cli("get", "tally"), await cli("get", "../out"), await cli("get", "nothing")], got = existsSync(at("state", "mods", "tally", "mod.js")); rmSync(at("state", "mods", "tally"), { recursive: true });
     const aside = existsSync(at("state", "mods", "removed", "tally-1", "mod.js"));
     await p.context().close();
-    return [before === 0 && offered.join() === "Tally" && arrived === "false" && panes === 0 && notice.length === 1 && /^See your agents/.test(notice[0]) && /changed since/.test(changed[0]) && changed[1] === 0 && lost.length === 2 && aside && got && typed[0] === "tally: Counts your agents." && /turned off/.test(typed[1]) && typed.slice(2).every((t) => t.startsWith("refused")), JSON.stringify({ typed, before, offered, arrived, notice, changed, aside })];
+    return [before === 0 && offered.join() === "Tally" && arrived === "false" && panes === 0 && notice.length === 1 && /^See your agents/.test(notice[0]) && /changed since/.test(changed[0]) && changed[1] === 0 && lost.length === 2 && stood.join() === "agent,mod,1,mod,1,agent,mod,agent" && aside && got && typed[0] === "tally: Counts your agents." && /turned off/.test(typed[1]) && typed.slice(2).every((t) => t.startsWith("refused")), JSON.stringify({ stood, typed, before, offered, arrived, notice, changed, aside })];
   },
   // Each look that comes with the page changes how it is drawn and which panes are there. The one before, and its
   // panes, come back; a locked layout keeps its panes in any look.

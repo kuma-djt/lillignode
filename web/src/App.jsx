@@ -5,14 +5,14 @@ import { MayStart } from "./Card.jsx";
 import { still, time } from "./feel.js";
 import { fresh, Home } from "./Home.jsx";
 import { member, withNames } from "./home.js";
-import { added, agentPanes, boxes, close, half, held, idOf, inOrder, isAgent, isMod, isProject, keepLayout, LEAST, leaves, makeRoom, MOST, MOST_PANES, movedTo, PLAN, projectId, projectIn, put, readLayout, renamed, setShare, showIn, sideAt, SIDES, withPane, withPlan } from "./layout.js";
+import { added, agentPanes, boxes, half, held, idOf, inOrder, isAgent, isMod, isProject, keepLayout, LEAST, leaves, makeRoom, MOST, MOST_PANES, movedTo, PLAN, projectId, projectIn, put, readLayout, renamed, setShare, showIn, sideAt, SIDES, withPane, withPlan, without } from "./layout.js";
 import { LOOK, lookBy } from "./looks.js";
 import { draftFor } from "./Message.jsx";
 import { Mod } from "./Mod.jsx";
 import { Mods, Notice } from "./Mods.jsx";
 import { lookOf, paneOf, settle, wantsFeeds } from "./mods.js";
 import { tell } from "./notify.js";
-import { Pane, Tool } from "./Pane.jsx";
+import { Pane, Places, Tool } from "./Pane.jsx";
 import { Plan } from "./Plan.jsx";
 import { Project } from "./Project.jsx";
 import { needing, progress, waiting } from "./progress.js";
@@ -216,8 +216,11 @@ export function App({ source }) {
     setOver(null);
     const { tree: t, at: pane } = now.current, has = held(t, { agent: id }), room = isNew && held(t, { agent: null });
     if (has) return setFront(has.pane);
-    // With the plan or a mod in front, the first agent's pane is used. There always is one. A new agent takes free room.
-    const front = room ? room.pane : isAgent(held(t, { pane }).agent) ? pane : agentPanes(t)[0].pane;
+    // With the plan or a mod in front, the first agent's pane is used, and where a mod fills the window, a new one
+    // beside it. A new agent takes free room.
+    const first = agentPanes(t)[0];
+    if (!first) { const made = added(t, id); setFront(made.pane); return change({ tree: made.tree }); }
+    const front = room ? room.pane : isAgent(held(t, { pane }).agent) ? pane : first.pane;
     // With none, a new agent opens beside the one in front, where both have the room to be read.
     const wide = isNew && !room && !now.current.layout.locked && !PHONE.matches && agentPanes(t).length < MOST_PANES && els.current.get(front)?.offsetWidth >= 2 * COMFORT;
     const { tree: made, pane: into } = wide ? makeRoom(t, front, "right") : { tree: t, pane: front };
@@ -356,7 +359,7 @@ export function App({ source }) {
     // To its right, or under it where two beside each other would be too narrow.
     room: (pane) => { const made = makeRoom(now.current.tree, pane, els.current.get(pane).offsetWidth < 2 * LEAST_WIDE ? "bottom" : "right"); setFront(made.pane); change({ tree: made.tree }); },
     fill: (pane) => change({ tree: leaves(now.current.tree).find((l) => l.pane === pane) }),
-    close: (pane) => change({ tree: close(now.current.tree, pane) }),
+    close: (pane) => change({ tree: without(now.current.tree, pane) }),
   }), [change]);
   const share = (path, s, done) => {
     const next = { ...layout, tree: setShare(tree, path, s) };
@@ -455,7 +458,7 @@ export function App({ source }) {
       onDragCancel: () => "Nothing was moved.",
     },
   };
-  const many = panes.length > 1, taken = drag && drag.agent && byId.get(drag.agent), project = drag && drag.project && agents.find((a) => a.folder_path === drag.project);
+  const many = panes.length > 1, canSplit = !layout.locked && (agentPanes(tree).length < MOST_PANES || panes.some((p) => p.agent === null)), taken = drag && drag.agent && byId.get(drag.agent), project = drag && drag.project && agents.find((a) => a.folder_path === drag.project);
 
   return (
     <MayStart value={!teams || !!teams.starting}>
@@ -499,7 +502,7 @@ export function App({ source }) {
                   <Held key={pane} pane={pane} box={box} front={pane === at.pane} keep={keep} focus={focus} locked={layout.locked}>
                     {(handle) => <Mod key={mod.id} mod={mod} box={mods.box} state={state} cards={cards.current} plan={steps} feeds={feeds} look={look} handle={handle} does={modDoes} heard={mods.heard}
                       allow={mod.waits && <Notice news mod={mod} yes={() => mods.act({ action: "on", id: mod.id, check: mod.saved })} no={() => mods.act({ action: "off", id: mod.id })} />}
-                      tools={<>{(mod.settings.length > 0 || mod.guide) && <Tool label={"Settings of " + mod.name} d="M2 5h7M13 5h1M9 5a2 2 0 1 0 4 0a2 2 0 1 0-4 0M2 11h1M7 11h7M3 11a2 2 0 1 0 4 0a2 2 0 1 0-4 0" onClick={() => settings(mod.id)} />}{!layout.locked && <Tool label={"Close " + mod.name} d="M4 4l8 8M12 4l-8 8" onClick={() => does.close(pane)} />}</>} />}
+                      tools={<>{(mod.settings.length > 0 || mod.guide) && <Tool label={"Settings of " + mod.name} d="M2 5h7M13 5h1M9 5a2 2 0 1 0 4 0a2 2 0 1 0-4 0M2 11h1M7 11h7M3 11a2 2 0 1 0 4 0a2 2 0 1 0-4 0" onClick={() => settings(mod.id)} />}<Places pane={pane} many={many && !layout.locked} canSplit={canSplit} canClose={!layout.locked} does={does} /></>} />}
                   </Held>
                 );
               }
@@ -514,7 +517,7 @@ export function App({ source }) {
               return (
                 <Held key={pane} pane={pane} box={box} front={pane === at.pane} keep={keep} focus={focus} locked={layout.locked}>
                   {(handle) => <Pane key={agent.key} agent={agent} cards={cards.current[agent.key]} canHand={!!(state.handoffs && state.handoffs.token) && lostAt === null} told={told[agent.key]} back={back === agent.key} screen={screens[agent.key]} canType={!!state.typing && lostAt === null} source={source} teams={teams} readTeams={readTeams} setUp={setUp} handle={handle}
-                    pane={pane} many={many && !layout.locked} canClose={!layout.locked && agentPanes(tree).length > 1} canSplit={!layout.locked && (agentPanes(tree).length < MOST_PANES || panes.some((p) => p.agent === null))} does={does} />}
+                    pane={pane} many={many && !layout.locked} canClose={!layout.locked && agentPanes(tree).length > 1} canSplit={canSplit} does={does} />}
                 </Held>
               );
             })}
