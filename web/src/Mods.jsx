@@ -19,7 +19,7 @@ export function Notice({ mod, yes, no, news }) {
 }
 
 // Every mod here, a way to have an agent make one, and the ones to get.
-export const Mods = memo(({ source, state, lost, mods, go, close, show, settings, look: worn, wear }) => {
+export const Mods = memo(({ source, state, lost, mods, go, close, show, settings, connect, look: worn, wear }) => {
   const { list, act, read } = mods;
   const [asked, setAsked] = useState(null), [said, setSaid] = useState(""), [shelf, setShelf] = useState(null), [busy, setBusy] = useState("");
   useEffect(() => { read(); }, [read]);
@@ -62,6 +62,7 @@ export const Mods = memo(({ source, state, lost, mods, go, close, show, settings
                     <div><b>{m.name || m.id}</b><p className="quiet">{[m.draft && "Draft", m.about].filter(Boolean).join(": ")}</p>{m.problem && <p>{m.problem}</p>}</div>
                     <div className="acts">
                       {m.on && m.pane && <button type="button" className="btn qui" onClick={() => show(m.id)}>Show</button>}
+                      {m.connect.length > 0 && !m.problem && <button type="button" className="btn sec" onClick={() => connect(m)}>Connect</button>}
                       {(m.guide || m.settings.length > 0) && <button type="button" className="btn qui" onClick={() => settings(m.id, m.guide && !m.on)}>{m.guide && !m.on ? "Guide" : "Settings"}</button>}
                       {m.draft && <button type="button" className="btn qui" disabled={!!busy || !!m.problem} onClick={() => does({ action: "keep", id: m.id })}>Keep it</button>}
                       <button type="button" className="btn qui" disabled={!!busy} onClick={() => does({ action: "remove", id: m.id })}>Take out</button>

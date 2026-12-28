@@ -7,17 +7,19 @@ const FEEDS_READ_EVERY = 2000;
 
 // The feeds of the mods that are on, read again and again while one of them has any: {folder, feeds, problem}, or
 // null before the first read. While Lillignode does not answer it stays as it was; each feed says how old it is.
+// What the mods keep comes with it, and is kept with `store`, given beside it.
 export function useFeeds(source, wanted) {
-  const [got, setGot] = useState(null);
+  const [got, setGot] = useState(null), changes = useRef(0);
+  // One that was asked for before a change was kept may not know of it, so it is left out.
+  const read = useCallback(async () => { const n = changes.current, now = await source.feeds(); if (now.feeds && n === changes.current) setGot((was) => kept(was, now)); }, [source]);
+  const store = useCallback(async (what) => { changes.current++; const done = await source.mod({ action: "store", ...what }); changes.current++; await read(); return done; }, [source, read]);
   useEffect(() => {
     if (!wanted) return undefined;
-    let mine = true;
-    const read = async () => { const now = await source.feeds(); if (mine && now.feeds) setGot((was) => kept(was, now)); };
     read();
     const timer = setInterval(() => { if (!document.hidden) read(); }, FEEDS_READ_EVERY);
-    return () => { mine = false; clearInterval(timer); };
-  }, [source, wanted]);
-  return wanted ? got : null;
+    return () => clearInterval(timer);
+  }, [read, wanted]);
+  return [wanted ? got : null, store];
 }
 
 // The mods, read when the page opens, when one is changed, and again and again while a draft is being written.
@@ -56,5 +58,5 @@ export function useMods(source, ready) {
   }, [list, broken, source]);
 
   const act = useCallback(async (what) => { const answer = await source.mod(what); await read(); return answer; }, [source, read]);
-  return useMemo(() => ({ list, broken, box: got && got.box, folder: got && got.folder, problem: got && got.problem, read, act, heard }), [list, broken, got, read, act, heard]);
+  return useMemo(() => ({ list, broken, box: got && got.box, folder: got && got.folder, windows: !!(got && got.windows), problem: got && got.problem, read, act, heard }), [list, broken, got, read, act, heard]);
 }

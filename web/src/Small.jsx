@@ -1,10 +1,10 @@
-import { useCallback, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Adder } from "./Adder.jsx";
 import { asks, Card, MayStart, useHand } from "./Card.jsx";
 import { withNames } from "./home.js";
 import { inOrder, keepLayout, readLayout } from "./layout.js";
 import { lookBy } from "./looks.js";
-import { Bars, freshHome, HOME, ModPane, MODS, Over, projectOf, SETTINGS, settingsOf, setupOf, useCards, useLook, useNames, useOff, useStarts, useUnsent } from "./Over.jsx";
+import { Bars, freshHome, HOME, ModPane, MODS, Over, projectOf, SETTINGS, settingsOf, setupOf, useCards, useLook, useModWork, useNames, useOff, useStarts, useUnsent } from "./Over.jsx";
 import { Pane, Question } from "./Pane.jsx";
 import { Plan } from "./Plan.jsx";
 import { allWaiting, forYou, progress } from "./progress.js";
@@ -97,7 +97,12 @@ export function Small({ source }) {
   const wear = useCallback((look) => { keepLayout({ ...readLayout().layout, look }); setWorn(look); }, []);
   const modsOn = useMemo(() => mods.list.filter((m) => m.on), [mods.list]), look = useLook(own, modsOn);
   const mod = tab === "agents" && chosen && modsOn.find((m) => m.pane && m.id === chosen.mod);
-  const showMod = useCallback((id) => { setOver(null); choose({ mod: id }); setTab("agents"); }, []);
+  // A small pane of a mod (`part`) is a screen of its own here, and Back leads to the mod.
+  const showMod = useCallback((id, part) => { setOver(null); choose({ mod: id, part }); setTab("agents"); }, []), showPart = useCallback((id, part) => { showMod(id, part); return ""; }, [showMod]);
+  const work = useModWork({ source, modsOn, show, showPart, setOver, add: starts.add, setUp });
+  // The project a mod works for: the one of the agent that was open last.
+  const lastIn = useRef(null); if (agent) lastIn.current = agent.folder_path;
+  const worked = agents.find((a) => a.folder_path === lastIn.current) || agents[0], front = worked ? { folder: worked.folder_path, name: worked.folder } : null;
   // Which projects are folded in the plan is kept with the panes too.
   const [shut, setShut] = useState(() => readLayout().layout.planShut || {});
   const close = useCallback((path, off) => { const { layout } = readLayout(), planShut = { ...layout.planShut, [path]: off }; keepLayout({ ...layout, planShut }); setShut(planShut); }, []);
@@ -113,7 +118,7 @@ export function Small({ source }) {
           {state && !agent && !mod && <header className="top-bar"><button type="button" className="mark" aria-label="Home" onClick={() => setOver(HOME)}><Drawn className="logo" svg={MARK} />Lillignode</button><button type="button" className="btn sec" onClick={() => setOver(freshHome())}>New project</button></header>}
           {!state ? <p className="quiet page">Reading your workspace.</p>
             : agent ? <article className="pane"><Pane key={key} agent={agent} cards={cards[key]} canHand={hears} told={told[key]} wordsBack={unsent.back === key} setUp={setUp} screen={screens[key]} canType={!!state.typing && !lost} source={source} teams={teams} readTeams={readTeams} back={() => choose(null)} /></article>
-              : mod ? <article className="pane"><ModPane key={mod.id} mod={mod} mods={mods} state={state} cards={cards} plan={steps} look={look} show={show} settings={(id) => setOver(settingsOf(id))} source={source} back={() => choose(null)} /></article>
+              : mod ? <article className="pane"><ModPane key={mod.id + ":" + (chosen.part || "")} mod={mod} part={chosen.part} front={front} mods={mods} work={work} state={state} cards={cards} plan={steps} look={look} settings={(id) => setOver(settingsOf(id))} back={() => choose(chosen.part ? { mod: mod.id } : null)} /></article>
                 : tab === "agents" ? <Agents agents={agents} cards={cards} show={show} setOver={setOver} source={source} add={starts.add} setUp={setUp} />
                 : tab === "plan" ? <article className="pane"><Plan state={state} agents={agents} plan={steps} hidden={NOWHERE} shut={shut} close={close} beside={NONE} choose={show} openProject={openProject} hand={source.hand} lost={lost} /></article>
                   : <Waiting list={list} source={source} state={state} lost={lost} show={show} />}

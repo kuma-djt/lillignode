@@ -564,7 +564,7 @@ const FOR_INFORMATION: &str = "[From Lillignode, for your information; this note
 /// Set between Lillignode's held notes and the person's message, so a note
 /// cannot be read as covering what the person asks.
 const PERSON_FOLLOWS: &str = "[End of Lillignode's note. The person's own message follows.]";
-/// The same before a hand-off, whose words are another agent's.
+/// The same before a hand-off, whose words are another agent's, and before a mod's words.
 const HAND_OFF_FOLLOWS: &str = "[End of Lillignode's note.]";
 
 /// How long the screen must be still after a paste before its Enter.
@@ -874,6 +874,9 @@ pub struct Engine<B: AgentBackend> {
     crew: Option<Crew>,
     /// A hand-off or a note is being typed, not the person's own words.
     handing: bool,
+    /// A mod of the page is sending its own words: a press asked for them, and
+    /// the person did not write them.
+    pub by_mod: bool,
     /// The agent hub, when the settings turn it on (see `hub`).
     hub: Option<Hub>,
     /// Each agent's model and where it was read, read once (see `agent_settings::model_of`).
@@ -985,6 +988,7 @@ impl<B: AgentBackend> Engine<B> {
             tell: false,
             crew: None,
             handing: false,
+            by_mod: false,
             models: std::collections::HashMap::new(),
             hub: None,
             banners: std::collections::HashMap::new(),
@@ -1154,10 +1158,15 @@ impl<B: AgentBackend> Engine<B> {
             .clone()
     }
 
+    /// Whether the words being typed are the person's own.
+    fn person_writes(&self) -> bool {
+        !self.handing && !self.by_mod
+    }
+
     /// The person's first words to a project are its goal, kept in the
     /// projects record; later words do not change it, its page does.
     fn note_goal(&mut self, agent: AgentKey, words: &str) {
-        if self.crew.is_none() || self.handing {
+        if self.crew.is_none() || !self.person_writes() {
             return;
         }
         let Some(folder) = self.ws.by_key(agent).map(|e| e.saved.folder.clone()) else { return };
@@ -4269,7 +4278,7 @@ impl<B: AgentBackend> Engine<B> {
             }
             _ => None,
         };
-        let follows = if self.handing { HAND_OFF_FOLLOWS } else { PERSON_FOLLOWS };
+        let follows = if self.person_writes() { PERSON_FOLLOWS } else { HAND_OFF_FOLLOWS };
         let text = match &notes_held {
             Some((lines, joint)) => format!("{}{joint}{follows}{joint}{text}", lines.join(joint)),
             None => text,
@@ -4303,7 +4312,7 @@ impl<B: AgentBackend> Engine<B> {
             Err(done) => return done,
         };
         self.note_goal(agent, &words);
-        if !self.handing {
+        if self.person_writes() {
             self.spoke_at.insert(agent, SystemTime::now());
             let folder = self.ws.by_key(agent).map(|e| &e.saved.folder);
             if let (Some(crew), Some(folder)) = (self.crew.as_mut(), folder) {
@@ -9259,6 +9268,29 @@ mod crew_tests {
         let _ = e.type_from_page(a, "Now paint it".into(), vec![], false).unwrap();
         list(&mut e, ["Paint it", "Dry it"]);
         assert_eq!(steps_of(&e), ["Paint it open", "Dry it open"]);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// What a mod sends is not the person's word: it is never the project's goal, starts no new plan and lets no
+    /// crew talk go on for longer.
+    #[test]
+    fn a_mods_words_do_not_count_as_the_person_there() {
+        let (mut e, _sent, root) = crew_of(&["a", "b"], Some(Bounds::default()));
+        let a = key_of(&e, "a");
+        let folder = e.ws.by_key(a).unwrap().saved.folder.clone();
+        let crew = e.crew.as_mut().unwrap();
+        let mut talk = crate::crew_talk::Talk::new(&crew.bounds);
+        talk.passed("a", "b", None);
+        crew.talks.insert(folder.clone(), talk);
+        let limit = |e: &Engine<Fake>| e.crew.as_ref().unwrap().talks[&folder].limit;
+        let was = limit(&e);
+        e.by_mod = true;
+        let _ = e.type_from_page(a, "Make a widget".into(), vec![], false).unwrap();
+        e.by_mod = false;
+        assert!(e.goal_of(&folder).is_none() && !e.spoke_at.contains_key(&a) && limit(&e) == was);
+        let _ = e.type_from_page(a, "Build the shop".into(), vec![], false).unwrap();
+        assert_eq!(e.goal_of(&folder).as_deref(), Some("Build the shop"));
+        assert!(e.spoke_at.contains_key(&a) && limit(&e) == was + 1);
         let _ = std::fs::remove_dir_all(root);
     }
 

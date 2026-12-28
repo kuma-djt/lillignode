@@ -46,7 +46,13 @@ An agent's `state` is `need`, `work`, `done`, `idle`, `stop`, `unknown`, `start`
 |---|---|
 | `open` | `lillignode.open(key)` shows that agent in the pane in front. `lillignode.open(key, { beside: true })` gives it a pane of its own under the others, up to four and as long as each can be read |
 | `draft` | `lillignode.draft(key, words)` puts words in its message box. The person sends them |
+| `send` | `lillignode.send(key, words)` sends the agent a message at once, and it starts on it. Say so on the button. Where words can cost more than the agent's time, use `draft` |
 | `answer` | `lillignode.answer(id, answer)` answers a card with one of its `answers`, for example `"accept"` |
+| `keep` | `lillignode.keep(project, value)` keeps an object for one project, in place of the one before: see "What it keeps" |
+| `pane` | `lillignode.pane(part)` opens a small pane of this mod for `part`, a name of small letters, digits and hyphens, or shows the one there is. The mod runs in it too, and its state has that `part` |
+| `helper` | `lillignode.helper({ of, name, instructions })` opens the form for a new helper of the agent `of`, filled in. The person adds it |
+
+`send`, `keep` and `helper` give a promise of how it went: `{ outcome, words }`, where `outcome` is `"sent"`, or `"refused"` with the reason in `words`. Show the reason. Do not say that something was sent before you know.
 
 Each works only just after the person clicked or pressed a key in the mod's pane. A mod never acts by itself. It cannot answer an agent's own permission question: open the agent instead.
 
@@ -115,6 +121,37 @@ It starts at the first option, so put the safest one first. Say in `note` what c
 A setting changes what the mod shows and asks for, and nothing else. It does not hold back an agent, so never write that it does.
 
 `guide.md` says how the mod works, how to change it and what to be careful of. It takes headings, paragraphs, lists, `code`, **bold** and links to `https` addresses. Anything else is shown as it is written.
+
+## What it keeps
+
+The state says which project the person is in: `front`, with its `id` and its `name`, or null. Each of the `agents` has the same id as `in`.
+
+With `"asks": ["keep"]`, `kept` in the state has what the mod kept, by the project's id: `{ name, value }`. It is `null` until it was read once. `lillignode.keep(front.id, value)` puts `value` in place of what was there for that project, up to 64 KB, and the next state has it. If another window changed it first, it is refused and nothing is lost: take the newer one from the state, and make the change again.
+
+Lillignode keeps it on this computer, in `mods-kept` beside `mods`. When that file cannot be read, `kept_problem` says why. Show it, and do not start again from nothing. Never keep a password or a key.
+
+## Connecting a service
+
+When a mod shows things from a service, the person has to connect an agent to it first. `connect` in `mod.json` says how, step by step. The page then has a **Connect** button at the top of the mod's pane, under Mods and in Settings, and `lillignode.connect()` opens the same steps from a button in the mod.
+
+![The steps to connect an account, with a button for each thing to do](img/0.6/connect-steps.png)
+
+```json
+"connect": [
+  { "id": "bank", "name": "Example Bank", "note": "Free to try.", "server": "example-bank", "steps": [
+    { "words": "Sign in and make a key that can only read.", "link": "https://example.com/keys" },
+    { "words": "Run this line in a terminal.", "line": { "Claude Code": "claude mcp add ..." } },
+    { "words": "Ask your agent to show the account.", "ask": "Read {mods}/bank/guide.md, then save the feed it describes in {feeds}." }
+  ] }
+]
+```
+
+- `link` is a button that opens an `https` address.
+- `line` is a line to copy and run, by the program the agent runs, or `"*"` for any. `line_windows` has the ones that differ in PowerShell.
+- `ask` is a button that puts words in the agent's message box. `{mods}` and `{feeds}` become those folders.
+- `server` is what the line calls the tool server, so that the page can check that it was added.
+
+The person signs in at the service, or gives a key to the agent's own program. Never ask for a key in a mod, and never write a line that has one in it: let the line ask for it.
 
 ## Feeds: numbers from somewhere else
 

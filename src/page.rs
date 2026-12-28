@@ -92,6 +92,8 @@ pub struct Typed {
     pub text: String,
     /// The reader was asked whether it may go line by line, and said yes.
     pub agreed: bool,
+    /// The words are a mod's, sent on a press in it.
+    pub by_mod: bool,
     /// Enter alone, from the page's own button for it. `text` is empty.
     pub enter: bool,
     /// Start this agent again: it has stopped, and the page's Start again
@@ -1580,6 +1582,8 @@ struct SendBody {
     agent: u64,
     text: String,
     agreed: bool,
+    #[serde(default)]
+    by_mod: bool,
     /// The button that presses Enter alone. Left out by an older page: no.
     #[serde(default)]
     enter: bool,
@@ -2100,6 +2104,7 @@ fn take_typed(stream: &TcpStream, body: &[u8], typing: &Typing, token: &str) -> 
         agent: sent.agent,
         text: sent.text,
         agreed: sent.agreed,
+        by_mod: sent.by_mod,
         enter: sent.enter,
         again: sent.again,
         keys: sent.keys,

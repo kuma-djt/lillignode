@@ -5,8 +5,8 @@ import { still, time } from "./feel.js";
 import { withNames } from "./home.js";
 import { added, agentPanes, boxes, half, held, idOf, inOrder, isAgent, isMod, isProject, keepLayout, LEAST, leaves, makeRoom, MOST, MOST_PANES, movedTo, PLAN, projectId, projectIn, put, readLayout, renamed, setShare, showIn, sideAt, SIDES, withPane, withPlan, without } from "./layout.js";
 import { LOOK, lookBy } from "./looks.js";
-import { paneOf, settle } from "./mods.js";
-import { Bars, freshHome, HOME, ModPane, MODS, Over, projectOf, SETTINGS, settingsOf, setupOf, useCards, useLook, useNames, useOff, useStarts, useUnsent } from "./Over.jsx";
+import { modIn, paneOf, settle, withPart } from "./mods.js";
+import { Bars, freshHome, HOME, ModPane, MODS, Over, projectOf, SETTINGS, settingsOf, setupOf, useCards, useLook, useModWork, useNames, useOff, useStarts, useUnsent } from "./Over.jsx";
 import { Pane, Places, Tool } from "./Pane.jsx";
 import { Plan } from "./Plan.jsx";
 import { needing, progress } from "./progress.js";
@@ -273,6 +273,17 @@ function Panes({ source, touch }) {
     if (has) return setFront(has.pane);
     change({ tree: withPane(now.current.tree, paneOf(id)) });
   }, [change]);
+  // A small pane of a mod, shown where it is or opened. Answers with why it was not, or "".
+  const showPart = useCallback((id, part) => {
+    const { tree: t, layout: l } = now.current, has = held(t, { agent: paneOf(id, part) });
+    if (has) { setFront(has.pane); return ""; }
+    if (l.locked) return "The layout is locked, so no pane was opened. Settings unlocks it.";
+    const made = withPart(t, id, part, (next) => drawn(next).every((p) => !isMod(p.agent) || p.box.h * size.h >= LEAST_HIGH));
+    if (!made) return "There are as many small panes as fit. Close one first.";
+    setFront(made.pane); change({ tree: made.tree });
+    return "";
+  }, [change, drawn, size]);
+  const work = useModWork({ source, modsOn, show, popUp, showPart, setOver: lay, add: starts.add, setUp });
   // Agents started into a layout that was set out for them fill its free room, wherever they were started.
   const known = useRef(null);
   useEffect(() => {
@@ -387,6 +398,8 @@ function Panes({ source, touch }) {
       onDragCancel: () => "Nothing was moved.",
     },
   };
+  // The project a mod works for: the one of the agent in front.
+  const worked = agents.find((a) => a.folder_path === working.current) || agents[0], inWork = worked ? { folder: worked.folder_path, name: worked.folder } : null;
   const many = panes.length > 1, canSplit = !layout.locked && (agentPanes(tree).length < MOST_PANES || panes.some((p) => p.agent === null)), taken = drag && drag.agent && byId.get(drag.agent), project = drag && drag.project && agents.find((a) => a.folder_path === drag.project);
 
   return (
@@ -416,10 +429,10 @@ function Panes({ source, touch }) {
                 );
               }
               if (isMod(id)) {
-                const mod = modsOn.find((m) => paneOf(m.id) === id);
+                const { id: whose, part } = modIn(id), mod = modsOn.find((m) => m.id === whose);
                 return mod && (
                   <Held key={pane} pane={pane} box={box} front={pane === at.pane} keep={keep} focus={focus} locked={layout.locked}>
-                    {(handle) => <ModPane key={mod.id} mod={mod} mods={mods} state={state} cards={cards} plan={steps} look={look} handle={handle} show={show} popUp={popUp} settings={settings} source={source}
+                    {(handle) => <ModPane key={id} mod={mod} part={part} front={inWork} mods={mods} work={work} state={state} cards={cards} plan={steps} look={look} handle={handle} settings={settings}
                       tools={<Places pane={pane} many={many && !layout.locked} canSplit={canSplit} canClose={!layout.locked} does={does} />} />}
                   </Held>
                 );

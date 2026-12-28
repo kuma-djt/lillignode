@@ -1686,6 +1686,14 @@ impl<B: AgentBackend> App<B> {
         ));
     }
 
+    /// Words a mod on the page sends, on a press in it: as text typed there, but not the person's own.
+    pub fn sent_by_mod(&mut self, run: &str, agent: u64, text: &str, agreed: bool) -> (TypedOutcome, String) {
+        self.engine.by_mod = true;
+        let answer = self.typed_from_page(run, agent, text, agreed);
+        self.engine.by_mod = false;
+        answer
+    }
+
     /// Text typed on the page for the agent with this key number in this
     /// run. It goes to the engine by the command a paste uses, and what
     /// came of it is said in the terminal's own words, for the page to

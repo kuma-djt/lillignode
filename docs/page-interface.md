@@ -321,11 +321,13 @@ The Board (`GET board`) answers `{board, adapter, acting_off}`; the two tables a
 | Mods field | What it is |
 | --- | --- |
 | `box`, `folder`, `mods` | the word mods' frames are read under, where the mods are kept, and each one |
+| `windows` | whether Lillignode runs on Windows, for which of a step's lines to show |
 | `id`, `draft`, `name`, `about`, `version`, `by` | a mod: its folder's name, after `drafts/` for a draft, and what it says of itself |
 | `pane`, `look`, `layout` | whether it has a pane, and the look and the layout it asks for |
 | `wants`, `new` | what it wants to do, and what of that was not allowed yet, as `read agents`, `ask open` or `feed desk-*` |
 | `settings`, `options`, `chosen` | what there is to choose about it, each with the options from its `mod.json`, and the one chosen |
 | `guide` | whether it has a guide |
+| `connect` | the services to connect for it, each with the steps from its `mod.json` |
 | `on`, `waits` | whether it runs, and whether it is off until what is new in it was allowed |
 | `check`, `problem` | its files as they are now, to send back when turning it on, and why it cannot be used |
 
@@ -337,11 +339,14 @@ The Board (`GET board`) answers `{board, adapter, acting_off}`; the two tables a
 | `from`, `at`, `made_up`, `data` | where its numbers come from, when they were read there in milliseconds, whether they are made up, and the numbers |
 | `problem` | why a feed is from before or has no numbers, in its writer's words or Lillignode's; beside `feeds`, that some were left out |
 
+With them comes `kept`: for each mod that is on and was allowed to keep something, by its `id`, `{"of": {folder: {"n", "value"}}}`, or `{"problem"}` when it could not be read.
+
 <!-- names: words src/mods.rs fn act -->
 
 | `mod` action | What it is |
 | --- | --- |
 | `on`, `off` | turn the mod `id` on, as `check` says it was read, or off |
+| `store` | keep `value` for the mod `id` and one `project`, a folder; `n` is the count that came with what it takes the place of, and an older one is refused |
 | `choose` | keep `option` as what was chosen for the `setting` of the mod `id` |
 | `make`, `keep` | start a draft named `id`, and keep a draft as a mod |
 | `remove` | move a mod aside |
@@ -420,6 +425,7 @@ Each is a POST of JSON with the page's own Origin and the token named above. An 
 | --- | --- |
 | `token`, `run`, `agent` | the `typing` token, the state's `run`, and the agent's key |
 | `text`, `agreed` | what to type, and whether the user agreed to what was asked |
+| `by_mod` | whether a mod sends it: the words then do not count as the person's own, for the project's goal or for how long agents may talk |
 | `enter`, `keys` | press Enter alone, or one named key |
 | `answer`, `check` | the choice pressed on its question, and the question's own check |
 | `again`, `next_model`, `switch_model` | start it again, keep a model for next time, or start it again now on a model |

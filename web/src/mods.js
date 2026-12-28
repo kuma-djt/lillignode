@@ -1,6 +1,6 @@
 // What a mod may show and change, worked out before anything is drawn: the look and the layout it asks for, what
 // its pane is told, and what a press in it does. docs/mods.md says the same to whoever writes one.
-import { agentPanes, isMod, leaves, LEAST, MOST, MOST_PANES, PLAN, withPane, without } from "./layout.js";
+import { agentPanes, isMod, leaves, LEAST, MOST, MOST_PANES, PLAN, put, withPane, without } from "./layout.js";
 import { LOOK } from "./looks.js";
 import { line } from "./Plan.jsx";
 import { forYou } from "./progress.js";
@@ -42,7 +42,22 @@ export function lookOf(look) {
 
 // ---------- the layout ----------
 const PLACES = ["agent", "plan", "pane"];
-export const paneOf = (id) => "mod:" + id;
+// A mod has one pane, and small ones beside it, each for a `part` that the mod names.
+export const paneOf = (id, part) => "mod:" + id + (part ? ":" + part : "");
+export const modIn = (agent) => { const [, id, part = ""] = agent.split(":"); return { id, part }; };
+const PART = /^[a-z0-9]+(-[a-z0-9]+)*$/, MOST_PARTS = 12;
+export const isPart = (part) => typeof part === "string" && part.length <= 40 && PART.test(part);
+
+// The tree with a small pane of a mod for `part`, under the last one it has or else along the right side, and its
+// number: {tree, pane}. Null where there are as many as there may be.
+export function withPart(tree, id, part, fits) {
+  const agent = paneOf(id, part), small = leaves(tree).filter((l) => isMod(l.agent) && modIn(l.agent).part), mine = small.filter((l) => modIn(l.agent).id === id);
+  if (small.length >= MOST_PARTS) return null;
+  const under = mine.length && put(tree, { agent }, mine.at(-1).pane, "bottom");
+  if (under && fits(under.tree)) return under;
+  const next = withPane(tree, agent);
+  return { tree: next, pane: leaves(next).find((l) => l.agent === agent).pane };
+}
 
 // Why a mod's layout is refused, or "".
 export function layoutWrong(spec, hasPane) {
@@ -82,8 +97,8 @@ export function settle(layout, on, known = true) {
   let next = layout;
   for (const id of Object.keys(placed).filter((p) => (known || p === LOOK) && !on.some((m) => m.id === p))) {
     const { [id]: gone, ...mods } = next.mods, back = next.before && next.before.by === id ? next.before : null;
-    const tree = (back || next).tree, pane = leaves(tree).find((l) => l.agent === paneOf(id));
-    next = { ...next, mods, tree: pane ? without(tree, pane.pane) : tree, ...(back && { top: back.top, before: null }) };
+    const tree = (back || next).tree, panes = leaves(tree).filter((l) => isMod(l.agent) && modIn(l.agent).id === id);
+    next = { ...next, mods, tree: panes.reduce((t, l) => without(t, l.pane), tree), ...(back && { top: back.top, before: null }) };
   }
   if (layout.locked) return next;
   for (const m of on) {
@@ -106,11 +121,16 @@ const WANTS = {
   "read plan": "See each project's plan",
   "ask open": "Show an agent, when you press something in it",
   "ask draft": "Put words in an agent's message box, when you press something in it. You send them",
+  "ask send": "Send an agent a message at once, when you press something in it. The agent starts on it right away",
+  "ask keep": "Keep how you set it out, for each project",
+  "ask pane": "Open small panes of its own, when you press something in it",
+  "ask helper": "Fill in the form for a new helper, when you press something in it. You add it",
   "ask answer": "Answer a card, when you press something in it",
 };
 const FEED = "feed ";
 export const wantWords = (want) => WANTS[want] || `See the numbers that an agent or a script saves for it, in feeds named ${want.slice(FEED.length)}`;
 export const wantsFeeds = (mod) => mod.wants.some((w) => w.startsWith(FEED));
+export const wantsKept = (mod) => mod.wants.includes("ask keep");
 // The feeds a mod was allowed, by name or by how their names start. src/feeds.rs reads the names the same way.
 const feedsOf = (mod, feeds) => Object.fromEntries(Object.entries(feeds).filter(([name]) => mod.wants.some((w) => w === FEED + name || (w.startsWith(FEED) && w.endsWith("*") && name.startsWith(w.slice(FEED.length, -1))))));
 
@@ -133,14 +153,28 @@ export function answerTo(cards, id, answer) {
   return Object.hasOwn(all, answer) ? { action: answer, id, check: c.check, ...all[answer] } : null;
 }
 
+// A mod hears of a project's folder by an id that this page made up, and never where on the computer it is.
+const places = [];
+const placeId = (folder) => { if (!places.includes(folder)) places.push(folder); return "p" + (places.indexOf(folder) + 1); };
+export const placeOf = (id) => places[Number(String(id).slice(1)) - 1] || null;
+
 // What one mod is shown: only what it was allowed, field by field, so nothing new in the state gets out by itself.
-export function shownTo(mod, state, cards, plan, feeds) {
+// `front` is the project in front, {folder, name}, and `part` what a small pane is for.
+export function shownTo(mod, state, cards, plan, feeds, front, part) {
   const may = (what) => mod.wants.includes("read " + what), out = {};
-  if (may("agents")) out.agents = state.agents.map((a) => ({ key: a.key, name: a.name, project: a.folder, kind: a.kind_name, state: stateOf(a), words: a.words || "", lead: !!a.lead, helps: helpedBy(a, state.agents), question: (a.question && a.question.text) || "" }));
+  if (may("agents")) out.agents = state.agents.map((a) => ({ key: a.key, name: a.name, project: a.folder, in: placeId(a.folder_path), kind: a.kind_name, state: stateOf(a), words: a.words || "", lead: !!a.lead, helps: helpedBy(a, state.agents), question: (a.question && a.question.text) || "" }));
   if (may("cards")) out.cards = Object.entries(cards).flatMap(([key, list]) => list.map((c) => ({ id: c.id, agent: Number(key), title: line(c.words), words: c.words, answers: Object.keys(answersOf(c)) })));
   if (may("plan")) out.plan = plan.map((p) => ({ project: p.name, goal: p.goal || "", done: p.done, of: p.of, steps: p.steps.map((s) => ({ words: line(s.words), state: s.state, agent: s.agent ? s.agent.key : null })) }));
   // Null until they were read once, so that a mod can tell that from none.
   if (wantsFeeds(mod)) { out.feeds = feeds ? feedsOf(mod, feeds.feeds) : null; out.feeds_folder = feeds ? feeds.folder : ""; }
+  // Each project's by its id, as {name, n, value}. Null until it was read, or while it cannot be.
+  if (wantsKept(mod)) {
+    const kept = feeds && feeds.kept && feeds.kept[mod.id];
+    out.front = front && { id: placeId(front.folder), name: front.name };
+    out.kept = kept && kept.of ? Object.fromEntries(Object.entries(kept.of).map(([folder, k]) => [placeId(folder), { name: folder.split(/[\\/]/).filter(Boolean).pop() || folder, ...k }])) : null;
+    out.kept_problem = (kept && kept.problem) || "";
+  }
+  if (part) out.part = part;
   if (mod.settings.length) out.settings = Object.fromEntries(mod.settings.map((s) => [s.id, s.chosen]));
   return out;
 }

@@ -9,6 +9,10 @@ const lillignode = (() => {
   const readers = [], before = Number(document.currentScript.dataset.before);
   let port = null, last = null;
   const say = (what) => { if (port) port.postMessage(what); };
+  // What waits for the page to say how it went, by its number.
+  const waits = new Map();
+  let asked = 0;
+  const hear = (what) => new Promise((done) => { waits.set(++asked, done); say({ ...what, id: asked }); });
   let broken = "";
   const wrong = (e, line) => {
     const words = String((e && e.message) || e).slice(0, 500) + (line > before ? ` (line ${line - before})` : "");
@@ -23,6 +27,7 @@ const lillignode = (() => {
     removeEventListener("message", first);
     port = e.ports[0];
     port.onmessage = ({ data }) => {
+      if (data.answered) { waits.get(data.answered)?.({ outcome: data.outcome, words: data.words }); waits.delete(data.answered); return; }
       const begins = !last;
       last = data.state;
       for (const [name, value] of Object.entries(data.look)) document.documentElement.style.setProperty(name, value);
@@ -38,6 +43,16 @@ const lillignode = (() => {
     open: (agent, { beside = false } = {}) => say({ ask: "open", agent, beside }),
     // Puts words in an agent's message box. They are sent only when the person sends them.
     draft: (agent, words) => say({ ask: "draft", agent, words: String(words) }),
+    // Sends an agent words, at once. Gives a promise of how it went, as {outcome, words}: "sent", or "refused" and why.
+    send: (agent, words) => hear({ ask: "send", agent, words: String(words) }),
+    // Keeps an object for one project, by its id, in place of what `state.kept` has there. Gives such a promise too.
+    keep: (project, value) => hear({ ask: "keep", project, n: last?.kept?.[project]?.n || 0, value }),
+    // Opens a small pane of this mod, or shows the one there is. Its state has the `part` it is for.
+    pane: (part) => say({ ask: "pane", part }),
+    // Opens the form for a new helper, filled in. The person adds it. Gives a promise of whether they did.
+    helper: ({ of, name = "", instructions = "" }) => hear({ ask: "helper", agent: of, name: String(name), instructions: String(instructions) }),
+    // Opens the steps in this mod's "connect".
+    connect: () => say({ ask: "connect" }),
     // Answers a card, by its `id`, with one of its `answers`.
     answer: (card, answer) => say({ ask: "answer", card, answer }),
     // Makes an element: el("button", { onclick: ... }, "Words", another).

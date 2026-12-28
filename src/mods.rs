@@ -30,6 +30,8 @@ const DRAFTS: &str = "drafts";
 const REMOVED: &str = "removed";
 /// Which mods are on, and what the person agreed to for each.
 const RECORD: &str = "mods.json";
+/// What the person set out in a mod, one file for each.
+const KEPT: &str = "mods-kept";
 /// The files a mod is made of.
 const FILES: [&str; 4] = ["mod.json", "mod.js", "mod.css", "guide.md"];
 /// Where the page writes what is wrong with a draft, for the agent writing it.
@@ -37,13 +39,16 @@ const PROBLEM: &str = "problem.txt";
 
 /// The most of one file that is read.
 const MOST_BYTES: u64 = 512 * 1024;
+/// The most one mod keeps for one project, and the most projects it keeps something for.
+const MOST_KEPT: usize = 64 * 1024;
+const MOST_PROJECTS: usize = 200;
 
 /// Where the mods anyone may get are kept.
 const SHELF: &str = "https://raw.githubusercontent.com/kuma-djt/lillignode-mods/main/";
 
 /// Everything a mod may want, by the names `mod.json` uses.
 const READS: &[&str] = &["agents", "cards", "plan"];
-const ASKS: &[&str] = &["open", "draft", "answer"];
+const ASKS: &[&str] = &["open", "draft", "send", "answer", "keep", "pane", "helper"];
 
 /// What the browser may do with a mod's frame: run what is written in it,
 /// and nothing else. `sandbox` gives it no address of its own, so it is a
@@ -76,6 +81,9 @@ struct Manifest {
     feeds: Vec<String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     settings: Vec<Setting>,
+    /// The services the person can connect for it, each with the steps.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    connect: Vec<Service>,
     #[serde(skip_serializing_if = "Value::is_null")]
     look: Value,
     #[serde(skip_serializing_if = "Value::is_null")]
@@ -100,6 +108,57 @@ struct Choice {
     /// What choosing it means, shown under it.
     #[serde(default)]
     note: String,
+}
+
+/// A service a mod shows things from, and how the person connects an agent to
+/// it. The page shows the steps. It opens, copies or writes what a step has
+/// only when its button is pressed.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Service {
+    id: String,
+    name: String,
+    #[serde(default)]
+    note: String,
+    /// What the agents' programs call its tool server, so that the page can say who has it.
+    #[serde(default)]
+    server: String,
+    steps: Vec<Step>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Step {
+    words: String,
+    /// An `https` address to open.
+    #[serde(default)]
+    link: String,
+    /// A line to run in a terminal, by the program it is for; `*` is for any
+    /// other. One that is not the same in PowerShell is there under `line_windows` too.
+    #[serde(default)]
+    line: BTreeMap<String, String>,
+    #[serde(default)]
+    line_windows: BTreeMap<String, String>,
+    /// Words for an agent's message box. The person sends them.
+    #[serde(default)]
+    ask: String,
+}
+
+impl Service {
+    fn problem(&self) -> Option<String> {
+        let named = |text: &str, most: usize| !text.trim().is_empty() && text.chars().count() <= most;
+        if !is_a_name(&self.id) || !named(&self.name, 60) || !(1..=8).contains(&self.steps.len()) {
+            return Some("each of \"connect\" needs an \"id\" of small letters, digits and hyphens, a \"name\" of 1 to 60 characters, and 1 to 8 \"steps\".".into());
+        }
+        let line = |l: &String| named(l, 1000) && !l.chars().any(char::is_control);
+        let wrong = self.steps.iter().position(|s| {
+            !named(&s.words, 400)
+                || !(s.link.is_empty() || s.link.starts_with("https://"))
+                || s.ask.chars().count() > 4000
+                || !s.line.values().chain(s.line_windows.values()).all(line)
+        });
+        wrong.map(|n| format!("step {} of \"{}\" needs \"words\" of 1 to 400 characters, a \"link\" that starts with https:// and a \"line\" with no line break in it.", n + 1, self.id))
+    }
 }
 
 impl Setting {
@@ -149,7 +208,10 @@ impl Manifest {
         if (1..ids.len()).any(|i| ids[..i].contains(&ids[i])) {
             return Some("two of \"settings\" have the same \"id\".".into());
         }
-        self.settings.iter().find_map(Setting::problem).map(|why| format!("In mod.json, {why}"))
+        let wrong = self.settings.iter().find_map(Setting::problem);
+        wrong
+            .or_else(|| self.connect.iter().find_map(Service::problem))
+            .map(|why| format!("In mod.json, {why}"))
     }
 }
 
@@ -165,6 +227,19 @@ struct Agreed {
     /// What the person chose, by setting. One not here is at its first option.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     chose: BTreeMap<String, String>,
+}
+
+impl Agreed {
+    fn may_keep(&self) -> bool {
+        self.wants.iter().any(|w| w == "ask keep")
+    }
+}
+
+/// What a mod keeps for one project, and how often it was changed.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct Kept {
+    n: u64,
+    value: Value,
 }
 
 /// One mod as its folder has it now.
@@ -360,7 +435,7 @@ impl Mods {
             json!({
                 "id": id, "draft": draft, "name": m.name, "about": m.about, "version": m.version, "by": m.by,
                 "wants": wants, "new": new, "pane": found.js.is_some(), "look": m.look, "layout": m.layout,
-                "settings": settings.collect::<Vec<_>>(), "guide": found.guide.is_some(),
+                "settings": settings.collect::<Vec<_>>(), "guide": found.guide.is_some(), "connect": m.connect,
                 "check": found.check, "problem": found.problem,
                 // Turned on, and off until the person has read what is new.
                 "waits": waits,
@@ -372,13 +447,16 @@ impl Mods {
         json!({
             "box": self.word,
             "folder": crate::agent_settings::shown_path(&self.folder.join(FOLDER)),
+            // Which of a step's lines is for this computer.
+            "windows": cfg!(windows),
             // Where a draft was kept or taken out, only the folder its agent works in is left.
             "mods": self.ids().into_iter().map(one).filter(|m| m["draft"] != true || m["on"] == true || m["check"] != nothing).collect::<Vec<_>>(),
         })
     }
 
-    /// The feeds the mods that are on were allowed. A mod whose files changed
-    /// is off until it was looked at; a draft then runs on as it was before.
+    /// The feeds the mods that are on were allowed, and in `kept` what each of
+    /// them keeps. A mod whose files changed is off until it was looked at; a
+    /// draft then runs on as it was before.
     pub fn feeds(&self) -> Value {
         let record = self.record();
         let runs = |id: &str, agreed: &Agreed| {
@@ -388,10 +466,77 @@ impl Mods {
                     found.problem.is_none() && found.check == agreed.check
                 })
         };
-        let on = record.iter().filter(|(id, agreed)| agreed.on && runs(id, agreed));
-        let wants = on.flat_map(|(_, agreed)| &agreed.wants);
-        self.feeds
-            .read(&wants.filter_map(|w| w.strip_prefix("feed ")).map(str::to_string).collect::<Vec<_>>())
+        let on: Vec<_> = record.iter().filter(|(id, agreed)| agreed.on && runs(id, agreed)).collect();
+        let wants = on.iter().flat_map(|(_, agreed)| &agreed.wants);
+        let mut read = self
+            .feeds
+            .read(&wants.filter_map(|w| w.strip_prefix("feed ")).map(str::to_string).collect::<Vec<_>>());
+        let keeps = on.iter().filter(|(_, agreed)| agreed.may_keep());
+        read["kept"] = keeps
+            .map(|(id, _)| {
+                let kept =
+                    self.kept(id).map_or_else(|why| json!({ "problem": why }), |of| json!({ "of": of }));
+                (id.to_string(), kept)
+            })
+            .collect::<serde_json::Map<_, _>>()
+            .into();
+        read
+    }
+
+    /// Where a mod's own file of what it keeps is: its folder, and its name in there.
+    fn kept_at(&self, id: &str) -> (PathBuf, String) {
+        let folder = self.folder.join(KEPT);
+        match id.strip_prefix("drafts/") {
+            Some(name) => (folder.join(DRAFTS), format!("{name}.json")),
+            None => (folder, format!("{id}.json")),
+        }
+    }
+
+    /// What a mod keeps, by the project's folder. One that cannot be read is
+    /// told, and never taken for empty: what is there would be written over.
+    fn kept(&self, id: &str) -> Result<BTreeMap<String, Kept>, String> {
+        let (folder, name) = self.kept_at(id);
+        match std::fs::read_to_string(folder.join(&name)) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(BTreeMap::new()),
+            Err(e) => Err(format!("What it keeps could not be read ({e}). Nothing was changed.")),
+            Ok(text) => serde_json::from_str(&text).map_err(|e| {
+                format!("What it keeps, {KEPT}/{name}, could not be read ({e}). Nothing was changed.")
+            }),
+        }
+    }
+
+    /// Keeps `value` for a mod and one project. `n` counts the changes: a
+    /// change made to what was there before another one is refused.
+    fn store(&self, id: &str, project: &str, n: u64, value: &Value) -> Result<Value, String> {
+        self.here(id)?;
+        if !self.record().get(id).is_some_and(|agreed| agreed.on && agreed.may_keep()) {
+            return Err("It is not allowed to keep anything. Nothing was changed.".into());
+        }
+        if project.is_empty() || project.len() > 4096 || !value.is_object() {
+            return Err("That cannot be kept. Nothing was changed.".into());
+        }
+        if value.to_string().len() > MOST_KEPT {
+            return Err(format!("That is over {} KB, so nothing was changed.", MOST_KEPT / 1024));
+        }
+        let _one = self.changing.lock().unwrap_or_else(|p| p.into_inner());
+        let mut kept = self.kept(id)?;
+        if kept.get(project).map_or(0, |k| k.n) != n {
+            return Err(
+                "It was changed somewhere else a moment ago, so nothing was changed. Try again.".into()
+            );
+        }
+        if !kept.contains_key(project) && kept.len() >= MOST_PROJECTS {
+            return Err(format!(
+                "It keeps something for {MOST_PROJECTS} projects already. Nothing was changed."
+            ));
+        }
+        kept.insert(project.to_string(), Kept { n: n + 1, value: value.clone() });
+        let (folder, name) = self.kept_at(id);
+        let text = serde_json::to_string_pretty(&kept).map_err(|e| e.to_string())?;
+        std::fs::create_dir_all(&folder)
+            .and_then(|()| crate::private::write_whole(&folder, &name, &text))
+            .map_err(|e| format!("It could not be saved ({e}). Nothing was changed."))?;
+        Ok(json!({ "words": "" }))
     }
 
     /// The document a mod's frame holds, or None where it has no pane. What
@@ -436,6 +581,7 @@ impl Mods {
                 })
                 .map(|()| json!({ "words": "Turned off." })),
             "choose" => self.choose(id, said("setting"), said("option")),
+            "store" => self.store(id, said("project"), ask["n"].as_u64().unwrap_or(0), &ask["value"]),
             "make" => self.make(id),
             "keep" => self.keep(id),
             "remove" => self.remove(id),
@@ -548,6 +694,11 @@ impl Mods {
             return Err(format!("There is already a mod named \"{name}\", so this one stays a draft."));
         }
         move_draft(&from, &to)?;
+        // What was set out in the draft goes with it, unless a mod of that name left something here before.
+        let ((old_in, old), (new_in, new)) = (self.kept_at(id), self.kept_at(name));
+        if !new_in.join(&new).exists() {
+            let _ = std::fs::rename(old_in.join(old), new_in.join(new));
+        }
         self.change(|record| {
             let agreed = record.remove(id).unwrap_or_default();
             record.insert(name.to_string(), Agreed { check: found.check, ..agreed });
@@ -865,6 +1016,66 @@ mod tests {
         std::fs::write(at.join("mod.json"), r#"{"name":"d","feeds":["*"]}"#).unwrap();
         assert!(one(&mods, id)["problem"].as_str().unwrap().contains("\"feeds\" names"));
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_mod_keeps_something_for_each_project_and_writes_over_nothing_it_did_not_read() {
+        let (folder, mods) = mods("kept");
+        let at = folder.join("mods/board");
+        std::fs::create_dir_all(&at).unwrap();
+        std::fs::write(at.join("mod.js"), "").unwrap();
+        let manifest =
+            |asks: &str| std::fs::write(at.join("mod.json"), format!(r#"{{"name":"B","asks":[{asks}]}}"#));
+        let on = || mods.act(&json!({ "action": "on", "id": "board", "check": read_mod(&at).check }));
+        let store = |project: &str, n: u64, value: Value| {
+            let ask = json!({ "action": "store", "id": "board", "project": project, "n": n, "value": value });
+            mods.act(&ask)["outcome"] == "sent"
+        };
+        manifest("").unwrap();
+        on();
+        assert!(!store("/a", 0, json!({ "x": 1 })), "it was not allowed to");
+        manifest(r#""keep""#).unwrap();
+        on();
+        assert!(store("/a", 0, json!({ "x": 1 })) && store("/b", 0, json!({ "x": 2 })));
+        assert!(!store("/a", 0, json!({ "x": 9 })), "someone else changed it since");
+        assert!(store("/a", 1, json!({ "x": 3 })));
+        for bad in [json!([1]), json!("x"), json!(null), json!({ "x": "y".repeat(MOST_KEPT) })] {
+            assert!(!store("/a", 2, bad));
+        }
+        assert!(!store("", 0, json!({})));
+        let of = mods.feeds()["kept"]["board"]["of"].clone();
+        assert_eq!((&of["/a"]["value"]["x"], &of["/b"]["value"]["x"]), (&json!(3), &json!(2)));
+        // One that cannot be read is told, and stays as it is.
+        let file = folder.join("mods-kept/board.json");
+        std::fs::write(&file, "{ half").unwrap();
+        assert!(mods.feeds()["kept"]["board"]["problem"].is_string() && !store("/c", 0, json!({})));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "{ half");
+        // Off, it is given nothing.
+        mods.act(&json!({ "action": "off", "id": "board" }));
+        assert!(mods.feeds()["kept"]["board"].is_null() && !store("/c", 0, json!({})));
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn steps_to_connect_lead_to_https_and_hold_one_line_each() {
+        let wrong = |step: &str| {
+            let text = format!(r#"{{"name":"D","connect":[{{"id":"a","name":"A","steps":[{step}]}}]}}"#);
+            serde_json::from_str::<Manifest>(&text).unwrap().problem()
+        };
+        assert_eq!(
+            wrong(r#"{"words":"Go","link":"https://example.com","line":{"*":"tool add x"},"ask":"Hi"}"#),
+            None
+        );
+        for bad in [
+            r#"{"words":""}"#,
+            r#"{"words":"Go","link":"http://example.com"}"#,
+            r#"{"words":"Go","link":"javascript:alert(1)"}"#,
+            r#"{"words":"Go","line":{"*":"tool add x\nrm y"}}"#,
+            r#"{"words":"Go","line_windows":{"*":"a\r"}}"#,
+        ] {
+            assert!(wrong(bad).is_some(), "{bad}");
+        }
+        assert!(wrong("").is_some(), "no steps");
     }
 
     #[test]
