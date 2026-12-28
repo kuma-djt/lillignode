@@ -129,6 +129,8 @@ export function lillignode() {
     servers: () => ask("settings"),
     // The mods here, and the word their frames are read under, or {problem}.
     mods: () => ask("mods"),
+    // The numbers saved for the mods that are on: {folder, feeds, problem}, or only a {problem}.
+    feeds: () => ask("feeds"),
     // Turns a mod on or off, starts a draft, gets one: `action` says which (docs/page-interface.md).
     mod: (what) => (now.state.typing ? post("mod", { token: now.state.typing, ...what }, 60000) : Promise.resolve({ outcome: "refused", words: "This page may not change anything here. \"page_can_type\" is off in Lillignode's settings." })),
     // Where one of the workshop's pictures is read from.

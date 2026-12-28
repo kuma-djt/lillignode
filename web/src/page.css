@@ -539,6 +539,8 @@ button.thing-of:hover b,button.thing-of:hover .path{color:var(--copper)}
 
 /* A mod's pane: its frame fills it. The next version of a draft waits behind the one shown. */
 article:has(>.mod) .tools{margin-left:auto}
+/* Its settings stay in reach however narrow it is. */
+article:has(>.mod) .tools .tool{display:grid}
 .mod{position:relative;flex:1;min-height:0}
 .mod iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:var(--ground)}
 .mod .coming{visibility:hidden}
@@ -550,6 +552,22 @@ article:has(>.mod) .tools{margin-left:auto}
 .one-mod>.notice{margin:0 var(--s4) var(--s4);padding:var(--s4);border-radius:var(--r-md);background:var(--surface-2)}
 .one-mod .choice{align-items:flex-start}
 .one-mod .choice .acts,.bar .acts{flex:none;flex-wrap:nowrap;align-items:center;margin:0}
+/* What there is to choose about a mod, and its guide. */
+.radios{display:grid;gap:var(--s1);margin:0;padding:0 var(--s4) var(--s3);border:0}
+.radios legend{padding:0 0 var(--s1);color:var(--muted)}
+.radios label{display:flex;gap:var(--s3);padding:var(--s2) var(--s3);border-radius:var(--r-md);cursor:pointer}
+.radios label:hover{background:var(--hover)}
+.radios label:has(:checked){background:var(--sel)}
+.radios input{flex:none;width:16px;height:16px;margin:2px 0 0;accent-color:var(--copper)}
+.radios input:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
+.radios .quiet{display:block}
+.guide{line-height:1.6;overflow-wrap:anywhere}
+.home .guide h1{margin:0 0 var(--s4);text-align:left}
+.home .guide h2{color:inherit}
+.guide :is(p,ul,ol,pre){margin:0 0 var(--s3)}
+.guide li+li{margin-top:var(--s1)}
+.guide a{color:inherit}
+.guide pre{padding:var(--s3);overflow:auto;border-radius:var(--r-md);background:var(--deep)}
 .maker select{height:30px;padding:0 var(--s2);border:0;border-radius:var(--r-sm);background:var(--sel);color:inherit;font:inherit}
 .maker option{background:var(--surface-float)}
 .locked .grip{visibility:hidden}

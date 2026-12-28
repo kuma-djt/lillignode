@@ -10,7 +10,7 @@ import { LOOK, lookBy } from "./looks.js";
 import { draftFor } from "./Message.jsx";
 import { Mod } from "./Mod.jsx";
 import { Mods, Notice } from "./Mods.jsx";
-import { lookOf, paneOf, settle } from "./mods.js";
+import { lookOf, paneOf, settle, wantsFeeds } from "./mods.js";
 import { tell } from "./notify.js";
 import { Pane, Tool } from "./Pane.jsx";
 import { Plan } from "./Plan.jsx";
@@ -21,7 +21,7 @@ import { Settings } from "./Settings.jsx";
 import { Setup } from "./Setup.jsx";
 import { kept } from "./source.js";
 import { Node, progOf, stateOf, useKinds } from "./signs.jsx";
-import { useMods } from "./useMods.js";
+import { useFeeds, useMods } from "./useMods.js";
 
 const token = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 const PHONE = matchMedia("(max-width:767px)");
@@ -280,7 +280,7 @@ export function App({ source }) {
   const lay = useCallback((it) => { if (!document.activeElement?.closest(".home")) opener.current = document.activeElement; setOver(it); }, []);
   const goHome = useCallback(() => lay(HOME), [lay]);
   const setUp = useCallback((kind) => lay({ setup: true, kind }), [lay]);
-  const settings = useCallback(() => lay({ settings: true }), [lay]);
+  const settings = useCallback((mod, guide) => lay({ settings: true, ...(typeof mod === "string" && { mod, guide }) }), [lay]);
   const openProject = useCallback((path) => lay({ project: path }), [lay]);
   // Home with its box ready for a new project, whatever it was set to before.
   const newProject = useCallback(() => { fresh(); lay({ home: true, n: Date.now() }); }, [lay]);
@@ -289,6 +289,7 @@ export function App({ source }) {
 
   // What the mods that are on ask for: their panes and layouts, as soon as they are saved, and their look.
   const mods = useMods(source, !!state), modsOn = useMemo(() => mods.list.filter((m) => m.on), [mods.list]);
+  const feeds = useFeeds(source, useMemo(() => modsOn.some(wantsFeeds), [modsOn]));
   const own = lookBy(layout.look || "");
   // Locked, a look changes how the panes are drawn and leaves them where they are.
   const wear = useCallback((id) => { const { locked, mods: placed } = now.current.layout, { layout: spec } = lookBy(id); change({ look: id, ...(locked && { mods: { ...placed, [LOOK]: spec ? JSON.stringify(spec) : "" } }) }); }, [change]);
@@ -476,8 +477,8 @@ export function App({ source }) {
             <p key={m.id} className="bar" role="status"><span><b>{m.name}</b> is a draft. The page changes each time it is saved.{(m.problem || (mods.broken[m.id] && mods.broken[m.id].check === m.saved && mods.broken[m.id].words)) && <span className="quiet"> The newest save does not work yet, so you see the one before.</span>}</span>
               <span className="acts"><button type="button" className="btn sec" onClick={lock}>{layout.locked ? "Unlock the layout" : "Lock the layout"}</button><button type="button" className="btn qui" disabled={!!m.problem} onClick={() => mods.act({ action: "keep", id: m.id })}>Keep it</button><button type="button" className="btn qui" onClick={() => mods.act({ action: "off", id: m.id })}>Turn it off</button></span></p>
           ))}
-          {layer && layer.mods && <Mods source={source} state={state} lost={lostAt !== null} mods={mods} go={startIn} close={leave} show={showMod} look={own.id} wear={wear} />}
-          {layer && layer.settings && <Settings source={source} state={state} lost={lostAt !== null} close={leave} off={turnOff} top={layout.top} lift={lift} locked={layout.locked} lock={lock} />}
+          {layer && layer.mods && <Mods source={source} state={state} lost={lostAt !== null} mods={mods} go={startIn} close={leave} show={showMod} settings={settings} look={own.id} wear={wear} />}
+          {layer && layer.settings && <Settings source={source} state={state} lost={lostAt !== null} close={leave} off={turnOff} top={layout.top} lift={lift} locked={layout.locked} lock={lock} mods={mods} at={layer.mod} guide={layer.guide} />}
           {layer && layer.home && <Home key={layer.n} source={source} state={state} lost={lostAt !== null} open={openProject} add={add} started={started} back={agents.length ? leave : null} setUp={setUp} />}
           {layer && layer.project && <Project key={layer.project} path={layer.project} talk={!!state.crew_talk} agents={agents.filter((a) => a.folder_path === layer.project)} source={source} lost={lostAt !== null} open={show} add={add} setUp={setUp} named={readNames} close={leave} />}
           {layer && layer.setup && <Setup key={layer.kind} source={source} state={state} lost={lostAt !== null} kind={layer.kind} open={show} close={leave} />}
@@ -499,9 +500,9 @@ export function App({ source }) {
                 const mod = modsOn.find((m) => paneOf(m.id) === id);
                 return mod && (
                   <Held key={pane} pane={pane} box={box} front={pane === at.pane} keep={keep} focus={focus} locked={layout.locked}>
-                    {(handle) => <Mod key={mod.id} mod={mod} box={mods.box} state={state} cards={cards.current} plan={steps} look={look} handle={handle} does={modDoes} heard={mods.heard}
+                    {(handle) => <Mod key={mod.id} mod={mod} box={mods.box} state={state} cards={cards.current} plan={steps} feeds={feeds} look={look} handle={handle} does={modDoes} heard={mods.heard}
                       allow={mod.waits && <Notice news mod={mod} yes={() => mods.act({ action: "on", id: mod.id, check: mod.saved })} no={() => mods.act({ action: "off", id: mod.id })} />}
-                      tools={!layout.locked && <Tool label={"Close " + mod.name} d="M4 4l8 8M12 4l-8 8" onClick={() => does.close(pane)} />} />}
+                      tools={<>{(mod.settings.length > 0 || mod.guide) && <Tool label={"Settings of " + mod.name} d="M2 5h7M13 5h1M9 5a2 2 0 1 0 4 0a2 2 0 1 0-4 0M2 11h1M7 11h7M3 11a2 2 0 1 0 4 0a2 2 0 1 0-4 0" onClick={() => settings(mod.id)} />}{!layout.locked && <Tool label={"Close " + mod.name} d="M4 4l8 8M12 4l-8 8" onClick={() => does.close(pane)} />}</>} />}
                   </Held>
                 );
               }

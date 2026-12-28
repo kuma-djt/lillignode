@@ -201,7 +201,7 @@ export function madeUp() {
   const mod = async ({ action, id }) => {
     const turn = (part) => { mods = mods.map((m) => (m.id === id ? { ...m, ...part } : m)); return { outcome: "sent", words: "" }; };
     if (action === "make") {
-      mods = [...mods, { id: "drafts/" + id, name: id, about: "", by: "", version: "", draft: true, on: true, waits: false, pane: false, problem: null, look: null, layout: null, wants: [], new: [], check: "1" }];
+      mods = [...mods, { id: "drafts/" + id, name: id, about: "", by: "", version: "", draft: true, on: true, waits: false, pane: false, problem: null, look: null, layout: null, settings: [], guide: false, wants: [], new: [], check: "1" }];
       write("drafts/" + id);
       return { outcome: "sent", words: "", folder: "~/.lillignode/mods/drafts/" + id };
     }
@@ -236,6 +236,7 @@ export function madeUp() {
     subscribe: (r) => { readers.add(r); return () => readers.delete(r); },
     show: (keys) => { shown = keys; tell(); },
     teams, start, setup, skillDo, mod, seat, projectPage, describe, addFile,
+    feeds: async () => ({ problem: "This try-out has no feeds." }),
     mods: async () => ({ mods, box: "none", folder: "~/.lillignode/mods", problem: null }),
     servers: async () => ({ problem: "This try-out has no settings to read." }),
     picture: (file) => PICTURES["../../assets/scene/" + file],

@@ -2,7 +2,7 @@
 //!
 //! A mod is a folder of plain files under `mods` in the folder Lillignode
 //! saves in: `mod.json` says what it is and what it wants, `mod.js` and
-//! `mod.css` draw its pane. A draft, one still being written, is the same
+//! `mod.css` draw its pane, and `guide.md` tells the person about it. A draft, one still being written, is the same
 //! under `mods/drafts`. `docs/mods.md` says how one is written.
 //!
 //! What keeps a mod to its word is not this file. Its code runs in a frame
@@ -30,9 +30,9 @@ const DRAFTS: &str = "drafts";
 const REMOVED: &str = "removed";
 /// Which mods are on, and what the person agreed to for each.
 const RECORD: &str = "mods.json";
-/// Where the page writes what is wrong with a draft, for the agent writing it.
 /// The files a mod is made of.
-const FILES: [&str; 3] = ["mod.json", "mod.js", "mod.css"];
+const FILES: [&str; 4] = ["mod.json", "mod.js", "mod.css", "guide.md"];
+/// Where the page writes what is wrong with a draft, for the agent writing it.
 const PROBLEM: &str = "problem.txt";
 
 /// The most of one file that is read.
@@ -71,18 +71,61 @@ struct Manifest {
     by: String,
     reads: Vec<String>,
     asks: Vec<String>,
+    /// The feeds it shows, by name, or by how their names start: `desk-*`.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    feeds: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    settings: Vec<Setting>,
     #[serde(skip_serializing_if = "Value::is_null")]
     look: Value,
     #[serde(skip_serializing_if = "Value::is_null")]
     layout: Value,
 }
 
+/// One thing the person chooses about a mod, in Settings. The first option
+/// is the one it starts with.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Setting {
+    id: String,
+    name: String,
+    options: Vec<Choice>,
+}
+
+#[derive(Clone, Debug, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+struct Choice {
+    id: String,
+    name: String,
+    /// What choosing it means, shown under it.
+    #[serde(default)]
+    note: String,
+}
+
+impl Setting {
+    fn problem(&self) -> Option<String> {
+        let ids: Vec<&str> = self.options.iter().map(|o| o.id.as_str()).collect();
+        let named =
+            |id: &str, name: &str| is_a_name(id) && !name.trim().is_empty() && name.chars().count() <= 60;
+        if !named(&self.id, &self.name) || !self.options.iter().all(|o| named(&o.id, &o.name)) {
+            return Some("each of \"settings\", and each option, needs an \"id\" of small letters, digits and hyphens, and a \"name\" of 1 to 60 characters.".into());
+        }
+        if !(2..=6).contains(&ids.len()) || (1..ids.len()).any(|i| ids[..i].contains(&ids[i])) {
+            return Some(format!(
+                "the setting \"{}\" needs 2 to 6 options, each with its own \"id\".",
+                self.id
+            ));
+        }
+        None
+    }
+}
+
 impl Manifest {
-    /// Everything it wants, as one list of "read agents", "ask open".
+    /// Everything it wants, as one list of "read agents", "ask open", "feed desk-*".
     fn wants(&self) -> Vec<String> {
         let named =
             |verb: &str, list: &[String]| list.iter().map(|w| format!("{verb} {w}")).collect::<Vec<_>>();
-        [named("read", &self.reads), named("ask", &self.asks)].concat()
+        [named("read", &self.reads), named("ask", &self.asks), named("feed", &self.feeds)].concat()
     }
 
     fn problem(&self) -> Option<String> {
@@ -97,7 +140,16 @@ impl Manifest {
         if let Some(word) = unknown(&self.asks, ASKS) {
             return Some(format!("\"asks\" names \"{word}\". It takes {}.", ASKS.join(", ")));
         }
-        None
+        if let Some(word) = self.feeds.iter().find(|w| !crate::feeds::can_be_asked(w)) {
+            return Some(format!(
+                "\"feeds\" names \"{word}\". It takes a feed's name, or the start of one: \"desk-*\"."
+            ));
+        }
+        let ids: Vec<&str> = self.settings.iter().map(|s| s.id.as_str()).collect();
+        if (1..ids.len()).any(|i| ids[..i].contains(&ids[i])) {
+            return Some("two of \"settings\" have the same \"id\".".into());
+        }
+        self.settings.iter().find_map(Setting::problem).map(|why| format!("In mod.json, {why}"))
     }
 }
 
@@ -110,6 +162,9 @@ struct Agreed {
     /// Its files as they were then. Not looked at for a draft, which changes
     /// at every save.
     check: String,
+    /// What the person chose, by setting. One not here is at its first option.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    chose: BTreeMap<String, String>,
 }
 
 /// One mod as its folder has it now.
@@ -117,6 +172,7 @@ struct Found {
     manifest: Manifest,
     js: Option<String>,
     css: String,
+    guide: Option<String>,
     check: String,
     problem: Option<String>,
 }
@@ -128,13 +184,14 @@ pub struct Mods {
     /// request gets a mod's own files and nothing else.
     word: String,
     shelf: String,
+    feeds: crate::feeds::Feeds,
     /// One change to the record at a time.
     changing: Mutex<()>,
 }
 
-/// Whether `name` can be a mod's folder: small letters, digits and single
+/// Whether `name` can be a mod's folder, or a feed: small letters, digits and single
 /// hyphens, so that it is one plain name on every system.
-fn is_a_name(name: &str) -> bool {
+pub fn is_a_name(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 40
         && name.split('-').all(|part| {
@@ -185,6 +242,7 @@ fn read_mod(folder: &Path) -> Found {
         manifest: Manifest::default(),
         js: None,
         css: String::new(),
+        guide: None,
         check: String::new(),
         problem: None,
     };
@@ -196,6 +254,7 @@ fn read_mod(folder: &Path) -> Found {
         })
     };
     let (text, js, css) = (read("mod.json"), read("mod.js"), read("mod.css").unwrap_or_default());
+    let guide = read("guide.md");
     match text.as_deref().map(serde_json::from_str::<Manifest>) {
         None => wrong("It has no mod.json.".into()),
         Some(Err(why)) => wrong(format!("mod.json could not be read: {why}.")),
@@ -208,8 +267,8 @@ fn read_mod(folder: &Path) -> Found {
             found.manifest = manifest;
         }
     }
-    found.check = crate::skill_files::sum((&text, &js, &css));
-    (found.js, found.css) = (js, css);
+    found.check = crate::skill_files::sum((&text, &js, &css, &guide));
+    (found.js, found.css, found.guide) = (js, css, guide);
     found
 }
 
@@ -223,6 +282,7 @@ impl Mods {
             folder: folder.to_path_buf(),
             word,
             shelf: stand_in.unwrap_or_else(|| SHELF.to_string()),
+            feeds: crate::feeds::Feeds::new(folder),
             changing: Mutex::new(()),
         }
     }
@@ -291,9 +351,16 @@ impl Mods {
             let new: Vec<&String> = wants.iter().filter(|w| !agreed.wants.contains(w)).collect();
             let changed = agreed.on && !draft && agreed.check != found.check;
             let waits = changed || (agreed.on && !new.is_empty());
+            let settings = m.settings.iter().map(|s| {
+                let known = |id: &&String| s.options.iter().any(|o| o.id == **id);
+                let first = s.options.first().map(|o| &o.id);
+                let chosen = agreed.chose.get(&s.id).filter(known).or(first);
+                json!({ "id": s.id, "name": s.name, "options": s.options, "chosen": chosen })
+            });
             json!({
                 "id": id, "draft": draft, "name": m.name, "about": m.about, "version": m.version, "by": m.by,
                 "wants": wants, "new": new, "pane": found.js.is_some(), "look": m.look, "layout": m.layout,
+                "settings": settings.collect::<Vec<_>>(), "guide": found.guide.is_some(),
                 "check": found.check, "problem": found.problem,
                 // Turned on, and off until the person has read what is new.
                 "waits": waits,
@@ -301,13 +368,21 @@ impl Mods {
                 "on": agreed.on && !waits && (draft || found.problem.is_none()),
             })
         };
-        let nothing = crate::skill_files::sum((None::<String>, None::<String>, ""));
+        let nothing = crate::skill_files::sum((None::<String>, None::<String>, "", None::<String>));
         json!({
             "box": self.word,
             "folder": crate::agent_settings::shown_path(&self.folder.join(FOLDER)),
             // Where a draft was kept or taken out, only the folder its agent works in is left.
             "mods": self.ids().into_iter().map(one).filter(|m| m["draft"] != true || m["on"] == true || m["check"] != nothing).collect::<Vec<_>>(),
         })
+    }
+
+    /// The feeds the mods that are on were allowed.
+    pub fn feeds(&self) -> Value {
+        let record = self.record();
+        let wants = record.values().filter(|agreed| agreed.on).flat_map(|agreed| &agreed.wants);
+        self.feeds
+            .read(&wants.filter_map(|w| w.strip_prefix("feed ")).map(str::to_string).collect::<Vec<_>>())
     }
 
     /// The document a mod's frame holds, or None where it has no pane. What
@@ -351,6 +426,8 @@ impl Mods {
                     }
                 })
                 .map(|()| json!({ "words": "Turned off." })),
+            "choose" => self.choose(id, said("setting"), said("option")),
+            "guide" => self.guide(id).map(|text| json!({ "words": "", "text": text })),
             "make" => self.make(id),
             "keep" => self.keep(id),
             "remove" => self.remove(id),
@@ -377,11 +454,34 @@ impl Mods {
         if let Some(why) = found.problem {
             return Err(format!("It cannot be turned on. {why}"));
         }
-        let agreed = Agreed { on: true, wants: found.manifest.wants(), check: found.check };
+        let wants = found.manifest.wants();
+        if !found.manifest.feeds.is_empty() {
+            self.feeds.make_room()?;
+        }
         self.change(|record| {
-            record.insert(id.to_string(), agreed);
+            let agreed = record.entry(id.to_string()).or_default();
+            (agreed.on, agreed.wants, agreed.check) = (true, wants, found.check);
         })?;
         Ok(json!({ "words": "Turned on." }))
+    }
+
+    /// Keeps what the person chose for one of a mod's settings.
+    fn choose(&self, id: &str, setting: &str, option: &str) -> Result<Value, String> {
+        let settings = read_mod(&self.here(id)?).manifest.settings;
+        let known = settings.iter().any(|s| s.id == setting && s.options.iter().any(|o| o.id == option));
+        if !known {
+            return Err("The mod no longer has that to choose. Nothing was changed.".into());
+        }
+        self.change(|record| {
+            let agreed = record.entry(id.to_string()).or_default();
+            agreed.chose.insert(setting.to_string(), option.to_string());
+        })?;
+        Ok(json!({ "words": "" }))
+    }
+
+    /// What a mod says of itself to the person, as it is now.
+    fn guide(&self, id: &str) -> Result<String, String> {
+        own_file(&self.here(id)?, "guide.md")?.ok_or_else(|| "It has no guide.".into())
     }
 
     /// Starts a draft: a folder with a small mod that works and the guide to
@@ -652,6 +752,95 @@ mod tests {
         assert_eq!(act(&mods, "remove", id, &Value::Null)["outcome"], "sent");
         assert!(folder.join(FOLDER).join(REMOVED).join("counter-2").join("mod.js").exists());
         assert!(at.exists() && one(&mods, id).is_null());
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_setting_starts_at_its_first_option_and_keeps_what_was_chosen() {
+        let (folder, mods) = mods("chose");
+        act(&mods, "make", "desk", &Value::Null);
+        let (id, at) = ("drafts/desk", folder.join(FOLDER).join(DRAFTS).join("desk"));
+        let write = |options: &str| {
+            let text = format!(
+                r#"{{"name":"d","settings":[{{"id":"money","name":"Money","options":[{options}]}}]}}"#
+            );
+            std::fs::write(at.join("mod.json"), text).unwrap();
+        };
+        let (play, real) = (r#"{"id":"play","name":"Play"}"#, r#"{"id":"real","name":"Real"}"#);
+        let chosen = |id: &str| one(&mods, id)["settings"][0]["chosen"].clone();
+        let choose = |setting: &str, option: &str| {
+            let ask = json!({ "action": "choose", "id": id, "setting": setting, "option": option });
+            mods.act(&ask)["outcome"].clone()
+        };
+        write(&format!("{play},{real}"));
+        assert_eq!(chosen(id), "play");
+        assert_eq!((choose("money", "other"), choose("other", "real")), (json!("refused"), json!("refused")));
+        assert_eq!(chosen(id), "play");
+        assert_eq!(choose("money", "real"), "sent");
+        assert_eq!(chosen(id), "real");
+
+        // Turned off and on, and kept, it is as it was. An option that is gone is not chosen any more.
+        act(&mods, "off", id, &Value::Null);
+        act(&mods, "on", id, &one(&mods, id)["check"]);
+        assert_eq!(chosen(id), "real");
+        write(&format!(r#"{play},{{"id":"none","name":"None"}}"#));
+        assert_eq!(chosen(id), "play");
+        write(&format!("{play},{real}"));
+        assert_eq!(act(&mods, "keep", id, &Value::Null)["outcome"], "sent");
+        assert_eq!(chosen("desk"), "real");
+
+        // Taken out and got again, it starts over.
+        act(&mods, "remove", "desk", &Value::Null);
+        act(&mods, "make", "desk", &Value::Null);
+        write(&format!("{play},{real}"));
+        assert_eq!(chosen(id), "play");
+        for wrong in
+            [play.to_string(), format!("{play},{play}"), format!(r#"{play},{{"id":"A b","name":"x"}}"#)]
+        {
+            write(&wrong);
+            assert!(one(&mods, id)["problem"].is_string(), "{wrong}");
+        }
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn a_guide_is_read_and_a_change_to_it_is_a_change() {
+        let (folder, mods) = mods("guide");
+        act(&mods, "make", "desk", &Value::Null);
+        let (id, at) = ("drafts/desk", folder.join(FOLDER).join(DRAFTS).join("desk"));
+        assert_eq!(
+            (&one(&mods, id)["guide"], act(&mods, "guide", id, &Value::Null)["outcome"].clone()),
+            (&json!(false), json!("refused"))
+        );
+        std::fs::write(at.join("guide.md"), "# Desk").unwrap();
+        assert_eq!(act(&mods, "guide", id, &Value::Null)["text"], "# Desk");
+        act(&mods, "keep", id, &Value::Null);
+        assert_eq!((&one(&mods, "desk")["on"], &one(&mods, "desk")["guide"]), (&json!(true), &json!(true)));
+        std::fs::write(folder.join(FOLDER).join("desk").join("guide.md"), "# Other").unwrap();
+        assert_eq!(one(&mods, "desk")["waits"], true);
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn feeds_reach_only_a_mod_that_is_on_and_was_allowed_them() {
+        let (folder, mods) = mods("feeds");
+        act(&mods, "make", "desk", &Value::Null);
+        let (id, at) = ("drafts/desk", folder.join(FOLDER).join(DRAFTS).join("desk"));
+        let count = || mods.feeds()["feeds"].as_object().unwrap().len();
+        std::fs::write(at.join("mod.json"), r#"{"name":"d","feeds":["desk-*"]}"#).unwrap();
+        let now = one(&mods, id);
+        assert_eq!((&now["on"], &now["new"]), (&json!(false), &json!(["feed desk-*"])));
+        assert!(!folder.join("feeds").exists());
+        std::fs::create_dir_all(folder.join("feeds")).unwrap();
+        let feed = r#"{"from":"A bank","at":"2026-01-31T15:04:05Z","data":1}"#;
+        std::fs::write(folder.join("feeds").join("desk-a.json"), feed).unwrap();
+        assert_eq!(count(), 0, "not allowed yet");
+        act(&mods, "on", id, &now["check"]);
+        assert_eq!(count(), 1);
+        act(&mods, "off", id, &Value::Null);
+        assert_eq!(count(), 0, "turned off");
+        std::fs::write(at.join("mod.json"), r#"{"name":"d","feeds":["*"]}"#).unwrap();
+        assert!(one(&mods, id)["problem"].as_str().unwrap().contains("\"feeds\" names"));
         std::fs::remove_dir_all(folder).unwrap();
     }
 

@@ -100,7 +100,7 @@ export function settle(layout, on, known = true) {
 
 // ---------- what a mod is told, and what it asks for ----------
 // What it wants, in the words of the notice.
-export const WANTS = {
+const WANTS = {
   "read agents": "See your agents: their names, what each is doing and what it asks",
   "read cards": "See the cards that wait for you",
   "read plan": "See each project's plan",
@@ -108,6 +108,11 @@ export const WANTS = {
   "ask draft": "Put words in an agent's message box, when you press something in it. You send them",
   "ask answer": "Answer a card, when you press something in it",
 };
+const FEED = "feed ";
+export const wantWords = (want) => WANTS[want] || `See the numbers that an agent or a script saves for it, in feeds named ${want.slice(FEED.length)}`;
+export const wantsFeeds = (mod) => mod.wants.some((w) => w.startsWith(FEED));
+// The feeds a mod was allowed, by name or by how their names start. src/feeds.rs reads the names the same way.
+const feedsOf = (mod, feeds) => Object.fromEntries(Object.entries(feeds).filter(([name]) => mod.wants.some((w) => w === FEED + name || (w.startsWith(FEED) && w.endsWith("*") && name.startsWith(w.slice(FEED.length, -1))))));
 
 // The answers a mod may give to a card, each with what it sends. Starting agents, opening a file and anything that
 // needs words are left to the card itself.
@@ -129,10 +134,13 @@ export function answerTo(cards, id, answer) {
 }
 
 // What one mod is shown: only what it was allowed, field by field, so nothing new in the state gets out by itself.
-export function shownTo(mod, state, cards, plan) {
+export function shownTo(mod, state, cards, plan, feeds) {
   const may = (what) => mod.wants.includes("read " + what), out = {};
   if (may("agents")) out.agents = state.agents.map((a) => ({ key: a.key, name: a.name, project: a.folder, kind: a.kind_name, state: stateOf(a), words: a.words || "", lead: !!a.lead, helps: helpedBy(a, state.agents), question: (a.question && a.question.text) || "" }));
   if (may("cards")) out.cards = Object.entries(cards).flatMap(([key, list]) => list.map((c) => ({ id: c.id, agent: Number(key), title: line(c.words), words: c.words, answers: Object.keys(answersOf(c)) })));
   if (may("plan")) out.plan = plan.map((p) => ({ project: p.name, goal: p.goal || "", done: p.done, of: p.of, steps: p.steps.map((s) => ({ words: line(s.words), state: s.state, agent: s.agent ? s.agent.key : null })) }));
+  // Null until they were read once, so that a mod can tell that from none.
+  if (wantsFeeds(mod)) { out.feeds = feeds ? feedsOf(mod, feeds.feeds) : null; out.feeds_folder = feeds ? feeds.folder : ""; }
+  if (mod.settings.length) out.settings = Object.fromEntries(mod.settings.map((s) => [s.id, s.chosen]));
   return out;
 }
