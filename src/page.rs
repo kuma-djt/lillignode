@@ -490,9 +490,9 @@ impl Drop for Place {
 }
 
 const NEXT_HTML: &str = include_str!("next.html");
-/// The React look (`"page_look": "react"`), a prototype: `web/` builds its two files into
-/// `web/dist/`, so cargo needs no Node. The next look stands beside it at `next`, where the page
-/// goes by itself when this one cannot be drawn (`react-start.js`).
+/// The page, in React: `web/` builds its two files into `web/dist/`, so cargo needs no Node. The
+/// page before it (`"page_look": "next"`) stands beside it at `next`, where the page goes by itself
+/// when this one cannot be drawn (`react-start.js`).
 const REACT_HTML: &str = include_str!("react.html");
 const REACT_START_JS: &str = include_str!("react-start.js");
 /// What the browser's tab shows.

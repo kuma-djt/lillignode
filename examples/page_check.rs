@@ -349,7 +349,13 @@ fn main() {
     println!("B. On: what the page is told");
     let (mut s, page) = started(&sb, port);
     let html = get(&page, "/").unwrap_or_default();
-    check("the page is served", html.starts_with("HTTP/1.1 200") && html.contains("next.js"), &html);
+    check("the page is served", html.starts_with("HTTP/1.1 200") && html.contains("react.js"), &html);
+    let html = get(&page, "/next").unwrap_or_default();
+    check(
+        "the page before it is served beside it",
+        html.starts_with("HTTP/1.1 200") && html.contains("next.js"),
+        &html,
+    );
     check("with a column for the Board", html.contains("aria-label=\"Board\""), &html);
     let board = get(&page, "/board").unwrap_or_default();
     check(

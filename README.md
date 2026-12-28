@@ -372,7 +372,7 @@ If the colours come out wrong, add `"colors"` with `"full"`, `"256"`, `"16"` or 
 
 The first screen, before any agent is open, has the gnome at the top, then lower down the keys as blocks (`n` starts an agent; `o` opens the page while it is served), a thin line, and the rest of the text under them, full width. A window too short for all of it drops the gnome first, never the keys.
 
-`"page_look": "react"` shows the page in React, which is still being tried. Any other value does nothing: it could bring back the 0.3 page until 0.5.0, when that page was taken out.
+`"page_look": "next"` brings back the page as it was in 0.5. Any other value does nothing.
 
 All are optional, and a change takes effect the next time Lillignode is started. `billing` does nothing without `cost`, and `cost_warning_tokens` without it is reported as a mistake; so is turning on `hub`, `page_can_type`, `page_can_act`, `page_can_start`, `page_can_sign_in`, `page_can_turn_off`, `page_notify` or `board_adapter`, or setting `page_port`, with `"page": false`; `hub_edits` on without the hub; and `handoffs` on with typing off, `connector` on with hand-offs off, or `crew_talk` on with the connector off. `helper`, `claude_background` and `keep_running` do not need the page. A Lillignode older than the page does not know `"page"` and treats it as a mistake in the file.
 

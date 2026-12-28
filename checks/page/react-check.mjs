@@ -1,4 +1,4 @@
-// Checks the React look ("page_look": "react") against the real Lillignode with stand-ins: the agents' list, the
+// Checks the page against the real Lillignode with stand-ins: the agents' list, the
 // panes that can be dragged, and what happens when either goes wrong.
 //
 //   node checks/page/react-check.mjs <folder for pictures> [names of checks to run, by commas]
@@ -37,7 +37,7 @@ copyFileSync(join(built, "lillignode" + EXT), at("bin", "lillignode" + EXT));
 for (const n of EXT ? ["conpty.dll", "OpenConsole.exe"] : []) copyFileSync(join(built, n), at("bin", n));
 for (const n of ["standin", "claude", "codex"]) copyFileSync(join(built, "examples", "standin" + EXT), at("bin", n + EXT));
 const port = await new Promise((done) => { const s = createServer(); s.listen(0, "127.0.0.1", () => { const p = s.address().port; s.close(() => done(p)); }); });
-writeFileSync(at("state", "config.json"), JSON.stringify({ page: true, page_can_type: true, page_can_start: true, page_look: "react", hub: true, page_port: port, projects_folder: at("projects"), handoffs: true, connector: true, crew_talk: true }));
+writeFileSync(at("state", "config.json"), JSON.stringify({ page: true, page_can_type: true, page_can_start: true, hub: true, page_port: port, projects_folder: at("projects"), handoffs: true, connector: true, crew_talk: true }));
 const agent = (name, folder, args, more) => ({ name, command: at("bin", "standin" + EXT), kind: "program", args, folder: at(folder), ...more });
 writeFileSync(at("state", "workspace.json"), JSON.stringify({ version: 1, focused: 0, leads: [{ name: "planner", folder: at("shop") }], agents: [
   agent("planner", "shop", ["status-echo"]),
