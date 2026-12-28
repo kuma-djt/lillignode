@@ -551,6 +551,9 @@ article:has(>.mod) .tools .tool{display:grid}
 .mod{position:relative;flex:1;min-height:0}
 .mod iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:var(--ground)}
 .mod .coming{visibility:hidden}
+.mod .within{position:absolute;overflow:hidden;pointer-events:none}
+.mod .stage{position:absolute;overflow:hidden;pointer-events:auto}
+.mod .stage iframe{inset:0 auto auto 0;background:#fff;transform-origin:0 0}
 .mod .cover{position:absolute;inset:0}
 @media (hover:none){.mod .cover{display:none}}
 .mod .stopped,.said{padding:var(--s2) var(--s4)}

@@ -600,5 +600,62 @@
     "with": "asked_for(words).to_lowercase()",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib a_task_that_only_names_such_words_goes_at_once"
+  },
+  {
+    "proves": "a_page_is_read_from_its_own_folder_and_from_nowhere_else",
+    "file": "src/stage.rs",
+    "find": "    !name.starts_with('.')\n        && !name.is_empty()",
+    "with": "    !name.is_empty()",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_page_is_read_from_its_own_folder_and_from_nowhere_else"
+  },
+  {
+    "proves": "a_link_leads_nowhere",
+    "system": "linux",
+    "file": "src/stage.rs",
+    "find": "    if !std::fs::symlink_metadata(&folder).ok()?.is_dir() {\n        return None;\n    }\n    let folder = folder.canonicalize().ok()?;\n    (folder.parent() == Some(&project)).then_some(folder)",
+    "with": "    folder.canonicalize().ok()",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_link_leads_nowhere"
+  },
+  {
+    "proves": "only_the_places_asked_for_last_are_open",
+    "file": "src/stage.rs",
+    "find": "        places.retain(|(project, name), _| projects.contains(project) && shows.contains(name));\n",
+    "with": "",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib only_the_places_asked_for_last_are_open"
+  },
+  {
+    "proves": "nothing_in_a_page_comes_before_the_first_script_or_gets_round_it",
+    "file": "src/stage.rs",
+    "find": "        out += \"not-shown\";\n",
+    "with": "        out += FRAME_TEXT;\n",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib nothing_in_a_page_comes_before_the_first_script_or_gets_round_it"
+  },
+  {
+    "proves": "a_mod_shows_one_plain_folder_and_the_person_is_told_which",
+    "file": "src/mods.rs",
+    "find": "!self.shows.is_empty() && !is_a_name(&self.shows)",
+    "with": "false",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_mod_shows_one_plain_folder_and_the_person_is_told_which"
+  },
+  {
+    "proves": "a_projects_pages_are_read_under_their_own_word_by_a_page_from_nowhere_and_open_nothing_else",
+    "file": "src/mods.rs",
+    "find": "!allowed(&self.on(), \"show \").contains(&name)",
+    "with": "false",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_projects_pages_are_read_under_their_own_word_by_a_page_from_nowhere_and_open_nothing_else"
+  },
+  {
+    "proves": "a page from the project cannot make a frame of its own from a document it fetched",
+    "file": "src/stage-first.js",
+    "find": "if (as !== \"document\") type.set.call(this, as);",
+    "with": "type.set.call(this, as);",
+    "build": "cargo build --release --all-targets --locked",
+    "run": "node checks/page/react-check.mjs target/break pagebox"
   }
 ]

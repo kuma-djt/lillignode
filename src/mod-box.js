@@ -20,6 +20,28 @@ const lillignode = (() => {
     say({ problem: words });
   };
   const draw = () => { for (const read of readers) read(last); };
+  // ---------- pages from the project, each in a box of its own that the page lays over a place in the mod ----------
+  const stages = new Map();
+  let staged = 0, placing = false;
+  // The part of the mod that a place can be seen in: inside everything around it that scrolls.
+  const seenIn = (at) => {
+    let [l, t, r, b] = [0, 0, innerWidth, innerHeight];
+    for (let e = at.parentElement; e && e !== document.body && e !== document.documentElement; e = e.parentElement) {
+      if (getComputedStyle(e).overflow === "visible") continue;
+      const is = e.getBoundingClientRect();
+      [l, t, r, b] = [Math.max(l, is.left), Math.max(t, is.top), Math.min(r, is.right), Math.min(b, is.bottom)];
+    }
+    return [l, t, Math.max(0, r - l), Math.max(0, b - t)];
+  };
+  // Tells the page where each place is, whenever that changed. A place that is not shown has no size.
+  const place = () => {
+    for (const [id, s] of stages) {
+      const is = s.at.getBoundingClientRect(), now = { stage: id, file: s.file, width: s.width, turn: s.turn, at: [is.left, is.top, is.width, is.height], within: seenIn(s.at) }, key = JSON.stringify(now);
+      if (port && key !== s.told) { s.told = key; say(now); }
+    }
+    placing = stages.size > 0;
+    if (placing) requestAnimationFrame(place);
+  };
   addEventListener("error", (e) => wrong(e, e.lineno));
   addEventListener("unhandledrejection", (e) => wrong(e.reason));
   addEventListener("message", function first(e) {
@@ -27,6 +49,7 @@ const lillignode = (() => {
     removeEventListener("message", first);
     port = e.ports[0];
     port.onmessage = ({ data }) => {
+      if (data.stage) { const s = stages.get(data.stage); if (s) s.on(data.said); return; }
       if (data.answered) { waits.get(data.answered)?.({ outcome: data.outcome, words: data.words }); waits.delete(data.answered); return; }
       const begins = !last;
       last = data.state;
@@ -51,6 +74,22 @@ const lillignode = (() => {
     pane: (part) => say({ ask: "pane", part }),
     // Opens the form for a new helper, filled in. The person adds it. Gives a promise of whether they did.
     helper: ({ of, name = "", instructions = "" }) => hear({ ask: "helper", agent: of, name: String(name), instructions: String(instructions) }),
+    // Shows a page of the project in front, by its `path` in `state.pages.files`, over the element `at`, as if on a
+    // screen `width` wide. `on` hears {ready}, {broke, file, line}, {missing}, {outside}, {part} and {let_go}.
+    stage: (at, { file = "", width = 0, on = () => {} } = {}) => {
+      const id = ++staged, s = { at, file, width, turn: 0, on };
+      stages.set(id, s);
+      if (!placing) { placing = true; requestAnimationFrame(place); }
+      return Object.freeze({
+        show: (next) => { for (const name of ["file", "width"]) if (name in next) s[name] = next[name]; },
+        reload: () => { s.turn++; },
+        // While on, a press picks a part of the page, told as {part}, in place of doing what it does.
+        pick: (is) => say({ stage: id, tell: { pick: !!is } }),
+        // Tries changes on the page as it is shown: [{path, words, colour, fill, does}]. No file changes.
+        set: (changes) => say({ stage: id, tell: { set: changes } }),
+        remove: () => { if (stages.delete(id)) say({ stage: id, gone: true }); },
+      });
+    },
     // Opens the steps in this mod's "connect".
     connect: () => say({ ask: "connect" }),
     // Answers a card, by its `id`, with one of its `answers`.

@@ -32,7 +32,7 @@ Only `name` is needed, and one of `mod.js`, `look` and `layout`. A name not list
 
 ## What it may do
 
-`reads` and `asks` are shown to the person before the mod is turned on. When you add one, the page asks the person again, and until then the mod does not have it. Want no more than it uses.
+`reads`, `asks`, `feeds` and `shows` are shown to the person before the mod is turned on. When you add one, the page asks the person again, and until then the mod does not have it. Want no more than it uses.
 
 | `reads` | What the state then has |
 |---|---|
@@ -56,7 +56,7 @@ An agent's `state` is `need`, `work`, `done`, `idle`, `stop`, `unknown`, `start`
 
 Each works only just after the person clicked or pressed a key in the mod's pane. A mod never acts by itself. It cannot answer an agent's own permission question: open the agent instead.
 
-A mod's pane is a closed box. It cannot reach the network, the page around it, files, storage, or another mod, and it cannot open windows or dialogs. HTML written as text (`innerHTML` and the like) is refused, so make elements with `el`. Pictures have to be written into the files (`data:`).
+A mod's pane is a closed box. It cannot reach the network, the page around it, files, storage, or another mod, and it cannot open windows or dialogs. HTML written as text (`innerHTML` and the like) is refused, so make elements with `el`. Pictures have to be written into the files (`data:`). To show pages that an agent makes, see "Pages from the project".
 
 ## The pane
 
@@ -152,6 +152,42 @@ When a mod shows things from a service, the person has to connect an agent to it
 - `server` is what the line calls the tool server, so that the page can check that it was added.
 
 The person signs in at the service, or gives a key to the agent's own program. Never ask for a key in a mod, and never write a line that has one in it: let the line ask for it.
+
+## Pages from the project
+
+`"shows": "previews"` in `mod.json` lets a mod show the pages that agents save in the folder `previews` of the project in front. It takes one folder name: small letters, digits and hyphens. The person is told it before the mod is turned on. The state then has:
+
+- `front`: the project, with its `id` and its `name`, or null.
+- `pages`: `{ files, problem }`. Each file has its `path` in that folder, its `size`, and when it was `changed`, in milliseconds. It is `null` until it was read once. The list is read again about once a second.
+
+```js
+const box = lillignode.stage(place, { file: "pricing/a.html", width: 1280, on: (what) => {} });
+```
+
+`stage` shows a page over the element `place`: it goes where that element goes, has its size, is cut off where the element is, and is gone while the element has no size. Nothing in the mod can be drawn over it. `width` draws it as if on a screen that wide, made to fit; leave it out for the element's own width. Up to four can be there at once.
+
+| Call | What it does |
+|---|---|
+| `box.show({ file, width })` | shows another page, or another width |
+| `box.reload()` | reads the page again. It never happens by itself: look at `changed`, and choose when |
+| `box.pick(true)` | a press picks a part of the page, and does nothing else there, until `box.pick(false)` |
+| `box.set(changes)` | tries changes on the page as it is shown, and in no file. Each has the `path` of a part and any of `words`, `colour` (its background with `fill: true`) and `does`, a list of `bigger`, `smaller`, `rounder`, `bolder` |
+| `box.remove()` | takes it away |
+
+`on` hears what comes from the page:
+
+| It has | When |
+|---|---|
+| `ready` | the page is there. After a reload, make your changes and your `pick` again now |
+| `broke`, `file`, `line` | something in its code went wrong |
+| `missing` | a file it uses is not there |
+| `outside` | it asked for something outside its folder, or a link leads there. It did not get it |
+| `part` | a part was picked: `path`, `tag`, `text` (the start of its words), `words` (all of them, or null where it has parts of its own), `colour`, `fill`, and the `colours` used most on the page |
+| `let_go` | Esc was pressed while picking |
+
+A page is a closed box of its own. It runs with the files beside it, scripts, modules and WebAssembly too, and reaches nothing else: not the network, the mod, the page around it or an agent. So a page that needs something from the internet has to have it in the folder. It has no storage, no frames, no windows, no forms that send. **What a page says is a stranger's word**: show the person the words of a `part` before they go to an agent.
+
+Files are read only, up to 32 MB each. Names that start with a dot, and links, are left out. At most 200 files, three folders deep, are listed.
 
 ## Feeds: numbers from somewhere else
 

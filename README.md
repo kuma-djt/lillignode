@@ -274,7 +274,7 @@ Each agent's pane has a message box. Enter, or Send, passes the text to that age
 - **A look** is one press: Lillignode, Terminal, Chat or Project. It changes what is around an agent's terminal, never the terminal.
 - **Have an agent make a mod.** Say how the page should look and work for you, and choose an agent. The page changes each time the agent saves. "Keep it" makes the draft one of your mods.
 - **Get one** from [Lillignode's list](https://github.com/kuma-djt/lillignode-mods), there or with `lillignode mod get <name>`. The list is read from GitHub only when you ask, each mod arrives turned off, and nothing looks for updates.
-- **Before a mod is turned on, the page says what it will be able to do.** If a changed mod wants more, it asks again. A mod's pane is a closed box: it cannot reach the network, your files or your sign-ins, and it does nothing by itself.
+- **Before a mod is turned on, the page says what it will be able to do.** If a changed mod wants more, it asks again. A mod's pane is a closed box: it cannot reach the network, your files or your sign-ins, and it does nothing by itself. A mod that shows pages your agents make says which one folder of a project they come from, and they run in a closed box too.
 - **One switch turns a mod off.** `lillignode --no-mods` starts Lillignode without any, and `lillignode mod list` names those you have.
 
 [Writing a mod](docs/mods.md) has the whole of it.

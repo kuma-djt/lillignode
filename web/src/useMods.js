@@ -4,11 +4,13 @@ import { kept } from "./source.js";
 
 const DRAFT_READ_EVERY = 700;
 const FEEDS_READ_EVERY = 2000;
+// While a mod shows pages, so that one an agent just saved is there about as soon as it is done.
+const PAGES_READ_EVERY = 800;
 
 // The feeds of the mods that are on, read again and again while one of them has any: {folder, feeds, problem}, or
 // null before the first read. While Lillignode does not answer it stays as it was; each feed says how old it is.
 // What the mods keep comes with it, and is kept with `store`, given beside it.
-export function useFeeds(source, wanted) {
+export function useFeeds(source, wanted, pages) {
   const [got, setGot] = useState(null), changes = useRef(0);
   // One that was asked for before a change was kept may not know of it, so it is left out.
   const read = useCallback(async () => { const n = changes.current, now = await source.feeds(); if (now.feeds && n === changes.current) setGot((was) => kept(was, now)); }, [source]);
@@ -16,9 +18,9 @@ export function useFeeds(source, wanted) {
   useEffect(() => {
     if (!wanted) return undefined;
     read();
-    const timer = setInterval(() => { if (!document.hidden) read(); }, FEEDS_READ_EVERY);
+    const timer = setInterval(() => { if (!document.hidden) read(); }, pages ? PAGES_READ_EVERY : FEEDS_READ_EVERY);
     return () => clearInterval(timer);
-  }, [read, wanted]);
+  }, [read, wanted, pages]);
   return [wanted ? got : null, store];
 }
 

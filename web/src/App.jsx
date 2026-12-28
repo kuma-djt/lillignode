@@ -11,7 +11,7 @@ import { Connect } from "./Connect.jsx";
 import { draftFor } from "./Message.jsx";
 import { Mod } from "./Mod.jsx";
 import { Mods, Notice } from "./Mods.jsx";
-import { lookOf, modIn, paneOf, settle, wantsFeeds, wantsKept, withPart } from "./mods.js";
+import { lookOf, modIn, paneOf, settle, showsPages, wantsFeeds, wantsKept, withPart } from "./mods.js";
 import { tell } from "./notify.js";
 import { Pane, Places, Tool } from "./Pane.jsx";
 import { Plan } from "./Plan.jsx";
@@ -290,7 +290,7 @@ export function App({ source }) {
 
   // What the mods that are on ask for: their panes and layouts, as soon as they are saved, and their look.
   const mods = useMods(source, !!state), modsOn = useMemo(() => mods.list.filter((m) => m.on), [mods.list]);
-  const [feeds, store] = useFeeds(source, useMemo(() => modsOn.some((m) => wantsFeeds(m) || wantsKept(m)), [modsOn]));
+  const [feeds, store] = useFeeds(source, useMemo(() => modsOn.some((m) => wantsFeeds(m) || wantsKept(m) || showsPages(m)), [modsOn]), modsOn.some(showsPages));
   const own = lookBy(layout.look || "");
   // Locked, a look changes how the panes are drawn and leaves them where they are.
   const wear = useCallback((id) => { const { locked, mods: placed } = now.current.layout, { layout: spec } = lookBy(id); change({ look: id, ...(locked && { mods: { ...placed, [LOOK]: spec ? JSON.stringify(spec) : "" } }) }); }, [change]);

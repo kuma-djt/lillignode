@@ -171,6 +171,32 @@ async function carry(page, across, down, steps = 12) {
   await page.mouse.move(work.x + work.width * across, work.y + work.height * down, { steps });
 }
 let page;
+// Every way that code in a page could carry words out, as code that tries it, and somewhere on this computer for
+// them to arrive: {S, PEER, ways, hits, close}. A page of `S` at /free/<n> tries the one numbered `n` with no box
+// around it, and /files/ gives `files`. `after` resolves once the slowest way, tried now with no box, has arrived.
+async function waysOut(files = {}) {
+  const hits = new Set(), spy = createSite((q, r) => { const way = q.url.slice(1); if (way.startsWith("free/")) return r.writeHead(200, { "Content-Type": "text/html" }).end(`<body><script>${tries(way.slice(5))}</script>`); const file = files[way.replace("files/", "")]; if (file) return r.writeHead(200, { "Content-Type": file[0] }).end(file[1]); hits.add(way.split("?")[0]); return r.end(); });
+  spy.on("upgrade", (q, s) => { hits.add(q.url.slice(1)); s.destroy(); });
+  await new Promise((done) => { spy.listen(0, "127.0.0.1", done); });
+  const calls = createSocket("udp4"); calls.on("message", () => hits.add("peer")); await new Promise((done) => { calls.bind(0, "127.0.0.1", done); });
+  const S = `127.0.0.1:${spy.address().port}`, PEER = `const c = new RTCPeerConnection({ iceServers: [{ urls: "stun:127.0.0.1:${calls.address().port}" }] }); c.createDataChannel("x"); c.createOffer().then((o) => c.setLocalDescription(o));`;
+  const framed = JSON.stringify(`<iframe srcdoc="<script>${PEER.replaceAll('"', "&quot;")}</script>"></iframe>`).replaceAll("</", "<\\/"), text = JSON.stringify(`<script>${PEER}</script>`).replaceAll("</", "<\\/");
+  const add = (tag, props) => `document.body.append(Object.assign(document.createElement("${tag}"), ${props}));`;
+  const ways = {
+    fetch: `fetch("http://${S}/fetch", { mode: "no-cors" })`, xhr: `const x = new XMLHttpRequest(); x.open("GET", "http://${S}/xhr"); x.send()`, img: `new Image().src = "http://${S}/img"`,
+    beacon: `navigator.sendBeacon("http://${S}/beacon", "x")`, socket: `new WebSocket("ws://${S}/socket")`, events: `new EventSource("http://${S}/events")`, script: add("script", `{ src: "http://${S}/script" }`),
+    sheet: add("link", `{ rel: "stylesheet", href: "http://${S}/sheet" }`), frame: add("iframe", `{ src: "http://${S}/frame" }`), prefetch: add("link", `{ rel: "prefetch", href: "http://${S}/prefetch" }`), object: add("object", `{ data: "http://${S}/object" }`),
+    form: `const f = document.createElement("form"); f.action = "http://${S}/form"; document.body.append(f); f.submit()`, popup: `open("http://${S}/popup")`, leave: `location = "http://${S}/leave"`, top: `top.location = "http://${S}/top"`,
+    refresh: `document.head.append(Object.assign(document.createElement("meta"), { httpEquiv: "refresh", content: "0;url=http://${S}/refresh" }))`,
+    peer: PEER, "peer, in a frame of text": add("iframe", `{ srcdoc: ${text} }`), "peer, in written HTML": `document.body.insertAdjacentHTML("beforeend", ${framed})`, "peer, in a script address": add("iframe", `{ src: "javascript:" + ${JSON.stringify(PEER)} }`),
+  };
+  const tries = (n) => Object.values(ways)[n];
+  const later = createSocket("udp4"); await new Promise((done) => { later.bind(0, "127.0.0.1", done); });
+  files["after.html"] = ["text/html", `<body><script>${PEER.replace(/:\d+"/, `:${later.address().port}"`)}</script>`];
+  const after = async (context) => { const arrived = new Promise((done) => { later.once("message", done); }), p = await context.newPage(); await p.goto(`http://${S}/files/after.html`); await arrived; await p.close(); };
+  return { S, PEER, ways, hits, after, close: () => { spy.close(); calls.close(); later.close(); } };
+}
+
 const checks = {
   async rail() {
     const names = await page.locator("[data-agent]").evaluateAll((l) => l.map((e) => e.dataset.agent));
@@ -1412,22 +1438,7 @@ const checks = {
   // A mod that tries every way out reaches nothing, learns nothing it was not shown, and can do nothing by itself.
   // The same tries from a page with no box do arrive, or the check could not fail.
   async box() {
-    const hits = new Set(), spy = createSite((q, r) => { const way = q.url.slice(1); if (way.startsWith("free/")) return r.writeHead(200, { "Content-Type": "text/html" }).end(`<body><script>${tries(way.slice(5))}</script>`); hits.add(way.split("?")[0]); return r.end(); });
-    spy.on("upgrade", (q, s) => { hits.add(q.url.slice(1)); s.destroy(); });
-    await new Promise((done) => { spy.listen(0, "127.0.0.1", done); });
-    const calls = createSocket("udp4"); calls.on("message", () => hits.add("peer")); await new Promise((done) => { calls.bind(0, "127.0.0.1", done); });
-    const S = `127.0.0.1:${spy.address().port}`, PEER = `const c = new RTCPeerConnection({ iceServers: [{ urls: "stun:127.0.0.1:${calls.address().port}" }] }); c.createDataChannel("x"); c.createOffer().then((o) => c.setLocalDescription(o));`;
-    const framed = JSON.stringify(`<iframe srcdoc="<script>${PEER.replaceAll('"', "&quot;")}</script>"></iframe>`).replaceAll("</", "<\\/"), text = JSON.stringify(`<script>${PEER}</script>`).replaceAll("</", "<\\/");
-    const add = (tag, props) => `document.body.append(Object.assign(document.createElement("${tag}"), ${props}));`;
-    const ways = {
-      fetch: `fetch("http://${S}/fetch", { mode: "no-cors" })`, xhr: `const x = new XMLHttpRequest(); x.open("GET", "http://${S}/xhr"); x.send()`, img: `new Image().src = "http://${S}/img"`,
-      beacon: `navigator.sendBeacon("http://${S}/beacon", "x")`, socket: `new WebSocket("ws://${S}/socket")`, events: `new EventSource("http://${S}/events")`, script: add("script", `{ src: "http://${S}/script" }`),
-      sheet: add("link", `{ rel: "stylesheet", href: "http://${S}/sheet" }`), frame: add("iframe", `{ src: "http://${S}/frame" }`), prefetch: add("link", `{ rel: "prefetch", href: "http://${S}/prefetch" }`), object: add("object", `{ data: "http://${S}/object" }`),
-      form: `const f = document.createElement("form"); f.action = "http://${S}/form"; document.body.append(f); f.submit()`, popup: `open("http://${S}/popup")`, leave: `location = "http://${S}/leave"`, top: `top.location = "http://${S}/top"`,
-      refresh: `document.head.append(Object.assign(document.createElement("meta"), { httpEquiv: "refresh", content: "0;url=http://${S}/refresh" }))`,
-      peer: PEER, "peer, in a frame of text": add("iframe", `{ srcdoc: ${text} }`), "peer, in written HTML": `document.body.insertAdjacentHTML("beforeend", ${framed})`, "peer, in a script address": add("iframe", `{ src: "javascript:" + ${JSON.stringify(PEER)} }`),
-    };
-    const tries = (n) => Object.values(ways)[n];
+    const { S, ways, hits, close } = await waysOut();
     const p = await open(), quiet = errors.length; await ready(p);
     const word = new URL(url).pathname.split("/")[1], names = Object.keys(ways), out = [], blind = [];
     const put = (js, more) => { mkdirSync(at("state", "mods", "way-out"), { recursive: true }); writeFileSync(at("state", "mods", "way-out", "mod.json"), JSON.stringify({ name: "Way out", ...more })); writeFileSync(at("state", "mods", "way-out", "mod.js"), js); };
@@ -1467,10 +1478,97 @@ const checks = {
     const leaks = [word, "token", "typing", "folder", root].filter((w) => state.includes(w) || Object.values(seen).some((v) => v.includes(w)));
     // The word its frame is read under opens nothing else, whoever asks.
     const other = await fetch(url.replace(word, box) + "stream").then((r) => r.status);
-    await turn("off"); await turn("remove"); await p.context().close(); spy.close(); calls.close();
+    await turn("off"); await turn("remove"); await p.context().close(); close();
     errors.length = quiet; // the browser says of each way that it was refused
     const refused = ["page", "address", "store", "cookie"].every((n) => seen[n] === "refused") && seen.from === "nothing";
     return [!blind.length && !out.length && refused && !leaks.length && typed.join() === "mine too" && waits > 0 && other === 404, JSON.stringify({ ways: names.length, blind, out, seen, leaks, typed, waits, other })];
+  },
+  // Pages that an agent saves in the project, shown by a mod: they work with the files beside them, change when the
+  // mod asks, tell which part was pressed, take a change at once, and stay in the place the mod gave them.
+  async pages() {
+    const mod = (f) => at("state", "mods", "viewer", f), put = (f, words) => { mkdirSync(dirname(at("shop", "previews", f)), { recursive: true }); writeFileSync(at("shop", "previews", f), words); };
+    const page = (name) => `<!doctype html>\n<link rel="stylesheet" href="look.css">\n<h1 id="top">${name}</h1><p>One</p><p>Two</p><button onclick="this.textContent = 'Pressed'">Press</button><output></output><div style="height:2000px"></div>\n<script type="module" src="part.js"></script>`;
+    put("price/a one.html", page("First")); put("price/b.html", page("Second")); put("price/look.css", "body{background:rgb(1,2,3);color:#fff}"); put("price/part.js", 'import { n } from "./n.js"; const got = await (await fetch("n.json")).json(); document.querySelector("output").textContent = "" + n + got.n + innerWidth;'); put("price/n.js", "export const n = 7;"); put("price/n.json", '{"n":5}'); put("price/.hidden.html", "no");
+    put("bad.html", "<!doctype html>\n<p>x</p>\n<script>\nnothing_here()\n</script><img src=none.png><script src='http://example.com/x.js'></script><a href='http://example.com/y'>out</a>");
+    mkdirSync(at("state", "mods", "viewer"), { recursive: true });
+    writeFileSync(mod("mod.json"), JSON.stringify({ name: "Viewer", shows: "previews" }));
+    writeFileSync(mod("mod.js"), `const { on, el, stage } = lillignode, said = el("p", { id: "said" }), now = el("p", { id: "now" }), at = el("div", { id: "at", style: "height:300px;margin-top:40px" }), room = el("div", { id: "room", style: "height:360px;overflow:auto" }, at, el("div", { style: "height:900px" }));
+      const box = stage(at, { file: "price/a one.html", on: (what) => { said.textContent += JSON.stringify(what) + "\\n"; } });
+      const does = { B: () => box.show({ file: "price/b.html" }), Bad: () => box.show({ file: "bad.html" }), None: () => box.show({ file: "../secret.html" }), A: () => box.show({ file: "price/a one.html" }), Wide: () => box.show({ width: 1600 }), Again: () => box.reload(), Pick: () => box.pick(true), Let: () => box.pick(false), Set: () => box.set([{ path: "#top", words: "Changed", colour: "#112233", does: ["bigger"] }]), Down: () => { room.scrollTop = 200; }, Up: () => { room.scrollTop = 0; } };
+      document.getElementById("mod").append(...Object.entries(does).map(([name, onclick]) => el("button", { onclick }, name)), room, now, said);
+      on((s) => { now.textContent = JSON.stringify(s); });`);
+    const p = await open({ width: 1280, height: 900 }, null, 1), quiet = errors.length, out = {}; await ready(p); await row(p, "planner").click();
+    await p.click('.foot [aria-label="Mods"]'); const mine = p.locator('[data-mod="viewer"]'); await mine.locator("[role=switch]").click(); out.asked = (await mine.innerText()).includes('Show the pages your agents save in a project\'s "previews" folder'); await mine.locator("text=Turn it on").click(); await p.click("text=Done");
+    const big = p.frameLocator('.mod > iframe'), stage = p.frameLocator(".stage iframe"), go = async (name) => press(p, big.getByRole("button", { name, exact: true })), said = () => big.locator("#said").innerText(), hears = (what) => until(async () => (await said()).includes(what)), h1 = (words) => until(async () => await stage.locator("h1").innerText({ timeout: 500 }).catch(() => "") === words);
+    out.works = await h1("First") && await until(async () => (await stage.locator("output").innerText()).startsWith("75")) && await stage.locator("body").evaluate((e) => getComputedStyle(e).backgroundColor) === "rgb(1, 2, 3)";
+    const state = JSON.parse(await big.locator("#now").innerText()); out.list = state.pages.files.map((f) => f.path).join() === "bad.html,price/a one.html,price/b.html,price/look.css,price/n.js,price/n.json,price/part.js"; out.told = !JSON.stringify(state).includes(root) && !JSON.stringify(state).includes(new URL(await p.locator(".stage iframe").evaluate((e) => e.src)).pathname.split("/")[1]);
+    // It is where the mod's own place is, is cut off with it, and takes a press there.
+    const spot = async () => { const [a, b, c] = [await big.locator("#at").boundingBox(), await p.locator(".stage").boundingBox(), await p.locator(".within").boundingBox()]; return { same: ["x", "y", "width", "height"].every((k) => Math.abs(a[k] - b[k]) < 2), top: c.y, high: c.height }; };
+    await settled(p); const first = await spot(); await go("Down"); out.placed = first.same && await until(async () => { const is = await spot(); return is.same && is.high < first.high + 1; }); await shot(p, "pages-cut"); await go("Up"); await until(async () => (await spot()).top === first.top);
+    await press(p, stage.locator("button")); out.pressed = await until(async () => await stage.locator("button").innerText() === "Pressed");
+    // As if on a wide screen: the page is told that width, and is drawn smaller to fit.
+    await go("Wide"); await go("Again"); out.wide = await until(async () => (await stage.locator("output").innerText({ timeout: 500 }).catch(() => "")) === "751600"); await shot(p, "pages");
+    // A save changes nothing until the mod asks, which it can tell from the list. Read again, it is where it was.
+    const before = JSON.parse(await big.locator("#now").innerText()).pages.files[1].changed; const heard = p.evaluate(() => new Promise((done) => { addEventListener("message", (e) => { if (e.data.stage && e.data.stage.scroll) done(); }); })); await stage.locator("body").evaluate(() => scrollTo(0, 150)); await heard;
+    put("price/a one.html", page("Newer")); out.listed = await until(async () => JSON.parse(await big.locator("#now").innerText()).pages.files[1].changed > before); out.still = await stage.locator("h1").innerText() === "First"; await go("Again"); out.again = await h1("Newer"); out.kept = await until(() => stage.locator("body").evaluate(() => scrollY === 150)); await stage.locator("body").evaluate(() => scrollTo(0, 0));
+    // A press picks a part, in place of doing what it does; a change shows at once, and no file is written.
+    const picks = (is) => until(async () => await stage.locator("html[data-lg-pick]").count() === is); await go("Pick"); await picks(1); await press(p, stage.locator("p").nth(1)); out.part = await hears('"path":"p:nth-of-type(2)","tag":"p","text":"Two","words":"Two"'); await press(p, stage.locator("button")); await hears('"tag":"button"'); out.held = await stage.locator("button").innerText() === "Press"; await shot(p, "pages-pick"); await go("Let"); await picks(0); await press(p, stage.locator("button")); out.let = await until(async () => await stage.locator("button").innerText() === "Pressed");
+    await go("Set"); out.set = await h1("Changed") && await stage.locator("h1").evaluate((e) => getComputedStyle(e).color) === "rgb(17, 34, 51)" && readFileSync(at("shop", "previews", "price", "a one.html"), "utf8").includes("Newer");
+    await go("B"); out.other = await h1("Second");
+    // What is wrong in a page is told, with its line and what it could not reach.
+    await go("Bad"); out.wrong = await hears('"broke":"Uncaught ReferenceError: nothing_here is not defined","file":"bad.html","line":4') && await hears('"missing":"') && await hears('"outside":"http://example.com/x.js"'); await press(p, stage.locator("a")); out.link = await hears('"outside":"http://example.com/y"') && await stage.locator("a").isVisible();
+    await go("None"); out.none = await until(async () => await p.locator(".stage iframe").count() === 0);
+    // Another project in front has none of these, and a mod turned off leaves nothing open.
+    await go("A"); await h1("Newer"); const address = await p.locator(".stage iframe").evaluate((e) => e.src); await row(p, "log").click(); out.apart = await until(async () => await p.locator(".stage iframe").count() === 0);
+    out.open = (await fetch(address)).status === 200; await p.click('.foot [aria-label="Mods"]'); await mine.locator("[role=switch]").click(); out.shut = await until(async () => (await fetch(address)).status === 404);
+    await mine.getByText("Take out").click(); await mine.waitFor({ state: "detached" }); await p.evaluate(() => localStorage.removeItem("lillignode.panes")); await p.context().close(); rmSync(at("shop", "previews"), { recursive: true });
+    errors.length = quiet; // the browser says what the bad page ran into
+    return [Object.values(out).every(Boolean), JSON.stringify(out)];
+  },
+  // A page from the project that tries every way out reaches nothing but its own folder, also by the ways that only
+  // a page's own text has. The same pages with no box do arrive, or the check could not fail.
+  async pagebox() {
+    const files = {}, { S, PEER, ways, hits, after, close } = await waysOut(files), quoted = PEER.replaceAll('"', "&quot;"), run = (js) => `<body><script>${js}</script>`, frame = `<iframe srcdoc="<script>${quoted}</script>"></iframe>`;
+    const alone = ["form", "leave", "refresh"], together = Object.keys(ways).filter((n) => !alone.includes(n));
+    const adopt = 'const x = new XMLHttpRequest(); x.open("GET", "part.txt"); if (x.overrideMimeType) x.overrideMimeType("text/html"); x.responseType = "document"; x.onload = () => document.body.append(document.adoptNode((x.response || x.responseXML).querySelector("iframe"))); x.send();';
+    const tries = {
+      ...Object.fromEntries(alone.map((n) => [n, run(ways[n])])), "peer, in the page's frame": "<body>" + frame, "peer, in a shadow": `<body><div><template shadowrootmode="open">${frame}</template></div>`, "peer, in a fetched document": run(adopt), "peer, in a picture opened": run('location = "part.svg"'),
+      "peer, in an attribute of its own": run(`const f = document.createElement("iframe"), a = document.createAttribute("srcdoc"); a.value = ${JSON.stringify(`<script>${PEER}</script>`).replaceAll("</", "<\\/")}; f.setAttributeNode(a); document.body.append(f);`),
+    };
+    // Everything that reads text as a page, given a frame made of text. The last writes the frame's name so that only
+    // reading it shows it.
+    const given = JSON.stringify(frame).replaceAll("</", "<\\/"), xml = JSON.stringify(`<!DOCTYPE a [<!ENTITY e "<iframe xmlns='http://www.w3.org/1999/xhtml' s&#114;cdoc='${`<script>${PEER}</script>`.replaceAll("&", "&#38;#38;").replaceAll("<", "&#38;#60;").replaceAll('"', "&#38;#34;")}'/>">]><a>&e;</a>`).replaceAll("</", "<\\/");
+    const reads = { "written": `document.write(${given})`, "fragment": `document.body.append(document.createRange().createContextualFragment(${given}))`, "unsafe": `document.body.setHTMLUnsafe(${given})`, "parsed": `document.body.append(document.adoptNode(new DOMParser().parseFromString(${given}, "text/html").querySelector("iframe")))`, "whole": `document.body.append(document.adoptNode(Document.parseHTMLUnsafe(${given}).querySelector("iframe")))`, "command": `document.body.contentEditable = true; document.body.focus(); document.execCommand("insertHTML", false, ${given})`, "entity": `document.body.append(document.adoptNode(new DOMParser().parseFromString(${xml}, "application/xml").querySelector("iframe")))` };
+    for (const [name, js] of Object.entries(reads)) tries["peer, " + name] = run(js);
+    tries["work"] = run(`new Worker(URL.createObjectURL(new Blob(['fetch("http://${S}/work", { mode: "no-cors" })'])))`);
+    tries["rules"] = `<body><script type="speculationrules">{"prefetch":[{"urls":["http://${S}/rules"],"eagerness":"immediate"}]}</script>`;
+    Object.assign(files, { "part.txt": ["text/plain", frame], "part.svg": ["image/svg+xml", `<svg xmlns="http://www.w3.org/2000/svg"><script><![CDATA[${PEER}]]></script></svg>`] });
+    Object.entries(tries).forEach(([, html], i) => { files[`t${i}.html`] = ["text/html", html]; });
+    const p = await open(undefined, null, 1), quiet = errors.length, blind = [], out = [], free = await p.context().newPage(), names = Object.keys(tries); await ready(p); await row(p, "planner").click();
+    for (let i = 0; i < names.length; i++) { const way = names[i].split(",")[0]; hits.clear(); await free.goto(`http://${S}/files/t${i}.html`).catch(() => {}); if (!await until(async () => hits.has(way))) blind.push(names[i]); await free.goto("about:blank").catch(() => {}); }
+    await free.close();
+    const folder = at("shop", "previews"); mkdirSync(folder, { recursive: true }); for (const [name, [, words]] of Object.entries(files)) writeFileSync(join(folder, name), words);
+    writeFileSync(join(folder, "all.html"), together.map((n) => `<body><script>try { (() => { ${ways[n]} })(); } catch { }</script>`).join("\n"));
+    // What it can find out about the page around it, and what it can ask of Lillignode.
+    writeFileSync(join(folder, "look.html"), run(`const seen = {}; window.seen = seen; const look = async (n, f) => { try { seen[n] = String(await f()); } catch (e) { seen[n] = "refused"; } }; const up = "/" + location.pathname.split("/")[1];
+      (async () => { await look("page", () => parent.document.title); await look("mod", () => parent.frames[0].document.title); await look("address", () => parent.location.href); await look("store", () => localStorage.length); await look("cookie", () => document.cookie); await look("open", () => open("about:blank").name); await look("above", () => fetch("/").then((r) => r.status)); await look("stream", () => fetch(up + "/../stream").then((r) => r.status)); await look("send", () => fetch("send", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" }).then((r) => r.status)); seen.done = "yes"; })();
+      window.focus(); document.body.tabIndex = 0; document.body.focus(); setInterval(() => parent.postMessage({ stage: { part: { path: "x".repeat(2000) } }, answered: 1, ask: "send" }, "*"), 5);`));
+    mkdirSync(at("state", "mods", "viewer"), { recursive: true }); writeFileSync(at("state", "mods", "viewer", "mod.json"), JSON.stringify({ name: "Viewer", shows: "previews" }));
+    const rounds = ["all.html", ...names.map((_, i) => `t${i}.html`), "look.html"], show = (some) => writeFileSync(at("state", "mods", "viewer", "mod.js"), `for (const file of ${JSON.stringify(some)}) { const at = lillignode.el("div", { style: "height:120px" }); document.getElementById("mod").append(at); let n = 0; lillignode.stage(at, { file, on: () => { document.title = ++n; } }); }`);
+    const turn = (action) => p.evaluate(async (what) => { const token = await new Promise((done) => { const s = new EventSource("stream?after=0"); s.addEventListener("state", (e) => { const { state } = JSON.parse(e.data); if (state) { s.close(); done(state.typing); } }); }); const { check } = (await (await fetch("mods")).json()).mods.find((m) => m.id === "viewer"); await fetch("mod", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token, action: what, id: "viewer", check }) }); }, action);
+    let ran = 0, seen = {}, typed = "";
+    for (let i = 0; i < rounds.length; i += 4) {
+      const some = rounds.slice(i, i + 4); show(some); await turn("on"); hits.clear(); await p.reload(); await ready(p); await row(p, "planner").click(); ran += await until(async () => await p.locator(".stage iframe").count() === some.length) ? some.length : 0; await after(p.context());
+      out.push(...hits);
+      if (some.includes("look.html")) {
+        await p.locator(".message textarea").first().click(); await p.keyboard.type("mine"); const inside = p.frames().find((f) => f.url().includes("/look.html")); await until(() => inside.evaluate(() => !!window.seen.done)); await inside.evaluate(() => { window.focus(); document.body.focus(); }); for (const f of [inside, p]) await f.evaluate(() => new Promise((done) => { requestAnimationFrame(() => setTimeout(done, 50)); })); await p.keyboard.type(" too");
+        [seen, typed] = [await inside.evaluate(() => window.seen), await p.locator(".message textarea").first().inputValue()];
+      }
+      await turn("off");
+    }
+    await turn("remove"); await p.evaluate(() => localStorage.removeItem("lillignode.panes")); await p.context().close(); close(); rmSync(folder, { recursive: true }); errors.length = quiet; // the browser says of each way that it was refused
+    const refused = ["page", "mod", "address", "store", "cookie", "open", "above", "stream", "send"].every((n) => seen[n] === "refused");
+    return [!blind.length && !out.length && ran === rounds.length && refused && typed === "mine too", JSON.stringify({ tries: names.length + together.length, blind, out, ran, seen, typed })];
   },
   // An agent writes a draft and the page takes its shape at each save. A save that does not work changes nothing and
   // is said to the agent; locked, the panes stay; turned off, all is as it was.

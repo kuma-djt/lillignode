@@ -127,9 +127,10 @@ const WANTS = {
   "ask helper": "Fill in the form for a new helper, when you press something in it. You add it",
   "ask answer": "Answer a card, when you press something in it",
 };
-const FEED = "feed ";
-export const wantWords = (want) => WANTS[want] || `See the numbers that an agent or a script saves for it, in feeds named ${want.slice(FEED.length)}`;
+const FEED = "feed ", SHOW = "show ";
+export const wantWords = (want) => WANTS[want] || (want.startsWith(SHOW) && `Show the pages your agents save in a project's "${want.slice(SHOW.length)}" folder. They run in a closed box that reaches nothing else`) || `See the numbers that an agent or a script saves for it, in feeds named ${want.slice(FEED.length)}`;
 export const wantsFeeds = (mod) => mod.wants.some((w) => w.startsWith(FEED));
+export const showsPages = (mod) => mod.wants.some((w) => w.startsWith(SHOW));
 export const wantsKept = (mod) => mod.wants.includes("ask keep");
 // The feeds a mod was allowed, by name or by how their names start. src/feeds.rs reads the names the same way.
 const feedsOf = (mod, feeds) => Object.fromEntries(Object.entries(feeds).filter(([name]) => mod.wants.some((w) => w === FEED + name || (w.startsWith(FEED) && w.endsWith("*") && name.startsWith(w.slice(FEED.length, -1))))));
@@ -158,6 +159,41 @@ const places = [];
 const placeId = (folder) => { if (!places.includes(folder)) places.push(folder); return "p" + (places.indexOf(folder) + 1); };
 export const placeOf = (id) => places[Number(String(id).slice(1)) - 1] || null;
 
+// ---------- pages from a project ----------
+// The pages a mod may show from the project in front: {at, files, problem}, with `at` the word they are read under,
+// which the mod is never told. Null where it was allowed none, and until they were read once.
+export function pagesFor(mod, feeds, front) {
+  const want = mod.wants.find((w) => w.startsWith(SHOW)), of = front && feeds && feeds.shown && feeds.shown[front.folder];
+  return (want && of && of[want.slice(SHOW.length)]) || null;
+}
+// The address of one of them, or null: only a file that is listed has one.
+export const pageAt = (pages, file) => (pages && pages.files.some((f) => f.path === file) ? "../" + pages.at + "/" + file.split("/").map(encodeURIComponent).join("/") : null);
+
+const MOST_STAGES = 4, FAR = 100000, HEX = /^#[0-9a-f]{6}$/;
+const four = (list) => Array.isArray(list) && list.length === 4 && list.every((n) => Number.isFinite(n) && Math.abs(n) < FAR);
+const text = (words, most) => (typeof words === "string" ? words.slice(0, most) : "");
+// The boxes of a mod after it asked for something about one: where it is, which page it shows and how wide that
+// is drawn. The same object where nothing came of it.
+export function stagesAfter(stages, { stage: id, gone, file, width, turn, at, within }) {
+  if (!Number.isInteger(id)) return stages;
+  if (gone) return Object.fromEntries(Object.entries(stages).filter(([key]) => Number(key) !== id));
+  if (typeof file !== "string" || !four(at) || !four(within) || !(id in stages || Object.keys(stages).length < MOST_STAGES)) return stages;
+  return { ...stages, [id]: { file, width: width >= 200 && width <= 4000 ? width : 0, turn: Number.isInteger(turn) ? turn : 0, at, within } };
+}
+// What a page in a box says, in the only shapes there are. It is a stranger's word: the mod is told no more.
+export function saidOnStage(what) {
+  if (!what || typeof what !== "object") return null;
+  if (what.ready === true) return { ready: true };
+  if (what.let_go === true) return { let_go: true };
+  if (typeof what.broke === "string") return { broke: text(what.broke, 500), file: text(what.file, 100), line: Number.isInteger(what.line) ? what.line : 0 };
+  if (typeof what.missing === "string") return { missing: text(what.missing, 300) };
+  if (typeof what.outside === "string") return { outside: text(what.outside, 300) };
+  const p = what.part;
+  if (!p || typeof p !== "object" || typeof p.path !== "string" || p.path.length > 1000) return null;
+  const colour = (c) => (typeof c === "string" && HEX.test(c) ? c : "");
+  return { part: { path: p.path, tag: text(p.tag, 40), text: text(p.text, 80), words: typeof p.words === "string" ? text(p.words, 2000) : null, fill: p.fill === true, colour: colour(p.colour), colours: Array.isArray(p.colours) ? p.colours.slice(0, 6).map(colour).filter(Boolean) : [] } };
+}
+
 // What one mod is shown: only what it was allowed, field by field, so nothing new in the state gets out by itself.
 // `front` is the project in front, {folder, name}, and `part` what a small pane is for.
 export function shownTo(mod, state, cards, plan, feeds, front, part) {
@@ -167,6 +203,12 @@ export function shownTo(mod, state, cards, plan, feeds, front, part) {
   if (may("plan")) out.plan = plan.map((p) => ({ project: p.name, goal: p.goal || "", done: p.done, of: p.of, steps: p.steps.map((s) => ({ words: line(s.words), state: s.state, agent: s.agent ? s.agent.key : null })) }));
   // Null until they were read once, so that a mod can tell that from none.
   if (wantsFeeds(mod)) { out.feeds = feeds ? feedsOf(mod, feeds.feeds) : null; out.feeds_folder = feeds ? feeds.folder : ""; }
+  // The pages it may show from the project in front, by name. Null until they were read.
+  if (showsPages(mod)) {
+    const pages = pagesFor(mod, feeds, front);
+    out.front = front && { id: placeId(front.folder), name: front.name };
+    out.pages = pages && { files: pages.files, problem: pages.problem || "" };
+  }
   // Each project's by its id, as {name, n, value}. Null until it was read, or while it cannot be.
   if (wantsKept(mod)) {
     const kept = feeds && feeds.kept && feeds.kept[mod.id];
