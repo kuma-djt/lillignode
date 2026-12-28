@@ -409,6 +409,7 @@ Each is a POST of JSON with the page's own Origin and the token named above. An 
 | `setup`, `signin` | install or sign in an agent, with the program's own commands |
 | `skill`, `tabs` | work on a skill; keep the order of the tabs |
 | `phone` | one step of setting a phone up, or ending its visits; answers what `GET phone` does, or a refusal in words |
+| `alerts` | what a phone asks about alerts to itself; answers `key`, which its browser asks Apple for an address with, and `on`, or a refusal in words |
 | `off` | turn Lillignode off |
 | `mod` | turn a mod on or off, start a draft, or get one |
 
@@ -496,7 +497,7 @@ Each is a POST of JSON with the page's own Origin and the token named above. An 
 
 <!-- names: fields src/page.rs struct PhoneBody -->
 
-| `phone` | What it is |
+| `phone`, `alerts` | What it is |
 | --- | --- |
 | `token`, `action`, `value` | the token, a word from the next table, and the name or PIN it needs |
 
@@ -506,7 +507,10 @@ Each is a POST of JSON with the page's own Origin and the token named above. An 
 | --- | --- |
 | `status`, `check` | where it stands; look for Tailscale again |
 | `sign-in`, `name` | sign this computer in to Tailscale, or turn it on; agree to its name, or give another |
-| `turn-on`, `turn-off`, `end-visits` | let phones in with this PIN (a new one ends every visit), close the way in, or only end the visits |
+| `turn-on`, `turn-off`, `end-visits` | let phones in with this PIN (a new one ends every visit), close the way in, or only end the visits; each ends alerts too |
+| `end-alerts` | send no phone an alert until it asks again |
+
+The actions of `alerts` are `look` and `off`, with the phone's own address at Apple as `value`, and `on`, with all that its browser was given.
 
 <!-- names: fields src/page.rs struct ProjectBody + fields src/page.rs struct FolderBody + fields src/page.rs struct OffBody + fields src/page.rs struct Tabs -->
 

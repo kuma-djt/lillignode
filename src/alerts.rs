@@ -48,6 +48,9 @@ const SENDER: &str = "https://github.com/kuma-djt/lillignode";
 pub struct Alerts {
     key: String,
     phones: Vec<Phone>,
+    /// Counts each `end`: a phone that asked before it is not added after it.
+    #[serde(skip)]
+    ended: u64,
 }
 
 /// Where one phone's alerts go, and its keys, as its browser gave them.
@@ -78,6 +81,7 @@ pub enum NotSent {
 pub struct Ready {
     to: Phone,
     key: SigningKey,
+    ended: u64,
 }
 
 fn encoded(bytes: &[u8]) -> String {
@@ -148,18 +152,27 @@ impl Alerts {
                 .into());
         }
         locked(b"", &to.keys, &new_key()?, &random()?).ok_or(UNREADABLE)?;
-        if self.phones.len() >= MOST_PHONES && !self.has(&to.endpoint) {
-            return Err(format!(
-                "{MOST_PHONES} phones get alerts already. End them all at the computer to begin again."
-            ));
-        }
+        self.room_for(&to)?;
         to.opens = opens.to_string();
-        Ok(Ready { to, key: self.signing_key().ok_or(UNREADABLE)? })
+        Ok(Ready { to, key: self.signing_key().ok_or(UNREADABLE)?, ended: self.ended })
     }
 
-    pub fn add(&mut self, sent: &Ready) {
+    fn room_for(&self, phone: &Phone) -> Result<(), String> {
+        if self.phones.len() < MOST_PHONES || self.has(&phone.endpoint) {
+            return Ok(());
+        }
+        Err(format!("{MOST_PHONES} phones get alerts already. End them all at the computer to begin again."))
+    }
+
+    /// Adds the phone that took `sent`, unless alerts were ended while it was on its way.
+    pub fn add(&mut self, sent: &Ready) -> Result<(), String> {
+        if self.ended != sent.ended {
+            return Err("Alerts were ended at the computer meanwhile. Alerts are not on.".into());
+        }
+        self.room_for(&sent.to)?;
         self.remove(&sent.to.endpoint);
         self.phones.push(sent.to.clone());
+        Ok(())
     }
 
     pub fn remove(&mut self, endpoint: &str) {
@@ -170,11 +183,12 @@ impl Alerts {
     /// its address by the same one.
     pub fn end(&mut self) {
         self.phones.clear();
+        self.ended += 1;
     }
 
     pub fn ready(&self) -> Vec<Ready> {
         let Some(key) = self.signing_key() else { return Vec::new() };
-        self.phones.iter().map(|to| Ready { to: to.clone(), key: key.clone() }).collect()
+        self.phones.iter().map(|to| Ready { to: to.clone(), key: key.clone(), ended: self.ended }).collect()
     }
 }
 
@@ -252,7 +266,10 @@ impl Ready {
             .ok_or_else(|| problem("This phone's keys could not be used.".into()))?;
         // For `curl` to read, and its own: two may go at once. Nobody else can make sense of it.
         let file = folder.join(format!("alert-{}.bin", uuid::Uuid::new_v4().simple()));
-        std::fs::write(&file, body).map_err(|e| problem(format!("The alert could not be written ({e}).")))?;
+        std::fs::write(&file, body).map_err(|e| {
+            let _ = std::fs::remove_file(&file);
+            problem(format!("The alert could not be written ({e})."))
+        })?;
         // Only a stand-in on this machine may take Apple's place: the checks have one.
         let stand_in =
             std::env::var("LILLIGNODE_ALERTS_AT").ok().filter(|at| at.starts_with("http://127.0.0.1:"));
@@ -271,12 +288,24 @@ impl Ready {
     }
 }
 
+/// Takes out what a Lillignode stopped in the middle of an alert left behind.
+pub fn tidy(folder: &Path) {
+    for left in std::fs::read_dir(folder).into_iter().flatten().flatten() {
+        let name = left.file_name();
+        if name.to_str().is_some_and(|name| name.starts_with("alert-") && name.ends_with(".bin")) {
+            let _ = std::fs::remove_file(left.path());
+        }
+    }
+}
+
 /// Sends what is in `file` to `at` with the system's own `curl`, and gives the
 /// number it was answered with: 000 for none. The address and the signature
 /// are handed over where no other program's list of commands shows them.
 fn post(at: &str, by: &str, signature: &str, file: &Path) -> Result<String, String> {
     let mut run = Command::new("curl");
     crate::private::not_from_here(&mut run)
+        // First, as curl wants it: the person's own settings for curl are not read.
+        .arg("-q")
         .args(["-sS", "--proto", by, "--max-time", "15", "--write-out", "\n%{http_code}", "--config", "-"])
         .arg("--data-binary")
         .arg(format!("@{}", file.display()))
@@ -356,8 +385,10 @@ impl Watch {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
+    use crate::handoff::Card;
+    use crate::snapshot::{HandoffCopy, TalkCopy};
 
     /// The example of RFC 8291, section 5, whose every number is given.
     #[test]
@@ -424,6 +455,22 @@ mod tests {
         }
     }
 
+    #[test]
+    fn no_more_phones_are_added_than_may_be() {
+        let phone = |name: usize| Phone {
+            endpoint: name.to_string(),
+            keys: Keys { p256dh: String::new(), auth: String::new() },
+            opens: String::new(),
+        };
+        let mut alerts = Alerts::default();
+        alerts.public_key().unwrap();
+        // All asked while there was room.
+        let key = alerts.signing_key().unwrap();
+        let mut add = |name| alerts.add(&Ready { to: phone(name), key: key.clone(), ended: 0 }).is_ok();
+        assert!((0..MOST_PHONES).all(&mut add) && !add(MOST_PHONES) && add(0));
+        assert_eq!(alerts.phones(), MOST_PHONES);
+    }
+
     fn waits(all: &[(&str, u64)]) -> Waits {
         all.iter().map(|(name, since)| (name.to_string(), *since)).collect()
     }
@@ -456,11 +503,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn what_waits_is_what_the_page_says_waits() {
-        use crate::handoff::Card;
-        use crate::snapshot::{HandoffCopy, TalkCopy};
-        let card = |id: &str, state: CardState, extra: Option<Value>| HandoffCopy {
+    pub(crate) fn card(id: &str, state: CardState, extra: Option<Value>) -> HandoffCopy {
+        HandoffCopy {
             card: Card {
                 id: id.into(),
                 from: None,
@@ -479,7 +523,11 @@ mod tests {
             waiting_for: None,
             checklist: None,
             openable: None,
-        };
+        }
+    }
+
+    #[test]
+    fn what_waits_is_what_the_page_says_waits() {
         let mut state = crate::snapshot::tests::published(0).state;
         assert_eq!(waiting(&state), waits(&[]));
         state.handoffs = Some(vec![

@@ -193,6 +193,12 @@ const raise = (seat, card) => tellAs(seat, "raise_card", card);
 const propose = (seat, agents) => tellAs(seat, "propose_agents", { agents, why: "Two hands are quicker." });
 // Closes the plan, or opens it again. The checks of the agents' own panes run without it.
 const plan = async (page) => { const shut = page.locator('[aria-label="Close the plan"]'); await (await shut.count() ? shut : planButton(page)).click(); await settled(page); };
+// Codex says it is signed in, or not, and Lillignode has heard it.
+async function codexIs(p, words) {
+  writeFileSync(at("bin", "codex.sign-in"), words);
+  await until(() => p.evaluate((out) => fetch("teams?again=1").then((r) => r.json()).then((t) => (t.agents.find((k) => k.name === "Codex").sign_in === "not signed in") === out), words === "Not logged in"));
+}
+
 // A phone's browser, and the secure address in front of `door`: what Tailscale does there is done here, with a certificate made for this run.
 async function byPhone(door) {
   const host = "my-computer.tail1.ts.net", [key, cert] = [at("key.pem"), at("cert.pem")];
@@ -367,13 +373,13 @@ const checks = {
   },
   // An agent whose program is not signed in says so, with the way to sign in, until it is. One that is says nothing.
   async signin() {
-    const p = await open(), out = p.locator('.ask[aria-label="Codex is not signed in"]'), codex = (words) => writeFileSync(at("bin", "codex.sign-in"), words);
+    const p = await open(), out = p.locator('.ask[aria-label="Codex is not signed in"]');
     await ready(p); await row(p, "writer").click(); await settled(p); const other = await out.count();
     await row(p, "reader").click(); await out.waitFor({ timeout: 8000 }); await settled(p); await shot(p, "not-signed-in");
     const ways = await out.locator("button").allInnerTexts();
-    codex("Logged in using ChatGPT"); await out.waitFor({ state: "detached", timeout: 20000 });
+    await codexIs(p, "Logged in using ChatGPT"); await out.waitFor({ state: "detached", timeout: 20000 });
     const said = await p.locator(".pane.front").getByText("Codex is signed in.").count();
-    codex("Not logged in"); await until(() => p.evaluate(() => fetch("teams?again=1").then((r) => r.json()).then((t) => t.agents.find((k) => k.name === "Codex").sign_in === "not signed in"))); await p.context().close();
+    await codexIs(p, "Not logged in"); await p.context().close();
     return [other === 0 && ways.includes("Sign in") && said === 1, JSON.stringify({ other, ways, said })];
   },
   async message() {
@@ -1390,6 +1396,7 @@ const checks = {
     out.untold = await p.evaluate(() => fetch("phone", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: "made up", action: "end-visits" }) }).then((r) => r.status));
     tailscale({ ...so, phone: "iOS" }); await p.waitForSelector('.phone .code[aria-label*="https://my-computer.tail1.ts.net/"]', { timeout: 15000 });
     // The phone: a browser at the secure address, which here is this check's own, passed on as Tailscale does it.
+    await codexIs(p, "Not logged in");
     const phone = await byPhone(readFileSync(at("bin", "tailscale.serving"), "utf8").split(" ")[2]), far = phone.page;
     await far.fill("input", "111111"); await far.keyboard.press("Enter"); await far.waitForSelector("text=not right"); out.wrong = await far.locator(".small").count();
     await far.fill("input", "402917"); await far.keyboard.press("Enter"); await far.waitForSelector("[data-waits]"); await far.click(".tabs button:nth-child(2)"); out.agents = await far.locator("[data-agent]").count(); out.here = await p.locator("[data-agent]").count();

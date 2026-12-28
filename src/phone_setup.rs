@@ -145,6 +145,9 @@ impl Phone {
     /// of what `state` says waits for the person.
     pub fn begin(&self, page: PageAt, state: Reader) {
         *hold(&self.0.page) = Some(page);
+        if let Some(folder) = &self.0.folder {
+            alerts::tidy(folder);
+        }
         let inside = Arc::downgrade(&self.0);
         std::thread::spawn(move || {
             let mut watch = Watch::default();
@@ -234,22 +237,28 @@ impl Inside {
     /// What a phone asks about alerts to itself: its own address at Apple, or
     /// for "on" all that its browser was given.
     fn alerts(&self, action: &str, value: &str) -> Result<Value, String> {
-        if !hold(&self.kept).on {
-            return Err("Phone access is off, so no phone can get alerts. Nothing was changed.".to_string());
-        }
+        let on = || {
+            let kept = hold(&self.kept);
+            let off = "Phone access is off, so no phone can get alerts. Nothing was changed.";
+            kept.on.then_some(kept).ok_or(off.to_string())
+        };
+        drop(on()?);
         let mut endpoint = value.to_string();
         match action {
             "alerts on" => {
                 let opens = hold(&self.now).open_to.as_ref().map(|to| format!("https://{}/", to.address));
                 let opens =
                     opens.ok_or("Phone access is not ready yet. Alerts are not on. Try again soon.")?;
-                let ready = hold(&self.kept).alerts.first(value, &opens)?;
+                let ready = on()?.alerts.first(value, &opens)?;
                 let folder = self.folder.as_deref().ok_or("Lillignode has nowhere to keep this.")?;
                 ready.send("Alerts are on.", folder, clock()).map_err(|why| match why {
                     NotSent::Gone => "Apple does not know this phone. Alerts are not on.".to_string(),
                     NotSent::Problem(why) => format!("Alerts are not on. {why}"),
                 })?;
-                self.keep(|kept| kept.alerts.add(&ready))?;
+                let mut kept = hold(&self.kept);
+                kept.alerts.add(&ready)?;
+                self.save(&kept)?;
+                drop(kept);
                 endpoint = ready.endpoint().to_string();
                 (self.tell)(Told::Alerts);
             }
@@ -285,6 +294,10 @@ impl Inside {
         let words = alerts::words(waits.len());
         let (mut sent, mut problem) = (false, None);
         for phone in phones {
+            // It may have been ended while the one before was on its way.
+            if !hold(&self.kept).alerts.has(phone.endpoint()) {
+                continue;
+            }
             match phone.send(&words, folder, clock()) {
                 Ok(()) => sent = true,
                 Err(NotSent::Gone) => {
@@ -758,4 +771,53 @@ fn hold_to_lillignode(child: &Child) {
     }
     #[cfg(not(windows))]
     let _ = child;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::handoff::CardState;
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    #[test]
+    fn a_phone_next_in_line_is_told_nothing_once_alerts_are_ended() {
+        let apple = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        // Read by this test alone.
+        std::env::set_var("LILLIGNODE_ALERTS_AT", format!("http://{}", apple.local_addr().unwrap()));
+        let folder = std::env::temp_dir().join(format!("lillignode-next-in-line-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let phone = Phone::new(|| None, Some(&folder), Vec::new(), |_| {});
+        hold(&phone.0.kept).alerts.public_key().unwrap();
+        let mut kept = serde_json::to_value(&*hold(&phone.0.kept)).unwrap();
+        let one = |name: &str| {
+            json!({ "endpoint": format!("https://web.push.apple.com/{name}"), "keys": {
+                "p256dh": "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4",
+                "auth": "BTBZMqHH6r4Tts7J_aSIgg",
+            }})
+        };
+        kept["on"] = json!(true);
+        kept["alerts"]["phones"] = json!([one("a"), one("b")]);
+        *hold(&phone.0.kept) = serde_json::from_value(kept).unwrap();
+        let (publisher, reader) = crate::snapshot::channel();
+        let mut now = crate::snapshot::tests::published(0);
+        now.state.handoffs = Some(vec![crate::alerts::tests::card("a", CardState::Waiting, None)]);
+        publisher.publish(now);
+
+        std::thread::scope(|scope| {
+            let telling = scope.spawn(|| phone.0.tell_phones(&reader, &mut Watch::default()));
+            let (mut first, _) = apple.accept().unwrap();
+            phone.0.keep(|kept| kept.alerts.end()).unwrap();
+            first
+                .write_all(b"HTTP/1.1 201 Created\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .unwrap();
+            let _ = first.shutdown(std::net::Shutdown::Write);
+            let _ = first.read_to_end(&mut Vec::new());
+            // A second would wait here for an answer, and be seen below.
+            apple.set_nonblocking(true).unwrap();
+            telling.join().unwrap();
+        });
+        assert!(apple.accept().is_err(), "the second phone was told");
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
 }

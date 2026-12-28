@@ -241,16 +241,76 @@ fn a_phone_that_asked_for_alerts_is_forgotten_with_every_way_in() {
         let theirs = "https://web.push.apple.com/a";
         kept["alerts"]["phones"] = json!([{ "endpoint": theirs, "keys": { "p256dh": "", "auth": "" } }]);
         std::fs::write(&at, kept.to_string()).unwrap();
+        let left = s.dir.join("alert-1.bin");
+        std::fs::write(&left, "").unwrap();
         let again = Stand {
             phone: phone(&s.dir, &s.told),
             dir: Scratch::new("phone-alerts-2"),
             told: s.told.clone(),
         };
         assert_eq!(again.ask("status", "")["alerts"], 1);
+        assert!(!left.exists(), "an alert stopped on its way is left behind");
         assert_eq!(again.ask("alerts look", theirs), json!({ "key": key, "on": true }), "the key is kept");
         assert_eq!(again.ask(ends.0, ends.1)["alerts"], 0, "{}", ends.0);
         let kept: Value = serde_json::from_str(&std::fs::read_to_string(&at).unwrap()).unwrap();
         assert_eq!(kept["alerts"]["phones"], json!([]), "{}", ends.0);
+    }
+}
+
+/// Every way that ends alerts ends one being turned on too, though Apple takes
+/// its first alert afterwards.
+#[test]
+fn alerts_ended_while_a_phone_turns_them_on_stay_ended() {
+    let apple = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let home = Scratch::new("phone-alerts-curl");
+    std::fs::write(home.join(".curlrc"), "header = \"X-Mine: 1\"\n").unwrap();
+    // Read by this test alone.
+    std::env::set_var("LILLIGNODE_ALERTS_AT", format!("http://{}", apple.local_addr().unwrap()));
+    std::env::set_var("CURL_HOME", &*home);
+    let theirs = json!({
+        "endpoint": "https://web.push.apple.com/a",
+        "keys": {
+            "p256dh": "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4",
+            "auth": "BTBZMqHH6r4Tts7J_aSIgg",
+        },
+    })
+    .to_string();
+    for ends in [
+        None,
+        Some(("turn-off", "")),
+        Some(("turn-on", "918273")),
+        Some(("end-visits", "")),
+        Some(("end-alerts", "")),
+    ] {
+        let s = stand("phone-alerts-meanwhile", json!({}));
+        s.ask("name", "desktop-1a2b3c");
+        s.ask("turn-on", PIN);
+        s.step("phone");
+        s.ask("alerts look", "");
+        let answer = std::thread::scope(|scope| {
+            let asked = scope.spawn(|| s.phone.handle("alerts on", &theirs));
+            let (mut sent, _) = apple.accept().unwrap();
+            let (mut head, mut byte) = (Vec::new(), [0]);
+            while !head.ends_with(b"\r\n\r\n") {
+                sent.read_exact(&mut byte).unwrap();
+                head.push(byte[0]);
+            }
+            assert!(
+                !String::from_utf8_lossy(&head).contains("X-Mine"),
+                "the person's own curl settings were used"
+            );
+            if let Some((action, value)) = ends {
+                s.ask(action, value);
+            }
+            sent.write_all(b"HTTP/1.1 201 Created\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                .unwrap();
+            // Its body is read too, so that closing does not cut the answer short.
+            let _ = sent.shutdown(std::net::Shutdown::Write);
+            let _ = std::io::copy(&mut sent, &mut std::io::sink());
+            asked.join().unwrap()
+        });
+        assert_eq!(s.ask("status", "")["alerts"], u8::from(ends.is_none()), "{ends:?}");
+        assert_eq!(answer.is_ok(), ends.is_none(), "{ends:?}: {answer:?}");
     }
 }
 

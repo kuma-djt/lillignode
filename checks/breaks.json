@@ -508,8 +508,8 @@
   {
     "proves": "what_opens_or_ends_things_is_done_at_the_computer",
     "file": "src/phone_door.rs",
-    "find": "    \"folders\",\n];",
-    "with": "    \"folders\",\n    \"off\",\n];",
+    "find": "    \"alerts\",\n];",
+    "with": "    \"alerts\",\n    \"off\",\n];",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib what_opens_or_ends_things_is_done_at_the_computer"
   },
@@ -560,5 +560,53 @@
     "with": "crate::mods::is_a_name(name)",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib a_mod_gets_only_the_feeds_it_names"
+  },
+  {
+    "proves": "a_phone_next_in_line_is_told_nothing_once_alerts_are_ended",
+    "file": "src/phone_setup.rs",
+    "find": "if !hold(&self.kept).alerts.has(phone.endpoint()) {",
+    "with": "if false {",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_phone_next_in_line_is_told_nothing_once_alerts_are_ended"
+  },
+  {
+    "proves": "no_more_phones_are_added_than_may_be",
+    "file": "src/alerts.rs",
+    "find": "self.room_for(&sent.to)?;",
+    "with": "",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib no_more_phones_are_added_than_may_be"
+  },
+  {
+    "proves": "an_alert_goes_to_apple_and_nowhere_else",
+    "file": "src/alerts.rs",
+    "find": "(plain && named && host.ends_with(APPLES)).then_some(host)",
+    "with": "(plain && named).then_some(host)",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib an_alert_goes_to_apple_and_nowhere_else"
+  },
+  {
+    "proves": "a_wait_is_told_once_and_not_before_it_has_waited_half_a_minute",
+    "file": "src/alerts.rs",
+    "find": "now >= since + WAITS && !self.told.contains(wait)",
+    "with": "now >= since + WAITS",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_wait_is_told_once_and_not_before_it_has_waited_half_a_minute"
+  },
+  {
+    "proves": "alerts_ended_while_a_phone_turns_them_on_stay_ended",
+    "file": "src/alerts.rs",
+    "find": "if self.ended != sent.ended {",
+    "with": "if false {",
+    "build": "cargo test --locked --test phone_setup --no-run",
+    "run": "cargo test --locked --test phone_setup alerts_ended_while_a_phone_turns_them_on_stay_ended"
+  },
+  {
+    "proves": "a_phone_that_asked_for_alerts_is_forgotten_with_every_way_in",
+    "file": "src/phone_setup.rs",
+    "find": "alerts::tidy(folder);",
+    "with": "let _ = folder;",
+    "build": "cargo test --locked --test phone_setup --no-run",
+    "run": "cargo test --locked --test phone_setup a_phone_that_asked_for_alerts_is_forgotten_with_every_way_in"
   }
 ]
