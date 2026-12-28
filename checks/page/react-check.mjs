@@ -85,11 +85,12 @@ if (process.env.HOLD) { console.log(url); await new Promise(() => {}); }
 
 // ---------- the checks ----------
 const errors = [];
+let during = "the first page"; // the check that is running, said with each error
 let latest; // the page opened last, for the picture of a check that failed
 async function open(size = { width: 1280, height: 800 }, before, scale = 2, { first, ...more } = {}) {
   const context = await browser.newContext({ viewport: size, deviceScaleFactor: scale, ...more });
   const page = await context.newPage();
-  page.on("console", (m) => { if (m.type() === "error") errors.push(m.text() + " " + m.location().url); });
+  page.on("console", (m) => { if (m.type() === "error") errors.push(`${m.text()} ${m.location().url} (in ${during})`); });
   page.on("pageerror", (e) => errors.push(String(e)));
   // How long each status took: from its event's arrival to the rail's node having it.
   await page.addInitScript(() => {
@@ -1245,6 +1246,11 @@ const checks = {
     await mine.locator("[role=switch]").click(); const notice = await mine.locator(".notice li").allInnerTexts(); await settled(p); await shot(p, "mods-notice");
     await mine.locator("text=Turn it on").click(); await p.click("text=Done");
     const drawn = p.frameLocator(".mod iframe").locator("#mod"); await drawn.filter({ hasText: /^Tally \d+$/ }).waitFor(); await settled(p); await shot(p, "mods-on");
+    // Its first request for the mods, and for the programs here, is lost on the way: each is asked for again.
+    const errorsWere = errors.length, lost = [];
+    for (const what of ["mods", "teams"]) await p.route("**/" + what, (r) => { lost.push(what); return r.abort("connectionrefused"); }, { times: 1 });
+    await p.reload(); await drawn.filter({ hasText: /^Tally \d+$/ }).waitFor(); await p.locator('.rail [aria-label="Home"]').click();
+    await p.locator(".home .parts").getByRole("button", { name: "Add an agent" }).waitFor(); errors.length = errorsWere; // those two were lost on purpose
     // Its files change on disk: it goes off until that was read.
     writeFileSync(at("state", "mods", "tally", "mod.js"), SHELF["/mods/tally/mod.js"].replace("Tally ", "Other "));
     await p.reload(); await ready(p); await p.click('.foot [aria-label="Mods"]'); await mine.locator(".notice").waitFor();
@@ -1256,7 +1262,7 @@ const checks = {
     const typed = [await cli("list"), await cli("get", "tally"), await cli("get", "../out"), await cli("get", "nothing")], got = existsSync(at("state", "mods", "tally", "mod.js")); rmSync(at("state", "mods", "tally"), { recursive: true });
     const aside = existsSync(at("state", "mods", "removed", "tally-1", "mod.js"));
     await p.context().close();
-    return [before === 0 && offered.join() === "Tally" && arrived === "false" && panes === 0 && notice.length === 1 && /^See your agents/.test(notice[0]) && /changed since/.test(changed[0]) && changed[1] === 0 && aside && got && typed[0] === "tally: Counts your agents." && /turned off/.test(typed[1]) && typed.slice(2).every((t) => t.startsWith("refused")), JSON.stringify({ typed, before, offered, arrived, notice, changed, aside })];
+    return [before === 0 && offered.join() === "Tally" && arrived === "false" && panes === 0 && notice.length === 1 && /^See your agents/.test(notice[0]) && /changed since/.test(changed[0]) && changed[1] === 0 && lost.length === 2 && aside && got && typed[0] === "tally: Counts your agents." && /turned off/.test(typed[1]) && typed.slice(2).every((t) => t.startsWith("refused")), JSON.stringify({ typed, before, offered, arrived, notice, changed, aside })];
   },
   // Each look that comes with the page changes how it is drawn and which panes are there. The one before, and its
   // panes, come back; a locked layout keeps its panes in any look.
@@ -1483,7 +1489,7 @@ try {
   page = await open(); await ready(page); await plan(page); await sleep(1500);
   for (const [name, check] of Object.entries(checks)) {
     if (only.length && !only.includes(name)) continue;
-    let ok = false, words = "";
+    let ok = false, words = ""; during = name;
     try { [ok, words] = await check(); } catch (e) { words = String(e).split("\n").slice(0, 3).join(" "); await shot(latest.isClosed() ? page : latest, "failed-" + name); if (latest !== page) await latest.context().close(); }
     if (!ok) failed++;
     console.log((ok ? "ok    " : "FAIL  ") + name + ": " + words);
