@@ -42,14 +42,14 @@ function Choose({ mod, setting, act }) {
 }
 
 // A mod's guide, over the settings it was opened from.
-export function Reading({ mod, act, back }) {
+export function Reading({ mod, source, back }) {
   const [got, setGot] = useState(null);
-  useEffect(() => { let mine = true; act({ action: "guide", id: mod.id }).then((x) => mine && setGot(x)); return () => { mine = false; }; }, [act, mod.id, mod.check]);
+  useEffect(() => { let mine = true; source.guide(mod.id).then((x) => mine && setGot(x)); return () => { mine = false; }; }, [source, mod.id, mod.check]);
   return (
     <div className="home whole">
       <div className="mid">
         <header className="top-line"><b className="quiet">Guide</b><button type="button" autoFocus className="btn qui" onClick={back}>Back to Settings</button></header>
-        {!got ? <p className="quiet">Reading.</p> : got.text ? <Guide text={got.text} /> : <p role="alert">{got.words}</p>}
+        {!got ? <p className="quiet">Reading.</p> : got.text ? <Guide text={got.text} /> : <p role="alert">{got.problem}</p>}
       </div>
     </div>
   );

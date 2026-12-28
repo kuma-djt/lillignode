@@ -30,6 +30,7 @@ The page lives at `http://127.0.0.1:<port>/<word>/`. The word is new at each sta
 | `setup` | where setting up one agent stands |
 | `tabs` | the order of the hub's tabs |
 | `mods` | the mods on this computer, for the `react` look |
+| `mod` | the guide of the mod named after `guide=`, as `text`, or a `problem` |
 | `feeds` | the numbers saved for the mods that are on, for the `react` look |
 
 A mod's own frame is not beside the page. It is read at `/<box>/<id>`, where `box` is the word `mods` gives. That word opens nothing else.
@@ -338,7 +339,6 @@ The Board (`GET board`) answers `{board, adapter, acting_off}`; the two tables a
 | --- | --- |
 | `on`, `off` | turn the mod `id` on, as `check` says it was read, or off |
 | `choose` | keep `option` as what was chosen for the `setting` of the mod `id` |
-| `guide` | read the guide of the mod `id`, as `text` |
 | `make`, `keep` | start a draft named `id`, and keep a draft as a mod |
 | `remove` | move a mod aside |
 | `problem` | write `words` beside a draft, for the agent that writes it |

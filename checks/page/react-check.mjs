@@ -1284,9 +1284,11 @@ const checks = {
     feed("desk-a", "{"); const before = await hears((_, f) => f["desk-a"].data.n === 2 && /is from before/.test(f["desk-a"].problem));
     await p.click('[aria-label="Settings of Desk"]'); const real = p.getByRole("radio", { name: /^Real money/ }), start = await p.getByRole("radio", { name: "Play money" }).isChecked();
     await real.click(); const chosen = await until(() => real.isChecked()); await settled(p); await shot(p, "mod-settings");
+    // Reading a guide changes nothing, so it is read with every change refused.
+    await p.route("**/mod", (r) => r.abort());
     await p.locator('[data-set="desk"]').getByText("Guide").click(); await p.waitForSelector(".guide h1"); await settled(p); await shot(p, "mod-guide");
     const guide = await p.evaluate(() => { const g = document.querySelector(".guide"); return { links: [...g.querySelectorAll("a")].map((e) => e.href), made: g.querySelectorAll("img, script, iframe").length, bold: g.querySelector("b").textContent, items: g.querySelectorAll("li").length, words: g.textContent.includes("<img src=x") && g.textContent.includes("[bad](javascript:alert(1))") }; });
-    await p.click("text=Back to Settings"); await p.click("text=Done"); const heard = await hears((money) => money === "real");
+    await p.unroute("**/mod"); await p.click("text=Back to Settings"); await p.click("text=Done"); const heard = await hears((money) => money === "real");
     await p.reload(); await ready(p); const kept = await hears((money) => money === "real");
     await p.click('.foot [aria-label="Mods"]'); for (const m of [mine, second]) { await m.locator("text=Take out").click(); await m.waitFor({ state: "detached" }); } await p.context().close();
     return [notice.length === 1 && /desk-\*$/.test(notice[0]) && first && moved && before && start && chosen && heard && kept && guide.links.join() === "https://example.com/a" && !guide.made && guide.bold === "careful" && guide.items === 2 && guide.words, JSON.stringify({ notice, first, moved, before, start, chosen, heard, kept, guide })];

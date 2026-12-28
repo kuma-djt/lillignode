@@ -21,7 +21,7 @@ export const Settings = memo(({ source, state, lost, close, off, top, lift, lock
   };
   const may = [state.typing ? "type to your agents" : "", state.handoffs && state.handoffs.token ? "send what they hand to each other" : "", teams && teams.starting ? "start agents" : ""].filter(Boolean);
   const read1 = reads && mods.list.find((m) => m.id === reads);
-  if (read1) return <Reading mod={read1} act={mods.act} back={() => { setCame(reads); setReads(null); }} />;
+  if (read1) return <Reading mod={read1} source={source} back={() => { setCame(reads); setReads(null); }} />;
   return (
     <div className="home whole">
       <div className="mid">

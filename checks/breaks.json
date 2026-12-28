@@ -508,8 +508,8 @@
   {
     "proves": "feeds_reach_only_a_mod_that_is_on_and_was_allowed_them",
     "file": "src/mods.rs",
-    "find": ".filter(|agreed| agreed.on).flat_map",
-    "with": ".flat_map",
+    "find": "agreed.on && runs(id, agreed)",
+    "with": "agreed.on",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib feeds_reach_only_a_mod_that_is_on_and_was_allowed_them"
   },

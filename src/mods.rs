@@ -377,10 +377,19 @@ impl Mods {
         })
     }
 
-    /// The feeds the mods that are on were allowed.
+    /// The feeds the mods that are on were allowed. A mod whose files changed
+    /// is off until it was looked at; a draft then runs on as it was before.
     pub fn feeds(&self) -> Value {
         let record = self.record();
-        let wants = record.values().filter(|agreed| agreed.on).flat_map(|agreed| &agreed.wants);
+        let runs = |id: &str, agreed: &Agreed| {
+            id.starts_with("drafts/")
+                || self.place(id).is_some_and(|at| {
+                    let found = read_mod(&at);
+                    found.problem.is_none() && found.check == agreed.check
+                })
+        };
+        let on = record.iter().filter(|(id, agreed)| agreed.on && runs(id, agreed));
+        let wants = on.flat_map(|(_, agreed)| &agreed.wants);
         self.feeds
             .read(&wants.filter_map(|w| w.strip_prefix("feed ")).map(str::to_string).collect::<Vec<_>>())
     }
@@ -427,7 +436,6 @@ impl Mods {
                 })
                 .map(|()| json!({ "words": "Turned off." })),
             "choose" => self.choose(id, said("setting"), said("option")),
-            "guide" => self.guide(id).map(|text| json!({ "words": "", "text": text })),
             "make" => self.make(id),
             "keep" => self.keep(id),
             "remove" => self.remove(id),
@@ -480,8 +488,13 @@ impl Mods {
     }
 
     /// What a mod says of itself to the person, as it is now.
-    fn guide(&self, id: &str) -> Result<String, String> {
-        own_file(&self.here(id)?, "guide.md")?.ok_or_else(|| "It has no guide.".into())
+    /// Reading it changes nothing, so it needs no leave to change things.
+    pub fn guide(&self, id: &str) -> Value {
+        let text = self.here(id).and_then(|at| own_file(&at, "guide.md"));
+        match text.and_then(|text| text.ok_or_else(|| "It has no guide.".into())) {
+            Ok(text) => json!({ "text": text }),
+            Err(problem) => json!({ "problem": problem }),
+        }
     }
 
     /// Starts a draft: a folder with a small mod that works and the guide to
@@ -809,11 +822,11 @@ mod tests {
         act(&mods, "make", "desk", &Value::Null);
         let (id, at) = ("drafts/desk", folder.join(FOLDER).join(DRAFTS).join("desk"));
         assert_eq!(
-            (&one(&mods, id)["guide"], act(&mods, "guide", id, &Value::Null)["outcome"].clone()),
-            (&json!(false), json!("refused"))
+            (&one(&mods, id)["guide"], mods.guide(id)),
+            (&json!(false), json!({ "problem": "It has no guide." }))
         );
         std::fs::write(at.join("guide.md"), "# Desk").unwrap();
-        assert_eq!(act(&mods, "guide", id, &Value::Null)["text"], "# Desk");
+        assert_eq!(mods.guide(id)["text"], "# Desk");
         act(&mods, "keep", id, &Value::Null);
         assert_eq!((&one(&mods, "desk")["on"], &one(&mods, "desk")["guide"]), (&json!(true), &json!(true)));
         std::fs::write(folder.join(FOLDER).join("desk").join("guide.md"), "# Other").unwrap();
@@ -839,6 +852,16 @@ mod tests {
         assert_eq!(count(), 1);
         act(&mods, "off", id, &Value::Null);
         assert_eq!(count(), 0, "turned off");
+        act(&mods, "on", id, &now["check"]);
+        act(&mods, "keep", id, &Value::Null);
+        assert_eq!((&one(&mods, "desk")["on"], count()), (&json!(true), 1));
+        std::fs::write(folder.join(FOLDER).join("desk").join("mod.js"), "1").unwrap();
+        assert_eq!(
+            (&one(&mods, "desk")["on"], count()),
+            (&json!(false), 0),
+            "changed, so off until looked at"
+        );
+        act(&mods, "make", "desk", &Value::Null);
         std::fs::write(at.join("mod.json"), r#"{"name":"d","feeds":["*"]}"#).unwrap();
         assert!(one(&mods, id)["problem"].as_str().unwrap().contains("\"feeds\" names"));
         std::fs::remove_dir_all(folder).unwrap();

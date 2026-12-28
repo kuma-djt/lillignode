@@ -236,6 +236,7 @@ export function madeUp() {
     subscribe: (r) => { readers.add(r); return () => readers.delete(r); },
     show: (keys) => { shown = keys; tell(); },
     teams, start, setup, skillDo, mod, seat, projectPage, describe, addFile,
+    guide: async () => ({ problem: "This try-out has no guides." }),
     feeds: async () => ({ problem: "This try-out has no feeds." }),
     mods: async () => ({ mods, box: "none", folder: "~/.lillignode/mods", problem: null }),
     servers: async () => ({ problem: "This try-out has no settings to read." }),
