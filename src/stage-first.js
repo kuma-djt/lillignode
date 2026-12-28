@@ -44,7 +44,7 @@
   // The colours most used on the page, for a change that fits it.
   const colours = () => {
     const n = {};
-    for (const e of [...document.body.querySelectorAll("*")].slice(0, 2000)) { const s = getComputedStyle(e); for (const c of [hex(s.color), hex(s.backgroundColor)]) if (c) n[c] = (n[c] || 0) + 1; }
+    for (const e of [document.body, ...document.body.querySelectorAll("*")].slice(0, 2000)) { const s = getComputedStyle(e); for (const c of [hex(s.color), hex(s.backgroundColor)]) if (c) n[c] = (n[c] || 0) + 1; }
     return Object.keys(n).sort((a, b) => n[b] - n[a]).slice(0, 6);
   };
   const about = (e) => { const s = getComputedStyle(e), fill = hex(s.backgroundColor); return { path: pathOf(e), tag: e.tagName.toLowerCase(), text: e.textContent.trim().replace(/\s+/g, " ").slice(0, 80), words: isWords(e) ? e.textContent.trim().slice(0, 2000) : null, fill: !!fill, colour: fill || hex(s.color), colours: colours() }; };

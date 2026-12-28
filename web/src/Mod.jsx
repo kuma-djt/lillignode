@@ -75,7 +75,7 @@ function Stage({ id, src, what, says, hears, hidden }) {
   const [x, y, w, h] = what.at, [l, t, wide, high] = what.within, by = what.width && w ? w / what.width : 1;
   return (
     <div className={"within" + (hidden || !src || !w || !h ? " coming" : "")} style={{ left: l, top: t, width: wide, height: high }}>
-      <div className="stage" style={{ left: x - l, top: y - t, width: w, height: h }}>
+      <div className="shown" style={{ left: x - l, top: y - t, width: w, height: h }}>
         {src && <iframe key={src + what.turn} ref={frame} title={what.file} src={src} sandbox="allow-scripts" referrerPolicy="no-referrer" inert={hidden} style={{ width: w / by, height: h / by, transform: `scale(${by})` }} />}
         {cover}
       </div>
