@@ -31,6 +31,9 @@ function Frame({ src, shown, tell, hidden, name }) {
   // arrive, and lets it through from then on, until it is somewhere else on the page.
   const enter = (is) => { over.current = is; if (cover.current) cover.current.style.pointerEvents = is ? "none" : ""; };
 
+  // Something dragged over it stays with the page: the frame would take the pointer, and the drag would never end.
+  const reach = (e) => { if (!e.buttons || e.pointerType === "touch") enter(true); };
+
   // The keyboard goes into a frame only when the person goes there. One that takes it gives it back.
   useEffect(() => {
     const was = (e) => { if (e.target !== frame.current) entered.current = false; };
@@ -65,7 +68,7 @@ function Frame({ src, shown, tell, hidden, name }) {
     port1.postMessage(latest.current);
   };
   if (left) return <p className="quiet stopped">It tried to go to another address, so it was stopped.</p>;
-  return <><iframe ref={frame} title={name} src={src} sandbox="allow-scripts" referrerPolicy="no-referrer" className={hidden ? "coming" : undefined} inert={hidden} onLoad={load} />{!hidden && <div className="cover" ref={cover} onPointerEnter={() => enter(true)} />}</>;
+  return <><iframe ref={frame} title={name} src={src} sandbox="allow-scripts" referrerPolicy="no-referrer" className={hidden ? "coming" : undefined} inert={hidden} onLoad={load} />{!hidden && <div className="cover" ref={cover} onPointerEnter={reach} onPointerMove={reach} />}</>;
 }
 
 // A mod's pane. A draft's next version comes in behind the one shown and takes its place once it works.

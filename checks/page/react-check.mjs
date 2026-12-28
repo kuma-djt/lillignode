@@ -1360,6 +1360,13 @@ const checks = {
     await row(p, "planner").click(); await knows((n) => n.front === "shop");
     await opens("Pane", p.locator(".mod iframe").nth(1)); await settled(p);
     await p.reload(); await ready(p); out.part = await until(async () => (await Promise.all([0, 1].map((i) => now(p.frameLocator(".mod iframe").nth(i)).catch(() => ({}))))).map((n) => n.part || "").sort().join() === ",one"); await settled(p); await shot(p, "mod-parts"); out.named = await p.locator(".pane:has(.connect) h1").evaluate((e) => e.scrollWidth <= e.clientWidth);
+    // Each pane of a mod is put on the far side of the work area in turn: both land there, and neither starts over.
+    out.moved = true;
+    for (const i of [0, 1, 0]) {
+      const it = p.locator(".pane", { has: p.locator(".mod") }).nth(i), was = await it.boundingBox(), work = await box(p, ".area"), right = was.x < work.x + work.width / 2;
+      await bring(p, it.locator('[aria-label="Move Maker"]'), right ? 0.97 : 0.03, 0.5); const is = await it.boundingBox();
+      out.moved &&= Math.abs(is.x - was.x) > 100 && await until(async () => (await Promise.all([0, 1].map((n) => now(p.frameLocator(".mod iframe").nth(n)).catch(() => ({}))))).every((n) => n.front === "shop")) && await p.locator(".stopped").count() === 0;
+    }
     await opens("Helper", p.locator(".adder:popover-open"));
     out.helper = await p.locator(".adder:popover-open textarea").inputValue(); const form = p.locator(".adder:popover-open"); await form.locator(":focus").waitFor(); await p.keyboard.press("Escape"); await form.waitFor({ state: "detached" }); out.left = await hears((t) => t.includes("helper refused"));
     // The steps to connect: from the mod, from its pane's top, from Mods and from Settings.
@@ -1377,7 +1384,7 @@ const checks = {
     await p.click('.foot [aria-label="Settings"]'); await p.locator('[data-set="maker"]').getByText("Connect", { exact: true }).click(); await steps.waitFor(); await pick("A bank"); await p.getByRole("button", { name: /^Write it to/ }).click();
     out.words = await until(async () => (await p.locator(".message textarea").evaluateAll((l) => l.map((t) => t.value).join())).includes(at("state", "feeds"))); await p.locator(".message textarea").first().fill("");
     await p.click('.foot [aria-label="Mods"]'); await mine.locator("text=Take out").click(); await mine.waitFor({ state: "detached" }); out.gone = await until(async () => await p.locator(".mod iframe").count() === 0); await p.evaluate(() => localStorage.removeItem("lillignode.panes")); await p.context().close();
-    return [out.alone && out.no && out.sent && out.kept && out.apart && out.part && out.named && out.helper === "Sort them." && out.left && out.asked && out.steps === "https://example.com/keys noopener noreferrer tool add bank" && out.elsewhere && out.windows && out.words && out.gone, JSON.stringify(out)];
+    return [out.alone && out.no && out.sent && out.kept && out.apart && out.part && out.moved && out.named && out.helper === "Sort them." && out.left && out.asked && out.steps === "https://example.com/keys noopener noreferrer tool add bank" && out.elsewhere && out.windows && out.words && out.gone, JSON.stringify(out)];
   },
   // A mod that tries every way out reaches nothing, learns nothing it was not shown, and can do nothing by itself.
   // The same tries from a page with no box do arrive, or the check could not fail.

@@ -542,6 +542,8 @@ button.thing-of:hover b,button.thing-of:hover .path{color:var(--copper)}
 article:has(>.mod) .tools{margin-left:auto}
 /* Its settings stay in reach however narrow it is. */
 article:has(>.mod) .tools .tool{display:grid}
+/* So does its handle: a small pane of a mod is there to be put somewhere. */
+@container (max-width:220px){article:has(>.mod) .grip{display:grid}}
 /* Where the buttons leave no room for its name, they stand under it. */
 @container (max-width:400px){.pane header:has(.connect){flex-wrap:wrap;gap:0 var(--s2);height:auto;padding:0 var(--s2) var(--s1)}.pane header:has(.connect) h1{flex:1;line-height:40px}.pane header:has(.connect) .tools{flex:none;width:100%}}
 .mod{position:relative;flex:1;min-height:0}
