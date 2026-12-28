@@ -282,11 +282,12 @@ pub fn newest_change(folder: &Path) -> Option<SystemTime> {
 /// not caught, and the words beside the button say so.
 ///
 /// What the "Don't" part of a four-part hand-off forbids is left out: "Don't:
-/// delete any files" is no ask to delete, so that hand-off goes at once.
+/// delete any files" is no ask to delete, so that hand-off goes at once. So is
+/// what a sentence says not to do (see [`without_forbidden`]).
 pub fn needs_the_person(words: &str) -> Option<&'static str> {
-    let lower = asked_for(words).to_lowercase();
+    let lower = without_forbidden(&asked_for(words).to_lowercase());
     let any = |of: &[&str]| of.iter().any(|w| lower.contains(w));
-    let money = any(&["$", "€", "£", "money", "credits"]);
+    let money = any(&["$", "€", "£", "money", "credits", "dollar", "euro", "usd"]);
     if asks_to(&lower, &["buy", "pay", "purchase"])
         || any(&["make a payment", "make the payment", "send a payment"])
         || (money && asks_to(&lower, &["spend", "order", "subscribe", "transfer", "donate"]))
@@ -325,12 +326,15 @@ pub fn needs_the_person(words: &str) -> Option<&'static str> {
 /// For any other, what is not clear counts as asked.
 fn asks_to(lower: &str, verbs: &[&str]) -> bool {
     // Before a verb's word, these make it a thing's name, or say not to.
-    const NAMED: [&str; 26] = [
+    const NAMED: [&str; 27] = [
         "a", "an", "the", "this", "that", "each", "every", "any", "no", "latest", "current", "new", "newest",
         "next", "last", "previous", "first", "official", "stable", "of", "per", "since", "not", "don't",
-        "never", "without",
+        "never", "without", "best",
     ];
     const FINDING_OUT: [&str; 8] = ["how", "what", "which", "where", "when", "whether", "easy", "best"];
+    // "Which of these you can buy" asks to find out, "when you can, buy it" does not.
+    const ASKED_OF_IT: [&str; 5] = ["how", "what", "which", "where", "whether"];
+    const PRICE: [&str; 4] = ["price", "prices", "cost", "costs"];
     const NAMES_TOO: [&str; 5] = ["release", "push", "purchase", "order", "transfer"];
     // An order stands first in its clause, or after one of these.
     const ORDER_AFTER: [&str; 24] = [
@@ -341,8 +345,8 @@ fn asks_to(lower: &str, verbs: &[&str]) -> bool {
     const DONE_TO: [&str; 10] =
         ["it", "them", "the", "these", "those", "all", "everything", "my", "our", "your"];
     // "Release notes" is a thing wherever it stands.
-    const RELEASE_THINGS: [&str; 9] =
-        ["note", "notes", "date", "dates", "page", "pages", "history", "schedule", "announcement"];
+    const RELEASE_THINGS: [&str; 10] =
+        ["year", "note", "notes", "date", "dates", "page", "pages", "history", "schedule", "announcement"];
     let bare = |part: &str| part.trim_matches(|c: char| !c.is_alphanumeric()).to_string();
     // What was said so far in the same clause.
     let mut before: Vec<&str> = Vec::new();
@@ -356,13 +360,16 @@ fn asks_to(lower: &str, verbs: &[&str]) -> bool {
                 continue;
             }
             let last = before.last().copied().unwrap_or("");
+            let lately = |most: usize, of: &[&str]| before.iter().rev().take(most).any(|w| of.contains(w));
             let done = verbs.iter().any(|v| {
                 let stem = v.strip_suffix('e').unwrap_or(v);
                 word.strip_prefix(stem) == Some("ed")
-            }) && ["is", "are", "be", "been", "get"].contains(&last);
+            }) && ["is", "are", "be", "been", "get"].contains(&last)
+                && !lately(4, &ASKED_OF_IT);
             // "0.6 release" names one, as "the release" does.
             let named = NAMED.contains(&last) || last.starts_with(|c: char| c.is_ascii_digit());
-            let finding_out = last == "to" && before.iter().rev().take(5).any(|w| FINDING_OUT.contains(w));
+            let finding_out = last == "to" && (lately(5, &FINDING_OUT) || lately(2, &PRICE))
+                || last == "can" && lately(5, &ASKED_OF_IT);
             let ends = part.ends_with(['.', '!', '?', ';', ':', ',', ')']);
             let next = parts.peek().filter(|_| !ends).map(|p| bare(p)).unwrap_or_default();
             let next = next.as_str();
@@ -396,6 +403,59 @@ fn asked_for(words: &str) -> String {
     };
     let end = rest.match_indices(['.', '!', '?', ';', '\n']).find(|m| ends(*m)).map_or(rest.len(), |m| m.0);
     format!("{}{}", &words[..start], &rest[end..])
+}
+
+/// `lower` without what its sentences say not to do: "do not delete, publish
+/// or push anything". A word that turns to something else ends it ("do not
+/// touch src but delete the rest"), and so does a comma, unless what follows
+/// is still a list with "or" in it. "Don't forget to push" forbids nothing.
+fn without_forbidden(lower: &str) -> String {
+    const LEAD_IN: [&str; 7] = ["and", "or", "but", "also", "so", "please", "you"];
+    const TURNS: [&str; 15] = [
+        "and", "then", "but", "instead", "until", "unless", "except", "just", "before", "after", "once",
+        "when", "if", "you", "so",
+    ];
+    const NOT_MEANT: [&str; 8] = ["forget", "hesitate", "wait", "worry", "ask", "stop", "mind", "fail"];
+    let bare = |part: &str| part.trim_matches(|c: char| !c.is_alphanumeric()).replace('\u{2019}', "'");
+    let ends = |part: &str| part.ends_with(['.', '!', '?', ';', ':', ')']);
+    let mut kept = String::new();
+    for line in lower.lines() {
+        let parts: Vec<&str> = line.split_whitespace().collect();
+        let words: Vec<String> = parts.iter().map(|p| bare(p)).collect();
+        let word = |i: usize| words.get(i).map_or("", String::as_str);
+        // Whether a sentence or a clause starts here, but for a word that leads in to one.
+        let mut starts = true;
+        let mut i = 0;
+        while i < parts.len() {
+            let from = match (word(i), word(i + 1)) {
+                ("do", "not") if !ends(parts[i]) => i + 2,
+                ("don't" | "never", _) => i + 1,
+                _ => i,
+            };
+            if starts && from > i && !ends(parts[from - 1]) && !NOT_MEANT.contains(&word(from)) {
+                let turn = (from..parts.len()).find(|&at| TURNS.contains(&word(at)) || word(at).is_empty());
+                let stop = (from..parts.len()).find(|&at| ends(parts[at])).map(|at| at + 1);
+                let end = turn.into_iter().chain(stop).min().unwrap_or(parts.len());
+                let listed = (from..end).rev().find(|&at| ["or", "nor"].contains(&word(at)));
+                // The first comma with no "or" after it.
+                let comma =
+                    (from..end).find(|&at| parts[at].ends_with(',') && listed.is_none_or(|or| or < at));
+                i = comma.map_or(end, |at| at + 1);
+                kept.push_str(". ");
+                starts = true;
+                continue;
+            }
+            starts = ends(parts[i])
+                || parts[i].ends_with(',')
+                || words[i].is_empty()
+                || starts && LEAD_IN.contains(&word(i));
+            kept.push_str(parts[i]);
+            kept.push(' ');
+            i += 1;
+        }
+        kept.push('\n');
+    }
+    kept
 }
 
 /// "truncate" and "table" (or "tables") as words in the same sentence, in
@@ -545,6 +605,18 @@ mod tests {
             "Then quietly delete old fixtures",
             "Go ahead and release 0.6",
             "Write the release notes and publish them",
+            "Order two kits for 90 dollars.",
+            // An order beside something forbidden is still one.
+            "Do not touch src, delete the rest",
+            "Do not touch src or docs, delete the rest",
+            "Do not touch src but delete the rest",
+            "Do not touch src and then push the branch",
+            "Do not wait, publish it",
+            "Don't forget to push the branch",
+            "Do not change the tests. Push the branch",
+            "If the tests do not pass delete the branch",
+            "Find which fixtures are stale and make sure they are deleted",
+            "Check the price and buy two",
         ] {
             assert!(needs_the_person(asks).is_some(), "{asks}");
         }
@@ -570,6 +642,16 @@ mod tests {
              repositories, and note the current version and its date for each.",
             "Compare RetroPie release dates with Recalbox release dates",
             "Say which RetroPie release is out",
+            "Do not change any files, and do not delete, publish or push anything.",
+            "Do not buy anything, publish anything or delete anything.",
+            "Don't buy, sign up or pay for anything.",
+            "Don\u{2019}t: Do not run more than two searches. Do not run git push or remove any files.",
+            "For each: price, release year, and difficulty.",
+            "List each platform with its price to buy new and the difficulty to set up.",
+            "Compare the cost to buy a kit with the cost of parts.",
+            "Check Best Buy and Amazon for current prices.",
+            "Look up which of these you can buy today under 200 dollars.",
+            "Say whether files can be removed or deleted by a user.",
         ] {
             assert_eq!(needs_the_person(names), None, "{names}");
         }

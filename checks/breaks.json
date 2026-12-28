@@ -82,7 +82,7 @@
   {
     "proves": "what_a_hand_off_forbids_does_not_wait_for_the_person",
     "file": "src/crew_talk.rs",
-    "find": "    let lower = asked_for(words).to_lowercase();",
+    "find": "    let lower = without_forbidden(&asked_for(words).to_lowercase());",
     "with": "    let lower = words.to_lowercase();",
     "build": "cargo build --release --locked",
     "run": "cargo test --release --locked --lib what_a_hand_off_forbids_does_not_wait_for_the_person"
@@ -592,5 +592,13 @@
     "with": "words.strip_prefix(t.as_str()).and(None)",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib standing_instructions_are_not_the_goal"
+  },
+  {
+    "proves": "a_task_that_only_names_such_words_goes_at_once",
+    "file": "src/crew_talk.rs",
+    "find": "without_forbidden(&asked_for(words).to_lowercase())",
+    "with": "asked_for(words).to_lowercase()",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_task_that_only_names_such_words_goes_at_once"
   }
 ]
