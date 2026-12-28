@@ -97,6 +97,8 @@ There is always at least one `"agent"`. A changed layout moves the panes at once
 
 ## Settings and a guide
 
+![Settings, with radio buttons for one mod and a Guide button beside it](img/0.6/settings-your-mods.png)
+
 `settings` in `mod.json` gives the person something to choose, as radio buttons in the page's Settings:
 
 ```json
