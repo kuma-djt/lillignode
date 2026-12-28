@@ -383,6 +383,7 @@ header:hover .grip{color:var(--muted)}
 .part b{overflow:hidden;text-overflow:ellipsis;font-weight:600;max-width:260px}
 .of-kind{position:relative;display:flex;flex:none}
 .sheet{position:absolute;z-index:4;left:0;top:calc(100% + 6px);display:grid;grid-template-columns:minmax(0,1fr);gap:var(--s3);width:max-content;min-width:260px;max-width:min(420px,100vw - 24px);max-height:360px;overflow:auto;padding:var(--s3);border-radius:var(--r-md);background:var(--surface-float);box-shadow:var(--depth-3);animation:rise var(--d-quick) var(--ease)}
+.told-first{max-height:120px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
 .sheet label{display:grid;gap:var(--s1);color:var(--muted)}
 .sheet input,.sheet select,.lives input,.edit input,.as-saved input:not([type=checkbox]){height:32px;min-width:0;width:100%;padding:0 var(--s3);border-radius:var(--r-sm);background:var(--deep);color:var(--text);box-shadow:inset 0 0 0 1px var(--line2)}
 .sheet option{background:var(--deep)}
@@ -451,6 +452,7 @@ header:hover .grip{color:var(--muted)}
 .nodes .node{--node:22px;margin:2px}
 .tile>.plus{position:absolute;right:var(--s3);bottom:var(--s3)}
 .saved{padding:var(--s3) var(--s3) var(--s3) var(--s4);border-radius:var(--r-md);background:var(--surface-2)}
+.saved .top-line{flex-wrap:wrap}
 .saved+.saved{margin-top:var(--s2)}
 .kinds{display:flex;gap:var(--s2);flex:none}
 .who-is{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
@@ -590,7 +592,6 @@ button.thing-of:hover b,button.thing-of:hover .path{color:var(--copper)}
 .touch .radios label{min-height:44px}
 .touch .box textarea{padding:12px 0}
 .box textarea::placeholder{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.touch .saved .top-line{flex-wrap:wrap}
 .touch .screen pre{white-space:pre-wrap;overflow-wrap:anywhere}
 .touch .rule{white-space:pre;overflow:hidden}
 .touch .history .line{content-visibility:visible}
@@ -648,11 +649,11 @@ button.thing-of:hover b,button.thing-of:hover .path{color:var(--copper)}
 .small .kind-tabs>[aria-expanded]{order:1;flex-basis:100%}
 
 /* A mod's pane: its frame fills it. The next version of a draft waits behind the one shown. */
-/* What it asks to send can be long: its words first, the buttons under them. */
-.ask:has(>.asked){flex-direction:column;gap:0}
 article:has(>.mod) .tools{margin-left:auto}
 /* Its settings stay in reach however narrow it is. */
 article:has(>.mod) .tools .tool{display:grid}
+/* So does its handle: a small pane of a mod is there to be put somewhere. */
+@container (max-width:220px){article:has(>.mod) .grip{display:grid}}
 /* Where the buttons leave no room for its name, they stand under it. On a phone there is one button, and room. */
 @container (max-width:400px){.app:not(.small) .pane header:has(.connect){flex-wrap:wrap;gap:0 var(--s2);height:auto;padding:0 var(--s2) var(--s1)}.app:not(.small) .pane header:has(.connect) h1{flex:1;line-height:40px}.app:not(.small) .pane header:has(.connect) .tools{flex:none;width:100%}}
 /* Buttons for a thumb take more room, so an iPad does that for every pane with several. With one more button, to connect, room beside it is not offered. */

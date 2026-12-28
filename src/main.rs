@@ -1059,6 +1059,12 @@ fn main() -> ExitCode {
                 Msg::Started(started) if started.asked.elapsed() > page::ANSWER_WITHIN => {}
                 Msg::Started(started) => {
                     app.launch_models = started.models.clone();
+                    app.launch_saved =
+                        started.saved.iter().any(Option::is_some).then(|| lillignode::app::SavedCrew {
+                            name: started.name.clone(),
+                            shown: started.shown.clone(),
+                            agents: started.saved.clone(),
+                        });
                     let (outcome, words) = if let Some(ask) = &started.setup {
                         app.setup_from_page(&started.run, ask, started.beside)
                     } else if let Some(on) = started.trust_new_folders {
@@ -1101,6 +1107,7 @@ fn main() -> ExitCode {
                         )
                     };
                     app.launch_models.clear();
+                    app.launch_saved = None;
                     let _ = started.answer.send(page::TypedAnswer { outcome, words });
                 }
                 Msg::TurnOff(ask) if ask.asked.elapsed() > page::ANSWER_WITHIN => {}

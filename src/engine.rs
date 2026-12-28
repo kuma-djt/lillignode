@@ -1163,6 +1163,26 @@ impl<B: AgentBackend> Engine<B> {
         !self.handing && !self.by_mod
     }
 
+    /// What the person themselves asked in `words`: an agent's standing
+    /// instructions go in front of its first message, and are left out.
+    fn asked_in<'a>(&self, agent: AgentKey, words: &'a str) -> &'a str {
+        let last = self.instructed.iter().rev().find(|t| t.0 == agent);
+        // One given back still running has its whole first message there, the person's words too.
+        let told = last.filter(|t| !self.ws.gave_back(t.1)).and_then(|t| t.2.clone());
+        let told = told.or_else(|| self.ws.by_key(agent).and_then(|e| self.standing(e)));
+        told.and_then(|t| words.strip_prefix(t.as_str())).unwrap_or(words).trim()
+    }
+
+    /// The instructions a new conversation of `e` starts with: its project's,
+    /// then its own. A program Lillignode has no row for gets only its own: it
+    /// could be a shell, which would run the words.
+    fn standing(&self, e: &Entry) -> Option<String> {
+        let known = self.save_in.as_deref().filter(|_| !e.row().command.is_empty());
+        let project = known.and_then(|s| crate::projects::instructions(Some(s), &e.saved.folder));
+        let all: Vec<_> = project.into_iter().chain(e.instructions().map(str::to_string)).collect();
+        (!all.is_empty()).then(|| all.join("\n\n"))
+    }
+
     /// The person's first words to a project are its goal, kept in the
     /// projects record; later words do not change it, its page does.
     fn note_goal(&mut self, agent: AgentKey, words: &str) {
@@ -3572,7 +3592,7 @@ impl<B: AgentBackend> Engine<B> {
                     let why = self.hub.as_ref().and_then(|h| h.unread.get(&e.key()));
                     why.cloned().unwrap_or_else(|| model_unread(e))
                 }),
-                next_model: crate::agent_settings::model_in_args(&e.saved.args).filter(|next| {
+                next_model: crate::teams::model_in_args(&e.saved.args).filter(|next| {
                     !model.as_ref().is_some_and(|(m, _)| crate::agent_settings::same_model(m, next))
                 }),
                 model,
@@ -4247,7 +4267,8 @@ impl<B: AgentBackend> Engine<B> {
         line_by_line: bool,
     ) -> Result<PageTyped, Refused> {
         let text_len = text.chars().count();
-        let words: String = text.chars().filter(|c| !c.is_control() || *c == '\n').take(200).collect();
+        let asked = self.asked_in(agent, &text).chars();
+        let words: String = asked.filter(|c| !c.is_control() || *c == '\n').take(200).collect();
         // A waiting Enter is settled first, before this send touches the
         // box: one whose agent was typed into or started again is dropped
         // now, one that has settled is pressed now. Only what is left joins.
@@ -4321,11 +4342,15 @@ impl<B: AgentBackend> Engine<B> {
                 }
             }
         }
-        // What was sent is kept for the lead's work, in memory only.
-        let kept = self.sent_from_page.entry(agent).or_default();
-        kept.push((words, SystemTime::now()));
-        if kept.len() > 8 {
-            kept.remove(0);
+        // What was sent is kept for the lead's work, in memory only. The plan
+        // takes its goal from here, and neither a mod's words nor an agent's
+        // standing instructions are anybody's goal.
+        if !self.by_mod && !words.is_empty() {
+            let kept = self.sent_from_page.entry(agent).or_default();
+            kept.push((words, SystemTime::now()));
+            if kept.len() > 8 {
+                kept.remove(0);
+            }
         }
         // Some agents take an Enter that comes while they are still taking in
         // a paste as part of it: theirs is pressed once the screen settles.
@@ -4769,10 +4794,8 @@ impl<B: AgentBackend> Engine<B> {
 
     /// An agent that has just started a new conversation gets its project's
     /// instructions and its own as its first message, before any first
-    /// message a saved setup gives it. A program Lillignode has no row for
-    /// gets only its own: it could be a shell, which would run the words.
-    /// One asked to continue a conversation has had them already, and is not
-    /// sent them again.
+    /// message a saved setup gives it (see [`Self::standing`]). One asked to
+    /// continue a conversation has had them already, and is not sent them again.
     fn tend_instructions(&mut self) {
         let mut due = Vec::new();
         for e in self.ws.entries() {
@@ -4787,10 +4810,7 @@ impl<B: AgentBackend> Engine<B> {
             } else if e.begun() {
                 None
             } else {
-                let known = self.save_in.as_deref().filter(|_| !e.row().command.is_empty());
-                let project = known.and_then(|s| crate::projects::instructions(Some(s), &e.saved.folder));
-                let all: Vec<_> = project.into_iter().chain(e.instructions().map(str::to_string)).collect();
-                (!all.is_empty()).then(|| all.join("\n\n"))
+                self.standing(e)
             };
             self.instructed.push((e.key(), id, words.clone()));
             if let Some(words) = words {
@@ -5105,7 +5125,7 @@ impl<B: AgentBackend> Engine<B> {
         let listed = crate::agent_settings::listed_models(kind);
         entry.saved.args =
             crate::agent_settings::with_model(kind, &entry.saved.args, model, listed.as_deref())?;
-        let model = crate::agent_settings::model_in_args(&entry.saved.args).unwrap_or_default();
+        let model = crate::teams::model_in_args(&entry.saved.args).unwrap_or_default();
         Ok(format!("{} starts on {model} next time.", entry.label()))
     }
 
@@ -7343,6 +7363,7 @@ mod tests {
         e.settle();
         let said = typed(&sent);
         assert!(said.contains("Answer in French.") && said.contains("Build a recipe tracker"), "{said:?}");
+        assert_eq!(e.sent_from_page[&key(&e, 0)][0].0, "Build a recipe tracker", "the person's words alone");
 
         let (mut e, sent) = open(true, e.ws.to_saved());
         e.ws.handle(AgentEvent::Output(AgentId(1), b"\x1b[?2004h\x1b]7501;state=idle\x1b\\> ".to_vec()));
@@ -8943,6 +8964,27 @@ mod crew_tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
+    /// A helper is told what it is for before anyone says what the project is
+    /// for. Its instructions were once taken as the project's goal.
+    #[test]
+    fn standing_instructions_are_not_the_goal() {
+        let (mut e, _, root) = crew_of(&["a", "b"], Some(Bounds::default()));
+        let (a, b, work) = (key_of(&e, "a"), key_of(&e, "b"), root.join("work"));
+        let told = "Look facts up.\t".repeat(20).trim().to_string();
+        for (agent, id) in [(a, 1), (b, 2)] {
+            e.instructed.retain(|t| t.0 != agent);
+            // It ran before, on older ones.
+            e.instructed.push((agent, AgentId(id + 10), Some("Look.".into())));
+            e.instructed.push((agent, AgentId(id), Some(told.clone())));
+        }
+        let _ = e.type_from_page(b, told.clone(), vec![], false).unwrap();
+        assert_eq!(e.goal_of(&work), None);
+        assert!(!e.sent_from_page.contains_key(&b), "the plan would show it as the goal");
+        let _ = e.type_from_page(a, format!("{told}\n\nBuild a recipe tracker"), vec![], true).unwrap();
+        assert_eq!(e.goal_of(&work).as_deref(), Some("Build a recipe tracker"));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     /// The goal is not for good: one written on the project's page replaces
     /// it, and the running agents hear of it, once, with the instructions
     /// changed there. A record written with nothing new in it tells nobody.
@@ -9288,9 +9330,11 @@ mod crew_tests {
         let _ = e.type_from_page(a, "Make a widget".into(), vec![], false).unwrap();
         e.by_mod = false;
         assert!(e.goal_of(&folder).is_none() && !e.spoke_at.contains_key(&a) && limit(&e) == was);
+        assert!(!e.sent_from_page.contains_key(&a), "the plan would show it as the goal");
         let _ = e.type_from_page(a, "Build the shop".into(), vec![], false).unwrap();
         assert_eq!(e.goal_of(&folder).as_deref(), Some("Build the shop"));
         assert!(e.spoke_at.contains_key(&a) && limit(&e) == was + 1);
+        assert_eq!(e.sent_from_page[&a].len(), 1);
         let _ = std::fs::remove_dir_all(root);
     }
 

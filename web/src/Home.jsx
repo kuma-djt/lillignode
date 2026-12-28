@@ -1,7 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { Adder } from "./Adder.jsx";
 import { Crew } from "./Crew.jsx";
-import { crewFrom, firstCrew, folderKey, isFull, keepCrew, member, nameFrom, nextName, pathIn, projects, savedCrew, trouble } from "./home.js";
+import { brings, crewFrom, firstCrew, folderKey, isFull, keepCrew, member, nameFrom, nextName, pathIn, projects, savedCrew, trouble } from "./home.js";
 import { ON_A_PHONE } from "./Phone.jsx";
 import { kindNamed, Node, Shape, SIGN, Drawn, SignIn, signedOut, stateOf } from "./signs.jsx";
 import { useTeams } from "./useTeams.js";
@@ -87,12 +87,14 @@ function Where({ place, list, teams, source, read, choose, done }) {
 }
 
 // One agent to be started: its name, its model for this start, whether it leads, and a way out.
-function Member({ one, lead, canLead, change, first, drop }) {
-  const { names = [], shown = {} } = kindNamed(one.kind).model || {};
+function Member({ one, crew, lead, canLead, change, first, drop }) {
+  const { names = [], shown = {} } = kindNamed(one.kind).model || {}, { helps, told } = brings(one, crew);
   return (
     <>
       <label>Name<input value={one.name} maxLength={32} spellCheck={false} onChange={(e) => change({ name: e.target.value })} /></label>
-      {names.length > 0 && <label>Model, for this start<select value={one.model} onChange={(e) => change({ model: e.target.value })}><option value="">its default</option>{names.map((m) => <option key={m} value={m}>{shown[m] || m}</option>)}</select></label>}
+      {names.length > 0 && <label>Model, for this start<select value={one.model} onChange={(e) => change({ model: e.target.value })}><option value="">its default</option>{[...new Set([...names, one.model])].filter(Boolean).map((m) => <option key={m} value={m}>{shown[m] || m}</option>)}</select></label>}
+      {helps && <p className="quiet">Helps {helps}</p>}
+      {told && <p className="quiet told-first">Told first: {told}</p>}
       <div className="acts">{canLead && !lead && <button type="button" className="btn sec" onClick={first}>Make it the lead</button>}<button type="button" className="btn qui" onClick={drop}>Take it out</button></div>
     </>
   );
@@ -118,7 +120,8 @@ export const Home = memo(({ source, state, lost, open, add, started, back, setUp
   const place = chosen || (path ? { how: "folder", folder: path } : { how: "new", name: words.trim() ? nameFrom(words) : "", auto: true });
   const at = place.how === "project" ? place.key : place.how === "folder" ? folderKey(place.folder) : check && check.for === place.name && check.exists ? folderKey(check.folder) : null;
   const project = list.find((p) => p.key === at) || null;
-  const lead = project && project.agents.find((a) => a.lead && a.running), running = project && project.agents.find((a) => a.running);
+  // One agent can join as the lead's helper. Several join as agents.
+  const lead = project && crew.length === 1 && project.agents.find((a) => a.lead && a.running);
 
   // What the name would make, asked as it is typed. A name from the words that is taken gives way to the next free one.
   const wanted = place.how === "new" ? place.name.trim() : "", token = teams && teams.starting;
@@ -160,10 +163,10 @@ export const Home = memo(({ source, state, lost, open, add, started, back, setUp
   const start = async () => {
     if (why || busy) return;
     setBusy(true); setSaid(""); shut();
-    const members = crew.map((m) => ({ kind: m.kind, name: m.name.trim(), model: m.model })), first = words.trim();
-    const what = project ? (running ? { beside: (helps && lead ? lead : running).key, helper: !!(helps && lead) } : { folder: project.folder, join: true })
+    const members = crew.map((m) => ({ kind: m.kind, name: m.name.trim(), model: m.model, ...(m.from && { saved: m.saved }) })), first = words.trim(), { from } = crew.find((m) => m.from) || {};
+    const what = project ? (helps && lead ? { beside: lead.key, helper: true } : { folder: project.folder, join: true })
       : { ...(place.how === "folder" ? { folder: place.folder, create: false } : { project: checked.name }), ...(first && state.typing ? { first_message: first } : {}) };
-    const failed = await go({ ...what, members }, project ? first : "", what.first_message);
+    const failed = await go({ ...what, members, ...(from && { name: from.name, shown: from.shown }) }, project ? first : "", what.first_message);
     if (!failed) { if (!project) keepCrew(crew); kept = EMPTY; }
     setBusy(false); setSaid(failed);
   };
@@ -185,7 +188,7 @@ export const Home = memo(({ source, state, lost, open, add, started, back, setUp
             </Drop>}
             {crew.map((one, i) => (
               <Drop key={one.id} {...sheetOf(one.id)} name={one.name + ", " + one.kind + (leads && i === 0 ? ", the lead" : "")} label={<><Shape kind={one.kind} lead={leads && i === 0} /><b>{one.name}</b>{one.model && <span className="quiet">{(kindNamed(one.kind).model.shown || {})[one.model] || one.model}</span>}</>}>
-                <Member one={one} lead={i === 0} canLead={leads} change={put(one)} first={() => { setCrew([one, ...crew.filter((m) => m !== one)]); shut(); }} drop={() => { setCrew(crew.filter((m) => m !== one)); shut(); }} />
+                <Member one={one} crew={crew} lead={i === 0} canLead={leads} change={put(one)} first={() => { setCrew([one, ...crew.filter((m) => m !== one)]); shut(); }} drop={() => { setCrew(crew.filter((m) => m !== one)); shut(); }} />
               </Drop>
             ))}
             {teams && <Drop {...sheetOf("add")} className="quiet" name="Add an agent" label="+ Agent">

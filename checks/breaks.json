@@ -648,5 +648,21 @@
     "with": "!self.handing",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib a_mods_words_do_not_count_as_the_person_there"
+  },
+  {
+    "proves": "a_saved_crew_keeps_all_it_has_in_a_new_project",
+    "file": "src/app.rs",
+    "find": "Some(was) => was,",
+    "with": "Some(was) => crate::teams::TeamAgent { helper_of: None, instructions: None, ..was },",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_saved_crew_keeps_all_it_has_in_a_new_project"
+  },
+  {
+    "proves": "standing_instructions_are_not_the_goal",
+    "file": "src/engine.rs",
+    "find": "words.strip_prefix(t.as_str())",
+    "with": "words.strip_prefix(t.as_str()).and(None)",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib standing_instructions_are_not_the_goal"
   }
 ]

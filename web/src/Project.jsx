@@ -34,18 +34,22 @@ export const Project = memo(({ path, agents, talk, source, lost, open, add, setU
     if (same) unsaved.delete(path); else unsaved.set(path, next);
     setTyped(same ? null : next); setSaid("");
   };
-  const keep = async (called, told, aim) => {
-    const heard = await source.describe(path, called === plain ? "" : called, told, aim);
+  // A save writes the name and the instructions both, so each waits for the one before it and starts from what that left.
+  const last = useRef(null);
+  const keep = (part) => (last.current = Promise.resolve(last.current).then(async () => {
+    const kept = await source.projectPage(path);
+    if (kept.problem) return { outcome: "refused", words: kept.problem };
+    const next = { name: kept.name || "", words: kept.instructions || "", ...part }, heard = await source.describe(path, next.name, next.words, next.goal);
     if (heard.outcome === "sent") { await read(); named(); }
     return heard;
-  };
+  }));
   const rename = async () => {
     const wanted = name.trim();
     if (!wanted || wanted === title) return setName(title);
-    const heard = await keep(wanted, was.words);
+    const heard = await keep({ name: wanted === plain ? "" : wanted });
     return setSaid(heard.outcome === "sent" ? "" : heard.words);
   };
-  const tell = async () => { const heard = await keep(title, words, goal === was.goal ? undefined : goal); if (heard.outcome === "sent") { unsaved.delete(path); setTyped(null); } setSaid(heard.words); };
+  const tell = async () => { const heard = await keep({ words, ...(goal !== was.goal && { goal }) }); if (heard.outcome === "sent") { unsaved.delete(path); setTyped(null); } setSaid(heard.words); };
   const setup = (what, beside) => source.teams().then((t) => (t && t.starting ? source.start(t.starting, { setup: what, ...(beside && { beside }) }) : { outcome: "refused", words: "This page may not save setups just now." }));
   return (
     <div className="home whole project">

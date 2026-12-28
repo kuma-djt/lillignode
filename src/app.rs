@@ -312,6 +312,15 @@ pub enum Confirm {
     NewAddress,
 }
 
+/// A saved team whose agents start in another project.
+pub struct SavedCrew {
+    /// Its name and its fingerprint, as the page showed them.
+    pub name: String,
+    pub shown: String,
+    /// Which of its agents each member is, in order; None is a new agent.
+    pub agents: Vec<Option<usize>>,
+}
+
 pub struct App<B: AgentBackend> {
     pub engine: Engine<B>,
     /// The first agent the last crew start started, if one did.
@@ -320,6 +329,9 @@ pub struct App<B: AgentBackend> {
     /// order ("" for its default): for that launch only, set and cleared
     /// around it. Never written into the agent's own settings.
     pub launch_models: Vec<String>,
+    /// The saved team that members of the start in hand come from, set and
+    /// cleared with `launch_models`.
+    pub launch_saved: Option<SavedCrew>,
     pub mode: Mode,
     pub config: Config,
     /// The latest thing the user should know. Stays until replaced, except
@@ -752,6 +764,7 @@ impl<B: AgentBackend> App<B> {
             home_count,
             started_first: None,
             launch_models: Vec::new(),
+            launch_saved: None,
             engine,
             mode: Mode::Normal,
             config,
@@ -2848,7 +2861,7 @@ impl<B: AgentBackend> App<B> {
         helper: bool,
         instructions: &str,
     ) -> Result<String, String> {
-        let [(kind_name, name)] = members else {
+        if members.len() != 1 {
             return Err("Add one agent at a time. Nothing was started.".to_string());
         };
         let entries = self.engine.ws.entries();
@@ -2866,40 +2879,15 @@ impl<B: AgentBackend> App<B> {
         }
         // Its folder must pass the same check as a new crew's.
         check_crew_folder(&folder.to_string_lossy())?;
-        let Some(known) = crate::guide::AGENTS.iter().find(|a| a.name == kind_name.as_str()) else {
-            return Err(format!(
-                "\"{}\" is not an agent Lillignode knows. Nothing was started.",
-                crate::fit::clip(kind_name, 40)
-            ));
-        };
-        let name = name.trim();
-        if let Some(why) = crew_name_problem(name) {
-            return Err(format!("{why} Nothing was started."));
-        }
-        if self.engine.ws.entries().iter().any(|e| e.saved.name.eq_ignore_ascii_case(name)) {
-            return Err(format!(
-                "An open agent is already named \"{name}\". Give it its own name. Nothing was started."
-            ));
-        }
-        let kind = match known.command {
-            "claude" => "claude-code",
-            "codex" => "codex",
-            _ => "program",
-        };
         if instructions.chars().count() > crate::workspace::INSTRUCTIONS_MAX {
             let most = crate::workspace::INSTRUCTIONS_MAX;
             return Err(format!("Instructions are at most {most} characters. Nothing was started."));
         }
-        let one = crate::teams::TeamAgent {
-            name: name.to_string(),
-            command: known.command.to_string(),
-            kind: Some(kind.to_string()),
-            args: self.launch_args(0, known.name)?,
-            folder: folder.clone(),
-            helper_of: None,
-            instructions: None,
-        };
-        let done = self.engine.start_crew(std::slice::from_ref(&one));
+        let agents = self.crew_agents(&folder, members)?;
+        let one = &agents[0];
+        let name = &one.name;
+        let instructions = one.instructions.as_deref().unwrap_or(instructions);
+        let done = self.engine.start_crew(&agents);
         self.say_events();
         let added = match done.into_iter().next().map(|(_, k)| k) {
             Some(Ok(k)) => k,
@@ -2925,41 +2913,19 @@ impl<B: AgentBackend> App<B> {
         ))
     }
 
-    /// The model picked for the `i`th member of this launch, as its
-    /// program's own `--model` (see `with_model`: where the program lists the
-    /// models its sign-in can use, one of those); nothing for its default.
-    fn launch_args(&self, i: usize, kind_name: &str) -> Result<Vec<String>, String> {
-        let picked = self.launch_models.get(i).map(|m| m.trim()).unwrap_or_default();
-        if picked.is_empty() {
-            return Ok(Vec::new());
-        }
-        let listed = crate::agent_settings::listed_models(kind_name);
-        crate::agent_settings::with_model(kind_name, &[], picked, listed.as_deref())
-            .map_err(|why| why.replace("Nothing was changed.", "Nothing was started."))
-    }
-
-    /// Starts a new crew: each member an agent Lillignode knows, by the
-    /// command Lillignode knows for it and no options, under the name given,
-    /// in the folder given; the first is made the lead. Everything is
-    /// checked first: one thing wrong starts nothing. With `create`, a folder
-    /// that is not there is made once the rest is checked, just before the
-    /// start.
-    fn start_new_crew_making(
-        &mut self,
-        folder: &str,
+    /// The agents of a start, as they will run in `folder`: each a kind
+    /// Lillignode knows, by the command it knows for it, or one of a saved
+    /// team (`launch_saved`) with its options, its instructions and whom it
+    /// helps. An agent it helps is named as it is here, and one that is not
+    /// among them has no helper. One thing wrong, and there are none.
+    fn crew_agents(
+        &self,
+        folder: &Path,
         members: &[(String, String)],
-        join: bool,
-        create: bool,
-    ) -> Result<String, String> {
-        let (folder, to_make) = check_crew_folder_making(folder, create)?;
-        if let Some(why) = (!join).then(|| self.crew_running_in(std::slice::from_ref(&folder))).flatten() {
-            return Err(why);
-        }
-        if members.is_empty() || members.len() > 12 {
-            return Err("A crew has 1 to 12 agents. Nothing was started.".to_string());
-        }
+    ) -> Result<Vec<crate::teams::TeamAgent>, String> {
+        let saved = self.saved_members()?;
         let mut agents: Vec<crate::teams::TeamAgent> = Vec::new();
-        for (kind_name, name) in members {
+        for (i, (kind_name, name)) in members.iter().enumerate() {
             let Some(known) = crate::guide::AGENTS.iter().find(|a| a.name == kind_name.as_str()) else {
                 return Err(format!(
                     "\"{}\" is not an agent Lillignode knows. Nothing was started.",
@@ -2980,22 +2946,98 @@ impl<B: AgentBackend> App<B> {
                     "Two agents are named \"{name}\". Give each its own name. Nothing was started."
                 ));
             }
-            let kind = match known.command {
-                "claude" => "claude-code",
-                "codex" => "codex",
-                _ => "program",
+            let mut agent = match saved.get(i).cloned().flatten() {
+                Some(was) => was,
+                None => {
+                    let kind = match known.command {
+                        "claude" => "claude-code",
+                        "codex" => "codex",
+                        _ => "program",
+                    };
+                    crate::teams::TeamAgent {
+                        name: String::new(),
+                        command: known.command.to_string(),
+                        kind: Some(kind.to_string()),
+                        args: Vec::new(),
+                        folder: PathBuf::new(),
+                        helper_of: None,
+                        instructions: None,
+                    }
+                }
             };
-            let args = self.launch_args(agents.len(), known.name)?;
-            agents.push(crate::teams::TeamAgent {
-                name: name.to_string(),
-                command: known.command.to_string(),
-                kind: Some(kind.to_string()),
-                args,
-                folder: folder.clone(),
-                helper_of: None,
-                instructions: None,
+            agent.args = self.launch_args(i, known.name, &agent.args)?;
+            agent.name = name.to_string();
+            agent.folder = folder.to_path_buf();
+            // The one it helps, by the name that one has here.
+            agent.helper_of = agent.helper_of.and_then(|of| {
+                let at = saved.iter().position(|a| a.as_ref().is_some_and(|a| a.name == of))?;
+                members.get(at).map(|(_, name)| name.trim().to_string())
             });
+            agents.push(agent);
         }
+        Ok(agents)
+    }
+
+    /// The saved agent each member of this launch is, read again now. Refused
+    /// where the team was changed since the page showed it.
+    fn saved_members(&self) -> Result<Vec<Option<crate::teams::TeamAgent>>, String> {
+        let Some(from) = &self.launch_saved else { return Ok(Vec::new()) };
+        let teams = crate::teams::read(self.board_folder.as_deref())
+            .map_err(|why| format!("{why}. Nothing was started."))?;
+        let team = crate::teams::find(&teams, &from.name).filter(|t| crate::teams::digest(t) == from.shown);
+        let changed = || {
+            format!(
+                "The setup \"{}\" has changed since it was shown. Nothing was started. Look at it again, then use \
+                 its agents.",
+                crate::fit::clip(&from.name, 40)
+            )
+        };
+        let team = team.ok_or_else(changed)?;
+        from.agents
+            .iter()
+            .map(|at| at.map(|at| team.agents.get(at).cloned().ok_or_else(changed)).transpose())
+            .collect()
+    }
+
+    /// The model picked for the `i`th member of this launch, as its
+    /// program's own `--model` (see `with_model`: where the program lists the
+    /// models its sign-in can use, one of those), with the options it had;
+    /// no model for its default.
+    fn launch_args(&self, i: usize, kind_name: &str, args: &[String]) -> Result<Vec<String>, String> {
+        let picked = self.launch_models.get(i).map(|m| m.trim()).unwrap_or_default();
+        // The model it was saved with stays as it was written.
+        if picked == crate::teams::model_in_args(args).unwrap_or_default() {
+            return Ok(args.to_vec());
+        }
+        if picked.is_empty() {
+            return Ok(crate::agent_settings::without_model(args));
+        }
+        let listed = crate::agent_settings::listed_models(kind_name);
+        crate::agent_settings::with_model(kind_name, args, picked, listed.as_deref())
+            .map_err(|why| why.replace("Nothing was changed.", "Nothing was started."))
+    }
+
+    /// Starts a new crew (see `crew_agents`) in the folder given; the first is made the lead. Everything is
+    /// checked first: one thing wrong starts nothing. With `create`, a folder
+    /// that is not there is made once the rest is checked, just before the
+    /// start.
+    fn start_new_crew_making(
+        &mut self,
+        folder: &str,
+        members: &[(String, String)],
+        join: bool,
+        create: bool,
+    ) -> Result<String, String> {
+        let (folder, to_make) = check_crew_folder_making(folder, create)?;
+        if let Some(why) = (!join).then(|| self.crew_running_in(std::slice::from_ref(&folder))).flatten() {
+            return Err(why);
+        }
+        if members.is_empty() || members.len() > 12 {
+            return Err("A crew has 1 to 12 agents. Nothing was started.".to_string());
+        }
+        let mut agents = self.crew_agents(&folder, members)?;
+        // Whoever stands first can lead here, so it is nobody's helper.
+        agents[0].helper_of = None;
         // Made only now, when nothing else stands in the way.
         let made = if to_make {
             std::fs::create_dir_all(&folder).map_err(|e| {
@@ -3010,6 +3052,15 @@ impl<B: AgentBackend> App<B> {
         };
         let done = self.engine.start_crew(&agents);
         self.started_first = done.first().and_then(|(_, k)| k.as_ref().ok().copied());
+        let there = |name: &String| agents.iter().zip(&done).any(|(a, (_, k))| a.name == *name && k.is_ok());
+        for (agent, key) in agents.iter().zip(&done).filter_map(|(a, (_, k))| Some((a, *k.as_ref().ok()?))) {
+            if let Some(words) = &agent.instructions {
+                let _ = self.engine.set_instructions(key, words);
+            }
+            if let Some(of) = agent.helper_of.as_ref().filter(|of| there(of)) {
+                self.engine.mark_helper(key, of);
+            }
+        }
         self.say_events();
         let label_of =
             |app: &Self, k: AgentKey| app.engine.ws.by_key(k).map(|e| e.label()).unwrap_or_default();
@@ -5752,6 +5803,80 @@ mod tests {
         let added = vec![("Claude Code".to_string(), "added".to_string())];
         app.add_to_crew(beside, &added, false, "").unwrap();
         assert_eq!(args_of(&app, "added"), Some(vec!["--model".to_string(), "haiku".to_string()]));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// A saved crew started in another project is the same crew: each agent
+    /// has its options, its model unless another was picked, its instructions
+    /// and the agent it helps, by the name that one has there.
+    #[test]
+    fn a_saved_crew_keeps_all_it_has_in_a_new_project() {
+        let base = std::env::temp_dir().join(format!("lillignode-app-moves-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (old, new) = (base.join("old"), base.join("new"));
+        std::fs::create_dir_all(&old).unwrap();
+        let mut app = app_with_claude_agents(0);
+        app.config.page_can_start = true;
+        app.board_folder = Some(base.clone());
+        let run = app.engine.run().to_string();
+        let agent = |name: &str, command: &str, args: &[&str], of: Option<&str>| crate::teams::TeamAgent {
+            name: name.into(),
+            command: command.into(),
+            kind: Some(if command == "claude" { "claude-code" } else { "codex" }.into()),
+            args: args.iter().map(|a| a.to_string()).collect(),
+            folder: old.clone(),
+            helper_of: of.map(str::to_string),
+            instructions: Some(format!("You are the {name}.")),
+        };
+        let team = crate::teams::Team {
+            name: "factory".into(),
+            agents: vec![
+                agent("builder", "codex", &["--search", "--model", "gpt-6-luna"], Some("lead")),
+                agent("lead", "claude", &["--model", "opus"], None),
+                agent("checker", "claude", &["--model", "haiku"], Some("lead")),
+                agent("improver", "claude", &["--model", "opus"], Some("checker")),
+            ],
+            lead: Some("lead".into()),
+            first_message: false,
+        };
+        let shown = crate::teams::digest(&team);
+        crate::teams::save(Some(&base), team).unwrap();
+        // The checker is left out, the lead has a new name, and the improver its program's own model.
+        let members: Vec<(String, String)> =
+            [("Claude Code", "chief"), ("Codex", "builder"), ("Claude Code", "improver"), ("Codex", "fresh")]
+                .map(|(k, n)| (k.to_string(), n.to_string()))
+                .to_vec();
+        app.launch_models = vec!["opus".into(), "gpt-6-luna".into(), String::new(), String::new()];
+        let from = |shown: &str| SavedCrew {
+            name: "factory".into(),
+            shown: shown.into(),
+            agents: vec![Some(1), Some(0), Some(3), None],
+        };
+        let place = Place::Folder { typed: new.display().to_string(), create: true };
+        app.launch_saved = Some(from("another"));
+        let (o, w) = app.start_crew_at_from_page(&run, &place, &members, false);
+        assert!(o == TypedOutcome::Refused && w.contains("has changed since"), "{w}");
+        assert!(!new.exists() && app.engine.ws.entries().is_empty(), "nothing made or started");
+        app.launch_saved = Some(from(&shown));
+        let (o, w) = app.start_crew_at_from_page(&run, &place, &members, false);
+        assert_eq!(o, TypedOutcome::Sent, "{w}");
+        let there = app.engine.team_of_open("x");
+        let has = |name: &str| {
+            let a = there.agents.iter().find(|a| a.name == name).unwrap();
+            (
+                a.args.join(" "),
+                a.helper_of.clone().unwrap_or_default(),
+                a.instructions.clone().unwrap_or_default(),
+            )
+        };
+        let is = |args: &str, of: &str, told: &str| (args.to_string(), of.to_string(), told.to_string());
+        assert_eq!(has("chief"), is("--model opus", "", "You are the lead."));
+        assert_eq!(has("builder"), is("--search --model gpt-6-luna", "chief", "You are the builder."));
+        assert_eq!(has("improver"), is("", "", "You are the improver."), "the one it helped is not here");
+        assert_eq!(has("fresh"), is("", "", ""));
+        let lead = app.engine.ws.lead_of(&there.agents[0].folder).and_then(|k| app.engine.ws.by_key(k));
+        assert_eq!(lead.map(|e| e.name()).as_deref(), Some("chief"));
+        assert!(there.agents.iter().all(|a| a.folder.ends_with("new")));
         let _ = std::fs::remove_dir_all(&base);
     }
 

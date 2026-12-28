@@ -154,7 +154,7 @@ export function madeUp() {
       { id: "hooks", title: "Hooks", items: a.kind_name === "Codex" ? [] : [plain("After a file changes", "npm run format", "This project")] },
     ] })) };
   };
-  const setups = [{ name: "Review crew", shown: "made up", lead: "lead", first_message: false, agents: [["lead (site)", "claude --model opus"], ["second-look (site)", "codex"]].map(([label, runs]) => ({ label, runs, folder: "site", folder_path: "~/projects/site" })) }];
+  const setups = [{ name: "Review crew", shown: "made up", lead: "lead", first_message: false, agents: [["lead (site)", "claude --model opus", "opus"], ["second-look (site)", "codex", null, "lead", "Read each change once more. Say what could go wrong."]].map(([label, runs, model, of, told]) => ({ label, runs, model, helper_of: of || null, instructions: told || null, folder: "site", folder_path: "~/projects/site" })) }];
   // What the user gave each project, and the files in it: a made-up one keeps the names of those added, never a file.
   const pages = new Map(), page = (folder) => pages.get(folder) || pages.set(folder, { name: null, instructions: null, goal: folder.endsWith("/shop") ? "The cart and the receipt show the same total." : null, files: [{ name: "src", is_folder: true }, { name: "README.md", is_folder: false }], more: 0, problem: null }).get(folder);
   const projectPage = async (folder) => ({ ...page(folder) });

@@ -17,7 +17,7 @@ import { createServer as web, request } from "node:http";
 import { createServer as secure } from "node:https";
 import { connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join, resolve } from "node:path";
+import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { FIRST } from "../../web/src/layout.js";
 
@@ -1090,8 +1090,12 @@ const checks = {
     await p.locator('.maker [type="submit"]').click();
     await p.waitForSelector('.pane.front h1:text-is("till")', { timeout: 20000 }); await p.waitForSelector(".pane .line"); await sleep(800);
     const box_ = await p.locator(".pane.front .message textarea").inputValue(), screen = await p.locator(".pane.front .screen pre").innerText(), helps = await row(p, "till").getAttribute("aria-label");
+    // Two at once join as agents, with nobody asked whose helper they are.
+    await p.click('.rail [aria-label="Home"]'); await p.click(".where-to"); await p.click('.sheet .pick:has-text("shop")');
+    await p.click('.maker [aria-label="Add an agent"]'); await p.click('.sheet .pick:has-text("Claude Code")'); const tick = await p.locator(".tick").count(), had = await p.locator(".rail [data-agent]").count();
+    await p.locator('.maker [type="submit"]').click(); const both = await until(async () => await p.locator(".rail [data-agent]").count() === had + 2);
     await p.context().close();
-    return [says === "Add to shop" && /^"two words!": an agent's name/.test(bad) && box_ === "look at the till" && !screen.includes("look at the till") && /^till, helper of planner/.test(helps), JSON.stringify({ says, bad, box_, helps })];
+    return [says === "Add to shop" && /^"two words!": an agent's name/.test(bad) && box_ === "look at the till" && !screen.includes("look at the till") && /^till, helper of planner/.test(helps) && !tick && !!both, JSON.stringify({ says, bad, box_, helps, tick, both })];
   },
   // The plus by a project's name starts one more agent there with one press, and the one in front stays in view.
   async adds() {
@@ -1139,6 +1143,10 @@ const checks = {
     await p.reload(); await ready(p); await p.click('.rail [aria-label="Open docs"]'); await p.waitForSelector(".files-of li");
     await p.fill('[aria-label="Goal"]', "A handbook for a small boat."); await p.fill('[aria-label="Instructions"]', "Write for a sailor."); await p.locator(".project").getByRole("button", { name: "Save", exact: true }).click(); await p.waitForSelector(".project >> text=Saved.");
     await p.fill('[aria-label="Project name"]', "Handbook"); await p.keyboard.press("Enter"); await p.waitForSelector('.rail section[aria-label="Handbook"]'); got.named = existsSync(at("docs"));
+    // Leaving the name to press Save saves both at once, and neither takes the other back.
+    await p.fill('[aria-label="Instructions"]', "Write for a new sailor."); await p.fill('[aria-label="Project name"]', "Handbook two"); await p.locator(".project").getByRole("button", { name: "Save", exact: true }).click();
+    const kept = () => p.evaluate(() => ["Project name", "Instructions"].map((l) => document.querySelector(`[aria-label="${l}"]`).dataset.saved).join()); got.both = await until(async () => await kept() === "Handbook two,Write for a new sailor.");
+    await p.fill('[aria-label="Instructions"]', "Write for a sailor."); await p.fill('[aria-label="Project name"]', "Handbook"); await p.locator(".project").getByRole("button", { name: "Save", exact: true }).click(); await p.waitForSelector('.rail section[aria-label="Handbook"]'); await until(async () => await kept() === "Handbook,Write for a sailor.");
     await p.evaluate(() => { const d = new DataTransfer(); d.items.add(new File(["tides"], "a tide table.md")); d.items.add(new File(["other"], "theirs.md")); for (const n of ["dragover", "drop"]) document.querySelector(".files-of").dispatchEvent(new DragEvent(n, { bubbles: true, cancelable: true, dataTransfer: d })); });
     got.no = await p.locator(".files-of [role=alert]").innerText(); await p.waitForSelector(".files-of li:has-text('a tide table.md')"); await settled(p); await shot(p, "project-files");
     got.files = [readFileSync(join(at("docs"), "a tide table.md"), "utf8"), readFileSync(theirs, "utf8")].join();
@@ -1154,7 +1162,7 @@ const checks = {
     await p.click(".project >> text=Done"); if (!await p.locator(".plan").count()) await planButton(p).click(); await p.click('.plan [aria-label="Open Handbook"]'); await p.waitForSelector(".files-of"); got.fromPlan = await p.inputValue('[aria-label="Goal"]') === got.goal;
     await p.fill('[aria-label="Project name"]', "docs"); await p.keyboard.press("Enter"); got.back = await until(() => p.locator('.rail section[aria-label="docs"]').count());
     await p.context().close();
-    return [got.covers && got.named && /theirs\.md in the project already/.test(got.no) && got.files === "tides,mine" && got.told && got.kept && got.goal === "A handbook for a small boat." && got.fits && got.fromPlan && !!got.back, JSON.stringify(got)];
+    return [got.covers && got.named && got.both && /theirs\.md in the project already/.test(got.no) && got.files === "tides,mine" && got.told && got.kept && got.goal === "A handbook for a small boat." && got.fits && got.fromPlan && !!got.back, JSON.stringify(got)];
   },
   // A saved setup lends its agents to a new project, or starts as saved, its command lines shown first. Where new
   // projects go is changed here, and a refusal says why and keeps what was typed.
@@ -1183,6 +1191,20 @@ const checks = {
     const back = early === 0 && /^second[^]*Its program has ended/.test(stopped) && await again.count() === 0;
     await p.context().close();
     return [/file/.test(no) && typed === at("a-file") && kept === at("elsewhere") && lines.length === 2 && lines.every((l) => /standin\S* (echo|claude-trust)$/.test(l)) && both === 1 && back, JSON.stringify({ no, stopped, back, kept: kept === at("elsewhere"), lines: lines.length, both })];
+  },
+  // "Use its agents" brings a saved crew to a new project with all it has: models, instructions, the lead, and who
+  // helps whom, though the lead's name is in use there and gets another.
+  async carries() {
+    const file = at("state", "teams.json"), was = readFileSync(file, "utf8"), one = (name, args, instructions, helper_of) => ({ name, command: "claude", kind: "claude-code", args, folder: at("work"), instructions, helper_of });
+    writeFileSync(file, JSON.stringify({ teams: [{ name: "Factory", lead: "planner", agents: [one("builder", ["--model", "sonnet"], "Build one part at a time.", "planner"), one("planner", ["--model", "opus"], "Plan the work."), one("checker", ["--model", "haiku"], "Try to break it.", "planner")] }] }));
+    const p = await open(), got = {}; await ready(p); await p.click('.rail [aria-label="Home"]');
+    await p.locator(".saved", { hasText: "Factory" }).getByRole("button", { name: "Use its agents" }).click(); got.named = await p.locator(".saved b", { hasText: "Factory" }).evaluate((e) => e.scrollWidth <= e.clientWidth); got.crew = await p.locator(".parts .part").allInnerTexts();
+    await p.locator('.parts [aria-label^="builder"]').click(); got.shows = await p.locator(".parts .sheet").innerText(); await settled(p); await shot(p, "carries"); await p.keyboard.press("Escape");
+    await p.fill(".maker textarea", "bird feeder"); await p.locator('.maker [type="submit"]:enabled').click(); await p.waitForSelector(".home", { state: "detached", timeout: 20000 });
+    const there = () => JSON.parse(readFileSync(at("state", "workspace.json"), "utf8")).agents.filter((a) => /bird-feeder$/.test(a.folder)).map((a) => [a.name, a.args.join(" "), a.helper_of || "", a.instructions].join("|")).sort().join("; ");
+    const all = "builder|--model sonnet|planner-2|Build one part at a time.; checker|--model haiku|planner-2|Try to break it.; planner-2|--model opus||Plan the work."; await until(() => there() === all); got.there = there();
+    writeFileSync(file, was); await p.context().close();
+    return [got.there === all && got.named && /Helps planner-2/.test(got.shows) && /Build one part at a time/.test(got.shows), JSON.stringify(got)];
   },
   // Set up, from Home's list of agents: a program that is not here is installed only when asked, what it prints is
   // shown, and a check that does not find it says so. The answers are made up, so that nothing is installed.
@@ -1547,7 +1569,7 @@ const checks = {
   async builds() {
     const mod = (f) => at("state", "mods", "maker", f), ask = "Count the open orders";
     mkdirSync(at("state", "mods", "maker"), { recursive: true });
-    writeFileSync(mod("mod.json"), JSON.stringify({ name: "Maker", settings: [{ id: "size", name: "Size", options: [{ id: "s", name: "Small" }, { id: "l", name: "Large" }] }], reads: ["agents"], asks: ["send", "keep", "pane", "helper"], connect: [{ id: "bank", name: "A bank", note: "Play money.", steps: [{ words: "Sign in there.", link: "https://example.com/keys", line: { "*": "tool add bank" } }, { words: "Ask for it.", ask: "Read {feeds}" }] }] }));
+    writeFileSync(mod("mod.json"), JSON.stringify({ name: "Maker", settings: [{ id: "size", name: "Size", options: [{ id: "s", name: "Small" }, { id: "l", name: "Large" }] }], reads: ["agents"], asks: ["send", "keep", "pane", "helper"], connect: [{ id: "bank", name: "A bank", note: "Play money.", steps: [{ words: "Sign in there.", link: "https://example.com/keys", line: { "*": "tool add bank" } }, { words: "Ask for it.", ask: "Read {feeds}" }] }, { id: "shop", name: "A shop", steps: [{ words: "Add it.", line: { Another: "other add" }, line_windows: { "*": "windows add" } }] }] }));
     writeFileSync(mod("mod.js"), `const { on, el, send, keep, pane, helper, connect } = lillignode, said = el("p", { id: "said" }), now = el("p", { id: "now" }); let s;
       const lead = () => s.agents.find((a) => a.name === "planner").key, tell = (what) => (went) => { said.textContent += what + " " + went.outcome + "; "; };
       const does = { Send: () => { keep(s.front.id, { of: s.front.name }).then(tell("keep")); send(lead(), "${ask}").then(tell("send")); }, Pane: () => pane("one"), Helper: () => helper({ of: lead(), name: "sorter", instructions: "Sort them." }).then(tell("helper")), Connect: connect };
@@ -1563,24 +1585,38 @@ const checks = {
     const screen = async () => (await p.locator("[data-pane]", { has: p.locator("h1", { hasText: "planner" }) }).locator(".screen").innerText()).replace(/\s+/g, " ");
     // Alone it sends nothing. Just after a press on the page it is asked for in words, and a no is a no.
     out.alone = await hears((t) => t.includes("alone refused"));
-    await press_("Send"); await p.locator(".mod .ask, .pane .ask").getByText(ask).waitFor(); await p.click(".ask >> text=No"); out.no = await hears((t) => t.includes("send refused")) && !(await screen()).includes(ask);
+    await press_("Send"); await p.locator(".mod .ask, .pane .ask").getByText(ask).waitFor(); out.whole = await p.locator(".ask").evaluate((e) => e.scrollWidth <= e.clientWidth); await p.click(".ask >> text=No"); out.no = await hears((t) => t.includes("send refused")) && !(await screen()).includes(ask);
     // A page that nobody pressed on yet needs no second yes.
     await p.reload(); await ready(p); await big.locator("#now").waitFor(); await knows((n) => n.front === "shop");
-    await press_("Send"); out.sent = await hears((t) => t.includes("send sent")) && await until(async () => new RegExp(ask + ".* ENTER").test(await screen())) && !(await screen()).includes("Never asked for");
+    await press_("Send"); out.sent = await hears((t) => t.includes("send sent")) && await until(async () => new RegExp(ask + ".* ENTER").test(await screen())) && !(await screen()).includes("Never asked for") && await p.locator(".pane .said").getByText("Maker sent planner a message.").isVisible();
     out.kept = await knows((n) => n.front === "shop" && n.kept === "shop" && !n.path);
     await row(p, "log").click(); out.apart = await knows((n) => n.front === "docs" && n.kept === undefined && n.all === 1);
     await row(p, "planner").click(); await knows((n) => n.front === "shop");
     await opens("Pane", p.locator(".mod iframe").nth(1)); await settled(p);
     await p.reload(); await ready(p); out.part = await until(async () => (await Promise.all([0, 1].map((i) => now(p.frameLocator(".mod iframe").nth(i)).catch(() => ({}))))).map((n) => n.part || "").sort().join() === ",one"); await settled(p); await shot(p, "mod-parts"); out.named = await p.locator(".pane:has(.connect) h1").evaluate((e) => e.scrollWidth <= e.clientWidth);
+    // Each pane of a mod is put on the far side of the work area in turn: both land there, and neither starts over.
+    out.moved = true;
+    for (const i of [0, 1, 0]) {
+      const it = p.locator(".pane", { has: p.locator(".mod") }).nth(i), was = await it.boundingBox(), work = await box(p, ".area"), right = was.x < work.x + work.width / 2;
+      await bring(p, it.locator('[aria-label="Move Maker"]'), right ? 0.97 : 0.03, 0.5); const is = await it.boundingBox();
+      out.moved &&= Math.abs(is.x - was.x) > 100 && await until(async () => (await Promise.all([0, 1].map((n) => now(p.frameLocator(".mod iframe").nth(n)).catch(() => ({}))))).every((n) => n.front === "shop")) && await p.locator(".stopped").count() === 0;
+    }
     await opens("Helper", p.locator(".adder:popover-open"));
     out.helper = await p.locator(".adder:popover-open textarea").inputValue(); const form = p.locator(".adder:popover-open"); await form.locator(":focus").waitFor(); await p.keyboard.press("Escape"); await form.waitFor({ state: "detached" }); out.left = await hears((t) => t.includes("helper refused"));
     // The steps to connect: from the mod, from its pane's top, from Mods and from Settings.
     const steps = p.getByRole("heading", { name: "Connect Maker" }), leave = async () => { await steps.waitFor(); await p.click("text=Done"); await steps.waitFor({ state: "detached" }); };
     out.asked = await opens("Connect", steps); await settled(p); await shot(p, "mod-connect");
+    // A line that is only there for Windows makes the steps fit there, and nowhere else.
+    const pick = (name) => p.locator(".services label", { hasText: name }).click(), other = p.getByText("These steps are written for Another");
+    const onWindows = (is) => p.route("**/mods", async (r) => { const got = await r.fetch(); await r.fulfill({ response: got, json: { ...await got.json(), windows: is } }); });
+    await pick("A shop"); await onWindows(false); out.elsewhere = await until(() => other.isVisible());
+    await p.unroute("**/mods"); await onWindows(true); await p.reload(); await ready(p); await big.locator("#now").waitFor(); await p.locator(".pane .connect").first().click(); await pick("A shop");
+    out.windows = await until(async () => (await p.locator(".run-line code").allInnerTexts()).join() === "windows add") && !(await other.isVisible());
+    await p.unroute("**/mods"); await pick("A bank");
     out.steps = await p.evaluate(() => [document.querySelector(".steps a").href, document.querySelector(".steps a").rel, document.querySelector(".run-line code").textContent].join(" ")); await leave();
     await p.locator(".pane .connect").click(); await leave(); await p.click('.foot [aria-label="Mods"]'); await mine.getByText("Connect", { exact: true }).click(); await leave();
-    await p.click('.foot [aria-label="Settings"]'); await p.locator('[data-set="maker"]').getByText("Connect", { exact: true }).click(); await steps.waitFor(); await p.getByRole("button", { name: /^Write it to/ }).click();
-    out.words = await until(async () => (await p.locator(".message textarea").evaluateAll((l) => l.map((t) => t.value).join())).includes(at("state", "feeds"))); await p.locator(".message textarea").first().fill("");
+    await p.click('.foot [aria-label="Settings"]'); await p.locator('[data-set="maker"]').getByText("Connect", { exact: true }).click(); await steps.waitFor(); await pick("A bank"); await p.getByRole("button", { name: /^Write it to/ }).click();
+    out.words = await until(async () => (await p.locator(".message textarea").evaluateAll((l) => l.map((t) => t.value).join())).includes(join(basename(root), "state", "feeds"))); await p.locator(".message textarea").first().fill("");
     // On a phone a small pane is a screen of its own, Back leads to the mod, and the steps end in the agent's message box.
     const t = await openIn({ ...devices["iPhone 13"], deviceScaleFactor: 1 }), inPhone = t.frameLocator(".mod iframe"), back = t.locator('[aria-label="Back to your agents"]'), part = async () => (await now(inPhone).catch(() => ({ part: "?" }))).part || "";
     await t.locator(".tabs button", { hasText: "Agents" }).click(); await t.getByRole("button", { name: "Mods" }).click(); const its = t.locator('[data-mod="maker"]'); await its.scrollIntoViewIfNeeded(); await settled(t); await shot(t, "small-mods-maker"); out.phone = [await thumbs(t), await wide(t)].join(""); await its.getByRole("button", { name: /^Show/ }).click(); await inPhone.locator("#now").waitFor(); await settled(t); await shot(t, "small-mod-maker"); out.phone += [await thumbs(t), await wide(t)].join(""); out.beside = await t.locator(".pane header:has(.connect)").evaluate((h) => h.querySelector("h1").getBoundingClientRect().bottom > h.querySelector(".connect").getBoundingClientRect().top);
@@ -1588,10 +1624,10 @@ const checks = {
     out.small = await until(async () => { await tap("Pane"); return inPhone.locator("#now", { hasText: '"part":"one"' }).waitFor({ timeout: 1500 }).then(() => true, () => false); }); await back.click(); out.back = await until(async () => await part() === "");
     // What it asks to send, with a yes and a no that are all there.
     await tap("Send"); const sends = t.locator(".pane .ask"); await sends.waitFor(); await settled(t); await shot(t, "small-send"); out.phone += [await thumbs(t), await wide(t)].join(""); await sends.getByRole("button", { name: "No" }).click(); await sends.waitFor({ state: "detached" });
-    await t.locator(".pane .connect").click(); await t.getByRole("heading", { name: "Connect Maker" }).waitFor(); await settled(t); await shot(t, "small-connect"); out.phone += [await thumbs(t), await wide(t)].join("");
+    await t.locator(".pane .connect").click(); await t.getByRole("heading", { name: "Connect Maker" }).waitFor(); await t.locator(".services label", { hasText: "A bank" }).click(); await settled(t); await shot(t, "small-connect"); out.phone += [await thumbs(t), await wide(t)].join("");
     await t.getByRole("button", { name: /^Write it to/ }).click(); out.wrote = await until(async () => (await t.locator(".message textarea").inputValue().catch(() => "")).startsWith("Read ")); await t.locator(".message textarea").fill(""); await t.context().close();
     await p.click('.foot [aria-label="Mods"]'); await mine.locator("text=Take out").click(); await mine.waitFor({ state: "detached" }); out.gone = await until(async () => await p.locator(".mod iframe").count() === 0); await p.evaluate(() => localStorage.removeItem("lillignode.panes")); await p.context().close();
-    return [out.alone && out.no && out.sent && out.kept && out.apart && out.part && out.named && out.helper === "Sort them." && out.left && out.asked && out.steps === "https://example.com/keys noopener noreferrer tool add bank" && out.words && !out.phone && out.beside && out.small && out.back && out.wrote && out.gone, JSON.stringify(out)];
+    return [out.alone && out.whole && out.no && out.sent && out.kept && out.apart && out.part && out.moved && out.named && out.helper === "Sort them." && out.left && out.asked && out.steps === "https://example.com/keys noopener noreferrer tool add bank" && out.elsewhere && out.windows && out.words && !out.phone && out.beside && out.small && out.back && out.wrote && out.gone, JSON.stringify(out)];
   },
   // A mod that tries every way out reaches nothing, learns nothing it was not shown, and can do nothing by itself.
   // The same tries from a page with no box do arrive, or the check could not fail.

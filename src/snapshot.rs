@@ -44,7 +44,7 @@ pub struct AgentCopy {
     /// Its model and where that was read (its options, or its settings file); None: not reported.
     pub model: Option<(String, &'static str)>,
     /// The model it is given at its next start, where that is not the one
-    /// it runs now (see `agent_settings::model_in_args`).
+    /// it runs now (see `teams::model_in_args`).
     pub next_model: Option<String>,
     /// That model's name as people read it ("Fable 5.2" for "fable[1m]").
     pub model_name: Option<String>,

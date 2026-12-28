@@ -31,6 +31,9 @@ function Frame({ src, shown, tell, hidden, name }) {
   // arrive, and lets it through from then on, until it is somewhere else on the page.
   const enter = (is) => { over.current = is; if (cover.current) cover.current.style.pointerEvents = is ? "none" : ""; };
 
+  // Something dragged over it stays with the page: the frame would take the pointer, and the drag would never end.
+  const reach = (e) => { if (!e.buttons || e.pointerType === "touch") enter(true); };
+
   // The keyboard goes into a frame only when the person goes there. One that takes it gives it back.
   useEffect(() => {
     const was = (e) => { if (e.target !== frame.current) entered.current = false; };
@@ -65,7 +68,7 @@ function Frame({ src, shown, tell, hidden, name }) {
     port1.postMessage(latest.current);
   };
   if (left) return <p className="quiet stopped">It tried to go to another address, so it was stopped.</p>;
-  return <><iframe ref={frame} title={name} src={src} sandbox="allow-scripts" referrerPolicy="no-referrer" className={hidden ? "coming" : undefined} inert={hidden} onLoad={load} />{!hidden && <div className="cover" ref={cover} onPointerEnter={() => enter(true)} />}</>;
+  return <><iframe ref={frame} title={name} src={src} sandbox="allow-scripts" referrerPolicy="no-referrer" className={hidden ? "coming" : undefined} inert={hidden} onLoad={load} />{!hidden && <div className="cover" ref={cover} onPointerEnter={reach} onPointerMove={reach} />}</>;
 }
 
 // A mod's pane. A draft's next version comes in behind the one shown and takes its place once it works.
@@ -90,11 +93,13 @@ export const Mod = memo(({ mod, box, state, cards, plan, feeds, look, handle, ba
   // A press elsewhere on the page a moment ago may be the one the browser counts, so then it is asked.
   const sure = () => Date.now() - typedAt > PRESS_LASTS;
   const NOT_SENT = { outcome: "refused", words: "You said no, so nothing was sent." };
+  // The page itself says what went where, whatever the mod shows.
+  const told = (agent, went) => { if (went.outcome === "sent") setSaid(`${mod.name} sent ${agent.name} a message.`); return went; };
   const send = async (agent, words) => {
     if (!sure() && !(await first(`Send this to ${agent.name}: "${line(words)}"?`, "Send it"))) return NOT_SENT;
     const went = await does.send(agent, words, false);
-    if (went.outcome !== "ask") return went;
-    return (await first(went.words, "Send it")) ? does.send(agent, words, true) : NOT_SENT;
+    if (went.outcome !== "ask") return told(agent, went);
+    return (await first(went.words, "Send it")) ? told(agent, await does.send(agent, words, true)) : NOT_SENT;
   };
   const tell = (check) => (what, pressed) => {
     if (what.ready) { setShows(check); heard(mod.id, check, ""); return undefined; }
@@ -136,7 +141,7 @@ export const Mod = memo(({ mod, box, state, cards, plan, feeds, look, handle, ba
       </header>
       {allow}
       {feeds && feeds.problem && wantsFeeds(mod) && <p className="quiet said" role="status">{feeds.problem}</p>}
-      {asks && <div className="ask" role="alert"><p className="asked">{asks.words}</p><div className="acts"><button type="button" className="btn pri" onClick={() => asks.done(true)}>{asks.yes}</button><button type="button" className="btn sec" onClick={() => asks.done(false)}>No</button></div></div>}
+      {asks && <div className="ask" role="alert"><div><p className="asked">{asks.words}</p><div className="acts"><button type="button" className="btn pri" onClick={() => asks.done(true)}>{asks.yes}</button><button type="button" className="btn sec" onClick={() => asks.done(false)}>No</button></div></div></div>}
       {helper && <div><Adder key={helper.of.key} of={helper.of} begin={helper.begin} ended={helper.done} add={(token, kind, h) => does.add(helper.of.folder_path, token, kind, h)} source={does.source} setUp={does.setUp} /></div>}
       {said && <p className="quiet said" role="status">{said}</p>}
       <div className="mod">{frames.map((check) => <Frame key={check} name={mod.name} src={"../" + box + "/" + mod.id + "?" + check} shown={kept.current.shown} tell={tell(check)} hidden={check !== shows} />)}</div>

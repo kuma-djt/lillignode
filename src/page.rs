@@ -170,7 +170,8 @@ pub type Acting = Arc<dyn Fn(Acted) -> bool + Send + Sync>;
 pub struct Started {
     /// Which run of Lillignode the page was showing when it was pressed.
     pub run: String,
-    /// The team's name, as the page showed it.
+    /// The team's name, as the page showed it: to start as it was saved, or,
+    /// with `members`, the one that `saved` counts in.
     pub name: String,
     /// The fingerprint of the team as the page showed it: a team changed
     /// since is not started.
@@ -181,6 +182,9 @@ pub struct Started {
     pub members: Vec<(String, String)>,
     /// The model picked for each member, in order: "" for its default.
     pub models: Vec<String>,
+    /// Which agent of the team `name` each member is, in order, counted from
+    /// 0: it starts with all that is saved of it. None: a new agent.
+    pub saved: Vec<Option<usize>>,
     /// Adding to the running crew of the agent with this key (its folder),
     /// not starting a new one; with `helper`, the one member joins as a
     /// helper of that agent.
@@ -1457,6 +1461,7 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
                         "agents": t.agents.iter().map(|a| json!({
                             "label": a.label(),
                             "runs": a.runs(),
+                            "model": crate::teams::model_in_args(&a.args),
                             "folder": a.folder.file_name().map(|f| f.to_string_lossy().to_string()),
                             "folder_path": a.folder.display().to_string(),
                             "helper_of": a.helper_of,
@@ -1817,6 +1822,9 @@ struct MemberBody {
     /// The model picked for this launch. Left out by an older page: its default.
     #[serde(default)]
     model: String,
+    /// Which agent of the saved team named beside `members` it is.
+    #[serde(default)]
+    saved: Option<usize>,
 }
 
 /// A team to start, from this page: check its token, pass it on, and say
@@ -1835,6 +1843,7 @@ fn take_started(stream: &TcpStream, body: &[u8], starting: &Starting, token: &st
         shown: sent.shown,
         folder: sent.folder,
         models: sent.members.iter().take(16).map(|m| m.model.clone()).collect(),
+        saved: sent.members.iter().take(16).map(|m| m.saved).collect(),
         members: sent.members.into_iter().take(16).map(|m| (m.kind, m.name)).collect(),
         beside: sent.beside,
         setup: sent.setup,
