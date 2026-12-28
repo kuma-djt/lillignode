@@ -4321,11 +4321,14 @@ impl<B: AgentBackend> Engine<B> {
                 }
             }
         }
-        // What was sent is kept for the lead's work, in memory only.
-        let kept = self.sent_from_page.entry(agent).or_default();
-        kept.push((words, SystemTime::now()));
-        if kept.len() > 8 {
-            kept.remove(0);
+        // What was sent is kept for the lead's work, in memory only. The plan
+        // takes its goal from here, and a mod's words are nobody's goal.
+        if !self.by_mod {
+            let kept = self.sent_from_page.entry(agent).or_default();
+            kept.push((words, SystemTime::now()));
+            if kept.len() > 8 {
+                kept.remove(0);
+            }
         }
         // Some agents take an Enter that comes while they are still taking in
         // a paste as part of it: theirs is pressed once the screen settles.
@@ -9288,9 +9291,11 @@ mod crew_tests {
         let _ = e.type_from_page(a, "Make a widget".into(), vec![], false).unwrap();
         e.by_mod = false;
         assert!(e.goal_of(&folder).is_none() && !e.spoke_at.contains_key(&a) && limit(&e) == was);
+        assert!(!e.sent_from_page.contains_key(&a), "the plan would show it as the goal");
         let _ = e.type_from_page(a, "Build the shop".into(), vec![], false).unwrap();
         assert_eq!(e.goal_of(&folder).as_deref(), Some("Build the shop"));
         assert!(e.spoke_at.contains_key(&a) && limit(&e) == was + 1);
+        assert_eq!(e.sent_from_page[&a].len(), 1);
         let _ = std::fs::remove_dir_all(root);
     }
 
