@@ -3,6 +3,7 @@ pub mod action;
 pub mod adapter;
 pub mod agent;
 pub mod agent_settings;
+pub mod alerts;
 pub mod app;
 pub mod attached;
 pub mod background;

@@ -1,4 +1,5 @@
 import { memo, useState } from "react";
+import { Alerts } from "./Alerts.jsx";
 import { ModSettings, Reading } from "./ModSettings.jsx";
 import { ON_A_PHONE } from "./Phone.jsx";
 import { canNotify, notifying, setNotify } from "./notify.js";
@@ -37,7 +38,7 @@ export const Settings = memo(({ source, state, lost, close, off, sides, mods, at
         <ModSettings mods={mods} at={came} read={setReads} />
         <section>
           <h2>What it may do</h2>
-          {canNotify && <div className="choice"><div><b>Notify me when I'm needed</b>{tells && Notification.permission === "denied" && <p className="quiet">Your browser blocks this page's notifications. Its site settings allow them.</p>}</div>
+          {ON_A_PHONE ? teams && <Alerts source={source} token={teams.phone} /> : canNotify && <div className="choice"><div><b>Notify me when I'm needed</b>{tells && Notification.permission === "denied" && <p className="quiet">Your browser blocks this page's notifications. Its site settings allow them.</p>}</div>
             <Toggle name="Notify me when I'm needed" on={tells} press={() => setNotify(!tells).then(() => setTells(!tells))} /></div>}
           {teams && teams.starting && <div className="choice"><div><b>Trust new empty folders for Claude Code</b><p className="quiet" role="status">{trusts || "Only folders Lillignode makes itself."}</p></div>
             <Toggle name="Trust new empty folders for Claude Code" on={!!teams.trust_new_folders} press={trust} /></div>}

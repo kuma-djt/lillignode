@@ -955,10 +955,11 @@ fn main() -> ExitCode {
                 read
             }),
         };
+        let watched = reader.clone();
         match page::serve(reader, app.config.page_port, page_folder.as_deref(), ways) {
             Ok(served) => {
                 if let Some(phone) = &phone {
-                    phone.begin(served.place());
+                    phone.begin(served.place(), watched);
                 }
                 app.page_serving(served);
                 Some(publisher)

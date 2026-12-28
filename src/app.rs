@@ -1268,6 +1268,9 @@ impl<B: AgentBackend> App<B> {
     pub fn phone_told(&mut self, told: crate::phone_door::Told) {
         use crate::phone_door::Told;
         self.notice = Some(match told {
+            Told::Alerts => {
+                "A phone now gets alerts when something waits for you. Not yours? End them on the page.".to_string()
+            }
             Told::LetIn => "A phone was let in with your PIN. Not yours? End its visit on the page.".to_string(),
             Told::Shut(minutes) => format!(
                 "Five wrong PINs from a phone. No new phone is let in for {minutes} minutes. Nothing was changed."

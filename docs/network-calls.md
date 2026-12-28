@@ -1,6 +1,6 @@
 # Every network call Lillignode makes
 
-Lillignode sends nothing about you or your use anywhere: no telemetry, no crash reports, no update checks. It opens no connection to the internet by itself. It gets a mod from GitHub when you ask for one, and only then. The only other network use in its own code is on this machine's own address, 127.0.0.1, and only where a setting asks for it.
+Lillignode sends nothing about you or your use anywhere: no telemetry, no crash reports, no update checks. It opens a connection to the internet for two things only, and neither until you ask: it gets a mod from GitHub when you press for one, and it sends alerts to a phone through Apple once you turn them on from that phone. The only other network use in its own code is on this machine's own address, 127.0.0.1, and only where a setting asks for it.
 
 `tests/network_calls.rs` reads the source and fails if a call is found that this table does not list, so a new one cannot come in unnoticed. To add one, add its row here, in the same change.
 
@@ -13,6 +13,7 @@ Lillignode sends nothing about you or your use anywhere: no telemetry, no crash 
 | `src/phone_door.rs` | `listen_alone` | The door a phone comes through listens on 127.0.0.1 only, on a port the system picks. Only while phone access is on, which you turn on from the page. Tailscale, not Lillignode, is what a phone reaches. |
 | `src/phone_door.rs` | `TcpStream::connect` | What a phone asked, passed on to Lillignode's own page on 127.0.0.1. |
 | `src/mods.rs` | `Command::new("curl")` | Reads the list of mods, or one mod's files, from `raw.githubusercontent.com/kuma-djt/lillignode-mods` with the system's own `curl`. Only when you press Look for mods or Get under Mods, or run `lillignode mod get`. Nothing about you is sent, and nothing looks for updates. |
+| `src/alerts.rs` | `Command::new("curl")` | Sends an alert to a phone, at the address Apple gave that phone (under `push.apple.com`), with the system's own `curl`. Only while phone access is on and a phone has turned alerts on: one when it does, then one when something has waited for you for half a minute, at most one a minute. The words are "Something waits for you" or how many things do, and your computer's Tailscale address for the phone to open, encrypted so that only that phone can read them. Apple can see that an alert was sent, when, from which internet address, to which phone, and that Lillignode sent it. |
 
 The background host (`"keep_running": true`) and its window talk over a named pipe on Windows and a local socket on macOS and Linux, which are not network connections.
 
@@ -37,3 +38,4 @@ Lillignode starts these programs; what they do on the network is their own, unde
 <!-- allow: src/phone_door.rs listen_alone -->
 <!-- allow: src/phone_door.rs TcpStream::connect -->
 <!-- allow: src/mods.rs Command::new("curl") -->
+<!-- allow: src/alerts.rs Command::new("curl") -->

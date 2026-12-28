@@ -34,7 +34,7 @@ fn phone(dir: &Scratch, told: &Arc<Mutex<Vec<Told>>>) -> Phone {
         move |what| told.lock().unwrap().push(what),
     );
     // Nothing answers there: what is behind the door is not looked at here.
-    phone.begin(Arc::new(|| (9, "word".to_string())));
+    phone.begin(Arc::new(|| (9, "word".to_string())), lillignode::snapshot::channel().1);
     phone
 }
 
@@ -226,6 +226,32 @@ fn on_is_kept_with_the_wrong_pins_and_never_the_pin() {
     again.handle("turn-on", "918273").unwrap();
     assert_eq!(on_again()["shut_for"], Value::Null);
     again.close();
+}
+
+#[test]
+fn a_phone_that_asked_for_alerts_is_forgotten_with_every_way_in() {
+    for ends in [("turn-off", ""), ("turn-on", "918273"), ("end-visits", ""), ("end-alerts", "")] {
+        let s = stand("phone-alerts", json!({}));
+        s.ask("name", "desktop-1a2b3c");
+        s.ask("turn-on", PIN);
+        let key = s.ask("alerts look", "")["key"].clone();
+        s.phone.close();
+        let at = s.dir.join("phone.json");
+        let mut kept: Value = serde_json::from_str(&std::fs::read_to_string(&at).unwrap()).unwrap();
+        let theirs = "https://web.push.apple.com/a";
+        kept["alerts"]["phones"] = json!([{ "endpoint": theirs, "keys": { "p256dh": "", "auth": "" } }]);
+        std::fs::write(&at, kept.to_string()).unwrap();
+        let again = Stand {
+            phone: phone(&s.dir, &s.told),
+            dir: Scratch::new("phone-alerts-2"),
+            told: s.told.clone(),
+        };
+        assert_eq!(again.ask("status", "")["alerts"], 1);
+        assert_eq!(again.ask("alerts look", theirs), json!({ "key": key, "on": true }), "the key is kept");
+        assert_eq!(again.ask(ends.0, ends.1)["alerts"], 0, "{}", ends.0);
+        let kept: Value = serde_json::from_str(&std::fs::read_to_string(&at).unwrap()).unwrap();
+        assert_eq!(kept["alerts"]["phones"], json!([]), "{}", ends.0);
+    }
 }
 
 #[test]

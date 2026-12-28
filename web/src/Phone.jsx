@@ -109,7 +109,7 @@ function Scan({ now }) {
     <div className="acts"><button type="button" className="btn sec" onClick={() => setReady(true)}>My phone is signed in</button></div></div></div>;
   return <div className="scan"><Code of={now.open_code} name={"A code that opens " + now.address} /><div>
     <p role="status">{now.visits ? "Your phone is in." : now.phone ? "Your phone is connected to Tailscale. Now scan this one, and enter your PIN." : "Scan this one, and enter your PIN."}</p>
-    <p>To keep it on your phone, press Share, then Add to Home Screen. It asks for the PIN once more there.</p>
+    <p>To keep it on your phone, press Share, then Add to Home Screen. It asks for the PIN once more there, and its Settings can then turn on alerts.</p>
     <p className="quiet path">{now.address}</p>
     {now.other_port && <p className="quiet">Tailscale is already sharing something from this computer. I left it alone and used a different address.</p>}</div></div>;
 }
@@ -120,8 +120,10 @@ function On({ now, press, busy }) {
   return <section aria-label="Phone access">
     <h2>Phone access is on</h2>
     <p role="status">{now.visits ? now.visits + (now.visits === 1 ? " phone visit is open." : " phone visits are open.") : "No phone is in now."}{now.shut_for ? ` Five wrong PINs were tried, so no new visit is let in for ${now.shut_for} min. A new PIN ends that.` : ""} A visit ends after 30 minutes without a press.</p>
+    {now.alerts > 0 && <p>{now.alerts === 1 ? "1 phone gets alerts." : now.alerts + " phones get alerts."} Ending every visit or choosing a new PIN ends them too.</p>}
+    {now.alert_problem && <p className="problem" role="status">The last alert was not sent. {now.alert_problem}</p>}
     {changing ? <Pin press={press} busy={busy} label="Use this PIN" done={() => setChanging(false)} />
-      : <div className="acts">{now.visits > 0 && <button type="button" className="btn pri" disabled={busy} onClick={() => press("end-visits")}>End every phone visit</button>}<button type="button" className="btn sec" disabled={busy} onClick={() => setChanging(true)}>New PIN</button><button type="button" className="btn sec" disabled={busy} onClick={() => press("turn-off")}>Turn off phone access</button></div>}
+      : <div className="acts">{now.visits > 0 && <button type="button" className="btn pri" disabled={busy} onClick={() => press("end-visits")}>End every phone visit</button>}{now.alerts > 0 && <button type="button" className="btn sec" disabled={busy} onClick={() => press("end-alerts")}>End alerts</button>}<button type="button" className="btn sec" disabled={busy} onClick={() => setChanging(true)}>New PIN</button><button type="button" className="btn sec" disabled={busy} onClick={() => press("turn-off")}>Turn off phone access</button></div>}
     <p className="quiet">Turning it off closes the way in and ends every phone visit. Tailscale stays on this computer. Remove it as you would any program.</p>
   </section>;
 }

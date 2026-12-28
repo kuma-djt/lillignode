@@ -363,10 +363,10 @@ impl Reader {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
-    fn published(as_of: u64) -> Published {
+    pub(crate) fn published(as_of: u64) -> Published {
         Published {
             state: StateCopy {
                 run: 1,

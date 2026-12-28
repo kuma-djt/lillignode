@@ -8,6 +8,8 @@
 // Chrome that is on this computer. HOLD=1 leaves it running and prints the address.
 // FRESH=<a copy of this repository> takes the page's files from there, not from the program: for trying a change quickly.
 import { execFile, execFileSync, spawn } from "node:child_process";
+import { createDecipheriv, createECDH, createPublicKey, hkdfSync, randomBytes, verify } from "node:crypto";
+import { once } from "node:events";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { createSocket } from "node:dgram";
@@ -70,8 +72,31 @@ const SHELF = {
   "/mods/tally/mod.js": 'lillignode.on(({ agents }) => { document.getElementById("mod").textContent = "Tally " + agents.length; });',
 };
 await new Promise((done) => { shelf.listen(0, "127.0.0.1", done); });
+// Apple's part in alerts, and a phone's: what comes is unlocked with the phone's keys, by node's own cryptography.
+const alerts = [], theirs = createECDH("prime256v1"), secret = randomBytes(16), device = { takes: 201, key: "" };
+const FAR = { endpoint: "https://web.push.apple.com/a-made-up-phone", keys: { p256dh: theirs.generateKeys("base64url"), auth: secret.toString("base64url") } };
+const unlock = (body) => {
+  const salt = body.subarray(0, 16), sender = body.subarray(21, 21 + body[20]), sealed = body.subarray(21 + body[20]);
+  const from = (salt, of, what, size) => Buffer.from(hkdfSync("sha256", of, salt, Buffer.concat(what.map((x) => Buffer.from(x))), size));
+  const of = from(secret, theirs.computeSecret(sender), ["WebPush: info\0", theirs.getPublicKey(), sender], 32);
+  const open = createDecipheriv("aes-128-gcm", from(salt, of, ["Content-Encoding: aes128gcm\0"], 16), from(salt, of, ["Content-Encoding: nonce\0"], 12)).setAuthTag(sealed.subarray(-16));
+  const text = Buffer.concat([open.update(sealed.subarray(0, -16)), open.final()]);
+  return JSON.parse(text.subarray(0, text.lastIndexOf(2)));
+};
+// Signed with the key the phone was given for this computer, for Apple, and naming nobody.
+const signedBy = (header) => {
+  const [, head, says, mark, k] = /^vapid t=([^.]+)\.([^.]+)\.([^,]+), k=(.+)$/.exec(header), point = Buffer.from(k, "base64url"), claims = JSON.parse(Buffer.from(says, "base64url"));
+  const key = createPublicKey({ format: "jwk", key: { kty: "EC", crv: "P-256", x: point.subarray(1, 33).toString("base64url"), y: point.subarray(33).toString("base64url") } });
+  return k === device.key && claims.aud === "https://web.push.apple.com" && !claims.sub.includes("@") && verify("sha256", Buffer.from(`${head}.${says}`), { key, dsaEncoding: "ieee-p1363" }, Buffer.from(mark, "base64url"));
+};
+const apple = web(async (q, r) => {
+  const parts = []; for await (const part of q) parts.push(part);
+  if (device.takes === 201) alerts.push({ ...unlock(Buffer.concat(parts)).notification, to: q.url, by: q.headers.authorization });
+  r.writeHead(device.takes).end(); apple.emit("came");
+});
+await new Promise((done) => { apple.listen(0, "127.0.0.1", done); });
 // The agents' real programs are left off PATH, and their settings folder is a throwaway one.
-const env = { ...process.env, CLAUDE_CONFIG_DIR: at("claude"), LILLIGNODE_MOD_SHELF: `http://127.0.0.1:${shelf.address().port}/`, PATH: [at("bin"), "/usr/bin", "/bin", ...(EXT ? process.env.PATH.split(delimiter) : [])].join(delimiter) };
+const env = { ...process.env, CLAUDE_CONFIG_DIR: at("claude"), LILLIGNODE_ALERTS_AT: `http://127.0.0.1:${apple.address().port}`, LILLIGNODE_MOD_SHELF: `http://127.0.0.1:${shelf.address().port}/`, PATH: [at("bin"), "/usr/bin", "/bin", ...(EXT ? process.env.PATH.split(delimiter) : [])].join(delimiter) };
 const holder = spawn(join(built, "examples", "page_hold" + EXT), [at("bin", "lillignode" + EXT), root], { env, stdio: ["pipe", "pipe", "inherit"] });
 let printed = "";
 holder.stdout.on("data", (d) => { printed += d; });
@@ -182,6 +207,12 @@ async function byPhone(door) {
   await new Promise((done) => way.listen(0, "127.0.0.1", done));
   const phone = await launch({ proxy: { server: "http://127.0.0.1:" + way.address().port } });
   const page = await (await phone.newContext({ ...devices["iPhone 13"], ignoreHTTPSErrors: true })).newPage();
+  // Opened from the Home Screen of an iPhone, which asks Apple for an address for alerts. No other browser can.
+  await page.addInitScript((far) => {
+    const kept = () => localStorage.getItem("fake-key") && { ...far, toJSON: () => far, unsubscribe: async () => localStorage.removeItem("fake-key") };
+    navigator.standalone = true;
+    window.pushManager = { getSubscription: async () => kept(), subscribe: async ({ applicationServerKey }) => { localStorage.setItem("fake-key", applicationServerKey); return kept(); } };
+  }, FAR);
   page.setDefaultTimeout(15000); await page.goto("https://" + host + "/");
   return { page, close: async () => { await phone.close(); front.closeAllConnections(); front.close(); way.close(); } };
 }
@@ -1363,6 +1394,14 @@ const checks = {
     await mods(); const flip = far.locator("[data-mod=pocket] [role=switch]"); await flip.click(); await far.waitForSelector("[data-mod=pocket] [aria-checked=false]"); await flip.click(); await far.waitForSelector("[data-mod=pocket] .notice"); await settled(far); await shot(far, "phone-mods"); out.thumbs += await thumbs(far); out.wide += await wide(far);
     await far.getByRole("button", { name: "Turn it on" }).click(); await far.waitForSelector("[data-mod=pocket] [aria-checked=true]"); const read = asked.length; await far.click("text=Look for mods"); out.shelf = await far.waitForSelector("[data-shelf]").then(() => true); asked.length = read; /* `mods` counts what is asked for by itself */ out.make = await far.getByRole("button", { name: "Make it" }).count(); await far.getByRole("button", { name: "Show" }).click(); out.mod = await drawnBy(far); await settled(far); await shot(far, "phone-mod");
     await far.click(".tabs button:nth-child(2)"); await far.getByRole("button", { name: "Settings" }).click(); await far.waitForSelector("text=This is done at the computer"); out.offers = await far.getByRole("button", { name: "Turn off" }).count();
+    // Alerts on the phone: not on while Apple does not take the first, and then one for what waits, that says only how much.
+    const tells = far.getByRole("switch", { name: "Tell me when something waits" }); device.takes = 500; await tells.click(); out.untaken = await far.locator(".choice [role=alert]").innerText(); out.still = await tells.getAttribute("aria-checked");
+    device.takes = 201; await tells.click(); await far.waitForSelector('[aria-label="Tell me when something waits"][aria-checked=true]'); await tells.scrollIntoViewIfNeeded(); await settled(far); await shot(far, "phone-alerts"); out.thumbs += await thumbs(far); out.wide += await wide(far);
+    device.key = await far.evaluate(() => localStorage.getItem("fake-key")); while (alerts.length < 2) await once(apple, "came", { signal: AbortSignal.timeout(15000) });
+    await far.click(".tabs button:nth-child(1)"); const n = await far.locator("[data-waits]").count(), [on, alert] = alerts;
+    out.alerts = on.body === "Alerts are on." && alert.body === (n === 1 ? "Something waits for you." : n + " things wait for you.") && alerts.every((a) => signedBy(a.by) && a.to === "/a-made-up-phone" && a.navigate === "https://my-computer.tail1.ts.net/" && Object.keys(a).sort().join() === "body,by,navigate,title,to") || [n, alerts];
+    // Asking about alerts reaches nothing else of phone access.
+    out.around = await far.evaluate(async () => { const { phone: token } = await (await fetch("teams")).json(); return Promise.all([["alerts", "turn-off"], ["phone", "turn-off"]].map(([to, action]) => fetch(to, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token, action }) }).then((r) => r.status))); });
     // A project's words are changed from a phone, and files are put in its folder, never over one it has.
     await far.click(".tabs button:nth-child(2)"); await far.locator(".whose button", { hasText: "docs" }).first().click(); await far.waitForSelector(".files-of li"); await far.fill('[aria-label="Instructions"]', "From a phone."); await far.locator(".project").getByRole("button", { name: "Save", exact: true }).click(); out.told = await far.waitForSelector(".project >> text=Saved.").then(() => true);
     const chosen = far.waitForEvent("filechooser"); await far.getByRole("button", { name: "Add files" }).click();
@@ -1370,16 +1409,16 @@ const checks = {
     await (await chosen).setFiles([{ name: "from a phone.bin", mimeType: "application/octet-stream", buffer: big }, { name: "kept as it is.md", mimeType: "text/plain", buffer: Buffer.from("other") }]);
     await far.waitForSelector(".files-of li.came:has-text('from a phone.bin')"); out.no = await far.locator(".files-of [role=alert]").innerText();
     out.file = readFileSync(join(at("docs"), "from a phone.bin")).equals(big) && readFileSync(theirs, "utf8") === "mine"; await settled(far); await shot(far, "phone-project"); rmSync(theirs); rmSync(join(at("docs"), "from a phone.bin")); await far.fill('[aria-label="Instructions"]', ""); await far.locator(".project").getByRole("button", { name: "Save", exact: true }).click(); await far.waitForFunction(() => !document.querySelector(".project .btn.pri"));
-    await p.waitForSelector("text=1 phone visit is open."); await settled(p); await shot(p, "phone-in");
+    await p.waitForSelector("text=1 phone visit is open."); await p.waitForSelector("text=1 phone gets alerts."); await settled(p); await shot(p, "phone-in");
     await press("Close"); out.line = await p.waitForSelector(".bar:has-text('A phone is using this page.')").then(() => true);
-    await press("See or end it"); await press("End every phone visit"); await p.waitForSelector("text=No phone is in now.");
+    await press("See or end it"); await press("End every phone visit"); await p.waitForSelector("text=No phone is in now."); out.unasked = await p.getByText("1 phone gets alerts.").count();
     out.ended = await far.waitForSelector(".bar[role=alert]").then(() => true); await far.reload(); out.asked = await far.locator("input").count();
     await press("Turn off phone access"); await p.waitForSelector(".phone section", { state: "detached" });
     out.off = (await far.reload()).status();
     await phone.close(); await p.click('.foot [aria-label="Mods"]'); await p.click("[data-mod=pocket] >> text=Take out"); await p.locator("[data-mod=pocket]").waitFor({ state: "detached" }); await p.context().close();
     // The refusals, of the easy PIN and the made-up token, are not faults.
     for (const code of ["409", "403"]) { const no = errors.findIndex((e) => e.includes(code)); if (no >= 0) errors.splice(no, 1); }
-    return [out.signIn.startsWith("https://login.tailscale.com/") && out.list && /too easy/.test(out.easy) && out.allow.startsWith("https://login.tailscale.com/") && out.untold === 403 && out.wrong === 0 && out.agents === out.here && out.own === 0 && out.browsed && out.works && !out.thumbs && !out.wide && out.shelf && out.make === 1 && out.mod && out.offers === 0 && out.told && out.file && /already/.test(out.no) && out.line && out.ended && out.asked === 1 && out.off === 403, JSON.stringify(out)];
+    return [out.signIn.startsWith("https://login.tailscale.com/") && out.list && /too easy/.test(out.easy) && out.allow.startsWith("https://login.tailscale.com/") && out.untold === 403 && out.wrong === 0 && out.agents === out.here && out.own === 0 && out.browsed && out.works && !out.thumbs && !out.wide && out.shelf && out.make === 1 && out.mod && out.offers === 0 && out.told && out.file && /already/.test(out.no) && out.line && out.ended && /^Alerts are not on. Apple did not take it/.test(out.untaken) && out.still === "false" && out.alerts === true && out.around.join() === "409,403" && out.unasked === 0 && out.asked === 1 && out.off === 403, JSON.stringify(out)];
   },
   // One is got only when asked for, arrives off, and turns on only once what it wants was read.
   async mods() {

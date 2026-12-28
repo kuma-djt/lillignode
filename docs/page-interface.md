@@ -364,7 +364,7 @@ The Board (`GET board`) answers `{board, adapter, acting_off}`; the two tables a
 
 ## A phone
 
-With `page_phone` on, a phone reaches this page through Tailscale and a door of Lillignode's own that asks for a PIN. The phone gets the same page and the same data. It may send `send`, `act`, `start`, `project`, `project-page`, `project-file`, `handoff`, `seat`, `skill`, `attach`, `tabs`, `mod`, `setup` and `folders`; everything else, and `GET phone`, is refused there and is done at the computer.
+With `page_phone` on, a phone reaches this page through Tailscale and a door of Lillignode's own that asks for a PIN. The phone gets the same page and the same data. It may send `send`, `act`, `start`, `project`, `project-page`, `project-file`, `handoff`, `seat`, `skill`, `attach`, `tabs`, `mod`, `setup`, `folders` and `alerts`; everything else, and `GET phone`, is refused there and is done at the computer.
 
 <!-- names: keys src/phone_setup.rs fn picture -->
 
@@ -376,6 +376,7 @@ With `page_phone` on, a phone reaches this page through Tailscale and a door of 
 | `denied`, `allow` | whether Tailscale takes orders only from an administrator, and the line that changes it |
 | `name`, `address`, `other_port` | this computer's name in Tailscale, the address for the phone, and whether it is not the usual one because that was in use |
 | `signing_in`, `sign_in_at`, `approve_at`, `consent_at` | whether a sign-in is going on, and Tailscale's own pages: for it, for approving this computer, and for allowing the secure address |
+| `alerts`, `alert_problem` | how many phones get alerts, and why the last alert did not go |
 | `phone` | whether a phone is on the same Tailscale account; null when Tailscale does not say |
 | `app_code`, `open_code` | codes for a phone's camera, each `{size, path}`: Tailscale in the App Store, and the address |
 | `problem` | what went wrong, in words, or null |

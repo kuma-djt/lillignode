@@ -125,6 +125,9 @@ export function lillignode() {
     // Using this page from a phone: without `action`, where setting that up stands; else one step of it, with the
     // name or PIN it needs. Answers the whole picture, or {problem} with no `step`.
     phone: (token, action, value = "") => ask("phone", action && { token, action, value }),
+    // Alerts on this phone: "look" and "off" with its own address, "on" with all its browser was given. Answers
+    // {key, on} or {problem}. The computer sends a first one before it answers, so it can take a while.
+    alerts: (token, action, value) => ask("alerts", { token, action, value }, 30000),
     // One skill's text, and what can be done to it (docs/page-interface.md).
     skill: (agent, id) => ask("skill?agent=" + agent + "&id=" + id),
     skillDo: (what) => (now.state.typing ? ask("skill", { token: now.state.typing, ...what }) : Promise.resolve({ problem: "This page may not change files, so nothing was changed. \"page_can_type\" is off in Lillignode's settings." })),

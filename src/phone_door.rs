@@ -61,6 +61,7 @@ const FROM_A_PHONE: &[&str] = &[
     "mod",
     "setup",
     "folders",
+    "alerts",
 ];
 
 /// A PIN as it is kept, salted and slow to guess, and the wrong ones so far.
@@ -131,6 +132,8 @@ pub enum Told {
     LetIn,
     /// Too many wrong PINs: no new visit for this many minutes.
     Shut(u64),
+    /// A phone that is in asked to be sent alerts.
+    Alerts,
 }
 
 /// Lillignode's page: its port, and the word in its address now.
@@ -585,7 +588,7 @@ fn say(mut stream: &TcpStream, status: &str, words: &str) -> std::io::Result<()>
 fn show(mut stream: &TcpStream, inside: &str) -> std::io::Result<()> {
     let page = format!(
         "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"viewport\" \
-         content=\"width=device-width, initial-scale=1\"><title>Lillignode</title><style>{STYLE}</style>\
+         content=\"width=device-width, initial-scale=1\"><meta name=\"apple-mobile-web-app-capable\" content=\"yes\"><title>Lillignode</title><style>{STYLE}</style>\
          <main><h1>Lillignode</h1>{inside}</main></html>"
     );
     let head = head("200 OK", "text/html; charset=utf-8");

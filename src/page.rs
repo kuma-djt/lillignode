@@ -1256,7 +1256,10 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
             return take_set_up(stream, &request.body, setup, token);
         }
         if let (Some(token), Some("phone"), Some(phone)) = (token, rest, &serving.phone) {
-            return take_phone(stream, &request.body, phone, token);
+            return take_phone(stream, &request.body, phone, token, "");
+        }
+        if let (Some(token), Some("alerts"), Some(phone)) = (token, rest, &serving.phone) {
+            return take_phone(stream, &request.body, phone, token, "alerts ");
         }
         if let (Some(token), Some("signin"), Some(signing_in)) = (token, rest, &serving.signing_in) {
             return take_sign_in(stream, &request.body, signing_in, token);
@@ -1902,14 +1905,22 @@ struct PhoneBody {
     value: String,
 }
 
-fn take_phone(stream: &TcpStream, body: &[u8], phone: &Phoning, token: &str) -> std::io::Result<()> {
+/// `about` goes before the action, so that a phone, which may ask about its
+/// own alerts, reaches nothing else of phone access that way.
+fn take_phone(
+    stream: &TcpStream,
+    body: &[u8],
+    phone: &Phoning,
+    token: &str,
+    about: &str,
+) -> std::io::Result<()> {
     let Ok(sent) = serde_json::from_slice::<PhoneBody>(body) else {
         return refuse(stream, "400 Bad Request", "The request could not be read.");
     };
     if !same(&sent.token, token) {
         return refuse(stream, "403 Forbidden", STALE);
     }
-    match (phone.ask)(&sent.action, &sent.value) {
+    match (phone.ask)(&format!("{about}{}", sent.action), &sent.value) {
         Ok(v) => send(stream, "200 OK", "application/json", &v.to_string()),
         Err(why) => refuse(stream, "409 Conflict", &why),
     }

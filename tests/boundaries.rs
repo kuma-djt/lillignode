@@ -20,6 +20,7 @@ const ENGINE: &[&str] = &[
     "abilities",
     "agent",
     "agent_settings",
+    "alerts",
     "background",
     "config",
     "cost",

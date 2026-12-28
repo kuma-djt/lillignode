@@ -8,8 +8,10 @@
 //! while Lillignode runs, and nothing else of this computer; what Tailscale
 //! already serves is left alone.
 
+use crate::alerts::{self, Alerts, NotSent, Watch};
 use crate::guide::answered;
 use crate::phone_door::{clock, Door, Lock, PageAt, Tailnet, Told};
+use crate::snapshot::{Read as Heard, Reader};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Read};
@@ -25,6 +27,8 @@ const PORTS: [u16; 3] = [443, 8443, 10443];
 const WITHIN: Duration = Duration::from_secs(10);
 /// How long to wait before Tailscale is asked again to serve the door.
 const AGAIN: Duration = Duration::from_secs(3);
+/// How often what waits for the person is looked at, for the phones that asked to be told.
+const LOOK: Duration = Duration::from_secs(1);
 const PHONE_APP: &str = "https://apps.apple.com/app/tailscale/id1470499037";
 /// The only pages a person is sent to: Tailscale's own.
 const TAILSCALE: &str = "https://login.tailscale.com/";
@@ -40,6 +44,7 @@ struct Kept {
     /// The person has said yes to this computer's name.
     named: bool,
     lock: Lock,
+    alerts: Alerts,
 }
 
 /// What is going on now.
@@ -53,6 +58,8 @@ struct Now {
     /// Tailscale's own page where the secure address is allowed.
     consent: Option<String>,
     problem: Option<String>,
+    /// Why the last alert to a phone did not go.
+    alert_problem: Option<String>,
     serve: Option<Child>,
     /// A sign-in begun here, and Tailscale's own page for it.
     signing_in: bool,
@@ -134,9 +141,19 @@ impl Phone {
         }))
     }
 
-    /// The page is served: a phone can be let in to it from now on.
-    pub fn begin(&self, page: PageAt) {
+    /// The page is served: a phone can be let in to it from now on, and told
+    /// of what `state` says waits for the person.
+    pub fn begin(&self, page: PageAt, state: Reader) {
         *hold(&self.0.page) = Some(page);
+        let inside = Arc::downgrade(&self.0);
+        std::thread::spawn(move || {
+            let mut watch = Watch::default();
+            while let (Some(inside), false) =
+                (inside.upgrade(), matches!(state.newer_than(u64::MAX, LOOK), Heard::Ended))
+            {
+                inside.tell_phones(&state, &mut watch);
+            }
+        });
         if hold(&self.0.kept).on {
             self.0.start();
         }
@@ -169,20 +186,30 @@ impl Phone {
             "name" => inside.name(value)?,
             "turn-on" => {
                 let lock = Lock::new(value)?;
-                let saved = inside.keep(|kept| (kept.on, kept.lock) = (true, lock));
+                // Whoever had only the PIN before is out, and their phone is told nothing more.
+                let saved = inside.keep(|kept| {
+                    (kept.on, kept.lock) = (true, lock);
+                    kept.alerts.end();
+                });
                 inside.start();
                 saved?;
             }
             "turn-off" => {
                 // Shut first: a choice that cannot be saved still ends what is open now.
                 inside.stop();
-                inside.keep(|kept| kept.on = false)?;
+                inside.keep(|kept| {
+                    kept.on = false;
+                    kept.alerts.end();
+                })?;
             }
             "end-visits" => {
                 if let Some(door) = &*hold(&inside.door) {
                     door.end_visits();
                 }
+                inside.keep(|kept| kept.alerts.end())?;
             }
+            "end-alerts" => inside.keep(|kept| kept.alerts.end())?,
+            "alerts look" | "alerts on" | "alerts off" => return inside.alerts(action, value),
             other => return Err(format!("{other} is not something Lillignode does here.")),
         }
         Ok(inside.picture())
@@ -202,6 +229,72 @@ impl Inside {
         crate::private::write_whole(folder, FILE, text).map_err(|e| {
             format!("This could not be saved ({e}). It holds until Lillignode is closed, and not after.")
         })
+    }
+
+    /// What a phone asks about alerts to itself: its own address at Apple, or
+    /// for "on" all that its browser was given.
+    fn alerts(&self, action: &str, value: &str) -> Result<Value, String> {
+        if !hold(&self.kept).on {
+            return Err("Phone access is off, so no phone can get alerts. Nothing was changed.".to_string());
+        }
+        let mut endpoint = value.to_string();
+        match action {
+            "alerts on" => {
+                let opens = hold(&self.now).open_to.as_ref().map(|to| format!("https://{}/", to.address));
+                let opens =
+                    opens.ok_or("Phone access is not ready yet. Alerts are not on. Try again soon.")?;
+                let ready = hold(&self.kept).alerts.first(value, &opens)?;
+                let folder = self.folder.as_deref().ok_or("Lillignode has nowhere to keep this.")?;
+                ready.send("Alerts are on.", folder, clock()).map_err(|why| match why {
+                    NotSent::Gone => "Apple does not know this phone. Alerts are not on.".to_string(),
+                    NotSent::Problem(why) => format!("Alerts are not on. {why}"),
+                })?;
+                self.keep(|kept| kept.alerts.add(&ready))?;
+                endpoint = ready.endpoint().to_string();
+                (self.tell)(Told::Alerts);
+            }
+            "alerts off" => self.keep(|kept| kept.alerts.remove(value))?,
+            _ => {}
+        }
+        let mut kept = hold(&self.kept);
+        let (key, made) = kept.alerts.public_key()?;
+        if made {
+            self.save(&kept)?;
+        }
+        Ok(json!({ "key": key, "on": kept.alerts.has(&endpoint) }))
+    }
+
+    /// Sends an alert to each phone that asked for them, if one is due.
+    fn tell_phones(&self, state: &Reader, watch: &mut Watch) {
+        let phones = {
+            let kept = hold(&self.kept);
+            if kept.on {
+                kept.alerts.ready()
+            } else {
+                Vec::new()
+            }
+        };
+        let (Some(folder), Some((_, now)), false) = (&self.folder, state.latest(), phones.is_empty()) else {
+            *watch = Watch::default();
+            return;
+        };
+        let waits = alerts::waiting(&now.state);
+        if !watch.due(&waits, clock()) {
+            return;
+        }
+        let words = alerts::words(waits.len());
+        let (mut sent, mut problem) = (false, None);
+        for phone in phones {
+            match phone.send(&words, folder, clock()) {
+                Ok(()) => sent = true,
+                Err(NotSent::Gone) => {
+                    let _ = self.keep(|kept| kept.alerts.remove(phone.endpoint()));
+                }
+                Err(NotSent::Problem(why)) => problem = Some(why),
+            }
+        }
+        hold(&self.now).alert_problem = problem;
+        watch.tried(waits, sent, clock());
     }
 
     /// Runs one of Tailscale's commands that answers at once.
@@ -470,9 +563,9 @@ impl Inside {
     fn picture(&self) -> Value {
         let found = (self.find)().is_some();
         let seen = if found { self.look() } else { Ok(Seen::default()) };
-        let (on, named) = {
+        let (on, named, alerts) = {
             let kept = hold(&self.kept);
-            (kept.on, kept.named)
+            (kept.on, kept.named, kept.alerts.phones())
         };
         let door = hold(&self.door).clone();
         let now = hold(&self.now);
@@ -521,6 +614,8 @@ impl Inside {
             "other_port": address.as_ref().is_some_and(|a| a.matches(':').count() > 1),
             "phone": seen.phone,
             "visits": door.as_ref().map_or(0, |door| door.visits()),
+            "alerts": alerts,
+            "alert_problem": now.alert_problem.as_ref().filter(|_| alerts > 0),
             "shut_for": door.as_ref().and_then(|door| door.shut_for()),
             "app_code": code(PHONE_APP),
             "open_code": address.as_deref().map(code),
