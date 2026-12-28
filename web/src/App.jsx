@@ -336,7 +336,7 @@ export function App({ source }) {
     setFront(made.pane); change({ tree: made.tree });
     return "";
   }, [change, drawn, size]);
-  const modDoes = useMemo(() => ({ open: (a, own) => (own ? popUp(a) : show(a)), draft, answer: source.hand, send: (a, text, agreed) => source.send(a.key, { text, agreed }), store, pane: showPart, connect, add, source, setUp }), [show, popUp, draft, source, store, showPart, connect, add, setUp]);
+  const modDoes = useMemo(() => ({ open: (a, own) => (own ? popUp(a) : show(a)), draft, answer: source.hand, send: (a, text, agreed) => source.send(a.key, { text, agreed, by_mod: true }), store, pane: showPart, connect, add, source, setUp }), [show, popUp, draft, source, store, showPart, connect, add, setUp]);
   // Agents started into a layout that was set out for them fill its free room, wherever they were started.
   const known = useRef(null);
   useEffect(() => {
@@ -507,7 +507,7 @@ export function App({ source }) {
               if (id === PLAN) {
                 return (
                   <Held key={pane} pane={pane} box={box} front={pane === at.pane} keep={keep} focus={focus} locked={layout.locked}>
-                    {(handle) => state && <Plan state={state} agents={agents} plan={steps} front={working.current} hidden={layout.hidden || NONE} shut={layout.planShut || NOTHING} close={shutPlan} beside={beside} choose={show} hand={source.hand} handle={handle} lost={lostAt !== null} folded={strip} fold={foldPlan}
+                    {(handle) => state && <Plan state={state} agents={agents} plan={steps} front={working.current} hidden={layout.hidden || NONE} shut={layout.planShut || NOTHING} close={shutPlan} beside={beside} choose={show} openProject={openProject} hand={source.hand} handle={handle} lost={lostAt !== null} folded={strip} fold={foldPlan}
                       tools={<><Tool label="Fold the plan" d="M4 8h8" onClick={foldPlan} /><Tool label="Close the plan" d="M4 4l8 8M12 4l-8 8" onClick={closePlan} /></>} />}
                   </Held>
                 );

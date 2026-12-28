@@ -87,7 +87,7 @@ export function Card({ card: c, act, busy, can, titled }) {
       {done && <Facts rows={facts} />}
       {x.start && <ul className="to-start">{x.start.map((a, i) => <li key={i}><Shape kind={a.kind} /><b>{a.kind}</b><span className="quiet">{a.model || "its default model"}</span></li>)}</ul>}
       {x.start && waits && !mayStart && <p>This page may not start agents: "page_can_start" is off in Lillignode's settings.</p>}
-      {!talk && <p className="quiet">{c.from ? "Says it is from " + c.from : "Sender not said"}{c.state === "not-sent" && ". Not sent: " + c.why}</p>}
+      {!talk && <p className="quiet">{c.from ? "Says it is from " + c.from : "Sender not said"}{c.state === "not-sent" ? ". Not sent: " + c.why : c.asks ? ". It waits for you because " + c.asks + "." : ""}</p>}
       {c.checklist && <p className="quiet">Read from the record of {c.from || "its sender"} by a script: {c.checklist}</p>}
       {writing ? <Writing words="" {...writing} busy={busy} back={() => setWriting(null)} /> : acts && <div className="acts">{acts}</div>}
     </>

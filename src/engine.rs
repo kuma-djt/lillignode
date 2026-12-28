@@ -564,7 +564,7 @@ const FOR_INFORMATION: &str = "[From Lillignode, for your information; this note
 /// Set between Lillignode's held notes and the person's message, so a note
 /// cannot be read as covering what the person asks.
 const PERSON_FOLLOWS: &str = "[End of Lillignode's note. The person's own message follows.]";
-/// The same before a hand-off, whose words are another agent's.
+/// The same before a hand-off, whose words are another agent's, and before a mod's words.
 const HAND_OFF_FOLLOWS: &str = "[End of Lillignode's note.]";
 
 /// How long the screen must be still after a paste before its Enter.
@@ -874,6 +874,9 @@ pub struct Engine<B: AgentBackend> {
     crew: Option<Crew>,
     /// A hand-off or a note is being typed, not the person's own words.
     handing: bool,
+    /// A mod of the page is sending its own words: a press asked for them, and
+    /// the person did not write them.
+    pub by_mod: bool,
     /// The agent hub, when the settings turn it on (see `hub`).
     hub: Option<Hub>,
     /// Each agent's model and where it was read, read once (see `agent_settings::model_of`).
@@ -985,6 +988,7 @@ impl<B: AgentBackend> Engine<B> {
             tell: false,
             crew: None,
             handing: false,
+            by_mod: false,
             models: std::collections::HashMap::new(),
             hub: None,
             banners: std::collections::HashMap::new(),
@@ -1154,10 +1158,15 @@ impl<B: AgentBackend> Engine<B> {
             .clone()
     }
 
+    /// Whether the words being typed are the person's own.
+    fn person_writes(&self) -> bool {
+        !self.handing && !self.by_mod
+    }
+
     /// The person's first words to a project are its goal, kept in the
     /// projects record; later words do not change it, its page does.
     fn note_goal(&mut self, agent: AgentKey, words: &str) {
-        if self.crew.is_none() || self.handing {
+        if self.crew.is_none() || !self.person_writes() {
             return;
         }
         let Some(folder) = self.ws.by_key(agent).map(|e| e.saved.folder.clone()) else { return };
@@ -1309,6 +1318,19 @@ impl<B: AgentBackend> Engine<B> {
             .then(|| (sender.name(), receiver.name(), receiver.saved.folder.clone(), receiver.key().number()))
     }
 
+    /// What in a crew hand-off's words waits for the person. Nothing in a
+    /// helper's report to the agent it helps: it tells, and that agent's own
+    /// program still asks before it acts.
+    fn asks_the_person(&self, card: &crate::handoff::Card) -> Option<&'static str> {
+        let (_, to, _, _) = self.crew_pair(card)?;
+        let sender = self.ws.by_key(self.handoff_target(card.from.as_deref()?)?)?;
+        let parent = sender.saved.other.get(crate::workspace::HELPER_OF).and_then(|v| v.as_str());
+        if parent == Some(to.as_str()) {
+            return None;
+        }
+        crate::crew_talk::needs_the_person(&card.words)
+    }
+
     /// Why a hand-off to a helper is refused: it came from anyone but the
     /// helper's parent, in its own project.
     fn helper_refuses(&self, card: &crate::handoff::Card) -> Option<String> {
@@ -1327,7 +1349,7 @@ impl<B: AgentBackend> Engine<B> {
     }
 
     /// A crew hand-off just taken in: it passes at once unless the person asked to approve each
-    /// in that project, a bound or a pause holds it, or its words need the person. A finished record from
+    /// in that project, a bound or a pause holds it, or its words ask for what is the person's to say. A finished record from
     /// a project's agent counts as progress.
     fn crew_take_in(&mut self, id: &str, now: SystemTime) {
         use crate::handoff::CardState;
@@ -1354,11 +1376,11 @@ impl<B: AgentBackend> Engine<B> {
             return;
         }
         let Some((from, to, folder, agent)) = self.crew_pair(&card) else { return };
-        let asks_first = self.ws.asks_first(&folder);
+        let waits = self.ws.asks_first(&folder) || self.asks_the_person(&card).is_some();
         let crew = self.crew.as_mut().expect("checked");
         let bounds = crew.bounds;
         let talk = crew.talks.entry(folder.clone()).or_insert_with(|| crate::crew_talk::Talk::new(&bounds));
-        if asks_first || crate::crew_talk::needs_the_person(&card.words).is_some() {
+        if waits {
             return;
         }
         let newest = crate::crew_talk::newest_change(&folder);
@@ -3663,6 +3685,9 @@ impl<B: AgentBackend> Engine<B> {
                             .is_some_and(|x| x["finished"]["path"].is_string())
                             .then(|| self.finished_file(&c.id, &c.check()).is_ok()),
                         waiting_for: self.draft_waits.get(&c.id).cloned(),
+                        asks: matches!(c.state, crate::handoff::CardState::Waiting)
+                            .then(|| self.asks_the_person(c))
+                            .flatten(),
                         checklist: self
                             .lead
                             .as_ref()
@@ -4253,7 +4278,7 @@ impl<B: AgentBackend> Engine<B> {
             }
             _ => None,
         };
-        let follows = if self.handing { HAND_OFF_FOLLOWS } else { PERSON_FOLLOWS };
+        let follows = if self.person_writes() { PERSON_FOLLOWS } else { HAND_OFF_FOLLOWS };
         let text = match &notes_held {
             Some((lines, joint)) => format!("{}{joint}{follows}{joint}{text}", lines.join(joint)),
             None => text,
@@ -4287,8 +4312,14 @@ impl<B: AgentBackend> Engine<B> {
             Err(done) => return done,
         };
         self.note_goal(agent, &words);
-        if !self.handing {
+        if self.person_writes() {
             self.spoke_at.insert(agent, SystemTime::now());
+            let folder = self.ws.by_key(agent).map(|e| &e.saved.folder);
+            if let (Some(crew), Some(folder)) = (self.crew.as_mut(), folder) {
+                if let Some(talk) = crew.talks.get_mut(folder) {
+                    talk.person_spoke(&crew.bounds);
+                }
+            }
         }
         // What was sent is kept for the lead's work, in memory only.
         let kept = self.sent_from_page.entry(agent).or_default();
@@ -8784,6 +8815,32 @@ mod crew_tests {
         let _ = std::fs::remove_dir_all(root2);
     }
 
+    /// A helper is given a task and reports back with no card, whatever its
+    /// report names. A task that asks to delete still waits, and says why.
+    #[test]
+    fn a_helpers_task_and_its_report_go_at_once() {
+        use crate::handoff::CardState;
+        let (mut e, _, root) = crew_of(&["a", "b", "c"], Some(Bounds::default()));
+        let b = key_of(&e, "b");
+        e.mark_helper(b, "a");
+        let went = |e: &Engine<_>, id: &str| {
+            let cards = e.copy(SystemTime::now()).handoffs.unwrap();
+            let c = cards.into_iter().find(|c| c.card.id == id).unwrap();
+            (!matches!(c.card.state, CardState::Waiting), c.asks)
+        };
+        let task = propose(&mut e, &root, "a", "b", "Do: list the releases that support it", 0).unwrap();
+        assert_eq!(went(&e, &task.id), (true, None));
+        let report = "PICK: the small one, $15. Buy it from the maker, and remove the old shell first.";
+        let back = propose(&mut e, &root, "b", "a", report, 1).unwrap();
+        assert_eq!(went(&e, &back.id), (true, None));
+        let risky = propose(&mut e, &root, "a", "b", "Do: delete the old fixtures", 2).unwrap();
+        let (sent, why) = went(&e, &risky.id);
+        assert!(!sent && why.is_some_and(|w| w.contains("delete")), "{why:?}");
+        let peer = propose(&mut e, &root, "c", "a", report, 3).unwrap();
+        assert!(!went(&e, &peer.id).0, "from one that is no helper of it, those words wait");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
     /// Every crew message is typed with its sender's name. The first one
     /// to an agent not briefed at start (any but Claude Code, which reads
     /// the connector's start instructions) carries the project's goal and
@@ -9211,6 +9268,29 @@ mod crew_tests {
         let _ = e.type_from_page(a, "Now paint it".into(), vec![], false).unwrap();
         list(&mut e, ["Paint it", "Dry it"]);
         assert_eq!(steps_of(&e), ["Paint it open", "Dry it open"]);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// What a mod sends is not the person's word: it is never the project's goal, starts no new plan and lets no
+    /// crew talk go on for longer.
+    #[test]
+    fn a_mods_words_do_not_count_as_the_person_there() {
+        let (mut e, _sent, root) = crew_of(&["a", "b"], Some(Bounds::default()));
+        let a = key_of(&e, "a");
+        let folder = e.ws.by_key(a).unwrap().saved.folder.clone();
+        let crew = e.crew.as_mut().unwrap();
+        let mut talk = crate::crew_talk::Talk::new(&crew.bounds);
+        talk.passed("a", "b", None);
+        crew.talks.insert(folder.clone(), talk);
+        let limit = |e: &Engine<Fake>| e.crew.as_ref().unwrap().talks[&folder].limit;
+        let was = limit(&e);
+        e.by_mod = true;
+        let _ = e.type_from_page(a, "Make a widget".into(), vec![], false).unwrap();
+        e.by_mod = false;
+        assert!(e.goal_of(&folder).is_none() && !e.spoke_at.contains_key(&a) && limit(&e) == was);
+        let _ = e.type_from_page(a, "Build the shop".into(), vec![], false).unwrap();
+        assert_eq!(e.goal_of(&folder).as_deref(), Some("Build the shop"));
+        assert!(e.spoke_at.contains_key(&a) && limit(&e) == was + 1);
         let _ = std::fs::remove_dir_all(root);
     }
 

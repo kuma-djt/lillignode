@@ -1110,6 +1110,8 @@ fn main() -> ExitCode {
                         app.next_model_from_page(&typed.run, typed.agent, &typed.next_model)
                     } else if !typed.switch_model.is_empty() {
                         app.switch_model_from_page(&typed.run, typed.agent, &typed.switch_model)
+                    } else if typed.by_mod {
+                        app.sent_by_mod(&typed.run, typed.agent, &typed.text, typed.agreed)
                     } else {
                         app.typed_from_page(&typed.run, typed.agent, &typed.text, typed.agreed)
                     };

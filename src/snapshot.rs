@@ -188,6 +188,8 @@ pub struct HandoffCopy {
     pub to_label: Option<String>,
     /// Approved, and held back by the person's unfinished line in this agent.
     pub waiting_for: Option<String>,
+    /// What in its words waits for the person, where that is why it was not typed at once.
+    pub asks: Option<&'static str>,
     /// The hand-off gnome's checklist for this card, when there is one.
     pub checklist: Option<String>,
     /// For a finished record that names a place: whether Open can open it now (a file or a

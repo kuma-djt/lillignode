@@ -1,7 +1,7 @@
 import { memo, useEffect, useRef, useState } from "react";
 import { Card, plain, useHand } from "./Card.jsx";
 import { land, still } from "./feel.js";
-import { Grip } from "./Pane.jsx";
+import { Grip, Tool } from "./Pane.jsx";
 import { forYou, needing } from "./progress.js";
 import { Node, progOf } from "./signs.jsx";
 
@@ -41,9 +41,9 @@ function Talk({ talk: t, bounds, act, busy, can }) {
 // Each project's plan, one under the other, each under its own name and folded by itself (`shut`). The one the agent in
 // front works in (`front`) is marked, and brought into view. A line runs from step to step, solid as far as they are
 // finished, and ends at what was asked, which stays in view at the foot. Folded, the plan is the steps' signs alone.
-// `beside` has the agent of each card that an open pane shows: here such a card has only the way to that pane, so
+// The button at the end of a project's line opens its page. `beside` has the agent of each card that an open pane shows: here such a card has only the way to that pane, so
 // nothing is asked twice.
-export const Plan = memo(({ state, agents, plan, front, hidden, shut, close, beside, choose, hand, handle, folded, fold, tools, lost }) => {
+export const Plan = memo(({ state, agents, plan, front, hidden, shut, close, beside, choose, openProject, hand, handle, folded, fold, tools, lost }) => {
   const [shown, setShown] = useState(null); // the finished step whose record is open
   const body = useRef(null);
   const steps = plan.flatMap((p) => p.steps), needs = needing(plan), done = steps.filter((s) => s.state === "done").length, of = steps.filter((s) => s.state !== "dropped").length;
@@ -98,7 +98,7 @@ export const Plan = memo(({ state, agents, plan, front, hidden, shut, close, bes
           const open = !(shut[p.key] ?? !(p.steps.length || (talk && talk.held)));
           return (
           <section key={p.key} data-path={p.key} aria-label={p.name} className={p.key === front ? "front" : ""}>
-            <h2><button type="button" aria-expanded={open} onClick={() => close(p.key, open)}><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4.500 2.500 8 6l-3.500 3.500" /></svg><span className="named">{p.name}</span>{!open && waits > 0 && <span className="needs">{waits} need{waits === 1 ? "s" : ""} you</span>}<span className="far">{p.steps.length ? `${p.done} of ${p.of}` : "No plan yet"}</span></button></h2>
+            <h2><button type="button" aria-expanded={open} onClick={() => close(p.key, open)}><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4.500 2.500 8 6l-3.500 3.500" /></svg><span className="named">{p.name}</span>{!open && waits > 0 && <span className="needs">{waits} need{waits === 1 ? "s" : ""} you</span>}<span className="far">{p.steps.length ? `${p.done} of ${p.of}` : "No plan yet"}</span></button><Tool label={"Open " + p.name} d="M9.5 2.5h4v4M13 3 7.500 8.500M7 3H3v10h10V9" onClick={() => openProject(p.key)} /></h2>
             {open && <>
             {p.by && <p className="quiet">Listed by {p.by}</p>}
             {p.steps.length > 0 && <ol>
