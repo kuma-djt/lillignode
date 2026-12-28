@@ -1330,7 +1330,7 @@ const checks = {
   async builds() {
     const mod = (f) => at("state", "mods", "maker", f), ask = "Count the open orders";
     mkdirSync(at("state", "mods", "maker"), { recursive: true });
-    writeFileSync(mod("mod.json"), JSON.stringify({ name: "Maker", reads: ["agents"], asks: ["send", "keep", "pane", "helper"], connect: [{ id: "bank", name: "A bank", note: "Play money.", steps: [{ words: "Sign in there.", link: "https://example.com/keys", line: { "*": "tool add bank" } }, { words: "Ask for it.", ask: "Read {feeds}" }] }] }));
+    writeFileSync(mod("mod.json"), JSON.stringify({ name: "Maker", reads: ["agents"], asks: ["send", "keep", "pane", "helper"], connect: [{ id: "bank", name: "A bank", note: "Play money.", steps: [{ words: "Sign in there.", link: "https://example.com/keys", line: { "*": "tool add bank" } }, { words: "Ask for it.", ask: "Read {feeds}" }] }, { id: "shop", name: "A shop", steps: [{ words: "Add it.", line: { Another: "other add" }, line_windows: { "*": "windows add" } }] }] }));
     writeFileSync(mod("mod.js"), `const { on, el, send, keep, pane, helper, connect } = lillignode, said = el("p", { id: "said" }), now = el("p", { id: "now" }); let s;
       const lead = () => s.agents.find((a) => a.name === "planner").key, tell = (what) => (went) => { said.textContent += what + " " + went.outcome + "; "; };
       const does = { Send: () => { keep(s.front.id, { of: s.front.name }).then(tell("keep")); send(lead(), "${ask}").then(tell("send")); }, Pane: () => pane("one"), Helper: () => helper({ of: lead(), name: "sorter", instructions: "Sort them." }).then(tell("helper")), Connect: connect };
@@ -1346,7 +1346,7 @@ const checks = {
     await press_("Send"); await p.locator(".mod .ask, .pane .ask").getByText(ask).waitFor(); await p.click(".ask >> text=No"); out.no = await hears((t) => t.includes("send refused")) && !(await screen()).includes(ask);
     // A page that nobody pressed on yet needs no second yes.
     await p.reload(); await ready(p); await big.locator("#now").waitFor(); await knows((n) => n.front === "shop");
-    await press_("Send"); out.sent = await hears((t) => t.includes("send sent")) && await until(async () => new RegExp(ask + ".* ENTER").test(await screen())) && !(await screen()).includes("Never asked for");
+    await press_("Send"); out.sent = await hears((t) => t.includes("send sent")) && await until(async () => new RegExp(ask + ".* ENTER").test(await screen())) && !(await screen()).includes("Never asked for") && await p.locator(".pane .said").getByText("Maker sent planner a message.").isVisible();
     out.kept = await knows((n) => n.front === "shop" && n.kept === "shop" && !n.path);
     await row(p, "log").click(); out.apart = await knows((n) => n.front === "docs" && n.kept === undefined && n.all === 1);
     await row(p, "planner").click(); await knows((n) => n.front === "shop");
@@ -1357,12 +1357,19 @@ const checks = {
     // The steps to connect: from the mod, from its pane's top, from Mods and from Settings.
     const steps = p.getByRole("heading", { name: "Connect Maker" }), leave = async () => { await steps.waitFor(); await p.click("text=Done"); await steps.waitFor({ state: "detached" }); };
     await until(async () => { await press_("Connect"); return await steps.isVisible(); }); await settled(p); await shot(p, "mod-connect");
+    // A line that is only there for Windows makes the steps fit there, and nowhere else.
+    const pick = (name) => p.locator(".services label", { hasText: name }).click(), other = p.getByText("These steps are written for Another");
+    const onWindows = (is) => p.route("**/mods", async (r) => { const got = await r.fetch(); await r.fulfill({ response: got, json: { ...await got.json(), windows: is } }); });
+    await pick("A shop"); await onWindows(false); out.elsewhere = await until(() => other.isVisible());
+    await p.unroute("**/mods"); await onWindows(true); await p.reload(); await ready(p); await big.locator("#now").waitFor(); await p.locator(".pane .connect").first().click(); await pick("A shop");
+    out.windows = await until(async () => (await p.locator(".run-line code").allInnerTexts()).join() === "windows add") && !(await other.isVisible());
+    await p.unroute("**/mods"); await pick("A bank");
     out.steps = await p.evaluate(() => [document.querySelector(".steps a").href, document.querySelector(".steps a").rel, document.querySelector(".run-line code").textContent].join(" ")); await leave();
     await p.locator(".pane .connect").click(); await leave(); await p.click('.foot [aria-label="Mods"]'); await mine.getByText("Connect", { exact: true }).click(); await leave();
-    await p.click('.foot [aria-label="Settings"]'); await p.locator('[data-set="maker"]').getByText("Connect", { exact: true }).click(); await steps.waitFor(); await p.getByRole("button", { name: /^Write it to/ }).click();
+    await p.click('.foot [aria-label="Settings"]'); await p.locator('[data-set="maker"]').getByText("Connect", { exact: true }).click(); await steps.waitFor(); await pick("A bank"); await p.getByRole("button", { name: /^Write it to/ }).click();
     out.words = await until(async () => (await p.locator(".message textarea").evaluateAll((l) => l.map((t) => t.value).join())).includes(at("state", "feeds"))); await p.locator(".message textarea").first().fill("");
     await p.click('.foot [aria-label="Mods"]'); await mine.locator("text=Take out").click(); await mine.waitFor({ state: "detached" }); out.gone = await until(async () => await p.locator(".mod iframe").count() === 0); await p.evaluate(() => localStorage.removeItem("lillignode.panes")); await p.context().close();
-    return [out.alone && out.no && out.sent && out.kept && out.apart && out.part && out.helper === "Sort them." && out.left && out.steps === "https://example.com/keys noopener noreferrer tool add bank" && out.words && out.gone, JSON.stringify(out)];
+    return [out.alone && out.no && out.sent && out.kept && out.apart && out.part && out.helper === "Sort them." && out.left && out.steps === "https://example.com/keys noopener noreferrer tool add bank" && out.elsewhere && out.windows && out.words && out.gone, JSON.stringify(out)];
   },
   // A mod that tries every way out reaches nothing, learns nothing it was not shown, and can do nothing by itself.
   // The same tries from a page with no box do arrive, or the check could not fail.

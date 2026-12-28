@@ -11,7 +11,7 @@ export function Connect({ mod, state, source, folder, windows, draft, close }) {
   const [chosen, setChosen] = useState(mod.connect.length === 1 ? mod.connect[0].id : null), one = mod.connect.find((s) => s.id === chosen);
   const agents = state.agents.filter((a) => a.running), [who, setWho] = useState(null);
   const agent = agents.find((a) => a.key === who) || agents.find((a) => a.lead) || agents[0], kind = agent ? agent.kind_name : "Claude Code";
-  const lines = one ? one.steps.flatMap((s) => Object.keys(s.line)) : [], fits = !lines.length || lines.includes(kind) || lines.includes("*");
+  const lines = one ? one.steps.flatMap((s) => Object.keys({ ...s.line, ...(windows && s.line_windows) })) : [], fits = !lines.length || lines.includes(kind) || lines.includes("*");
   const words = (ask) => ask.replaceAll("{mods}", folder).replaceAll("{feeds}", folder.replace(/mods$/, "feeds"));
   return (
     <div className="home whole">
