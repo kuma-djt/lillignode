@@ -22,6 +22,7 @@ import { Setup } from "./Setup.jsx";
 import { kept } from "./source.js";
 import { Node, progOf, stateOf, useKinds } from "./signs.jsx";
 import { useFeeds, useMods } from "./useMods.js";
+import { useTeams } from "./useTeams.js";
 
 const token = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 const PHONE = matchMedia("(max-width:767px)");
@@ -146,9 +147,8 @@ export function App({ source }) {
     return () => { removeEventListener("dragover", no); removeEventListener("drop", no); };
   }, []);
   // What the user calls each project, by its folder as shown.
-  const [names, setNames] = useState({});
-  const readNames = useCallback(() => source.teams().then((t) => { if (t && t.projects) setNames(Object.fromEntries((t.projects.known || []).filter((k) => k.name).map((k) => [k.folder, k.name]))); }), [source]);
-  useEffect(() => { readNames(); }, [readNames]);
+  const [teams, readTeams] = useTeams(source), projects = teams && teams.projects && teams.projects.known;
+  const names = useMemo(() => Object.fromEntries((projects || []).filter((k) => k.name).map((k) => [k.folder, k.name])), [projects]);
   // The agents in the order the user gave their projects: the list and the plan both follow it.
   const agents = useMemo(() => (state ? inOrder(withNames(state.agents, names), layout.order) : []), [state, layout.order, names]);
   const layer = state && (chosenLayer || (agents.length ? null : HOME));
@@ -186,9 +186,6 @@ export function App({ source }) {
   const shown = panes.map((p) => byId.get(p.agent)).filter(Boolean).map((a) => a.key).sort((a, b) => a - b).join();
   // The card each open pane asks about, with its agent. A phone shows one pane at a time, so there none is beside the plan.
   const beside = useMemo(() => new Map(PHONE.matches ? [] : panes.map((p) => byId.get(p.agent)).filter((a) => a && cards.current[a.key]).map((a) => [cards.current[a.key][0].id, a])), [panes, byId, cards.current]);
-  // Asked once a card wants to start agents: only then does the answer matter here.
-  const [mayStart, setMayStart] = useState(true), toStart = !!(state && state.handoffs) && state.handoffs.cards.some((c) => c.extra && c.extra.start);
-  useEffect(() => { if (toStart) source.teams().then((t) => { if (t) setMayStart(!!t.starting); }); }, [source, toStart]);
   useEffect(() => { source.show(shown ? shown.split(",").map(Number) : []); }, [source, shown]);
 
   // Notes where things are drawn before the page changes: the panes, and what in the list `list` finds. After it,
@@ -461,7 +458,7 @@ export function App({ source }) {
   const many = panes.length > 1, taken = drag && drag.agent && byId.get(drag.agent), project = drag && drag.project && agents.find((a) => a.folder_path === drag.project);
 
   return (
-    <MayStart value={mayStart}>
+    <MayStart value={!teams || !!teams.starting}>
     <DndContext sensors={sensors} collisionDetection={over} autoScroll={!!project} accessibility={SAY}
       onDragStart={(e) => { const what = dragged(e.active.id); if (what.project) lanes.current = lanesOf(layout.top ? 0 : 1); setDrag(what); }} onDragOver={(e) => go(e.over ? e.over.id : null)}
       onDragEnd={(e) => drop(e, e.over && e.over.id)} onDragCancel={(e) => drop(e, null)}>
@@ -480,7 +477,7 @@ export function App({ source }) {
           {layer && layer.mods && <Mods source={source} state={state} lost={lostAt !== null} mods={mods} go={startIn} close={leave} show={showMod} settings={settings} look={own.id} wear={wear} />}
           {layer && layer.settings && <Settings source={source} state={state} lost={lostAt !== null} close={leave} off={turnOff} top={layout.top} lift={lift} locked={layout.locked} lock={lock} mods={mods} at={layer.mod} guide={layer.guide} />}
           {layer && layer.home && <Home key={layer.n} source={source} state={state} lost={lostAt !== null} open={openProject} add={add} started={started} back={agents.length ? leave : null} setUp={setUp} />}
-          {layer && layer.project && <Project key={layer.project} path={layer.project} talk={!!state.crew_talk} agents={agents.filter((a) => a.folder_path === layer.project)} source={source} lost={lostAt !== null} open={show} add={add} setUp={setUp} named={readNames} close={leave} />}
+          {layer && layer.project && <Project key={layer.project} path={layer.project} talk={!!state.crew_talk} agents={agents.filter((a) => a.folder_path === layer.project)} source={source} lost={lostAt !== null} open={show} add={add} setUp={setUp} named={readTeams} close={leave} />}
           {layer && layer.setup && <Setup key={layer.kind} source={source} state={state} lost={lostAt !== null} kind={layer.kind} open={show} close={leave} />}
           <div inert={!!layer} className={"area" + (many ? " many" : "")} ref={area}>
             {places.map((p) => <Place key={p.id} {...p} />)}
@@ -516,7 +513,7 @@ export function App({ source }) {
               }
               return (
                 <Held key={pane} pane={pane} box={box} front={pane === at.pane} keep={keep} focus={focus} locked={layout.locked}>
-                  {(handle) => <Pane key={agent.key} agent={agent} cards={cards.current[agent.key]} canHand={!!(state.handoffs && state.handoffs.token) && lostAt === null} told={told[agent.key]} back={back === agent.key} screen={screens[agent.key]} canType={!!state.typing && lostAt === null} source={source} setUp={setUp} handle={handle}
+                  {(handle) => <Pane key={agent.key} agent={agent} cards={cards.current[agent.key]} canHand={!!(state.handoffs && state.handoffs.token) && lostAt === null} told={told[agent.key]} back={back === agent.key} screen={screens[agent.key]} canType={!!state.typing && lostAt === null} source={source} teams={teams} readTeams={readTeams} setUp={setUp} handle={handle}
                     pane={pane} many={many && !layout.locked} canClose={!layout.locked && agentPanes(tree).length > 1} canSplit={!layout.locked && (agentPanes(tree).length < MOST_PANES || panes.some((p) => p.agent === null))} does={does} />}
                 </Held>
               );

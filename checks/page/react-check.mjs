@@ -282,6 +282,17 @@ const checks = {
     await page.waitForFunction(() => document.querySelector('[data-agent="tests"] .node').dataset.state !== "need", null, { timeout: 8000 });
     return [await page.locator(".ask").count() === 0, words + " Now: " + await signOf(page, "tests")];
   },
+  // An agent whose program is not signed in says so, with the way to sign in, until it is. One that is says nothing.
+  async signin() {
+    const p = await open(), out = p.locator('.ask[aria-label="Codex is not signed in"]'), codex = (words) => writeFileSync(at("bin", "codex.sign-in"), words);
+    await ready(p); await row(p, "writer").click(); await settled(p); const other = await out.count();
+    await row(p, "reader").click(); await out.waitFor({ timeout: 8000 }); await settled(p); await shot(p, "not-signed-in");
+    const ways = await out.locator("button").allInnerTexts();
+    codex("Logged in using ChatGPT"); await out.waitFor({ state: "detached", timeout: 20000 });
+    const said = await p.locator(".pane.front").getByText("Codex is signed in.").count();
+    codex("Not logged in"); await until(() => p.evaluate(() => fetch("teams?again=1").then((r) => r.json()).then((t) => t.agents.find((k) => k.name === "Codex").sign_in === "not signed in"))); await p.context().close();
+    return [other === 0 && ways.includes("Sign in") && said === 1, JSON.stringify({ other, ways, said })];
+  },
   async message() {
     await row(page, "writer").click();
     await page.fill(".message textarea", "half a thought");
