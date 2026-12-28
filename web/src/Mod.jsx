@@ -141,7 +141,7 @@ export const Mod = memo(({ mod, box, state, cards, plan, feeds, look, handle, to
       </header>
       {allow}
       {feeds && feeds.problem && wantsFeeds(mod) && <p className="quiet said" role="status">{feeds.problem}</p>}
-      {asks && <div className="ask" role="alert"><p className="asked">{asks.words}</p><div className="acts"><button type="button" className="btn pri" onClick={() => asks.done(true)}>{asks.yes}</button><button type="button" className="btn sec" onClick={() => asks.done(false)}>No</button></div></div>}
+      {asks && <div className="ask" role="alert"><div><p className="asked">{asks.words}</p><div className="acts"><button type="button" className="btn pri" onClick={() => asks.done(true)}>{asks.yes}</button><button type="button" className="btn sec" onClick={() => asks.done(false)}>No</button></div></div></div>}
       {helper && <div><Adder key={helper.of.key} of={helper.of} begin={helper.begin} ended={helper.done} add={(token, kind, h) => does.add(helper.of.folder_path, token, kind, h)} source={does.source} setUp={does.setUp} /></div>}
       {said && <p className="quiet said" role="status">{said}</p>}
       <div className="mod">{frames.map((check) => <Frame key={check} name={mod.name} src={"../" + box + "/" + mod.id + "?" + check} shown={kept.current.shown} tell={tell(check)} hidden={check !== shows} />)}</div>

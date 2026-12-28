@@ -1163,6 +1163,13 @@ impl<B: AgentBackend> Engine<B> {
         !self.handing && !self.by_mod
     }
 
+    /// What the person themselves asked in `words`: an agent's standing
+    /// instructions go in front of its first message, and are left out.
+    fn asked_in<'a>(&self, agent: AgentKey, words: &'a str) -> &'a str {
+        let told = self.instructed.iter().find(|t| t.0 == agent).and_then(|t| t.2.as_deref());
+        told.and_then(|t| words.strip_prefix(t)).unwrap_or(words).trim()
+    }
+
     /// The person's first words to a project are its goal, kept in the
     /// projects record; later words do not change it, its page does.
     fn note_goal(&mut self, agent: AgentKey, words: &str) {
@@ -4247,7 +4254,8 @@ impl<B: AgentBackend> Engine<B> {
         line_by_line: bool,
     ) -> Result<PageTyped, Refused> {
         let text_len = text.chars().count();
-        let words: String = text.chars().filter(|c| !c.is_control() || *c == '\n').take(200).collect();
+        let words: String = text.chars().filter(|c| !c.is_control() || *c == '\n').collect();
+        let words: String = self.asked_in(agent, &words).chars().take(200).collect();
         // A waiting Enter is settled first, before this send touches the
         // box: one whose agent was typed into or started again is dropped
         // now, one that has settled is pressed now. Only what is left joins.
@@ -4322,8 +4330,9 @@ impl<B: AgentBackend> Engine<B> {
             }
         }
         // What was sent is kept for the lead's work, in memory only. The plan
-        // takes its goal from here, and a mod's words are nobody's goal.
-        if !self.by_mod {
+        // takes its goal from here, and neither a mod's words nor an agent's
+        // standing instructions are anybody's goal.
+        if !self.by_mod && !words.is_empty() {
             let kept = self.sent_from_page.entry(agent).or_default();
             kept.push((words, SystemTime::now()));
             if kept.len() > 8 {
@@ -8943,6 +8952,25 @@ mod crew_tests {
         assert_eq!(to_cc.matches("Build a recipe tracker").count(), 1, "{to_cc}");
         assert!(!to_cc.contains("Now add search"), "{to_cc}");
         assert!(typed_to(&sent, 2).is_empty(), "b hears it in its brief");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    /// A helper is told what it is for before anyone says what the project is
+    /// for. Its instructions were once taken as the project's goal.
+    #[test]
+    fn standing_instructions_are_not_the_goal() {
+        let (mut e, _, root) = crew_of(&["a", "b"], Some(Bounds::default()));
+        let (a, b, work) = (key_of(&e, "a"), key_of(&e, "b"), root.join("work"));
+        let told = "Look facts up. ".repeat(20).trim().to_string();
+        for (agent, id) in [(a, 1), (b, 2)] {
+            e.instructed.retain(|t| t.0 != agent);
+            e.instructed.push((agent, AgentId(id), Some(told.clone())));
+        }
+        let _ = e.type_from_page(b, told.clone(), vec![], false).unwrap();
+        assert_eq!(e.goal_of(&work), None);
+        assert!(!e.sent_from_page.contains_key(&b), "the plan would show it as the goal");
+        let _ = e.type_from_page(a, format!("{told}\n\nBuild a recipe tracker"), vec![], true).unwrap();
+        assert_eq!(e.goal_of(&work).as_deref(), Some("Build a recipe tracker"));
         let _ = std::fs::remove_dir_all(root);
     }
 
