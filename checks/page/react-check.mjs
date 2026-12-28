@@ -1357,7 +1357,7 @@ const checks = {
   async builds() {
     const mod = (f) => at("state", "mods", "maker", f), ask = "Count the open orders";
     mkdirSync(at("state", "mods", "maker"), { recursive: true });
-    writeFileSync(mod("mod.json"), JSON.stringify({ name: "Maker", reads: ["agents"], asks: ["send", "keep", "pane", "helper"], connect: [{ id: "bank", name: "A bank", note: "Play money.", steps: [{ words: "Sign in there.", link: "https://example.com/keys", line: { "*": "tool add bank" } }, { words: "Ask for it.", ask: "Read {feeds}" }] }, { id: "shop", name: "A shop", steps: [{ words: "Add it.", line: { Another: "other add" }, line_windows: { "*": "windows add" } }] }] }));
+    writeFileSync(mod("mod.json"), JSON.stringify({ name: "Maker", reads: ["agents"], asks: ["send", "keep", "pane", "helper"], connect: [{ id: "bank", name: "A bank", note: "Play money.", steps: [{ words: "Sign in there.", link: "https://example.com/keys", line: { "*": "tool add bank" } }, { words: "Ask for it.", ask: "Read {feeds}" }] }, { id: "shop", name: "A shop", steps: [{ words: "Add it.", line: { Another: "other add" }, line_windows: { "*": "windows add" } }] }, { id: "till", name: "A till", steps: [{ words: "Add it.", line: { Codex: "codex add" } }] }] }));
     writeFileSync(mod("mod.js"), `const { on, el, send, keep, pane, helper, connect } = lillignode, said = el("p", { id: "said" }), now = el("p", { id: "now" }); let s;
       const lead = () => s.agents.find((a) => a.name === "planner").key, tell = (what) => (went) => { said.textContent += what + " " + went.outcome + "; "; };
       const does = { Send: () => { keep(s.front.id, { of: s.front.name }).then(tell("keep")); send(lead(), "${ask}").then(tell("send")); }, Pane: () => pane("one"), Helper: () => helper({ of: lead(), name: "sorter", instructions: "Sort them." }).then(tell("helper")), Connect: connect };
@@ -1400,13 +1400,14 @@ const checks = {
     await pick("A shop"); await onWindows(false); out.elsewhere = await until(() => other.isVisible());
     await p.unroute("**/mods"); await onWindows(true); await p.reload(); await ready(p); await big.locator("#now").waitFor(); await p.locator(".pane .connect").first().click(); await pick("A shop");
     out.windows = await until(async () => (await p.locator(".run-line code").allInnerTexts()).join() === "windows add") && !(await other.isVisible());
-    await p.unroute("**/mods"); await pick("A bank");
+    // Steps for a program that the lead does not run start with an agent that does.
+    await p.unroute("**/mods"); await pick("A till"); out.fitting = await until(async () => (await p.locator(".run-line code").allInnerTexts()).join() === "codex add"); await pick("A bank");
     out.steps = await p.evaluate(() => [document.querySelector(".steps a").href, document.querySelector(".steps a").rel, document.querySelector(".run-line code").textContent].join(" ")); await leave();
     await p.locator(".pane .connect").click(); await leave(); await p.click('.foot [aria-label="Mods"]'); await mine.getByText("Connect", { exact: true }).click(); await leave();
     await p.click('.foot [aria-label="Settings"]'); await p.locator('[data-set="maker"]').getByText("Connect", { exact: true }).click(); await steps.waitFor(); await pick("A bank"); await p.getByRole("button", { name: /^Write it to/ }).click();
     out.words = await until(async () => (await p.locator(".message textarea").evaluateAll((l) => l.map((t) => t.value).join())).includes(join(basename(root), "state", "feeds"))); await p.locator(".message textarea").first().fill("");
     await p.click('.foot [aria-label="Mods"]'); await mine.locator("text=Take out").click(); await mine.waitFor({ state: "detached" }); out.gone = await until(async () => await p.locator(".mod iframe").count() === 0); await p.evaluate(() => localStorage.removeItem("lillignode.panes")); await p.context().close();
-    return [out.alone && out.whole && out.no && out.sent && out.kept && out.apart && out.part && out.moved && out.named && out.helper === "Sort them." && out.left && out.asked && out.steps === "https://example.com/keys noopener noreferrer tool add bank" && out.elsewhere && out.windows && out.words && out.gone, JSON.stringify(out)];
+    return [out.alone && out.whole && out.no && out.sent && out.kept && out.apart && out.part && out.moved && out.named && out.helper === "Sort them." && out.left && out.asked && out.steps === "https://example.com/keys noopener noreferrer tool add bank" && out.elsewhere && out.windows && out.fitting && out.words && out.gone, JSON.stringify(out)];
   },
   // A mod that tries every way out reaches nothing, learns nothing it was not shown, and can do nothing by itself.
   // The same tries from a page with no box do arrive, or the check could not fail.
