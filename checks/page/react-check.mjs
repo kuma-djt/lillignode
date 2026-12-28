@@ -14,7 +14,7 @@ import { createSocket } from "node:dgram";
 import { createServer as createSite } from "node:http";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join, resolve } from "node:path";
+import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { FIRST } from "../../web/src/layout.js";
 
@@ -1404,7 +1404,7 @@ const checks = {
     out.steps = await p.evaluate(() => [document.querySelector(".steps a").href, document.querySelector(".steps a").rel, document.querySelector(".run-line code").textContent].join(" ")); await leave();
     await p.locator(".pane .connect").click(); await leave(); await p.click('.foot [aria-label="Mods"]'); await mine.getByText("Connect", { exact: true }).click(); await leave();
     await p.click('.foot [aria-label="Settings"]'); await p.locator('[data-set="maker"]').getByText("Connect", { exact: true }).click(); await steps.waitFor(); await pick("A bank"); await p.getByRole("button", { name: /^Write it to/ }).click();
-    out.words = await until(async () => (await p.locator(".message textarea").evaluateAll((l) => l.map((t) => t.value).join())).includes(at("state", "feeds"))); await p.locator(".message textarea").first().fill("");
+    out.words = await until(async () => (await p.locator(".message textarea").evaluateAll((l) => l.map((t) => t.value).join())).includes(join(basename(root), "state", "feeds"))); await p.locator(".message textarea").first().fill("");
     await p.click('.foot [aria-label="Mods"]'); await mine.locator("text=Take out").click(); await mine.waitFor({ state: "detached" }); out.gone = await until(async () => await p.locator(".mod iframe").count() === 0); await p.evaluate(() => localStorage.removeItem("lillignode.panes")); await p.context().close();
     return [out.alone && out.whole && out.no && out.sent && out.kept && out.apart && out.part && out.moved && out.named && out.helper === "Sort them." && out.left && out.asked && out.steps === "https://example.com/keys noopener noreferrer tool add bank" && out.elsewhere && out.windows && out.words && out.gone, JSON.stringify(out)];
   },
