@@ -174,6 +174,8 @@ const box = lillignode.stage(place, { file: "pricing/a.html", width: 1280, on: (
 | `box.set(changes)` | tries changes on the page as it is shown, and in no file. Each has the `path` of a part and any of `words`, `colour` (its background with `fill: true`) and `does`, a list of `bigger`, `smaller`, `rounder`, `bolder` |
 | `box.remove()` | takes it away |
 
+![A mod beside an agent, with three pages the agent saved, each in a box of its own](img/0.7/project-pages.png)
+
 `on` hears what comes from the page:
 
 | It has | When |
