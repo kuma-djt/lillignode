@@ -29,6 +29,8 @@ const base64 = (file) => new Promise((done, failed) => {
   r.readAsDataURL(file);
 });
 
+// A phone on mobile data can take minutes to send the largest file there may be.
+const FILE_WAIT = 5 * 60 * 1000;
 const post = (path, body, wait = 10000) => fetch(path, { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(wait) })
   .then((r) => (r.ok ? r.json() : r.text().then((words) => ({ outcome: "refused", words }))))
   .catch(() => ({ outcome: "refused", words: NO_ANSWER }));
@@ -104,13 +106,13 @@ export function lillignode() {
     // Answers {outcome, words}: "sent", "ask" (send again with `agreed` once the person said yes) or "refused".
     send: (agent, what) => post("send", { token: now.state.typing, run: now.state.run, agent, text: "", agreed: false, ...what }),
     // Keeps a file on this computer for a message to name: {outcome, words, path}.
-    attach: (file) => base64(file).then((bytes) => post("attach", { token: now.state.typing, name: file.name, bytes }), () => ({ outcome: "refused", words: "The browser could not read it." })),
+    attach: (file) => base64(file).then((bytes) => post("attach", { token: now.state.typing, name: file.name, bytes }, FILE_WAIT), () => ({ outcome: "refused", words: "The browser could not read it." })),
     // One project, by its folder: {name, goal, instructions, files, more}, or a `problem`.
     projectPage: (folder) => (now.state.typing ? ask("project-page", { token: now.state.typing, folder, action: "open" }) : Promise.resolve({ problem: "This page may not change anything here. \"page_can_type\" is off in Lillignode's settings." })),
     // Keeps its name, what its agents are told first and, where one is given, its goal.
     describe: (folder, name, instructions, goal) => post("project-page", { token: now.state.typing, folder, action: "save", name, instructions, goal }),
     // Puts a copy of a file in its folder, never over one that is there.
-    addFile: (folder, file) => base64(file).then((bytes) => post("project-file", { token: now.state.typing, folder, name: file.name, bytes }, 60000), () => ({ outcome: "refused", words: "The browser could not read it." })),
+    addFile: (folder, file) => base64(file).then((bytes) => post("project-file", { token: now.state.typing, folder, name: file.name, bytes }, FILE_WAIT), () => ({ outcome: "refused", words: "The browser could not read it." })),
     // What an agent can call: its `skills` and tool `servers`, or a `problem`.
     about: (agent) => ask("about?agent=" + agent),
     // The projects, the saved setups, each program found here and how it is signed in, and the token to start with.
@@ -122,9 +124,17 @@ export function lillignode() {
     project: (token, name) => post("project", { token, name }, 5000),
     // Asks for a folder in the system's own dialog, on the computer Lillignode runs on: {outcome, words, folder}.
     folder: (token, from) => post("folder", { token, from }, 30 * 60 * 1000),
+    // The folders in one, for a phone: {folder, up, folders: [{name, path}], more}, or a `problem`.
+    folders: (token, from) => ask("folders", { token, from }),
     // Installing a program with its maker's own line: without `action`, where that stands; else "run", "stop" or
     // "check". Answers what it printed and its `state`, or {problem}.
     setup: (token, agent, action) => ask("setup" + (action ? "" : "?agent=" + encodeURIComponent(agent)), action && { token, agent, action }),
+    // Using this page from a phone: without `action`, where setting that up stands; else one step of it, with the
+    // name or PIN it needs. Answers the whole picture, or {problem} with no `step`.
+    phone: (token, action, value = "") => ask("phone", action && { token, action, value }),
+    // Alerts on this phone: "look" and "off" with its own address, "on" with all its browser was given. Answers
+    // {key, on} or {problem}. The computer sends a first one before it answers, so it can take a while.
+    alerts: (token, action, value) => ask("alerts", { token, action, value }, 30000),
     // One skill's text, and what can be done to it (docs/page-interface.md).
     skill: (agent, id) => ask("skill?agent=" + agent + "&id=" + id),
     skillDo: (what) => (now.state.typing ? ask("skill", { token: now.state.typing, ...what }) : Promise.resolve({ problem: "This page may not change files, so nothing was changed. \"page_can_type\" is off in Lillignode's settings." })),

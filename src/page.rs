@@ -74,7 +74,7 @@ const HEAD_WITHIN: Duration = Duration::from_secs(10);
 /// The most text one Send may carry, with what wraps it.
 const MAX_BODY: usize = 64 * 1024;
 /// The same for a file added to a message: its bytes as base64, and a little beside them.
-const MAX_FILE_BODY: usize = crate::attached::MOST_BYTES / 3 * 4 + 4096;
+pub(crate) const MAX_FILE_BODY: usize = crate::attached::MOST_BYTES / 3 * 4 + 4096;
 
 /// How long a Send waits to be told what became of it. After that its
 /// sender is told it is not known whether it was sent, and it is no longer
@@ -316,6 +316,20 @@ pub struct Ways {
     pub skills: Option<SkillDoor>,
     /// The person's mods, for the React look.
     pub mods: Option<Arc<crate::mods::Mods>>,
+    /// Setting a phone up to use this page, and the phones using it now.
+    pub phone: Option<Phoning>,
+}
+
+/// What the page asks of phone access: an action and what goes with it (a
+/// name or a PIN); what comes back is the whole picture or a refusal.
+pub type AskPhone = Arc<dyn Fn(&str, &str) -> Result<serde_json::Value, String> + Send + Sync>;
+
+/// Phone access, and whether it is on with how many phones let in now. The
+/// second is said with every state, so that a phone is never in unseen.
+#[derive(Clone)]
+pub struct Phoning {
+    pub ask: AskPhone,
+    pub visits: Arc<dyn Fn() -> (bool, usize) + Send + Sync>,
 }
 
 /// An agent's kind and folder, and what the hub asks of one of its skills.
@@ -476,6 +490,7 @@ impl From<Option<Typing>> for Ways {
             projects: None,
             about: None,
             skills: None,
+            phone: None,
             mods: None,
         }
     }
@@ -647,6 +662,12 @@ impl Served {
         format!("http://127.0.0.1:{}/{}/", self.address.port(), word_now(&self.word))
     }
 
+    /// The page's port, and the word in its address whenever that is asked for.
+    pub fn place(&self) -> crate::phone_door::PageAt {
+        let (port, word) = (self.address.port(), self.word.clone());
+        Arc::new(move || (port, word_now(&word)))
+    }
+
     /// Make a new word and answer only under it from now on: the address
     /// before stops working at once, for pages already open too. The new
     /// word is kept for the next start; returns why, if it could not be.
@@ -709,6 +730,7 @@ struct Serving {
     about: Option<About>,
     hub: bool,
     skills: Option<SkillDoor>,
+    phone: Option<Phoning>,
     mods: Option<Arc<crate::mods::Mods>>,
     /// True while a folder dialog is open: one at a time.
     choosing: AtomicBool,
@@ -831,6 +853,7 @@ pub fn serve(
         about,
         hub,
         skills,
+        phone,
         mods,
     } = ways.into();
     let sends = typing.is_some()
@@ -888,6 +911,7 @@ pub fn serve(
         about,
         hub,
         skills,
+        phone,
         mods,
         choosing: AtomicBool::new(false),
     });
@@ -930,8 +954,9 @@ struct Request {
     method: Method,
     path: String,
     query: String,
-    /// The address it was asked at: this machine's, by one of its names.
-    host: String,
+    /// What a browser has in front of the path: this machine's own address,
+    /// or the one a phone is at.
+    seen_at: String,
     /// What a `POST` carried. Empty for a `GET`.
     body: Vec<u8>,
 }
@@ -999,6 +1024,7 @@ fn read_request(
     };
     let (method, target) = (method.to_string(), target.to_string());
     let (mut host, mut origin, mut site, mut kind, mut length) = (None, None, None, None, None);
+    let mut seen_at = None;
     loop {
         let mut line = String::new();
         match next_line(&mut line) {
@@ -1021,6 +1047,7 @@ fn read_request(
             "sec-fetch-site" => once(&mut site)?,
             "content-type" => once(&mut kind)?,
             "content-length" => once(&mut length)?,
+            name if name.eq_ignore_ascii_case(crate::phone_door::SEEN_AT) => once(&mut seen_at)?,
             // A body sent in pieces is not read: its length must be said.
             "transfer-encoding" => return Err(bad("The request could not be read.")),
             _ => {}
@@ -1114,7 +1141,8 @@ fn read_request(
         (status, _) if has_word || status.starts_with("403") => refusal,
         _ => ("404 Not Found", NOTHING.to_string()),
     })?;
-    Ok(Request { method, path: path.to_string(), query: query.to_string(), host, body })
+    let seen_at = seen_at.unwrap_or_else(|| format!("http://{host}"));
+    Ok(Request { method, path: path.to_string(), query: query.to_string(), seen_at, body })
 }
 
 /// The value of `name` in a query such as `after=3&agent=2`, as a number.
@@ -1184,7 +1212,7 @@ fn refuse(stream: &TcpStream, status: &str, why: &str) -> std::io::Result<()> {
 /// Closed with bytes still unread, the connection is reset, and the asker
 /// can lose the answer already written. So: say nothing more, then read
 /// and drop what is left, at most a little and for at most a moment.
-fn close_unread(mut stream: &TcpStream) {
+pub(crate) fn close_unread(mut stream: &TcpStream) {
     const MOST: usize = 4 * MAX_BODY;
     let _ = stream.shutdown(std::net::Shutdown::Write);
     let _ = stream.set_read_timeout(Some(Duration::from_millis(500)));
@@ -1209,7 +1237,7 @@ const NOTHING: &str =
 
 /// True when `given` is `wanted`, compared so that how long it takes says
 /// nothing about how much of it was right.
-fn same(given: &str, wanted: &str) -> bool {
+pub(crate) fn same(given: &str, wanted: &str) -> bool {
     given.len() == wanted.len() && given.bytes().zip(wanted.bytes()).fold(0u8, |d, (a, b)| d | (a ^ b)) == 0
 }
 
@@ -1241,7 +1269,7 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
         }
         // So are the pages of a project that a mod may show.
         if mods.shows_under(given) {
-            return match mods.page(given, id, &format!("http://{}/{given}/", request.host)) {
+            return match mods.page(given, id, &format!("{}/{given}/", request.seen_at)) {
                 Some(file) => send_shown(stream, &file),
                 None => refuse(stream, "404 Not Found", "There is no such page."),
             };
@@ -1264,6 +1292,9 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
         {
             return take_folder_asked(stream, &request.body, choose, &serving.choosing, token);
         }
+        if let (Some(token), Some("folders"), Some(_)) = (token, rest, &serving.starting) {
+            return take_folders_asked(stream, &request.body, token);
+        }
         if let (Some(token), Some("project"), Some(_), Some(projects)) =
             (token, rest, &serving.starting, &serving.projects)
         {
@@ -1273,6 +1304,12 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
             (token, rest, &serving.starting, &serving.setup)
         {
             return take_set_up(stream, &request.body, setup, token);
+        }
+        if let (Some(token), Some("phone"), Some(phone)) = (token, rest, &serving.phone) {
+            return take_phone(stream, &request.body, phone, token, "");
+        }
+        if let (Some(token), Some("alerts"), Some(phone)) = (token, rest, &serving.phone) {
+            return take_phone(stream, &request.body, phone, token, "alerts ");
         }
         if let (Some(token), Some("signin"), Some(signing_in)) = (token, rest, &serving.signing_in) {
             return take_sign_in(stream, &request.body, signing_in, token);
@@ -1392,14 +1429,7 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
                 }
             }
             let tokens = serving.tokens(token);
-            state_once(
-                stream,
-                latest.map(|(_, published)| published),
-                agent,
-                &request.query,
-                tokens,
-                serving.notify,
-            )
+            state_once(stream, latest.map(|(_, published)| published), agent, &request.query, tokens, serving)
         }
         "stream" => stream_states(stream, serving, &word, &request.query),
         // An agent's About page: what it can call and the files it reads, read only.
@@ -1460,6 +1490,13 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
                 Err(why) => refuse(stream, "404 Not Found", &why),
             }
         }
+        // Phone access: where setting it up stands. Read only; acting is a POST.
+        "phone" if serving.phone.is_some() => {
+            match (serving.phone.as_ref().expect("checked").ask)("status", "") {
+                Ok(v) => send(stream, "200 OK", "application/json", &v.to_string()),
+                Err(why) => refuse(stream, "404 Not Found", &why),
+            }
+        }
         // The saved teams, read again at each request, and, where the
         // settings allow starting one from here, the token a start carries.
         "teams" => {
@@ -1490,6 +1527,7 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
             shown["starting"] = json!(serving.starting.as_ref().and(token));
             shown["turning_off"] = json!(serving.turning_off.as_ref().and(token));
             shown["signing_in"] = json!(serving.signing_in.as_ref().and(token));
+            shown["phone"] = json!(serving.phone.as_ref().and(token));
             shown["connector"] = json!(serving.connector);
             // Lillignode's own connector tools, listed once on the ? page.
             shown["connector_tools"] = if serving.connector {
@@ -1741,7 +1779,7 @@ fn take_project_asked(
     send(stream, "200 OK", "application/json", &projects(Some(&name)).to_string())
 }
 
-/// What the page's Browse sends: its token, and the folder to open at.
+/// What the page's Browse sends: its token, and the folder to look in.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct FolderBody {
@@ -1783,6 +1821,27 @@ fn take_folder_asked(
         }
     };
     send(stream, "200 OK", "application/json", &body.to_string())
+}
+
+/// The folders in one, by name: for a phone, which cannot see the system's
+/// folder dialog. Reads names, and changes nothing.
+fn take_folders_asked(stream: &TcpStream, body: &[u8], token: &str) -> std::io::Result<()> {
+    let Ok(sent) = serde_json::from_slice::<FolderBody>(body) else {
+        return refuse(stream, "400 Bad Request", "The request could not be read.");
+    };
+    if !same(&sent.token, token) {
+        return refuse(stream, "403 Forbidden", STALE);
+    }
+    let answer = match crate::projects::inside(&sent.from) {
+        Ok(found) => json!({
+            "folder": found.folder.display().to_string(),
+            "up": found.up.map(|up| up.display().to_string()),
+            "folders": found.folders.iter().map(|n| json!({ "name": n, "path": found.folder.join(n).display().to_string() })).collect::<Vec<_>>(),
+            "more": found.more,
+        }),
+        Err(why) => json!({ "problem": why }),
+    };
+    send(stream, "200 OK", "application/json", &answer.to_string())
 }
 
 /// Something done to a saved setup from the page: `save` the crew of the
@@ -1897,6 +1956,37 @@ fn take_set_up(stream: &TcpStream, body: &[u8], setup: &SettingUp, token: &str) 
     match setup(&sent.agent, &sent.action) {
         Ok(v) => send(stream, "200 OK", "application/json", &v.to_string()),
         Err(why) => refuse(stream, "400 Bad Request", &why),
+    }
+}
+
+/// What the page sends for phone access, and nothing else.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct PhoneBody {
+    token: String,
+    action: String,
+    #[serde(default)]
+    value: String,
+}
+
+/// `about` goes before the action, so that a phone, which may ask about its
+/// own alerts, reaches nothing else of phone access that way.
+fn take_phone(
+    stream: &TcpStream,
+    body: &[u8],
+    phone: &Phoning,
+    token: &str,
+    about: &str,
+) -> std::io::Result<()> {
+    let Ok(sent) = serde_json::from_slice::<PhoneBody>(body) else {
+        return refuse(stream, "400 Bad Request", "The request could not be read.");
+    };
+    if !same(&sent.token, token) {
+        return refuse(stream, "403 Forbidden", STALE);
+    }
+    match (phone.ask)(&format!("{about}{}", sent.action), &sent.value) {
+        Ok(v) => send(stream, "200 OK", "application/json", &v.to_string()),
+        Err(why) => refuse(stream, "409 Conflict", &why),
     }
 }
 
@@ -2249,7 +2339,7 @@ fn state_once(
     agent: Option<u64>,
     query: &str,
     tokens: Tokens,
-    notify: bool,
+    serving: &Serving,
 ) -> std::io::Result<()> {
     {
         match published {
@@ -2257,7 +2347,7 @@ fn state_once(
                 let after = after_in(query, &published);
                 let body = json!({
                     "at": millis(published.state.taken_at),
-                    "state": state_json(&published, agent, after, tokens, notify),
+                    "state": state_json(&published, agent, after, tokens, serving),
                 });
                 send(stream, "200 OK", "application/json", &body.to_string())
             }
@@ -2302,7 +2392,7 @@ fn stream_states(mut stream: &TcpStream, serving: &Serving, word: &str, query: &
                 count = newer;
                 let at = millis(published.state.taken_at);
                 let from = after.unwrap_or_else(|| after_in(query, &published));
-                let mut state = state_json(&published, agent, from, tokens, serving.notify);
+                let mut state = state_json(&published, agent, from, tokens, serving);
                 waiting =
                     hold_history(&mut state, &mut history_sent, Instant::now()).then(|| published.clone());
                 after = Some(from.max(published.state.as_of));
@@ -2341,7 +2431,13 @@ fn millis(time: SystemTime) -> u64 {
 /// The state as the page reads it: every agent, the screen of `agent`, and
 /// the events numbered after `after`. Where the page may type, or act on
 /// a card, the token what it sends must carry.
-fn state_json(published: &Published, agent: Option<u64>, after: u64, tokens: Tokens, notify: bool) -> Value {
+fn state_json(
+    published: &Published,
+    agent: Option<u64>,
+    after: u64,
+    tokens: Tokens,
+    serving: &Serving,
+) -> Value {
     let state = &published.state;
     let agents: Vec<Value> = state.agents.iter().map(|a| agent_json(a, state.front == Some(a.key))).collect();
     let screen = published
@@ -2380,7 +2476,9 @@ fn state_json(published: &Published, agent: Option<u64>, after: u64, tokens: Tok
         "helper": state.helper.as_ref().map(|(name, stopped)| json!({ "name": name, "stopped": stopped })),
         // The page may offer its reader a notification when an agent comes
         // to need them: only where the settings say so.
-        "notify": notify,
+        "notify": serving.notify,
+        // Whether phones are let in, and how many are in now.
+        "phone": serving.phone.as_ref().map(|phone| (phone.visits)()).map(|(on, visits)| json!({ "on": on, "visits": visits })),
         "taken_at": millis(state.taken_at),
         // The hand-offs, where the settings allow them, with the token their
         // buttons must carry.
@@ -3529,6 +3627,20 @@ mod tests {
         assert_eq!(said["outcome"], "refused");
         assert_eq!(said["type_instead"], true, "{said}");
         assert!(said["words"].as_str().unwrap().contains("could not be shown"), "{said}");
+        // The folders in one, for a phone: with the token only.
+        let path = format!("/{word}/folders");
+        let ask = |token: &str| {
+            post_to(
+                at,
+                &path,
+                &own(at),
+                &json!({ "token": token, "from": env!("CARGO_MANIFEST_DIR") }).to_string(),
+            )
+        };
+        assert!(ask("nope").starts_with("HTTP/1.1 403"));
+        let said: Value = serde_json::from_str(ask(&token).split("\r\n\r\n").nth(1).unwrap()).unwrap();
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src").display().to_string();
+        assert!(said["folders"].as_array().unwrap().iter().any(|f| f["path"] == src), "{said}");
         // A page that may not start crews has no Browse at all.
         let (_p, reader) = channel();
         let choose: ChooseFolder = Arc::new(|_| Ok(None));
@@ -3889,6 +4001,7 @@ mod tests {
                 projects: None,
                 about: None,
                 skills: None,
+                phone: None,
                 hub: false,
             },
         )
@@ -4086,6 +4199,7 @@ mod tests {
             projects: None,
             about: None,
             skills: None,
+            phone: None,
             hub: false,
         };
         let served = serve(reader, 0, None, ways).unwrap();
@@ -4104,6 +4218,10 @@ mod tests {
         );
         assert!(got.contains(&format!("connect-src http://127.0.0.1:{}/{word}/;", at.port())), "{got}");
         assert!(!got.contains("Cross-Origin-Resource-Policy") && !got.contains(at.word));
+        // On a phone the page is at another address, and may reach its own folder there.
+        let far = asked("GET", &page, "Lillignode-Seen-At: https://my-computer.tail1.ts.net\r\n");
+        assert!(far.contains(&format!("connect-src https://my-computer.tail1.ts.net/{word}/;")), "{far}");
+        assert!(!far.contains("127.0.0.1"), "{far}");
         // Nobody else asks for it, and nothing is sent to it.
         let site = "Origin: https://evil.example\r\nSec-Fetch-Site: cross-site\r\n";
         assert!(asked("GET", &page, site).starts_with("HTTP/1.1 403"));
@@ -4164,6 +4282,7 @@ mod tests {
                         projects: None,
                         about: None,
                         skills: None,
+                        phone: None,
                         hub: false,
                     },
                 )

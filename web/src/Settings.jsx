@@ -1,5 +1,7 @@
 import { memo, useState } from "react";
+import { Alerts } from "./Alerts.jsx";
 import { ModSettings, Reading } from "./ModSettings.jsx";
+import { ON_A_PHONE } from "./Phone.jsx";
 import { canNotify, notifying, setNotify } from "./notify.js";
 import { Drawn, SIGN, stateOf, WORD } from "./signs.jsx";
 import { Toggle } from "./Skill.jsx";
@@ -10,7 +12,7 @@ const ORDER = ["need", "work", "done", "idle", "stop", "unknown", "start", "exit
 
 // What holds for the whole of Lillignode: where things stand, what the browser and the page may do, what the signs
 // mean, and turning it off.
-export const Settings = memo(({ source, state, lost, close, off, top, lift, locked, lock, mods, at, guide, connect }) => {
+export const Settings = memo(({ source, state, lost, close, off, sides, mods, at, guide, connect }) => {
   const [reads, setReads] = useState(guide ? at : null), [came, setCame] = useState(at);
   const [teams, read] = useTeams(source);
   const [tells, setTells] = useState(notifying), [trusts, setTrusts] = useState(""), [scene, setScene] = useState(workshopOn);
@@ -29,14 +31,14 @@ export const Settings = memo(({ source, state, lost, close, off, top, lift, lock
         {lost && <p className="note">Lillignode does not answer, so nothing here can be changed.</p>}
         <section>
           <h2>Layout</h2>
-          <div className="choice"><b>Agents along the top</b><Toggle name="Agents along the top" on={!!top} press={lift} /></div>
-          <div className="choice"><b>Lock the layout</b><Toggle name="Lock the layout" on={!!locked} press={lock} /></div>
+          {sides && <><div className="choice"><b>Agents along the top</b><Toggle name="Agents along the top" on={!!sides.top} press={sides.lift} /></div>
+            <div className="choice"><b>Lock the layout</b><Toggle name="Lock the layout" on={!!sides.locked} press={sides.lock} /></div></>}
           <div className="choice"><b>The workshop on Home</b><Toggle name="The workshop on Home" on={scene} press={() => { setWorkshop(!scene); setScene(!scene); }} /></div>
         </section>
         <ModSettings mods={mods} at={came} read={setReads} connect={connect} />
         <section>
           <h2>What it may do</h2>
-          {canNotify && <div className="choice"><div><b>Notify me when I'm needed</b>{tells && Notification.permission === "denied" && <p className="quiet">Your browser blocks this page's notifications. Its site settings allow them.</p>}</div>
+          {ON_A_PHONE ? teams && <Alerts source={source} token={teams.phone} /> : canNotify && <div className="choice"><div><b>Notify me when I'm needed</b>{tells && Notification.permission === "denied" && <p className="quiet">Your browser blocks this page's notifications. Its site settings allow them.</p>}</div>
             <Toggle name="Notify me when I'm needed" on={tells} press={() => setNotify(!tells).then(() => setTells(!tells))} /></div>}
           {teams && teams.starting && <div className="choice"><div><b>Trust new empty folders for Claude Code</b><p className="quiet" role="status">{trusts || "Only folders Lillignode makes itself."}</p></div>
             <Toggle name="Trust new empty folders for Claude Code" on={!!teams.trust_new_folders} press={trust} /></div>}
@@ -57,8 +59,8 @@ function Off({ source, agents, token, off }) {
   const turn = async () => { setAsked(false); setSaid(await off(token)); };
   return (
     <>
-      <div className="choice"><div><b>Turn off Lillignode</b><p className="quiet">{n ? (n === 1 ? "Its 1 agent stops" : `All ${n} agents stop`) + ", in every project." : "No agent is running."} Your files stay as they are.</p></div>
-        {!asked && <button type="button" className="btn sec" disabled={!token} onClick={() => setAsked(true)}>Turn off</button>}</div>
+      <div className="choice"><div><b>Turn off Lillignode</b><p className="quiet">{ON_A_PHONE ? "This is done at the computer, not from a phone." : (n ? (n === 1 ? "Its 1 agent stops" : `All ${n} agents stop`) + ", in every project." : "No agent is running.") + " Your files stay as they are."}</p></div>
+        {!asked && !ON_A_PHONE && <button type="button" className="btn sec" disabled={!token} onClick={() => setAsked(true)}>Turn off</button>}</div>
       {asked && <div role="alert">
         {busy.length > 0 && <p>Still at work or waiting for you: {busy.map((a) => a.name).join(", ")}.</p>}
         <p className="quiet">To start it again, run lillignode in a terminal. Your agents reopen then.</p>

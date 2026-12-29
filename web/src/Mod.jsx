@@ -138,7 +138,7 @@ function Frame({ src, shown, tell, hidden, name, pages }) {
 }
 
 // A mod's pane. A draft's next version comes in behind the one shown and takes its place once it works.
-export const Mod = memo(({ mod, box, state, cards, plan, feeds, look, handle, tools, does, heard, allow, front, part }) => {
+export const Mod = memo(({ mod, box, state, cards, plan, feeds, look, handle, back, tools, does, heard, allow, front, part }) => {
   const [shows, setShows] = useState(mod.check), [asks, setAsks] = useState(null), [said, setSaid] = useState(""), [helper, setHelper] = useState(null);
   const took = useRef(0);
   const pages = pagesFor(mod, feeds, front);
@@ -211,7 +211,7 @@ export const Mod = memo(({ mod, box, state, cards, plan, feeds, look, handle, to
   return (
     <>
       <header>
-        <Grip handle={handle} label={"Move " + mod.name} />
+        <Grip handle={handle} label={"Move " + mod.name} back={back} />
         <h1>{mod.name}</h1>
         <span className="quiet where">{mod.draft ? "Draft" : "Mod"}</span>
         <span className="tools">{mod.connect.length > 0 && !part && <button type="button" className="btn sec connect" onClick={() => does.connect(mod)}>Connect</button>}{tools}</span>

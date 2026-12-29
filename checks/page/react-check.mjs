@@ -8,17 +8,20 @@
 // Chrome that is on this computer. HOLD=1 leaves it running and prints the address.
 // FRESH=<a copy of this repository> takes the page's files from there, not from the program: for trying a change quickly.
 import { execFile, execFileSync, spawn } from "node:child_process";
+import { createDecipheriv, createECDH, createPublicKey, hkdfSync, randomBytes, verify } from "node:crypto";
+import { once } from "node:events";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { createSocket } from "node:dgram";
-import { createServer as createSite } from "node:http";
-import { createServer } from "node:net";
+import { createServer as web, request } from "node:http";
+import { createServer as secure } from "node:https";
+import { connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { FIRST } from "../../web/src/layout.js";
 
-const { chromium } = process.env.CHROME ? createRequire(new URL("../../web/", import.meta.url))("playwright-core") : createRequire(import.meta.url)("playwright");
+const { chromium, devices } = process.env.CHROME ? createRequire(new URL("../../web/", import.meta.url))("playwright-core") : createRequire(import.meta.url)("playwright");
 const EXT = process.platform === "win32" ? ".exe" : "";
 const repo = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const source = process.env.FRESH;
@@ -48,6 +51,10 @@ writeFileSync(at("state", "workspace.json"), JSON.stringify({ version: 1, focuse
   agent("reader", "docs", ["echo"], { kind: "codex" }),
 ] }));
 writeFileSync(at("state", "teams.json"), JSON.stringify({ teams: [{ name: "Pair", agents: [["first", "echo"], ["second", "claude-trust"]].map(([n, mode]) => agent(n, "work", [mode])) }] }));
+// A stand-in for Tailscale, on PATH like the real one. What is so of it is in the file beside it.
+copyFileSync(join(built, "examples", "tailscale_standin" + EXT), at("bin", "tailscale" + EXT));
+const tailscale = (so) => writeFileSync(at("bin", "tailscale.json"), JSON.stringify({ name: "desktop-1a2b3c", person: "me@example.com", ...so }));
+tailscale({ state: "NeedsLogin" });
 // Claude Code is signed in on this computer. Codex is not, until its own sign-in is let through.
 writeFileSync(at("bin", "claude.sign-in"), '{"loggedIn": true, "authMethod": "claude.ai"}');
 writeFileSync(at("bin", "codex.sign-in"), "Not logged in");
@@ -58,21 +65,45 @@ for (const [d, name] of [["docs/.agents/skills/rules", "page-rules"], [own + "/s
 writeFileSync(at(own, "config.toml"), `[[skills.config]]\nname = "asleep"\nenabled = false\n\n[mcp_servers.issues]\ncommand = "none"\n`);
 // A list of mods to get, as the real one is laid out, with one mod in it.
 const asked = [];
-const shelf = createSite((q, r) => { asked.push(q.url); const file = SHELF[q.url]; r.writeHead(file ? 200 : 404).end(file); });
+const shelf = web((q, r) => { asked.push(q.url); const file = SHELF[q.url]; r.writeHead(file ? 200 : 404).end(file); });
 const SHELF = {
   "/index.json": JSON.stringify({ mods: [{ id: "tally", name: "Tally", about: "Counts your agents.", version: "1.0.0", files: ["mod.json", "mod.js"] }, { id: "../out", name: "Bad", files: ["mod.json"] }] }),
   "/mods/tally/mod.json": JSON.stringify({ name: "Tally", about: "Counts your agents.", version: "1.0.0", reads: ["agents"] }),
   "/mods/tally/mod.js": 'lillignode.on(({ agents }) => { document.getElementById("mod").textContent = "Tally " + agents.length; });',
 };
 await new Promise((done) => { shelf.listen(0, "127.0.0.1", done); });
+// Apple's part in alerts, and a phone's: what comes is unlocked with the phone's keys, by node's own cryptography.
+const alerts = [], theirs = createECDH("prime256v1"), secret = randomBytes(16), device = { takes: 201, key: "" };
+const FAR = { endpoint: "https://web.push.apple.com/a-made-up-phone", keys: { p256dh: theirs.generateKeys("base64url"), auth: secret.toString("base64url") } };
+const unlock = (body) => {
+  const salt = body.subarray(0, 16), sender = body.subarray(21, 21 + body[20]), sealed = body.subarray(21 + body[20]);
+  const from = (salt, of, what, size) => Buffer.from(hkdfSync("sha256", of, salt, Buffer.concat(what.map((x) => Buffer.from(x))), size));
+  const of = from(secret, theirs.computeSecret(sender), ["WebPush: info\0", theirs.getPublicKey(), sender], 32);
+  const open = createDecipheriv("aes-128-gcm", from(salt, of, ["Content-Encoding: aes128gcm\0"], 16), from(salt, of, ["Content-Encoding: nonce\0"], 12)).setAuthTag(sealed.subarray(-16));
+  const text = Buffer.concat([open.update(sealed.subarray(0, -16)), open.final()]);
+  return JSON.parse(text.subarray(0, text.lastIndexOf(2)));
+};
+// Signed with the key the phone was given for this computer, for Apple, and naming nobody.
+const signedBy = (header) => {
+  const [, head, says, mark, k] = /^vapid t=([^.]+)\.([^.]+)\.([^,]+), k=(.+)$/.exec(header), point = Buffer.from(k, "base64url"), claims = JSON.parse(Buffer.from(says, "base64url"));
+  const key = createPublicKey({ format: "jwk", key: { kty: "EC", crv: "P-256", x: point.subarray(1, 33).toString("base64url"), y: point.subarray(33).toString("base64url") } });
+  return k === device.key && claims.aud === "https://web.push.apple.com" && !claims.sub.includes("@") && verify("sha256", Buffer.from(`${head}.${says}`), { key, dsaEncoding: "ieee-p1363" }, Buffer.from(mark, "base64url"));
+};
+const apple = web(async (q, r) => {
+  const parts = []; for await (const part of q) parts.push(part);
+  if (device.takes === 201) alerts.push({ ...unlock(Buffer.concat(parts)).notification, to: q.url, by: q.headers.authorization });
+  r.writeHead(device.takes).end(); apple.emit("came");
+});
+await new Promise((done) => { apple.listen(0, "127.0.0.1", done); });
 // The agents' real programs are left off PATH, and their settings folder is a throwaway one.
-const env = { ...process.env, CLAUDE_CONFIG_DIR: at("claude"), LILLIGNODE_MOD_SHELF: `http://127.0.0.1:${shelf.address().port}/`, LILLIGNODE_REPOSITORIES: pathToFileURL(at("theirs")).href + "/", PATH: ["/usr/bin", "/bin", ...(EXT ? process.env.PATH.split(delimiter) : [])].join(delimiter) };
+const env = { ...process.env, CLAUDE_CONFIG_DIR: at("claude"), LILLIGNODE_ALERTS_AT: `http://127.0.0.1:${apple.address().port}`, LILLIGNODE_MOD_SHELF: `http://127.0.0.1:${shelf.address().port}/`, LILLIGNODE_REPOSITORIES: pathToFileURL(at("theirs")).href + "/", PATH: [at("bin"), "/usr/bin", "/bin", ...(EXT ? process.env.PATH.split(delimiter) : [])].join(delimiter) };
 const holder = spawn(join(built, "examples", "page_hold" + EXT), [at("bin", "lillignode" + EXT), root], { env, stdio: ["pipe", "pipe", "inherit"] });
 let printed = "";
 holder.stdout.on("data", (d) => { printed += d; });
 const ended = new Promise((done) => holder.on("exit", done));
 const url = await (async () => { for (let i = 0; i < 200; i++) { const m = printed.match(/READY (\S+)/); if (m) return m[1]; await sleep(100); } })();
-const browser = await chromium.launch(process.env.CHROME ? { channel: "chrome" } : {});
+const launch = (how) => chromium.launch({ ...(process.env.CHROME && { channel: "chrome" }), ...how });
+const browser = await launch();
 async function finish(code) {
   await browser.close();
   holder.stdin.end();
@@ -91,8 +122,10 @@ const errors = [];
 const remade = [];
 let during = "the first page"; // the check that is running, said with each error
 let latest; // the page opened last, for the picture of a check that failed
-async function open(size = { width: 1280, height: 800 }, before, scale = 2, { first, ...more } = {}) {
-  const context = await browser.newContext({ viewport: size, deviceScaleFactor: scale, ...more });
+const open = (size = { width: 1280, height: 800 }, before, scale = 2, { first, ...more } = {}) => openIn({ viewport: size, deviceScaleFactor: scale, ...more }, before, first);
+const openOn = (device) => openIn(devices[device]);
+async function openIn(as, before, first) {
+  const context = await browser.newContext(as);
   const page = await context.newPage();
   const once = new Set();
   page.on("console", (m) => {
@@ -170,7 +203,64 @@ const raise = (seat, card) => tellAs(seat, "raise_card", card);
 const propose = (seat, agents) => tellAs(seat, "propose_agents", { agents, why: "Two hands are quicker." });
 // Closes the plan, or opens it again. The checks of the agents' own panes run without it.
 const plan = async (page) => { const shut = page.locator('[aria-label="Close the plan"]'); await (await shut.count() ? shut : planButton(page)).click(); await settled(page); };
+// Codex says it is signed in, or not, and Lillignode has heard it.
+async function codexIs(p, words) {
+  writeFileSync(at("bin", "codex.sign-in"), words);
+  await until(() => p.evaluate((out) => fetch("teams?again=1").then((r) => r.json()).then((t) => (t.agents.find((k) => k.name === "Codex").sign_in === "not signed in") === out), words === "Not logged in"));
+}
+
+// A phone's browser, and the secure address in front of `door`: what Tailscale does there is done here, with a certificate made for this run.
+async function byPhone(door) {
+  const host = "my-computer.tail1.ts.net", [key, cert] = [at("key.pem"), at("cert.pem")];
+  execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=" + host, "-keyout", key, "-out", cert], { stdio: "ignore" });
+  const front = secure({ key: readFileSync(key), cert: readFileSync(cert) }, (asked, answer) => {
+    const on = request(door + asked.url, { method: asked.method, headers: { ...asked.headers, "tailscale-user-login": "me@example.com" } }, (said) => { answer.writeHead(said.statusCode, said.headers); said.on("error", () => answer.destroy()); said.pipe(answer); });
+    on.on("error", () => (answer.headersSent ? answer.destroy() : answer.writeHead(502).end())); asked.pipe(on); answer.on("close", () => on.destroy());
+  });
+  await new Promise((done) => front.listen(0, "127.0.0.1", done));
+  // The name leads here whatever the browser is after, so nothing of this leaves the computer.
+  const way = web().on("connect", (_, from) => { const to = connect(front.address().port, "127.0.0.1", () => { from.write("HTTP/1.1 200 OK\r\n\r\n"); from.pipe(to).pipe(from); }); to.on("error", () => from.destroy()); from.on("error", () => to.destroy()); });
+  await new Promise((done) => way.listen(0, "127.0.0.1", done));
+  // Full Chrome draws a closed frame too small when it plays a phone: a page of nothing else shows that too.
+  const phone = await launch({ proxy: { server: "http://127.0.0.1:" + way.address().port }, args: ["--disable-features=IsolateSandboxedIframes"] });
+  const page = await (await phone.newContext({ ...devices["iPhone 13"], ignoreHTTPSErrors: true })).newPage();
+  // Opened from the Home Screen of an iPhone, which asks Apple for an address for alerts. No other browser can.
+  await page.addInitScript((far) => {
+    const kept = () => localStorage.getItem("fake-key") && { ...far, toJSON: () => far, unsubscribe: async () => localStorage.removeItem("fake-key") };
+    navigator.standalone = true;
+    window.pushManager = { getSubscription: async () => kept(), subscribe: async ({ applicationServerKey }) => { localStorage.setItem("fake-key", applicationServerKey); return kept(); } };
+  }, FAR);
+  page.setDefaultTimeout(15000); await page.goto("https://" + host + "/");
+  return { page, close: async () => { await phone.close(); front.closeAllConnections(); front.close(); way.close(); } };
+}
+// Puts a mod on the computer that counts its agents, and turns it on from the open Mods.
+const putMod = (id) => {
+  const folder = at("state", "mods", ...id.split("/")); mkdirSync(folder, { recursive: true });
+  writeFileSync(join(folder, "mod.json"), JSON.stringify({ name: "Pocket", about: "Counts your agents.", reads: ["agents"] }));
+  writeFileSync(join(folder, "mod.js"), 'lillignode.on(({ agents }) => { document.getElementById("mod").textContent = "Pocket " + agents.length; });');
+};
+async function modOn(page, id) {
+  const mine = page.locator(`[data-mod="${id}"]`); await mine.locator("[role=switch]").click(); await mine.getByRole("button", { name: "Turn it on" }).click(); await mine.locator('[aria-checked="true"]').waitFor();
+  return mine;
+}
+const drawnBy = (page) => page.frameLocator(".mod iframe").locator("#mod").filter({ hasText: /^Pocket \d+$/ }).waitFor({ timeout: 8000 }).then(() => true, () => false);
 const shot = (page, name) => page.screenshot({ path: join(pictures, name + ".png") });
+// Home's pictures, every one of them there.
+const drawn = (page) => page.waitForFunction(() => { const all = [...document.querySelectorAll(".stage img")]; return all.length && all.every((i) => i.complete && i.naturalWidth); });
+async function goHome(page) {
+  await page.click('.rail [aria-label="Home"], .tabs button:nth-child(2)'); if (await page.locator(".tabs").count()) await page.getByRole("button", { name: "New project" }).click();
+  await drawn(page); await settled(page);
+}
+// What a thumb would miss: every button in view under 44 pixels high or wide. And how far anything reaches past the screen, or past what holds it.
+const thumbs = (page) => page.evaluate(() => [...document.querySelectorAll("button, summary, a.btn, input:not([type=checkbox], [type=radio]), .radios label, textarea, select")].filter((e) => e.checkVisibility() && !e.closest("[inert], .sr")).map((e) => {
+  // A switch takes a press around what is drawn of it too.
+  const r = e.getBoundingClientRect(), a = getComputedStyle(e, "::after"), more = a.position === "absolute" ? [parseFloat(a.left), parseFloat(a.top)] : [0, 0];
+  return [e, Math.round(r.width - 2 * more[0]), Math.round(r.height - 2 * more[1])];
+}).filter(([, w, h]) => w && h && (h < 44 || w < 44)).map(([e, w, h]) => `${e.getAttribute("aria-label") || e.textContent || e.tagName} ${w}x${h}, `).join(""));
+const wide = (page) => page.evaluate(() => {
+  // How far a button's words go into the room it keeps at its right edge.
+  const words = (e) => { const all = document.createRange(); all.selectNodeContents(e); return all.getBoundingClientRect().right - e.getBoundingClientRect().right + parseFloat(getComputedStyle(e).paddingRight); };
+  const within = (e) => (e ? Math.min(e.getBoundingClientRect().right, within(e.matches(".sheet") ? e.closest(".home") : e.parentElement)) : innerWidth); return [document.documentElement, ...document.querySelectorAll("main .btn, main .switch, main h1, main p")].filter((e) => e.checkVisibility() && !e.closest(".kind-tabs, .sr")).map((e) => [e, Math.round(e === document.documentElement ? e.scrollWidth - innerWidth : Math.max(e.getBoundingClientRect().right - within(e.parentElement), e.matches(".btn") ? words(e) : 0))]).filter(([, by]) => by > 0).map(([e, by]) => `${e.textContent.slice(0, 40)} by ${by}, `).join(""); });
 const near = (a, b, by = 2) => Math.abs(a - b) <= by;
 // Takes the pane by its header and moves it over a point of the work area, given as parts of it.
 async function carry(page, across, down, steps = 12) {
@@ -184,7 +274,7 @@ let page;
 // them to arrive: {S, PEER, ways, hits, close}. A page of `S` at /free/<n> tries the one numbered `n` with no box
 // around it, and /files/ gives `files`. `after` resolves once the slowest way, tried now with no box, has arrived.
 async function waysOut(files = {}) {
-  const hits = new Set(), spy = createSite((q, r) => { const way = q.url.slice(1); if (way.startsWith("free/")) return r.writeHead(200, { "Content-Type": "text/html" }).end(`<body><script>${tries(way.slice(5))}</script>`); const file = files[way.replace("files/", "")]; if (file) return r.writeHead(200, { "Content-Type": file[0] }).end(file[1]); if (way !== "favicon.ico") hits.add(way.split("?")[0]); return r.end(); }); // a full Chrome asks for that itself, for the pages opened here with no box
+  const hits = new Set(), spy = web((q, r) => { const way = q.url.slice(1); if (way.startsWith("free/")) return r.writeHead(200, { "Content-Type": "text/html" }).end(`<body><script>${tries(way.slice(5))}</script>`); const file = files[way.replace("files/", "")]; if (file) return r.writeHead(200, { "Content-Type": file[0] }).end(file[1]); if (way !== "favicon.ico") hits.add(way.split("?")[0]); return r.end(); }); // a full Chrome asks for that itself, for the pages opened here with no box
   spy.on("upgrade", (q, s) => { hits.add(q.url.slice(1)); s.destroy(); });
   await new Promise((done) => { spy.listen(0, "127.0.0.1", done); });
   const calls = createSocket("udp4"); calls.on("message", () => hits.add("peer")); await new Promise((done) => { calls.bind(0, "127.0.0.1", done); });
@@ -328,13 +418,13 @@ const checks = {
   },
   // An agent whose program is not signed in says so, with the way to sign in, until it is. One that is says nothing.
   async signin() {
-    const p = await open(), out = p.locator('.ask[aria-label="Codex is not signed in"]'), codex = (words) => writeFileSync(at("bin", "codex.sign-in"), words);
+    const p = await open(), out = p.locator('.ask[aria-label="Codex is not signed in"]');
     await ready(p); await row(p, "writer").click(); await settled(p); const other = await out.count();
     await row(p, "reader").click(); await out.waitFor({ timeout: 8000 }); await settled(p); await shot(p, "not-signed-in");
     const ways = await out.locator("button").allInnerTexts();
-    codex("Logged in using ChatGPT"); await out.waitFor({ state: "detached", timeout: 20000 });
+    await codexIs(p, "Logged in using ChatGPT"); await out.waitFor({ state: "detached", timeout: 20000 });
     const said = await p.locator(".pane.front").getByText("Codex is signed in.").count();
-    codex("Not logged in"); await until(() => p.evaluate(() => fetch("teams?again=1").then((r) => r.json()).then((t) => t.agents.find((k) => k.name === "Codex").sign_in === "not signed in"))); await p.context().close();
+    await codexIs(p, "Not logged in"); await p.context().close();
     return [other === 0 && ways.includes("Sign in") && said === 1, JSON.stringify({ other, ways, said })];
   },
   async message() {
@@ -346,8 +436,15 @@ const checks = {
     const kept = await page.inputValue(".message textarea");
     await page.fill(".message textarea", "hello from the page"); await page.keyboard.press("Enter");
     await page.waitForFunction(() => document.querySelector(".screen pre").textContent.includes("hello from the page"), null, { timeout: 8000 });
-    const said = await page.locator(".said").innerText();
-    return [/\w/.test(said) && other === "" && kept === "half a thought" && await page.inputValue(".message textarea") === "", "its words stay with their agent, and reach it; then the page says: " + said];
+    const said = await page.locator(".said").innerText(), empty = await page.inputValue(".message textarea") === "";
+    // What is typed while a message is on its way was not in it, and stays.
+    let let_go; const held = new Promise((done) => { let_go = done; });
+    await page.route("**/send", async (route) => { await held; await route.continue(); });
+    await page.fill(".message textarea", "the first"); await page.keyboard.press("Enter"); await page.keyboard.type(" and the next");
+    let_go(); await page.waitForFunction(() => document.querySelector(".screen pre").textContent.includes("the first"), null, { timeout: 8000 });
+    await until(async () => await page.inputValue(".message textarea") !== "the first and the next");
+    const next = await page.inputValue(".message textarea"); await page.unroute("**/send"); await page.fill(".message textarea", "");
+    return [/\w/.test(said) && other === "" && kept === "half a thought" && empty && next === "and the next", "its words stay with their agent, and reach it; then the page says: " + said + "; typed meanwhile: " + JSON.stringify(next)];
   },
   // The + menu lists what this agent has, from its own files, and not what is turned off. Picking puts it in the
   // message and sends nothing. Its mark typed first lists the skills; Escape or a name it lacks leaves the words.
@@ -612,35 +709,89 @@ const checks = {
     await p.context().close();
     return [left.Plan.x < left.planner.x && Object.keys(three).sort().join() === "Plan,log,planner" && closed.length === 2 && !closed.includes("Plan") && Object.values(again).every((b) => b.x <= again.Plan.x) && old === 3 && last.Plan.x > 700, `left of planner: ${left.Plan.x < left.planner.x}; an agent dropped on it: ${Object.keys(three).join(", ")}; closed: ${closed.join(", ")}; an older layout: ${old} panes`];
   },
-  async phone() {
-    const p = await open({ width: 390, height: 844 });
-    await ready(p); await sleep(300);
-    await shot(p, "phone");
-    const pane = await box(p, ".pane"), over = Math.max(0, pane.x + pane.width - 390, await p.evaluate(() => document.documentElement.scrollWidth - innerWidth));
-    // The list's button turns to the plan, and choosing an agent turns back.
-    const seen = () => p.locator(".pane h1:visible").innerText();
-    await planButton(p).click(); const plans = await seen();
-    await shot(p, "phone-plan");
-    await row(p, "checkout").click(); const agent_ = await seen();
-    // Home: nothing wider than it, its sheets inside it, and a saved setup's name is there to read.
-    await p.click('.rail [aria-label="Home"]'); await p.waitForSelector(".saved"); await p.click(".where-to"); await settled(p); await shot(p, "phone-home");
-    const home = await p.evaluate(() => { const h = document.querySelector(".home"), r = h.getBoundingClientRect(), sheet = h.querySelector(".sheet"), s = sheet.getBoundingClientRect();
+  // A small screen opens on what waits for the user, answered there. Then the agents, one at a time, and the plan.
+  async small() {
+    const p = await openOn("iPhone 13"), out = {}, tab = async (name) => { await p.locator(".tabs button", { hasText: name }).click(); };
+    await p.waitForSelector('[data-waits] .from:has-text("tests")'); await settled(p); await shot(p, "small-waiting");
+    out.first = await p.locator(".tabs [aria-current]").innerText();
+    raise("planner (shop)", { kind: "question", title: "Which colour?", words: "For the buttons.", options: ["Red", "Blue"] });
+    await p.waitForSelector("[data-waits]:nth-child(2)"); out.newest = /Which colour/.test(await p.locator("[data-waits]").first().innerText());
+    // The buttons have just moved, so a press now is not taken.
+    await p.getByRole("button", { name: "Blue" }).click(); out.early = await p.locator("text=so that press was not taken").count();
+    await settled(p); await shot(p, "small-two"); out.thumbs = await thumbs(p); out.wide = await wide(p);
+    /* what was pressed is seen to leave outside .app */ const blue = p.locator(".app").getByRole("button", { name: "Blue" }), gone = p.locator("[data-waits]:nth-child(2)"); for (let i = 0; i < 8 && await blue.count(); i++) { await blue.click(); await gone.waitFor({ state: "detached", timeout: 1000 }).catch(() => {}); }
+    const asked = p.waitForRequest((r) => r.url().endsWith("/send")); await sleep(900);
+    await p.route("**/send", (r) => r.fulfill({ json: { outcome: "refused", words: "Not sent, made up." } })); await p.locator("[data-waits] .ask .btn").first().click();
+    out.answer = !!(await asked).postDataJSON().answer; out.told = await p.waitForSelector("text=Not sent, made up.").then(() => true); await p.unroute("**/send");
+    await tab("Agents"); out.agents = await p.locator("[data-agent]").count(); await settled(p); await shot(p, "small-agents"); out.thumbs += await thumbs(p);
+    await p.locator('[data-agent="writer"] button').click(); await p.waitForSelector(".pane .line");
+    await p.fill(".message textarea", "long " + "words ".repeat(60) + "END"); await p.getByRole("button", { name: "Send" }).click();
+    out.whole = await p.waitForFunction(() => { const s = document.querySelector(".screen pre"); return /END/.test(s.textContent) && s.scrollWidth <= s.clientWidth; }, null, { timeout: 5000 }).then(() => true, () => false);
+    await settled(p); await shot(p, "small-agent"); out.thumbs += await thumbs(p); out.wide += await wide(p);
+    out.zooms = await p.locator(".message textarea").evaluate((e) => parseFloat(getComputedStyle(e).fontSize) < 16);
+    // The keyboard covers the lower part of the screen: the message box stands above it.
+    const keyboard = (left) => p.evaluate((value) => { const v = visualViewport; if (value) Object.defineProperty(v, "height", { value, configurable: true }); else delete v.height; v.dispatchEvent(new Event("resize")); }, left);
+    await keyboard(400); out.above = await p.waitForFunction(() => document.querySelector(".box").getBoundingClientRect().bottom <= 400, null, { timeout: 3000 }).then(() => true, () => false);
+    await keyboard(); await p.click('[aria-label="Edit writer"]'); await p.waitForSelector(".edit"); await settled(p); await shot(p, "small-edit"); out.thumbs += await thumbs(p); out.wide += await wide(p);
+    await p.click('[aria-label="Back to your agents"]'); out.back = await p.locator("[data-agent]").count();
+    await tab("Plan"); await p.waitForSelector(".pane h1:text-is('Plan')"); await settled(p); await shot(p, "small-plan"); out.thumbs += await thumbs(p); out.wide += await wide(p);
+    await p.click('.plan [aria-label="Open docs"]'); out.fromPlan = await p.waitForSelector('.files-of li', { timeout: 5000 }).then(() => 1, () => 0);
+    // Home and a new project are a press away on every tab, and beside nothing else that is open.
+    out.near = []; for (const name of ["Waiting on you", "Agents", "Plan"]) for (const to of ["Home", "New project"]) { await tab(name); await p.locator(".top-bar").getByRole("button", { name: to }).click(); out.near.push(await p.waitForSelector(".maker", { timeout: 5000 }).then(() => 1, () => 0)); }
+    await settled(p); await shot(p, "small-home"); out.thumbs += await thumbs(p); out.wide += await wide(p);
+    // Nothing in Home is wider than it, its sheets are inside it, and a saved setup's name is there to read.
+    await p.waitForSelector(".saved"); await p.click(".where-to"); await settled(p); await shot(p, "small-folder"); out.thumbs += await thumbs(p); out.wide += await wide(p);
+    out.home = await p.evaluate(() => { const h = document.querySelector(".home"), r = h.getBoundingClientRect(), sheet = h.querySelector(".sheet"), s = sheet.getBoundingClientRect();
       // However long a project's folder is: Windows keeps the folders this check makes deep down.
       const paths = [...sheet.querySelectorAll("*")].filter((e) => !e.children.length && /[\\/]/.test(e.textContent)); for (const e of paths) e.textContent += "/a-long-name".repeat(8);
-      return { wider: h.scrollWidth - h.clientWidth, sheet: s.left >= r.left && s.right <= r.right, inside: paths.length > 0 && sheet.scrollWidth <= sheet.clientWidth, name: h.querySelector(".saved b").getBoundingClientRect().width }; });
+      return paths.length > 0 && sheet.scrollWidth <= sheet.clientWidth && h.scrollWidth <= h.clientWidth && s.left >= r.left && s.right <= r.right && h.querySelector(".saved b").getBoundingClientRect().width > 20; });
+    await tab("Agents"); await p.getByRole("button", { name: "Set up" }).click(); await p.waitForSelector(".setup .kind-tab"); await settled(p); await shot(p, "small-setup"); out.thumbs += await thumbs(p); out.wide += await wide(p);
+    await tab("Agents"); await p.getByRole("button", { name: "Settings" }).click(); await p.waitForSelector(".whole"); await settled(p); await shot(p, "small-settings"); out.thumbs += await thumbs(p); out.wide += await wide(p); out.sides = await p.getByRole("switch", { name: /layout|along the top/ }).count();
+    // A project: its page, and an agent added to it from the list, with the sheet inside the screen.
+    await tab("Agents"); await p.locator(".whose button", { hasText: "docs" }).first().click(); await p.waitForSelector(".files-of li"); await settled(p); await shot(p, "small-project"); out.thumbs += await thumbs(p); out.wide += await wide(p);
+    await tab("Agents"); await p.click('[aria-label="Add an agent to docs"]'); await p.waitForSelector(".adder .pick"); await settled(p); out.adder = await p.locator(".adder:popover-open").evaluate((e) => { const r = e.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight; }); await settled(p); await shot(p, "small-adder"); out.thumbs += await thumbs(p); out.wide += await wide(p);
+    // A helper from here too: nothing in its sheet zooms the page, and its instructions stand above the keyboard.
+    await p.locator('.adder .either label:has-text("Helper")').click(); const told = p.locator(".adder:popover-open textarea"); await told.focus(); await settled(p); await shot(p, "small-helper"); out.thumbs += await thumbs(p); out.wide += await wide(p);
+    out.zooms ||= await p.locator(".adder:popover-open :is(select,textarea)").evaluateAll((l) => l.some((e) => parseFloat(getComputedStyle(e).fontSize) < 16));
+    await keyboard(330); out.typed = await told.evaluate((e) => new Promise((done) => requestAnimationFrame(() => { const r = e.getBoundingClientRect(), s = e.closest(".adder").getBoundingClientRect(); done(r.bottom <= 330 && s.bottom <= 330 && r.top >= s.top); }))); await shot(p, "small-helper-keyboard"); await keyboard(); await p.keyboard.press("Escape");
+    // Mods: a look is picked, and a mod's pane is one thing at a time too. A draft has the most to press.
+    const mods = async () => { await tab("Agents"); await p.getByRole("button", { name: "Mods" }).click(); await p.waitForSelector(".looks"); };
+    putMod("drafts/pocket"); await mods(); const mine = await modOn(p, "drafts/pocket"); await p.getByRole("button", { name: "Show it" }).waitFor(); await settled(p); out.squeezed = await p.locator(".one-mod .choice > div:first-child, .bar > span").evaluateAll((l) => l.filter((e) => e.getBoundingClientRect().width < 120).length); await shot(p, "small-mods"); out.thumbs += await thumbs(p); out.wide += await wide(p);
+    await mine.getByRole("button", { name: "Show" }).click(); out.mod = await drawnBy(p); await settled(p); await shot(p, "small-mod"); out.thumbs += await thumbs(p); out.wide += await wide(p);
+    await p.click('[aria-label="Back to your agents"]'); await mods(); await p.click('[data-look="terminal"]'); await p.reload(); await p.waitForSelector(".look-terminal [data-waits]"); await settled(p); await shot(p, "small-terminal"); out.thumbs += await thumbs(p); out.wide += await wide(p);
+    await mods(); await p.click('[data-look="standard"]'); out.look = await p.locator(".look-terminal").count(); await mine.getByRole("button", { name: "Take out" }).click(); await mine.waitFor({ state: "detached" });
+    await tab("Waiting on you"); out.left = await p.locator(".home").count();
     await p.context().close();
-    return [over <= 0 && plans === "Plan" && agent_ === "checkout" && home.wider <= 0 && home.sheet && home.inside && home.name > 20, `wider than the phone by ${over}; Home ${JSON.stringify(home)}; the button shows ${plans}, an agent chosen from there shows ${agent_}`];
+    return [out.first.startsWith("1") && out.first.includes("Waiting on you") && out.newest && out.early === 1 && !out.thumbs && !out.wide && out.answer && out.told && out.agents === 6 && out.whole && !out.zooms && out.above && out.back === 6 && out.near.join("") === "111111" && out.fromPlan === 1 && out.mod && out.squeezed === 0 && out.home && out.sides === 0 && out.adder && out.typed && out.look === 0 && out.left === 0, JSON.stringify(out)];
+  },
+  // An iPad keeps the panes, upright or not, with buttons for a thumb. A phone on its side is still a small screen.
+  async touch() {
+    const out = [];
+    for (const [device, tabs] of [["iPad (gen 7)", 0], ["iPad (gen 7) landscape", 0], ["iPhone 15 Pro Max landscape", 1]]) {
+      const p = await openOn(device); await p.waitForSelector(tabs ? "[data-waits]" : ".pane .line"); await settled(p);
+      await shot(p, "touch-" + device.replace(/\W+/g, "-"));
+      const is = { tabs: await p.locator(".tabs").count(), thumbs: await thumbs(p), wide: await wide(p) };
+      if (device === "iPad (gen 7) landscape") is.end = await p.locator(".plan section:has(.end)").first().evaluate((e) => { const [card, end, step, last, name] = [e, e.querySelector(".end"), e.querySelector(".step > div"), e.querySelector(".end > div"), e.querySelector("h2")].map((x) => x.getBoundingClientRect()); return Math.max(Math.abs(card.left - end.left), Math.abs(card.right - end.right), Math.abs(card.left - name.left), Math.abs(card.right - name.right), Math.abs(step.left - last.left)) < 1; });
+      if (!tabs) is.cut = await p.locator(".screen pre").first().evaluate((s) => s.scrollWidth > s.clientWidth);
+      if (!tabs) { await p.click('.foot [aria-label="Mods"]'); await p.waitForSelector(".maker option", { state: "attached" }); await settled(p); await shot(p, "touch-mods-" + device.replace(/\W+/g, "-")); is.thumbs += await thumbs(p); is.wide += await wide(p); }
+      if (!tabs) for (const [name, on] of [["Settings", ".legend"], ["Open docs", ".files-of li"]]) { await p.click(`.rail [aria-label="${name}"]`); await p.waitForSelector(".home " + on); await settled(p); await shot(p, "touch-" + name.replace(" ", "-") + "-" + device.replace(/\W+/g, "-")); is.thumbs += await thumbs(p); is.wide += await wide(p); }
+      if (!tabs) await p.keyboard.press("Escape"); await goHome(p); await shot(p, "touch-home-" + device.replace(/\W+/g, "-")); is.thumbs += await thumbs(p); is.wide += await wide(p);
+      out.push([is.tabs === tabs && !is.thumbs && !is.wide && !is.cut && is.end !== false, device + " " + JSON.stringify(is)]);
+      await p.context().close();
+    }
+    return [out.every((o) => o[0]), out.map((o) => o[1]).join("; ")];
   },
   // At every width each pane's buttons are inside it, the plan keeps whole words, and the names left out of the list
   // are shown to be there. Set up with a skill open has one of them at a time where there is no room for both.
   async narrow() {
-    const got = {}, cut = (p) => p.evaluate(() => [...document.querySelectorAll(".pane header button, .pane header h1")].filter((b) => { const r = b.getBoundingClientRect(), q = b.closest(".pane").getBoundingClientRect(); return r.width < 8 || r.left < q.left || r.right > q.right; }).map((b) => (b.getAttribute("aria-label") || b.className || "a name") + " in " + b.closest(".pane").querySelector("h1").textContent));
-    for (const [width, height] of [[820, 1180], [1024, 640], [1280, 800], [1440, 900], [1920, 1080]]) {
-      const p = await open({ width, height }); await ready(p); const one = await cut(p);
+    const got = {}, cut = (p) => p.evaluate(() => [...document.querySelectorAll(".pane header button, .pane header h1")].filter((b) => !b.matches(".needs") || b.checkVisibility()).filter((b) => { const r = b.getBoundingClientRect(), q = b.closest(".pane").getBoundingClientRect(); return r.width < 8 || r.left < q.left || r.right > q.right; }).map((b) => (b.getAttribute("aria-label") || b.className || "a name") + " in " + b.closest(".pane").querySelector("h1").textContent));
+    // The iPad last: buttons for a thumb leave the least room for a name.
+    for (const [width, height, touch] of [[820, 1180], [1024, 640], [1280, 800], [1440, 900], [1920, 1080], [1080, 810, true]]) {
+      const p = await open({ width, height }, null, 2, touch && { hasTouch: true, isMobile: true }); await ready(p); const one = await cut(p);
       const many = async () => { for (const name of ["log", "checkout"]) { await p.locator('.pane.front [aria-label="Make room beside it"]').click(); await row(p, name).click(); await settled(p); } };
       await many();
       got[width] = [...one, ...await cut(p)];
-      if (width === 1280) await shot(p, "narrow-three");
+      if (width === 1280 || touch) await shot(p, "narrow-three" + (touch ? "-ipad" : ""));
       if (width === 820) {
         got.plan = await p.evaluate(() => [...document.querySelectorAll(".pane")].find((x) => x.querySelector("h1").textContent === "Plan").getBoundingClientRect().width);
         await shot(p, "narrow-tablet");
@@ -658,12 +809,12 @@ const checks = {
       await p.context().close();
     }
     // On the narrowest phone Set up's words are all there to read, and what it does not know is said once.
-    const p = await open({ width: 320, height: 800 }); await ready(p); await p.click('[aria-label="Set up"]'); await p.click('[role=tab]:has-text("Codex")'); await settled(p);
+    const p = await open({ width: 320, height: 800 }); await p.locator(".tabs button", { hasText: "Agents" }).click(); await p.getByRole("button", { name: "Set up" }).click(); await p.click('[role=tab]:has-text("Codex")'); await settled(p);
     got.tab = await p.evaluate(() => { const row = document.querySelector("[role=tablist]").getBoundingClientRect(), tab = document.querySelector("[aria-selected=true]").getBoundingClientRect(); return tab.left >= row.left - 1 && tab.right <= row.right + 1; }); await shot(p, "narrow-tabs"); await p.click('[aria-label="Open tidy"]', { timeout: 15000 }); await p.locator(".skill p.path").waitFor();
     const lost = (what) => p.locator(what).evaluateAll((l) => l.filter((e) => e.scrollWidth > e.clientWidth || e.getBoundingClientRect().right > innerWidth).map((e) => e.textContent)); got.path = await lost(".skill p.path");
     await p.locator(".skill").getByRole("button", { name: "Close" }).first().click(); await settled(p); await shot(p, "narrow-set-up"); got.seat = await lost(".seat .who-is, .seat .btn, .thing b");
     await p.click('[role=tab]:has-text("Other programs")'); got.unknown = await p.getByText("does not know where").count(); await p.context().close();
-    return [got.tab && !got.path.length && !got.seat.length && got.unknown === 1 && [820, 1024, 1280, 1440, 1920].every((w) => !got[w].length) && got.plan >= 250 && got.skill && got.numbers >= 4.5 && got.more, JSON.stringify(got)];
+    return [got.tab && !got.path.length && !got.seat.length && got.unknown === 1 && [820, 1024, 1280, 1440, 1920, 1080].every((w) => !got[w].length) && got.plan >= 250 && got.skill && got.numbers >= 4.5 && got.more, JSON.stringify(got)];
   },
   // The buttons under the agents stand one under the other, each sign in line with the agents'. Folded, only the signs
   // are left. Each says what it does beside it, inside the window, wherever the agents are.
@@ -789,7 +940,7 @@ const checks = {
     handOff("planner", "writer", "Do: say where the parcel is."); await p.locator(".pane.front .ask .btn.pri").waitFor({ timeout: 8000 });
     got.beside = [await send(p).count(), (await step(p).locator(".btn").allInnerTexts()).join()]; await settled(p); await shot(p, "once-beside");
     await row(p, "log").click(); await step(p).locator(".btn.pri").waitFor({ timeout: 8000 }); got.alone = await send(p).count();
-    const q = await open({ width: 390, height: 844 }); await ready(q); await planButton(q).click(); await step(q).locator(".btn.pri").waitFor({ timeout: 8000 }); got.phone = await send(q).count(); await q.context().close();
+    const q = await open({ width: 390, height: 844 }); await q.locator(".tabs button", { hasText: "Plan" }).click(); await step(q).locator(".btn.pri").waitFor({ timeout: 8000 }); got.phone = await send(q).count(); await q.context().close();
     const refuse = step(p).getByRole("button", { name: "Do not send" }); for (let i = 0; i < 8 && await refuse.count(); i++) { await refuse.click(); await step(p).waitFor({ state: "detached", timeout: 1000 }).catch(() => {}); } // a press right after it changed is not taken
     await p.context().close();
     return [got.beside[0] === 1 && got.beside[1] === "Show planner" && got.alone === 1 && got.phone === 1, JSON.stringify(got)];
@@ -797,24 +948,24 @@ const checks = {
   // The workshop behind Home: the keeper looks to the pointer or a finger and pulls the lever before a start is asked
   // for, the glass counts what runs, and nothing covers the box. Its pictures are read once. It can be turned off.
   async workshop() {
-    const got = {}, seen = (p) => p.locator(".stage .on").evaluate((e) => e.src.split("/").pop()), turns = (p, to) => until(async () => await seen(p) === to), home = async (p) => { await p.click('.rail [aria-label="Home"]'); await p.waitForFunction(() => { const all = [...document.querySelectorAll(".stage img")]; return all.length && all.every((i) => i.complete && i.naturalWidth); }); await settled(p); };
-    const p = await open({ width: 1400, height: 860 }), asks = []; p.on("request", (r) => { if (/scene\/|\/start$/.test(r.url())) asks.push(r.url().split("/").pop()); }); await ready(p); await home(p);
+    const got = {}, seen = (p) => p.locator(".stage .on").evaluate((e) => e.src.split("/").pop()), turns = (p, to) => until(async () => await seen(p) === to);
+    const p = await open({ width: 1400, height: 860 }), asks = []; p.on("request", (r) => { if (/scene\/|\/start$/.test(r.url())) asks.push(r.url().split("/").pop()); }); await ready(p); await goHome(p);
     const { agents } = (await p.evaluate(() => fetch("state").then((r) => r.json()))).state; got.rest = await seen(p);
     got.glass = await p.locator(".glass").evaluate((g) => { const r = g.getBoundingClientRect(), all = [...g.querySelectorAll("canvas")]; return [g.querySelector("b").textContent, all.length, all.every((c) => { const q = c.getBoundingClientRect(); return q.width > 8 && q.left >= r.left && q.right <= r.right && q.bottom <= r.bottom && c.getContext("2d").getImageData(0, 0, c.width, c.height).data.some((v) => v); })]; });
     got.clear = await p.evaluate(() => { const s = document.querySelector(".stage").getBoundingClientRect(), m = document.querySelector(".mid").getBoundingClientRect(); return m.right <= s.left + s.width * (465 / 1376); }); // where the keeper's hat begins
     await p.mouse.move(300, 400); got.left = await turns(p, "head-1.webp"); await shot(p, "workshop"); await p.mouse.move(1380, 400); got.right = await turns(p, "head-5.webp"); await p.mouse.move(820, 400); got.middle = await turns(p, "head-3.webp");
-    await p.keyboard.press("Escape"); await home(p); got.read = asks.length;
+    await p.keyboard.press("Escape"); await goHome(p); got.read = asks.length;
     // The start is refused here: what matters is that it was asked for once the lever was down.
     await p.route((u) => u.pathname.endsWith("/start"), async (r) => { got.lever = await seen(p); await r.fulfill({ json: { outcome: "refused", words: "Not now." } }); });
     await p.fill(".maker textarea", "A lever to pull"); await p.locator('.maker [type="submit"]:enabled').click(); await p.waitForSelector(".note:has-text('Not now.')"); got.after = await turns(p, "head-3.webp");
     await p.fill(".maker textarea", ""); const scene = () => p.locator(".scene").count(), turn = () => p.getByRole("switch", { name: "The workshop on Home" }).click();
     await p.click('[aria-label="Settings"]'); await turn(); await p.click('.rail [aria-label="Home"]'); await p.waitForSelector(".maker"); got.off = await scene(); await p.reload(); await ready(p); await p.click('.rail [aria-label="Home"]'); await p.waitForSelector(".maker"); got.kept = await scene(); await p.context().close();
     // A finger turns the head. The band stands over the box, and gives way where a keyboard takes the room.
-    const t = await open({ width: 390, height: 844 }, null, 1, { hasTouch: true, isMobile: true }); await ready(t); await home(t); const b = await box(t, ".behind"), m = await box(t, ".maker"); got.band = b.height > 120 && b.y + b.height <= m.y && m.y + m.height < 480;
+    const t = await open({ width: 390, height: 844 }, null, 1, { hasTouch: true, isMobile: true }); await t.waitForSelector("[data-waits]"); await goHome(t); const b = await box(t, ".behind"), m = await box(t, ".maker"); got.band = b.height > 120 && b.y + b.height <= m.y && m.y + m.height < 480;
     await t.touchscreen.tap(b.x + b.width - 20, b.y + 40); got.finger = await turns(t, "head-5.webp"); await shot(t, "workshop-phone"); await t.setViewportSize({ width: 390, height: 420 }); got.keyboard = await t.locator(".stage").isVisible(); await t.context().close();
     // A wider band ends softly where its picture does.
-    const w = await open({ width: 1080, height: 810 }, null, 1); await ready(w); await home(w); got.edge = await w.locator(".stage").evaluate((e) => { const a = e.getBoundingClientRect(), b = e.parentElement.getBoundingClientRect(); return a.left > b.left && a.right < b.right && getComputedStyle(e).maskImage.startsWith("linear-gradient(90deg"); }); await shot(w, "workshop-band"); await w.context().close();
-    const q = await open({ width: 1400, height: 860 }, null, 1, { reducedMotion: "reduce" }); await ready(q); await home(q); await q.mouse.move(300, 400); got.still = await q.waitForFunction(() => !document.querySelector(".stage .on").src.endsWith("head-3.webp"), null, { timeout: 800 }).then(() => false, () => true); await q.context().close();
+    const w = await open({ width: 1080, height: 810 }, null, 1); await ready(w); await goHome(w); got.edge = await w.locator(".stage").evaluate((e) => { const a = e.getBoundingClientRect(), b = e.parentElement.getBoundingClientRect(); return a.left > b.left && a.right < b.right && getComputedStyle(e).maskImage.startsWith("linear-gradient(90deg"); }); await shot(w, "workshop-band"); await w.context().close();
+    const q = await open({ width: 1400, height: 860 }, null, 1, { reducedMotion: "reduce" }); await ready(q); await goHome(q); await q.mouse.move(300, 400); got.still = await q.waitForFunction(() => !document.querySelector(".stage .on").src.endsWith("head-3.webp"), null, { timeout: 800 }).then(() => false, () => true); await q.context().close();
     return [got.rest === "head-3.webp" && got.glass.join() === [agents.filter((a) => a.running).length, agents.length > 6 ? 5 : agents.length, true].join() && got.clear && got.left && got.right && got.middle && got.read === 7 && got.lever === "on.webp" && got.after && got.off === 0 && got.kept === 0 && got.band && got.finger && !got.keyboard && got.edge && got.still, JSON.stringify(got)];
   },
   // Send and Start are grey, and still easy to read, until they can be pressed.
@@ -1055,9 +1206,9 @@ const checks = {
     got.told = await until(async () => (await p.locator(".pane.front .screen pre").innerText()).includes("Write for a sailor.")); await shot(p, "project-told");
     await p.reload(); await ready(p); got.kept = await until(() => p.locator('.rail section[aria-label="Handbook"]').count());
     await p.click('.rail [aria-label="Open Handbook"]'); await p.waitForSelector(".files-of"); got.goal = await p.inputValue('[aria-label="Goal"]');
-    // A box is as high as its words, in a narrower window too.
+    // A box is as high as its words, in a narrower window too (under 768 it is the phone's layout).
     const fits = () => p.locator('[aria-label="Instructions"]').evaluate((e) => [e.clientHeight, e.scrollHeight]); const low = await fits(); await p.fill('[aria-label="Instructions"]', "Say where each fact came from, and keep it short. ".repeat(30)); const high = await fits();
-    await shot(p, "project-long"); await p.setViewportSize({ width: 700, height: 800 }); await settled(p); const narrow = await fits(); await p.setViewportSize({ width: 1280, height: 800 }); await p.fill('[aria-label="Instructions"]', "Write for a sailor."); got.fits = high[0] > low[0] && narrow[0] > high[0] && [low, high, narrow].every(([a, b]) => a >= b);
+    await shot(p, "project-long"); await p.setViewportSize({ width: 800, height: 800 }); await settled(p); const narrow = await fits(); await p.setViewportSize({ width: 1280, height: 800 }); await p.fill('[aria-label="Instructions"]', "Write for a sailor."); got.fits = high[0] > low[0] && narrow[0] > high[0] && [low, high, narrow].every(([a, b]) => a >= b);
     // The plan leads to the page too.
     await p.click(".project >> text=Done"); if (!await p.locator(".plan").count()) await planButton(p).click(); await p.click('.plan [aria-label="Open Handbook"]'); await p.waitForSelector(".files-of"); got.fromPlan = await p.inputValue('[aria-label="Goal"]') === got.goal;
     await p.fill('[aria-label="Project name"]', "docs"); await p.keyboard.press("Enter"); got.back = await until(() => p.locator('.rail section[aria-label="docs"]').count());
@@ -1190,9 +1341,16 @@ const checks = {
     await p.evaluate(() => { const d = new DataTransfer(); d.setData("text/plain", "a\nb"); document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: d, bubbles: true, cancelable: true })); });
     const said = await pane.locator(".said").innerText();
     await pane.locator(".message textarea").click(); await p.keyboard.type("for the box"); await sleep(300);
-    const off = await marked(), box_ = await pane.locator(".message textarea").inputValue();
-    await p.context().close();
-    return [before === 0 && on === 1 && typed && entered && passed && /^To paste, use the message box/.test(said) && keys.length === sent && off === 0 && box_ === "for the box", JSON.stringify({ before, on, typed, entered, passed, said, more: keys.length - sent, off, box_ })];
+    const off = await marked(), box_ = await pane.locator(".message textarea").inputValue(), more = keys.length - sent;
+    // Keys refused while others wait behind them take those along: half a command must not reach the agent.
+    let refuse; const errorsWere = errors.length, held = new Promise((done) => { refuse = done; });
+    await p.route("**/send", async (route) => { await held; await route.fulfill({ status: 409, body: "Refused, made up." }); }, { times: 1 });
+    const from = keys.length, later = () => keys.slice(from); await screen.click();
+    await p.keyboard.press("a"); await until(() => later().length === 1); await p.keyboard.type("b".repeat(201)); // so many go on their way at once
+    refuse(); const stopped = await until(async () => await marked() === 0);
+    await screen.click(); await p.keyboard.press("z"); await until(() => later().join("").includes("z")); const after = later().join("");
+    await p.context().close(); errors.length = errorsWere; // that one was refused on purpose
+    return [before === 0 && on === 1 && typed && entered && passed && /^To paste, use the message box/.test(said) && more === 0 && off === 0 && box_ === "for the box" && stopped && after === "az", JSON.stringify({ before, on, typed, entered, passed, said, more, off, box_, stopped, after })];
   },
   // What Lillignode could not do for an agent is said in that agent's pane until it is read or no longer holds, and
   // the first words of a project come back in the message box when they could not be sent.
@@ -1236,7 +1394,7 @@ const checks = {
     await settled(p); await shot(p, "edit");
     // Its buttons stand inside it with their words whole, also where the pane is narrow.
     const whole = () => form.evaluate((e) => { const b = [...e.querySelectorAll(".btn")]; return b.length > 3 && b.every((x) => x.scrollWidth <= x.clientWidth && x.getBoundingClientRect().right <= e.getBoundingClientRect().right - 15); });
-    const fits = [await whole()]; await p.setViewportSize({ width: 390, height: 800 }); await settled(p); fits.push(await whole()); await shot(p, "edit-narrow"); await p.setViewportSize({ width: 1280, height: 800 }); await settled(p);
+    const fits = [await whole()]; await p.setViewportSize({ width: 780, height: 800 }); await settled(p); fits.push(await whole()); await shot(p, "edit-narrow"); await p.setViewportSize({ width: 1280, height: 800 }); await settled(p);
     await press("Remove third"); const asked = await form.locator("[role=alert] p").innerText();
     await press("Keep it"); const stays = await row(p, "third").count();
     await press("Remove third"); await press("Remove it"); await row(p, "third").waitFor({ state: "detached", timeout: 8000 });
@@ -1307,6 +1465,79 @@ const checks = {
     const back = await p.locator("text=Back to your agents").count(), off = await p.locator('.maker [type="submit"]').isDisabled();
     await p.context().close();
     return [back === 0 && off, "Home stands alone, and Start is off: " + off];
+  },
+  // A phone is set up from the page, one step at a time and at the person's own pace: the page goes on by itself
+  // when the outside part is done, reads out what is refused, and ends a visit and the whole way in.
+  async phone() {
+    const p = await open(), out = {}, press = (name) => p.getByRole("button", { name, exact: true }).click();
+    // A mod that shows a page of the project, whose look, picture and script are files beside it.
+    const shows = at("state", "mods", "viewer"), pages = [at("shop", "previews"), at("docs", "previews")]; mkdirSync(shows, { recursive: true });
+    for (const to of pages) { mkdirSync(to, { recursive: true }); for (const [name, words] of Object.entries({ "a.html": '<link rel="stylesheet" href="look.css"><h1>Bread</h1><img src="dot.svg" width="40"><output></output><script type="module" src="part.js"></script>', "look.css": "body{background:rgb(1,2,3);color:#fff}", "dot.svg": '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><rect width="9" height="9" fill="red"/></svg>', "part.js": 'document.querySelector("output").textContent = await (await fetch("n.txt")).text();', "n.txt": "seven" })) writeFileSync(join(to, name), words); }
+    writeFileSync(join(shows, "mod.json"), JSON.stringify({ name: "Viewer", shows: "previews" })); writeFileSync(join(shows, "mod.js"), `const { el, stage } = lillignode, said = el("p", { id: "said" }), room = el("div", { style: "height:300px" }); document.getElementById("mod").append(room, said); const box = stage(room, { file: "a.html", width: 1200, on: (what) => { said.textContent += JSON.stringify(what); if (what.ready) box.pick(true); } });`);
+    putMod("pocket"); await ready(p); await p.click('.foot [aria-label="Mods"]'); await modOn(p, "pocket"); await modOn(p, "viewer"); await press("Done");
+    const stepIs = (words) => p.waitForSelector(`.phone li.now:has(h2:has-text("${words}"))`, { timeout: 15000 });
+    await ready(p); await p.click('[aria-label="Home"]'); await press("Use Lillignode from your phone");
+    await stepIs("Sign in"); await press("Sign in");
+    out.signIn = await p.getByRole("link", { name: "Open Tailscale's sign-in page" }).getAttribute("href");
+    tailscale({ state: "Running" }); await stepIs("Name this computer");
+    out.list = /public list/.test(await p.locator(".phone li.now").innerText()); await settled(p); await shot(p, "phone-name");
+    await press("Use this name"); await stepIs("Pick a PIN");
+    await p.fill('.phone input[type="password"]', "123456"); await press("Turn on phone access"); out.easy = await p.locator('.phone [role="alert"]').innerText();
+    await p.fill('.phone input[type="password"]', "402917"); await press("Turn on phone access"); await stepIs("Allow the secure address");
+    out.allow = await p.getByRole("link", { name: "Open Tailscale's page" }).getAttribute("href");
+    const so = { state: "Running", name: "my-computer", https: true };
+    tailscale(so); await stepIs("Connect your phone"); await p.waitForSelector('.phone .code[aria-label*="App Store"]'); await settled(p); await shot(p, "phone-app");
+    out.untold = await p.evaluate(() => fetch("phone", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: "made up", action: "end-visits" }) }).then((r) => r.status));
+    tailscale({ ...so, phone: "iOS" }); await p.waitForSelector('.phone .code[aria-label*="https://my-computer.tail1.ts.net/"]', { timeout: 15000 });
+    // The phone: a browser at the secure address, which here is this check's own, passed on as Tailscale does it.
+    await codexIs(p, "Not logged in");
+    const phone = await byPhone(readFileSync(at("bin", "tailscale.serving"), "utf8").split(" ")[2]), far = phone.page;
+    await far.fill("input", "111111"); await far.keyboard.press("Enter"); await far.waitForSelector("text=not right"); out.wrong = await far.locator(".small").count();
+    await far.fill("input", "402917"); await far.keyboard.press("Enter"); await far.waitForSelector("[data-waits]"); await far.click(".tabs button:nth-child(2)"); out.agents = await far.locator("[data-agent]").count(); out.here = await p.locator("[data-agent]").count();
+    await settled(far); await shot(far, "phone-itself");
+    // An agent whose program is not signed in says so here too, and where to do it: no button that a phone may not press.
+    await far.click('[data-agent="reader"] button'); const shut = far.locator('.ask[aria-label="Codex is not signed in"]'); await shut.waitFor(); out.signs = /at the computer/.test(await shut.innerText()) && !(await shut.locator("button").count()); await settled(far); await shot(far, "phone-not-signed-in"); await far.click(".tabs button:nth-child(2)");
+    await far.click("text=New project"); await far.waitForSelector(".maker"); await drawn(far); await settled(far); await shot(far, "phone-start"); out.own = await far.getByText("Phone access is on").count();
+    // The computer's folders, looked through here: up from where new projects go, and down again to one of them.
+    await far.click(".where-to"); await far.getByRole("button", { name: "Browse" }).click(); const seen = far.locator(".folders"); await seen.waitFor(); const from = await seen.locator("p").first().innerText();
+    const down = seen.locator(".pick").nth(1), there = await down.locator("b").innerText(); await down.click(); await far.waitForFunction((was) => document.querySelector(".folders p").innerText !== was, from); out.browsed = (await seen.locator("p").first().innerText()) === join(from, there);
+    await settled(far); await shot(far, "phone-folders"); out.thumbs = await thumbs(far); out.wide = await wide(far); await far.click("text=Up one folder"); await far.waitForFunction((was) => document.querySelector(".folders p").innerText === was, from);
+    await down.click(); await far.waitForFunction((was) => document.querySelector(".folders p").innerText !== was, from); await far.click("text=Use this folder"); out.works = (await far.locator(".where-to").innerText()).includes(there);
+    // What the computer turned on is drawn here too, and is turned off and on again from here, with its notice read first.
+    const mods = async () => { await far.click(".tabs button:nth-child(2)"); await far.getByRole("button", { name: "Mods" }).click(); await far.waitForSelector("[data-mod=pocket]"); };
+    await mods(); const flip = far.locator("[data-mod=pocket] [role=switch]"); await flip.click(); await far.waitForSelector("[data-mod=pocket] [aria-checked=false]"); await flip.click(); await far.waitForSelector("[data-mod=pocket] .notice"); await settled(far); await shot(far, "phone-mods"); out.thumbs += await thumbs(far); out.wide += await wide(far);
+    await far.getByRole("button", { name: "Turn it on" }).click(); await far.waitForSelector("[data-mod=pocket] [aria-checked=true]"); const read = asked.length; await far.click("text=Look for mods"); out.shelf = await far.waitForSelector("[data-shelf]").then(() => true); asked.length = read; /* `mods` counts what is asked for by itself */ out.make = await far.getByRole("button", { name: "Make it" }).count(); await far.locator("[data-mod=pocket]").getByRole("button", { name: "Show" }).click(); out.mod = await drawnBy(far); await settled(far); await shot(far, "phone-mod");
+    // Its files come through the same door, though a browser takes their page for a stranger; and a tap picks a part.
+    await mods(); await far.locator("[data-mod=viewer]").getByRole("button", { name: "Show" }).click(); const held = far.frameLocator(".shown iframe");
+    out.page = await until(() => held.locator("body").evaluate((e) => [getComputedStyle(e).backgroundColor, document.querySelector("output").textContent, document.querySelector("img").naturalWidth].join() === "rgb(1, 2, 3),seven,9").catch(() => false));
+    await until(async () => await held.locator("html[data-lg-pick]").count() === 1); await settled(far); await shot(far, "phone-page"); const seat = await far.locator(".shown iframe").boundingBox(), part = await held.locator("h1").evaluate((e) => { const r = e.getBoundingClientRect(); return [(r.x + 20) / innerWidth, (r.y + r.height / 2) / innerHeight]; });
+    await far.touchscreen.tap(seat.x + part[0] * seat.width, seat.y + part[1] * seat.height); out.tapped = await until(async () => (await far.frameLocator(".mod > iframe").locator("#said").innerText()).includes('"tag":"h1"'));
+    await far.click(".tabs button:nth-child(2)"); await far.getByRole("button", { name: "Settings" }).click(); await far.waitForSelector("text=This is done at the computer"); out.offers = await far.getByRole("button", { name: "Turn off" }).count();
+    // Alerts on the phone: not on while Apple does not take the first, and then one for what waits, that says only how much.
+    const tells = far.getByRole("switch", { name: "Tell me when something waits" }); device.takes = 500; await tells.click(); out.untaken = await far.locator(".choice [role=alert]").innerText(); out.still = await tells.getAttribute("aria-checked");
+    device.takes = 201; await tells.click(); await far.waitForSelector('[aria-label="Tell me when something waits"][aria-checked=true]'); await tells.scrollIntoViewIfNeeded(); await settled(far); await shot(far, "phone-alerts"); out.thumbs += await thumbs(far); out.wide += await wide(far);
+    device.key = await far.evaluate(() => localStorage.getItem("fake-key")); while (alerts.length < 2) await once(apple, "came", { signal: AbortSignal.timeout(15000) });
+    await far.click(".tabs button:nth-child(1)"); const n = await far.locator("[data-waits]").count(), [on, alert] = alerts;
+    out.alerts = on.body === "Alerts are on." && alert.body === (n === 1 ? "Something waits for you." : n + " things wait for you.") && alerts.every((a) => signedBy(a.by) && a.to === "/a-made-up-phone" && a.navigate === "https://my-computer.tail1.ts.net/" && Object.keys(a).sort().join() === "body,by,navigate,title,to") || [n, alerts];
+    // Asking about alerts reaches nothing else of phone access.
+    out.around = await far.evaluate(async () => { const { phone: token } = await (await fetch("teams")).json(); return Promise.all([["alerts", "turn-off"], ["phone", "turn-off"]].map(([to, action]) => fetch(to, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token, action }) }).then((r) => r.status))); });
+    // A project's words are changed from a phone, and files are put in its folder, never over one it has.
+    await far.click(".tabs button:nth-child(2)"); await far.locator(".whose button", { hasText: "docs" }).first().click(); await far.waitForSelector(".files-of li"); await far.fill('[aria-label="Instructions"]', "From a phone."); await far.locator(".project").getByRole("button", { name: "Save", exact: true }).click(); out.told = await far.waitForSelector(".project >> text=Saved.").then(() => true);
+    const chosen = far.waitForEvent("filechooser"); await far.getByRole("button", { name: "Add files" }).click();
+    const big = Buffer.alloc(9 * 1024 * 1024, "far away "), theirs = join(at("docs"), "kept as it is.md"); writeFileSync(theirs, "mine");
+    await (await chosen).setFiles([{ name: "from a phone.bin", mimeType: "application/octet-stream", buffer: big }, { name: "kept as it is.md", mimeType: "text/plain", buffer: Buffer.from("other") }]);
+    await far.waitForSelector(".files-of li.came:has-text('from a phone.bin')"); out.no = await far.locator(".files-of [role=alert]").innerText();
+    out.file = readFileSync(join(at("docs"), "from a phone.bin")).equals(big) && readFileSync(theirs, "utf8") === "mine"; await settled(far); await shot(far, "phone-project"); rmSync(theirs); rmSync(join(at("docs"), "from a phone.bin")); await far.fill('[aria-label="Instructions"]', ""); await far.locator(".project").getByRole("button", { name: "Save", exact: true }).click(); await far.waitForFunction(() => !document.querySelector(".project .btn.pri"));
+    await p.waitForSelector("text=1 phone visit is open."); await p.waitForSelector("text=1 phone gets alerts."); await settled(p); await shot(p, "phone-in");
+    await press("Close"); out.line = await p.waitForSelector(".bar:has-text('A phone is using this page.')").then(() => true);
+    await press("See or end it"); await press("End every phone visit"); await p.waitForSelector("text=No phone is in now."); out.unasked = await p.getByText("1 phone gets alerts.").count();
+    out.ended = await far.waitForSelector(".bar[role=alert]").then(() => true); await far.reload(); out.asked = await far.locator("input").count();
+    await press("Turn off phone access"); await p.waitForSelector(".phone section", { state: "detached" });
+    out.off = (await far.reload()).status();
+    await phone.close(); await p.click('.foot [aria-label="Mods"]'); for (const id of ["pocket", "viewer"]) { await p.click(`[data-mod=${id}] >> text=Take out`); await p.locator(`[data-mod=${id}]`).waitFor({ state: "detached" }); } for (const to of pages) rmSync(to, { recursive: true }); await p.context().close();
+    // The refusals, of the easy PIN and the made-up token, are not faults.
+    for (const code of ["409", "403"]) { const no = errors.findIndex((e) => e.includes(code)); if (no >= 0) errors.splice(no, 1); }
+    return [out.signIn.startsWith("https://login.tailscale.com/") && out.list && /too easy/.test(out.easy) && out.allow.startsWith("https://login.tailscale.com/") && out.untold === 403 && out.wrong === 0 && out.agents === out.here && out.own === 0 && out.signs && out.browsed && out.works && !out.thumbs && !out.wide && out.shelf && out.make === 1 && out.mod && out.page && out.tapped && out.offers === 0 && out.told && out.file && /already/.test(out.no) && out.line && out.ended && /^Alerts are not on. Apple did not take it/.test(out.untaken) && out.still === "false" && out.alerts === true && out.around.join() === "409,403" && out.unasked === 0 && out.asked === 1 && out.off === 403, JSON.stringify(out)];
   },
   // One is got only when asked for, arrives off, and turns on only once what it wants was read.
   async mods() {
@@ -1392,15 +1623,20 @@ const checks = {
     const guide = await p.evaluate(() => { const g = document.querySelector(".guide"); return { links: [...g.querySelectorAll("a")].map((e) => e.href), made: g.querySelectorAll("img, script, iframe").length, bold: g.querySelector("b").textContent, items: g.querySelectorAll("li").length, words: g.textContent.includes("<img src=x") && g.textContent.includes("[bad](javascript:alert(1))") }; });
     await p.unroute("**/mod"); await p.click("text=Back to Settings"); await p.click("text=Done"); const heard = await hears((money) => money === "real");
     await p.reload(); await ready(p); const kept = await hears((money) => money === "real");
+    // The same on a phone: the numbers come, and its settings are a press away from its pane and lead back to it.
+    const far = await openOn("iPhone 15"); await far.click(".tabs button:nth-child(2)"); await far.getByRole("button", { name: "Mods" }).click(); await far.locator('[data-mod="desk"]').getByRole("button", { name: "Show" }).click();
+    const there = far.frameLocator('.mod iframe[src*="/desk?"]').locator("#mod"), says = (money) => until(async () => { const [m, f] = JSON.parse(await there.innerText().catch(() => "[]")); return m === money && f?.["desk-a"].data.n === 2; });
+    const came = await says("real"); await far.click('[aria-label="Settings of Desk"]'); const play = far.getByRole("radio", { name: "Play money" }); await play.waitFor(); await settled(far); await shot(far, "mod-settings-phone");
+    const small = await thumbs(far) + await wide(far); await play.click(); const hand = [came, !small, await until(() => play.isChecked())]; await far.click("text=Done"); hand.push(await says("play")); await far.context().close();
     await p.click('.foot [aria-label="Mods"]'); for (const m of [mine, second]) { await m.locator("text=Take out").click(); await m.waitFor({ state: "detached" }); } await p.context().close();
-    return [notice.length === 1 && /desk-\*$/.test(notice[0]) && first && moved && before && start && chosen && heard && kept && guide.links.join() === "https://example.com/a" && !guide.made && guide.bold === "careful" && guide.items === 2 && guide.words, JSON.stringify({ notice, first, moved, before, start, chosen, heard, kept, guide })];
+    return [notice.length === 1 && /desk-\*$/.test(notice[0]) && first && moved && before && start && chosen && heard && kept && hand.every(Boolean) && guide.links.join() === "https://example.com/a" && !guide.made && guide.bold === "careful" && guide.items === 2 && guide.words, JSON.stringify({ notice, first, moved, before, start, chosen, heard, kept, hand, guide })];
   },
   // A mod sends an agent a message at once, but only on a press in it, and asks first where the press may be the page's
   // own. It keeps something for each project apart, opens a small pane, fills in a new helper, and leads to its steps.
   async builds() {
     const mod = (f) => at("state", "mods", "maker", f), ask = "Count the open orders";
     mkdirSync(at("state", "mods", "maker"), { recursive: true });
-    writeFileSync(mod("mod.json"), JSON.stringify({ name: "Maker", reads: ["agents"], asks: ["send", "keep", "pane", "helper"], connect: [{ id: "bank", name: "A bank", note: "Play money.", steps: [{ words: "Sign in there.", link: "https://example.com/keys", line: { "*": "tool add bank" } }, { words: "Ask for it.", ask: "Read {feeds}" }] }, { id: "shop", name: "A shop", steps: [{ words: "Add it.", line: { Another: "other add" }, line_windows: { "*": "windows add" } }] }, { id: "till", name: "A till", steps: [{ words: "Add it.", line: { Codex: "codex add" } }] }] }));
+    writeFileSync(mod("mod.json"), JSON.stringify({ name: "Maker", settings: [{ id: "size", name: "Size", options: [{ id: "s", name: "Small" }, { id: "l", name: "Large" }] }], reads: ["agents"], asks: ["send", "keep", "pane", "helper"], connect: [{ id: "bank", name: "A bank", note: "Play money.", steps: [{ words: "Sign in there.", link: "https://example.com/keys", line: { "*": "tool add bank" } }, { words: "Ask for it.", ask: "Read {feeds}" }] }, { id: "shop", name: "A shop", steps: [{ words: "Add it.", line: { Another: "other add" }, line_windows: { "*": "windows add" } }] }, { id: "till", name: "A till", steps: [{ words: "Add it.", line: { Codex: "codex add" } }] }] }));
     writeFileSync(mod("mod.js"), `const { on, el, send, keep, pane, helper, connect } = lillignode, said = el("p", { id: "said" }), now = el("p", { id: "now" }); let s;
       const lead = () => s.agents.find((a) => a.name === "planner").key, tell = (what) => (went) => { said.textContent += what + " " + went.outcome + "; "; };
       const does = { Send: () => { keep(s.front.id, { of: s.front.name }).then(tell("keep")); send(lead(), "${ask}").then(tell("send")); }, Pane: () => pane("one"), Helper: () => helper({ of: lead(), name: "sorter", instructions: "Sort them." }).then(tell("helper")), Connect: connect };
@@ -1453,8 +1689,18 @@ const checks = {
     await p.locator(".pane .connect").click(); await leave(); await p.click('.foot [aria-label="Mods"]'); await mine.getByText("Connect", { exact: true }).click(); await leave();
     await p.click('.foot [aria-label="Settings"]'); await p.locator('[data-set="maker"]').getByText("Connect", { exact: true }).click(); await steps.waitFor(); await pick("A bank"); await p.getByRole("button", { name: /^Write it to/ }).click();
     out.words = await until(async () => (await p.locator(".message textarea").evaluateAll((l) => l.map((t) => t.value).join())).includes(join(basename(root), "state", "feeds"))); await p.locator(".message textarea").first().fill("");
+    // On a phone a small pane is a screen of its own, Back leads to the mod, and the steps end in the agent's message box.
+    const t = await openIn({ ...devices["iPhone 13"], deviceScaleFactor: 1 }), inPhone = t.frameLocator(".mod iframe"), back = t.locator('[aria-label="Back to your agents"]'), part = async () => (await now(inPhone).catch(() => ({ part: "?" }))).part || "";
+    await t.locator(".tabs button", { hasText: "Agents" }).click(); await t.getByRole("button", { name: "Mods" }).click(); const its = t.locator('[data-mod="maker"]'); await its.scrollIntoViewIfNeeded(); await settled(t); await shot(t, "small-mods-maker"); out.phone = [await thumbs(t), await wide(t)].join(""); await its.getByRole("button", { name: /^Show/ }).click(); await inPhone.locator("#now").waitFor(); await settled(t); await shot(t, "small-mod-maker"); out.phone += [await thumbs(t), await wide(t)].join(""); out.beside = await t.locator(".pane header:has(.connect)").evaluate((h) => h.querySelector("h1").getBoundingClientRect().bottom > h.querySelector(".connect").getBoundingClientRect().top);
+    // A tap can go unheard while the frames change, so each is bounded and tried until it shows.
+    const tap = (name) => inPhone.getByRole("button", { name, exact: true }).tap({ timeout: 5000 }).catch(() => {});
+    out.small = await until(async () => { await tap("Pane"); return inPhone.locator("#now", { hasText: '"part":"one"' }).waitFor({ timeout: 1500 }).then(() => true, () => false); }); await back.click(); out.back = await until(async () => await part() === "");
+    // What it asks to send, with a yes and a no that are all there.
+    const sends = t.locator(".pane .ask"); await until(async () => { await tap("Send"); return sends.waitFor({ timeout: 1500 }).then(() => true, () => false); }); await settled(t); await shot(t, "small-send"); out.phone += [await thumbs(t), await wide(t)].join(""); await sends.getByRole("button", { name: "No" }).click(); await sends.waitFor({ state: "detached" });
+    await t.locator(".pane .connect").click(); await t.getByRole("heading", { name: "Connect Maker" }).waitFor(); await t.locator(".services label", { hasText: "A bank" }).click(); await settled(t); await shot(t, "small-connect"); out.phone += [await thumbs(t), await wide(t)].join("");
+    await t.getByRole("button", { name: /^Write it to/ }).click(); out.wrote = await until(async () => (await t.locator(".message textarea").inputValue().catch(() => "")).startsWith("Read ")); await t.locator(".message textarea").fill(""); await t.context().close();
     await p.click('.foot [aria-label="Mods"]'); await mine.locator("text=Take out").click(); await mine.waitFor({ state: "detached" }); out.gone = await until(async () => await p.locator(".mod iframe").count() === 0); await p.evaluate(() => localStorage.removeItem("lillignode.panes")); await p.context().close();
-    return [out.alone && out.whole && out.no && out.sent && out.kept && out.apart && out.part && out.moved && out.named && out.helper === "Sort them." && out.left && out.asked && out.steps === "https://example.com/keys noopener noreferrer tool add bank" && out.elsewhere && out.windows && out.fitting && out.words && out.gone, JSON.stringify(out)];
+    return [out.alone && out.whole && out.no && out.sent && out.kept && out.apart && out.part && out.moved && out.named && out.helper === "Sort them." && out.left && out.asked && out.steps === "https://example.com/keys noopener noreferrer tool add bank" && out.elsewhere && out.windows && out.fitting && out.words && !out.phone && out.beside && out.small && out.back && out.wrote && out.gone, JSON.stringify(out)];
   },
   // A mod that tries every way out reaches nothing, learns nothing it was not shown, and can do nothing by itself.
   // The same tries from a page with no box do arrive, or the check could not fail.
@@ -1509,7 +1755,7 @@ const checks = {
   async pages() {
     const mod = (f) => at("state", "mods", "viewer", f), put = (f, words) => { mkdirSync(dirname(at("shop", "previews", f)), { recursive: true }); writeFileSync(at("shop", "previews", f), words); };
     const page = (name) => `<!doctype html>\n<link rel="stylesheet" href="look.css">\n<h1 id="top">${name}</h1><p>One</p><p>Two</p><button onclick="this.textContent = 'Pressed'">Press</button><output></output><div style="height:2000px"></div>\n<script type="module" src="part.js"></script>`;
-    put("price/a one.html", page("First")); put("price/b.html", page("Second")); put("price/look.css", "body{background:rgb(1,2,3);color:#fff}"); put("price/part.js", 'import { n } from "./n.js"; const got = await (await fetch("n.json")).json(); document.querySelector("output").textContent = "" + n + got.n + innerWidth;'); put("price/n.js", "export const n = 7;"); put("price/n.json", '{"n":5}'); put("price/.hidden.html", "no");
+    put("price/a one.html", page("First")); put("price/b.html", page("Second")); put("price/look.css", "body{background:rgb(1,2,3);color:#fff}"); put("price/part.js", 'import { n } from "./n.js"; const got = await (await fetch("n.json")).json(); document.querySelector("output").textContent = "" + n + got.n;'); put("price/n.js", "export const n = 7;"); put("price/n.json", '{"n":5}'); put("price/.hidden.html", "no");
     put("bad.html", "<!doctype html>\n<p>x</p>\n<script>\nnothing_here()\n</script><img src=none.png><script src='http://example.com/x.js'></script><a href='http://example.com/y'>out</a>");
     mkdirSync(at("state", "mods", "viewer"), { recursive: true });
     writeFileSync(mod("mod.json"), JSON.stringify({ name: "Viewer", shows: "previews" }));
@@ -1518,26 +1764,27 @@ const checks = {
       const does = { B: () => box.show({ file: "price/b.html" }), Bad: () => box.show({ file: "bad.html" }), None: () => box.show({ file: "../secret.html" }), A: () => box.show({ file: "price/a one.html" }), Wide: () => box.show({ width: 1600 }), Again: () => box.reload(), Pick: () => box.pick(true), Let: () => box.pick(false), Set: () => box.set([{ path: "#top", words: "Changed", colour: "#112233", does: ["bigger"] }]), Down: () => { room.scrollTop = 200; }, Up: () => { room.scrollTop = 0; } };
       document.getElementById("mod").append(...Object.entries(does).map(([name, onclick]) => el("button", { onclick }, name)), room, now, said);
       on((s) => { now.textContent = JSON.stringify(s); });`);
-    const p = await open({ width: 1280, height: 900 }, null, 1), quiet = errors.length, out = {}; await ready(p); await row(p, "planner").click();
+    const p = await open({ width: 1280, height: 900 }, null, 1), quiet = errors.length, out = { missed: [] }; await ready(p); await row(p, "planner").click();
     await p.click('.foot [aria-label="Mods"]'); const mine = p.locator('[data-mod="viewer"]'); await mine.locator("[role=switch]").click(); out.asked = (await mine.innerText()).includes('Read the files in a project\'s "previews" folder, and show the pages your agents save there'); await mine.locator("text=Turn it on").click(); await p.click("text=Done");
     const big = p.frameLocator('.mod > iframe'), stage = p.frameLocator(".shown iframe"), go = async (name) => press(p, big.getByRole("button", { name, exact: true })), said = () => big.locator("#said").innerText(), hears = (what) => until(async () => (await said()).includes(what)), h1 = (words) => until(async () => await stage.locator("h1").innerText({ timeout: 500 }).catch(() => "") === words);
-    out.works = await h1("First") && await until(async () => (await stage.locator("output").innerText()).startsWith("75")) && await stage.locator("body").evaluate((e) => getComputedStyle(e).backgroundColor) === "rgb(1, 2, 3)";
+    out.works = await h1("First") && await until(async () => await stage.locator("output").innerText() === "75") && await stage.locator("body").evaluate((e) => getComputedStyle(e).backgroundColor) === "rgb(1, 2, 3)";
     const state = JSON.parse(await big.locator("#now").innerText()); out.list = state.pages.files.map((f) => f.path).join() === "bad.html,price/a one.html,price/b.html,price/look.css,price/n.js,price/n.json,price/part.js"; out.told = !JSON.stringify(state).includes(root) && !JSON.stringify(state).includes(new URL(await p.locator(".shown iframe").evaluate((e) => e.src)).pathname.split("/")[1]);
     // It is where the mod's own place is, is cut off with it, and takes a press there.
     const spot = async () => { const [a, b, c] = [await big.locator("#at").boundingBox(), await p.locator(".shown").boundingBox(), await p.locator(".within").boundingBox()]; return { same: ["x", "y", "width", "height"].every((k) => Math.abs(a[k] - b[k]) < 2), top: c.y, high: c.height }; };
     await settled(p); const first = await spot(); await go("Down"); out.placed = first.same && await until(async () => { const is = await spot(); return is.same && is.high < first.high + 1; }); await shot(p, "pages-cut"); await go("Up"); await until(async () => (await spot()).top === first.top);
     // Where a part is seen, from the box's own place and size: a full Chrome gives it as if the page were not drawn smaller.
     // The box lets the pointer through only once it has arrived, so a press waits until the part knows of it.
-    const pressIn = async (what) => { const [x, y, by] = await p.locator(".shown iframe").evaluate((e) => { const b = e.getBoundingClientRect(); return [b.x, b.y, b.width / e.offsetWidth]; }), [a, b] = await what.evaluate((e) => { const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }); await until(async () => { await p.mouse.move(x + a * by + 1, y + b * by); await p.mouse.move(x + a * by, y + b * by); return what.evaluate((e) => e.matches(":hover")); }); await p.mouse.click(x + a * by, y + b * by); };
+    const pressIn = async (what) => { const [x, y, by] = await p.locator(".shown iframe").evaluate((e) => { const b = e.getBoundingClientRect(); return [b.x, b.y, b.width / e.offsetWidth]; }), [a, b] = await what.evaluate((e) => { const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }); await until(async () => { await p.mouse.move(x + a * by + 1, y + b * by); await p.mouse.move(x + a * by, y + b * by); return what.evaluate((e) => e.matches(":hover")); }) || out.missed.push(await p.evaluate(([x, y]) => { const e = document.elementFromPoint(x, y), all = document.querySelectorAll(".shown, .shown *"); return [x, y, e && e.outerHTML.slice(0, 150), ...[...all].map((s) => { const r = s.getBoundingClientRect(), c = getComputedStyle(s); return [s.className || s.tagName, r.x, r.y, r.width, r.height, c.pointerEvents, c.visibility].join(" "); })]; }, [x + a * by, y + b * by])); await p.mouse.click(x + a * by, y + b * by); };
     await pressIn(stage.locator("button")); out.pressed = await until(async () => await stage.locator("button").innerText() === "Pressed");
-    // As if on a wide screen: the page is told that width, and is drawn smaller to fit.
-    await go("Wide"); await go("Again"); out.wide = await until(async () => (await stage.locator("output").innerText({ timeout: 500 }).catch(() => "")) === "751600"); await shot(p, "pages");
+    // As if on a wide screen: the page is told that width, and is drawn smaller to fit. A slow Chrome tells it only once it is there.
+    await go("Wide"); await go("Again"); out.wide = await until(async () => (await stage.locator("body").evaluate(() => innerWidth, null, { timeout: 500 }).catch(() => 0)) === 1600); await shot(p, "pages");
     // Seen as it is: nothing of the page's own look lies on it, or takes from it.
     out.clear = await p.locator(".shown").evaluate((e) => { const s = getComputedStyle(e); return s.maskImage === "none" && s.opacity === "1" && s.filter === "none"; });
     // A save changes nothing until the mod asks, which it can tell from the list. Read again, it is where it was.
     const before = JSON.parse(await big.locator("#now").innerText()).pages.files[1].changed; const heard = p.evaluate(() => new Promise((done) => { window.scrolls = []; addEventListener("message", (e) => { const s = e.data.stage; if (s && (s.scroll || s.ready)) scrolls.push(s.scroll || "ready"); if (s && s.scroll) done(); }); })); await stage.locator("body").evaluate(() => scrollTo(0, 150)); await heard;
     put("price/a one.html", page("Newer")); out.listed = await until(async () => JSON.parse(await big.locator("#now").innerText()).pages.files[1].changed > before); out.still = await stage.locator("h1").innerText() === "First"; await go("Again"); out.again = await h1("Newer"); out.kept = await until(() => stage.locator("body").evaluate(() => scrollY === 150));
-    if (!out.kept) out.stood = JSON.stringify([await stage.locator("body").evaluate(() => [scrollY, innerWidth, innerHeight, document.documentElement.scrollHeight]), await p.evaluate(() => window.scrolls)]); // lost once on GitHub, not yet known why
+    // Also on a slow computer, where a page is told its place before it has a size: a browser passes over that. A box that is not drawn has none.
+    await p.evaluate(() => { scrolls.length = 0; const none = new CSSStyleSheet(); none.replaceSync(".shown iframe:not([data-old]) { display: none; }"); document.querySelector(".shown iframe").dataset.old = ""; document.adoptedStyleSheets = [none]; }); await go("Again"); await p.waitForFunction(() => scrolls.includes("ready")); await settled(p); await p.evaluate(() => { document.adoptedStyleSheets = []; }); out.late = await until(() => stage.locator("body").evaluate(() => scrollY === 150));
     await stage.locator("body").evaluate(() => scrollTo(0, 0));
     // A press picks a part, in place of doing what it does; a change shows at once, and no file is written.
     const picks = (is) => until(async () => await stage.locator("html[data-lg-pick]").count() === is); await go("Pick"); await picks(1); await pressIn(stage.locator("p").nth(1)); out.part = await hears('"path":"p:nth-of-type(2)","tag":"p","text":"Two","words":"Two"') && await hears('"#010203"'); await pressIn(stage.locator("button")); out.held = await hears('"tag":"button"') && await stage.locator("button").innerText() === "Press"; await shot(p, "pages-pick"); await go("Let"); await picks(0); await pressIn(stage.locator("button")); out.let = await until(async () => await stage.locator("button").innerText() === "Pressed");
@@ -1547,7 +1794,12 @@ const checks = {
     await go("Bad"); out.wrong = await hears('"broke":"Uncaught ReferenceError: nothing_here is not defined","file":"bad.html","line":4') && await hears('"missing":"') && await hears('"outside":"http://example.com/x.js"'); await pressIn(stage.locator("a")); out.link = await hears('"outside":"http://example.com/y"') && await stage.locator("a").isVisible();
     await go("None"); out.none = await until(async () => await p.locator(".shown iframe").count() === 0);
     // Another project in front has none of these, and a mod turned off leaves nothing open.
-    await go("A"); await h1("Newer"); const address = await p.locator(".shown iframe").evaluate((e) => e.src); await row(p, "log").click(); out.apart = await until(async () => await p.locator(".shown iframe").count() === 0);
+    await go("A"); await h1("Newer"); const address = await p.locator(".shown iframe").evaluate((e) => e.src);
+    // A browser that cannot refuse a frame made of text, and passes over the rule that says so, is shown why and nothing of the page.
+    const old = await p.context().newPage(); await old.addInitScript(() => delete window.trustedTypes);
+    await old.route("**/*", async (r) => { const got = await r.fetch(), headers = got.headers(); headers["content-security-policy"] = headers["content-security-policy"].replace(/require-trusted-types-for[^;]*/, ""); await r.fulfill({ response: got, headers }); });
+    await old.goto(address); out.old = await old.evaluate(() => /^This browser is too old.*computer\.$/.test(document.body.innerText.trim()) && !document.querySelector("h1, output")); await shot(old, "pages-old"); await old.close();
+    await row(p, "log").click(); out.apart = await until(async () => await p.locator(".shown iframe").count() === 0);
     out.open = (await fetch(address)).status === 200; await p.click('.foot [aria-label="Mods"]'); await mine.locator("[role=switch]").click(); out.shut = await until(async () => (await fetch(address)).status === 404);
     await mine.getByText("Take out").click(); await mine.waitFor({ state: "detached" }); await p.evaluate(() => localStorage.removeItem("lillignode.panes")); await p.context().close(); rmSync(at("shop", "previews"), { recursive: true });
     errors.length = quiet; // the browser says what the bad page ran into

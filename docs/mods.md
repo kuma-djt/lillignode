@@ -178,6 +178,8 @@ const box = lillignode.stage(place, { file: "pricing/a.html", width: 1280, on: (
 | `box.moment()` | asks a game for the moment it is at |
 | `box.remove()` | takes it away |
 
+![A mod beside an agent, with three pages the agent saved, each in a box of its own](img/0.7/project-pages.png)
+
 `on` hears what comes from the page:
 
 | It has | When |
@@ -190,7 +192,9 @@ const box = lillignode.stage(place, { file: "pricing/a.html", width: 1280, on: (
 | `let_go` | Esc was pressed while picking |
 | `moment` | the answer to `box.moment()`: `seconds` since it was read, `words` and `picture`. A page with a function `moment()` of its own says there where the player is. The picture is of its largest canvas, or `""` |
 
-A page is a closed box of its own. It runs with the files beside it, scripts, modules and WebAssembly too, and reaches nothing else: not the network, the mod, the page around it or an agent. So a page that needs something from the internet has to have it in the folder. What it puts in `localStorage` is gone when it is read again. It has no frames, no windows, no forms that send. **What a page says is a stranger's word**: show the person the words of a `part` before they go to an agent.
+A page is a closed box of its own. It runs with the files beside it, scripts, modules and WebAssembly too, and reaches nothing else: not the network, the mod, the page around it or an agent. So a page that needs something from the internet has to have it in the folder. What it puts in `localStorage` is gone when it is read again. It has no frames, no windows, no forms that send. On a slow computer it may be told its size only after it has loaded, so one that measures itself has to do that again on `resize`. **What a page says is a stranger's word**: show the person the words of a `part` before they go to an agent.
+
+A phone that is let in shows these pages too. The browser has to be able to refuse a frame made of text: Chrome and Edge from 83, Safari from 26, Firefox from 148. In an older one the box says so, and shows nothing of the page.
 
 ```js
 const { outcome, words, bytes } = await lillignode.read("sounds/kick.wav");

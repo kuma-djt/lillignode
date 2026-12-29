@@ -8,7 +8,10 @@
   const asks = XMLHttpRequest.prototype, type = Object.getOwnPropertyDescriptor(asks, "responseType");
   delete asks.responseXML;
   Object.defineProperty(asks, "responseType", { ...type, configurable: false, set(to) { const as = String(to); if (as !== "document") type.set.call(this, as); } });
-  if (window.trustedTypes) trustedTypes.createPolicy("default", { createHTML: (text, kind, sink) => (/srcdoc|<!entity/i.test(sink + text) ? null : text), createScript: (text) => text, createScriptURL: (text) => text });
+  // A browser too old to refuse such a frame shows nothing of the page (Safari before 26, Firefox before 148). All that
+  // comes after this element is its words, never a page.
+  if (!window.trustedTypes) { document.write("This browser is too old to show this page safely. Update it, or look on your computer.<plaintext hidden>"); return; }
+  trustedTypes.createPolicy("default", { createHTML: (text, kind, sink) => (/srcdoc|<!entity/i.test(sink + text) ? null : text), createScript: (text) => text, createScriptURL: (text) => text });
 
   // A page here has no storage, and one that asks for it would stop there. This one lasts until the page is read again.
   for (const name of ["localStorage", "sessionStorage"]) {
@@ -95,7 +98,8 @@
     const { pick, set, scroll } = e.data.stage;
     if (e.data.stage.moment === true) moment();
     if (typeof pick === "boolean") { picking = pick; document.documentElement.toggleAttribute("data-lg-pick", pick); if (!pick) { over = mark("data-lg-over", null, over); held = mark("data-lg-held", null, held); } }
-    if (Array.isArray(scroll)) scrollTo(...scroll);
+    // On a slow computer it has no size yet, and a browser passes over a place it is given then.
+    if (Array.isArray(scroll)) { if (innerHeight) scrollTo(...scroll); else addEventListener("resize", () => scrollTo(...scroll), { once: true }); }
     for (const change of Array.isArray(set) ? set : []) {
       let part = null;
       try { part = document.querySelector(change.path); } catch { /* not a way to a part */ }
