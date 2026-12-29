@@ -305,12 +305,20 @@ const checks = {
   // Every place, by the pointer: the pane lands there, and stays there after a reload.
   async drag() {
     const got = [];
-    for (const [to, x, y] of [["right", 0.96, 0.5], ["bottom", 0.5, 0.95], ["top", 0.5, 0.05], ["left", 0.03, 0.5]]) {
+    const WAYS = [["right", 0.96, 0.5], ["bottom", 0.5, 0.95], ["top", 0.5, 0.05], ["left", 0.03, 0.5]];
+    for (const [to, x, y] of WAYS) {
       await carry(page, x, y);
       if (to === "right") { await sleep(250); await shot(page, "dragging"); }
       await page.mouse.up(); await settled(page);
       got.push(to + ":" + (await place(page) === to));
     }
+    // On a computer ten times slower, let go at once: it still goes to where it was let go, not to a place before that.
+    const slow = await page.context().newCDPSession(page), rate = (n) => slow.send("Emulation.setCPUThrottlingRate", { rate: n });
+    for (const [to, x, y] of WAYS) {
+      await rate(10); await carry(page, x, y); await page.mouse.up(); await rate(1); await settled(page);
+      got.push("fast " + to + ":" + (await until(async () => await place(page) === to)));
+    }
+    await slow.detach();
     await page.reload(); await ready(page);
     got.push("kept:" + (await place(page) === "left"));
     await shot(page, "docked-left");
