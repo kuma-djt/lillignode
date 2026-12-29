@@ -690,5 +690,13 @@
     "with": " e.removeAttribute(\"crossorigin\");",
     "build": "cargo build --release --all-targets --locked",
     "run": "node checks/page/react-check.mjs target/break gamebox"
+  },
+  {
+    "proves": "a_copy_is_of_one_named_version_and_never_goes_over_what_is_there",
+    "file": "src/found.rs",
+    "find": "line.strip_prefix(\"fatal: \")",
+    "with": "line.strip_prefix(\"nothing: \")",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_copy_is_of_one_named_version_and_never_goes_over_what_is_there"
   }
 ]

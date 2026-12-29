@@ -84,6 +84,7 @@ fn held(folder: &Path) -> (usize, u64) {
 /// Runs git on the copy being made in `coming`, until it is done, too big or too late.
 /// `by` is the one way it may reach another repository.
 fn git(coming: &Path, by: &str, until: Instant, args: &[&str]) -> Result<(), String> {
+    let said = coming.join("said.txt");
     let mut run = Command::new("git");
     crate::private::not_from_here(&mut run)
         .current_dir(coming.join("copy"))
@@ -113,7 +114,7 @@ fn git(coming: &Path, by: &str, until: Instant, args: &[&str]) -> Result<(), Str
         .env("GIT_LFS_SKIP_SMUDGE", "1")
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .stderr(std::fs::File::create(&said).map_or_else(|_| Stdio::null(), Stdio::from));
     #[cfg(windows)]
     std::os::windows::process::CommandExt::creation_flags(&mut run, 0x0800_0000);
     let mut child = run
@@ -123,7 +124,7 @@ fn git(coming: &Path, by: &str, until: Instant, args: &[&str]) -> Result<(), Str
         match child.try_wait() {
             Ok(Some(ended)) if ended.success() => return Ok(()),
             Ok(Some(_)) => {
-                break "It could not be copied. That version may be gone, or there is no connection.".into()
+                break format!("It could not be copied. {}", reason_in(&said));
             }
             Ok(None) => {}
             Err(e) => break format!("It could not be copied ({e})."),
@@ -139,6 +140,15 @@ fn git(coming: &Path, by: &str, until: Instant, args: &[&str]) -> Result<(), Str
     let _ = child.kill();
     let _ = child.wait();
     Err(format!("{why} Nothing was changed."))
+}
+
+/// Why git stopped, by its own last word on it.
+fn reason_in(said: &Path) -> String {
+    let said = std::fs::read(said).unwrap_or_default();
+    String::from_utf8_lossy(&said).lines().rev().find_map(|line| line.strip_prefix("fatal: ")).map_or_else(
+        || "That version may be gone, or there is no connection.".to_string(),
+        |why| format!("git says: {}.", why.chars().take(200).collect::<String>().trim_end_matches('.')),
+    )
 }
 
 fn fits(folder: &Path) -> Result<(), String> {
@@ -214,8 +224,10 @@ pub fn bring(project: &Path, from: &str, repo: &str, commit: &str) -> Result<Val
         Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(not_made(e)),
         _ => {}
     }
-    let found = crate::stage::own_folder(project, FOLDER)
+    crate::stage::own_folder(project, FOLDER)
         .ok_or("\"found\" in the project is not a folder of its own. Nothing was changed.")?;
+    // By the project's own path: the one just looked at starts with `\\?\` on Windows, which git does not take.
+    let found = project.join(FOLDER);
     let to = found.join(name);
     if to.symlink_metadata().is_ok() {
         return Err(format!("{FOLDER}/{name} is there already. Nothing was changed."));
@@ -348,7 +360,8 @@ mod tests {
         }
         assert!(!project.join("found").exists());
         // One that is not there leaves nothing behind.
-        assert!(bring(&project, &from, "some-one/tool", &"0".repeat(40)).is_err());
+        let why = bring(&project, &from, "some-one/tool", &"0".repeat(40)).unwrap_err();
+        assert!(why.contains("git says: ") && why.ends_with(" Nothing was changed."), "{why}");
         assert_eq!(names(&project.join("found")), Vec::<String>::new());
         std::fs::create_dir(project.join("found/tool")).unwrap();
         std::fs::write(project.join("found/tool/mine.txt"), "mine").unwrap();
