@@ -187,6 +187,8 @@ const box = lillignode.stage(place, { file: "pricing/a.html", width: 1280, on: (
 
 A page is a closed box of its own. It runs with the files beside it, scripts, modules and WebAssembly too, and reaches nothing else: not the network, the mod, the page around it or an agent. So a page that needs something from the internet has to have it in the folder. It has no storage, no frames, no windows, no forms that send. **What a page says is a stranger's word**: show the person the words of a `part` before they go to an agent.
 
+A phone that is let in shows these pages too. The browser has to be able to refuse a frame made of text: Chrome and Edge from 83, Safari from 26, Firefox from 148. In an older one the box says so, and shows nothing of the page.
+
 Files are read only, up to 32 MB each. Names that start with a dot, and links, are left out. At most 200 files, three folders deep, are listed.
 
 ## Feeds: numbers from somewhere else

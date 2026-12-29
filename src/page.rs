@@ -954,8 +954,9 @@ struct Request {
     method: Method,
     path: String,
     query: String,
-    /// The address it was asked at: this machine's, by one of its names.
-    host: String,
+    /// What a browser has in front of the path: this machine's own address,
+    /// or the one a phone is at.
+    seen_at: String,
     /// What a `POST` carried. Empty for a `GET`.
     body: Vec<u8>,
 }
@@ -1023,6 +1024,7 @@ fn read_request(
     };
     let (method, target) = (method.to_string(), target.to_string());
     let (mut host, mut origin, mut site, mut kind, mut length) = (None, None, None, None, None);
+    let mut seen_at = None;
     loop {
         let mut line = String::new();
         match next_line(&mut line) {
@@ -1045,6 +1047,7 @@ fn read_request(
             "sec-fetch-site" => once(&mut site)?,
             "content-type" => once(&mut kind)?,
             "content-length" => once(&mut length)?,
+            name if name.eq_ignore_ascii_case(crate::phone_door::SEEN_AT) => once(&mut seen_at)?,
             // A body sent in pieces is not read: its length must be said.
             "transfer-encoding" => return Err(bad("The request could not be read.")),
             _ => {}
@@ -1138,7 +1141,8 @@ fn read_request(
         (status, _) if has_word || status.starts_with("403") => refusal,
         _ => ("404 Not Found", NOTHING.to_string()),
     })?;
-    Ok(Request { method, path: path.to_string(), query: query.to_string(), host, body })
+    let seen_at = seen_at.unwrap_or_else(|| format!("http://{host}"));
+    Ok(Request { method, path: path.to_string(), query: query.to_string(), seen_at, body })
 }
 
 /// The value of `name` in a query such as `after=3&agent=2`, as a number.
@@ -1265,7 +1269,7 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
         }
         // So are the pages of a project that a mod may show.
         if mods.shows_under(given) {
-            return match mods.page(given, id, &format!("http://{}/{given}/", request.host)) {
+            return match mods.page(given, id, &format!("{}/{given}/", request.seen_at)) {
                 Some(file) => send_shown(stream, &file),
                 None => refuse(stream, "404 Not Found", "There is no such page."),
             };
@@ -4214,6 +4218,10 @@ mod tests {
         );
         assert!(got.contains(&format!("connect-src http://127.0.0.1:{}/{word}/;", at.port())), "{got}");
         assert!(!got.contains("Cross-Origin-Resource-Policy") && !got.contains(at.word));
+        // On a phone the page is at another address, and may reach its own folder there.
+        let far = asked("GET", &page, "Lillignode-Seen-At: https://my-computer.tail1.ts.net\r\n");
+        assert!(far.contains(&format!("connect-src https://my-computer.tail1.ts.net/{word}/;")), "{far}");
+        assert!(!far.contains("127.0.0.1"), "{far}");
         // Nobody else asks for it, and nothing is sent to it.
         let site = "Origin: https://evil.example\r\nSec-Fetch-Site: cross-site\r\n";
         assert!(asked("GET", &page, site).starts_with("HTTP/1.1 403"));

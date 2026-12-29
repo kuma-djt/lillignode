@@ -8,7 +8,10 @@
   const asks = XMLHttpRequest.prototype, type = Object.getOwnPropertyDescriptor(asks, "responseType");
   delete asks.responseXML;
   Object.defineProperty(asks, "responseType", { ...type, configurable: false, set(to) { const as = String(to); if (as !== "document") type.set.call(this, as); } });
-  if (window.trustedTypes) trustedTypes.createPolicy("default", { createHTML: (text, kind, sink) => (/srcdoc|<!entity/i.test(sink + text) ? null : text), createScript: (text) => text, createScriptURL: (text) => text });
+  // A browser too old to refuse such a frame shows nothing of the page (Safari before 26, Firefox before 148). All that
+  // comes after this element is its words, never a page.
+  if (!window.trustedTypes) { document.write("This browser is too old to show this page safely. Update it, or look on your computer.<plaintext hidden>"); return; }
+  trustedTypes.createPolicy("default", { createHTML: (text, kind, sink) => (/srcdoc|<!entity/i.test(sink + text) ? null : text), createScript: (text) => text, createScriptURL: (text) => text });
 
   const before = Number(document.currentScript.dataset.before), here = location.href.split(/[?#]/)[0], told = new Set();
   document.currentScript.remove();

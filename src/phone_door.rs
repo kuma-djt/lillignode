@@ -41,6 +41,9 @@ const HEAD_WITHIN: Duration = Duration::from_secs(10);
 const BODY_PAUSE: Duration = Duration::from_secs(30);
 const VISIT_OVER: &str = "This visit has ended. Reload the page and enter your PIN.";
 
+/// The header by which the page is told the address a phone reads it at.
+pub(crate) const SEEN_AT: &str = "Lillignode-Seen-At";
+
 /// What a phone may send. Anything else is done at the computer: opening the
 /// door, a dialog, an install or a sign-in, and turning Lillignode off, which
 /// a phone could not turn on again. So is putting a file in a project's folder:
@@ -263,6 +266,14 @@ impl Door {
         if asked.post && path == "/pin" {
             return self.take_pin(stream, &mut reading, &asked);
         }
+        // A page of a project that a mod shows is a stranger to the page around it, so a browser sends no cookie with
+        // what it asks. Its address has a word that only a phone let in was given, and it is answered while one is in.
+        if asked.comes_from_a_box() {
+            return match self.visit(&asked).or_else(|| self.any_visit()) {
+                Some(visit) => self.pass(stream, &mut reading, &asked, None, &visit),
+                None => say(stream, "401 Unauthorized", VISIT_OVER),
+            };
+        }
         let Some(visit) = self.visit(&asked) else {
             if asked.post || (path.starts_with("/page/") && !asked.navigates) {
                 return say(stream, "401 Unauthorized", VISIT_OVER);
@@ -343,6 +354,12 @@ impl Door {
         Some(visit.secret.clone())
     }
 
+    /// The secret of a visit that goes on, whoever's it is.
+    fn any_visit(&self) -> Option<String> {
+        let now = (self.now)();
+        self.inside().visits.iter().find(|v| !v.over(now)).map(|v| v.secret.clone())
+    }
+
     fn goes_on(&self, secret: &str) -> bool {
         let now = (self.now)();
         self.inside().visits.iter().any(|v| v.secret == secret && !v.over(now))
@@ -390,10 +407,11 @@ impl Door {
         };
         let own = format!("127.0.0.1:{port}");
         // The page answers its own address only, so it is given that: the
-        // phone's was judged above. No other header is passed on.
+        // phone's was judged above, and is told beside it. No other header is passed on.
         let mut head = format!(
-            "{} {path} HTTP/1.1\r\nHost: {own}\r\nConnection: close\r\n",
-            if asked.post { "POST" } else { "GET" }
+            "{} {path} HTTP/1.1\r\nHost: {own}\r\n{SEEN_AT}: https://{}\r\nConnection: close\r\n",
+            if asked.post { "POST" } else { "GET" },
+            asked.host
         );
         if asked.post {
             head += &format!(
@@ -528,6 +546,17 @@ impl Asked {
         }
     }
 
+    /// Asked by a page in a closed box, which no browser takes for this one:
+    /// beside the page's own addresses, and not opened by a person.
+    fn comes_from_a_box(&self) -> bool {
+        !self.post
+            && self.site.as_deref() == Some("cross-site")
+            && (self.framed || !self.navigates)
+            && self.origin.as_ref().is_none_or(|origin| origin == "null")
+            && self.target != "/"
+            && !self.target.starts_with("/page/")
+    }
+
     /// Whether the request may be looked at at all.
     fn may_come(&self, to: &Tailnet) -> bool {
         if self.funnel || self.host != to.address || to.person.is_empty() {
@@ -540,6 +569,9 @@ impl Asked {
         if self.post {
             return self.origin.as_ref() == Some(&own)
                 && self.site.as_ref().is_none_or(|site| site == "same-origin");
+        }
+        if self.comes_from_a_box() {
+            return true;
         }
         // Another site may link to the first page, and no further.
         self.origin.as_ref().is_none_or(|origin| *origin == own)
@@ -940,6 +972,35 @@ mod tests {
             "401",
             "frames kept it open"
         );
+    }
+
+    #[test]
+    fn a_page_in_a_closed_box_reads_its_own_folder_while_a_phone_is_in() {
+        let s = stand();
+        let own = [("Sec-Fetch-Site", "cross-site"), ("Sec-Fetch-Mode", "cors"), ("Origin", "null")];
+        let ask = |target: &str, headers: &[(&str, &str)]| s.ask("GET", target, headers, "");
+        assert_eq!(status(&ask("/folder/look.css", &own)), "401", "nobody was let in");
+        s.come_in();
+        let got = ask("/folder/look.css", &own);
+        assert!(got.contains("GET /folder/look.css HTTP/1.1\r\nHost: 127.0.0.1:"), "{got}");
+        assert!(got.contains(&format!("{SEEN_AT}: https://{ADDRESS}\r\n")), "{got}");
+        for target in ["/word/state", "/word"] {
+            assert_eq!(status(&ask(target, &own)), "404", "{target}: the page itself");
+        }
+        for target in ["/", "/page/state"] {
+            assert_eq!(status(&ask(target, &own)), "403", "{target}");
+        }
+        let with = |more: (&'static str, &'static str)| {
+            let mut all: Vec<_> = own.iter().copied().filter(|(name, _)| *name != more.0).collect();
+            all.push(more);
+            status(&ask("/folder/look.css", &all)).to_string()
+        };
+        assert_eq!(with(("Origin", "https://evil.example")), "403");
+        assert_eq!(with(("Sec-Fetch-Mode", "navigate")), "403", "a link on another site");
+        assert_eq!(with(("Tailscale-User-Login", "someone@example.com")), "403");
+        assert_eq!(status(&s.ask("POST", "/folder/look.css", &own, "{}")), "403");
+        s.door.end_visits();
+        assert_eq!(status(&ask("/folder/look.css", &own)), "401");
     }
 
     /// The answer goes on for as long as the visit does, and no longer.

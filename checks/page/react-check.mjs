@@ -221,7 +221,8 @@ async function byPhone(door) {
   // The name leads here whatever the browser is after, so nothing of this leaves the computer.
   const way = web().on("connect", (_, from) => { const to = connect(front.address().port, "127.0.0.1", () => { from.write("HTTP/1.1 200 OK\r\n\r\n"); from.pipe(to).pipe(from); }); to.on("error", () => from.destroy()); from.on("error", () => to.destroy()); });
   await new Promise((done) => way.listen(0, "127.0.0.1", done));
-  const phone = await launch({ proxy: { server: "http://127.0.0.1:" + way.address().port } });
+  // Full Chrome draws a closed frame too small when it plays a phone: a page of nothing else shows that too.
+  const phone = await launch({ proxy: { server: "http://127.0.0.1:" + way.address().port }, args: ["--disable-features=IsolateSandboxedIframes"] });
   const page = await (await phone.newContext({ ...devices["iPhone 13"], ignoreHTTPSErrors: true })).newPage();
   // Opened from the Home Screen of an iPhone, which asks Apple for an address for alerts. No other browser can.
   await page.addInitScript((far) => {
@@ -1455,7 +1456,11 @@ const checks = {
   // when the outside part is done, reads out what is refused, and ends a visit and the whole way in.
   async phone() {
     const p = await open(), out = {}, press = (name) => p.getByRole("button", { name, exact: true }).click();
-    putMod("pocket"); await ready(p); await p.click('.foot [aria-label="Mods"]'); await modOn(p, "pocket"); await press("Done");
+    // A mod that shows a page of the project, whose look, picture and script are files beside it.
+    const shows = at("state", "mods", "viewer"), pages = [at("shop", "previews"), at("docs", "previews")]; mkdirSync(shows, { recursive: true });
+    for (const to of pages) { mkdirSync(to, { recursive: true }); for (const [name, words] of Object.entries({ "a.html": '<link rel="stylesheet" href="look.css"><h1>Bread</h1><img src="dot.svg" width="40"><output></output><script type="module" src="part.js"></script>', "look.css": "body{background:rgb(1,2,3);color:#fff}", "dot.svg": '<svg xmlns="http://www.w3.org/2000/svg" width="9" height="9"><rect width="9" height="9" fill="red"/></svg>', "part.js": 'document.querySelector("output").textContent = await (await fetch("n.txt")).text();', "n.txt": "seven" })) writeFileSync(join(to, name), words); }
+    writeFileSync(join(shows, "mod.json"), JSON.stringify({ name: "Viewer", shows: "previews" })); writeFileSync(join(shows, "mod.js"), `const { el, stage } = lillignode, said = el("p", { id: "said" }), room = el("div", { style: "height:300px" }); document.getElementById("mod").append(room, said); const box = stage(room, { file: "a.html", width: 1200, on: (what) => { said.textContent += JSON.stringify(what); if (what.ready) box.pick(true); } });`);
+    putMod("pocket"); await ready(p); await p.click('.foot [aria-label="Mods"]'); await modOn(p, "pocket"); await modOn(p, "viewer"); await press("Done");
     const stepIs = (words) => p.waitForSelector(`.phone li.now:has(h2:has-text("${words}"))`, { timeout: 15000 });
     await ready(p); await p.click('[aria-label="Home"]'); await press("Use Lillignode from your phone");
     await stepIs("Sign in"); await press("Sign in");
@@ -1487,7 +1492,12 @@ const checks = {
     // What the computer turned on is drawn here too, and is turned off and on again from here, with its notice read first.
     const mods = async () => { await far.click(".tabs button:nth-child(2)"); await far.getByRole("button", { name: "Mods" }).click(); await far.waitForSelector("[data-mod=pocket]"); };
     await mods(); const flip = far.locator("[data-mod=pocket] [role=switch]"); await flip.click(); await far.waitForSelector("[data-mod=pocket] [aria-checked=false]"); await flip.click(); await far.waitForSelector("[data-mod=pocket] .notice"); await settled(far); await shot(far, "phone-mods"); out.thumbs += await thumbs(far); out.wide += await wide(far);
-    await far.getByRole("button", { name: "Turn it on" }).click(); await far.waitForSelector("[data-mod=pocket] [aria-checked=true]"); const read = asked.length; await far.click("text=Look for mods"); out.shelf = await far.waitForSelector("[data-shelf]").then(() => true); asked.length = read; /* `mods` counts what is asked for by itself */ out.make = await far.getByRole("button", { name: "Make it" }).count(); await far.getByRole("button", { name: "Show" }).click(); out.mod = await drawnBy(far); await settled(far); await shot(far, "phone-mod");
+    await far.getByRole("button", { name: "Turn it on" }).click(); await far.waitForSelector("[data-mod=pocket] [aria-checked=true]"); const read = asked.length; await far.click("text=Look for mods"); out.shelf = await far.waitForSelector("[data-shelf]").then(() => true); asked.length = read; /* `mods` counts what is asked for by itself */ out.make = await far.getByRole("button", { name: "Make it" }).count(); await far.locator("[data-mod=pocket]").getByRole("button", { name: "Show" }).click(); out.mod = await drawnBy(far); await settled(far); await shot(far, "phone-mod");
+    // Its files come through the same door, though a browser takes their page for a stranger; and a tap picks a part.
+    await mods(); await far.locator("[data-mod=viewer]").getByRole("button", { name: "Show" }).click(); const held = far.frameLocator(".shown iframe");
+    out.page = await until(() => held.locator("body").evaluate((e) => [getComputedStyle(e).backgroundColor, document.querySelector("output").textContent, document.querySelector("img").naturalWidth].join() === "rgb(1, 2, 3),seven,9").catch(() => false));
+    await until(async () => await held.locator("html[data-lg-pick]").count() === 1); await settled(far); await shot(far, "phone-page"); const seat = await far.locator(".shown iframe").boundingBox(), part = await held.locator("h1").evaluate((e) => { const r = e.getBoundingClientRect(); return [(r.x + 20) / innerWidth, (r.y + r.height / 2) / innerHeight]; });
+    await far.touchscreen.tap(seat.x + part[0] * seat.width, seat.y + part[1] * seat.height); out.tapped = await until(async () => (await far.frameLocator(".mod > iframe").locator("#said").innerText()).includes('"tag":"h1"'));
     await far.click(".tabs button:nth-child(2)"); await far.getByRole("button", { name: "Settings" }).click(); await far.waitForSelector("text=This is done at the computer"); out.offers = await far.getByRole("button", { name: "Turn off" }).count();
     // Alerts on the phone: not on while Apple does not take the first, and then one for what waits, that says only how much.
     const tells = far.getByRole("switch", { name: "Tell me when something waits" }); device.takes = 500; await tells.click(); out.untaken = await far.locator(".choice [role=alert]").innerText(); out.still = await tells.getAttribute("aria-checked");
@@ -1510,10 +1520,10 @@ const checks = {
     out.ended = await far.waitForSelector(".bar[role=alert]").then(() => true); await far.reload(); out.asked = await far.locator("input").count();
     await press("Turn off phone access"); await p.waitForSelector(".phone section", { state: "detached" });
     out.off = (await far.reload()).status();
-    await phone.close(); await p.click('.foot [aria-label="Mods"]'); await p.click("[data-mod=pocket] >> text=Take out"); await p.locator("[data-mod=pocket]").waitFor({ state: "detached" }); await p.context().close();
+    await phone.close(); await p.click('.foot [aria-label="Mods"]'); for (const id of ["pocket", "viewer"]) { await p.click(`[data-mod=${id}] >> text=Take out`); await p.locator(`[data-mod=${id}]`).waitFor({ state: "detached" }); } for (const to of pages) rmSync(to, { recursive: true }); await p.context().close();
     // The refusals, of the easy PIN and the made-up token, are not faults.
     for (const code of ["409", "403"]) { const no = errors.findIndex((e) => e.includes(code)); if (no >= 0) errors.splice(no, 1); }
-    return [out.signIn.startsWith("https://login.tailscale.com/") && out.list && /too easy/.test(out.easy) && out.allow.startsWith("https://login.tailscale.com/") && out.untold === 403 && out.wrong === 0 && out.agents === out.here && out.own === 0 && out.signs && out.browsed && out.works && !out.thumbs && !out.wide && out.shelf && out.make === 1 && out.mod && out.offers === 0 && out.told && out.file && /already/.test(out.no) && out.line && out.ended && /^Alerts are not on. Apple did not take it/.test(out.untaken) && out.still === "false" && out.alerts === true && out.around.join() === "409,403" && out.unasked === 0 && out.asked === 1 && out.off === 403, JSON.stringify(out)];
+    return [out.signIn.startsWith("https://login.tailscale.com/") && out.list && /too easy/.test(out.easy) && out.allow.startsWith("https://login.tailscale.com/") && out.untold === 403 && out.wrong === 0 && out.agents === out.here && out.own === 0 && out.signs && out.browsed && out.works && !out.thumbs && !out.wide && out.shelf && out.make === 1 && out.mod && out.page && out.tapped && out.offers === 0 && out.told && out.file && /already/.test(out.no) && out.line && out.ended && /^Alerts are not on. Apple did not take it/.test(out.untaken) && out.still === "false" && out.alerts === true && out.around.join() === "409,403" && out.unasked === 0 && out.asked === 1 && out.off === 403, JSON.stringify(out)];
   },
   // One is got only when asked for, arrives off, and turns on only once what it wants was read.
   async mods() {
@@ -1769,7 +1779,12 @@ const checks = {
     await go("Bad"); out.wrong = await hears('"broke":"Uncaught ReferenceError: nothing_here is not defined","file":"bad.html","line":4') && await hears('"missing":"') && await hears('"outside":"http://example.com/x.js"'); await pressIn(stage.locator("a")); out.link = await hears('"outside":"http://example.com/y"') && await stage.locator("a").isVisible();
     await go("None"); out.none = await until(async () => await p.locator(".shown iframe").count() === 0);
     // Another project in front has none of these, and a mod turned off leaves nothing open.
-    await go("A"); await h1("Newer"); const address = await p.locator(".shown iframe").evaluate((e) => e.src); await row(p, "log").click(); out.apart = await until(async () => await p.locator(".shown iframe").count() === 0);
+    await go("A"); await h1("Newer"); const address = await p.locator(".shown iframe").evaluate((e) => e.src);
+    // A browser that cannot refuse a frame made of text, and passes over the rule that says so, is shown why and nothing of the page.
+    const old = await p.context().newPage(); await old.addInitScript(() => delete window.trustedTypes);
+    await old.route("**/*", async (r) => { const got = await r.fetch(), headers = got.headers(); headers["content-security-policy"] = headers["content-security-policy"].replace(/require-trusted-types-for[^;]*/, ""); await r.fulfill({ response: got, headers }); });
+    await old.goto(address); out.old = await old.evaluate(() => /^This browser is too old.*computer\.$/.test(document.body.innerText.trim()) && !document.querySelector("h1, output")); await shot(old, "pages-old"); await old.close();
+    await row(p, "log").click(); out.apart = await until(async () => await p.locator(".shown iframe").count() === 0);
     out.open = (await fetch(address)).status === 200; await p.click('.foot [aria-label="Mods"]'); await mine.locator("[role=switch]").click(); out.shut = await until(async () => (await fetch(address)).status === 404);
     await mine.getByText("Take out").click(); await mine.waitFor({ state: "detached" }); await p.evaluate(() => localStorage.removeItem("lillignode.panes")); await p.context().close(); rmSync(at("shop", "previews"), { recursive: true });
     errors.length = quiet; // the browser says what the bad page ran into

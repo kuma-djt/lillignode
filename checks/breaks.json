@@ -729,5 +729,29 @@
     "with": "type.set.call(this, as);",
     "build": "cargo build --release --all-targets --locked",
     "run": "node checks/page/react-check.mjs target/break pagebox"
+  },
+  {
+    "proves": "a_page_in_a_closed_box_reads_its_own_folder_while_a_phone_is_in",
+    "file": "src/phone_door.rs",
+    "find": ".or_else(|| self.any_visit())",
+    "with": "",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_page_in_a_closed_box_reads_its_own_folder_while_a_phone_is_in"
+  },
+  {
+    "proves": "a page read from a phone may reach its own folder there",
+    "file": "src/page.rs",
+    "find": "seen_at.unwrap_or_else(||",
+    "with": "None::<String>.unwrap_or_else(||",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_projects_pages_are_read_under_their_own_word_by_a_page_from_nowhere_and_open_nothing_else"
+  },
+  {
+    "proves": "a browser too old to keep a page in its box is shown nothing of it",
+    "file": "src/stage-first.js",
+    "find": "if (!window.trustedTypes) {",
+    "with": "if (false) {",
+    "build": "cargo build --release --all-targets --locked",
+    "run": "node checks/page/react-check.mjs target/break pages"
   }
 ]
