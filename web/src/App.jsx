@@ -380,9 +380,25 @@ export function App({ source }) {
     if (done) keepLayout(next);
   };
 
+  // Where the pointer was let go, and what the last look for a place had to go by. The library's own answer is the place
+  // it last drew: let go fast, or on a slow computer, and that is an earlier one.
+  const letGo = useRef(null), looked = useRef(null);
+  useEffect(() => {
+    const on = (e) => { letGo.current = { x: e.clientX, y: e.clientY }; };
+    window.addEventListener("pointerup", on, true);
+    return () => window.removeEventListener("pointerup", on, true);
+  }, []);
+  // The arrow keys have no pointer: there the last place drawn is the one that was chosen.
+  const landing = (event) => {
+    const by = looked.current, pointer = by && by.pointerCoordinates && by.active.id === event.active.id;
+    const found = pointer ? over({ ...by, pointerCoordinates: letGo.current })[0] : event.over;
+    return found ? found.id : null;
+  };
   // Which place something is over: the pane under the pointer, by its middle or the side it is near; close to the
   // window's own edge, that whole side. The arrow keys move it, so then the place nearest its own middle.
-  const over = ({ active, pointerCoordinates: p, collisionRect, droppableRects: rects }) => {
+  const over = (now) => {
+    const { active, pointerCoordinates: p, collisionRect, droppableRects: rects } = now;
+    looked.current = now;
     const what = dragged(active.id);
     // A project goes to the place of the one it is nearest to, while it is over the list.
     if (what.project) {
@@ -467,7 +483,7 @@ export function App({ source }) {
     announcements: {
       onDragStart: () => "Picked up.",
       onDragOver: ({ over: o }) => (o ? "Over " + say(o.id) + "." : "Outside the work area."),
-      onDragEnd: ({ over: o }) => (o ? "Put down at " + say(o.id) + "." : "Nothing was moved."),
+      onDragEnd: (e) => { const id = landing(e); return id ? "Put down at " + say(id) + "." : "Nothing was moved."; },
       onDragCancel: () => "Nothing was moved.",
     },
   };
@@ -482,7 +498,7 @@ export function App({ source }) {
     <MayStart value={!teams || !!teams.starting}>
     <DndContext sensors={sensors} collisionDetection={over} autoScroll={!!project} accessibility={SAY}
       onDragStart={(e) => { const what = dragged(e.active.id); if (what.project) lanes.current = lanesOf(layout.top ? 0 : 1); setDrag(what); }} onDragOver={(e) => go(e.over ? e.over.id : null)}
-      onDragEnd={(e) => drop(e, e.over && e.over.id)} onDragCancel={(e) => drop(e, null)}>
+      onDragEnd={(e) => drop(e, landing(e))} onDragCancel={(e) => drop(e, null)}>
       <div className={"app" + (layout.folded ? " folded" : "") + (layout.top ? " top" : "") + (layout.locked ? " locked" : "") + (own.id && " look-" + own.id)}>
         <Rail source={source} agents={drag && drag.project && to ? inOrder(agents, movedTo(agents, layout.order, drag.project, projectIn(to))) : agents} hidden={layout.hidden || NONE} hide={hide} taken={project ? drag.project : null} cards={cards.current} layer={layer} goHome={goHome} fresh={newProject} setUp={setUp} settings={settings} openMods={openMods} openProject={openProject} add={add} locked={!!layout.locked} lock={lock} front={layer ? null : at.agent} shown={shown} choose={choose} folded={layout.folded} fold={fold} top={layout.top} plan={plan} planned={planned} waits={needing(steps)} />
         <main>
