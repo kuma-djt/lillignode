@@ -356,12 +356,14 @@ pub fn waiting(state: &StateCopy) -> Waits {
     all
 }
 
-/// Tells when the phones are to be told: once for each wait, and not at once.
+/// Tells when one phone is to be told: once for each wait, and not at once.
 #[derive(Default)]
 pub struct Watch {
     told: BTreeSet<String>,
     tried: Option<u64>,
     failed: u32,
+    /// Why the last alert did not reach this phone.
+    pub problem: Option<String>,
 }
 
 impl Watch {
@@ -373,14 +375,15 @@ impl Watch {
         free && waits.iter().any(|(wait, since)| now >= since + WAITS && !self.told.contains(wait))
     }
 
-    /// An alert about `waits` was sent at `now`, or could not be.
-    pub fn tried(&mut self, waits: Waits, sent: bool, now: u64) {
+    /// An alert about `waits` was sent at `now`, or could not be, for `problem`.
+    pub fn tried(&mut self, waits: &Waits, problem: Option<String>, now: u64) {
         self.tried = Some(now);
-        if sent {
-            (self.told, self.failed) = (waits.into_keys().collect(), 0);
+        if problem.is_none() {
+            (self.told, self.failed) = (waits.keys().cloned().collect(), 0);
         } else {
             self.failed += 1;
         }
+        self.problem = problem;
     }
 }
 
@@ -481,7 +484,7 @@ pub(crate) mod tests {
         let (one, two) = (waits(&[("a", 5)]), waits(&[("a", 5), ("b", 100 * WAITS)]));
         assert!(!watch.due(&one, 5 + WAITS - 1));
         assert!(watch.due(&one, 5 + WAITS));
-        watch.tried(one.clone(), true, 5 + WAITS);
+        watch.tried(&one, None, 5 + WAITS);
         assert!(!watch.due(&one, 90 * WAITS), "told twice");
         assert!(!watch.due(&two, 101 * WAITS - 1));
         assert!(watch.due(&two, 101 * WAITS), "a new one beside it is told");
@@ -491,12 +494,12 @@ pub(crate) mod tests {
     fn alerts_keep_a_minute_apart_and_further_when_they_fail() {
         let mut watch = Watch::default();
         let (one, both) = (waits(&[("a", 0)]), waits(&[("a", 0), ("b", 0)]));
-        watch.tried(one, true, WAITS);
+        watch.tried(&one, None, WAITS);
         assert!(!watch.due(&both, WAITS + BETWEEN - 1));
         assert!(watch.due(&both, WAITS + BETWEEN));
         let mut now = WAITS + BETWEEN;
         for times in [2, 4, 8, 16, 32, 32] {
-            watch.tried(both.clone(), false, now);
+            watch.tried(&both, Some(String::new()), now);
             assert!(!watch.due(&both, now + times * BETWEEN - 1), "{times}");
             now += times * BETWEEN;
             assert!(watch.due(&both, now), "{times}");

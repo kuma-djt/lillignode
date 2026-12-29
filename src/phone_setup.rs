@@ -14,6 +14,7 @@ use crate::phone_door::{clock, Door, Lock, PageAt, Tailnet, Told};
 use crate::snapshot::{Read as Heard, Reader};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -24,6 +25,8 @@ use std::time::{Duration, Instant};
 const FILE: &str = "phone.json";
 /// The ports a phone may be sent to, best first: the first is in no address.
 const PORTS: [u16; 3] = [443, 8443, 10443];
+/// When each phone is to be told, by its address at Apple.
+type Watches = BTreeMap<String, Watch>;
 const WITHIN: Duration = Duration::from_secs(10);
 /// How long to wait before Tailscale is asked again to serve the door.
 const AGAIN: Duration = Duration::from_secs(3);
@@ -150,11 +153,11 @@ impl Phone {
         }
         let inside = Arc::downgrade(&self.0);
         std::thread::spawn(move || {
-            let mut watch = Watch::default();
+            let mut watches = Watches::default();
             while let (Some(inside), false) =
                 (inside.upgrade(), matches!(state.newer_than(u64::MAX, LOOK), Heard::Ended))
             {
-                inside.tell_phones(&state, &mut watch);
+                inside.tell_phones(&state, &mut watches, clock());
             }
         });
         if hold(&self.0.kept).on {
@@ -273,8 +276,9 @@ impl Inside {
         Ok(json!({ "key": key, "on": kept.alerts.has(&endpoint) }))
     }
 
-    /// Sends an alert to each phone that asked for them, if one is due.
-    fn tell_phones(&self, state: &Reader, watch: &mut Watch) {
+    /// Sends an alert to each phone that asked for them, where one is due.
+    /// Each has a watch of its own: what reaches one phone says nothing of the next.
+    fn tell_phones(&self, state: &Reader, watches: &mut Watches, at: u64) {
         let phones = {
             let kept = hold(&self.kept);
             if kept.on {
@@ -284,30 +288,29 @@ impl Inside {
             }
         };
         let (Some(folder), Some((_, now)), false) = (&self.folder, state.latest(), phones.is_empty()) else {
-            *watch = Watch::default();
+            watches.clear();
             return;
         };
+        watches.retain(|endpoint, _| phones.iter().any(|phone| phone.endpoint() == endpoint));
         let waits = alerts::waiting(&now.state);
-        if !watch.due(&waits, clock()) {
-            return;
-        }
         let words = alerts::words(waits.len());
-        let (mut sent, mut problem) = (false, None);
         for phone in phones {
+            let watch = watches.entry(phone.endpoint().to_string()).or_default();
             // It may have been ended while the one before was on its way.
-            if !hold(&self.kept).alerts.has(phone.endpoint()) {
+            if !watch.due(&waits, at) || !hold(&self.kept).alerts.has(phone.endpoint()) {
                 continue;
             }
-            match phone.send(&words, folder, clock()) {
-                Ok(()) => sent = true,
+            let problem = match phone.send(&words, folder, clock()) {
+                Ok(()) => None,
                 Err(NotSent::Gone) => {
                     let _ = self.keep(|kept| kept.alerts.remove(phone.endpoint()));
+                    None
                 }
-                Err(NotSent::Problem(why)) => problem = Some(why),
-            }
+                Err(NotSent::Problem(why)) => Some(why),
+            };
+            watch.tried(&waits, problem, at);
         }
-        hold(&self.now).alert_problem = problem;
-        watch.tried(waits, sent, clock());
+        hold(&self.now).alert_problem = watches.values().find_map(|watch| watch.problem.clone());
     }
 
     /// Runs one of Tailscale's commands that answers at once.
@@ -777,47 +780,102 @@ fn hold_to_lillignode(child: &Child) {
 mod tests {
     use super::*;
     use crate::handoff::CardState;
-    use std::io::{Read, Write};
-    use std::net::TcpListener;
+    use std::io::Write;
+    use std::net::{TcpListener, TcpStream};
+
+    /// Two phones, a and b, that asked for alerts, one card that waits, and a
+    /// stand-in for Apple.
+    struct Two {
+        phone: Phone,
+        apple: TcpListener,
+        reader: Reader,
+        folder: PathBuf,
+        _publisher: crate::snapshot::Publisher,
+        _alone: MutexGuard<'static, ()>,
+    }
+
+    impl Two {
+        fn new() -> Two {
+            // The stand-in's address is the whole process's: one test at a time.
+            static ALONE: Mutex<()> = Mutex::new(());
+            let alone = hold(&ALONE);
+            let apple = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+            std::env::set_var("LILLIGNODE_ALERTS_AT", format!("http://{}", apple.local_addr().unwrap()));
+            let folder = std::env::temp_dir().join(format!("lillignode-two-phones-{}", std::process::id()));
+            std::fs::create_dir_all(&folder).unwrap();
+            let phone = Phone::new(|| None, Some(&folder), Vec::new(), |_| {});
+            hold(&phone.0.kept).alerts.public_key().unwrap();
+            let mut kept = serde_json::to_value(&*hold(&phone.0.kept)).unwrap();
+            let one = |name: &str| {
+                json!({ "endpoint": format!("https://web.push.apple.com/{name}"), "keys": {
+                    "p256dh": "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4",
+                    "auth": "BTBZMqHH6r4Tts7J_aSIgg",
+                }})
+            };
+            kept["on"] = json!(true);
+            kept["alerts"]["phones"] = json!([one("a"), one("b")]);
+            *hold(&phone.0.kept) = serde_json::from_value(kept).unwrap();
+            let (publisher, reader) = crate::snapshot::channel();
+            let mut now = crate::snapshot::tests::published(0);
+            now.state.handoffs = Some(vec![crate::alerts::tests::card("a", CardState::Waiting, None)]);
+            publisher.publish(now);
+            Two { phone, apple, reader, folder, _publisher: publisher, _alone: alone }
+        }
+
+        /// Tells the phones, `answer` being what Apple says to each: the
+        /// phones an alert was sent to, in order.
+        fn tell(&self, watches: &mut Watches, at: u64, answer: impl Fn(&str) -> &str + Sync) -> Vec<String> {
+            std::thread::scope(|scope| {
+                let apple = scope.spawn(|| {
+                    let mut told = Vec::new();
+                    loop {
+                        let mut asked = BufReader::new(self.apple.accept().unwrap().0);
+                        let mut line = String::new();
+                        asked.read_line(&mut line).unwrap();
+                        let Some(name) = line.strip_prefix("POST /").and_then(|l| l.split(' ').next()) else {
+                            return told;
+                        };
+                        let status = answer(name);
+                        told.push(name.to_string());
+                        let mut to = asked.get_ref();
+                        write!(to, "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                            .unwrap();
+                        let _ = to.shutdown(std::net::Shutdown::Write);
+                        let _ = asked.read_to_end(&mut Vec::new());
+                    }
+                });
+                self.phone.0.tell_phones(&self.reader, watches, at);
+                TcpStream::connect(self.apple.local_addr().unwrap()).unwrap().write_all(b"END\n").unwrap();
+                apple.join().unwrap()
+            })
+        }
+    }
+
+    impl Drop for Two {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.folder);
+        }
+    }
 
     #[test]
     fn a_phone_next_in_line_is_told_nothing_once_alerts_are_ended() {
-        let apple = TcpListener::bind(("127.0.0.1", 0)).unwrap();
-        // Read by this test alone.
-        std::env::set_var("LILLIGNODE_ALERTS_AT", format!("http://{}", apple.local_addr().unwrap()));
-        let folder = std::env::temp_dir().join(format!("lillignode-next-in-line-{}", std::process::id()));
-        std::fs::create_dir_all(&folder).unwrap();
-        let phone = Phone::new(|| None, Some(&folder), Vec::new(), |_| {});
-        hold(&phone.0.kept).alerts.public_key().unwrap();
-        let mut kept = serde_json::to_value(&*hold(&phone.0.kept)).unwrap();
-        let one = |name: &str| {
-            json!({ "endpoint": format!("https://web.push.apple.com/{name}"), "keys": {
-                "p256dh": "BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4",
-                "auth": "BTBZMqHH6r4Tts7J_aSIgg",
-            }})
-        };
-        kept["on"] = json!(true);
-        kept["alerts"]["phones"] = json!([one("a"), one("b")]);
-        *hold(&phone.0.kept) = serde_json::from_value(kept).unwrap();
-        let (publisher, reader) = crate::snapshot::channel();
-        let mut now = crate::snapshot::tests::published(0);
-        now.state.handoffs = Some(vec![crate::alerts::tests::card("a", CardState::Waiting, None)]);
-        publisher.publish(now);
-
-        std::thread::scope(|scope| {
-            let telling = scope.spawn(|| phone.0.tell_phones(&reader, &mut Watch::default()));
-            let (mut first, _) = apple.accept().unwrap();
-            phone.0.keep(|kept| kept.alerts.end()).unwrap();
-            first
-                .write_all(b"HTTP/1.1 201 Created\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-                .unwrap();
-            let _ = first.shutdown(std::net::Shutdown::Write);
-            let _ = first.read_to_end(&mut Vec::new());
-            // A second would wait here for an answer, and be seen below.
-            apple.set_nonblocking(true).unwrap();
-            telling.join().unwrap();
+        let two = Two::new();
+        let told = two.tell(&mut Watches::default(), clock(), |_| {
+            two.phone.0.keep(|kept| kept.alerts.end()).unwrap();
+            "201 Created"
         });
-        assert!(apple.accept().is_err(), "the second phone was told");
-        std::fs::remove_dir_all(&folder).unwrap();
+        assert_eq!(told, ["a"]);
+    }
+
+    #[test]
+    fn a_phone_an_alert_did_not_reach_is_told_later_and_the_other_not_twice() {
+        let two = Two::new();
+        let problem = || hold(&two.phone.0.now).alert_problem.is_some();
+        let (mut watches, start) = (Watches::default(), clock());
+        let told =
+            two.tell(&mut watches, start, |name| if name == "a" { "201 Created" } else { "503 Unavailable" });
+        assert_eq!((told, problem()), (vec!["a".to_string(), "b".to_string()], true));
+        let told = two.tell(&mut watches, start + 3_600_000, |_| "201 Created");
+        assert_eq!((told, problem()), (vec!["b".to_string()], false));
     }
 }
