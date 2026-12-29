@@ -185,7 +185,7 @@ const box = lillignode.stage(place, { file: "pricing/a.html", width: 1280, on: (
 | `part` | a part was picked: `path`, `tag`, `text` (the start of its words), `words` (all of them, or null where it has parts of its own), `colour`, `fill`, and the `colours` used most on the page |
 | `let_go` | Esc was pressed while picking |
 
-A page is a closed box of its own. It runs with the files beside it, scripts, modules and WebAssembly too, and reaches nothing else: not the network, the mod, the page around it or an agent. So a page that needs something from the internet has to have it in the folder. It has no storage, no frames, no windows, no forms that send. **What a page says is a stranger's word**: show the person the words of a `part` before they go to an agent.
+A page is a closed box of its own. It runs with the files beside it, scripts, modules and WebAssembly too, and reaches nothing else: not the network, the mod, the page around it or an agent. So a page that needs something from the internet has to have it in the folder. It has no storage, no frames, no windows, no forms that send. On a slow computer it may be told its size only after it has loaded, so one that measures itself has to do that again on `resize`. **What a page says is a stranger's word**: show the person the words of a `part` before they go to an agent.
 
 A phone that is let in shows these pages too. The browser has to be able to refuse a frame made of text: Chrome and Edge from 83, Safari from 26, Firefox from 148. In an older one the box says so, and shows nothing of the page.
 
