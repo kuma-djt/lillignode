@@ -70,7 +70,8 @@
     e.stopImmediatePropagation();
     const { pick, set, scroll } = e.data.stage;
     if (typeof pick === "boolean") { picking = pick; document.documentElement.toggleAttribute("data-lg-pick", pick); if (!pick) { over = mark("data-lg-over", null, over); held = mark("data-lg-held", null, held); } }
-    if (Array.isArray(scroll)) scrollTo(...scroll);
+    // On a slow computer it has no size yet, and a browser passes over a place it is given then.
+    if (Array.isArray(scroll)) { if (innerHeight) scrollTo(...scroll); else addEventListener("resize", () => scrollTo(...scroll), { once: true }); }
     for (const change of Array.isArray(set) ? set : []) {
       let part = null;
       try { part = document.querySelector(change.path); } catch { /* not a way to a part */ }
