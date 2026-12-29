@@ -78,7 +78,7 @@ fn kind_of(name: &str) -> &'static str {
 
 /// Whether `name` is one plain name on every system: no way up, nothing
 /// hidden, no drive or stream, and none of the names Windows keeps for devices.
-fn is_plain(name: &str) -> bool {
+pub fn is_plain(name: &str) -> bool {
     let stem = name.split('.').next().unwrap_or("").trim_end().to_ascii_lowercase();
     let port = |of: &str| stem.strip_prefix(of).is_some_and(|n| n.chars().count() == 1);
     let device = ["con", "prn", "aux", "nul", "conin$", "conout$"].contains(&stem.as_str());
@@ -112,7 +112,7 @@ fn decoded(part: &str) -> Option<String> {
 }
 
 /// The folder `name` in a project, where it is one and not a link to one.
-fn own_folder(project: &Path, name: &str) -> Option<PathBuf> {
+pub fn own_folder(project: &Path, name: &str) -> Option<PathBuf> {
     let project = project.canonicalize().ok()?;
     let folder = project.join(name);
     if !std::fs::symlink_metadata(&folder).ok()?.is_dir() {
@@ -229,6 +229,12 @@ impl Stages {
             all.insert(project.display().to_string(), Value::Object(of_project.collect()));
         }
         Value::Object(all)
+    }
+
+    /// Whether pages of `project` may be shown now.
+    pub fn is_open(&self, project: &Path) -> bool {
+        let places = self.places.lock().unwrap_or_else(|p| p.into_inner());
+        places.keys().any(|(open, _)| open == project)
     }
 
     /// The project and the folder's name read under `word`, if there is one.
@@ -372,6 +378,7 @@ mod tests {
         // The same word as long as it stays open, and none once it is not.
         assert_eq!(word(&stages.open(std::slice::from_ref(&one), &shows), &one), first);
         assert!(stages.place(&second).is_none());
+        assert!(stages.is_open(&one) && !stages.is_open(&two));
         stages.open(std::slice::from_ref(&one), &[]);
         assert!(stages.place(&first).is_none());
         for at in [one, two] {

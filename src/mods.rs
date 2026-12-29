@@ -48,7 +48,7 @@ const SHELF: &str = "https://raw.githubusercontent.com/kuma-djt/lillignode-mods/
 
 /// Everything a mod may want, by the names `mod.json` uses.
 const READS: &[&str] = &["agents", "cards", "plan"];
-const ASKS: &[&str] = &["open", "draft", "send", "answer", "keep", "pane", "helper"];
+const ASKS: &[&str] = &["open", "draft", "send", "answer", "keep", "pane", "helper", "bring"];
 
 /// What the browser may do with a mod's frame: run what is written in it,
 /// and nothing else. `sandbox` gives it no address of its own, so it is a
@@ -246,8 +246,12 @@ struct Agreed {
 }
 
 impl Agreed {
+    fn may(&self, want: &str) -> bool {
+        self.wants.iter().any(|w| w == want)
+    }
+
     fn may_keep(&self) -> bool {
-        self.wants.iter().any(|w| w == "ask keep")
+        self.may("ask keep")
     }
 }
 
@@ -275,6 +279,8 @@ pub struct Mods {
     /// request gets a mod's own files and nothing else.
     word: String,
     shelf: String,
+    /// Where repositories are copied from.
+    repositories: String,
     feeds: crate::feeds::Feeds,
     stages: crate::stage::Stages,
     /// One change to the record at a time.
@@ -375,10 +381,13 @@ impl Mods {
         // Only a copy of the shelf on this machine may stand in for it: the checks have one.
         let stand_in =
             std::env::var("LILLIGNODE_MOD_SHELF").ok().filter(|at| at.starts_with("http://127.0.0.1:"));
+        // Nor may anything but a folder on this machine stand in for GitHub.
+        let theirs = std::env::var("LILLIGNODE_REPOSITORIES").ok().filter(|at| at.starts_with("file://"));
         Mods {
             folder: folder.to_path_buf(),
             word: new_word(),
             shelf: stand_in.unwrap_or_else(|| SHELF.to_string()),
+            repositories: theirs.unwrap_or_else(|| crate::found::FROM.to_string()),
             feeds: crate::feeds::Feeds::new(folder),
             stages: crate::stage::Stages::new(new_word),
             changing: Mutex::new(()),
@@ -564,6 +573,17 @@ impl Mods {
         Ok(json!({ "words": "" }))
     }
 
+    /// Copies a repository into a project that the mod is in, as the person
+    /// was asked on the page. `found.rs` says what the copy is.
+    fn bring(&self, id: &str, project: &str, repo: &str, commit: &str) -> Result<Value, String> {
+        let may = self.on().iter().any(|(on, agreed)| on == id && agreed.may("ask bring"));
+        let project = Path::new(project);
+        if !may || !self.stages.is_open(project) {
+            return Err("It is not allowed to bring anything into this project. Nothing was changed.".into());
+        }
+        crate::found::bring(project, &self.repositories, repo, commit)
+    }
+
     /// Whether `word` is one that a project's pages are read under.
     pub fn shows_under(&self, word: &str) -> bool {
         self.stages.place(word).is_some()
@@ -622,6 +642,7 @@ impl Mods {
                 .map(|()| json!({ "words": "Turned off." })),
             "choose" => self.choose(id, said("setting"), said("option")),
             "store" => self.store(id, said("project"), ask["n"].as_u64().unwrap_or(0), &ask["value"]),
+            "bring" => self.bring(id, said("project"), said("repo"), said("commit")),
             "make" => self.make(id),
             "keep" => self.keep(id),
             "remove" => self.remove(id),

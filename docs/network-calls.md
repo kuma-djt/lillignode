@@ -1,6 +1,6 @@
 # Every network call Lillignode makes
 
-Lillignode sends nothing about you or your use anywhere: no telemetry, no crash reports, no update checks. It opens no connection to the internet by itself. It gets a mod from GitHub when you ask for one, and only then. The only other network use in its own code is on this machine's own address, 127.0.0.1, and only where a setting asks for it.
+Lillignode sends nothing about you or your use anywhere: no telemetry, no crash reports, no update checks. It opens no connection to the internet by itself. It gets a mod from GitHub when you ask for one, and copies a repository from there when you say yes to it, and only then. The only other network use in its own code is on this machine's own address, 127.0.0.1, and only where a setting asks for it.
 
 `tests/network_calls.rs` reads the source and fails if a call is found that this table does not list, so a new one cannot come in unnoticed. To add one, add its row here, in the same change.
 
@@ -11,6 +11,7 @@ Lillignode sends nothing about you or your use anywhere: no telemetry, no crash 
 | `src/page.rs` | `listen_alone` | The page listens on 127.0.0.1 only, at `page_port` (7501 unless set). Only with `"page": true`. |
 | `src/page.rs` | `TcpListener::bind` | The same listener, on systems other than Windows (Windows uses its own call to keep the port to itself). |
 | `src/mods.rs` | `Command::new("curl")` | Reads the list of mods, or one mod's files, from `raw.githubusercontent.com/kuma-djt/lillignode-mods` with the system's own `curl`. Only when you press Look for mods or Get under Mods, or run `lillignode mod get`. Nothing about you is sent, and nothing looks for updates. |
+| `src/found.rs` | `Command::new("git")` | Copies one fixed version of a public repository from `github.com` into the project's `found` folder, with the system's own `git` and no stored password. Only when you press Bring it in at the question on the page, which names the repository. Nothing about you is sent, and nothing in the copy is run. |
 
 The background host (`"keep_running": true`) and its window talk over a named pipe on Windows and a local socket on macOS and Linux, which are not network connections.
 
@@ -32,3 +33,4 @@ Lillignode starts these programs; what they do on the network is their own, unde
 <!-- allow: src/page.rs listen_alone -->
 <!-- allow: src/page.rs TcpListener::bind -->
 <!-- allow: src/mods.rs Command::new("curl") -->
+<!-- allow: src/found.rs Command::new("git") -->

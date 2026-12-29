@@ -16,6 +16,7 @@ pub mod door;
 pub mod engine;
 pub mod feeds;
 pub mod fit;
+pub mod found;
 pub mod guide;
 pub mod handoff;
 pub mod helper;

@@ -657,5 +657,30 @@
     "with": "type.set.call(this, as);",
     "build": "cargo build --release --all-targets --locked",
     "run": "node checks/page/react-check.mjs target/break pagebox"
+  },
+  {
+    "proves": "a_copy_holds_nothing_that_a_program_loads_by_itself",
+    "file": "src/found.rs",
+    "find": "            quiet += \".held\";\n",
+    "with": "",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_copy_holds_nothing_that_a_program_loads_by_itself"
+  },
+  {
+    "proves": "a_copy_is_of_one_named_version_and_never_goes_over_what_is_there",
+    "file": "src/found.rs",
+    "find": "if to.symlink_metadata().is_ok() {",
+    "with": "if false {",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_copy_is_of_one_named_version_and_never_goes_over_what_is_there"
+  },
+  {
+    "proves": "a_copy_does_not_go_where_a_link_leads",
+    "file": "src/found.rs",
+    "find": "crate::stage::own_folder(project, FOLDER)",
+    "with": "Some(project.join(FOLDER))",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_copy_does_not_go_where_a_link_leads",
+    "system": "linux"
   }
 ]
