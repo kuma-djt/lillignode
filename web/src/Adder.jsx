@@ -2,7 +2,8 @@ import { useEffect, useId, useRef, useState } from "react";
 import { member } from "./home.js";
 import { isHelper, kindNamed, Shape, signedOut } from "./signs.jsx";
 
-const WIDE = 320, HIGH = 480, NONE = [], MOST_WORDS = 4000;
+// A thumb's buttons make it taller; .sheet.adder in page.css has the same two heights.
+const WIDE = 320, HIGH = matchMedia("(pointer:coarse)").matches ? 560 : 480, NONE = [], MOST_WORDS = 4000;
 // What a helper can start from: its name, and instructions the user can change. The agent it helps is told how they
 // begin, so they open with when to ask it.
 const STARTS = [

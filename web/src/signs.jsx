@@ -1,8 +1,12 @@
 // The signs, shapes and words both older pages draw with (src/signs.js, loaded before this).
 import { memo, useLayoutEffect, useRef } from "react";
+import { ON_A_PHONE } from "./Phone.jsx";
 export const { SIGN, WORD, PROG, HAT, MARK, stateOf, progOf, useKinds, kindOf, kindNamed, kindList, runsOf, modelWord, signedOut, signInEvery } = window.LG_SIGNS;
 
 export const Drawn = memo(({ svg, className }) => <span className={className} aria-hidden="true" dangerouslySetInnerHTML={{ __html: svg }} />);
+
+// How an agent stands, in a line. `waits` is how many of its cards wait for the user.
+export const wordsOf = (a, waits) => (stateOf(a) === "need" && a.needs ? "Needs you: " + a.needs : waits ? (waits === 1 ? "A card for you" : waits + " cards for you") : WORD[stateOf(a)]);
 
 // The key of the agent this one helps, or null.
 export const helpedBy = (a, all) => { const one = a.helper_of && all.find((x) => x !== a && x.name === a.helper_of && x.folder_path === a.folder_path); return one ? one.key : null; };
@@ -33,12 +37,12 @@ export const Node = memo(({ state, shape, small, lead }) => (
 export const Shape = ({ kind, lead }) => <span className="of-kind"><Drawn className="shape" svg={PROG[kindNamed(kind).shape]} />{lead && <Drawn className="cap" svg={HAT(11)} />}</span>;
 
 // Signing in to one kind, as every page draws it: that program's own sign-in, in the browser. `own`: it signs in
-// on its own screen instead, once started.
+// on its own screen instead, once started. It is done at the computer, so a phone is told only that.
 export function SignIn({ kind, teams, read, own }) {
   const at = useRef(null);
   useLayoutEffect(() => {
     const draw = () => at.current && at.current.replaceChildren(window.LG_SIGNS.signIn(kind, { token: teams.signing_in, own, redraw: draw, changed: read }));
     draw();
   }, [kind, teams]); // drawn anew only when what it says changes, so a press is never lost
-  return <div ref={at} />;
+  return ON_A_PHONE ? <p className="d">Sign in to {kind.name} at the computer. This page sees it once you have.</p> : <div ref={at} />;
 }

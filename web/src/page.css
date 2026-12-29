@@ -116,8 +116,6 @@ button.count-of:hover,.count-of[aria-expanded=true]{background:var(--hover);colo
 .one:hover>.plus,.one>.plus:is(:focus-visible,[aria-expanded=true]){opacity:1}
 /* With no pointer to hover with, it is always there. */
 @media (hover:none){.one>.plus{opacity:1}}
-/* A finger needs more room than a pointer. */
-@media (pointer:coarse){.app:not(.top) :is(.row,.rail h2,.mark,.fold){height:44px}.app:not(.top) .plus{width:36px;height:44px}.app:not(.top) .one>.plus{top:0}.app:not(.top) .row{padding-right:36px}.app:not(.top) :is(.which,.count-of){height:44px}}
 .row .names{display:flex;align-items:baseline;justify-content:space-between;gap:var(--s2);flex:1;padding-right:var(--s1)}
 .row .names>*{overflow:hidden;text-overflow:ellipsis}
 .name{font-weight:600}
@@ -392,6 +390,7 @@ header:hover .grip{color:var(--muted)}
 .sheet .acts{margin-top:0}
 .sheet ul,.as-saved ul{margin:0;padding:0;list-style:none}
 .line-of{display:flex;gap:var(--s2)}
+.line-of .btn{flex:none}
 .pick{display:flex;align-items:center;gap:var(--s3);width:100%;min-height:34px;padding:0 var(--s2);border-radius:var(--r-sm);text-align:left;white-space:nowrap}
 .pick b{font-weight:600}
 .pick .quiet{overflow:hidden;text-overflow:ellipsis}
@@ -538,7 +537,116 @@ button.thing-of:hover b,button.thing-of:hover .path{color:var(--copper)}
 .window .top-line{justify-content:space-between}
 .window pre{max-height:260px;min-height:80px}
 .setup a{color:inherit}
+/* ---------- setting a phone up: one step open, the rest a line each ---------- */
+.phone .mid{padding-top:var(--s6)}
+.phone h1{margin-bottom:var(--s3)}
+.phone h1+p{max-width:60ch;margin:0 auto var(--s5);text-align:center}
+.phone ol{margin:0;padding:0;list-style:none}
+.phone li{padding:var(--s3) 0;border-top:1px solid var(--line)}
+.phone h2{display:flex;align-items:center;gap:var(--s3);margin:0}
+.phone h2 i{display:grid;place-items:center;width:24px;height:24px;border-radius:50%;background:var(--sel);font:600 var(--t-sm)/1 var(--ui)}
+.phone .now h2,.phone section h2{color:var(--text)}
+.phone .now>:not(h2){margin-left:36px}
+.phone li p,.phone section p{margin:var(--s2) 0 0}
+.phone label{display:grid;gap:var(--s1);margin-top:var(--s3);max-width:320px;color:var(--muted)}
+.phone input{min-height:36px;padding:0 var(--s3);border-radius:var(--r-sm);background:var(--deep);color:var(--text);box-shadow:inset 0 0 0 1px var(--line2)}
+.phone a.btn{display:inline-flex;align-items:center;text-decoration:none}
+.phone .line{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s3)}
+.phone code,.phone .path{font:var(--t-sm)/var(--lh-md) var(--mono);overflow-wrap:anywhere}
+.phone section{margin-top:var(--s4);padding:var(--s4);border-radius:var(--r-md);background:var(--surface-2)}
+.scan{margin-top:var(--s3);display:flex;flex-wrap:wrap;align-items:center;gap:var(--s5)}
+.scan>div{flex:1;min-width:240px}
+.code{width:200px;height:200px;border-radius:var(--r-sm)}
 .top .home{left:var(--s2);top:0}
+
+/* ---------- by touch: buttons a thumb can hit, and long lines go on below ---------- */
+.touch .btn,.touch .part,.touch .pick,.touch .step .btn,.touch .files li{min-height:44px}
+.touch .tool,.touch .files button,.touch .grip{flex:none;width:44px;height:44px}
+.touch .signs{width:100%}
+.touch .btn{min-width:44px}
+.touch .row,.touch .row.helper{height:48px}
+.touch .count-of{height:44px}
+/* A project is taken by its name: as high as a thumb needs. */
+.touch .rail h2{height:44px}
+.touch .which .tick{min-height:44px;align-items:center}
+.touch .fold{min-width:44px;min-height:44px}
+.touch .plus{width:44px;height:44px}
+.touch .one>.plus{top:2px;right:2px}
+.touch .one>.row{padding-right:44px}
+.touch .mark{height:44px}
+.touch .adder :is(select,textarea){font-size:16px}
+.touch .sheet.adder{max-height:min(560px,100vh - 16px)}
+.touch .which{height:auto;min-height:44px}
+.touch .rail h2{padding-right:0}
+.touch .plan h2 button,.touch .unlock{min-height:44px}
+.touch summary{padding-block:12px}
+/* Its buttons take more of a narrow plan: what needs the user is said by the steps, and a name goes under the words. */
+@container (max-width:300px){.touch .pane header .needs{display:none}.touch .plan section{padding:0 var(--s3) var(--s3)}.touch .plan h2{margin-inline:calc(-1*var(--s3))}.touch .step{gap:var(--s3)}.touch .step .what{flex-direction:column;gap:0}.touch .plan .step .who{margin:0;text-align:left}.touch .plan .end{gap:var(--s3);margin:0 calc(-1*var(--s3)) calc(-1*var(--s3));padding:0 var(--s3) var(--s3)}}
+.touch .switch{position:relative}
+.touch .switch::after{content:"";position:absolute;inset:-12px -6px}
+.touch .who{min-width:44px;min-height:44px;margin-block:-12px;text-align:right}
+/* Under 16 pixels, Safari zooms the page in on whatever is typed in. */
+.touch input,.touch textarea,.touch select{font-size:16px;min-height:44px}
+.touch .title{font-size:inherit}
+.touch .tick input,.touch .radios input,.touch .sr{min-height:0}
+.touch .radios label{min-height:44px}
+.touch .box textarea{padding:12px 0}
+.box textarea::placeholder{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.touch .screen pre{white-space:pre-wrap;overflow-wrap:anywhere}
+.touch .rule{white-space:pre;overflow:hidden}
+.touch .history .line{content-visibility:visible}
+
+/* ---------- a small screen: one thing at a time, and three tabs under it ---------- */
+.app{padding:env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left)}
+.small.app{grid-template:minmax(0,1fr) auto/minmax(0,1fr)}
+.small main{padding:var(--s2)}
+.at-hand{flex:1;min-height:0;display:flex;flex-direction:column}
+.small .pane{position:relative;flex:1}
+.small .pane header{cursor:default;padding-left:var(--s4);touch-action:auto}
+.small .pane header:has(>.tool:first-child){padding-left:0}
+.small .pane h1{overflow:hidden;text-overflow:ellipsis}
+.small .state{margin-left:auto;padding-right:var(--s2);flex:none}
+.small .home{left:var(--s2)}
+.small .whole .mid{padding-top:var(--s4)}
+.small .ask{max-height:55%}
+.small .step .words{max-height:none}
+.touch .acts .btn{flex:0 1 auto;height:auto;padding-block:10px;white-space:normal;text-align:left}
+.tabs{display:grid;grid-template-columns:repeat(3,1fr);padding-bottom:env(safe-area-inset-bottom);border-top:1px solid var(--line)}
+.tabs button{display:grid;justify-items:center;align-content:center;gap:2px;height:56px;color:var(--muted);font:var(--sm)}
+.tabs button[aria-current]{color:var(--text)}
+.tabs .pinged i{left:14px}
+.top-bar{display:flex;align-items:center;justify-content:space-between;flex:none;padding:0 var(--s2) var(--s2) 0}
+.top-bar .mark{margin:0;padding:0 var(--s3) 0 var(--s2)}
+.folders{display:grid;gap:var(--s2);overflow-wrap:anywhere}
+.folders p{margin:0}
+.folders ul{max-height:40vh;overflow:auto}
+.page{flex:1;min-height:0;overflow:auto;padding:var(--s2)}
+.page h1{margin:var(--s2) 0 var(--s4);font:600 var(--t-xl)/var(--lh-xl) var(--ui)}
+.page h2{margin:var(--s4) 0 var(--s1);font:600 var(--t-md)/var(--lh-md) var(--ui);color:var(--muted)}
+.page ul{margin:0;padding:0;list-style:none}
+.page .helper{padding-left:var(--s4)}
+.whose{display:flex;align-items:center;justify-content:space-between;margin-top:var(--s4)}
+.whose h2{flex:1;min-width:0;margin:0}
+.whose h2 button{display:flex;gap:var(--s2);width:100%;min-height:44px;align-items:center;font:inherit;text-align:left;overflow-wrap:anywhere}
+.page [data-waits]{margin-bottom:var(--s3);padding:var(--s2) var(--s4) var(--s4);border-radius:var(--r-lg);background:var(--surface-2);overflow-wrap:anywhere;animation:rise var(--d-enter) var(--ease)}
+.page [data-waits] .badge{background:var(--surface-2)}
+.page .ask{max-height:none;margin:0;padding:var(--s2) 0 0;background:none;animation:none}
+.page .ask>.sign{display:none}
+.need-card{padding-top:var(--s2)}
+.need-card .words{white-space:pre-wrap}
+.need-card a.btn{display:inline-flex;align-items:center;color:inherit;text-decoration:none}
+.from{display:flex;align-items:center;gap:var(--s4);width:100%;min-height:52px;text-align:left}
+.from .names{flex:1;min-width:0;display:grid}
+.from .names>*{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.from b{font-weight:600}
+@media (max-width:1000px){
+  .setup-body.two{grid-template-columns:minmax(0,1fr)}
+  .setup-body.two .things{display:none}
+  .skill{border:0}
+}
+.small .things,.small .skill{padding-inline:var(--s4)}
+.small .kind-tabs{flex-wrap:wrap}
+.small .kind-tabs>[aria-expanded]{order:1;flex-basis:100%}
 
 /* A mod's pane: its frame fills it. The next version of a draft waits behind the one shown. */
 article:has(>.mod) .tools{margin-left:auto}
@@ -546,8 +654,10 @@ article:has(>.mod) .tools{margin-left:auto}
 article:has(>.mod) .tools .tool{display:grid}
 /* So does its handle: a small pane of a mod is there to be put somewhere. */
 @container (max-width:220px){article:has(>.mod) .grip{display:grid}}
-/* Where the buttons leave no room for its name, they stand under it. */
-@container (max-width:400px){.pane header:has(.connect){flex-wrap:wrap;gap:0 var(--s2);height:auto;padding:0 var(--s2) var(--s1)}.pane header:has(.connect) h1{flex:1;line-height:40px}.pane header:has(.connect) .tools{flex:none;width:100%}}
+/* Where the buttons leave no room for its name, they stand under it. On a phone there is one button, and room. */
+@container (max-width:400px){.app:not(.small) .pane header:has(.connect){flex-wrap:wrap;gap:0 var(--s2);height:auto;padding:0 var(--s2) var(--s1)}.app:not(.small) .pane header:has(.connect) h1{flex:1;line-height:40px}.app:not(.small) .pane header:has(.connect) .tools{flex:none;width:100%}}
+/* Buttons for a thumb take more room, so an iPad does that for every pane with several. With one more button, to connect, room beside it is not offered. */
+@container (max-width:340px){.touch:not(.small) .pane header:has(.tool:nth-child(3)){flex-wrap:wrap;gap:0 var(--s2);height:auto;padding:0 var(--s2) var(--s1)}.touch:not(.small) .pane header:has(.tool:nth-child(3)) h1{flex:1;line-height:44px}.touch:not(.small) .pane header:has(.tool:nth-child(3)) .tools{flex:none;flex-wrap:wrap;width:100%}.touch:not(.small) .pane .connect~[aria-label="Make room beside it"]{display:none}}
 .mod{position:relative;flex:1;min-height:0}
 .mod iframe{position:absolute;inset:0;width:100%;height:100%;border:0;background:var(--ground)}
 .mod .coming{visibility:hidden}
@@ -606,7 +716,9 @@ section:has(>.looks){margin-bottom:var(--s6)}
 [data-look=chat] .mini i:nth-child(2){width:60%;justify-self:center}
 [data-look=chat] .mini i:nth-child(3){display:none}
 [data-look=project] .mini{grid-template-columns:14px 2fr 1fr}
-@media (max-width:767px){.looks{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.small .looks{grid-template-columns:repeat(2,minmax(0,1fr))}
+.small .one-mod .choice,.small .one-mod .acts,.small .bar{flex-wrap:wrap}
+.small .one-mod .choice .acts{flex:1 1 100%}
 
 .look-terminal .pane{box-shadow:none;border:1px solid var(--line2)}
 .look-terminal .many .pane.front{box-shadow:none;border-color:var(--dim)}
@@ -620,24 +732,5 @@ section:has(>.looks){margin-bottom:var(--s6)}
 .look-chat .pane .screen pre{margin:0;padding-inline:var(--s4)}
 .look-chat .pane .box{padding:var(--s3);box-shadow:inset 0 0 0 1px var(--line2)}
 .look-chat .pane .box:focus-within{box-shadow:inset 0 0 0 1.5px var(--focus)}
-
-@media (max-width:1000px){
-  .setup-body.two{grid-template-columns:minmax(0,1fr)}
-  .setup-body.two .things{display:none}
-  .skill{border:0}
-}
-/* A phone has room for one pane: the one in front. */
-@media (max-width:767px){
-  .app:not(.top){--rail:56px}
-  .rail .names,.foot .word,.model,.grip,.tools,.divider,.rail .plus,.foot button:is(:nth-child(3),:nth-child(5)){display:none}
-  .rail h2::after{opacity:1}
-  .app:not(.top) .count-of{justify-content:center;padding:0}
-  .app:not(.top) .long{display:none}
-  .app:not(.top) .short{display:inline}
-  .many .pane:not(.front),.many .room:not(.front){display:none}
-  .pane,.room{inset:4px!important;width:auto!important;height:auto!important}
-  .things,.skill{padding-inline:var(--s4)}
-  .kind-tabs{flex-wrap:wrap}
-  .kind-tabs>[aria-expanded]{order:1;flex-basis:100%}
-  .pane header{cursor:default;padding-left:var(--s4)}
-}
+/* Over a keyboard only the top of the screen is left. */
+.small .sheet.adder{top:var(--s2)!important;max-height:calc(var(--room,100dvh) - 2*var(--s2))}

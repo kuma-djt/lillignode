@@ -506,6 +506,30 @@
     "run": "cargo test --locked --lib a_projects_page_reaches_its_own_folder_and_no_other"
   },
   {
+    "proves": "what_opens_or_ends_things_is_done_at_the_computer",
+    "file": "src/phone_door.rs",
+    "find": "    \"alerts\",\n];",
+    "with": "    \"alerts\",\n    \"off\",\n];",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib what_opens_or_ends_things_is_done_at_the_computer"
+  },
+  {
+    "proves": "a_file_from_a_phone_is_passed_on_only_once_all_of_it_came",
+    "file": "src/phone_door.rs",
+    "find": ".is_err() || body.len() as u64 != asked.length",
+    "with": ".is_err()",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_file_from_a_phone_is_passed_on_only_once_all_of_it_came"
+  },
+  {
+    "proves": "a_file_still_coming_when_the_visit_is_ended_is_not_taken",
+    "file": "src/phone_door.rs",
+    "find": "if !self.goes_on(visit) {",
+    "with": "if false {",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_file_still_coming_when_the_visit_is_ended_is_not_taken"
+  },
+  {
     "proves": "feeds_reach_only_a_mod_that_is_on_and_was_allowed_them",
     "file": "src/mods.rs",
     "find": "agreed.on && runs(id, agreed)",
@@ -536,6 +560,62 @@
     "with": "crate::mods::is_a_name(name)",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib a_mod_gets_only_the_feeds_it_names"
+  },
+  {
+    "proves": "a_phone_next_in_line_is_told_nothing_once_alerts_are_ended",
+    "file": "src/phone_setup.rs",
+    "find": " || !hold(&self.kept).alerts.has(phone.endpoint())",
+    "with": "",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_phone_next_in_line_is_told_nothing_once_alerts_are_ended"
+  },
+  {
+    "proves": "a_phone_an_alert_did_not_reach_is_told_later_and_the_other_not_twice",
+    "file": "src/phone_setup.rs",
+    "find": "watches.entry(phone.endpoint().to_string())",
+    "with": "watches.entry(String::new())",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_phone_an_alert_did_not_reach_is_told_later_and_the_other_not_twice"
+  },
+  {
+    "proves": "no_more_phones_are_added_than_may_be",
+    "file": "src/alerts.rs",
+    "find": "self.room_for(&sent.to)?;",
+    "with": "",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib no_more_phones_are_added_than_may_be"
+  },
+  {
+    "proves": "an_alert_goes_to_apple_and_nowhere_else",
+    "file": "src/alerts.rs",
+    "find": "(plain && named && host.ends_with(APPLES)).then_some(host)",
+    "with": "(plain && named).then_some(host)",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib an_alert_goes_to_apple_and_nowhere_else"
+  },
+  {
+    "proves": "a_wait_is_told_once_and_not_before_it_has_waited_half_a_minute",
+    "file": "src/alerts.rs",
+    "find": "now >= since + WAITS && !self.told.contains(wait)",
+    "with": "now >= since + WAITS",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_wait_is_told_once_and_not_before_it_has_waited_half_a_minute"
+  },
+  {
+    "proves": "alerts_ended_while_a_phone_turns_them_on_stay_ended",
+    "file": "src/alerts.rs",
+    "find": "if self.ended != sent.ended {",
+    "with": "if false {",
+    "build": "cargo test --locked --test phone_setup --no-run",
+    "run": "cargo test --locked --test phone_setup alerts_ended_while_a_phone_turns_them_on_stay_ended"
+  },
+  {
+    "proves": "a_phone_that_asked_for_alerts_is_forgotten_with_every_way_in",
+    "file": "src/phone_setup.rs",
+    "find": "alerts::tidy(folder);",
+    "with": "let _ = folder;",
+    "build": "cargo test --locked --test phone_setup --no-run",
+    "run": "cargo test --locked --test phone_setup a_phone_that_asked_for_alerts_is_forgotten_with_every_way_in"
   },
   {
     "proves": "a_mod_keeps_something_for_each_project_and_writes_over_nothing_it_did_not_read",
