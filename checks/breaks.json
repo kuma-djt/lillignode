@@ -564,10 +564,18 @@
   {
     "proves": "a_phone_next_in_line_is_told_nothing_once_alerts_are_ended",
     "file": "src/phone_setup.rs",
-    "find": "if !hold(&self.kept).alerts.has(phone.endpoint()) {",
-    "with": "if false {",
+    "find": " || !hold(&self.kept).alerts.has(phone.endpoint())",
+    "with": "",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib a_phone_next_in_line_is_told_nothing_once_alerts_are_ended"
+  },
+  {
+    "proves": "a_phone_an_alert_did_not_reach_is_told_later_and_the_other_not_twice",
+    "file": "src/phone_setup.rs",
+    "find": "watches.entry(phone.endpoint().to_string())",
+    "with": "watches.entry(String::new())",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_phone_an_alert_did_not_reach_is_told_later_and_the_other_not_twice"
   },
   {
     "proves": "no_more_phones_are_added_than_may_be",
