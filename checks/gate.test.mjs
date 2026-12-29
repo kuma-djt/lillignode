@@ -101,6 +101,10 @@ test("the job a merge waits for runs even when a part of breaks.json failed", ()
   assert.match(job, /if: always\(\)/);
 });
 
+test("no run of the gate is cancelled by another, since a cancelled one holds the merge", () => {
+  assert.doesNotMatch(beside("../.github/workflows/pr-gate.yml"), /^\s*concurrency:/m);
+});
+
 // The step runs in bash, and so does this: on Windows, "bash" from here can be another program.
 test("the release check reads the version as Windows PowerShell writes it", () => {
   const line = beside("../.github/workflows/release-check.yml").match(/^ *(tr -d .*) < said\.txt (\| grep .*?)\r?$/m);
