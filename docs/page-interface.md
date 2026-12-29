@@ -29,11 +29,12 @@ The page lives at `http://127.0.0.1:<port>/<word>/`. The word is new at each sta
 | `skill` | one skill, opened to read |
 | `setup` | where setting up one agent stands |
 | `tabs` | the order of the hub's tabs |
+| `phone` | where setting a phone up stands, when `page_phone` is on; see "A phone" |
 | `mods` | the mods on this computer, for the `react` look |
 | `mod` | the guide of the mod named after `guide=`, as `text`, or a `problem` |
 | `feeds` | the numbers saved for the mods that are on, for the `react` look |
 
-A mod's own frame is not beside the page. It is read at `/<box>/<id>`, where `box` is the word `mods` gives. That word opens nothing else. A page that a mod shows from a project is read at `/<at>/<path>`, where `at` is the word `feeds` gives for that project and folder. Each such word opens the files of that one folder, while a mod that may show them is on.
+A mod's own frame is not beside the page. It is read at `/<box>/<id>`, where `box` is the word `mods` gives. That word opens nothing else. A page that a mod shows from a project is read at `/<at>/<path>`, where `at` is the word `feeds` gives for that project and folder. Each such word opens the files of that one folder, while a mod that may show them is on. A phone reads both at the same addresses, once it is let in.
 
 ## The state
 
@@ -57,6 +58,8 @@ A mod's own frame is not beside the page. It is read at `/<box>/<id>`, where `bo
 | `helper` | the helper that the settings name, `name` and `stopped`, or null |
 | `name`, `stopped` | the helper's name, and why it stopped |
 | `notify` | whether the page may offer notifications |
+| `phone` | phone access, or null where `page_phone` is off: `on`, and how many `visits` are open now |
+| `on`, `visits` | the two of them |
 | `handoffs` | the hand-offs, or null where the settings turn them off: `token`, `cards`, `crew` |
 | `token`, `cards` | the token hand-off buttons carry, and the cards; see "Hand-offs" |
 | `crew`, `lead` | each agent's label and whether it is its crew's lead |
@@ -284,7 +287,7 @@ The Board (`GET board`) answers `{board, adapter, acting_off}`; the two tables a
 | `model`, `helper_of`, `instructions` | in a team, the model its options name, the agent it helps, by name, and what it is told first, or null |
 | `found`, `sign_in`, `plan`, `signing_in`, `own_screen`, `what`, `install`, `docs` | whether the program is installed, how it is signed in and on what plan, where a sign-in from here stands, whether it signs in on its own screen only, and how to get it |
 | `problem` | why the teams could not be read |
-| `starting`, `turning_off`, `signing_in` | a token when that may be done from here, or null |
+| `starting`, `turning_off`, `signing_in`, `phone` | a token when that may be done from here, or null |
 | `connector`, `connector_tools`, `tell_sender`, `untied` | whether agents have the crew's tools, which, whether a sender hears back, and why messages are not tied to agents |
 | `projects`, `projects_folder`, `trust_new_folders`, `browse` | the projects known, each with its `folder` as shown, its `folder_path` in full and the `name` the user gave it, or null, where new ones go, whether their folders are trusted, and whether a folder can be picked in the system's own dialog |
 | `about` | whether About is offered |
@@ -375,6 +378,34 @@ With them comes `kept`: for each mod that is on and was allowed to keep somethin
 | `to_kind`, `path`, `tag`, `files` | for which agent, where it goes, and what is copied |
 | `asks`, `taken`, `reads_it`, `takes_effect` | what the user must agree to first, whether the name is taken, whether that agent already reads it, and when it takes effect |
 
+## A phone
+
+With `page_phone` on, a phone reaches this page through Tailscale and a door of Lillignode's own that asks for a PIN. The phone gets the same page and the same data. It may send `send`, `act`, `start`, `project`, `project-page`, `project-file`, `handoff`, `seat`, `skill`, `attach`, `tabs`, `mod`, `setup`, `folders` and `alerts`; everything else, and `GET phone`, is refused there and is done at the computer.
+
+<!-- names: keys src/phone_setup.rs fn picture -->
+
+| Phone field | What it is |
+| --- | --- |
+| `step` | the step it stands at (next table) |
+| `on`, `visits`, `shut_for` | whether phones are let in, how many visits are open, and for how many minutes no new one is let in after five wrong PINs |
+| `system`, `install` | this computer's system, and Tailscale's own install line where there is one |
+| `denied`, `allow` | whether Tailscale takes orders only from an administrator, and the line that changes it |
+| `name`, `address`, `other_port` | this computer's name in Tailscale, the address for the phone, and whether it is not the usual one because that was in use |
+| `signing_in`, `sign_in_at`, `approve_at`, `consent_at` | whether a sign-in is going on, and Tailscale's own pages: for it, for approving this computer, and for allowing the secure address |
+| `alerts`, `alert_problem` | how many phones get alerts, and why the last alert did not go |
+| `phone` | whether a phone is on the same Tailscale account; null when Tailscale does not say |
+| `app_code`, `open_code` | codes for a phone's camera, each `{size, path}`: Tailscale in the App Store, and the address |
+| `problem` | what went wrong, in words, or null |
+
+<!-- names: says src/phone_setup.rs fn picture -->
+
+| Step | What it is |
+| --- | --- |
+| `get`, `open` | Tailscale is not installed, or does not answer |
+| `sign-in`, `connect`, `approve` | not signed in, signed in but off, or waiting for its admin |
+| `name`, `pin` | the name to agree to, then the PIN to pick |
+| `opening`, `secure`, `phone` | asking for the secure address, waiting for the user to allow it, or ready for the phone |
+
 ## The page: sending
 
 Each is a POST of JSON with the page's own Origin and the token named above. An unknown field is refused. Most answer `{outcome, words}`: `sent`, `ask` (say `words`, then send again with `agreed`), or `refused`.
@@ -388,10 +419,13 @@ Each is a POST of JSON with the page's own Origin and the token named above. An 
 | `handoff` | act on a hand-off or a crew |
 | `act` | act on a Board card |
 | `start`, `project`, `folder` | start a team, agents or a project; check a new project's name; open the folder dialog |
+| `folders` | the folders in one, for a phone, which cannot see that dialog |
 | `project-page`, `project-file` | read or change one project's name and instructions, and read which files it has; copy one file into its folder |
 | `seat` | change one agent: its name, its instructions, its crew's lead, or taking it out; the same body as `handoff` |
 | `setup`, `signin` | install or sign in an agent, with the program's own commands |
 | `skill`, `tabs` | work on a skill; keep the order of the tabs |
+| `phone` | one step of setting a phone up, or ending its visits; answers what `GET phone` does, or a refusal in words |
+| `alerts` | what a phone asks about alerts to itself; answers `key`, which its browser asks Apple for an address with, and `on`, or a refusal in words |
 | `off` | turn Lillignode off |
 | `mod` | turn a mod on or off, start a draft, or get one |
 
@@ -479,15 +513,40 @@ Each is a POST of JSON with the page's own Origin and the token named above. An 
 | --- | --- |
 | `status`, `run`, `stop`, `check` | where it stands, run the next step, stop it, or look for the program again |
 
+<!-- names: fields src/page.rs struct PhoneBody -->
+
+| `phone`, `alerts` | What it is |
+| --- | --- |
+| `token`, `action`, `value` | the token, a word from the next table, and the name or PIN it needs |
+
+<!-- names: words src/phone_setup.rs fn handle -->
+
+| `phone` action | What it is |
+| --- | --- |
+| `status`, `check` | where it stands; look for Tailscale again |
+| `sign-in`, `name` | sign this computer in to Tailscale, or turn it on; agree to its name, or give another |
+| `turn-on`, `turn-off`, `end-visits` | let phones in with this PIN (a new one ends every visit), close the way in, or only end the visits; each ends alerts too |
+| `end-alerts` | send no phone an alert until it asks again |
+
+The actions of `alerts` are `look` and `off`, with the phone's own address at Apple as `value`, and `on`, with all that its browser was given.
+
 <!-- names: fields src/page.rs struct ProjectBody + fields src/page.rs struct FolderBody + fields src/page.rs struct OffBody + fields src/page.rs struct Tabs -->
 
 | `project`, `folder`, `off`, `tabs` | What it is |
 | --- | --- |
 | `token` | the token for that command |
 | `name` | `project`: the name typed |
-| `from` | `folder`: where the dialog opens |
+| `from` | `folder`: where the dialog opens. `folders`: the folder to look in; the home folder when empty, and the nearest one above it when it is not there |
 | `run` | `off`: the state's `run` |
 | `order` | `tabs`: the tabs in their new order |
+
+<!-- names: keys src/page.rs fn take_folders_asked -->
+
+| `folders` answers | What it is |
+| --- | --- |
+| `folder`, `up` | the folder looked in, and the one it is in, or null |
+| `folders`, `name`, `path`, `more` | the folders in it, each with its name and full path; `more` counts those left out of a long list. Hidden ones are not listed |
+| `problem` | why it could not be read, in words |
 
 <!-- names: fields src/page.rs struct ProjectPageBody + fields src/page.rs struct ProjectFileBody -->
 

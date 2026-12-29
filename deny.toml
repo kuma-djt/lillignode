@@ -8,6 +8,8 @@ version = 2
 version = 2
 # Licences this project can ship under its own Apache-2.0. Any other fails the check.
 allow = ["MIT", "Apache-2.0", "Unicode-3.0", "Zlib"]
+# Part of the encryption of alerts. Its licence asks for its text with the program: it is in NOTICE.
+exceptions = [{ crate = "subtle", allow = ["BSD-3-Clause"] }]
 
 [bans]
 multiple-versions = "allow"

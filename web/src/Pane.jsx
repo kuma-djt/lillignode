@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
-import { Card, plain, useHand } from "./Card.jsx";
+import { asks, Card, useHand } from "./Card.jsx";
 import { Edit } from "./Edit.jsx";
 import { usePress } from "./feel.js";
 import { Message } from "./Message.jsx";
@@ -8,15 +8,15 @@ import { Drawn, kindOf, modelWord, SIGN, SignIn, signedOut, stateOf, WORD } from
 import { Screen } from "./Screen.jsx";
 
 // What went wrong for an agent, in words, or "" once it no longer holds.
-const wrong = (what, { name, kind_name: kind, needs_you: asks, running }, back) => ({
-  "first-message-not-sent": `Your first message to ${name} was not sent.${back ? " Its words are in the message box." : ""}`,
+const wrong = (what, { name, kind_name: kind, needs_you: asks, running }, wordsBack) => ({
+  "first-message-not-sent": `Your first message to ${name} was not sent.${wordsBack ? " Its words are in the message box." : ""}`,
   "trust-not-answered": asks ? `Lillignode could not answer ${name}'s trust question. Choose here.` : running ? "" : `${name} stopped at its trust question, so it did not start.`,
   "choice-not-pressed": asks ? `Lillignode did not press Enter for ${name}: its screen never showed that option chosen. Choose again, or answer on its screen.` : "",
   "no-crew-tools": `${name} has no crew tools: ${kind} did not start Lillignode's connector for it. It can still work. To give it the tools, start it again.`,
 }[what] || "");
 
 // The question an agent asks, with its own options. Pressing one answers in its screen.
-function Question({ agent, answer, busy }) {
+export function Question({ agent, answer, busy }) {
   const q = agent.question, [pressed, onPress] = usePress();
   if (!agent.needs_you) return null;
   return (
@@ -42,7 +42,7 @@ function Waiting({ agent, cards, hand, can }) {
     <section className="ask" aria-label={"Waiting for you from " + agent.name}>
       <Drawn className="sign" svg={SIGN.need} />
       <div className="waits">
-        <p className="asked">{forYou(c) ? plain(c.words).split("\n")[0] : `Send this to ${c.to_label || c.to}?`}{cards.length > 1 && <span className="quiet"> 1 of {cards.length}</span>}</p>
+        <p className="asked">{asks(c)}{cards.length > 1 && <span className="quiet"> 1 of {cards.length}</span>}</p>
         <Card key={c.id} card={c} act={act} busy={busy} can={can} titled={forYou(c)} />
         {said && <p className="quiet" role="status">{said}</p>}
       </div>
@@ -50,8 +50,8 @@ function Waiting({ agent, cards, hand, can }) {
   );
 }
 
-// What a pane is dragged by.
-export const Grip = ({ handle, label }) => (
+// What a pane is dragged by. On a small screen, the way back out of it; or nothing.
+export const Grip = ({ handle, label, back }) => (back ? <Tool label="Back to your agents" d="M10 3 5 8l5 5" onClick={back} /> : handle &&
   <button type="button" className="grip" {...handle} aria-label={label} title="Drag to move this pane">
     <svg width="10" height="16" viewBox="0 0 10 16" fill="currentColor" aria-hidden="true">{[3, 8, 13].flatMap((y) => [2, 8].map((x) => <circle key={x + "," + y} cx={x} cy={y} r="1.25" />))}</svg>
   </button>
@@ -74,11 +74,11 @@ export const Places = ({ pane, many, canSplit, canClose, does }) => (
 );
 
 // One agent: who it is and how it stands, its screen, its question, and a message to it.
-export const Pane = memo(({ agent, cards, canHand, told, back, screen, canType, source, teams, readTeams, setUp, handle, pane, many, canClose, canSplit, does }) => {
+export const Pane = memo(({ agent, cards, canHand, told, wordsBack, screen, canType, source, teams, readTeams, setUp, handle, pane, many, canClose, canSplit, does, back }) => {
   const [busy, setBusy] = useState(false);
   const [heard, setHeard] = useState(null);
   const [editing, setEditing] = useState(false);
-  const amiss = wrong(told, agent, back), state = stateOf(agent), perUse = /^API |api.?key/i.test(agent.plan || "");
+  const amiss = wrong(told, agent, wordsBack), state = stateOf(agent), perUse = /^API |api.?key/i.test(agent.plan || "");
   const runs = [agent.vendor && agent.kind_name, agent.model && modelWord(agent, false), perUse && "billed per use"].filter(Boolean).join(", ");
   const act = async (what) => {
     setBusy(true);
@@ -103,7 +103,7 @@ export const Pane = memo(({ agent, cards, canHand, told, back, screen, canType, 
   return (
     <>
       <header>
-        <Grip handle={handle} label={"Move " + agent.name + "'s pane"} />
+        <Grip handle={handle} label={"Move " + agent.name + "'s pane"} back={back} />
         <h1>{agent.name}</h1>
         <span className="quiet where">{agent.folder}</span>
         <span className="state" title={WORD[state]}><Drawn className="sign" svg={SIGN[state]} /><span className="word">{WORD[state]}</span></span>

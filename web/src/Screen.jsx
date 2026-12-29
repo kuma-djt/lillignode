@@ -12,8 +12,10 @@ function colour(c) {
   return c < 232 ? `rgb(${STEPS[Math.floor(n / 36)]},${STEPS[Math.floor(n / 6) % 6]},${STEPS[n % 6]})` : `rgb(${grey},${grey},${grey})`;
 }
 const drawn = (r) => r.fg != null || r.bg != null || r.b || r.d || r.i || r.u || r.v;
+// A line drawn across the screen. Where long lines go on below, it is cut off instead.
+const isRule = (runs) => /^\s*[─━═_╌┄-]{8,}\s*$/.test(runs.map((r) => r.t).join(""));
 const Line = memo(({ runs }) => (
-  <div className="line">
+  <div className={"line" + (isRule(runs) ? " rule" : "")}>
     {runs.map((r, i) => {
       if (!drawn(r)) return r.t;
       const fg = colour(r.fg), bg = colour(r.bg);
@@ -64,7 +66,7 @@ export const Screen = memo(({ screen, name, type, say }) => {
   const wrote = (e) => { const words = e.target.value; if (words && !(e.nativeEvent.isComposing)) { e.target.value = ""; press(words.replace(/\n/g, "\r")); } };
   return (
     <div className={"screen" + (typing ? " typing" : "")}>
-      {type && <textarea ref={taker} className="sr" tabIndex={-1} aria-label={"Typing to " + name} autoComplete="off" spellCheck={false} onFocus={() => setTyping(true)} onBlur={() => { setTyping(false); keys.flush(); }}
+      {type && <textarea ref={taker} className="sr" tabIndex={-1} aria-label={"Typing to " + name} autoComplete="off" autoCapitalize="none" autoCorrect="off" spellCheck={false} onFocus={() => setTyping(true)} onBlur={() => { setTyping(false); keys.flush(); }}
         onKeyDown={pressed} onInput={wrote} onCompositionEnd={wrote} onPaste={(e) => { e.preventDefault(); say("To paste, use the message box: a paste is not typed key by key."); }} />}
       <pre ref={box} tabIndex={0} aria-label={name + "'s screen"} onScroll={scrolled}
         onMouseUp={(e) => { if (e.button === 0 && !String(getSelection())) start(); }} onKeyDown={(e) => { if (e.key === "Enter" && !e.repeat) { e.preventDefault(); start(); } }}>

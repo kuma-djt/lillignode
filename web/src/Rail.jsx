@@ -2,7 +2,7 @@ import { useDraggable, useDroppable } from "@dnd-kit/core";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Adder } from "./Adder.jsx";
 import { idOf, projectId } from "./layout.js";
-import { crews, Drawn, isHelper, MARK, Node, progOf, stateOf, WORD } from "./signs.jsx";
+import { crews, Drawn, isHelper, MARK, Node, progOf, stateOf, WORD, wordsOf } from "./signs.jsx";
 
 const Icon = ({ children }) => <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">{children}</svg>;
 const Frame = ({ d }) => <Icon><rect x="1.75" y="2.5" width="12.5" height="11" rx="2" /><path d={d} /></Icon>;
@@ -12,7 +12,7 @@ const Row = memo(({ agent, waits, helper, on, seen, choose, tip, add, source, se
   // Dragged by the pointer only: Enter and Space choose it.
   const { setNodeRef, listeners, isDragging } = useDraggable({ id: idOf(agent) });
   const state = stateOf(agent);
-  const words = state === "need" && agent.needs ? "Needs you: " + agent.needs : waits ? (waits === 1 ? "A card for you" : waits + " cards for you") : WORD[state];
+  const words = wordsOf(agent, waits);
   return (
     <div className="one">
     <button type="button" ref={setNodeRef} className={"row" + (on ? " on" : seen ? " seen" : "") + (isDragging ? " taken" : "") + (helper ? " helper" : "")} aria-current={on || undefined} data-agent={agent.name} data-key={agent.key}

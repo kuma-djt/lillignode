@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Adder } from "./Adder.jsx";
 import { Save } from "./Crew.jsx";
+import { ON_A_PHONE } from "./Phone.jsx";
 import { Node, progOf, stateOf, WORD } from "./signs.jsx";
 
 const MOST_BYTES = 10 * 1024 * 1024, MOST_WORDS = 4000, MOST_GOAL = 600;
@@ -111,7 +112,7 @@ function Files({ path, now, read, source, can }) {
       <ul>{now.files.map((f) => <li key={f.name} className={came.added.includes(f.name) ? "came" : ""}>{f.is_folder ? FOLDER : SHEET}<span>{f.name}</span></li>)}</ul>
       {now.more > 0 && <p className="quiet">And {now.more} more.</p>}
       {came.not.map((words) => <p key={words} role="alert">{words}</p>)}
-      <div className="acts"><button type="button" className="btn sec" disabled={!can || !!busy} onClick={() => pick.current.click()}>Add files</button><span className="quiet" role="status">{busy ? "Copying " + busy : "Or drop them here. They are copied into its folder."}</span></div>
+      <div className="acts"><button type="button" className="btn sec" disabled={!can || !!busy} onClick={() => pick.current.click()}>Add files</button><span className="quiet" role="status">{busy ? "Copying " + busy : (ON_A_PHONE ? "They" : "Or drop them here. They") + " are copied into its folder."}</span></div>
       <input ref={pick} type="file" multiple hidden onChange={(e) => { take([...e.target.files]); e.target.value = ""; }} />
     </section>
   );

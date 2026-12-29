@@ -1,32 +1,24 @@
 import { DndContext, DragOverlay, KeyboardSensor, PointerSensor, useDraggable, useDroppable, useSensor, useSensors } from "@dnd-kit/core";
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { Away } from "./Away.jsx";
 import { MayStart } from "./Card.jsx";
 import { still, time } from "./feel.js";
-import { fresh, Home } from "./Home.jsx";
-import { member, withNames } from "./home.js";
+import { withNames } from "./home.js";
 import { added, agentPanes, boxes, half, held, idOf, inOrder, isAgent, isMod, isProject, keepLayout, LEAST, leaves, makeRoom, MOST, MOST_PANES, movedTo, PLAN, projectId, projectIn, put, readLayout, renamed, setShare, showIn, sideAt, SIDES, withPane, withPlan, without } from "./layout.js";
 import { LOOK, lookBy } from "./looks.js";
-import { Connect } from "./Connect.jsx";
-import { draftFor } from "./Message.jsx";
-import { Mod } from "./Mod.jsx";
-import { Mods, Notice } from "./Mods.jsx";
-import { lookOf, modIn, paneOf, settle, showsPages, wantsFeeds, wantsKept, withPart } from "./mods.js";
-import { tell } from "./notify.js";
+import { modIn, paneOf, settle, withPart } from "./mods.js";
+import { Bars, freshHome, HOME, ModPane, MODS, Over, projectOf, SETTINGS, settingsOf, setupOf, useCards, useLook, useModWork, useNames, useOff, useStarts, useUnsent } from "./Over.jsx";
 import { Pane, Places, Tool } from "./Pane.jsx";
 import { Plan } from "./Plan.jsx";
-import { Project } from "./Project.jsx";
-import { needing, progress, waiting } from "./progress.js";
+import { needing, progress } from "./progress.js";
 import { Rail } from "./Rail.jsx";
-import { Settings } from "./Settings.jsx";
-import { Setup } from "./Setup.jsx";
-import { kept } from "./source.js";
+import { Small } from "./Small.jsx";
 import { Node, progOf, stateOf, useKinds } from "./signs.jsx";
-import { useFeeds, useMods } from "./useMods.js";
-import { useTeams } from "./useTeams.js";
+import { useMods } from "./useMods.js";
 
 const token = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-const PHONE = matchMedia("(max-width:767px)");
+// Room for one thing at a time: a phone either way up, or a narrow window. An iPad has room for the panes.
+const SMALL = matchMedia("(max-width:767px), (max-height:500px) and (pointer:coarse)"), TOUCH = matchMedia("(pointer:coarse)");
+const useMatch = (what) => useSyncExternalStore(useCallback((on) => { what.addEventListener("change", on); return () => what.removeEventListener("change", on); }, [what]), () => what.matches);
 // Slides `el` from where it was drawn (`was`) to where it is now, in place of a slide it is still on.
 function glide(el, was, within = "--d-move") {
   for (const a of el.getAnimations()) if (a.id === "glide") a.cancel();
@@ -39,7 +31,7 @@ function glide(el, was, within = "--d-move") {
 const keyOf = (n) => (n.dataset.path || n.closest("[data-key]").dataset.key);
 
 const WORDS = { left: "the left", right: "the right", top: "the top", bottom: "the bottom" };
-const HOME = { home: true }, NONE = [], NOTHING = {};
+const NONE = [], NOTHING = {};
 const GAP = 8, LEAST_WIDE = 260, LEAST_HIGH = 170, COMFORT = 340, WINDOW_EDGE = 40;
 const middle = (r) => [r.left + r.width / 2, r.top + r.height / 2];
 const css = ({ x, y, w, h }) => ({ left: `calc(${x * 100}% + ${GAP / 2}px)`, top: `calc(${y * 100}% + ${GAP / 2}px)`, width: `calc(${w * 100}% - ${GAP}px)`, height: `calc(${h * 100}% - ${GAP}px)` });
@@ -126,6 +118,11 @@ function Divider({ dir, share, box, area, set }) {
 }
 
 export function App({ source }) {
+  const small = useMatch(SMALL), touch = useMatch(TOUCH);
+  return small ? <Small source={source} /> : <Panes source={source} touch={touch} />;
+}
+
+function Panes({ source, touch }) {
   const { state, screens, lostAt, told } = useSyncExternalStore(source.subscribe, source.get);
   const [first] = useState(readLayout);
   const [layout, setLayout] = useState(first.layout);
@@ -133,7 +130,6 @@ export function App({ source }) {
   const [front, setFront] = useState(null);
   // What stands over the panes: home, a project, the settings, the mods, or the set-up screen at a program.
   const [chosenLayer, setOver] = useState(null);
-  const [off, setOff] = useState(false);
   const [drag, setDrag] = useState(null);
   const [to, setTo] = useState(null);
   const [size, setSize] = useState(null);
@@ -147,9 +143,7 @@ export function App({ source }) {
     addEventListener("dragover", no); addEventListener("drop", no);
     return () => { removeEventListener("dragover", no); removeEventListener("drop", no); };
   }, []);
-  // What the user calls each project, by its folder as shown.
-  const [teams, readTeams] = useTeams(source), projects = teams && teams.projects && teams.projects.known;
-  const names = useMemo(() => Object.fromEntries((projects || []).filter((k) => k.name).map((k) => [k.folder, k.name])), [projects]);
+  const [names, readTeams, teams, mayStart] = useNames(source);
   // The agents in the order the user gave their projects: the list and the plan both follow it.
   const agents = useMemo(() => (state ? inOrder(withNames(state.agents, names), layout.order) : []), [state, layout.order, names]);
   const layer = state && (chosenLayer || (agents.length ? null : HOME));
@@ -165,12 +159,10 @@ export function App({ source }) {
   const tree = useMemo(() => (stand ? showIn(layout.tree, lone[0].pane, stand) : layout.tree), [layout.tree, stand]);
   // The project the agent in front works in; with the plan in front, the last one that was.
   const working = useRef(null);
-  const strip = !!layout.planFolded && !PHONE.matches;
+  const strip = !!layout.planFolded;
   const { panes, dividers } = useMemo(() => boxes(tree, size, strip), [tree, size, strip]);
   const drawn = useCallback((t) => boxes(t, size, strip).panes, [size, strip]);
   const steps = useMemo(() => (state ? progress({ ...state, agents }) : []), [state, agents]);
-  const cards = useRef({});
-  cards.current = useMemo(() => (state ? kept(cards.current, waiting(state)) : {}), [state]);
   useLayoutEffect(() => {
     const read = () => setSize({ w: area.current.clientWidth, h: area.current.clientHeight }), seen = new ResizeObserver(read);
     read(); seen.observe(area.current);
@@ -181,12 +173,10 @@ export function App({ source }) {
   // What the handlers below read, so that they stay the same from one drawing to the next.
   const now = useRef(null);
   // Whether the plan is there to be read: not folded, and not under Home or another screen over the panes.
-  const planned = !layer && (PHONE.matches ? at.agent === PLAN : !strip && panes.some((p) => p.agent === PLAN));
+  const planned = !layer && !strip && panes.some((p) => p.agent === PLAN);
   now.current = { tree, layout, at: at.pane, planned };
 
   const shown = panes.map((p) => byId.get(p.agent)).filter(Boolean).map((a) => a.key).sort((a, b) => a - b).join();
-  // The card each open pane asks about, with its agent. A phone shows one pane at a time, so there none is beside the plan.
-  const beside = useMemo(() => new Map(PHONE.matches ? [] : panes.map((p) => byId.get(p.agent)).filter((a) => a && cards.current[a.key]).map((a) => [cards.current[a.key][0].id, a])), [panes, byId, cards.current]);
   useEffect(() => { source.show(shown ? shown.split(",").map(Number) : []); }, [source, shown]);
 
   // Notes where things are drawn before the page changes: the panes, and what in the list `list` finds. After it,
@@ -223,74 +213,50 @@ export function App({ source }) {
     if (!first) { const made = added(t, id); setFront(made.pane); return change({ tree: made.tree }); }
     const front = room ? room.pane : isAgent(held(t, { pane }).agent) ? pane : first.pane;
     // With none, a new agent opens beside the one in front, where both have the room to be read.
-    const wide = isNew && !room && !now.current.layout.locked && !PHONE.matches && agentPanes(t).length < MOST_PANES && els.current.get(front)?.offsetWidth >= 2 * COMFORT;
+    const wide = isNew && !room && !now.current.layout.locked && agentPanes(t).length < MOST_PANES && els.current.get(front)?.offsetWidth >= 2 * COMFORT;
     const { tree: made, pane: into } = wide ? makeRoom(t, front, "right") : { tree: t, pane: front };
     setFront(into);
     // One just started is in the list, also where its project was left out of it.
     const { hidden = [] } = now.current.layout, own = id.slice(0, id.lastIndexOf("/"));
     change({ tree: showIn(made, into, id), ...(isNew && hidden.includes(own) && { hidden: hidden.filter((p) => p !== own) }) });
   }, [change]);
-  const show = useCallback((a) => choose(idOf(a)), [choose]);
-  // Shows an agent in a pane of its own, under the others where each can still be read. Locked, or on a phone, there is no room to make.
+  const show = useCallback((a, isNew) => choose(idOf(a), isNew), [choose]);
+  // Shows an agent in a pane of its own, under the others where each can still be read. Locked, there is no room to make.
   const popUp = useCallback((a) => {
     const { tree: t, layout: l } = now.current, id = idOf(a);
-    if (held(t, { agent: id }) || l.locked || PHONE.matches) return choose(id);
+    if (held(t, { agent: id }) || l.locked) return choose(id);
     const { tree: made, pane } = added(t, id, (next) => !cramped(t, next, drawn, size));
     setOver(null); setFront(pane); change({ tree: made });
   }, [choose, change, drawn, size]);
   const fold = useCallback(() => change({ folded: !now.current.layout.folded }), [change]);
   const hide = useCallback((path, off) => { const { hidden = [] } = now.current.layout; change({ hidden: off ? [...hidden, path] : hidden.filter((p) => p !== path) }); }, [change]);
   const lift = useCallback(() => change({ top: !now.current.layout.top }), [change]);
-  // The words a new project was started with, by its folder. Those that were not sent go in its box.
-  const firstWords = useRef(new Map()), [back, setBack] = useState(null);
-  useEffect(() => {
-    for (const a of agents) {
-      const words = told[a.key] === "first-message-not-sent" && firstWords.current.get(a.folder_path);
-      if (words) { firstWords.current.delete(a.folder_path); draftFor(a.key, words); setBack(a.key); }
-    }
-  }, [agents, told]);
-  // Shows the first agent that was not there before, with `draft` in its message box. False if none comes. `first`
-  // is what Lillignode sends it once it is ready.
-  const started = useCallback((before, draft, first) => new Promise((done) => {
-    const look = () => {
-      const fresh = source.get().state.agents.find((a) => !before.has(a.key));
-      if (!fresh) return;
-      if (first) firstWords.current.set(fresh.folder_path, first);
-      if (draft) draftFor(fresh.key, draft);
-      choose(idOf(fresh), true);
-      end(true);
-    };
-    const stop = source.subscribe(look), timer = setTimeout(() => end(false), 15000);
-    const end = (came) => { stop(); clearTimeout(timer); done(came); };
-    look();
-  }), [source, choose]);
   // The list's button opens the plan, or folds it if it is there to be read.
   const plan = useCallback(() => {
     setOver(null);
-    const { tree: t, at: pane, planned } = now.current, tree = held(t, { agent: PLAN }) ? t : withPlan(t);
-    if (!PHONE.matches) return change({ tree, planFolded: planned });
-    // A phone shows one pane, so there the button turns between the plan and the agent.
-    const there = held(tree, { agent: PLAN }).pane;
-    setFront(pane === there ? null : there);
-    if (tree !== t) change({ tree });
+    const { tree: t, planned } = now.current;
+    change({ tree: held(t, { agent: PLAN }) ? t : withPlan(t), planFolded: planned });
   }, [change]);
   const closePlan = useCallback(() => change({ tree: withPlan(now.current.tree) }), [change]);
   const foldPlan = useCallback(() => change({ planFolded: !now.current.layout.planFolded }), [change]);
   const shutPlan = useCallback((path, off) => { const next = { ...now.current.layout, planShut: { ...now.current.layout.planShut, [path]: off } }; keepLayout(next); setLayout(next); }, []);
+  // What stands over the panes, and the way out of it: the keyboard goes back to the button that opened it.
   const opener = useRef(null);
   const lay = useCallback((it) => { if (!document.activeElement?.closest(".home")) opener.current = document.activeElement; setOver(it); }, []);
+  const leave = useCallback(() => { setOver(null); requestAnimationFrame(() => opener.current && opener.current.focus()); }, []);
   const goHome = useCallback(() => lay(HOME), [lay]);
-  const setUp = useCallback((kind) => lay({ setup: true, kind }), [lay]);
-  const settings = useCallback((mod, guide) => lay({ settings: true, ...(typeof mod === "string" && { mod, guide }) }), [lay]);
-  const openProject = useCallback((path) => lay({ project: path }), [lay]);
-  // Home with its box ready for a new project, whatever it was set to before.
-  const newProject = useCallback(() => { fresh(); lay({ home: true, n: Date.now() }); }, [lay]);
-  const openMods = useCallback(() => lay({ mods: true }), [lay]);
+  const setUp = useCallback((kind) => lay(setupOf(kind)), [lay]);
+  const settings = useCallback((mod, guide) => lay(typeof mod === "string" ? settingsOf(mod, guide) : SETTINGS), [lay]);
+  const openProject = useCallback((path) => lay(projectOf(path)), [lay]);
+  const newProject = useCallback(() => lay(freshHome()), [lay]);
+  const [off, turnOff] = useOff(source), cards = useCards(state, show), unsent = useUnsent(agents, told), starts = useStarts(source, show, unsent.sent);
+  // The card each open pane asks about, with its agent.
+  const beside = useMemo(() => new Map(panes.map((p) => byId.get(p.agent)).filter((a) => a && cards[a.key]).map((a) => [cards[a.key][0].id, a])), [panes, agents, cards]);
+  const openMods = useCallback(() => lay(MODS), [lay]);
   const lock = useCallback(() => change({ locked: !now.current.layout.locked }), [change]);
 
   // What the mods that are on ask for: their panes and layouts, as soon as they are saved, and their look.
   const mods = useMods(source, !!state), modsOn = useMemo(() => mods.list.filter((m) => m.on), [mods.list]);
-  const [feeds, store] = useFeeds(source, useMemo(() => modsOn.some((m) => wantsFeeds(m) || wantsKept(m) || showsPages(m)), [modsOn]), modsOn.some(showsPages));
   const own = lookBy(layout.look || "");
   // Locked, a look changes how the panes are drawn and leaves them where they are.
   const wear = useCallback((id) => { const { locked, mods: placed } = now.current.layout, { layout: spec } = lookBy(id); change({ look: id, ...(locked && { mods: { ...placed, [LOOK]: spec ? JSON.stringify(spec) : "" } }) }); }, [change]);
@@ -300,32 +266,13 @@ export function App({ source }) {
     const has = { ...now.current.layout, tree: now.current.tree }, next = settle(has, [...(own.id ? [{ id: LOOK, layout: own.layout }] : []), ...modsOn], modsRead);
     if (next !== has) change(next);
   }, [own, modsOn, modsRead, !state, layout.locked, change]);
-  const look = useMemo(() => Object.assign({}, lookOf(own.look).values, ...modsOn.map((m) => m.tokens)), [own, modsOn]);
-  useLayoutEffect(() => {
-    const on = document.documentElement.style;
-    for (const [name, value] of Object.entries(look)) on.setProperty(name, value);
-    return () => { for (const name of Object.keys(look)) on.removeProperty(name); };
-  }, [look]);
+  const look = useLook(own, modsOn);
   const showMod = useCallback((id) => {
     setOver(null);
     const has = held(now.current.tree, { agent: paneOf(id) });
     if (has) return setFront(has.pane);
     change({ tree: withPane(now.current.tree, paneOf(id)) });
   }, [change]);
-  // A program started in a mod's folder by Mods, shown once it is there. Answers with why it did not start, or "".
-  const startIn = useCallback(async (token, what) => {
-    const before = new Set(source.get().state.agents.map((a) => a.key)), answer = await source.start(token, what);
-    return answer.outcome !== "sent" ? answer.words : (await started(before)) ? "" : answer.words;
-  }, [source, started]);
-  // One more agent of a kind, in a project that has agents or had them, at that project's `path`: as a `helper`,
-  // where Adder gives one.
-  const add = useCallback((path, token, kind, helper) => {
-    const { state: s } = source.get(), beside = helper ? { key: helper.of } : s.agents.filter((a) => a.folder_path === path && a.running).sort((a, b) => b.lead - a.lead)[0];
-    const { name } = member(kind, [], s, helper && helper.name), model = helper ? helper.model : "";
-    return startIn(token, { ...(beside ? { beside: beside.key, helper: !!helper, ...(helper && { instructions: helper.instructions }) } : { folder: path, join: true }), members: [{ kind, name, model }] });
-  }, [source, startIn]);
-  const connect = useCallback((mod) => lay({ connect: mod.id }), [lay]);
-  const draft = useCallback((a, words) => { draftFor(a.key, words); show(a); }, [show]);
   // A small pane of a mod, shown where it is or opened. Answers with why it was not, or "".
   const showPart = useCallback((id, part) => {
     const { tree: t, layout: l } = now.current, has = held(t, { agent: paneOf(id, part) });
@@ -336,7 +283,7 @@ export function App({ source }) {
     setFront(made.pane); change({ tree: made.tree });
     return "";
   }, [change, drawn, size]);
-  const modDoes = useMemo(() => ({ open: (a, own) => (own ? popUp(a) : show(a)), draft, answer: source.hand, send: (a, text, agreed) => source.send(a.key, { text, agreed, by_mod: true }), store, pane: showPart, connect, add, source, setUp }), [show, popUp, draft, source, store, showPart, connect, add, setUp]);
+  const work = useModWork({ source, modsOn, show, popUp, showPart, setOver: lay, add: starts.add, setUp });
   // Agents started into a layout that was set out for them fill its free room, wherever they were started.
   const known = useRef(null);
   useEffect(() => {
@@ -348,26 +295,6 @@ export function App({ source }) {
     const next = fresh.map(idOf).reduce((to, id) => { const room = held(to, { agent: null }); return room && !held(to, { agent: id }) ? showIn(to, room.pane, id) : to; }, t);
     if (next !== t) change({ tree: next });
   }, [agents, state, change]);
-  const drafts = mods.list.filter((m) => m.draft && (m.on || m.waits));
-  // Contact can be lost before the answer is heard, so it counts as off from the press until it is refused.
-  const turnOff = useCallback(async (token) => {
-    setOff(true);
-    const heard = await source.off(token);
-    if (heard.outcome === "refused" && source.get().lostAt === null) { setOff(false); return heard.words; }
-    return "";
-  }, [source]);
-  useEffect(() => { if (state) tell(state, cards.current, show); }, [state, show]);
-  // Closes what stands over the panes. The keyboard goes back to the button that opened it.
-  const leave = useCallback(() => { setOver(null); requestAnimationFrame(() => opener.current && opener.current.focus()); }, []);
-  // Escape does the same, unless words typed there would be lost. Home keeps its own.
-  useEffect(() => {
-    if (!layer || !agents.length) return undefined;
-    const key = (e) => {
-      if (e.key === "Escape" && ![...document.querySelectorAll(".home :is(textarea,input:not([type=checkbox],[type=search]))")].some((x) => x.value !== (x.dataset.saved ?? "") && !(layer.home && x.closest(".maker")))) leave();
-    };
-    addEventListener("keydown", key);
-    return () => removeEventListener("keydown", key);
-  }, [layer, !agents.length, leave]);
   const does = useMemo(() => ({
     // To its right, or under it where two beside each other would be too narrow.
     room: (pane) => { const made = makeRoom(now.current.tree, pane, els.current.get(pane).offsetWidth < 2 * LEAST_WIDE ? "bottom" : "right"); setFront(made.pane); change({ tree: made.tree }); },
@@ -495,28 +422,17 @@ export function App({ source }) {
   const many = panes.length > 1, canSplit = !layout.locked && (agentPanes(tree).length < MOST_PANES || panes.some((p) => p.agent === null)), taken = drag && drag.agent && byId.get(drag.agent), project = drag && drag.project && agents.find((a) => a.folder_path === drag.project);
 
   return (
-    <MayStart value={!teams || !!teams.starting}>
+    <MayStart value={mayStart}>
     <DndContext sensors={sensors} collisionDetection={over} autoScroll={!!project} accessibility={SAY}
       onDragStart={(e) => { const what = dragged(e.active.id); if (what.project) lanes.current = lanesOf(layout.top ? 0 : 1); setDrag(what); }} onDragOver={(e) => go(e.over ? e.over.id : null)}
       onDragEnd={(e) => drop(e, landing(e))} onDragCancel={(e) => drop(e, null)}>
-      <div className={"app" + (layout.folded ? " folded" : "") + (layout.top ? " top" : "") + (layout.locked ? " locked" : "") + (own.id && " look-" + own.id)}>
-        <Rail source={source} agents={drag && drag.project && to ? inOrder(agents, movedTo(agents, layout.order, drag.project, projectIn(to))) : agents} hidden={layout.hidden || NONE} hide={hide} taken={project ? drag.project : null} cards={cards.current} layer={layer} goHome={goHome} fresh={newProject} setUp={setUp} settings={settings} openMods={openMods} openProject={openProject} add={add} locked={!!layout.locked} lock={lock} front={layer ? null : at.agent} shown={shown} choose={choose} folded={layout.folded} fold={fold} top={layout.top} plan={plan} planned={planned} waits={needing(steps)} />
+      <div className={"app" + (layout.folded ? " folded" : "") + (layout.top ? " top" : "") + (layout.locked ? " locked" : "") + (own.id && " look-" + own.id) + (touch ? " touch" : "")}>
+        <Rail source={source} agents={drag && drag.project && to ? inOrder(agents, movedTo(agents, layout.order, drag.project, projectIn(to))) : agents} hidden={layout.hidden || NONE} hide={hide} taken={project ? drag.project : null} cards={cards} layer={layer} goHome={goHome} fresh={newProject} setUp={setUp} settings={settings} openMods={openMods} openProject={openProject} add={starts.add} locked={!!layout.locked} lock={lock} front={layer ? null : at.agent} shown={shown} choose={choose} folded={layout.folded} fold={fold} top={layout.top} plan={plan} planned={planned} waits={needing(steps)} />
         <main>
-          {lostAt !== null && off && <p className="bar" role="status">Lillignode is off. To start it again, run lillignode in a terminal.</p>}
-          {lostAt !== null && !off && <p className="bar" role="alert">Lost contact with Lillignode. This is what it last showed. Trying again every two seconds.</p>}
+          <Bars state={state} agents={agents} lost={lostAt !== null} off={off} layer={layer} show={show} setOver={lay} mods={mods}
+            draftActs={() => <button type="button" className="btn sec" onClick={lock}>{layout.locked ? "Unlock the layout" : "Lock the layout"}</button>} />
           {note && <p className="bar" role="status">{note}<button type="button" className="btn qui" onClick={() => setNote("")}>OK</button></p>}
-          {state && state.settings_problem && <p className="bar" role="status">Every setting is at its default, because the settings file was not used. {state.settings_problem}</p>}
-          <Away agents={agents} open={show} />
-          {drafts.map((m) => (
-            <p key={m.id} className="bar" role="status"><span><b>{m.name}</b> is a draft. The page changes each time it is saved.{(m.problem || (mods.broken[m.id] && mods.broken[m.id].check === m.saved && mods.broken[m.id].words)) && <span className="quiet"> The newest save does not work yet, so you see the one before.</span>}</span>
-              <span className="acts"><button type="button" className="btn sec" onClick={lock}>{layout.locked ? "Unlock the layout" : "Lock the layout"}</button><button type="button" className="btn qui" disabled={!!m.problem} onClick={() => mods.act({ action: "keep", id: m.id })}>Keep it</button><button type="button" className="btn qui" onClick={() => mods.act({ action: "off", id: m.id })}>Turn it off</button></span></p>
-          ))}
-          {layer && layer.mods && <Mods source={source} state={state} lost={lostAt !== null} mods={mods} go={startIn} close={leave} show={showMod} settings={settings} connect={connect} look={own.id} wear={wear} />}
-          {layer && layer.settings && <Settings source={source} state={state} lost={lostAt !== null} close={leave} off={turnOff} top={layout.top} lift={lift} locked={layout.locked} lock={lock} mods={mods} at={layer.mod} guide={layer.guide} connect={connect} />}
-          {layer && layer.connect && mods.list.some((m) => m.id === layer.connect) && <Connect mod={mods.list.find((m) => m.id === layer.connect)} state={{ ...state, agents }} source={source} folder={mods.folder || ""} windows={mods.windows} draft={draft} close={leave} />}
-          {layer && layer.home && <Home key={layer.n} source={source} state={state} lost={lostAt !== null} open={openProject} add={add} started={started} back={agents.length ? leave : null} setUp={setUp} />}
-          {layer && layer.project && <Project key={layer.project} path={layer.project} talk={!!state.crew_talk} agents={agents.filter((a) => a.folder_path === layer.project)} source={source} lost={lostAt !== null} open={show} add={add} setUp={setUp} named={readTeams} close={leave} />}
-          {layer && layer.setup && <Setup key={layer.kind} source={source} state={state} lost={lostAt !== null} kind={layer.kind} open={show} close={leave} />}
+          <Over layer={layer} source={source} state={state} agents={agents} lost={lostAt !== null} show={show} setOver={lay} leave={leave} starts={starts} readNames={readTeams} turnOff={turnOff} mods={mods} showMod={showMod} worn={own.id} wear={wear} sides={{ top: layout.top, lift, locked: layout.locked, lock }} />
           <div inert={!!layer} className={"area" + (many ? " many" : "")} ref={area}>
             {places.map((p) => <Place key={p.id} {...p} />)}
             <div className={"zone" + (zone ? " on" : "")} style={zone ? css(zone) : undefined} />
@@ -535,9 +451,8 @@ export function App({ source }) {
                 const { id: whose, part } = modIn(id), mod = modsOn.find((m) => m.id === whose);
                 return mod && (
                   <Held key={pane} pane={pane} box={box} front={pane === at.pane} keep={keep} focus={focus} locked={layout.locked}>
-                    {(handle) => <Mod key={id} mod={mod} part={part} front={inWork} box={mods.box} state={state} cards={cards.current} plan={steps} feeds={feeds} look={look} handle={handle} does={modDoes} heard={mods.heard}
-                      allow={mod.waits && <Notice news mod={mod} yes={() => mods.act({ action: "on", id: mod.id, check: mod.saved })} no={() => mods.act({ action: "off", id: mod.id })} />}
-                      tools={<>{!part && (mod.settings.length > 0 || mod.guide) && <Tool label={"Settings of " + mod.name} d="M2 5h7M13 5h1M9 5a2 2 0 1 0 4 0a2 2 0 1 0-4 0M2 11h1M7 11h7M3 11a2 2 0 1 0 4 0a2 2 0 1 0-4 0" onClick={() => settings(mod.id)} />}<Places pane={pane} many={many && !layout.locked} canSplit={canSplit} canClose={!layout.locked} does={does} /></>} />}
+                    {(handle) => <ModPane key={id} mod={mod} part={part} front={inWork} mods={mods} work={work} state={state} cards={cards} plan={steps} look={look} handle={handle} settings={settings}
+                      tools={<Places pane={pane} many={many && !layout.locked} canSplit={canSplit} canClose={!layout.locked} does={does} />} />}
                   </Held>
                 );
               }
@@ -551,7 +466,7 @@ export function App({ source }) {
               }
               return (
                 <Held key={pane} pane={pane} box={box} front={pane === at.pane} keep={keep} focus={focus} locked={layout.locked}>
-                  {(handle) => <Pane key={agent.key} agent={agent} cards={cards.current[agent.key]} canHand={!!(state.handoffs && state.handoffs.token) && lostAt === null} told={told[agent.key]} back={back === agent.key} screen={screens[agent.key]} canType={!!state.typing && lostAt === null} source={source} teams={teams} readTeams={readTeams} setUp={setUp} handle={handle}
+                  {(handle) => <Pane key={agent.key} agent={agent} cards={cards[agent.key]} canHand={!!(state.handoffs && state.handoffs.token) && lostAt === null} told={told[agent.key]} wordsBack={unsent.back === agent.key} screen={screens[agent.key]} canType={!!state.typing && lostAt === null} source={source} teams={teams} readTeams={readTeams} setUp={setUp} handle={handle}
                     pane={pane} many={many && !layout.locked} canClose={!layout.locked && agentPanes(tree).length > 1} canSplit={canSplit} does={does} />}
                 </Held>
               );

@@ -6,6 +6,9 @@ import { Shape } from "./signs.jsx";
 // Characters that do not show are named: what is approved is exactly what is read.
 export const plain = (words) => words.replace(/[\u00AD\u034F\u061C\u115F\u1160\u180B-\u180F\u200B-\u200F\u2028-\u202E\u2060-\u206F\u3164\uFE00-\uFE0F\uFEFF\uFFA0]|[\u{E0000}-\u{E0FFF}]/gu, (c) => "[U+" + c.codePointAt(0).toString(16).toUpperCase().padStart(4, "0") + "]");
 
+// What a card asks of the user, in a line.
+export const asks = (c) => (forYou(c) ? plain(c.words).split("\n")[0] : `Send this to ${c.to_label || c.to}?`);
+
 const PARTS = ["Do", "Don't", "Done when", "Report"];
 // Words written as "Do: ... Don't: ... Done when: ... Report: ...", as [label, text]. Null for any others: those
 // are shown whole, as they are.
