@@ -6,13 +6,14 @@ The name is said "Lilli-node": the g is silent, as in gnome.
 
 ![Lillignode's page with made-up agents: two projects and their agents on the left, two agents side by side, one with a hand-off waiting for a yes, and the plan on the right with what is done and what needs you](assets/page.jpg)
 
-**Status: v0.5, rough.** Built and tested on Windows 11. A download is offered for macOS (Apple silicon and Intel): it passes its automated checks there, and one tester has run it by hand on a Mac. There is no Linux download. Expect sharp edges.
+**Status: v0.6, rough.** Built and tested on Windows 11. A download is offered for macOS (Apple silicon and Intel): it passes its automated checks there, and one tester has run it by hand on a Mac. There is no Linux download. Expect sharp edges.
 
-## What v0.5 does
+## What v0.6 does
 
 - **The page and the crew are on.** With no settings file, Lillignode serves a page on this machine for your browser: your projects, each with its own agents and its plan, up to four agents side by side, and a box to type to each. Agents in a project hand work to each other and talk within limits. Each of these is a setting you can turn off. See [The page and the crew](#the-page-and-the-crew-on-by-default).
 - **Sign in from the page.** Where an agent is not signed in, a button runs its own sign-in. Lillignode sees no password, key or code. See [New to coding agents](#new-to-coding-agents-the-guided-setup).
 - **Make the page your own.** Move its panes by dragging, choose a look, or have an agent make a mod while you watch. See [Mods and looks](#mods-and-looks).
+- **Use it from your phone or tablet.** Through Tailscale and a PIN, once you set it up. See [From your phone](#from-your-phone-you-set-it-up-page_phone-false-takes-the-button-away).
 - **Your setup, on one page.** What is left on each plan, each agent's model, and its skills, hooks and tool servers. See [Your setup](#your-setup-the-hub).
 - **Several agents in one window.** Claude Code, Codex, Grok Build, Pi, Antigravity, OpenCode, Copilot CLI, Qwen Code, Kimi Code or any other command-line agent. Each has its own folder and its own screen. One agent is in front and takes your typing; the sidebar lists the rest.
 - **Hop between them.** Press the menu key (Ctrl+Q or F12), then Tab.
@@ -80,9 +81,9 @@ Fetched this way, from a terminal, the program carries no downloaded-from-the-in
 ### The archive, by hand
 
 1. From the [latest release](https://github.com/kuma-djt/lillignode/releases/latest), download the file for your system and its `.sha256`:
-   - `lillignode-0.5.1-windows-x64.zip`
-   - `lillignode-0.5.1-macos-arm64.tar.gz` (Apple silicon) or `lillignode-0.5.1-macos-x64.tar.gz` (Intel)
-2. Check it: `Get-FileHash lillignode-0.5.1-windows-x64.zip` in PowerShell, or `shasum -a 256 -c lillignode-0.5.1-macos-arm64.tar.gz.sha256` on a Mac. The hash must be the one in the `.sha256` file.
+   - `lillignode-0.6.0-windows-x64.zip`
+   - `lillignode-0.6.0-macos-arm64.tar.gz` (Apple silicon) or `lillignode-0.6.0-macos-x64.tar.gz` (Intel)
+2. Check it: `Get-FileHash lillignode-0.6.0-windows-x64.zip` in PowerShell, or `shasum -a 256 -c lillignode-0.6.0-macos-arm64.tar.gz.sha256` on a Mac. The hash must be the one in the `.sha256` file.
 3. Unpack it anywhere. It unpacks into one folder.
 4. Run `.\lillignode.exe` (Windows Terminal) or `./lillignode` (Terminal) in that folder.
 
@@ -597,6 +598,7 @@ The question shows the command. It is a Needs you like any other, and you answer
 What it does not catch:
 
 - **What a script does once it runs.** It goes by the words of the command, so `npm run clean` is not asked about. For the same reason it sometimes asks about a harmless command that holds one of those words.
+- **Publishing and deploying,** such as `npm publish`.
 - **Pi's own file tools,** which can overwrite a file.
 - **A command you type yourself** with `!`.
 - **A Pi started without the add-on.** Where Lillignode cannot write it, a notice says so.
@@ -703,7 +705,7 @@ What to watch for:
 
 **Checked by a scripted run** of the real Kimi Code 2.11.0 on Linux with a made-up model. Not checked: a real account, a real model, Windows, macOS.
 
-## Known limits in 0.5
+## Known limits in 0.6
 
 These are known and not yet fixed. Please do not report them as security problems.
 
@@ -713,6 +715,9 @@ These are known and not yet fixed. Please do not report them as security problem
 - **Codex** asks permission only when started with `-a on-request`. On at least one of its own set-up screens it reports Idle while it waits for an answer. It reports Done for a turn that failed.
 - **Pi's question before a command** goes by the command's words. It does not see what a script does once it runs, and a file tool that overwrites a file is not asked about. See [Pi](#pi).
 - **OpenCode 1** does not start here, and OpenCode 2 cuts long commands off in its question. See [OpenCode](#opencode).
+- **Pi, Antigravity, OpenCode, Copilot CLI, Qwen Code and Kimi Code have not been tried with a real account.** Each was checked by a scripted run of the real program on Linux, with a made-up model.
+- **Alerts have not been seen on a real iPhone or iPad.** Everything up to Apple's own service is checked against a stand-in for it.
+- **An Android phone has not been tried.** An iPhone and an iPad have been used by hand. Alerts are for those two only.
 - **Copilot CLI and Qwen Code** do not say whether they are signed in. See [Copilot CLI](#copilot-cli) and [Qwen Code](#qwen-code).
 - **Grok Build** sends no report unless its own status setting is on. For Grok Build 2, Lillignode reads Working, Done and Idle from the log it writes, at most a second late. That log does not say when it waits for you: its questions are read from its screen. Grok Build 1 shows Unknown without the setting.
 - **Claude Code 2.1.325** sends no report at its "do you trust this folder" question, so the row does not say it is waiting. 2.1.329 does report there.
@@ -750,7 +755,7 @@ These are known and not yet fixed. Please do not report them as security problem
 - It saves which agents are open, their folders, and their conversation ids. It never saves what an agent printed.
 - While the hub or cost is on, it reads Claude Code's own record of each conversation it started, read-only, and keeps only the token counts and the model name.
 - It does not change Claude Code's settings file. The crew's tools are given to Claude Code for that start only.
-- **For Codex and Grok Build, the crew's tools go in a file in the project:** `.codex/config.toml` or `.grok/config.toml`. It holds no key and starts with "Written by Lillignode". If that file is already there and is yours, it is left as it is, the agent starts without the crew's tools, and Lillignode says so. `"connector": false` stops this; a file already written stays until you delete it.
+- **For four agents, the crew's tools go in a file in the project:** `.codex/config.toml` (Codex), `.grok/config.toml` (Grok Build), `.agents/mcp_config.json` (Antigravity) or `.kimi-code/mcp.json` (Kimi Code). It holds no key and says that Lillignode wrote it. If that file is already there and is yours, it is left as it is, the agent starts without the crew's tools, and Lillignode says so. `"connector": false` stops this; a file already written stays until you delete it.
 - While the hub is on, it reads your agents' own setup files, and changes a skill, or the setting that turns one off, only when you press the button for it.
 - While the page is on, it listens on this machine (127.0.0.1) and shows agents' status and screens to a browser here that has its address. It opens no port otherwise, except for a phone you set up (next line). While the page only shows, it keeps one small file of its own, the word in that address; while it can type, act or start teams, the word is new each start and kept nowhere. Text can be sent to an agent from the page only while typing is on, and the page can start agents only while starting is on.
 - Only if you turn phone access on, a second port of this machine alone asks for your PIN and passes a phone on to the page, and Tailscale's own program makes that port reachable from devices signed in to your Tailscale account. `phone.json` beside the workspace keeps that it is on and a salted hash of the PIN, never the PIN, and for a phone that gets alerts the address Apple gave it and its keys, readable by you alone.
@@ -779,7 +784,7 @@ The last three drive the real program against a stand-in agent: the first takes 
 
 ## How it is built
 
-Most of Lillignode's code is written by an AI coding agent, Claude Code, directed by a person. Every change passes the checks above and independent reviews. A release that adds features is checked by hand by a person against real agents; a patch release says in its notes what was checked and how. What has not been checked yet is listed under [Known limits in 0.5](#known-limits-in-05).
+Most of Lillignode's code is written by an AI coding agent, Claude Code, directed by a person. Every change passes the checks above and independent reviews. A release that adds features is checked by hand by a person against real agents; a patch release says in its notes what was checked and how. What has not been checked yet is listed under [Known limits in 0.6](#known-limits-in-06).
 
 ## Licence
 

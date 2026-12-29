@@ -74,7 +74,9 @@ export function Message({ agent, source, canType, act, busy, said, agree, forget
     const whole = [text.trim(), files.map((f) => `Attached file: "${f.path}"`).join("\n")].filter(Boolean).join("\n\n");
     setMenu(null);
     const go = lift(box.current.parentElement);
-    act({ text: whole, agreed }).then((heard) => { if (heard.outcome === "sent") { go(); setWent((n) => n + 1); change(() => EMPTY); } });
+    // What was written or added while this was on its way stays in the box.
+    const unsent = (d) => ({ text: d.text.startsWith(text) ? d.text.slice(text.length).trimStart() : d.text, files: d.files.filter((f) => !files.some((one) => one.id === f.id)) });
+    act({ text: whole, agreed }).then((heard) => { if (heard.outcome === "sent") { go(); setWent((n) => n + 1); change(unsent); } });
   };
   useEffect(() => { if (!went) return undefined; const timer = setTimeout(() => setWent(0), 1200); return () => clearTimeout(timer); }, [went]);
   // A skill is called at the start of a message, so it takes the place of one called there already.
