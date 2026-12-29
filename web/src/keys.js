@@ -12,13 +12,18 @@ export function keyOf(e) {
 // Sends keys in the order they were pressed, a few at a time. `send` answers whether they were taken; once they
 // were not, the rest is dropped and `stop` is called.
 export function inOrder(send, stop) {
-  let waiting = "", timer = null, last = Promise.resolve();
+  let waiting = "", timer = null, last = Promise.resolve(), stops = 0;
   const flush = () => {
     clearTimeout(timer);
     timer = null;
-    const keys = waiting;
+    const keys = waiting, before = stops;
     waiting = "";
-    if (keys) last = last.then(() => send(keys)).then((taken) => { if (!taken) { waiting = ""; stop(); } });
+    if (keys) last = last.then(async () => {
+      if (stops > before || await send(keys)) return;
+      stops += 1;
+      waiting = "";
+      stop();
+    });
   };
   return { press: (key) => { waiting += key; if (waiting.length > 200) flush(); else timer ||= setTimeout(flush, 40); }, flush };
 }

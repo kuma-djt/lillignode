@@ -409,8 +409,15 @@ const checks = {
     const kept = await page.inputValue(".message textarea");
     await page.fill(".message textarea", "hello from the page"); await page.keyboard.press("Enter");
     await page.waitForFunction(() => document.querySelector(".screen pre").textContent.includes("hello from the page"), null, { timeout: 8000 });
-    const said = await page.locator(".said").innerText();
-    return [/\w/.test(said) && other === "" && kept === "half a thought" && await page.inputValue(".message textarea") === "", "its words stay with their agent, and reach it; then the page says: " + said];
+    const said = await page.locator(".said").innerText(), empty = await page.inputValue(".message textarea") === "";
+    // What is typed while a message is on its way was not in it, and stays.
+    let let_go; const held = new Promise((done) => { let_go = done; });
+    await page.route("**/send", async (route) => { await held; await route.continue(); });
+    await page.fill(".message textarea", "the first"); await page.keyboard.press("Enter"); await page.keyboard.type(" and the next");
+    let_go(); await page.waitForFunction(() => document.querySelector(".screen pre").textContent.includes("the first"), null, { timeout: 8000 });
+    await until(async () => await page.inputValue(".message textarea") !== "the first and the next");
+    const next = await page.inputValue(".message textarea"); await page.unroute("**/send"); await page.fill(".message textarea", "");
+    return [/\w/.test(said) && other === "" && kept === "half a thought" && empty && next === "and the next", "its words stay with their agent, and reach it; then the page says: " + said + "; typed meanwhile: " + JSON.stringify(next)];
   },
   // The + menu lists what this agent has, from its own files, and not what is turned off. Picking puts it in the
   // message and sends nothing. Its mark typed first lists the skills; Escape or a name it lacks leaves the words.
@@ -1307,9 +1314,16 @@ const checks = {
     await p.evaluate(() => { const d = new DataTransfer(); d.setData("text/plain", "a\nb"); document.activeElement.dispatchEvent(new ClipboardEvent("paste", { clipboardData: d, bubbles: true, cancelable: true })); });
     const said = await pane.locator(".said").innerText();
     await pane.locator(".message textarea").click(); await p.keyboard.type("for the box"); await sleep(300);
-    const off = await marked(), box_ = await pane.locator(".message textarea").inputValue();
+    const off = await marked(), box_ = await pane.locator(".message textarea").inputValue(), more = keys.length - sent;
+    // Keys refused while others wait behind them take those along: half a command must not reach the agent.
+    let refuse; const held = new Promise((done) => { refuse = done; });
+    await p.route("**/send", async (route) => { await held; await route.fulfill({ status: 409, body: "Refused, made up." }); }, { times: 1 });
+    const from = keys.length, later = () => keys.slice(from); await screen.click();
+    await p.keyboard.press("a"); await until(() => later().length === 1); await p.keyboard.type("b".repeat(201)); // so many go on their way at once
+    refuse(); const stopped = await until(async () => await marked() === 0);
+    await screen.click(); await p.keyboard.press("z"); await until(() => later().join("").includes("z")); const after = later().join("");
     await p.context().close();
-    return [before === 0 && on === 1 && typed && entered && passed && /^To paste, use the message box/.test(said) && keys.length === sent && off === 0 && box_ === "for the box", JSON.stringify({ before, on, typed, entered, passed, said, more: keys.length - sent, off, box_ })];
+    return [before === 0 && on === 1 && typed && entered && passed && /^To paste, use the message box/.test(said) && more === 0 && off === 0 && box_ === "for the box" && stopped && after === "az", JSON.stringify({ before, on, typed, entered, passed, said, more, off, box_, stopped, after })];
   },
   // What Lillignode could not do for an agent is said in that agent's pane until it is read or no longer holds, and
   // the first words of a project come back in the message box when they could not be sent.
