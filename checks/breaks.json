@@ -682,5 +682,13 @@
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib a_copy_does_not_go_where_a_link_leads",
     "system": "linux"
+  },
+  {
+    "proves": "a mistake in a game's own script is told with its file and its line",
+    "file": "src/stage-first.js",
+    "find": " e.setAttribute(\"crossorigin\", \"\");",
+    "with": " e.removeAttribute(\"crossorigin\");",
+    "build": "cargo build --release --all-targets --locked",
+    "run": "node checks/page/react-check.mjs target/break gamebox"
   }
 ]

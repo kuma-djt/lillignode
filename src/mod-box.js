@@ -36,7 +36,7 @@ const lillignode = (() => {
   // Tells the page where each place is, whenever that changed. A place that is not shown has no size.
   const place = () => {
     for (const [id, s] of stages) {
-      const is = s.at.getBoundingClientRect(), now = { stage: id, file: s.file, width: s.width, turn: s.turn, at: [is.left, is.top, is.width, is.height], within: seenIn(s.at) }, key = JSON.stringify(now);
+      const is = s.at.getBoundingClientRect(), now = { stage: id, file: s.file, width: s.width, turn: s.turn, pointer: s.pointer, at: [is.left, is.top, is.width, is.height], within: seenIn(s.at) }, key = JSON.stringify(now);
       if (port && key !== s.told) { s.told = key; say(now); }
     }
     placing = stages.size > 0;
@@ -50,7 +50,7 @@ const lillignode = (() => {
     port = e.ports[0];
     port.onmessage = ({ data }) => {
       if (data.stage) { const s = stages.get(data.stage); if (s) s.on(data.said); return; }
-      if (data.answered) { waits.get(data.answered)?.({ outcome: data.outcome, words: data.words }); waits.delete(data.answered); return; }
+      if (data.answered) { waits.get(data.answered)?.({ outcome: data.outcome, words: data.words, ...(data.more || {}) }); waits.delete(data.answered); return; }
       const begins = !last;
       last = data.state;
       for (const [name, value] of Object.entries(data.look)) document.documentElement.style.setProperty(name, value);
@@ -74,15 +74,27 @@ const lillignode = (() => {
     pane: (part) => say({ ask: "pane", part }),
     // Opens the form for a new helper, filled in. The person adds it. Gives a promise of whether they did.
     helper: ({ of, name = "", instructions = "" }) => hear({ ask: "helper", agent: of, name: String(name), instructions: String(instructions) }),
+    // Reads a file of the project in front, by its `path` in `state.pages.files`. Gives a promise of {outcome, words, bytes}.
+    read: (path) => hear({ read: String(path) }),
+    // Saves `bytes` as a file among the person's downloads. Gives a promise of how it went.
+    download: (name, bytes) => hear({ ask: "download", name: String(name), bytes }),
+    // Asks the person to let one version of a public repository, {repo: "owner/name", commit}, be copied into the
+    // project. Gives a promise of {outcome, words, name, licence}.
+    bring: ({ repo, commit }) => hear({ ask: "bring", repo: String(repo), commit: String(commit) }),
     // Shows a page of the project in front, by its `path` in `state.pages.files`, over the element `at`, as if on a
-    // screen `width` wide. `on` hears {ready}, {broke, file, line}, {missing}, {outside}, {part} and {let_go}.
-    stage: (at, { file = "", width = 0, on = () => {} } = {}) => {
-      const id = ++staged, s = { at, file, width, turn: 0, on };
+    // screen `width` wide. `on` hears {ready}, {broke, file, line}, {missing}, {outside}, {part}, {let_go} and {moment}.
+    // With `pointer`, a game may hold the pointer after a press in it, until Esc.
+    stage: (at, { file = "", width = 0, pointer = false, on = () => {} } = {}) => {
+      const id = ++staged, s = { at, file, width, pointer: !!pointer, turn: 0, on };
       stages.set(id, s);
       if (!placing) { placing = true; requestAnimationFrame(place); }
       return Object.freeze({
         show: (next) => { for (const name of ["file", "width"]) if (name in next) s[name] = next[name]; },
         reload: () => { s.turn++; },
+        // Gives it the keyboard, just after a press in the mod.
+        focus: () => say({ stage: id, focus: true }),
+        // Asks a game for the moment it is at. `on` hears {moment: {seconds, words, picture}}.
+        moment: () => say({ stage: id, tell: { moment: true } }),
         // While on, a press picks a part of the page, told as {part}, in place of doing what it does.
         pick: (is) => say({ stage: id, tell: { pick: !!is } }),
         // Tries changes on the page as it is shown: [{path, words, colour, fill, does}]. No file changes.

@@ -336,7 +336,7 @@ export function App({ source }) {
     setFront(made.pane); change({ tree: made.tree });
     return "";
   }, [change, drawn, size]);
-  const modDoes = useMemo(() => ({ open: (a, own) => (own ? popUp(a) : show(a)), draft, answer: source.hand, send: (a, text, agreed) => source.send(a.key, { text, agreed, by_mod: true }), store, pane: showPart, connect, add, source, setUp }), [show, popUp, draft, source, store, showPart, connect, add, setUp]);
+  const modDoes = useMemo(() => ({ open: (a, own) => (own ? popUp(a) : show(a)), draft, answer: source.hand, send: (a, text, agreed) => source.send(a.key, { text, agreed, by_mod: true }), bring: (what) => source.mod({ action: "bring", ...what }), store, pane: showPart, connect, add, source, setUp }), [show, popUp, draft, source, store, showPart, connect, add, setUp]);
   // Agents started into a layout that was set out for them fill its free room, wherever they were started.
   const known = useRef(null);
   useEffect(() => {

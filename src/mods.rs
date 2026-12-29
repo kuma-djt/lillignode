@@ -48,7 +48,7 @@ const SHELF: &str = "https://raw.githubusercontent.com/kuma-djt/lillignode-mods/
 
 /// Everything a mod may want, by the names `mod.json` uses.
 const READS: &[&str] = &["agents", "cards", "plan"];
-const ASKS: &[&str] = &["open", "draft", "send", "answer", "keep", "pane", "helper", "bring"];
+const ASKS: &[&str] = &["open", "draft", "send", "answer", "keep", "pane", "helper", "download", "bring"];
 
 /// What the browser may do with a mod's frame: run what is written in it,
 /// and nothing else. `sandbox` gives it no address of its own, so it is a

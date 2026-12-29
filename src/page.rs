@@ -4100,7 +4100,7 @@ mod tests {
         assert!(got.starts_with("HTTP/1.1 200") && got.ends_with("<h1>Hello</h1>"), "{got}");
         assert!(
             got.contains("Access-Control-Allow-Origin: null\r\n")
-                && got.contains("; sandbox allow-scripts\r\n")
+                && got.contains("; sandbox allow-scripts allow-pointer-lock\r\n")
         );
         assert!(got.contains(&format!("connect-src http://127.0.0.1:{}/{word}/;", at.port())), "{got}");
         assert!(!got.contains("Cross-Origin-Resource-Policy") && !got.contains(at.word));

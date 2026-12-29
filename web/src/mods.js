@@ -125,10 +125,12 @@ const WANTS = {
   "ask keep": "Keep how you set it out, for each project",
   "ask pane": "Open small panes of its own, when you press something in it",
   "ask helper": "Fill in the form for a new helper, when you press something in it. You add it",
+  "ask download": "Save a file it made among your downloads, when you press something in it",
+  "ask bring": "Ask to copy a public GitHub repository into a project. You are asked each time",
   "ask answer": "Answer a card, when you press something in it",
 };
 const FEED = "feed ", SHOW = "show ";
-export const wantWords = (want) => WANTS[want] || (want.startsWith(SHOW) && `Show the pages your agents save in a project's "${want.slice(SHOW.length)}" folder. They run in a closed box that reaches nothing else`) || `See the numbers that an agent or a script saves for it, in feeds named ${want.slice(FEED.length)}`;
+export const wantWords = (want) => WANTS[want] || (want.startsWith(SHOW) && `Read the files in a project's "${want.slice(SHOW.length)}" folder, and show the pages your agents save there. They run in a closed box that reaches nothing else`) || `See the numbers that an agent or a script saves for it, in feeds named ${want.slice(FEED.length)}`;
 export const wantsFeeds = (mod) => mod.wants.some((w) => w.startsWith(FEED));
 export const showsPages = (mod) => mod.wants.some((w) => w.startsWith(SHOW));
 export const wantsKept = (mod) => mod.wants.includes("ask keep");
@@ -169,17 +171,36 @@ export function pagesFor(mod, feeds, front) {
 // The address of one of them, or null: only a file that is listed has one.
 export const pageAt = (pages, file) => (pages && pages.files.some((f) => f.path === file) ? "../" + pages.at + "/" + file.split("/").map(encodeURIComponent).join("/") : null);
 
+// One of them as {bytes}, or why it cannot be read, as {words}.
+export async function fileAt(pages, file) {
+  const at = pageAt(pages, file), no = (words) => ({ bytes: null, words });
+  if (!at) return no("There is no such file in the list.");
+  try {
+    const got = await fetch(at, { cache: "no-store" });
+    if (!got.ok) return no("It is gone, or it is over 32 MB.");
+    // Lillignode puts a script of its own before a page.
+    return /^text\/html/.test(got.headers.get("Content-Type")) ? no("A page is shown, not read.") : { bytes: await got.arrayBuffer(), words: "" };
+  } catch { return no("Lillignode did not answer."); }
+}
+
+// What a mod may hand to the person to save: nothing that a computer would run. And the version of a repository it
+// may ask for. Each null where it is not one.
+const MOST_SAVED = 256 * 1024 * 1024;
+export const downloadOf = ({ name, bytes }) => (typeof name === "string" && /^[a-z0-9][\w -]{0,80}\.(wav|mid|json|png|txt)$/i.test(name) && bytes instanceof ArrayBuffer && bytes.byteLength <= MOST_SAVED ? { name, bytes } : null);
+export const broughtOf = ({ repo, commit }) => (/^[a-z0-9-]{1,39}\/[\w.-]{1,100}$/i.test(repo) && /^[0-9a-f]{40}$/.test(commit) ? { repo, commit } : null);
+
 const MOST_STAGES = 4, FAR = 100000, HEX = /^#[0-9a-f]{6}$/;
 const four = (list) => Array.isArray(list) && list.length === 4 && list.every((n) => Number.isFinite(n) && Math.abs(n) < FAR);
 const text = (words, most) => (typeof words === "string" ? words.slice(0, most) : "");
 // The boxes of a mod after it asked for something about one: where it is, which page it shows and how wide that
 // is drawn. The same object where nothing came of it.
-export function stagesAfter(stages, { stage: id, gone, file, width, turn, at, within }) {
+export function stagesAfter(stages, { stage: id, gone, file, width, turn, pointer, at, within }) {
   if (!Number.isInteger(id)) return stages;
   if (gone) return Object.fromEntries(Object.entries(stages).filter(([key]) => Number(key) !== id));
   if (typeof file !== "string" || !four(at) || !four(within) || !(id in stages || Object.keys(stages).length < MOST_STAGES)) return stages;
-  return { ...stages, [id]: { file, width: width >= 200 && width <= 4000 ? width : 0, turn: Number.isInteger(turn) ? turn : 0, at, within } };
+  return { ...stages, [id]: { file, width: width >= 200 && width <= 4000 ? width : 0, turn: Number.isInteger(turn) ? turn : 0, pointer: pointer === true, at, within } };
 }
+const MOST_PICTURE = 300000, PICTURE = /^data:image\/jpeg;base64,[A-Za-z0-9+/]+=*$/;
 // What a page in a box says, in the only shapes there are. It is a stranger's word: the mod is told no more.
 export function saidOnStage(what) {
   if (!what || typeof what !== "object") return null;
@@ -188,6 +209,8 @@ export function saidOnStage(what) {
   if (typeof what.broke === "string") return { broke: text(what.broke, 500), file: text(what.file, 100), line: Number.isInteger(what.line) ? what.line : 0 };
   if (typeof what.missing === "string") return { missing: text(what.missing, 300) };
   if (typeof what.outside === "string") return { outside: text(what.outside, 300) };
+  const m = what.moment;
+  if (m && typeof m === "object") return { moment: { seconds: Number.isFinite(m.seconds) ? Math.max(0, m.seconds) : 0, words: text(m.words, 300), picture: typeof m.picture === "string" && m.picture.length < MOST_PICTURE && PICTURE.test(m.picture) ? m.picture : "" } };
   const p = what.part;
   if (!p || typeof p !== "object" || typeof p.path !== "string" || p.path.length > 1000) return null;
   const colour = (c) => (typeof c === "string" && HEX.test(c) ? c : "");

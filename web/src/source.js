@@ -141,7 +141,7 @@ export function lillignode() {
     // What a mod says of itself: {text}, or a {problem}.
     guide: (id) => ask("mod?guide=" + id),
     // Turns a mod on or off, starts a draft, gets one: `action` says which (docs/page-interface.md).
-    mod: (what) => (now.state.typing ? post("mod", { token: now.state.typing, ...what }, 60000) : Promise.resolve({ outcome: "refused", words: "This page may not change anything here. \"page_can_type\" is off in Lillignode's settings." })),
+    mod: (what) => (now.state.typing ? post("mod", { token: now.state.typing, ...what }, what.action === "bring" ? 180000 : 60000) : Promise.resolve({ outcome: "refused", words: "This page may not change anything here. \"page_can_type\" is off in Lillignode's settings." })),
     // Where one of the workshop's pictures is read from.
     picture: (file) => "scene/" + file,
     // Turns Lillignode off, every agent with it.

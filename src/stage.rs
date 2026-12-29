@@ -32,7 +32,7 @@ const POLICY: &str = "default-src 'none'; script-src 'unsafe-inline' 'wasm-unsaf
                       style-src 'unsafe-inline' HERE; img-src HERE data: blob:; media-src HERE data: blob:; \
                       font-src HERE data:; connect-src HERE; worker-src blob:; frame-src 'none'; \
                       base-uri 'none'; form-action 'none'; frame-ancestors 'self'; \
-                      require-trusted-types-for 'script'; trusted-types default; sandbox allow-scripts";
+                      require-trusted-types-for 'script'; trusted-types default; sandbox allow-scripts allow-pointer-lock";
 /// A file that is not a page runs nothing when it is opened as one: a picture
 /// can hold scripts too, and none of them would come after the first script.
 const POLICY_FILE: &str =
