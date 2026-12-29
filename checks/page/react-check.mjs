@@ -1619,7 +1619,7 @@ const checks = {
       const does = { Play: () => box.focus(), Mark: () => box.moment(), Read: () => { read("kick.wav").then((got) => tell("read")(new TextDecoder().decode(got.bytes))); read("../notes.txt").then(tell("other")); read("one/index.html").then(tell("page")); }, Save: () => download("my song.wav", new Uint8Array([1, 2, 3]).buffer).then(tell("saved")), Run: () => download("song.exe", new ArrayBuffer(1)).then(tell("ran")), Bring: () => bring({ repo: "some-one/beats", commit: "${commit}" }).then(tell("brought")) };
       document.getElementById("mod").append(...Object.entries(does).map(([name, onclick]) => el("button", { onclick }, name)), at, picture, said);
       setTimeout(() => { box.focus(); bring({ repo: "some-one/beats", commit: "${commit}" }).then(tell("alone")); download("a.txt", new ArrayBuffer(1)).then(tell("alone")); }, 300);`);
-    const p = await open({ width: 1280, height: 900 }, null, 1), out = {}; await ready(p); await row(p, "planner").click();
+    const p = await open({ width: 1280, height: 900 }, null, 1), quiet = errors.length, out = {}; await ready(p); await row(p, "planner").click();
     await p.click('.foot [aria-label="Mods"]'); const mine = p.locator('[data-mod="arcade"]'); await mine.locator("[role=switch]").click(); await mine.locator("text=Turn it on").click(); await p.click("text=Done");
     const big = p.frameLocator(".mod > iframe"), game = p.frameLocator(".shown iframe"), go = async (name) => press(p, big.getByRole("button", { name, exact: true })), said = () => big.locator("#said").innerText(), hears = (what) => until(async () => what.test(await said())), seen = () => game.locator("canvas").evaluate(() => window.seen);
     // By itself it gets nothing: no keyboard, no file, no question.
@@ -1634,6 +1634,7 @@ const checks = {
     const asked = () => until(async () => { await go("Bring"); return p.locator(".ask").getByText("some-one/beats").waitFor({ timeout: 1500 }).then(() => true, () => false); }); out.asked = await asked(); await settled(p); await shot(p, "gamebox-bring"); await p.locator(".ask").getByRole("button", { name: "No", exact: true }).click(); out.no = await hears(/brought .*You said no/) && !existsSync(at("shop", "found"));
     await asked(); await p.click(".ask >> text=Bring it in"); out.brought = await hears(/brought \{"outcome":"sent".*"name":"beats","licence":"LICENSE"/) && readdirSync(at("shop", "found")).sort().join() === "beats,beats.from.txt" && readdirSync(at("shop", "found", "beats")).sort().join() === "CLAUDE.md.held,LICENSE";
     await p.click('.foot [aria-label="Mods"]'); await mine.getByText("Take out").click(); await mine.waitFor({ state: "detached" }); await p.evaluate(() => localStorage.removeItem("lillignode.panes")); await p.context().close(); for (const f of ["shop/game", "shop/found", "theirs"]) rmSync(at(f), { recursive: true });
+    errors.length = quiet; // the browser says what the game ran into
     return [Object.values(out).every(Boolean), JSON.stringify(out)];
   },
   // An agent writes a draft and the page takes its shape at each save. A save that does not work changes nothing and
