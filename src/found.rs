@@ -8,6 +8,7 @@
 //! agent takes for orders, gets another name, so that no program in the
 //! project loads one by itself. Beside the copy is a note of where it came from.
 
+use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -228,9 +229,11 @@ pub fn bring(project: &Path, from: &str, repo: &str, commit: &str) -> Result<Val
         .ok_or("\"found\" in the project is not a folder of its own. Nothing was changed.")?;
     // By the project's own path: the one just looked at starts with `\\?\` on Windows, which git does not take.
     let found = project.join(FOLDER);
-    let to = found.join(name);
-    if to.symlink_metadata().is_ok() {
-        return Err(format!("{FOLDER}/{name} is there already. Nothing was changed."));
+    let (to, noted) = (found.join(name), format!("{name}.from.txt"));
+    for (at, is) in [(&to, name), (&found.join(&noted), &noted)] {
+        if at.symlink_metadata().is_ok() {
+            return Err(format!("{FOLDER}/{is} is there already. Nothing was changed."));
+        }
     }
     let coming = Coming(found.join(format!(".coming-{}", uuid::Uuid::new_v4())));
     let copy = coming.0.join("copy");
@@ -257,9 +260,11 @@ pub fn bring(project: &Path, from: &str, repo: &str, commit: &str) -> Result<Val
          ends in \".held\", so that no program loads them by itself.\n"
     );
     std::fs::rename(&copy, &to).map_err(not_made)?;
-    let noted = std::fs::write(found.join(format!("{name}.from.txt")), note);
+    // Made anew or not at all: a file or a link put there meanwhile is left as it is.
+    let saved =
+        std::fs::File::create_new(found.join(noted)).and_then(|mut file| file.write_all(note.as_bytes()));
     let words = format!("{repo} is in {FOLDER}/{name}. Nothing in it was run.");
-    let words = noted
+    let words = saved
         .map_or_else(|e| format!("{words} The note beside it could not be saved ({e})."), |()| words.clone());
     Ok(json!({ "words": words, "name": name, "licence": licence }))
 }
@@ -368,6 +373,13 @@ mod tests {
         let why = bring(&project, &from, "some-one/tool", &commit).unwrap_err();
         assert!(why.contains("there already"), "{why}");
         assert_eq!(names(&project.join("found/tool")), ["mine.txt"]);
+        // Nor over a file with the name of its note, with no copy beside it.
+        std::fs::remove_dir_all(project.join("found/tool")).unwrap();
+        std::fs::write(project.join("found/tool.from.txt"), "mine").unwrap();
+        let why = bring(&project, &from, "some-one/tool", &commit).unwrap_err();
+        assert!(why.contains("tool.from.txt is there already"), "{why}");
+        assert_eq!(names(&project.join("found")), ["tool.from.txt"]);
+        assert_eq!(std::fs::read_to_string(project.join("found/tool.from.txt")).unwrap(), "mine");
         std::fs::remove_dir_all(at).unwrap();
     }
 
