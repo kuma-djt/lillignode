@@ -387,13 +387,17 @@ pub const MOST_TO_START: usize = 6;
 /// `steps` is no card but the lead's list for a job, with the job's number
 /// and title (see `steps`), and `note` none but a note for the project (see
 /// `notes`). A hand-off between agents may carry `step` and its `job`, and
-/// finished work too: which of the lead's steps it is for.
+/// finished work too: which of the lead's steps it is for. Finished work may
+/// also carry `lines`, checks of its job's lines, and `rules`, the numbers
+/// of the person's rules it went by.
 pub fn checked_extra(extra: &Value) -> Result<Value, String> {
     if !extra["steps"].is_null() {
+        crate::steps::checked_lines(&extra["known_by"])?;
         return Ok(json!({
             "steps": crate::steps::checked(&extra["steps"])?,
             "job": crate::steps::checked_job(&extra["job"])?,
             "title": crate::steps::checked_title(&extra["title"])?,
+            "known_by": extra["known_by"].as_array().map(|_| extra["known_by"].clone()),
         }));
     }
     if !extra["step"].is_null() {
@@ -427,7 +431,19 @@ pub fn checked_extra(extra: &Value) -> Result<Value, String> {
         }
         if !f["step"].is_null() {
             out.insert("step".into(), json!(crate::steps::checked_number(&f["step"])?));
+        }
+        let checks = crate::steps::checked_checks(&f["lines"])?;
+        if !checks.is_empty() {
+            let checks =
+                checks.iter().map(|(n, how, seen)| json!({ "line": n, "how": how.words(), "seen": seen }));
+            out.insert("lines".into(), checks.collect());
+        }
+        if out.contains_key("step") || out.contains_key("lines") {
             out.insert("job".into(), json!(crate::steps::checked_job(&f["job"])?));
+        }
+        let rules: Vec<u64> = f["rules"].as_array().into_iter().flatten().filter_map(Value::as_u64).collect();
+        if !rules.is_empty() {
+            out.insert("rules".into(), json!(rules.into_iter().take(crate::rules::MOST).collect::<Vec<_>>()));
         }
         out.insert("waits".into(), Value::Bool(f["waits"].as_bool().unwrap_or(true)));
         return Ok(json!({ "finished": out }));

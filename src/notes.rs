@@ -18,6 +18,8 @@ pub const MOST_WORDS: usize = 300;
 pub const MOST: usize = 50;
 /// Who a note is from when the person wrote it.
 pub const PERSON: &str = "you";
+/// Who a note is from when Lillignode wrote it itself: an agent stopped with work left.
+pub const PROGRAM: &str = "Lillignode";
 /// The largest file read: a full one is far smaller.
 const MOST_FILE: u64 = 256 * 1024;
 

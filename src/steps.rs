@@ -7,6 +7,10 @@
 //! leaves a record of finished work, or when the lead leaves a record naming
 //! it. An agent that only stopped has not finished its step.
 //!
+//! A job may also say how the person will know it worked, a line each: some
+//! an agent can check, some only the person can. It is not finished while
+//! one of them is unchecked, whatever its steps say.
+//!
 //! Jobs are kept in `steps.json` in the state folder, so a plan reads the
 //! same after a quit and a start, and whoever leads next.
 
@@ -26,6 +30,10 @@ pub const MOST_TITLE: usize = 80;
 pub const MOST_JOBS: usize = 20;
 /// Jobs are kept for this many projects, the newest first.
 const KEEP: usize = 50;
+/// The most characters said of what a check saw.
+pub const MOST_SEEN: usize = 200;
+/// The most lines a job may have on how it is known to have worked.
+pub const MOST_LINES: usize = 5;
 /// How many jobs that are over an agent is told of.
 const OVER_TOLD: usize = 5;
 
@@ -74,11 +82,80 @@ pub struct Step {
     pub record: Option<String>,
 }
 
+/// How a line was checked. Said by whoever checked it, never guessed.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum How {
+    /// Used it, as the person will.
+    Used,
+    /// A test passed.
+    Test,
+    /// Read it only.
+    Read,
+    /// The person said so.
+    Person,
+    /// Could not check it. It is still to be checked.
+    CouldNot,
+    /// Checked, and it did not hold.
+    Failed,
+}
+
+impl How {
+    /// What an agent may say, as it says it.
+    pub const SAID: [(&'static str, How); 5] = [
+        ("used it", How::Used),
+        ("a test passed", How::Test),
+        ("read it only", How::Read),
+        ("could not check", How::CouldNot),
+        ("failed", How::Failed),
+    ];
+
+    pub fn words(self) -> &'static str {
+        Self::SAID.iter().find(|(_, h)| *h == self).map_or("you checked it", |(w, _)| w)
+    }
+
+    /// Whether the line holds, so far as this check can say.
+    pub fn holds(self) -> bool {
+        !matches!(self, How::CouldNot | How::Failed)
+    }
+}
+
+/// The newest check of a line.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Check {
+    pub how: How,
+    /// What was seen, in the checker's words.
+    pub seen: String,
+    /// The label of the agent that checked it. None: the person.
+    pub by: Option<String>,
+    /// In milliseconds since 1970.
+    pub at: u64,
+    /// The card of the record that said so.
+    #[serde(default)]
+    pub card: Option<String>,
+}
+
+/// One way the person will know a job worked.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Line {
+    pub words: String,
+    /// Only the person can check it.
+    pub yours: bool,
+    #[serde(default)]
+    pub check: Option<Check>,
+}
+
+impl Line {
+    pub fn holds(&self) -> bool {
+        self.check.as_ref().is_some_and(|c| c.how.holds())
+    }
+}
+
 /// How far a job is. One of several on purpose: a job may come to have a
 /// state after its last step, such as being checked by someone else.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum JobState {
-    /// It has steps to do.
+    /// It has steps to do, or a line that is not known to hold.
     Open,
     /// Nothing in it is left to do.
     Finished,
@@ -118,11 +195,23 @@ pub struct Job {
     /// When its first version was written, in milliseconds since 1970.
     pub at: u64,
     pub steps: Vec<Step>,
+    /// How the person will know it worked.
+    #[serde(default)]
+    pub lines: Vec<Line>,
 }
 
 impl Job {
     pub fn new(folder: &Path, job: usize, title: Option<String>, by: &str, at: u64) -> Self {
-        Self { folder: folder.to_path_buf(), job, title, closed: false, by: by.into(), at, steps: Vec::new() }
+        Self {
+            folder: folder.to_path_buf(),
+            job,
+            title,
+            closed: false,
+            by: by.into(),
+            at,
+            steps: Vec::new(),
+            lines: Vec::new(),
+        }
     }
 
     /// Takes in the lead's list. Steps are the same when their words are, and
@@ -156,6 +245,31 @@ impl Job {
         (self.by, self.closed, self.steps) = (by.to_string(), false, steps);
     }
 
+    /// Adds the lead's lines to those it has. One it has already stays as it
+    /// is, and so does one the lead left out: only the person lets go of a
+    /// line, by checking it or closing the job.
+    pub fn know(&mut self, lines: Vec<Line>) -> Result<(), String> {
+        let new: Vec<Line> = lines
+            .into_iter()
+            .filter(|l| !self.lines.iter().any(|k| k.words.eq_ignore_ascii_case(&l.words)))
+            .collect();
+        if self.lines.len() + new.len() > MOST_LINES {
+            return Err(format!(
+                "a job has at most {MOST_LINES} lines on how it is known to have worked, and job {} has {}; those \
+                 it has stay. The plan is as it was",
+                self.job,
+                self.lines.len()
+            ));
+        }
+        self.lines.extend(new);
+        Ok(())
+    }
+
+    /// Its lines that are not known to hold, with their numbers from 1.
+    pub fn unchecked(&self) -> impl Iterator<Item = (usize, &Line)> {
+        self.lines.iter().enumerate().filter(|(_, l)| !l.holds()).map(|(i, l)| (i + 1, l))
+    }
+
     /// Closes it: what is left to do is dropped, and what is finished stays so.
     pub fn close(&mut self) {
         self.closed = true;
@@ -163,10 +277,14 @@ impl Job {
     }
 
     pub fn state(&self) -> JobState {
-        match self.steps.iter().any(|s| s.state == StepState::Open) {
-            true => JobState::Open,
-            false if self.closed => JobState::Closed,
-            false => JobState::Finished,
+        if self.steps.iter().any(|s| s.state == StepState::Open) {
+            JobState::Open
+        } else if self.closed {
+            JobState::Closed
+        } else if self.unchecked().next().is_some() {
+            JobState::Open
+        } else {
+            JobState::Finished
         }
     }
 
@@ -220,7 +338,7 @@ pub fn add(
     job: Option<usize>,
     title: Option<String>,
     by: &str,
-    words: Vec<String>,
+    (words, lines): (Vec<String>, Vec<Line>),
     at: u64,
 ) -> Result<usize, String> {
     let mine = of(jobs, folder);
@@ -228,6 +346,7 @@ pub fn add(
         let Some(known) = jobs.iter_mut().find(|j| j.folder == folder && j.job == number) else {
             return Err(format!("there is no job {number} in this project; the plan is as it was"));
         };
+        known.know(lines)?;
         known.title = title.or(known.title.take());
         known.list(by, words);
         return Ok(number);
@@ -255,6 +374,7 @@ pub fn add(
         jobs.retain(|j| j.folder != folder || j.job != over);
     }
     let mut new = Job::new(folder, number, title, by, at);
+    new.know(lines)?;
     new.list(by, words);
     jobs.push(new);
     Ok(number)
@@ -276,6 +396,21 @@ pub fn told(jobs: &[Job], folder: &Path, over: bool) -> Vec<String> {
             };
             let number = s.number.map_or("-".to_string(), |n| format!("{n}."));
             lines.push(format!("{number} {}{state}", s.words));
+        }
+        if !j.lines.is_empty() {
+            lines.push(format!(
+                "How we will know job {} worked; it is not finished before each holds:",
+                j.job
+            ));
+        }
+        for (i, l) in j.lines.iter().enumerate() {
+            let who = if l.yours { "only the person can check it" } else { "an agent can check it" };
+            let state = match &l.check {
+                Some(c) if c.how.holds() => "checked".to_string(),
+                Some(c) => format!("open, last time: {}, {}", c.how.words(), c.seen),
+                None => "open".to_string(),
+            };
+            lines.push(format!("line {}. {} ({who}), {state}", i + 1, l.words));
         }
     }
     let ended: Vec<&&Job> = mine.iter().filter(|j| j.state() != JobState::Open).collect();
@@ -317,6 +452,68 @@ pub fn checked(steps: &Value) -> Result<Vec<String>, String> {
         out.push(words.to_string());
     }
     Ok(out)
+}
+
+/// One line of at most `most` characters, trimmed, or what to fix.
+fn one_line(words: &Value, most: usize, what: &str) -> Result<String, String> {
+    let words = words.as_str().map(str::trim).filter(|w| !w.is_empty()).ok_or(format!("{what} is empty"))?;
+    if words.chars().count() > most || words.chars().any(|c| c.is_control() || crate::handoff::hidden(c)) {
+        return Err(format!("{what} is one line of at most {most} characters, with no hidden ones"));
+    }
+    Ok(words.to_string())
+}
+
+/// How the person will know a job worked, as it was sent: each `line` with
+/// who can check it, `agent` or `person`; or what to fix.
+pub fn checked_lines(lines: &Value) -> Result<Vec<Line>, String> {
+    let all = match lines {
+        Value::Null => return Ok(Vec::new()),
+        l => l
+            .as_array()
+            .filter(|a| (1..=MOST_LINES).contains(&a.len()))
+            .ok_or_else(|| format!("known_by is 1 to {MOST_LINES} lines"))?,
+    };
+    let mut out: Vec<Line> = Vec::new();
+    for (i, l) in all.iter().enumerate() {
+        let n = i + 1;
+        let words = one_line(&l["line"], MOST_WORDS, &format!("known_by {n}"))?;
+        let yours = match l["check"].as_str() {
+            Some("agent") => false,
+            Some("person") => true,
+            _ => return Err(format!("say who can check known_by {n}, as check: agent or person")),
+        };
+        if out.iter().any(|k| k.words.eq_ignore_ascii_case(&words)) {
+            return Err(format!("known_by {n} says the same as an earlier one"));
+        }
+        out.push(Line { words, yours, check: None });
+    }
+    Ok(out)
+}
+
+/// The checks of a job's lines as they were sent with finished work, each
+/// the line's number, how it was checked and what was seen; or what to fix.
+pub fn checked_checks(checks: &Value) -> Result<Vec<(usize, How, String)>, String> {
+    let all = match checks {
+        Value::Null => return Ok(Vec::new()),
+        c => c
+            .as_array()
+            .filter(|a| a.len() <= MOST_LINES)
+            .ok_or_else(|| format!("lines is a list of at most {MOST_LINES} checks"))?,
+    };
+    all.iter()
+        .map(|c| {
+            let line = c["line"]
+                .as_u64()
+                .map(|n| n as usize)
+                .filter(|n| (1..=MOST_LINES).contains(n))
+                .ok_or("line is the number of one of the job's lines, from 1")?;
+            let how = How::SAID.iter().find(|(w, _)| c["how"].as_str() == Some(w)).ok_or_else(|| {
+                let words: Vec<&str> = How::SAID.iter().map(|(w, _)| *w).collect();
+                format!("how is one of: {}", words.join(", "))
+            })?;
+            Ok((line, how.1, one_line(&c["seen"], MOST_SEEN, "seen")?))
+        })
+        .collect()
 }
 
 /// A step's number as it was sent, or what to fix.
@@ -388,7 +585,7 @@ mod tests {
 
     fn lists(jobs: &mut Vec<Job>, job: Option<usize>, words: &[&str]) -> Result<usize, String> {
         let words = words.iter().map(|w| w.to_string()).collect();
-        add(jobs, Path::new("shop"), job, None, "a (shop)", words, 5)
+        add(jobs, Path::new("shop"), job, None, "a (shop)", (words, Vec::new()), 5)
     }
     fn reads(j: &Job) -> Vec<(&str, &str, Option<usize>)> {
         j.steps.iter().map(|s| (s.words.as_str(), s.state.slug(), s.number)).collect()

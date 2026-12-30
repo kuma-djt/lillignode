@@ -1201,11 +1201,15 @@ impl<B: AgentBackend> App<B> {
                 self.engine.crew_hold(handed.to.trim(), handed.action == "crew-pause")
             }
             "job-close" => self.engine.close_job(handed.to.trim(), &handed.id),
+            "line-holds" | "line-open" => {
+                let holds = handed.action == "line-holds";
+                self.engine.check_line(handed.to.trim(), &handed.id, handed.choice, holds)
+            }
             "approve-all" | "start-one" if !self.config.page_can_start => {
                 return (TypedOutcome::Refused, "This page cannot start agents. Nothing was started.".into());
             }
-            "choose" | "accept" | "send-back" | "approve-all" | "start-one" | "not-now" | "keep-going"
-            | "stop" | "tell" => self.engine.card_reply(
+            "choose" | "choose-rule" | "accept" | "send-back" | "approve-all" | "start-one" | "not-now"
+            | "keep-going" | "stop" | "tell" => self.engine.card_reply(
                 &handed.id,
                 &handed.check,
                 &handed.action,

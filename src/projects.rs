@@ -8,6 +8,7 @@
 //! the instructions the person gave it. A record that cannot be read is
 //! treated as empty and is replaced on the next write.
 
+use crate::rules::Rules;
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -52,6 +53,9 @@ pub struct Known {
     /// person for one more. None: it asks each time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub team_size: Option<usize>,
+    /// The person's rules for its agents, and their last answers.
+    #[serde(default, skip_serializing_if = "Rules::is_empty")]
+    pub rules: Rules,
 }
 
 impl Known {
@@ -63,6 +67,7 @@ impl Known {
             name: None,
             instructions: None,
             team_size: None,
+            rules: Rules::default(),
         }
     }
 }
@@ -203,6 +208,22 @@ pub fn set_team_size(state: &Path, folder: &Path, size: Option<usize>) -> Result
         return Err(format!("A team is {} to {} agents.", TEAM_SIZES.start(), TEAM_SIZES.end()));
     }
     change(Some(state), folder, |k| k.team_size = size)
+}
+
+/// A project's rules, as the record keeps them.
+pub fn rules(state: Option<&Path>, folder: &Path) -> Rules {
+    read(state).into_iter().find(|k| same(&k.folder, folder)).map(|k| k.rules).unwrap_or_default()
+}
+
+/// Changes a project's rules, and says what that came to.
+pub fn change_rules<T>(
+    state: &Path,
+    folder: &Path,
+    with: impl FnOnce(&mut Rules) -> Result<T, String>,
+) -> Result<T, String> {
+    let mut out = None;
+    change(Some(state), folder, |k| out = Some(with(&mut k.rules)))?;
+    out.unwrap_or_else(|| Err("the project's rules were not changed".into()))
 }
 
 /// What is in a project's folder, one level deep: its folders first, then

@@ -177,6 +177,11 @@ impl Entry {
         self.is_running().then(|| self.track.shown.clone())
     }
 
+    /// What its status last was, whether or not it still runs.
+    pub fn last_status(&self) -> String {
+        self.track.shown.text()
+    }
+
     /// The parts of the program that are waiting for the user. None while
     /// the program itself says it is waiting, or is not running: then the
     /// parts are not why it needs you.

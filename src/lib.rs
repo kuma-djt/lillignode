@@ -38,6 +38,7 @@ pub mod private;
 pub mod projects;
 pub mod question;
 pub mod remote;
+pub mod rules;
 pub mod seat_key;
 pub mod setup;
 pub mod sign_in;
