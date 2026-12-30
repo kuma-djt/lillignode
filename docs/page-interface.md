@@ -194,10 +194,12 @@ A lead can list its steps before it starts. The page shows them as the plan. The
 | --- | --- |
 | `folder_path`, `by`, `at` | the project, the lead that wrote the list, and when it was first written |
 | `job`, `title` | the job's number in its project, and what the lead called it, or null |
-| `state` | a job: `open`, `finished` when every step is done, or `closed` when the user closed it. A step: `open`, `done`, or `dropped` when the lead left it out of a later list |
+| `state` | a job: `open`, `finished` when every step is done and each of its `lines` holds, or `closed` when the user closed it. A step: `open`, `done`, or `dropped` when the lead left it out of a later list |
 | `steps`, `words` | the steps in order, and what each says |
 | `handed`, `card`, `to` | the hand-offs that name the step, and the agent each is for |
 | `done`, `record` | whether that agent has finished it, and the card of the record that says so. On a step, `record` is the lead's own |
+| `lines`, `yours`, `holds` | how the user will know the job worked, a line each with its `words`: whether only the user can check it, and whether it holds |
+| `how`, `seen` | how a line was checked (`used it`, `a test passed`, `read it only`, `could not check` or `failed`) and what was seen, with `by` and `at`; null before it is. `by` is null for the user |
 
 ### Background sessions
 
@@ -245,6 +247,7 @@ A hand-off is words one agent proposes for another. Nothing is typed until the u
 | `checklist` | its words as parts, when it was given as parts |
 | `extra`, `answer` | what a card for the user carries besides words (`options`, `finished` or `start`), and what the user answered |
 | `openable` | whether the finished work's file can be opened |
+| `rule`, `before` | on a card with options whose answer can be kept as a rule: the answer the user gave the same question last time, or null. `rule` is null where it cannot be kept |
 
 <!-- names: says src/handoff.rs fn slug -->
 
@@ -457,7 +460,9 @@ Each is a POST of JSON with the page's own Origin and the token named above. An 
 | `approve`, `dismiss`, `revise`, `hold`, `undo` | what to do with one |
 | `choose`, `accept`, `send-back`, `tell` | answer a card for the user: an option, finished work, or words back |
 | `approve-all`, `start-one`, `not-now` | answer an ask to start agents |
+| `choose-rule` | answer as `choose` does, and keep the answer as a rule of the project |
 | `job-close` | close a job on the plan: `to` is its project's folder as shown, `id` its number. Its open steps are dropped |
+| `line-holds`, `line-open` | the user's word on a job's line: `to` and `id` as for `job-close`, `choice` the line, from 0 |
 | `rename`, `instructions`, `lead`, `open` | an agent's name, its standing instructions, its crew's lead, and opening finished work |
 | `remove-ask`, `remove`, `stop` | ask what taking an agent out would do, do it, or stop it |
 | `crew-pause`, `crew-resume`, `keep-going` | pause and resume a project's messages, or let them go on past a bound |
@@ -558,11 +563,12 @@ The actions of `alerts` are `look` and `off`, with the phone's own address at Ap
 | --- | --- |
 | `token` | the state's `typing` |
 | `folder` | the project's folder in full; one Lillignode does not know is refused |
-| `action` | `project-page`: `open` to read it, `save` to keep `name`, `goal` and `instructions`, `team` to keep the team size, `note` to change or remove a note |
+| `action` | `project-page`: `open` to read it, `save` to keep `name`, `goal` and `instructions`, `team` to keep the team size, `note` to change or remove a note, `rule-remove` to take a rule away |
 | `name`, `instructions` | `project-page`: what to call it, and what each of its agents is told when it starts a new conversation; left empty, there is none. `project-file`: the file's `name` |
 | `goal` | `project-page`: what the project is for, told to its agents. Left out, it stays as it is; left empty, the user's next message becomes it |
 | `team` | `team`: how many agents may be running, the lead and helpers counted, for the lead to start another without a card, 2 to 12. Left out, each start is a card |
 | `was`, `words` | `note`: the note as it stands, and what it is to say. Left empty, it is removed |
+| `rule` | `rule-remove`: the rule's number |
 | `bytes` | `project-file`: what is in the file, as base64. A file of that name already there is left as it is and the answer is `refused` |
 
 <!-- names: keys src/page.rs fn take_project -->
@@ -574,6 +580,8 @@ The actions of `alerts` are `look` and `off`, with the phone's own address at Ap
 | `problem` | why the folder could not be read, or null |
 | `team_size`, `team_sizes` | the team size, or null, and those that can be picked, or null while the page may not start agents |
 | `notes`, `words`, `from`, `at`, `job` | the project's notes, each with who wrote it (`you` for the user), when, and which job it came from; null where that is not known |
+| `rules`, `rule`, `question`, `answer` | the answers the user kept, each with its number |
+| `used`, `uses`, `by`, `on`, `idle` | how often a rule answered in the user's place, the last times with who asked and for which job, and whether it has gone a month without use |
 | `notes_problem` | why the notes could not be read, or null |
 | `outcome`, `words` | on every other action: whether it was kept |
 
@@ -669,10 +677,13 @@ The connector gives an agent seven tools over MCP (JSON-RPC, a line at a time, o
 | `options`, `recommended`, `wait` | its choices, which one is recommended (from 0), and whether to wait for the answer |
 | `finished`, `asked`, `why`, `changed`, `before`, `after`, `checked`, `path`, `waits` | finished work, and whether the user must accept it |
 | `propose_agents`, `agents`, `model`, `why` | ask for more agents. From the lead, and within the team size the user set, they start at once |
-| `read_plan` | the project's goal, its open jobs with their steps, and its notes |
+| `read_plan` | the project's goal, the user's rules, its open jobs with their steps and lines, and its notes |
 | `add_note`, `note` | one line of at most 300 characters for whoever works in the project next |
 | `lay_out_steps`, `steps`, `title` | the lead's steps for one job, 2 to 12, each one line of at most 120 characters, and what the job is called |
 | `job` | in `lay_out_steps`: the job the list is a newer one for; left out, it is a new job. Beside `step`: which job the step is in |
+| `known_by`, `line`, `check` | how the user will know the job worked, 1 to 5 lines, each for an `agent` or a `person` to check |
+| `lines`, `how`, `seen` | on finished work: the lines that were checked, by their numbers, how, and what was seen |
+| `rules` | on finished work: the numbers of the user's rules it went by |
 | `step` | on a hand-off or finished work: the number of the lead's step it is for |
 
 <!-- names: asks src/connector.rs fn answer -->

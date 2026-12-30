@@ -1164,6 +1164,36 @@ const checks = {
     got.file = readdirSync(at("state", "notes")).map((f) => readFileSync(at("state", "notes", f), "utf8")).join().includes("fifty minutes later"); await p.context().close();
     return [got.first === "High water is an hour later each day.|The old table is wrong." && /^claude/.test(got.by) && got.asks === "" && /^You/.test(got.mine) && got.after === "High water is fifty minutes later each day." && got.size === "4" && got.file, JSON.stringify(got)];
   },
+  // A job's lines on how it is known to have worked: an agent's word closes the one it can check, not the one only the
+  // user can. That one waits for them, on the plan and on a phone, and the job is over once they tick it.
+  async known() {
+    const p = await open(), got = {}; await ready(p); await row(p, "claude").click();
+    const tool = await tools("claude"), here = p.locator('.plan section[aria-label="tide-table-2"]'), lines = here.locator(".known li"), tick = (n) => lines.nth(n).locator("input");
+    const state = async () => (await (await fetch(url.replace(/\/?$/, "/state"))).json()).state.plans.find((j) => j.title === "The table on a wall").state;
+    got.said = await tool("lay_out_steps", { title: "The table on a wall", steps: ["Draw it", "Hang it"], known_by: [{ line: "The times match the harbour's", check: "agent" }, { line: "It reads well from the door", check: "person" }] });
+    await until(async () => await lines.count() === 2); const job = +/job (\d+)/i.exec(await tool("read_plan", {}).then((t) => t.slice(0, t.indexOf("The table on a wall")).split("\n").at(-1) + "job 1"))[1];
+    const finished = (step, more) => tool("raise_card", { kind: "result", title: "Step " + step, words: "Done.", finished: { step, job, waits: false, ...more } });
+    await finished(1); await finished(2, { lines: [{ line: 1, how: "could not check", seen: "The harbour's page did not open." }] });
+    await until(async () => /could not check/.test(await lines.first().innerText())); got.not = await tick(0).isChecked(); got.quiet = await here.locator(".known .need").count() === 1;
+    got.open = await state(); await finished(2, { lines: [{ line: 1, how: "used it", seen: "All 62 times are the same." }] });
+    await until(() => tick(0).isChecked()); got.how = await lines.first().locator(".quiet").innerText(); got.left = await state(); await settled(p); await shot(p, "known");
+    const small = await open({ width: 390, height: 844 }); await small.locator(".tabs button", { hasText: "Waiting" }).click(); const due = small.locator('li:has-text("It reads well from the door")'); await due.waitFor(); await settled(small); await shot(small, "known-small");
+    await due.getByRole("button", { name: "Yes, it is so" }).click(); await due.waitFor({ state: "detached" }); await small.context().close();
+    await until(async () => await state() === "finished"); got.over = await state(); await p.context().close();
+    return [!got.not && got.quiet && got.open === "open" && /used it\. All 62 times/.test(got.how) && got.left === "open" && got.over === "finished", JSON.stringify(got)];
+  },
+  // An answer kept as a rule, from the card it answers: the same question asked again raises no card, the project's page
+  // says where the rule was used, and one that is taken away answers nothing more.
+  async rules() {
+    const p = await open(), got = {}, tool = await tools("claude"); await ready(p);
+    const ask = () => tool("raise_card", { kind: "question", title: "High water or low water first?", words: "In each row.", options: ["High water", "Low water"] });
+    await ask(); const card = p.locator(".pane .ask, .pane .need-card, .pane .card").filter({ hasText: "High water or low water first?" }).first(); await row(p, "claude").click(); await card.waitFor();
+    await card.locator(".as-rule input").check(); await settled(p); await shot(p, "rules-card"); await until(async () => { await card.getByRole("button", { name: "Low water" }).click({ timeout: 500 }).catch(() => {}); return !await card.count(); }); // a press just after a card comes is not taken
+    got.again = await ask(); got.cards = await card.count();
+    await p.click('.rail [aria-label="Open tide-table-2"]'); const list = p.locator('section[aria-label="Rules"] li'); await list.first().waitFor(); got.rule = (await list.first().innerText()).replace(/\s+/g, " "); await list.first().locator("summary").click(); got.where = await list.first().locator("details").innerText(); await settled(p); await shot(p, "rules");
+    await list.first().getByRole("button", { name: "Remove this rule" }).click(); await until(async () => await p.locator('section[aria-label="Rules"]').count() === 0); got.after = await ask(); await p.context().close();
+    return [/rule \d+ answers this: Low water/.test(got.again) && !got.cards && /High water or low water first\? Low water Used once/.test(got.rule) && /^Used once\s+claude/.test(got.where) && !/rule/.test(got.after), JSON.stringify(got)];
+  },
   // From a project's tile an agent is added to it, under its lead when asked. The words wait in its message box:
   // they are not sent.
   async joins() {

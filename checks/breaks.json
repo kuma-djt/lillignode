@@ -858,5 +858,37 @@
     "with": "!may",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib a_repository_goes_only_into_a_project_with_an_agent_open_and_by_a_mod_that_may"
+  },
+  {
+    "proves": "a job stays open while a line on how it worked is unchecked",
+    "file": "src/steps.rs",
+    "find": "} else if self.unchecked().next().is_some() {",
+    "with": "} else if false {",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_job_is_open_until_each_line_on_how_it_worked_holds"
+  },
+  {
+    "proves": "a rule never answers what spends, sends, publishes or deletes",
+    "file": "src/engine.rs",
+    "find": "if crate::rules::always_asked(options.chain([card.words.as_str()])) {",
+    "with": "if crate::rules::always_asked(options.take(0)) {",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_rule_never_answers_what_spends_sends_publishes_or_deletes"
+  },
+  {
+    "proves": "a rule answers the same question from another maker's agent",
+    "file": "src/rules.rs",
+    "find": ".find(|r| plain(&r.question) == plain(question))\n            .filter(|r| options",
+    "with": ".find(|r| plain(&r.question) != plain(question))\n            .filter(|r| options",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_rule_from_one_answer_decides_the_same_question_for_another_maker"
+  },
+  {
+    "proves": "an agent that stops with a step unfinished leaves a note",
+    "file": "src/engine.rs",
+    "find": "let Some((job, step)) = left else { return };",
+    "with": "let Some((job, step)) = left.filter(|_| false) else { return };",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib an_agent_that_stops_with_work_left_leaves_a_note_that_says_so"
   }
 ]
