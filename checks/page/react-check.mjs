@@ -1226,6 +1226,20 @@ const checks = {
     await until(async () => await state() === "finished"); got.over = await state(); await p.context().close();
     return [got.asked && got.open === "open" && /nobody asked you/.test(got.itself) && /nothing that shows it/.test(got.bare) && /1 sent back/.test(got.said) && got.found && got.shown && got.fix && got.again && got.over === "finished", JSON.stringify(got)];
   },
+  // A project on Light: its lead is told so with the answer to its list, a big job is over with no second look, and the
+  // choice stands when the page is read again.
+  async care() {
+    const p = await open(), got = {}, tool = await tools("claude"), other = await tools("codex"); await ready(p); await other.say("REPORT state=idle:app=codex");
+    const how = p.getByLabel("How thorough"), page = async () => { await p.click('.rail [aria-label="Open tide-table-2"]'); await how.waitFor(); };
+    const state = async () => (await (await fetch(url.replace(/\/?$/, "/state"))).json()).state.plans.find((j) => j.title === "The tide leaflet");
+    await page(); got.first = await how.inputValue(); await how.selectOption("light"); await until(async () => await how.inputValue() === "light"); await settled(p); await shot(p, "care");
+    await p.reload(); await ready(p); await page(); got.kept = await how.inputValue();
+    const said = await tool("lay_out_steps", { title: "The tide leaflet", steps: ["Find the tides", "Write them up", "Lay it out", "Read it through"] }); got.told = /This project is on Light: pick the lightest model/.test(said); const job = +/job (\d+)/.exec(said)[1];
+    for (const step of [1, 2, 3, 4]) await tool("raise_card", { kind: "result", title: "Step " + step, words: "Done.", finished: { step, job, waits: false } });
+    await until(async () => (await state()).state === "finished"); const over = await state(); got.over = [over.state, over.look.far].join();
+    await how.selectOption("normal"); await until(async () => await how.inputValue() === "normal"); await p.context().close();
+    return [got.first === "normal" && got.kept === "light" && got.told && got.over === "finished,off", JSON.stringify(got)];
+  },
   // An answer kept as a rule, from the card it answers: the same question asked again raises no card, the project's page
   // says where the rule was used, and one that is taken away answers nothing more.
   async rules() {

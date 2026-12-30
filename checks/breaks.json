@@ -954,5 +954,29 @@
     "with": "Some(_) if failed > ROUNDS + look.more => Far::Yours,",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib after_two_looks_that_found_something_the_person_says_what_now"
+  },
+  {
+    "proves": "a big job on Light is over without a second look",
+    "file": "src/second_look.rs",
+    "find": "Care::Light => false,",
+    "with": "Care::Light => steps >= BIG,",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_project_on_light_finishes_a_big_job_without_a_second_look_and_a_thorough_one_looks_at_a_small_one"
+  },
+  {
+    "proves": "a setting does not drop what a second look has begun",
+    "file": "src/second_look.rs",
+    "find": "if self.rounds.is_empty() {\n            self.care = care;",
+    "with": "if true {\n            self.care = care;",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_project_on_light_finishes_a_big_job_without_a_second_look_and_a_thorough_one_looks_at_a_small_one"
+  },
+  {
+    "proves": "the lead is told what its project's setting asks of its picks",
+    "file": "src/engine.rs",
+    "find": "        if !care.is_normal() {\n            said.push_str",
+    "with": "        if false {\n            said.push_str",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_project_on_light_finishes_a_big_job_without_a_second_look_and_a_thorough_one_looks_at_a_small_one"
   }
 ]

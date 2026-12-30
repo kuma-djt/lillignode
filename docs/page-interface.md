@@ -577,9 +577,10 @@ The actions of `alerts` are `look` and `off`, with the phone's own address at Ap
 | --- | --- |
 | `token` | the state's `typing` |
 | `folder` | the project's folder in full; one Lillignode does not know is refused |
-| `action` | `project-page`: `open` to read it, `save` to keep `name`, `goal` and `instructions`, `team` to keep the team size, `note` to change or remove a note, `rule-remove` to take a rule away |
+| `action` | `project-page`: `open` to read it, `save` to keep `name`, `goal` and `instructions`, `team` to keep the team size, `care` to keep how thorough its jobs are done, `note` to change or remove a note, `rule-remove` to take a rule away |
 | `name`, `instructions` | `project-page`: what to call it, and what each of its agents is told when it starts a new conversation; left empty, there is none. `project-file`: the file's `name` |
 | `goal` | `project-page`: what the project is for, told to its agents. Left out, it stays as it is; left empty, the user's next message becomes it |
+| `care` | `care`: `light`, `normal` or `thorough` |
 | `team` | `team`: how many agents may be running, the lead and helpers counted, for the lead to start another without a card, 2 to 12. Left out, each start is a card |
 | `was`, `words` | `note`: the note as it stands, and what it is to say. Left empty, it is removed |
 | `rule` | `rule-remove`: the rule's number |
@@ -592,6 +593,7 @@ The actions of `alerts` are `look` and `off`, with the phone's own address at Ap
 | `name`, `goal`, `instructions` | on `open`: what the user gave, or null. A goal not written on the page is the user's first message to the project |
 | `files`, `is_folder`, `more` | what is in the folder's top level, each with its `name`; `more` counts those left out of a long list |
 | `problem` | why the folder could not be read, or null |
+| `care` | how thorough its jobs are done: `light`, `normal` or `thorough` |
 | `team_size`, `team_sizes` | the team size, or null, and those that can be picked, or null while the page may not start agents |
 | `notes`, `words`, `from`, `at`, `job` | the project's notes, each with who wrote it (`you` for the user), when, and which job it came from; null where that is not known |
 | `rules`, `rule`, `question`, `answer` | the answers the user kept, each with its number |
