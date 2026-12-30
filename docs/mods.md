@@ -38,7 +38,7 @@ Only `name` is needed, and one of `mod.js`, `look` and `layout`. A name not list
 |---|---|
 | `agents` | `agents`: `key`, `name`, `project`, `kind`, `state`, `words` (what the list says), `lead`, `helps` (the key of the agent it helps, or null), `question` |
 | `cards` | `cards`: what waits for the person. `id`, `agent` (a key, or null), `title` (one line), `words` (all of it), `answers` |
-| `plan` | `plan`: one for each project. `project`, `goal`, `done`, `of`, `steps` with `words`, `state`, `agent` |
+| `plan` | `plan`: one for each project. `project`, `goal`, `done`, `of`, `steps` with `words`, `state`, `agent`: those of every open job, or of the newest one when none is open |
 
 An agent's `state` is `need`, `work`, `done`, `idle`, `stop`, `unknown`, `start` or `exit`. A step's is one of those or `dropped`.
 

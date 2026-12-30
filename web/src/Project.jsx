@@ -1,6 +1,7 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Adder } from "./Adder.jsx";
 import { Save } from "./Crew.jsx";
+import { Tool } from "./Pane.jsx";
 import { ON_A_PHONE } from "./Phone.jsx";
 import { Node, progOf, stateOf, WORD } from "./signs.jsx";
 
@@ -66,6 +67,10 @@ export const Project = memo(({ path, agents, talk, source, lost, open, add, setU
           <ul>{agents.map((a) => <li key={a.key}><button type="button" className="pick" onClick={() => open(a)}><Node state={stateOf(a)} shape={progOf(a)} small lead={a.lead} /><b>{a.name}</b><span className={"doing " + stateOf(a)}>{WORD[stateOf(a)]}</span></button></li>)}</ul>
           <div className="acts"><Adder project={title} agents={agents} add={(...what) => add(path, ...what)} source={source} setUp={setUp} word="+ Agent" />
             {agents.some((a) => a.running) && !saving && <button type="button" className="btn qui" title="To start the same agents again later" onClick={() => setSaving(true)}>Save as a setup</button>}</div>
+          {now && now.team_sizes && agents.length > 0 && <label className="team">The lead may start agents
+            <select value={now.team_size || ""} disabled={!can} onChange={(e) => source.team(path, Number(e.target.value) || null).then((heard) => { setSaid(heard.outcome === "sent" ? "" : heard.words); return read(); })}>
+              <option value="">Ask me each time</option>{now.team_sizes.map((n) => <option key={n} value={n}>Until {n} are running</option>)}
+            </select></label>}
           {saving && <Save project={{ name: title, agents }} act={setup} close={() => setSaving(false)} />}
         </section>
         <section>
@@ -75,11 +80,38 @@ export const Project = memo(({ path, agents, talk, source, lost, open, add, setU
           <Words value={words} data-saved={was.words} maxLength={MOST_WORDS} disabled={!can} aria-label="Instructions" placeholder="What every agent here should know" onChange={(e) => write({ words: e.target.value })} />
           <div className="acts">{typed && can && <button type="button" className="btn pri" onClick={tell}>Save</button>}<span className="quiet" role="status">{said || (talk ? "New agents start with this. Those here get it with their next message." : "Each agent gets this at the start of a new conversation.")}</span></div>
         </section>
+        {now && (now.notes || []).length + (now.notes_problem ? 1 : 0) > 0 && <Notes path={path} now={now} read={read} source={source} can={can} />}
         {now && !now.problem && <Files path={path} now={now} read={read} source={source} can={can} />}
       </div>
     </div>
   );
 });
+
+const PEN = "M11 2.500l2.500 2.500L6 12.500l-3 .5.5-3z", BIN = "M3 4.500h10M6.500 4.500v-2h3v2M4.500 4.500l.5 9h6l.5-9";
+// What agents left for whoever works here next, each with who wrote it. The user can change or remove any.
+function Notes({ path, now, read, source, can }) {
+  const [edit, setEdit] = useState(null), [said, setSaid] = useState("");
+  const keep = async (was, words) => {
+    const heard = await source.note(path, was, words);
+    if (heard.outcome === "sent") { setEdit(null); setSaid(""); await read(); } else setSaid(heard.words);
+  };
+  return (
+    <section aria-label="Notes">
+      <h2>Notes</h2>
+      <ul className="notes">{now.notes.map((n) => (
+        <li key={n.words}>
+          {edit && edit.was === n.words
+            ? <form onSubmit={(e) => { e.preventDefault(); if (edit.words.trim()) keep(n.words, edit.words); }}>
+                <Words value={edit.words} maxLength={300} autoFocus aria-label="Note" onChange={(e) => setEdit({ ...edit, words: e.target.value.replace(/\n/g, " ") })} onKeyDown={(e) => { if (e.key === "Escape") { e.stopPropagation(); setEdit(null); } }} />
+                <div className="acts"><button type="submit" className="btn pri" disabled={!edit.words.trim()}>Save</button><button type="button" className="btn qui" onClick={() => setEdit(null)}>Cancel</button></div>
+              </form>
+            : <><div><p>{n.words}</p><p className="quiet">{[n.from === "you" ? "You" : (n.from || "").replace(/ \(.*\)$/, "") || "Written in the file", n.job && "job " + n.job, n.at && new Date(n.at.replace(" UTC", "Z").replace(" ", "T")).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })].filter(Boolean).join(", ")}</p></div>
+                {can && <span className="tools"><Tool label="Change this note" d={PEN} onClick={() => setEdit({ was: n.words, words: n.words })} /><Tool label="Remove this note" d={BIN} onClick={() => keep(n.words, "")} /></span>}</>}
+        </li>))}</ul>
+      {(said || now.notes_problem) && <p role="alert">{said || now.notes_problem}</p>}
+    </section>
+  );
+}
 
 const SHEET = <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinejoin="round" aria-hidden="true"><path d="M4 1.750h5L12.500 5.250v9H4zM9 1.750v3.500h3.500" /></svg>;
 const FOLDER = <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.25" strokeLinejoin="round" aria-hidden="true"><path d="M1.750 13V3.500h4.500l1.500 2h6.500V13z" /></svg>;

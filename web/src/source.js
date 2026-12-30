@@ -111,6 +111,10 @@ export function lillignode() {
     projectPage: (folder) => (now.state.typing ? ask("project-page", { token: now.state.typing, folder, action: "open" }) : Promise.resolve({ problem: "This page may not change anything here. \"page_can_type\" is off in Lillignode's settings." })),
     // Keeps its name, what its agents are told first and, where one is given, its goal.
     describe: (folder, name, instructions, goal) => post("project-page", { token: now.state.typing, folder, action: "save", name, instructions, goal }),
+    // Keeps how many agents its lead may have running; none, it asks for each.
+    team: (folder, team) => post("project-page", { token: now.state.typing, folder, action: "team", team }),
+    // Changes the note that says `was`; with no `words` it is removed.
+    note: (folder, was, words) => post("project-page", { token: now.state.typing, folder, action: "note", was, words }),
     // Puts a copy of a file in its folder, never over one that is there.
     addFile: (folder, file) => base64(file).then((bytes) => post("project-file", { token: now.state.typing, folder, name: file.name, bytes }, FILE_WAIT), () => ({ outcome: "refused", words: "The browser could not read it." })),
     // What an agent can call: its `skills` and tool `servers`, or a `problem`.

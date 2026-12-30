@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState } from "react";
+import { Fragment, memo, useEffect, useRef, useState } from "react";
 import { Card, plain, useHand } from "./Card.jsx";
 import { land, still } from "./feel.js";
 import { Grip, Tool } from "./Pane.jsx";
@@ -15,6 +15,23 @@ function Sign({ step: s }) {
 }
 // Where a project's steps lead: a flag, filled once none is left.
 const Flag = ({ left }) => <span className={"flag" + (left ? "" : " there")}><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 11V1.500M3 2h6.500L7.800 4.300 9.500 6.600H3" /></svg></span>;
+
+export const called = (job) => job.title || "Job " + job.job;
+// A job's name over its steps, and closing it: what is left in it is dropped, so that is said before it is done.
+function Job({ job, act, busy, can, folder }) {
+  const [sure, setSure] = useState(false), left = job.steps.filter((s) => s.state === "open").length;
+  return (
+    <li className="job"><h3>{called(job)}</h3>
+      {can && left > 0 && <button type="button" className="btn qui" disabled={busy} onBlur={() => setSure(false)} aria-label={`Close ${called(job)}`} onClick={() => (sure ? act({ action: "job-close", to: folder, id: String(job.job) }) : setSure(true))}>{sure ? `Drop ${left} step${left === 1 ? "" : "s"}?` : "Close"}</button>}
+    </li>
+  );
+}
+// The jobs that are over, folded behind one line.
+const Over = ({ jobs }) => (
+  <details className="over"><summary>{jobs.length} earlier job{jobs.length === 1 ? "" : "s"}</summary>
+    <ul>{jobs.map((j) => <li key={j.job}><span>{called(j)}</span><span className="quiet">{j.state === "closed" ? "Closed" : "Done"}</span></li>)}</ul>
+  </details>
+);
 
 // What the agents of one project said to each other, whether their hand-offs go at once or wait for the user, and
 // Pause, which holds every message there until Resume.
@@ -55,7 +72,7 @@ export const Plan = memo(({ state, agents, plan, front, hidden, shut, close, bes
     requestAnimationFrame(() => body.current.querySelector(".step.need").scrollIntoView({ block: "center", behavior: "smooth" }));
   };
   // Every project in the list has its place here, also before it has a plan.
-  const all = [...plan, ...[...new Map(agents.map((a) => [a.folder_path, a.folder]))].filter(([key]) => !hidden.includes(key) && !plan.some((p) => p.key === key)).map(([key, name]) => ({ key, name, steps: [], done: 0, of: 0 }))];
+  const all = [...plan, ...[...new Map(agents.map((a) => [a.folder_path, a.folder]))].filter(([key]) => !hidden.includes(key) && !plan.some((p) => p.key === key)).map(([key, name]) => ({ key, name, steps: [], over: [], done: 0, of: 0 }))];
   useEffect(() => {
     const box = body.current, at = box && [...box.children].find((n) => n.dataset.path === front);
     if (at && (at.offsetTop < box.scrollTop || at.offsetTop > box.scrollTop + box.clientHeight - 80)) box.scrollTo({ top: at.offsetTop, behavior: still.matches ? "auto" : "smooth" });
@@ -95,6 +112,7 @@ export const Plan = memo(({ state, agents, plan, front, hidden, shut, close, bes
         {!steps.length && <p className="quiet">{state.handoffs ? "No plan yet. When an agent hands work to another, it shows here." : "Hand-offs are off in Lillignode's settings, so there is no plan to show."}</p>}
         {all.map((p) => {
           const next = p.steps.find((s) => s.state === "idle" && !s.agent), left = p.of - p.done, talk = talkIn(p.key), waits = needing([p]);
+          const jobs = new Set(p.steps.map((s) => s.job).filter(Boolean)).size, folder = (agents.find((a) => a.folder_path === p.key) || {}).folder_shown;
           const open = !(shut[p.key] ?? !(p.steps.length || (talk && talk.held)));
           return (
           <section key={p.key} data-path={p.key} aria-label={p.name} className={p.key === front ? "front" : ""}>
@@ -102,8 +120,11 @@ export const Plan = memo(({ state, agents, plan, front, hidden, shut, close, bes
             {open && <>
             {p.by && <p className="quiet">Listed by {p.by}</p>}
             {p.steps.length > 0 && <ol>
-              {p.steps.map((s) => (
-                <li key={s.id} className={"step " + s.state + (passed(s) ? " passed" : "")} data-step={s.state} title={s.word}>
+              {p.steps.map((s, i) => (
+                <Fragment key={s.id}>
+                {s.job && s.job !== (p.steps[i - 1] || {}).job && (s.job.title || jobs > 1) && <Job job={s.job} act={act} busy={busy} can={can} folder={folder} />}
+                {!s.job && i > 0 && p.steps[i - 1].job && (p.steps[i - 1].job.title || jobs > 1) && <li className="job"><h3>Other asks</h3></li>}
+                <li className={"step " + s.state + (passed(s) ? " passed" : "")} data-step={s.state} title={s.word}>
                   <Sign step={s} />
                   <div>
                     <p className="what"><span>{s.card && s.card.id === s.id && !forYou(s.card) && !beside.has(s.card.id) ? `Send this to ${s.card.to_label || s.card.to}?` : line(s.words)}</span>{s.agent && <button type="button" className="who" onClick={() => choose(s.agent)} title={`${s.agent.name}: ${s.word}`}>{s.agent.name}</button>}</p>
@@ -114,9 +135,11 @@ export const Plan = memo(({ state, agents, plan, front, hidden, shut, close, bes
                     {s.record && shown === s.id && <Card card={s.record} act={act} busy={busy} can={can} titled />}
                   </div>
                 </li>
+                </Fragment>
               ))}
               <li className="end"><Flag left={left} /><div>{p.goal && <p className="goal">{line(p.goal)}</p>}<p className="quiet">{left ? `${left} ${left === 1 ? "step" : "steps"} to go` : "Every step is done"}</p></div></li>
             </ol>}
+            {p.over.length > 0 && <Over jobs={p.over} />}
             {talk && <Talk talk={talk} bounds={crew.bounds} act={act} busy={busy} can={can} />}
             </>}
           </section>
