@@ -25,6 +25,9 @@ pub const INSTRUCTIONS_MAX: usize = 4000;
 /// The longest goal a project may have, in characters.
 pub const GOAL_MAX: usize = 600;
 
+/// The team sizes the person can choose, the lead counted.
+pub const TEAM_SIZES: std::ops::RangeInclusive<usize> = 2..=12;
+
 /// At most this many of a project's files are listed.
 const LISTED: usize = 200;
 
@@ -45,11 +48,22 @@ pub struct Known {
     /// What each agent there is told first in a new conversation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub instructions: Option<String>,
+    /// How many agents may run there at once before its lead has to ask the
+    /// person for one more. None: it asks each time.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub team_size: Option<usize>,
 }
 
 impl Known {
     fn new(folder: &Path, used_at: u64) -> Self {
-        Self { folder: folder.to_path_buf(), used_at, goal: None, name: None, instructions: None }
+        Self {
+            folder: folder.to_path_buf(),
+            used_at,
+            goal: None,
+            name: None,
+            instructions: None,
+            team_size: None,
+        }
     }
 }
 
@@ -176,6 +190,19 @@ pub fn describe(
         k.name = name;
         k.instructions = instructions;
     })
+}
+
+/// How many agents a project's lead may have running with no asking.
+pub fn team_size(state: Option<&Path>, folder: &Path) -> Option<usize> {
+    read(state).into_iter().find(|k| same(&k.folder, folder)).and_then(|k| k.team_size)
+}
+
+/// Keeps a project's team size. None: its lead asks for each agent.
+pub fn set_team_size(state: &Path, folder: &Path, size: Option<usize>) -> Result<(), String> {
+    if size.is_some_and(|n| !TEAM_SIZES.contains(&n)) {
+        return Err(format!("A team is {} to {} agents.", TEAM_SIZES.start(), TEAM_SIZES.end()));
+    }
+    change(Some(state), folder, |k| k.team_size = size)
 }
 
 /// What is in a project's folder, one level deep: its folders first, then

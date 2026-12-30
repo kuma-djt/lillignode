@@ -1005,6 +1005,7 @@ impl<B: AgentBackend> App<B> {
                     format!("An approved hand-off for {to} was not sent: {why}. It waits on the page to be approved again.")
                 }
                 Event::HandoffRefused { why } => format!("{why}. Nothing was sent."),
+                Event::LeadStarted { by, said } => format!("{by}, within the team size you set: {said}"),
                 Event::TrustedNewFolder { label, folder, .. } => format!(
                     "{label} asked whether to trust {folder}. Lillignode made that folder empty for it in this start, so it answered yes. Nothing was written into {label}'s settings."
                 ),
@@ -1199,6 +1200,7 @@ impl<B: AgentBackend> App<B> {
             "crew-pause" | "crew-resume" => {
                 self.engine.crew_hold(handed.to.trim(), handed.action == "crew-pause")
             }
+            "job-close" => self.engine.close_job(handed.to.trim(), &handed.id),
             "approve-all" | "start-one" if !self.config.page_can_start => {
                 return (TypedOutcome::Refused, "This page cannot start agents. Nothing was started.".into());
             }

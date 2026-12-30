@@ -1339,8 +1339,13 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
         if let (Some(token), Some(to @ ("project-page" | "project-file")), Some(_), Some(folder)) =
             (token, rest, &serving.typing, &serving.folder)
         {
-            let take = if to == "project-page" { take_project } else { take_project_file };
-            return take(stream, &request.body, &serving.reader, folder, token);
+            let (body, reader) = (&request.body, &serving.reader);
+            return match to {
+                "project-page" => {
+                    take_project(stream, body, reader, folder, token, serving.starting.is_some())
+                }
+                _ => take_project_file(stream, body, reader, folder, token),
+            };
         }
         if let (Some(token), Some("mod"), Some(mods), Some(_)) = (token, rest, &serving.mods, &serving.typing)
         {
@@ -2225,7 +2230,9 @@ fn project_named(reader: &Reader, state: &Path, named: &str) -> Option<PathBuf> 
 }
 
 /// What the page's screen of one project sends, and nothing else: `open`
-/// reads it, `save` keeps its name, its instructions and, if sent, its goal.
+/// reads it, `save` keeps its name, its instructions and, if sent, its goal,
+/// `team` its team size, and `note` changes the note that says `was` to
+/// `words`, or takes it away when there are none.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct ProjectPageBody {
@@ -2238,15 +2245,23 @@ struct ProjectPageBody {
     instructions: String,
     #[serde(default)]
     goal: Option<String>,
+    #[serde(default)]
+    team: Option<usize>,
+    #[serde(default)]
+    was: String,
+    #[serde(default)]
+    words: String,
 }
 
-/// One project: its name, its goal, what its agents are told first, and its files.
+/// One project: its name, its goal, what its agents are told first, its team
+/// size, its notes, and its files.
 fn take_project(
     stream: &TcpStream,
     body: &[u8],
     reader: &Reader,
     state: &Path,
     token: &str,
+    can_start: bool,
 ) -> std::io::Result<()> {
     let Ok(sent) = serde_json::from_slice::<ProjectPageBody>(body) else {
         return refuse(stream, "400 Bad Request", "The request could not be read.");
@@ -2257,17 +2272,24 @@ fn take_project(
     let Some(folder) = project_named(reader, state, &sent.folder) else {
         return refuse(stream, "404 Not Found", "Lillignode knows no project in that folder.");
     };
+    let became = |done: Result<(), String>| match done {
+        Ok(()) => json!({ "outcome": "sent", "words": "Saved." }),
+        Err(why) => json!({ "outcome": "refused", "words": why }),
+    };
     let answer = match sent.action.as_str() {
-        "save" => match crate::projects::describe(
+        "save" => became(crate::projects::describe(
             state,
             &folder,
             &sent.name,
             &sent.instructions,
             sent.goal.as_deref(),
-        ) {
-            Ok(()) => json!({ "outcome": "sent", "words": "Saved." }),
-            Err(why) => json!({ "outcome": "refused", "words": why }),
-        },
+        )),
+        "team" if !can_start => became(Err("This page cannot start agents.".into())),
+        "team" => became(crate::projects::set_team_size(state, &folder, sent.team)),
+        "note" => became(
+            crate::notes::change(state, &folder, &sent.was, &sent.words, SystemTime::now())
+                .map_err(|why| format!("Not changed: {why}.")),
+        ),
         "open" => {
             let known = crate::projects::read(Some(state));
             let kept = known.iter().find(|k| crate::projects::same(&k.folder, &folder));
@@ -2275,10 +2297,20 @@ fn take_project(
                 Ok((files, more)) => (files, more, None),
                 Err(why) => (Vec::new(), 0, Some(why)),
             };
+            let (notes, notes_problem) = match crate::notes::read(state, &folder) {
+                Ok(notes) => (notes, None),
+                Err(why) => (Vec::new(), Some(why)),
+            };
             json!({
                 "name": kept.and_then(|k| k.name.clone()),
                 "goal": kept.and_then(|k| k.goal.clone()),
                 "instructions": kept.and_then(|k| k.instructions.clone()),
+                "team_size": kept.and_then(|k| k.team_size),
+                "team_sizes": can_start.then(|| crate::projects::TEAM_SIZES.collect::<Vec<_>>()),
+                "notes": notes.iter().map(|n| json!({
+                    "words": n.words, "from": n.from, "at": n.at, "job": n.job,
+                })).collect::<Vec<_>>(),
+                "notes_problem": notes_problem,
                 "files": files.iter().map(|(n, dir)| json!({ "name": n, "is_folder": dir })).collect::<Vec<_>>(),
                 "more": more,
                 "problem": problem,
@@ -2490,7 +2522,7 @@ fn state_json(
             "cards": cards.iter().map(handoff_json).collect::<Vec<_>>(),
             "crew": state.agents.iter().map(|a| json!({ "label": a.label, "lead": a.lead })).collect::<Vec<_>>(),
         })),
-        // Each project's steps as its lead listed them, for the plan.
+        // Each project's jobs, with their steps as its lead listed them, for the plan.
         "plans": state.plans.iter().map(plan_json).collect::<Vec<_>>(),
         // Claude Code's own background sessions, only where the settings
         // ask for them: as its list last said.
@@ -2549,10 +2581,13 @@ fn handoff_json(h: &crate::snapshot::HandoffCopy) -> Value {
     })
 }
 
-/// One lead's step list as the page reads it.
-fn plan_json(p: &crate::steps::Plan) -> Value {
+/// One job of a project's plan as the page reads it.
+fn plan_json(p: &crate::steps::Job) -> Value {
     json!({
         "folder_path": p.folder.display().to_string(),
+        "job": p.job,
+        "title": p.title,
+        "state": p.state().slug(),
         "by": p.by,
         "at": p.at,
         "steps": p.steps.iter().map(|s| json!({

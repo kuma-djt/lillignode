@@ -63,7 +63,7 @@ A mod's own frame is not beside the page. It is read at `/<box>/<id>`, where `bo
 | `handoffs` | the hand-offs, or null where the settings turn them off: `token`, `cards`, `crew` |
 | `token`, `cards` | the token hand-off buttons carry, and the cards; see "Hand-offs" |
 | `crew`, `lead` | each agent's label and whether it is its crew's lead |
-| `plans` | each project's steps, as its lead listed them |
+| `plans` | each project's jobs with their steps, as its lead listed them, one entry a job |
 | `background` | Claude Code's background sessions, or null |
 | `crew_talk` | messages between agents, or null where it is off: `bounds` and `talks` |
 | `bounds`, `messages`, `turns`, `no_progress` | how many messages, turns in a row and turns with no progress are let through |
@@ -141,6 +141,7 @@ Its `state`. Orange belongs to `needs-you` alone.
 | `reached-usage-limit`, `left-usage-limit` | its usage limit |
 | `status-unavailable`, `status-back` | whether status can be read at all |
 | `save-failed`, `saved-again` | the workspace file |
+| `lead-started` | a lead started an agent within its project's team size |
 | `cost-unreadable`, `passed-cost-warning` | cost |
 | `typed-from-page`, `enter-from-page` | something was typed from the page |
 | `card-acted`, `card-action-undone` | a Board card |
@@ -192,8 +193,9 @@ A lead can list its steps before it starts. The page shows them as the plan. The
 | Field | What it is |
 | --- | --- |
 | `folder_path`, `by`, `at` | the project, the lead that wrote the list, and when it was first written |
+| `job`, `title` | the job's number in its project, and what the lead called it, or null |
+| `state` | a job: `open`, `finished` when every step is done, or `closed` when the user closed it. A step: `open`, `done`, or `dropped` when the lead left it out of a later list |
 | `steps`, `words` | the steps in order, and what each says |
-| `state` | `open`, `done`, or `dropped` when the lead left it out of a later list |
 | `handed`, `card`, `to` | the hand-offs that name the step, and the agent each is for |
 | `done`, `record` | whether that agent has finished it, and the card of the record that says so. On a step, `record` is the lead's own |
 
@@ -454,6 +456,7 @@ Each is a POST of JSON with the page's own Origin and the token named above. An 
 | `approve`, `dismiss`, `revise`, `hold`, `undo` | what to do with one |
 | `choose`, `accept`, `send-back`, `tell` | answer a card for the user: an option, finished work, or words back |
 | `approve-all`, `start-one`, `not-now` | answer an ask to start agents |
+| `job-close` | close a job on the plan: `to` is its project's folder as shown, `id` its number. Its open steps are dropped |
 | `rename`, `instructions`, `lead`, `open` | an agent's name, its standing instructions, its crew's lead, and opening finished work |
 | `remove-ask`, `remove`, `stop` | ask what taking an agent out would do, do it, or stop it |
 | `crew-pause`, `crew-resume`, `keep-going` | pause and resume a project's messages, or let them go on past a bound |
@@ -554,9 +557,11 @@ The actions of `alerts` are `look` and `off`, with the phone's own address at Ap
 | --- | --- |
 | `token` | the state's `typing` |
 | `folder` | the project's folder in full; one Lillignode does not know is refused |
-| `action` | `project-page`: `open` to read it, `save` to keep what follows |
+| `action` | `project-page`: `open` to read it, `save` to keep `name`, `goal` and `instructions`, `team` to keep the team size, `note` to change or remove a note |
 | `name`, `instructions` | `project-page`: what to call it, and what each of its agents is told when it starts a new conversation; left empty, there is none. `project-file`: the file's `name` |
 | `goal` | `project-page`: what the project is for, told to its agents. Left out, it stays as it is; left empty, the user's next message becomes it |
+| `team` | `team`: how many agents may be running, the lead and helpers counted, for the lead to start another without a card, 2 to 12. Left out, each start is a card |
+| `was`, `words` | `note`: the note as it stands, and what it is to say. Left empty, it is removed |
 | `bytes` | `project-file`: what is in the file, as base64. A file of that name already there is left as it is and the answer is `refused` |
 
 <!-- names: keys src/page.rs fn take_project -->
@@ -566,7 +571,10 @@ The actions of `alerts` are `look` and `off`, with the phone's own address at Ap
 | `name`, `goal`, `instructions` | on `open`: what the user gave, or null. A goal not written on the page is the user's first message to the project |
 | `files`, `is_folder`, `more` | what is in the folder's top level, each with its `name`; `more` counts those left out of a long list |
 | `problem` | why the folder could not be read, or null |
-| `outcome`, `words` | on `save`: whether it was kept |
+| `team_size`, `team_sizes` | the team size, or null, and those that can be picked, or null while the page may not start agents |
+| `notes`, `words`, `from`, `at`, `job` | the project's notes, each with who wrote it (`you` for the user), when, and which job it came from; null where that is not known |
+| `notes_problem` | why the notes could not be read, or null |
+| `outcome`, `words` | on every other action: whether it was kept |
 
 <!-- names: words src/skill_files.rs fn answer -->
 
@@ -648,7 +656,7 @@ Lillignode's window attaches to its background host over a named pipe or a socke
 
 ## The connector
 
-The connector gives an agent five tools over MCP (JSON-RPC, a line at a time, on standard input and output). It types into no agent and starts none: `list_crew` reads, `lay_out_steps` shows the lead's steps as the plan, and each other tool only puts a card in front of the user.
+The connector gives an agent seven tools over MCP (JSON-RPC, a line at a time, on standard input and output). It types into no agent and starts none itself: `list_crew` and `read_plan` read, `lay_out_steps` shows the lead's steps as a job on the plan, `add_note` keeps a note, and each other tool asks Lillignode, which puts a card in front of the user unless the project's settings let it go at once.
 
 <!-- names: args src/connector.rs fn tools -->
 
@@ -659,8 +667,11 @@ The connector gives an agent five tools over MCP (JSON-RPC, a line at a time, on
 | `raise_card`, `kind`, `title`, `words`, `recommendation` | a card for the user |
 | `options`, `recommended`, `wait` | its choices, which one is recommended (from 0), and whether to wait for the answer |
 | `finished`, `asked`, `why`, `changed`, `before`, `after`, `checked`, `path`, `waits` | finished work, and whether the user must accept it |
-| `propose_agents`, `agents`, `model`, `why` | ask the user to start more agents |
-| `lay_out_steps`, `steps` | the lead's steps, 2 to 12, each one line of at most 120 characters |
+| `propose_agents`, `agents`, `model`, `why` | ask for more agents. From the lead, and within the team size the user set, they start at once |
+| `read_plan` | the project's goal, its open jobs with their steps, and its notes |
+| `add_note`, `note` | one line of at most 300 characters for whoever works in the project next |
+| `lay_out_steps`, `steps`, `title` | the lead's steps for one job, 2 to 12, each one line of at most 120 characters, and what the job is called |
+| `job` | in `lay_out_steps`: the job the list is a newer one for; left out, it is a new job. Beside `step`: which job the step is in |
 | `step` | on a hand-off or finished work: the number of the lead's step it is for |
 
 <!-- names: asks src/connector.rs fn answer -->
@@ -678,13 +689,16 @@ The connector gives an agent five tools over MCP (JSON-RPC, a line at a time, on
 | `version`, `handoffs`, `cards_waiting` | its version, whether hand-offs are on, and how many cards wait |
 | `agents`, `label`, `kind`, `words`, `lead`, `reported_at_s` | each agent, its status, and when it reported, in seconds |
 | `project`, `helper_of`, `does`, `crew_talk`, `goals` | with crew talk on: each agent's project and parent, how a helper's instructions begin, and each project's goal |
+| `was`, `folder` | what an agent was called before in this run, and the folder it works in |
 
 <!-- names: keys src/handoff.rs fn propose_with -->
 
 | A proposal's file | What it is |
 | --- | --- |
-| `version`, `to`, `from`, `words`, `extra` | what the tool was given; `extra` is `options`, `finished`, `start`, `step` or `steps` |
+| `version`, `to`, `from`, `words`, `extra` | what the tool was given; `extra` is `options`, `finished`, `start`, `step`, `steps` or `note`, a step or steps with their `job` and `title` |
 | `seat_proof` | proof of which agent made it; never the agent's key |
+
+Lillignode answers a list of steps, a note, or an ask to start agents in a file beside the proposals, `{said}` or `{refused}`, which the connector reads and takes away.
 
 ## The Board's program
 

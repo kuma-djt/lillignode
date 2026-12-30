@@ -1282,6 +1282,11 @@ impl<B: AgentBackend> Workspace<B> {
         })
     }
 
+    /// The labels an agent had before, under which its connector may know it.
+    pub fn former_labels(&self, agent: AgentKey) -> Vec<String> {
+        self.former.iter().filter(|(key, _, _)| *key == agent).map(|(_, label, _)| label.clone()).collect()
+    }
+
     /// Sets or, with nothing but spaces, clears an agent's standing
     /// instructions. Line breaks and tabs are kept; other control
     /// characters are taken out. Err when there is no such agent or the
