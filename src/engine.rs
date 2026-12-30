@@ -5422,7 +5422,7 @@ fn claude_tokens(cost_on: bool, cost: Cost, per_use: bool) -> (Result<u64, Strin
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::agent::{AgentEvent, AgentId, AgentSpec, Size, StartError};
     use crate::kind::AgentKind;
@@ -5461,6 +5461,13 @@ mod tests {
         fn close(&mut self, id: AgentId) {
             self.stopped.borrow_mut().push(id.0);
         }
+    }
+
+    /// What a reader sees of one agent in `folder`.
+    pub(crate) fn one_in(folder: &std::path::Path) -> Vec<AgentCopy> {
+        let mut ws = Workspace::new(Fake::default(), Size { rows: 24, cols: 80 });
+        ws.start_new("a", Vec::new(), AgentKind::Program, folder.into()).unwrap();
+        Engine::new(ws).copy(SystemTime::now()).agents
     }
 
     /// Plain programs, `a` then `b` (ids 1 and 2), and how each reports.

@@ -1241,6 +1241,13 @@ pub(crate) fn same(given: &str, wanted: &str) -> bool {
     given.len() == wanted.len() && given.bytes().zip(wanted.bytes()).fold(0u8, |d, (a, b)| d | (a ^ b)) == 0
 }
 
+/// The folders where an agent is open. A page can name no other.
+fn open_folders(serving: &Serving) -> Vec<PathBuf> {
+    let agents = serving.reader.latest().map(|(_, copy)| copy);
+    let folders = agents.iter().flat_map(|copy| &copy.state.agents).map(|a| a.folder.clone());
+    folders.collect::<std::collections::BTreeSet<_>>().into_iter().collect()
+}
+
 fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
     // A browser that stops reading or never finishes asking does not hold
     // a place for ever.
@@ -1269,7 +1276,8 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
         }
         // So are the pages of a project that a mod may show.
         if mods.shows_under(given) {
-            return match mods.page(given, id, &format!("{}/{given}/", request.seen_at)) {
+            let here = format!("{}/{given}/", request.seen_at);
+            return match mods.page(given, id, &here, &open_folders(serving)) {
                 Some(file) => send_shown(stream, &file),
                 None => refuse(stream, "404 Not Found", "There is no such page."),
             };
@@ -1372,12 +1380,7 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
         // The numbers an agent or a script saved for a mod that is on.
         "feeds" if serving.react => match &serving.mods {
             Some(mods) => {
-                // Only where an agent is open: a page can name no folder.
-                let agents = serving.reader.latest().map(|(_, copy)| copy);
-                let folders = agents.iter().flat_map(|copy| &copy.state.agents).map(|a| a.folder.clone());
-                let folders: Vec<PathBuf> =
-                    folders.collect::<std::collections::BTreeSet<_>>().into_iter().collect();
-                send(stream, "200 OK", "application/json", &mods.feeds(&folders).to_string())
+                send(stream, "200 OK", "application/json", &mods.feeds(&open_folders(serving)).to_string())
             }
             None => refuse(stream, "404 Not Found", "Lillignode was started without mods this time."),
         },
@@ -4203,7 +4206,9 @@ mod tests {
             hub: false,
         };
         let served = serve(reader, 0, None, ways).unwrap();
-        publisher.publish(published(1));
+        let mut open_now = published(1);
+        open_now.state.agents = crate::engine::tests::one_in(&project);
+        publisher.publish(open_now);
         let at = At { address: served.address, word: Box::leak(word_now(&served.word).into_boxed_str()) };
         let host = format!("Host: 127.0.0.1:{}", at.port());
         let asked = |method: &str, path: &str, more: &str| {
@@ -4239,7 +4244,13 @@ mod tests {
                 "{path}"
             );
         }
-        // Off means off at once, not when the page looks again.
+        // Closed means closed at once, and off means off, not when the page looks again.
+        publisher.publish(published(2));
+        assert!(asked("GET", &page, boxed).starts_with("HTTP/1.1 404"), "its last agent was closed");
+        let mut again = published(3);
+        again.state.agents = crate::engine::tests::one_in(&project);
+        publisher.publish(again);
+        assert!(asked("GET", &page, boxed).starts_with("HTTP/1.1 200"));
         assert_eq!(turn("off"), "sent");
         assert!(asked("GET", &page, "").starts_with("HTTP/1.1 404"));
         assert!(open().is_null());

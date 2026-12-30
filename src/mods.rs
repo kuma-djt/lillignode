@@ -590,10 +590,11 @@ impl Mods {
     }
 
     /// The file at `path` among a project's pages that are read under `word`,
-    /// while a mod that is on may show them. `here` is the address of all of them.
-    pub fn page(&self, word: &str, path: &str, here: &str) -> Option<crate::stage::Shown> {
+    /// while a mod that is on may show them and the project is one of `open`.
+    /// `here` is the address of all of them.
+    pub fn page(&self, word: &str, path: &str, here: &str, open: &[PathBuf]) -> Option<crate::stage::Shown> {
         let (project, name) = self.stages.place(word)?;
-        if !allowed(&self.on(), "show ").contains(&name) {
+        if !open.contains(&project) || !allowed(&self.on(), "show ").contains(&name) {
             return None;
         }
         crate::stage::shown(&project, &name, path, here)

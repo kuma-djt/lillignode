@@ -810,5 +810,13 @@
     "with": "if (true) scrollTo(...scroll);",
     "build": "cargo build --release --all-targets --locked",
     "run": "node checks/page/react-check.mjs target/break pages"
+  },
+  {
+    "proves": "a project's pages are closed as soon as its last agent is",
+    "file": "src/mods.rs",
+    "find": "!open.contains(&project) || ",
+    "with": "",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_projects_pages_are_read_under_their_own_word_by_a_page_from_nowhere_and_open_nothing_else"
   }
 ]
