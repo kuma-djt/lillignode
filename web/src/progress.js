@@ -112,7 +112,10 @@ export function progress({ agents, handoffs, plans = [], crew_talk: talk }) {
     const asked = ((lead && lead.asked) || []).filter((q) => !cards.some((c) => c.words.startsWith(q.words)));
     const goal = asked.filter((q) => (list ? q.at <= list.at : steps.some((s) => s.at >= q.at && s.at !== Infinity))).at(-1);
     const now = goal ? steps.filter((s) => s.job || s.at >= goal.at || s.state !== "done") : steps;
+    // What only the user can check waits for them once nothing else in its job is left to do.
+    const due = shown.filter((p) => p.state === "open" && !p.steps.some((s) => s.state === "open")).flatMap((p) => (p.lines || []).flatMap((l, line) => (l.yours && !l.holds ? [{ id: `${key}:${p.job}:line ${line}`, job: p, line, words: l.words, folder: here.length ? here[0].folder_shown : key, at: p.at }] : [])));
     return {
+      due, unchecked: shown.reduce((n, p) => n + (p.lines || []).filter((l) => !l.holds).length, 0),
       over: jobs.filter((p) => !shown.includes(p)).reverse(),
       key, name: here.length ? here[0].folder : "Sender not known", goal: goal ? goal.words : null, steps: now,
       done: now.filter((s) => s.state === "done").length, of: now.filter((s) => s.state !== "dropped").length,
@@ -125,6 +128,9 @@ export function progress({ agents, handoffs, plans = [], crew_talk: talk }) {
 export const allWaiting = (agents, plan) => {
   const cards = plan.flatMap((p) => p.steps).filter((s) => s.state === "need" && s.card);
   return [...agents.filter((a) => stateOf(a) === "need").map((agent) => ({ id: "ask-" + agent.key, agent, at: agent.needs_you_since || Infinity })),
+    ...plan.flatMap((p) => p.due).map((due) => ({ id: due.id, due, at: due.at })),
     ...new Map(cards.map((s) => [s.card.id, { id: s.card.id, agent: s.agent, card: s.card, at: s.card.made_at }])).values()].sort((a, b) => b.at - a.at);
 };
-export const needing = (plan) => plan.flatMap((p) => p.steps).filter((s) => s.state === "need").length;
+export const needing = (plan) => plan.flatMap((p) => p.steps).filter((s) => s.state === "need").length + plan.flatMap((p) => p.due).length;
+// What a press on a job's line says of it: that it holds, or no longer does.
+export const checkLine = ({ job, line, folder }, holds) => ({ action: holds ? "line-holds" : "line-open", to: folder, id: String(job.job), choice: line });

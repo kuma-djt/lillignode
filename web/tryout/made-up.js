@@ -51,7 +51,7 @@ export function madeUp() {
     card("h3", "planner (shop)", "tests (shop)", "Do: Add a check that the cart and the receipt agree.", "sent", 11),
     card("m1", "reader (shop)", "planner (shop)", "Four places. Only total.ts rounds before it adds.", "sent", 9),
     card("h4", "planner (shop)", "writer (handbook)", "Do: Say on the returns page that a refund uses the receipt's total.\nDone when: The page says it in one sentence.", "waiting", 2),
-    card("d1", "writer (handbook)", "you", "How long does a refund take?\nI left it blank on the returns page. I could not find it anywhere.", "waiting", 5, { extra: { options: ["Up to 5 days", "Up to 10 days", "Leave it blank"], recommended: 2 } }),
+    card("d1", "writer (handbook)", "you", "How long does a refund take?\nI left it blank on the returns page. I could not find it anywhere.", "waiting", 5, { extra: { options: ["Up to 5 days", "Up to 10 days", "Leave it blank"], recommended: 2 }, rule: { before: null } }),
   ];
   // The planner's own list. A step nothing was handed out for is still to come.
   const listed = (words, card, to, state = "open") => ({ words, state, record: null, handed: card ? [{ card, to, done: state === "done", record: null }] : [] });
@@ -63,6 +63,10 @@ export function madeUp() {
     listed("Say on the returns page which total a refund uses", "h4", "writer (handbook)"),
     listed("Run every check once more"),
     listed("Write down what was changed"),
+  ];
+  let known = [
+    { words: "The cart and the receipt agree on 200 made-up orders", yours: false, holds: false, how: null, seen: null, by: null },
+    { words: "The returns page reads right to you", yours: true, holds: false, how: null, seen: null, by: null },
   ];
   const done = (words) => ({ words, state: "done", record: null, handed: [] });
   let older = [
@@ -81,7 +85,7 @@ export function madeUp() {
   }));
   let now = { state: null, screens: {}, lostAt: null };
   const readers = new Set();
-  const tell = () => { now = { state: { run: "1", typing: "made up", kinds: KINDS, agents, hub: hub(), handoffs: { token: "made up", cards }, plans: [{ folder_path: "~/shop", job: 1, title: "Totals that agree", state: "open", by: "planner (shop)", at: ago(14.5), steps: list }, ...older], crew_talk: { bounds: { turns: 6, no_progress: 4 }, talks: [{ folder: "~/shop", held: null, count: lines.length, limit: 40, in_a_row: null, quiet: 0, lines }] } }, screens: screens(), told: {}, lostAt: null }; for (const r of readers) r(); };
+  const tell = () => { now = { state: { run: "1", typing: "made up", kinds: KINDS, agents, hub: hub(), handoffs: { token: "made up", cards }, plans: [{ folder_path: "~/shop", job: 1, title: "Totals that agree", state: "open", by: "planner (shop)", at: ago(14.5), steps: list, lines: known }, ...older], crew_talk: { bounds: { turns: 6, no_progress: 4 }, talks: [{ folder: "~/shop", held: null, count: lines.length, limit: 40, in_a_row: null, quiet: 0, lines }] } }, screens: screens(), told: {}, lostAt: null }; for (const r of readers) r(); };
   const set = (key, part) => { agents = agents.map((a) => (a.key === key ? { ...a, ...part } : a)); };
   const say = (key, ...lines) => wrote.set(key, [...wrote.get(key), ...lines]);
   const later = (ms, what) => setTimeout(() => { what(); tell(); }, ms);
@@ -161,11 +165,12 @@ export function madeUp() {
   };
   const setups = [{ name: "Review crew", shown: "made up", lead: "lead", first_message: false, agents: [["lead (site)", "claude --model opus", "opus"], ["second-look (site)", "codex", null, "lead", "Read each change once more. Say what could go wrong."]].map(([label, runs, model, of, told]) => ({ label, runs, model, helper_of: of || null, instructions: told || null, folder: "site", folder_path: "~/projects/site" })) }];
   // What the user gave each project, and the files in it: a made-up one keeps the names of those added, never a file.
-  const pages = new Map(), page = (folder) => pages.get(folder) || pages.set(folder, { name: null, instructions: null, goal: folder.endsWith("/shop") ? "The cart and the receipt show the same total." : null, team_size: null, team_sizes: [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], notes: folder.endsWith("/shop") ? [{ words: "Prices are kept in cents, never as a fraction.", from: "reader (shop)", at: "2026-12-30 14:05 UTC", job: 1 }, { words: "The bank's test account resets every night.", from: "checkout (shop)", at: "2026-12-30 14:20 UTC", job: 1 }] : [], notes_problem: null, files: [{ name: "src", is_folder: true }, { name: "README.md", is_folder: false }], more: 0, problem: null }).get(folder);
+  const pages = new Map(), page = (folder) => pages.get(folder) || pages.set(folder, { name: null, instructions: null, goal: folder.endsWith("/shop") ? "The cart and the receipt show the same total." : null, team_size: null, team_sizes: [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], notes: folder.endsWith("/shop") ? [{ words: "Prices are kept in cents, never as a fraction.", from: "reader (shop)", at: "2026-12-30 14:05 UTC", job: 1 }, { words: "The bank's test account resets every night.", from: "checkout (shop)", at: "2026-12-30 14:20 UTC", job: 1 }] : [], rules: folder.endsWith("/shop") ? [{ rule: 1, question: "Round before or after adding?", answer: "After", at: ago(300), used: 1, idle: false, uses: [{ by: "tests (shop)", at: ago(10), on: "job 1" }] }] : [], notes_problem: null, files: [{ name: "src", is_folder: true }, { name: "README.md", is_folder: false }], more: 0, problem: null }).get(folder);
   const projectPage = async (folder) => ({ ...page(folder) });
   const describe = async (folder, name, instructions, goal) => { Object.assign(page(folder), { name: name || null, instructions: instructions || null, ...(goal !== undefined && { goal: goal || null }) }); return { outcome: "sent", words: "Saved." }; };
   const team = async (folder, size) => { page(folder).team_size = size; return { outcome: "sent", words: "Saved." }; };
   const note = async (folder, was, words) => { const p = page(folder); p.notes = p.notes.flatMap((n) => (n.words !== was ? [n] : words ? [{ ...n, words, from: "you" }] : [])); return { outcome: "sent", words: "Saved." }; };
+  const dropRule = async (folder, rule) => { const p = page(folder); p.rules = p.rules.filter((r) => r.rule !== rule); return { outcome: "sent", words: "Saved." }; };
   const addFile = async (folder, { name }) => {
     const { files } = page(folder);
     if (files.some((f) => f.name === name)) return { outcome: "refused", words: `There is a ${name} in the project already. It was left as it is.` };
@@ -242,7 +247,7 @@ export function madeUp() {
     get: () => now,
     subscribe: (r) => { readers.add(r); return () => readers.delete(r); },
     show: (keys) => { shown = keys; tell(); },
-    teams, start, setup, skillDo, mod, seat, projectPage, describe, team, note, addFile,
+    teams, start, setup, skillDo, mod, seat, projectPage, describe, team, note, dropRule, addFile,
     guide: async () => ({ problem: "This try-out has no guides." }),
     feeds: async () => ({ problem: "This try-out has no feeds." }),
     mods: async () => ({ mods, box: "none", folder: "~/.lillignode/mods", problem: null }),
@@ -256,12 +261,13 @@ export function madeUp() {
     attach: (file) => new Promise((done) => setTimeout(() => done({ outcome: "sent", words: "", path: "~/.lillignode/attached/" + file.name }), 400)),
     about: async (key) => (agents.find((a) => a.key === key).kind_name === "program" ? { skills: null, servers: [] } : { skills: SKILLS, servers: SERVERS, files: [{ group: "Instructions", whose: "this project", path: "~/shop/AGENTS.md", check: "1" }] }),
     hand: ({ action, id, choice }) => new Promise((done) => setTimeout(() => {
+      if (action.startsWith("line-")) { const holds = action === "line-holds"; known = known.map((l, i) => (i === choice ? { ...l, holds, how: holds ? "used it" : "failed", seen: null, by: null } : l)); tell(); return done({ outcome: "sent", words: "" }); }
       const c = cards.find((x) => x.id === id), turn = (part) => { cards = cards.map((x) => (x.id === id ? { ...x, ...part } : x)); };
       const to = agents.find((a) => a.label === (c.to === "you" ? c.from : c.to));
       if (action === "dismiss") turn({ state: "dismissed" });
       else {
-        const words = action === "choose" ? c.extra.options[choice] : c.words;
-        turn(action === "choose" ? { state: "dismissed", answer: "choose" } : { state: "held" });
+        const words = action.startsWith("choose") ? c.extra.options[choice] : c.words;
+        turn(action.startsWith("choose") ? { state: "dismissed", answer: "choose" } : { state: "held" });
         later(1200, () => {
           if (action === "approve") { turn({ state: "sent", sent_to: c.to, sent_at: Date.now() }); lines = [...lines, { card: id, from: c.from, to: c.to, words: c.words, at: Date.now(), held: false, dropped: false }]; }
           say(to.key, [], line("> " + words.split("\n")[0], { b: 1 }));

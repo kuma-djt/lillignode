@@ -6,8 +6,8 @@ import { inOrder, keepLayout, readLayout } from "./layout.js";
 import { lookBy } from "./looks.js";
 import { Bars, freshHome, HOME, ModPane, MODS, Over, projectOf, SETTINGS, settingsOf, setupOf, useCards, useLook, useModWork, useNames, useOff, useStarts, useUnsent } from "./Over.jsx";
 import { Pane, Question } from "./Pane.jsx";
-import { Plan } from "./Plan.jsx";
-import { allWaiting, forYou, progress } from "./progress.js";
+import { called, Plan } from "./Plan.jsx";
+import { allWaiting, checkLine, forYou, progress } from "./progress.js";
 import { crews, Drawn, isHelper, MARK, Node, progOf, stateOf, useKinds, wordsOf } from "./signs.jsx";
 import { useMods } from "./useMods.js";
 
@@ -50,11 +50,12 @@ function Waiting({ list, source, state, lost, show }) {
       <h1>Waiting on you</h1>
       {said && <p className="quiet" role="status">{said}</p>}
       {!list.length && <p className="quiet">Nothing waits for you.{working ? ` ${working} ${working === 1 ? "agent is" : "agents are"} working.` : ""}</p>}
-      <ul>{list.map(({ id, agent, card }) => (
+      <ul>{list.map(({ id, agent, card, due }) => (
         <li key={id} data-waits={id}>
           {agent && <Who agent={agent} folder={card && !forYou(card) ? "Will get this" : agent.folder} onClick={() => show(agent)} />}
           {card
             ? <div className="need-card"><p className="asked">{asks(card)}</p><Card card={card} act={act} busy={busy} can={can} titled={forYou(card)} /></div>
+            : due ? <div className="need-card"><p className="asked">{due.words}</p><p className="quiet">Only you can check this. It is what is left of {called(due.job)}.</p>{can && <div className="acts"><button type="button" className="btn pri" disabled={busy} onClick={() => act(checkLine(due, true))}>Yes, it is so</button></div>}</div>
             : <Question agent={agent} answer={(answer) => act({ to: agent.key, answer })} busy={busy || !state.typing || lost} />}
         </li>
       ))}</ul>

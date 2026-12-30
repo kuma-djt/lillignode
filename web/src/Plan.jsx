@@ -2,7 +2,7 @@ import { Fragment, memo, useEffect, useRef, useState } from "react";
 import { Card, plain, useHand } from "./Card.jsx";
 import { land, still } from "./feel.js";
 import { Grip, Tool } from "./Pane.jsx";
-import { forYou, needing } from "./progress.js";
+import { checkLine, forYou, needing } from "./progress.js";
 import { Node, progOf } from "./signs.jsx";
 
 export const line = (words) => plain(words).split("\n")[0].replace(/^(Do|Result): /, "");
@@ -23,6 +23,17 @@ function Job({ job, act, busy, can, folder }) {
   return (
     <li className="job"><h3>{called(job)}</h3>
       {can && left > 0 && <button type="button" className="btn qui" disabled={busy} onBlur={() => setSure(false)} aria-label={`Close ${called(job)}`} onClick={() => (sure ? act({ action: "job-close", to: folder, id: String(job.job) }) : setSure(true))}>{sure ? `Drop ${left} step${left === 1 ? "" : "s"}?` : "Close"}</button>}
+    </li>
+  );
+}
+// How the user will know a job worked, a line each with who checked it and how. A tick is the user's word, on any line.
+function Known({ job, due, act, busy, can, folder }) {
+  const who = (l) => (!l.how ? (l.yours ? "Only you can check this" : "An agent checks this") : l.by ? `${l.by.replace(/ \(.*\)$/, "")}: ${l.how}${l.seen ? ". " + l.seen : ""}` : l.holds ? "You checked it" : "You said not yet");
+  return (
+    <li className="known"><h4>It worked when</h4>
+      <ul>{job.lines.map((l, i) => (
+        <li key={l.words} className={due.some((d) => d.job === job && d.line === i) ? "need" : ""}><label><input type="checkbox" checked={l.holds} disabled={!can || busy} onChange={(e) => act(checkLine({ job, line: i, folder }, e.target.checked))} /><span>{l.words}</span></label><p className="quiet">{who(l)}</p></li>
+      ))}</ul>
     </li>
   );
 }
@@ -65,14 +76,14 @@ export const Plan = memo(({ state, agents, plan, front, hidden, shut, close, bes
   const body = useRef(null);
   const steps = plan.flatMap((p) => p.steps), needs = needing(plan), done = steps.filter((s) => s.state === "done").length, of = steps.filter((s) => s.state !== "dropped").length;
 
-  const { act, busy, said } = useHand(hand, steps.filter((s) => s.state === "need").map((s) => s.id).join());
+  const { act, busy, said } = useHand(hand, [...steps.filter((s) => s.state === "need"), ...plan.flatMap((p) => p.due)].map((s) => s.id).join());
   const can = !!(state.handoffs && state.handoffs.token) && !lost;
   const next = () => {
     for (const p of plan) if (shut[p.key] && needing([p])) close(p.key, false);
-    requestAnimationFrame(() => body.current.querySelector(".step.need").scrollIntoView({ block: "center", behavior: "smooth" }));
+    requestAnimationFrame(() => body.current.querySelector(".step.need, .known .need").scrollIntoView({ block: "center", behavior: "smooth" }));
   };
   // Every project in the list has its place here, also before it has a plan.
-  const all = [...plan, ...[...new Map(agents.map((a) => [a.folder_path, a.folder]))].filter(([key]) => !hidden.includes(key) && !plan.some((p) => p.key === key)).map(([key, name]) => ({ key, name, steps: [], over: [], done: 0, of: 0 }))];
+  const all = [...plan, ...[...new Map(agents.map((a) => [a.folder_path, a.folder]))].filter(([key]) => !hidden.includes(key) && !plan.some((p) => p.key === key)).map(([key, name]) => ({ key, name, steps: [], over: [], due: [], unchecked: 0, done: 0, of: 0 }))];
   useEffect(() => {
     const box = body.current, at = box && [...box.children].find((n) => n.dataset.path === front);
     if (at && (at.offsetTop < box.scrollTop || at.offsetTop > box.scrollTop + box.clientHeight - 80)) box.scrollTo({ top: at.offsetTop, behavior: still.matches ? "auto" : "smooth" });
@@ -88,7 +99,7 @@ export const Plan = memo(({ state, agents, plan, front, hidden, shut, close, bes
         <button type="button" className="signs" onClick={fold} aria-label={"Open the plan: " + far} title={"Open the plan: " + far}>
           <b>{done}/{of}</b>
           {needs > 0 && <b className="count">{needs}</b>}
-          {plan.map((p) => <span key={p.key}>{p.steps.filter((s) => s.state !== "dropped").map((s) => <span key={s.id} className={"stop" + (passed(s) ? " passed" : "")}><Sign step={s} /></span>)}<Flag left={p.of - p.done} /></span>)}
+          {plan.map((p) => <span key={p.key}>{p.steps.filter((s) => s.state !== "dropped").map((s) => <span key={s.id} className={"stop" + (passed(s) ? " passed" : "")}><Sign step={s} /></span>)}<Flag left={p.of - p.done + p.unchecked} /></span>)}
         </button>
       </header>
     );
@@ -135,9 +146,10 @@ export const Plan = memo(({ state, agents, plan, front, hidden, shut, close, bes
                     {s.record && shown === s.id && <Card card={s.record} act={act} busy={busy} can={can} titled />}
                   </div>
                 </li>
+                {s.job && s.job !== (p.steps[i + 1] || {}).job && (s.job.lines || []).length > 0 && <Known job={s.job} due={p.due} act={act} busy={busy} can={can} folder={folder} />}
                 </Fragment>
               ))}
-              <li className="end"><Flag left={left} /><div>{p.goal && <p className="goal">{line(p.goal)}</p>}<p className="quiet">{left ? `${left} ${left === 1 ? "step" : "steps"} to go` : "Every step is done"}</p></div></li>
+              <li className="end"><Flag left={left + p.unchecked} /><div>{p.goal && <p className="goal">{line(p.goal)}</p>}<p className="quiet">{left ? `${left} ${left === 1 ? "step" : "steps"} to go` : p.unchecked ? `Every step is done, ${p.unchecked} still to check` : "Every step is done"}</p></div></li>
             </ol>}
             {p.over.length > 0 && <Over jobs={p.over} />}
             {talk && <Talk talk={talk} bounds={crew.bounds} act={act} busy={busy} can={can} />}

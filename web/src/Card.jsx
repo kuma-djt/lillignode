@@ -33,7 +33,7 @@ export function useHand(hand, sign) {
     setBusy(true);
     const heard = await hand(what);
     setBusy(false);
-    setSaid(heard.outcome === "sent" && what.action !== "open" ? "" : heard.words);
+    setSaid(heard.outcome === "sent" && !["open", "choose-rule"].includes(what.action) ? "" : heard.words);
     return heard;
   };
   return { act, busy, said };
@@ -59,7 +59,7 @@ export const MayStart = createContext(true);
 // What a card says and what can be done to it: a hand-off to send, a question with its options, agents to start,
 // finished work, or a stopped talk between agents. `titled` when its first line stands over it already.
 export function Card({ card: c, act, busy, can, titled }) {
-  const [writing, setWriting] = useState(null), [pressed, onPress] = usePress(), mayStart = useContext(MayStart);
+  const [writing, setWriting] = useState(null), [asRule, setAsRule] = useState(false), [pressed, onPress] = usePress(), mayStart = useContext(MayStart);
   const x = c.extra || {}, mine = forYou(c), done = x.finished, talk = x.crew_talk, waits = c.state === "waiting" || c.state === "not-sent";
   const reply = (action, more, follows) => act({ action, id: c.id, check: c.check, ...more }, follows);
   const button = (label, kind, press) => <button key={label} type="button" className={"btn " + kind + (pressed === label ? " going" : "")} disabled={busy} onClick={(e) => onPress(e, label, press)}>{label}</button>;
@@ -82,7 +82,7 @@ export function Card({ card: c, act, busy, can, titled }) {
       : talk ? [button("Tell them something", "pri", () => write("Send and go on", "What to tell both of them", (words) => reply("tell", { words }), { needed: true })), button("Keep going", "sec", () => reply("keep-going")), button("Stop", "sec", () => reply("stop"))]
         : x.start ? [mayStart && button(x.start.length === 1 ? "Start it" : `Start all ${x.start.length}`, "pri", () => reply("approve-all")), mayStart && x.start.length > 1 && button("Start one", "sec", () => reply("start-one")), button("Not now", "qui", () => reply("not-now"))]
           : !mine ? [button(`Send it to ${c.to_label || c.to}`, "pri", () => reply("approve")), button("Change the words", "sec", () => write("Use these words", "The words to send", revise, { words: c.words, needed: true })), button("Do not send", "qui", () => reply("dismiss"))]
-            : x.options ? x.options.map((o, i) => button(o, x.recommended === i ? "pri" : "sec", () => reply("choose", { choice: i })))
+            : x.options ? x.options.map((o, i) => button(o, x.recommended === i ? "pri" : "sec", () => reply(asRule ? "choose-rule" : "choose", { choice: i })))
               : button("Got it", "sec", () => reply("dismiss"));
   return (
     <>
@@ -92,6 +92,7 @@ export function Card({ card: c, act, busy, can, titled }) {
       {x.start && waits && !mayStart && <p>This page may not start agents: "page_can_start" is off in Lillignode's settings.</p>}
       {!talk && <p className="quiet">{c.from ? "Says it is from " + c.from : "Sender not said"}{c.state === "not-sent" ? ". Not sent: " + c.why : c.asks ? ". It waits for you because " + c.asks + "." : ""}</p>}
       {c.checklist && <p className="quiet">Read from the record of {c.from || "its sender"} by a script: {c.checklist}</p>}
+      {c.rule && can && waits && <label className={"as-rule" + (c.rule.before ? "" : " quiet")}><input type="checkbox" checked={asRule} disabled={busy} onChange={(e) => setAsRule(e.target.checked)} />{c.rule.before ? `You chose "${c.rule.before}" last time too. Answer this the same from now on` : "Answer this the same from now on"}</label>}
       {writing ? <Writing words="" {...writing} busy={busy} back={() => setWriting(null)} /> : acts && <div className="acts">{acts}</div>}
     </>
   );
