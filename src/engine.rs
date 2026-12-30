@@ -628,6 +628,8 @@ struct Crew {
     goals: std::collections::HashMap<std::path::PathBuf, Option<String>>,
     /// Each project's instructions, the same way.
     told: std::collections::HashMap<std::path::PathBuf, Option<String>>,
+    /// How much care each project's jobs are done with, the same way.
+    care: std::collections::HashMap<std::path::PathBuf, crate::projects::Care>,
     /// Each project's rules and last answers, the same way.
     rules: std::collections::HashMap<std::path::PathBuf, crate::rules::Rules>,
     /// When the projects record had last been written, at the last look.
@@ -1107,6 +1109,7 @@ impl<B: AgentBackend> Engine<B> {
             members: None,
             goals: std::collections::HashMap::new(),
             told: std::collections::HashMap::new(),
+            care: std::collections::HashMap::new(),
             rules: std::collections::HashMap::new(),
             record_at: None,
             briefed: std::collections::HashSet::new(),
@@ -1268,7 +1271,7 @@ impl<B: AgentBackend> Engine<B> {
         }
         crew.record_at = written;
         let known = crate::projects::read(Some(&state));
-        let (mut changed, mut ruled) = (Vec::new(), Vec::new());
+        let (mut changed, mut ruled, mut cared) = (Vec::new(), Vec::new(), Vec::new());
         for folder in folders {
             let kept = known.iter().find(|k| crate::projects::same(&k.folder, &folder));
             let goal = kept.and_then(|k| k.goal.clone());
@@ -1282,6 +1285,10 @@ impl<B: AgentBackend> Engine<B> {
             };
             let goal = new(crew.goals.insert(folder.clone(), goal.clone()), &goal, "goal");
             let told = new(crew.told.insert(folder.clone(), told.clone()), &told, "instructions");
+            let care = kept.map(|k| k.care).unwrap_or_default();
+            if crew.care.insert(folder.clone(), care).is_some_and(|was| was != care) {
+                cared.push((folder.clone(), care));
+            }
             let rules = kept.map(|k| k.rules.clone()).unwrap_or_default();
             if let Some(was) = crew.rules.insert(folder.clone(), rules.clone()) {
                 let lacks = |all: &crate::rules::Rules, n| all.rules.iter().all(|r| r.number != n);
@@ -1298,6 +1305,19 @@ impl<B: AgentBackend> Engine<B> {
                 }
             }
             changed.push((folder, goal, told));
+        }
+        for (folder, care) in cared {
+            // A job that is over stays over, whatever the setting is now.
+            let open =
+                |j: &&mut crate::steps::Job| j.folder == folder && j.state() == crate::steps::JobState::Open;
+            for look in self.plans.iter_mut().filter(open).filter_map(|j| j.look.as_mut()) {
+                look.go_by(care);
+            }
+            if let Some(lead) = self.ws.lead_of(&folder).map(AgentKey::number) {
+                if self.not_due(&folder, None).contains(&lead) {
+                    self.crew_note(lead, &format!("The person changed a setting. {}", care.told()));
+                }
+            }
         }
         for (folder, line) in ruled {
             for agent in self.not_due(&folder, None) {
@@ -1392,7 +1412,11 @@ impl<B: AgentBackend> Engine<B> {
             self.state_folder().and_then(|s| crate::notes::read(&s, &folder).ok()).unwrap_or_default();
         let rules =
             self.crew.as_ref().and_then(|c| c.rules.get(&folder)).map(|r| crate::rules::told(&r.rules));
-        let rules = rules.unwrap_or_default();
+        let mut rules = rules.unwrap_or_default();
+        let care = crate::projects::care(self.state_folder().as_deref(), &folder);
+        if self.ws.is_lead(agent) && !care.is_normal() {
+            rules.push(care.told().to_string());
+        }
         if jobs.is_empty() && notes.is_empty() && rules.is_empty() {
             return Vec::new();
         }
@@ -3555,6 +3579,7 @@ impl<B: AgentBackend> Engine<B> {
         let job = crate::steps::add(&mut plans, &folder, job_of(&extra), title, &by, (words, lines), at)?;
         let crew = self.able(&folder, now);
         let rules = crate::projects::rules(self.state_folder().as_deref(), &folder);
+        let care = crate::projects::care(self.state_folder().as_deref(), &folder);
         let names: Vec<&str> =
             crew.iter().flat_map(|c| [c.label.as_str(), crate::picks::name(&c.label)]).collect();
         let before: Vec<crate::steps::Job> =
@@ -3571,6 +3596,7 @@ impl<B: AgentBackend> Engine<B> {
             plans.iter_mut().find(|j| j.folder == folder && j.job == job).and_then(|j| j.look.as_mut())
         {
             look.goes_out |= extra["goes_out"] == true;
+            look.go_by(care);
         }
         self.plans = plans;
         for rule in used {
@@ -3587,6 +3613,9 @@ impl<B: AgentBackend> Engine<B> {
         }
         for line in stands {
             said.push_str(&format!(" {line}"));
+        }
+        if !care.is_normal() {
+            said.push_str(&format!(" {}", care.told()));
         }
         let listed = crate::steps::of(&self.plans, &folder).into_iter().find(|j| j.job == job);
         let bare = |s: &&crate::steps::Step| {
@@ -10562,6 +10591,78 @@ mod crew_tests {
         let said = calls(&mut e, &root, "codex (work)", "second_look", fine);
         assert!(said.contains("nothing wrong"), "{said}");
         assert_eq!((far(&e.plans[0]), e.plans[0].state()), (Far::Passed, crate::steps::JobState::Finished));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_project_on_light_finishes_a_big_job_without_a_second_look_and_a_thorough_one_looks_at_a_small_one() {
+        use crate::second_look::{far, Far};
+        use crate::steps::JobState::{Finished, Open};
+        let (mut e, _sent, root) = pair();
+        let work = root.join("work");
+        reports(&mut e, 2, "idle");
+        // The record's time is what says it changed, and two writes can fall in one tick of it.
+        let set = |e: &mut Engine<Fake>, slug: &str| {
+            crate::projects::set_care(&root, &work, slug).unwrap();
+            e.crew.as_mut().unwrap().record_at = None;
+            e.tend_projects();
+            look(e);
+        };
+        e.tend_projects();
+        set(&mut e, "light");
+        for tool in ["list_crew", "read_plan"] {
+            let said = calls(&mut e, &root, "claude (work)", tool, serde_json::json!({}));
+            assert!(said.contains("This project is on Light"), "{tool}: {said}");
+        }
+        big_job(&mut e, &root);
+        assert_eq!((far(&e.plans[0]), e.plans[0].state()), (Far::Off, Finished));
+        // One the person asks for comes all the same, and what it finds no setting drops.
+        let shown = crate::agent_settings::shown_path(&work);
+        e.look_at_job(&shown, "1", "look-on").unwrap();
+        look(&mut e);
+        assert_eq!(far(&e.plans[0]), Far::With);
+        e.look_at_job(&shown, "1", "look-off").unwrap();
+        set(&mut e, "thorough");
+        assert_eq!(e.plans[0].state(), Finished, "a job that is over stays over");
+        let small =
+            serde_json::json!({ "steps": ["Look the price up", "Write it down"], "title": "One price" });
+        let said = calls(&mut e, &root, "claude (work)", "lay_out_steps", small);
+        assert!(said.contains("This project is on Thorough"), "{said}");
+        e.plans[1].steps.iter_mut().for_each(|s| s.state = crate::steps::StepState::Done);
+        look(&mut e);
+        assert_eq!((far(&e.plans[1]), e.plans[1].state()), (Far::With, Open));
+        set(&mut e, "light");
+        assert_eq!(far(&e.plans[1]), Far::With, "a look that has begun is finished");
+        assert!(crate::projects::set_care(&root, &work, "careless").is_err());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_changed_setting_is_told_to_the_lead_and_to_no_other() {
+        let (mut e, sent, root) = pair();
+        let work = root.join("work");
+        let start = |e: &mut Engine<Fake>| {
+            e.ws.start_new("codex", Vec::new(), AgentKind::Codex, work.clone()).unwrap();
+            let key = e.ws.entries().last().unwrap().key();
+            e.tend_instructions();
+            let _ = e.type_from_page(key, "Hello".into(), vec![], true).unwrap();
+            key
+        };
+        let (lead, other) = (start(&mut e), start(&mut e));
+        e.toggle_lead(lead);
+        let _ = e.type_from_page(lead, "You lead".into(), vec![], true).unwrap();
+        e.tend_projects();
+        crate::projects::set_care(&root, &work, "light").unwrap();
+        e.crew.as_mut().unwrap().record_at = None;
+        e.tend_projects();
+        let held = |e: &Engine<Fake>, key| e.copy(SystemTime::now()).agent(key).unwrap().held.join("");
+        assert!(held(&e, lead).contains("pick the lightest model"), "{}", held(&e, lead));
+        assert!(!held(&e, other).contains("Light"));
+        // A new lead has it with the first message typed to it.
+        e.toggle_lead(other);
+        let _ = e.type_from_page(other, "Go on".into(), vec![], true).unwrap();
+        let told = typed_to(&sent, 4).join("");
+        assert!(told.contains("You lead this project now") && told.contains("on Light"), "{told}");
         let _ = std::fs::remove_dir_all(root);
     }
 

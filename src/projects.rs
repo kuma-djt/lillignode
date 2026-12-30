@@ -32,6 +32,40 @@ pub const TEAM_SIZES: std::ops::RangeInclusive<usize> = 2..=12;
 /// At most this many of a project's files are listed.
 const LISTED: usize = 200;
 
+/// How much care a project's jobs are done with: how strong the picked
+/// models are, and which jobs get a second look. It loosens nothing else: what
+/// needs the person's yes needs it on Light too.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Care {
+    Light,
+    #[default]
+    Normal,
+    Thorough,
+}
+
+impl Care {
+    pub const ALL: [(&'static str, Care); 3] =
+        [("light", Care::Light), ("normal", Care::Normal), ("thorough", Care::Thorough)];
+
+    pub fn slug(self) -> &'static str {
+        Self::ALL.iter().find(|(_, c)| *c == self).map_or("normal", |(slug, _)| slug)
+    }
+
+    pub fn is_normal(&self) -> bool {
+        *self == Care::Normal
+    }
+
+    /// What the project's lead is told to go by.
+    pub fn told(self) -> &'static str {
+        match self {
+            Care::Light => "This project is on Light: pick the lightest model that can do each step. A job gets a second look only when the person asks for one. An agent or model the person chose stands, and what needs their yes still needs it.",
+            Care::Normal => "This project is on Normal: you judge how strong a model each step needs. A big job gets a second look.",
+            Care::Thorough => "This project is on Thorough: pick the strongest model here for each hard step. Every job gets a second look. An agent or model the person chose stands.",
+        }
+    }
+}
+
 /// One project in the record.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Known {
@@ -53,6 +87,8 @@ pub struct Known {
     /// person for one more. None: it asks each time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub team_size: Option<usize>,
+    #[serde(default, skip_serializing_if = "Care::is_normal")]
+    pub care: Care,
     /// The person's rules for its agents, and their last answers.
     #[serde(default, skip_serializing_if = "Rules::is_empty")]
     pub rules: Rules,
@@ -67,6 +103,7 @@ impl Known {
             name: None,
             instructions: None,
             team_size: None,
+            care: Care::Normal,
             rules: Rules::default(),
         }
     }
@@ -208,6 +245,18 @@ pub fn set_team_size(state: &Path, folder: &Path, size: Option<usize>) -> Result
         return Err(format!("A team is {} to {} agents.", TEAM_SIZES.start(), TEAM_SIZES.end()));
     }
     change(Some(state), folder, |k| k.team_size = size)
+}
+
+/// How much care a project's jobs are done with. Normal until the person says.
+pub fn care(state: Option<&Path>, folder: &Path) -> Care {
+    read(state).into_iter().find(|k| same(&k.folder, folder)).map(|k| k.care).unwrap_or_default()
+}
+
+/// Keeps how much care a project's jobs are done with.
+pub fn set_care(state: &Path, folder: &Path, slug: &str) -> Result<(), String> {
+    let known = Care::ALL.iter().find(|(s, _)| *s == slug);
+    let (_, care) = known.ok_or("A project is on light, normal or thorough.")?;
+    change(Some(state), folder, |k| k.care = *care)
 }
 
 /// A project's rules, as the record keeps them.

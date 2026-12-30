@@ -7,6 +7,7 @@
 //! here. The engine types the words and takes the answer in.
 
 use crate::picks::{name, Able, Left};
+use crate::projects::Care;
 use crate::steps::{Job, Step, StepState};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -63,6 +64,9 @@ pub struct Look {
     /// What the person said: that there is to be one, or that there is not.
     #[serde(default)]
     pub asked: Option<bool>,
+    /// How much care the project's jobs were to be done with, while this one was open.
+    #[serde(default, skip_serializing_if = "Care::is_normal")]
+    pub care: Care,
     /// The lead said the result is to be sent, published or spent on.
     #[serde(default)]
     pub goes_out: bool,
@@ -74,6 +78,16 @@ pub struct Look {
     /// The lead has been told that nobody here can look.
     #[serde(default)]
     pub nobody: bool,
+}
+
+impl Look {
+    /// Goes by the project's setting from now on. One that has begun is
+    /// finished as it began: what it found is not dropped by a setting.
+    pub fn go_by(&mut self, care: Care) {
+        if self.rounds.is_empty() {
+            self.care = care;
+        }
+    }
 }
 
 /// How far a job's second look is.
@@ -117,12 +131,17 @@ fn done(job: &Job) -> Vec<&Step> {
     job.steps.iter().filter(|s| s.state == StepState::Done).collect()
 }
 
-/// Whether a job is to have a second look. A big one is, and one whose
-/// result goes out into the world, unless the person said otherwise.
+/// Whether a job is to have a second look. What the person said of this job
+/// comes first; then the project's setting: on Light none has one, on Normal a
+/// big one and one whose result goes out, and on Thorough every one.
 fn wanted(job: &Job) -> bool {
     let Some(look) = &job.look else { return false };
     let steps = job.steps.iter().filter(|s| s.state != StepState::Dropped).count();
-    look.asked.unwrap_or(look.goes_out || steps >= BIG)
+    look.asked.unwrap_or(match look.care {
+        Care::Light => false,
+        Care::Normal => look.goes_out || steps >= BIG,
+        Care::Thorough => steps > 0,
+    })
 }
 
 pub fn far(job: &Job) -> Far {

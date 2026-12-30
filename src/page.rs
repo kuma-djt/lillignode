@@ -2237,7 +2237,7 @@ fn project_named(reader: &Reader, state: &Path, named: &str) -> Option<PathBuf> 
 
 /// What the page's screen of one project sends, and nothing else: `open`
 /// reads it, `save` keeps its name, its instructions and, if sent, its goal,
-/// `team` its team size, and `note` changes the note that says `was` to
+/// `team` its team size, `care` how much care its jobs are done with, and `note` changes the note that says `was` to
 /// `words`, or takes it away when there are none.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -2253,6 +2253,8 @@ struct ProjectPageBody {
     goal: Option<String>,
     #[serde(default)]
     team: Option<usize>,
+    #[serde(default)]
+    care: String,
     #[serde(default)]
     rule: Option<usize>,
     #[serde(default)]
@@ -2294,6 +2296,7 @@ fn take_project(
         )),
         "team" if !can_start => became(Err("This page cannot start agents.".into())),
         "team" => became(crate::projects::set_team_size(state, &folder, sent.team)),
+        "care" => became(crate::projects::set_care(state, &folder, &sent.care)),
         "rule-remove" => became(crate::projects::change_rules(state, &folder, |rules| {
             let had = rules.rules.len();
             rules.rules.retain(|r| Some(r.number) != sent.rule);
@@ -2322,6 +2325,7 @@ fn take_project(
                 "goal": kept.and_then(|k| k.goal.clone()),
                 "instructions": kept.and_then(|k| k.instructions.clone()),
                 "team_size": kept.and_then(|k| k.team_size),
+                "care": kept.map(|k| k.care).unwrap_or_default().slug(),
                 "team_sizes": can_start.then(|| crate::projects::TEAM_SIZES.collect::<Vec<_>>()),
                 "rules": kept.into_iter().flat_map(|k| &k.rules.rules).map(|r| json!({
                     "rule": r.number, "question": r.question, "answer": r.answer, "at": r.at, "used": r.used,
