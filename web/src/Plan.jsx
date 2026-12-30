@@ -2,7 +2,7 @@ import { Fragment, memo, useEffect, useRef, useState } from "react";
 import { Card, plain, useHand } from "./Card.jsx";
 import { land, still } from "./feel.js";
 import { Grip, Tool } from "./Pane.jsx";
-import { checkLine, forYou, needing, toStep } from "./progress.js";
+import { checkLine, forYou, lookAt, needing, toStep } from "./progress.js";
 import { Node, progOf } from "./signs.jsx";
 
 export const line = (words) => plain(words).split("\n")[0].replace(/^(Do|Result): /, "");
@@ -62,6 +62,22 @@ function Known({ job, due, act, busy, can, folder }) {
         <li key={l.words} className={due.some((d) => d.job === job && d.line === i) ? "need" : ""}><label><input type="checkbox" checked={l.holds} disabled={!can || busy} onChange={(e) => act(checkLine({ job, line: i, folder }, e.target.checked))} /><span>{l.words}</span></label><p className="quiet">{who(l)}</p></li>
       ))}</ul>
     </li>
+  );
+}
+// A big job's second look, by an agent that did none of it: who, what it found with what shows it, and what the user
+// can say of it. `job.look.far` is how far it is.
+export function Look({ job, act, busy, can, folder }) {
+  const { far, by, faults, remarks } = job.look, who = by ? by.replace(/ \(.*\)$/, "") : "", say = (action) => () => act(lookAt({ job, folder }, action)), waits = far === "yours" || far === "nobody";
+  const words = { "to-come": "Once the steps are done", nobody: "Every agent here did some of this work. Add one to look at it", with: `${who} is looking`, fixing: `${who} found this, and it is being put right`, yours: `${who} looked again, and it is still wrong`, passed: `${who} found nothing wrong` }[far];
+  const press = (action, name, kind) => can && <button type="button" className={"btn " + kind} disabled={busy} onClick={say(action)}>{name}</button>;
+  if (far === "off") return press("look-on", "Ask for a second look", "qui more") || null;
+  return (
+    <div className={"look" + (waits ? " need" : "")}><h4>Second look</h4>
+      <p className="quiet">{words}</p>
+      {(far === "fixing" || far === "yours") && <ul>{faults.map((f) => <li key={f.what}><details><summary>{f.what}</summary><p className="words">{plain(f.shown)}</p></details></li>)}</ul>}
+      {remarks.length > 0 && far !== "with" && <details><summary>{remarks.length} remark{remarks.length === 1 ? "" : "s"}</summary><ul>{remarks.map((r) => <li key={r}>{r}</li>)}</ul></details>}
+      {far !== "passed" && <div className="acts">{far === "yours" && press("look-more", "Fix it once more", "pri")}{press("look-off", waits || far === "fixing" ? "Take it as it is" : "Skip it", waits ? "sec" : "qui")}</div>}
+    </div>
   );
 }
 // The jobs that are over, folded behind one line.
@@ -177,6 +193,7 @@ export const Plan = memo(({ state, agents, plan, front, hidden, shut, close, bes
                   </div>
                 </li>
                 {s.job && s.job !== (p.steps[i + 1] || {}).job && (s.job.lines || []).length > 0 && <Known job={s.job} due={p.due} act={act} busy={busy} can={can} folder={folder} />}
+                {s.job && s.job !== (p.steps[i + 1] || {}).job && s.job.look && (s.job.state === "open" || s.job.look.far === "passed") && <li className="known"><Look job={s.job} act={act} busy={busy} can={can} folder={folder} /></li>}
                 </Fragment>
               ))}
               <li className="end"><Flag left={left + p.unchecked} /><div>{p.goal && <p className="goal">{line(p.goal)}</p>}<p className="quiet">{left ? `${left} ${left === 1 ? "step" : "steps"} to go` : p.unchecked ? `Every step is done, ${p.unchecked} still to check` : "Every step is done"}</p></div></li>

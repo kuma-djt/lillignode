@@ -264,6 +264,10 @@ select.who option{background:var(--surface-2);color:var(--text)}
 .known ul{margin:0;padding:0;list-style:none}
 .known label,.as-rule{display:flex;align-items:baseline;gap:var(--s2);padding:var(--s2) 0 0;cursor:pointer}
 .known li .quiet{margin:0 0 0 21px}
+.look ul{margin:0;padding:0;list-style:none}
+.look li{margin-top:var(--s1)}
+.look .words{color:var(--muted);white-space:pre-wrap;overflow-wrap:anywhere}
+.look.need>.quiet{color:var(--orange)}
 .known .need span{font-weight:600}
 .known .need .quiet{color:var(--orange)}
 .plan .over ul{margin:var(--s2) 0 0;padding:0;list-style:none}
