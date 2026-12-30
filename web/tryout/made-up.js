@@ -61,8 +61,8 @@ export function madeUp() {
     listed("Add a check that the cart and the receipt agree", "h3", "tests (shop)"),
     listed("Ask the shop's bank how it rounds", null, null, "dropped"),
     listed("Say on the returns page which total a refund uses", "h4", "writer (handbook)"),
-    listed("Run every check once more"),
-    listed("Write down what was changed"),
+    { ...listed("Run every check once more"), pick: { agent: "tests (shop)", work: "checking", because: "It did step 3 too", yours: false, prompt: null, may_rule: false } },
+    { ...listed("Write down what was changed"), pick: { agent: "reader (shop)", work: "writing", because: "The lead judges that Haiku is enough", yours: false, prompt: null, may_rule: false } },
   ];
   let known = [
     { words: "The cart and the receipt agree on 200 made-up orders", yours: false, holds: false, how: null, seen: null, by: null },
@@ -260,7 +260,12 @@ export function madeUp() {
     folder: async () => ({ outcome: "refused", words: "This try-out has no folders to show." }),
     attach: (file) => new Promise((done) => setTimeout(() => done({ outcome: "sent", words: "", path: "~/.lillignode/attached/" + file.name }), 400)),
     about: async (key) => (agents.find((a) => a.key === key).kind_name === "program" ? { skills: null, servers: [] } : { skills: SKILLS, servers: SERVERS, files: [{ group: "Instructions", whose: "this project", path: "~/shop/AGENTS.md", check: "1" }] }),
-    hand: ({ action, id, choice }) => new Promise((done) => setTimeout(() => {
+    hand: ({ action, id, choice, words }) => new Promise((done) => setTimeout(() => {
+      if (action.startsWith("pick")) {
+        const says = action === "pick-answer" ? { state: "done" } : {}, it = list[choice].pick || {};
+        const pick = action === "pick" ? { agent: words || null, work: it.work || "", because: "", yours: true, prompt: words ? null : "Do only this step: " + list[choice].words, may_rule: !!(words && it.work) } : { ...it, may_rule: false, ...(action === "pick-rule" && { because: "Your rule for " + it.work }) };
+        list = list.map((s, i) => (i === choice ? { ...s, ...says, pick } : s)); tell(); return done({ outcome: "sent", words: "" });
+      }
       if (action.startsWith("line-")) { const holds = action === "line-holds"; known = known.map((l, i) => (i === choice ? { ...l, holds, how: holds ? "used it" : "failed", seen: null, by: null } : l)); tell(); return done({ outcome: "sent", words: "" }); }
       const c = cards.find((x) => x.id === id), turn = (part) => { cards = cards.map((x) => (x.id === id ? { ...x, ...part } : x)); };
       const to = agents.find((a) => a.label === (c.to === "you" ? c.from : c.to));
