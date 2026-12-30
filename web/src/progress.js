@@ -144,7 +144,7 @@ export const needing = (plan) => plan.flatMap((p) => p.steps).filter((s) => s.st
 export const toStep = (s, action, words) => ({ action, to: s.folder, id: String(s.job.job), choice: s.nth, ...(words && { words }) });
 // What is done about a job's second look: "look-on", "look-off" or "look-more".
 export const lookAt = ({ job, folder }, action) => ({ action, to: folder, id: String(job.job) });
-// What the user says of a draft: "draft-in", "draft-both" or "draft-drop".
+// What the user says of a draft: "draft-in", "draft-use", "draft-both" or "draft-drop".
 export const onDraft = ({ folder, job }, draft, action) => ({ action, to: folder, id: String(job.job), choice: draft.draft });
 export const isDone = (job) => !job.steps.some((s) => s.state === "open");
 // What a press on a job's line says of it: that it holds, or no longer does.

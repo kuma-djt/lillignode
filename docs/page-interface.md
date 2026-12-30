@@ -478,7 +478,7 @@ Each is a POST of JSON with the page's own Origin and the token named above. An 
 | `pick`, `pick-rule` | who does a step nobody has yet: `to` and `id` as for `job-close`, `choice` its place in the job, from 0, `words` the agent's label, or empty for a tool of the user's own; and that choice kept as a rule |
 | `pick-answer` | what the user's own tool answered, in `words`: the step is done and the lead is given it |
 | `look-on`, `look-off`, `look-more` | a job is to have a second look, is taken without one, or is put right once more after two that found something: `to` and `id` as for `job-close` |
-| `draft-in`, `draft-both`, `draft-drop` | a draft is moved in as it is, its agent puts both changes together, or it is dropped: `to` and `id` as for `job-close`, `choice` the draft's number |
+| `draft-in`, `draft-use`, `draft-both`, `draft-drop` | a draft is moved in, one that had stopped is moved in as it is, its agent puts both changes together, or it is dropped: `to` and `id` as for `job-close`, `choice` the draft's number |
 | `line-holds`, `line-open` | the user's word on a job's line: `to` and `id` as for `job-close`, `choice` the line, from 0 |
 | `rename`, `instructions`, `lead`, `open` | an agent's name, its standing instructions, its crew's lead, and opening finished work |
 | `remove-ask`, `remove`, `stop` | ask what taking an agent out would do, do it, or stop it |

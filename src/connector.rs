@@ -530,10 +530,14 @@ fn by_rule(rule: u64, answer: &str) -> String {
     format!("The person's rule {rule} answers this: {answer}. No card was raised, so go on.")
 }
 
+/// The longest answer read, in bytes. Past it an agent hears nothing, so it is
+/// well above what the longest list of a draft's files takes.
+const ANSWER: u64 = 64 * 1024;
+
 /// The answer left for a proposal, read once and removed.
 fn take_answer(state: &Path, proposal: &str) -> Option<Value> {
     let file = crate::handoff::answer_file(state, proposal);
-    let small = std::fs::metadata(&file).is_ok_and(|m| m.is_file() && m.len() <= 4096);
+    let small = std::fs::metadata(&file).is_ok_and(|m| m.is_file() && m.len() <= ANSWER);
     let read = small.then(|| std::fs::read_to_string(&file).ok()).flatten()?;
     let _ = std::fs::remove_file(&file);
     serde_json::from_str(&read).ok()

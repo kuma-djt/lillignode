@@ -966,6 +966,15 @@ pub struct Engine<B: AgentBackend> {
     instructed: Vec<(AgentKey, crate::agent::AgentId, Option<String>)>,
 }
 
+/// Files as an agent is told them: ten, and how many more.
+fn some(files: &[String]) -> String {
+    let said = files.iter().take(10).cloned().collect::<Vec<_>>().join(", ");
+    match files.len().saturating_sub(10) {
+        0 => said,
+        more => format!("{said} and {more} more"),
+    }
+}
+
 impl<B: AgentBackend> Engine<B> {
     /// The workspace's agents keep the size they have until the face tells
     /// the engine the room (`set_room`).
@@ -4163,7 +4172,11 @@ impl<B: AgentBackend> Engine<B> {
         if let Some(number) = asked["draft"].as_u64() {
             let draft = self
                 .draft(&folder, number as usize)
-                .filter(|d| self.handoff_target(&d.by) == Some(key) || self.ws.is_lead(key))
+                .filter(|d| match self.handoff_target(&d.by) {
+                    Some(owner) => owner == key,
+                    // Its agent is gone, so the lead may.
+                    None => self.ws.is_lead(key),
+                })
                 .cloned()
                 .ok_or(format!("you have no draft {number} that is not in the project yet"))?;
             if draft.state == State::Stopped {
@@ -4197,11 +4210,8 @@ impl<B: AgentBackend> Engine<B> {
                 ));
             }
         }
-        // A dropped draft's files stay where they are, so its number is not used again.
-        let mut number = here().flat_map(|j| &j.drafts).map(|d| d.number).max().unwrap_or(0) + 1;
-        while folder.join(".lillignode/drafts").join(number.to_string()).exists() {
-            number += 1;
-        }
+        let last = here().flat_map(|j| &j.drafts).map(|d| d.number).max().unwrap_or(0);
+        let number = crate::drafts::free_number(&folder, last + 1);
         let draft = Draft {
             number,
             kept: uuid::Uuid::new_v4().simple().to_string(),
@@ -4274,7 +4284,7 @@ impl<B: AgentBackend> Engine<B> {
                 let changed = |d: &&crate::drafts::Draft| files.iter().any(|f| d.files.contains(f));
                 kept.changed_by = since.iter().rev().find(changed).map(|d| d.by.clone());
                 kept.state = State::Stopped;
-                let named = files.join(", ");
+                let named = some(&files);
                 kept.clash = files;
                 Err(format!(
                     "{named} changed in the project since draft {number} was opened, and the two changes could not be put together. Nothing was moved. The person is asked what happens; go on with something else until you hear, and do not write to the project's own file"
@@ -4294,18 +4304,18 @@ impl<B: AgentBackend> Engine<B> {
                 }
                 let mut said = match done.moved.is_empty() {
                     true => format!("Draft {number} held no change, so nothing was moved."),
-                    false => format!("Draft {number} is in the project: {}.", done.moved.join(", ")),
+                    false => format!("Draft {number} is in the project: {}.", some(&done.moved)),
                 };
                 if !done.joined.is_empty() {
                     said.push_str(&format!(
                         " {} had changed there too, and holds both changes now: read it.",
-                        done.joined.join(", ")
+                        some(&done.joined)
                     ));
                 }
                 if !done.gone.is_empty() {
                     said.push_str(&format!(
                         " Not in the draft any more, and left in the project: {}.",
-                        done.gone.join(", ")
+                        some(&done.gone)
                     ));
                 }
                 if combined {
@@ -4368,7 +4378,7 @@ impl<B: AgentBackend> Engine<B> {
         let draft = number.and_then(|n| self.draft(&folder, n)).cloned().ok_or(gone)?;
         let number = draft.number;
         let agent = self.handoff_target(&draft.by).or_else(|| self.ws.lead_of(&folder));
-        let named = draft.clash.join(", ");
+        let named = some(&draft.clash);
         let told = match how {
             "draft-drop" => {
                 for job in self.plans.iter_mut().filter(|j| j.folder == folder) {
@@ -4389,9 +4399,13 @@ impl<B: AgentBackend> Engine<B> {
                 }
                 format!("The person wants both changes to {named}. Read the project's own file, put what changed there into the copy in {}, then call hand_in_draft with draft {number}. The project's version is kept in {kept}.", draft.place())
             }
+            // The person was shown a draft that had not stopped, or one that had.
+            _ if (how == "draft-use") != (draft.state == State::Stopped) => {
+                return Err("that draft has changed since: look at it again".into())
+            }
             _ => {
                 let mut kept = String::new();
-                if draft.state == State::Stopped {
+                if how == "draft-use" {
                     let place = crate::drafts::go_on(&folder, &state, &draft)?;
                     kept = format!(" What it replaced is kept in {place}.");
                 }
@@ -10939,6 +10953,8 @@ mod crew_tests {
         std::fs::write(copy(2), list.replace("seven", "SEVEN")).unwrap();
         assert_eq!(real(), list, "nothing is in the project before it is handed in");
         assert!(hand_in(&mut e, "codex (work)", 1).contains("you have no draft 1"));
+        let lead = hand_in(&mut e, "claude (work)", 2);
+        assert!(lead.contains("you have no draft 2"), "codex is still at work on it: {lead}");
         // Done and checked by its agent, and the job is open while a draft is not in the project.
         for n in [1, 2] {
             finish_step(&mut e, &root, n);
@@ -10981,7 +10997,9 @@ mod crew_tests {
         std::fs::write(work.join("list.txt"), "somebody else's\n").unwrap();
         hand_in(&mut e, "codex (work)", 5);
         assert_eq!(last(&e).changed_by, None, "not through a draft");
-        e.draft_said(&shown, Some(5), "draft-in").unwrap();
+        assert!(e.draft_said(&shown, Some(5), "draft-in").is_err(), "a button from before it stopped");
+        assert_eq!(real(), "somebody else's\n");
+        e.draft_said(&shown, Some(5), "draft-use").unwrap();
         assert_eq!(real(), "mine\n");
         let kept = std::fs::read_to_string(work.join(".lillignode/kept/5/list.txt")).unwrap();
         assert_eq!(kept, "somebody else's\n");
@@ -10997,6 +11015,24 @@ mod crew_tests {
         e.plans[0].lines[0].yours = true;
         e.check_line(&shown, "1", Some(0), true).unwrap();
         assert_eq!(e.plans[0].state(), Finished);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn an_agent_hears_what_became_of_the_longest_draft() {
+        let (mut e, _sent, root) = pair();
+        let steps = serde_json::json!({ "steps": ["The top", "The end"] });
+        calls(&mut e, &root, "claude (work)", "lay_out_steps", steps);
+        let files: Vec<String> = (0..50).map(|n| format!("{}/{n}.txt", "é".repeat(60).repeat(2))).collect();
+        let asked = serde_json::json!({ "files": files, "job": 1 });
+        assert!(calls(&mut e, &root, "claude (work)", "open_draft", asked).contains("Draft 1 is open"));
+        for f in &files {
+            let made = root.join("work").join(".lillignode/drafts/1").join(f);
+            std::fs::create_dir_all(made.parent().unwrap()).unwrap();
+            std::fs::write(made, "x").unwrap();
+        }
+        let said = calls(&mut e, &root, "claude (work)", "hand_in_draft", serde_json::json!({ "draft": 1 }));
+        assert!(said.contains("Draft 1 is in the project") && said.contains("and 40 more"), "{said}");
         let _ = std::fs::remove_dir_all(root);
     }
 

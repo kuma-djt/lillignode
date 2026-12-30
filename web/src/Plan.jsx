@@ -90,7 +90,7 @@ export function Draft({ job, draft: d, done, act, busy, can, folder }) {
     <div className={"look" + (waits ? " need" : "")} data-draft={d.draft}><h4>Draft of {files}</h4>
       <p className="quiet">{d.state === "stopped" ? `${who} changed ${d.clash.join(", ")}, and so did ${d.changed_by === d.by ? "another of its drafts" : d.changed_by ? named(d.changed_by) : "something outside a draft"}. Nothing was moved in`
         : d.state === "joining" ? `${who} is putting both changes together` : done ? `${who} has not moved it in` : `${who} is working on it`}</p>
-      {can && <div className="acts">{d.state === "stopped" ? <>{press("draft-both", "Keep both changes", "pri")}{press("draft-in", "Use the draft", "sec")}{press("draft-drop", "Keep the project's", "sec")}</>
+      {can && <div className="acts">{d.state === "stopped" ? <>{press("draft-both", "Keep both changes", "pri")}{press("draft-use", "Use the draft", "sec")}{press("draft-drop", "Keep the project's", "sec")}</>
         : <>{waits && press("draft-in", "Move it in", "pri")}{press("draft-drop", "Drop it", "qui")}</>}</div>}
     </div>
   );
