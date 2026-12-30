@@ -167,9 +167,10 @@ export function madeUp() {
   };
   const setups = [{ name: "Review crew", shown: "made up", lead: "lead", first_message: false, agents: [["lead (site)", "claude --model opus", "opus"], ["second-look (site)", "codex", null, "lead", "Read each change once more. Say what could go wrong."]].map(([label, runs, model, of, told]) => ({ label, runs, model, helper_of: of || null, instructions: told || null, folder: "site", folder_path: "~/projects/site" })) }];
   // What the user gave each project, and the files in it: a made-up one keeps the names of those added, never a file.
-  const pages = new Map(), page = (folder) => pages.get(folder) || pages.set(folder, { name: null, instructions: null, goal: folder.endsWith("/shop") ? "The cart and the receipt show the same total." : null, team_size: null, team_sizes: [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], notes: folder.endsWith("/shop") ? [{ words: "Prices are kept in cents, never as a fraction.", from: "reader (shop)", at: "2026-12-30 14:05 UTC", job: 1 }, { words: "The bank's test account resets every night.", from: "checkout (shop)", at: "2026-12-30 14:20 UTC", job: 1 }] : [], rules: folder.endsWith("/shop") ? [{ rule: 1, question: "Round before or after adding?", answer: "After", at: ago(300), used: 1, idle: false, uses: [{ by: "tests (shop)", at: ago(10), on: "job 1" }] }] : [], notes_problem: null, files: [{ name: "src", is_folder: true }, { name: "README.md", is_folder: false }], more: 0, problem: null }).get(folder);
+  const pages = new Map(), page = (folder) => pages.get(folder) || pages.set(folder, { name: null, instructions: null, goal: folder.endsWith("/shop") ? "The cart and the receipt show the same total." : null, care: "normal", team_size: null, team_sizes: [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], notes: folder.endsWith("/shop") ? [{ words: "Prices are kept in cents, never as a fraction.", from: "reader (shop)", at: "2026-12-30 14:05 UTC", job: 1 }, { words: "The bank's test account resets every night.", from: "checkout (shop)", at: "2026-12-30 14:20 UTC", job: 1 }] : [], rules: folder.endsWith("/shop") ? [{ rule: 1, question: "Round before or after adding?", answer: "After", at: ago(300), used: 1, idle: false, uses: [{ by: "tests (shop)", at: ago(10), on: "job 1" }] }] : [], notes_problem: null, files: [{ name: "src", is_folder: true }, { name: "README.md", is_folder: false }], more: 0, problem: null }).get(folder);
   const projectPage = async (folder) => ({ ...page(folder) });
   const describe = async (folder, name, instructions, goal) => { Object.assign(page(folder), { name: name || null, instructions: instructions || null, ...(goal !== undefined && { goal: goal || null }) }); return { outcome: "sent", words: "Saved." }; };
+  const care = async (folder, how) => { page(folder).care = how; return { outcome: "sent", words: "Saved." }; };
   const team = async (folder, size) => { page(folder).team_size = size; return { outcome: "sent", words: "Saved." }; };
   const note = async (folder, was, words) => { const p = page(folder); p.notes = p.notes.flatMap((n) => (n.words !== was ? [n] : words ? [{ ...n, words, from: "you" }] : [])); return { outcome: "sent", words: "Saved." }; };
   const dropRule = async (folder, rule) => { const p = page(folder); p.rules = p.rules.filter((r) => r.rule !== rule); return { outcome: "sent", words: "Saved." }; };
@@ -249,7 +250,7 @@ export function madeUp() {
     get: () => now,
     subscribe: (r) => { readers.add(r); return () => readers.delete(r); },
     show: (keys) => { shown = keys; tell(); },
-    teams, start, setup, skillDo, mod, seat, projectPage, describe, team, note, dropRule, addFile,
+    teams, start, setup, skillDo, mod, seat, projectPage, describe, care, team, note, dropRule, addFile,
     guide: async () => ({ problem: "This try-out has no guides." }),
     feeds: async () => ({ problem: "This try-out has no feeds." }),
     mods: async () => ({ mods, box: "none", folder: "~/.lillignode/mods", problem: null }),
