@@ -80,6 +80,26 @@ pub struct Step {
     pub handed: Vec<Handed>,
     /// The card of the lead's own record that names this step.
     pub record: Option<String>,
+    /// Who is to do it, and why (see `picks`).
+    #[serde(default)]
+    pub pick: Option<Pick>,
+}
+
+/// Who is to do a step.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Pick {
+    /// The agent's label. None: the person, with a tool of their own.
+    pub agent: Option<String>,
+    /// The kind of work it is, in a few words of the lead's.
+    pub work: String,
+    /// Why this agent, in Lillignode's words. Empty when the person chose.
+    pub because: String,
+    /// The person chose it.
+    #[serde(default)]
+    pub yours: bool,
+    /// What to give a tool of the person's own.
+    #[serde(default)]
+    pub prompt: Option<String>,
 }
 
 /// How a line was checked. Said by whoever checked it, never guessed.
@@ -392,6 +412,9 @@ pub fn told(jobs: &[Job], folder: &Path, over: bool) -> Vec<String> {
             let state = match s.state {
                 StepState::Done => ", done".to_string(),
                 _ if !with.is_empty() => format!(", open, with {}", with.join(" and ")),
+                _ if s.pick.is_some() => {
+                    format!(", open, {}", s.pick.as_ref().map(Pick::told).unwrap_or_default())
+                }
                 _ => ", open".to_string(),
             };
             let number = s.number.map_or("-".to_string(), |n| format!("{n}."));
@@ -455,7 +478,7 @@ pub fn checked(steps: &Value) -> Result<Vec<String>, String> {
 }
 
 /// One line of at most `most` characters, trimmed, or what to fix.
-fn one_line(words: &Value, most: usize, what: &str) -> Result<String, String> {
+pub(crate) fn one_line(words: &Value, most: usize, what: &str) -> Result<String, String> {
     let words = words.as_str().map(str::trim).filter(|w| !w.is_empty()).ok_or(format!("{what} is empty"))?;
     if words.chars().count() > most || words.chars().any(|c| c.is_control() || crate::handoff::hidden(c)) {
         return Err(format!("{what} is one line of at most {most} characters, with no hidden ones"));

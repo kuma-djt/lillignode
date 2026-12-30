@@ -34,6 +34,7 @@ pub mod notes;
 pub mod page;
 pub mod phone_door;
 pub mod phone_setup;
+pub mod picks;
 pub mod private;
 pub mod projects;
 pub mod question;

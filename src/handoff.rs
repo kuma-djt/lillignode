@@ -393,8 +393,11 @@ pub const MOST_TO_START: usize = 6;
 pub fn checked_extra(extra: &Value) -> Result<Value, String> {
     if !extra["steps"].is_null() {
         crate::steps::checked_lines(&extra["known_by"])?;
+        let steps = crate::steps::checked(&extra["steps"])?;
+        crate::picks::checked(&extra["picks"], steps.len())?;
         return Ok(json!({
-            "steps": crate::steps::checked(&extra["steps"])?,
+            "steps": steps,
+            "picks": extra["picks"].as_array().map(|_| extra["picks"].clone()),
             "job": crate::steps::checked_job(&extra["job"])?,
             "title": crate::steps::checked_title(&extra["title"])?,
             "known_by": extra["known_by"].as_array().map(|_| extra["known_by"].clone()),

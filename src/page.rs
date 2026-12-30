@@ -2618,6 +2618,9 @@ fn plan_json(p: &crate::steps::Job) -> Value {
             "state": s.state.slug(),
             "handed": s.handed.iter().map(|h| json!({ "card": h.card, "to": h.to, "done": h.done, "record": h.record })).collect::<Vec<_>>(),
             "record": s.record,
+            "pick": s.pick.as_ref().map(|k| json!({
+                "agent": k.agent, "work": k.work, "because": k.because, "yours": k.yours, "prompt": k.prompt, "may_rule": k.yours && k.may_rule(),
+            })),
         })).collect::<Vec<_>>(),
         "lines": p.lines.iter().map(|l| json!({
             "words": l.words,

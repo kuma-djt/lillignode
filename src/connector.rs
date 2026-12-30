@@ -100,10 +100,17 @@ fn tools() -> Value {
             "line": { "type": "string", "description": "One line of at most 120 characters." },
             "check": { "type": "string", "enum": ["agent", "person"], "description": "agent where an agent can check it; person where only the person can, such as whether it looks right to them." }
         }, "required": ["line", "check"], "additionalProperties": false } });
+    let picks = json!({ "type": "array", "description": "Who does each step: an agent list_crew names, yourself too. Lillignode checks that each reason is so and shows it to the person, who may choose another; do not wait for them. Take the lightest model that can do the step.", "items": { "type": "object", "properties": {
+            "step": { "type": "integer" },
+            "agent": { "type": "string" },
+            "work": { "type": "string", "description": "The kind of work, in a word or two that you use each time, such as writing, checking or looking things up." },
+            "why": { "type": "string", "enum": crate::picks::Why::SAID.map(|(w, _)| w), "description": "another maker: it runs another program than the agent whose step it checks. knows this part: it did or does the step this one goes on from. free now: it has nothing to do; of yourself, that you do the step. lighter model is enough: your own judgment, and shown as that." },
+            "of": { "type": "integer", "description": "The step before it that it checks, or goes on from." }
+        }, "required": ["step", "agent", "work", "why"], "additionalProperties": false } });
     json!([
         {
             "name": "list_crew",
-            "description": "The agents in this Lillignode crew: name, kind, status as each one's own program reported it (or Unknown, with why), the lead, and how many cards wait for the person. Read only.",
+            "description": "The agents in this Lillignode crew: name, kind, status as each one's own program reported it (or Unknown, with why), its model and how much of its plan is left where that is known, the lead, and how many cards wait for the person. Read only.",
             "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false }
         },
         {
@@ -176,14 +183,15 @@ fn tools() -> Value {
         },
         {
             "name": "lay_out_steps",
-            "description": "For the lead only: list the steps of a job, in order, before you begin. The person sees them as the plan, crossed off as they are finished. The list sends nothing, starts nothing and waits for nobody. Something new the person asks for is a new job: leave job out, and the other jobs stay as they are. To change a job, send its whole list again with its number as job, and the finished steps worded as they were.",
+            "description": "For the lead only: list the steps of a job, in order, before you begin. The person sees them as the plan, crossed off as they are finished. The list sends nothing, starts nothing and waits for nobody. Something new the person asks for is a new job: leave job out, and the other jobs stay as they are; finish one job before the next unless they do not touch the same things. To change a job, send its whole list again with its number as job, and the finished steps worded as they were.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
                     "steps": { "type": "array", "items": { "type": "string" }, "description": "2 to 12 steps, each one line of at most 120 characters. They are numbered from 1 in this order." },
                     "title": { "type": "string", "description": "What the job is, in a few words of the person's. At most 80 characters." },
                     "job": { "type": "integer", "description": "The number of the job to change. Leave it out for a new job." },
-                    "known_by": known_by
+                    "known_by": known_by,
+                    "picks": picks
                 },
                 "required": ["steps"],
                 "additionalProperties": false
@@ -244,7 +252,7 @@ fn list_crew(state: &Path, seat: Option<&str>, now: SystemTime) -> Result<String
     for a in agents {
         let me = seat.is_some_and(|s| a["label"].as_str() == Some(s));
         lines.push(format!(
-            "- {}{}{}{}: {} ({}){}",
+            "- {}{}{}{}: {} ({}){}{}{}",
             safe(a["label"].as_str().unwrap_or("?")),
             if a["lead"] == true { ", the lead" } else { "" },
             a["helper_of"].as_str().map(|p| format!(", a helper of {}", safe(p))).unwrap_or_default(),
@@ -255,7 +263,9 @@ fn list_crew(state: &Path, seat: Option<&str>, now: SystemTime) -> Result<String
                 .as_u64()
                 .and_then(|at| unix(now).checked_sub(at))
                 .map(|s| format!(", for {s} s"))
-                .unwrap_or_default()
+                .unwrap_or_default(),
+            a["model"].as_str().map(|m| format!(", on {}", safe(m))).unwrap_or_default(),
+            a["plan_left"].as_str().map(|p| format!(", {}", safe(p))).unwrap_or_default(),
         ));
     }
     let waiting = crew["cards_waiting"].as_u64().unwrap_or(0);
@@ -300,6 +310,23 @@ fn which_job(state: &Path, crew: &Value, seat: Option<&str>, named: &Value) -> R
         ));
     }
     Ok(())
+}
+
+/// A step the person chose an agent for goes to that one: said at once to a
+/// lead that gives it to another, or, with nobody named in `to`, did it itself.
+fn chosen_for(state: &Path, crew: &Value, seat: Option<&str>, named: &Value, to: &str) -> Result<(), String> {
+    let (Some((me, mine)), Some(number)) = (own_project(crew, seat), named["step"].as_u64()) else {
+        return Ok(());
+    };
+    let mut jobs = crate::steps::read(state);
+    let job = crate::steps::checked_job(&named["job"])?;
+    let step = crate::steps::meant(&mut jobs, &folder_of(me), job).and_then(|j| j.numbered(number as usize));
+    let to = if to.is_empty() { me["label"].as_str().unwrap_or_default() } else { to };
+    let open: Vec<&str> = mine.iter().filter_map(|a| a["label"].as_str()).collect();
+    match step.and_then(|s| crate::picks::against(s, to, &open)) {
+        Some(why) => Err(format!("{why}; nothing was sent")),
+        None => Ok(()),
+    }
 }
 
 /// Finished work can only say of lines its job has, and not of one that only
@@ -462,6 +489,7 @@ fn propose_hand_off(
         }
     }
     which_job(state, &crew, seat, args)?;
+    chosen_for(state, &crew, seat, args, to)?;
     let extra = match &args["step"] {
         Value::Null => None,
         step => Some(crate::handoff::checked_extra(&json!({ "step": step, "job": args["job"] }))?),
@@ -510,6 +538,7 @@ fn raise_card(
     let crew = crew_on(state, now)?;
     which_job(state, &crew, seat, &args["finished"])?;
     lines_named(state, &crew, seat, &args["finished"])?;
+    chosen_for(state, &crew, seat, &args["finished"], "")?;
     let kind = args["kind"].as_str().unwrap_or("");
     let label = match kind {
         "decision" => "Decision",
@@ -628,7 +657,7 @@ fn lay_out_steps(
         return Err("Lillignode cannot tell that this list is yours, so the plan was not changed".into());
     }
     let extra = crate::handoff::checked_extra(
-        &json!({ "steps": args["steps"], "job": args["job"], "title": args["title"], "known_by": args["known_by"] }),
+        &json!({ "steps": args["steps"], "job": args["job"], "title": args["title"], "known_by": args["known_by"], "picks": args["picks"] }),
     )?;
     let file = crate::handoff::propose_with(state, TO_YOU, seat, key, "Steps", Some(&extra))?;
     let became = heard(state, &file)?.unwrap_or_else(|| {
@@ -794,6 +823,8 @@ pub struct Talking {
     pub seats: Vec<(String, Option<String>, Option<String>)>,
     /// Each seat's folder in full.
     pub folders: Vec<PathBuf>,
+    /// Each seat's model, and what is left of its plan in words.
+    pub plans: Vec<(Option<String>, String)>,
     pub goals: std::collections::BTreeMap<String, String>,
 }
 
@@ -822,6 +853,9 @@ pub fn crew_text_with(
                 a["folder"] = json!(talk.and_then(|t| t.folders.get(i)));
                 if let Some(does) = does {
                     a["does"] = json!(does);
+                }
+                if let Some((model, left)) = talk.and_then(|t| t.plans.get(i)) {
+                    (a["model"], a["plan_left"]) = (json!(model), json!(left));
                 }
             }
             a
@@ -1439,6 +1473,7 @@ mod tests {
                 .into_iter()
                 .collect(),
             folders: vec!["/p/shop".into(), "/p/shop".into(), "/p/shop".into(), "/p/blog".into()],
+            plans: vec![(Some("Opus".into()), "62% of its plan left".into())],
         };
         std::fs::write(s.join(CREW_FILE), crew_text_with(&seats, 0, true, Some(&talk))).unwrap();
         let init = answer(&s, Some("tests (shop)"), None, &json!({ "jsonrpc": "2.0", "id": 0, "method": "initialize", "params": { "protocolVersion": "2025-06-18" } }), SystemTime::now()).unwrap();

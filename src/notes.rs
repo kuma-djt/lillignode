@@ -35,11 +35,20 @@ pub struct Note {
     pub job: Option<usize>,
 }
 
+/// A moment to the minute: `2026-12-30 14:05 UTC`.
+fn utc_minute(at: SystemTime) -> String {
+    let at = crate::lead_gnomes::utc_text(at);
+    format!("{} {} UTC", &at[..10], &at[11..16])
+}
+
+/// The same, of seconds since 1970.
+pub fn minute(at: u64) -> String {
+    utc_minute(std::time::UNIX_EPOCH + std::time::Duration::from_secs(at))
+}
+
 impl Note {
     pub fn new(words: String, from: &str, job: Option<usize>, now: SystemTime) -> Self {
-        let at = crate::lead_gnomes::utc_text(now);
-        let at = format!("{} {} UTC", &at[..10], &at[11..16]);
-        Self { words, from: Some(from.to_string()), at: Some(at), job }
+        Self { words, from: Some(from.to_string()), at: Some(utc_minute(now)), job }
     }
 
     /// Its line in the file.

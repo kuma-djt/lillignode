@@ -111,6 +111,11 @@ pub struct AgentCopy {
 }
 
 impl AgentCopy {
+    /// The model it runs, as people read it.
+    pub fn model_shown(&self) -> Option<String> {
+        self.model_name.clone().or_else(|| self.model.as_ref().map(|(m, _)| m.clone()))
+    }
+
     pub fn is_running(&self) -> bool {
         self.program == Status::Running
     }

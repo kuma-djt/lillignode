@@ -1201,6 +1201,14 @@ impl<B: AgentBackend> App<B> {
                 self.engine.crew_hold(handed.to.trim(), handed.action == "crew-pause")
             }
             "job-close" => self.engine.close_job(handed.to.trim(), &handed.id),
+            "pick" => {
+                let agent = Some(handed.words.trim()).filter(|a| !a.is_empty());
+                self.engine.pick_step(handed.to.trim(), &handed.id, handed.choice, agent)
+            }
+            "pick-rule" => self.engine.pick_as_rule(handed.to.trim(), &handed.id, handed.choice),
+            "pick-answer" => {
+                self.engine.step_answer(handed.to.trim(), &handed.id, handed.choice, &handed.words)
+            }
             "line-holds" | "line-open" => {
                 let holds = handed.action == "line-holds";
                 self.engine.check_line(handed.to.trim(), &handed.id, handed.choice, holds)
