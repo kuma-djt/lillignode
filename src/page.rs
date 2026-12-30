@@ -2635,6 +2635,9 @@ fn plan_json(p: &crate::steps::Job) -> Value {
             "by": l.check.as_ref().and_then(|c| c.by.clone()),
         })).collect::<Vec<_>>(),
         "look": look_json(p),
+        "drafts": p.drafts.iter().filter(|d| d.waits()).map(|d| json!({
+            "draft": d.number, "by": d.by, "files": d.files, "state": d.state, "clash": d.clash, "changed_by": d.changed_by,
+        })).collect::<Vec<_>>(),
     })
 }
 

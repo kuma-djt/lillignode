@@ -223,6 +223,9 @@ pub struct Job {
     /// Its second look. None for a job listed before there were any.
     #[serde(default)]
     pub look: Option<crate::second_look::Look>,
+    /// The drafts its agents work on, and the last ones moved in.
+    #[serde(default)]
+    pub drafts: Vec<crate::drafts::Draft>,
 }
 
 impl Job {
@@ -237,6 +240,7 @@ impl Job {
             steps: Vec::new(),
             lines: Vec::new(),
             look: Some(Default::default()),
+            drafts: Vec::new(),
         }
     }
 
@@ -307,7 +311,10 @@ impl Job {
             JobState::Open
         } else if self.closed {
             JobState::Closed
-        } else if self.unchecked().next().is_some() || !crate::second_look::far(self).over() {
+        } else if self.drafts.iter().any(crate::drafts::Draft::waits)
+            || self.unchecked().next().is_some()
+            || !crate::second_look::far(self).over()
+        {
             JobState::Open
         } else {
             JobState::Finished
@@ -441,6 +448,7 @@ pub fn told(jobs: &[Job], folder: &Path, over: bool) -> Vec<String> {
             };
             lines.push(format!("line {}. {} ({who}), {state}", i + 1, l.words));
         }
+        lines.extend(j.drafts.iter().filter(|d| d.waits()).map(crate::drafts::Draft::told));
         if let Some(look) = crate::second_look::line(j) {
             lines.push(format!("Its second look: {look}."));
         }

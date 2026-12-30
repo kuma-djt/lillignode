@@ -1212,6 +1212,9 @@ impl<B: AgentBackend> App<B> {
             "look-on" | "look-off" | "look-more" => {
                 self.engine.look_at_job(handed.to.trim(), &handed.id, &handed.action)
             }
+            "draft-in" | "draft-both" | "draft-drop" => {
+                self.engine.draft_said(handed.to.trim(), handed.choice, &handed.action)
+            }
             "line-holds" | "line-open" => {
                 let holds = handed.action == "line-holds";
                 self.engine.check_line(handed.to.trim(), &handed.id, handed.choice, holds)

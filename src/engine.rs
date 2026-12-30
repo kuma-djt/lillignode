@@ -3226,7 +3226,7 @@ impl<B: AgentBackend> Engine<B> {
                 // Its connector waits a moment to hear what became of these.
                 let waits = found.as_ref().ok().and_then(|c| {
                     let x = c.extra.as_ref()?;
-                    let kept = ["steps", "note", "look", "start"].iter().any(|k| !x[*k].is_null())
+                    let kept = ["steps", "note", "look", "draft", "start"].iter().any(|k| !x[*k].is_null())
                         || (x["options"].is_array() && x["wait"] != true);
                     c.proposal.clone().filter(|_| kept)
                 });
@@ -3286,6 +3286,7 @@ impl<B: AgentBackend> Engine<B> {
                         self.note_step(step, &card);
                     }
                     self.take_checks(&card, now);
+                    self.ask_for_draft(&card);
                     Ok((id, to, from))
                 });
                 if let (Some(proposal), Some(answer), Ok(_)) = (&waits_long, &ruled, &added) {
@@ -3456,6 +3457,8 @@ impl<B: AgentBackend> Engine<B> {
             Some(self.take_steps(card, now))
         } else if extra["note"].is_string() {
             Some(self.take_note(card, now))
+        } else if extra["draft"].is_object() {
+            Some(self.take_draft(card, now))
         } else if extra["look"].is_object() {
             Some(self.take_look(card, now))
         } else if extra["start"].is_array() {
@@ -3879,8 +3882,21 @@ impl<B: AgentBackend> Engine<B> {
             .filter(|j| j.state() == crate::steps::JobState::Open)
             .ok_or("that job is not open any more")?;
         job.close();
-        let line =
+        let mut line =
             format!("The person closed {} in this project's plan; its open steps are dropped.", job.called());
+        let (waited, moved) = std::mem::take(&mut job.drafts).into_iter().partition(|d| d.waits());
+        job.drafts = moved;
+        let waited: Vec<crate::drafts::Draft> = waited;
+        for d in &waited {
+            line.push_str(&format!(
+                " Draft {} is not moved in; its files are still in {}.",
+                d.number,
+                d.place()
+            ));
+            if let Some(state) = self.handoffs.as_ref().map(|(_, state)| state) {
+                crate::drafts::clear(&folder, state, d, false);
+            }
+        }
         if let Some(lead) = self.ws.lead_of(&folder) {
             self.crew_note(lead.number(), &line);
         }
@@ -4127,6 +4143,267 @@ impl<B: AgentBackend> Engine<B> {
             format!("[From Lillignode, for the person] {line}"),
             std::time::Instant::now(),
         ));
+    }
+
+    /// Opens a draft for an agent of a project, or moves in the one it hands in.
+    fn take_draft(&mut self, card: &crate::handoff::Card, now: SystemTime) -> Result<String, String> {
+        use crate::drafts::{Draft, State};
+        let from = card.from.as_deref().unwrap_or("an agent it does not name");
+        let agent = self
+            .handoff_target(from)
+            .filter(|_| self.ws.seat_tied(from, card.seat_key.as_deref()))
+            .and_then(|k| self.ws.by_key(k));
+        let (Some(e), Some(state)) = (agent, self.state_folder()) else {
+            return Err(format!(
+                "a draft for {from} was refused: Lillignode cannot tell that it is that agent"
+            ));
+        };
+        let (key, label, folder) = (e.key(), e.label(), e.saved.folder.clone());
+        let asked = card.extra.as_ref().map(|x| x["draft"].clone()).unwrap_or_default();
+        if let Some(number) = asked["draft"].as_u64() {
+            let draft = self
+                .draft(&folder, number as usize)
+                .filter(|d| self.handoff_target(&d.by) == Some(key) || self.ws.is_lead(key))
+                .cloned()
+                .ok_or(format!("you have no draft {number} that is not in the project yet"))?;
+            if draft.state == State::Stopped {
+                return Err(format!("draft {number} waits for the person to say what happens to it"));
+            }
+            let left = crate::drafts::not_joined(&folder, &state, &draft);
+            if draft.state == State::Joining && !left.is_empty() {
+                return Err(format!(
+                    "{} in draft {number} is as it was when it stopped: put what the project's own file says into it first",
+                    left.join(", ")
+                ));
+            }
+            return self.move_in(&folder, number as usize, now);
+        }
+        let files = crate::drafts::checked(&asked["files"])?;
+        let job = crate::steps::checked_job(&asked["job"])?.or_else(|| self.job_of_agent(e));
+        let open = |j: &&crate::steps::Job| j.folder == folder && !j.closed && Some(j.job) == job;
+        if !self.plans.iter().any(|j| open(&j)) {
+            return Err(
+                "a draft is for a job in the plan: say which, as job. The lead lists one with lay_out_steps"
+                    .into(),
+            );
+        }
+        let here = || self.plans.iter().filter(|j| j.folder == folder);
+        for file in files.iter().filter(|f| !crate::drafts::shared(&folder, f)) {
+            if let Some((j, d)) = here().find_map(|j| j.drafts.iter().find(|d| d.holds(file)).map(|d| (j, d)))
+            {
+                return Err(format!(
+                    "{file} is in draft {} by {}, for {}, and two changes to it could not be put together. No draft was opened: do another part first, or ask {} to hand it in",
+                    d.number, d.by, j.called(), d.by
+                ));
+            }
+        }
+        // A dropped draft's files stay where they are, so its number is not used again.
+        let mut number = here().flat_map(|j| &j.drafts).map(|d| d.number).max().unwrap_or(0) + 1;
+        while folder.join(".lillignode/drafts").join(number.to_string()).exists() {
+            number += 1;
+        }
+        let draft = Draft {
+            number,
+            kept: uuid::Uuid::new_v4().simple().to_string(),
+            by: label,
+            files,
+            at: crate::steps::millis(now),
+            moved_at: None,
+            state: State::Open,
+            clash: Vec::new(),
+            changed_by: None,
+        };
+        if let Err(why) = crate::drafts::open(&folder, &state, &draft) {
+            crate::drafts::clear(&folder, &state, &draft, true);
+            return Err(format!("{why}. No draft was opened"));
+        }
+        let place = folder.join(draft.place());
+        if let Some(job) = self.plans.iter_mut().find(|j| j.folder == folder && Some(j.job) == job) {
+            job.drafts.push(draft);
+        }
+        self.keep_plans(&state);
+        Ok(format!(
+            "Draft {number} is open in {}, with a copy of each file that is there already. Change those and leave the project's own files alone; make a new file there under the path it is to have. When it is done, call hand_in_draft with draft {number}.",
+            crate::agent_settings::shown_path(&place)
+        ))
+    }
+
+    /// A project's draft by its number, unless it is moved in.
+    fn draft(&self, folder: &std::path::Path, number: usize) -> Option<&crate::drafts::Draft> {
+        let here = self.plans.iter().filter(|j| j.folder == folder);
+        here.flat_map(|j| &j.drafts).find(|d| d.number == number && d.waits())
+    }
+
+    /// Moves a draft in, or has it wait for the person where the project's
+    /// files changed meanwhile. What became of it, for its agent.
+    fn move_in(
+        &mut self,
+        folder: &std::path::Path,
+        number: usize,
+        now: SystemTime,
+    ) -> Result<String, String> {
+        use crate::drafts::{Not, State};
+        let state = self.state_folder().ok_or("Lillignode keeps nothing here, so there are no drafts")?;
+        let draft = self.draft(folder, number).cloned().ok_or("that draft is not there any more")?;
+        // The drafts moved in since this one was opened.
+        let since: Vec<crate::drafts::Draft> = self
+            .plans
+            .iter()
+            .filter(|j| j.folder == folder)
+            .flat_map(|j| &j.drafts)
+            .filter(|d| d.moved_at.is_some_and(|at| at >= draft.at))
+            .cloned()
+            .collect();
+        let done = crate::drafts::hand_in(folder, &state, &draft);
+        let at = crate::steps::millis(now);
+        let Some(job) = self
+            .plans
+            .iter_mut()
+            .find(|j| j.folder == folder && j.drafts.iter().any(|d| d.number == number && d.waits()))
+        else {
+            return Err("that draft is not there any more".into());
+        };
+        let mut again = Vec::new();
+        let kept = match job.drafts.iter_mut().find(|d| d.number == number) {
+            Some(kept) => kept,
+            None => return Err("that draft is not there any more".into()),
+        };
+        let said = match done {
+            Err(Not::Failed(why)) => Err(why),
+            Err(Not::Clash(files)) => {
+                let changed = |d: &&crate::drafts::Draft| files.iter().any(|f| d.files.contains(f));
+                kept.changed_by = since.iter().rev().find(changed).map(|d| d.by.clone());
+                kept.state = State::Stopped;
+                let named = files.join(", ");
+                kept.clash = files;
+                Err(format!(
+                    "{named} changed in the project since draft {number} was opened, and the two changes could not be put together. Nothing was moved. The person is asked what happens; go on with something else until you hear, and do not write to the project's own file"
+                ))
+            }
+            Ok(done) => {
+                kept.state = State::Moved;
+                kept.moved_at = Some(at);
+                kept.files.extend(done.moved.iter().filter(|f| !draft.files.contains(f)).cloned());
+                // What was checked before the project held both is checked again.
+                let combined = !since.is_empty() || !done.joined.is_empty() || !draft.clash.is_empty();
+                if combined {
+                    for (i, line) in job.lines.iter_mut().enumerate().filter(|(_, l)| !l.yours) {
+                        line.check = None;
+                        again.push(format!("line {}, {}", i + 1, line.words));
+                    }
+                }
+                let mut said = match done.moved.is_empty() {
+                    true => format!("Draft {number} held no change, so nothing was moved."),
+                    false => format!("Draft {number} is in the project: {}.", done.moved.join(", ")),
+                };
+                if !done.joined.is_empty() {
+                    said.push_str(&format!(
+                        " {} had changed there too, and holds both changes now: read it.",
+                        done.joined.join(", ")
+                    ));
+                }
+                if !done.gone.is_empty() {
+                    said.push_str(&format!(
+                        " Not in the draft any more, and left in the project: {}.",
+                        done.gone.join(", ")
+                    ));
+                }
+                if combined {
+                    said.push_str(" The project changed while you worked, so check what is there now, not what the draft held.");
+                }
+                if !again.is_empty() {
+                    said.push_str(&format!(" To be checked again: {}.", again.join("; ")));
+                }
+                Ok(said)
+            }
+        };
+        // Enough of those moved in are kept to say who changed a file.
+        let moved = job.drafts.iter().filter(|d| !d.waits()).count();
+        if let Some(oldest) = job.drafts.iter().position(|d| !d.waits()).filter(|_| moved > 20) {
+            job.drafts.remove(oldest);
+        }
+        if said.is_ok() {
+            crate::drafts::clear(folder, &state, &draft, true);
+        }
+        self.keep_plans(&state);
+        said
+    }
+
+    /// An agent that says its step is done while its draft is not in the
+    /// project is asked to hand it in.
+    fn ask_for_draft(&mut self, card: &crate::handoff::Card) {
+        if !card.extra.as_ref().is_some_and(|x| x["finished"].is_object()) {
+            return;
+        }
+        let from = card.from.as_deref().filter(|f| self.ws.seat_tied(f, card.seat_key.as_deref()));
+        let Some(key) = from.and_then(|f| self.handoff_target(f)) else { return };
+        let open: Vec<usize> = self
+            .plans
+            .iter()
+            .flat_map(|j| &j.drafts)
+            .filter(|d| {
+                d.waits()
+                    && d.state != crate::drafts::State::Stopped
+                    && self.handoff_target(&d.by) == Some(key)
+            })
+            .map(|d| d.number)
+            .collect();
+        for number in open {
+            self.ask_agent(key, &format!("Draft {number} is not in the project yet. If it is done, call hand_in_draft with draft {number}."));
+        }
+    }
+
+    /// The person says of a draft that it is moved in as it is, that its agent
+    /// puts both changes together, or that it is dropped.
+    pub fn draft_said(
+        &mut self,
+        folder_shown: &str,
+        number: Option<usize>,
+        how: &str,
+    ) -> Result<String, String> {
+        use crate::drafts::State;
+        let folder = self.folder_shown(folder_shown).ok_or("no agent works in that folder")?;
+        let state = self.state_folder().ok_or("Lillignode keeps nothing here, so there are no drafts")?;
+        let gone = "that draft is not there any more";
+        let draft = number.and_then(|n| self.draft(&folder, n)).cloned().ok_or(gone)?;
+        let number = draft.number;
+        let agent = self.handoff_target(&draft.by).or_else(|| self.ws.lead_of(&folder));
+        let named = draft.clash.join(", ");
+        let told = match how {
+            "draft-drop" => {
+                for job in self.plans.iter_mut().filter(|j| j.folder == folder) {
+                    job.drafts.retain(|d| d.number != number || !d.waits());
+                }
+                crate::drafts::clear(&folder, &state, &draft, false);
+                format!("The person dropped draft {number}: nothing of it is moved in. Its files are still in {}.", draft.place())
+            }
+            "draft-both" if draft.state != State::Stopped => {
+                return Err("that draft does not wait for you".into())
+            }
+            "draft-both" => {
+                let kept = crate::drafts::go_on(&folder, &state, &draft)?;
+                for d in self.plans.iter_mut().filter(|j| j.folder == folder).flat_map(|j| &mut j.drafts) {
+                    if d.number == number && d.waits() {
+                        d.state = State::Joining;
+                    }
+                }
+                format!("The person wants both changes to {named}. Read the project's own file, put what changed there into the copy in {}, then call hand_in_draft with draft {number}. The project's version is kept in {kept}.", draft.place())
+            }
+            _ => {
+                let mut kept = String::new();
+                if draft.state == State::Stopped {
+                    let place = crate::drafts::go_on(&folder, &state, &draft)?;
+                    kept = format!(" What it replaced is kept in {place}.");
+                }
+                let said = self.move_in(&folder, number, SystemTime::now())?;
+                format!("The person had draft {number} moved in. {said}{kept}")
+            }
+        };
+        if let Some(agent) = agent {
+            self.ask_agent(agent, &told);
+        }
+        self.keep_plans(&state);
+        Ok("Done.".into())
     }
 
     /// Takes in what a second look found, from the agent that was asked for it and no other.
@@ -10634,6 +10911,117 @@ mod crew_tests {
         set(&mut e, "light");
         assert_eq!(far(&e.plans[1]), Far::With, "a look that has begun is finished");
         assert!(crate::projects::set_care(&root, &work, "careless").is_err());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn two_agents_change_one_file_and_neither_ones_work_is_lost() {
+        use crate::drafts::State;
+        use crate::steps::JobState::{Finished, Open};
+        let (mut e, _sent, root) = pair();
+        let work = root.join("work");
+        let list = "one\ntwo\nthree\nfour\nfive\nsix\nseven\n";
+        let real = || std::fs::read_to_string(work.join("list.txt")).unwrap();
+        let copy = |n: usize| work.join(format!(".lillignode/drafts/{n}/list.txt"));
+        std::fs::create_dir_all(work.join(".git")).unwrap();
+        std::fs::write(work.join("list.txt"), list).unwrap();
+        let steps = serde_json::json!({ "steps": ["The top", "The end"], "known_by": [{ "line": "Seven lines", "check": "agent" }] });
+        calls(&mut e, &root, "claude (work)", "lay_out_steps", steps);
+        let opened = |e: &mut Engine<Fake>, who: &str| {
+            calls(e, &root, who, "open_draft", serde_json::json!({ "files": ["list.txt"], "job": 1 }))
+        };
+        let hand_in = |e: &mut Engine<Fake>, who: &str, n: usize| {
+            calls(e, &root, who, "hand_in_draft", serde_json::json!({ "draft": n }))
+        };
+        assert!(opened(&mut e, "claude (work)").contains("Draft 1 is open"));
+        assert!(opened(&mut e, "codex (work)").contains("Draft 2 is open"));
+        std::fs::write(copy(1), list.replace("one", "ONE")).unwrap();
+        std::fs::write(copy(2), list.replace("seven", "SEVEN")).unwrap();
+        assert_eq!(real(), list, "nothing is in the project before it is handed in");
+        assert!(hand_in(&mut e, "codex (work)", 1).contains("you have no draft 1"));
+        // Done and checked by its agent, and the job is open while a draft is not in the project.
+        for n in [1, 2] {
+            finish_step(&mut e, &root, n);
+        }
+        assert!(e.plans[0].lines[0].holds() && e.plans[0].state() == Open);
+        assert!(hand_in(&mut e, "claude (work)", 1).contains("Draft 1 is in the project: list.txt"));
+        let said = hand_in(&mut e, "codex (work)", 2);
+        assert!(said.contains("holds both changes now") && said.contains("line 1, Seven lines"), "{said}");
+        assert_eq!(real(), list.replace("one", "ONE").replace("seven", "SEVEN"));
+        assert!(!e.plans[0].lines[0].holds() && !copy(2).exists(), "checked again on what holds both");
+
+        // The same line twice: it stops there, and the person has both put together.
+        for who in ["claude (work)", "codex (work)"] {
+            opened(&mut e, who);
+        }
+        std::fs::write(copy(3), real().replace("two", "TWO")).unwrap();
+        std::fs::write(copy(4), real().replace("two", "deux")).unwrap();
+        hand_in(&mut e, "claude (work)", 3);
+        let said = hand_in(&mut e, "codex (work)", 4);
+        assert!(said.contains("Nothing was moved. The person is asked"), "{said}");
+        assert!(real().contains("TWO"));
+        let last = |e: &Engine<Fake>| e.plans[0].drafts.last().unwrap().clone();
+        assert_eq!((last(&e).state, last(&e).changed_by.as_deref()), (State::Stopped, Some("claude (work)")));
+        assert_eq!(
+            crate::steps::read(&root)[0].drafts.last().unwrap().state,
+            State::Stopped,
+            "after a start too"
+        );
+        assert!(hand_in(&mut e, "codex (work)", 4).contains("waits for the person"));
+        let shown = crate::agent_settings::shown_path(&work);
+        e.draft_said(&shown, Some(4), "draft-both").unwrap();
+        assert!(hand_in(&mut e, "codex (work)", 4).contains("is as it was when it stopped"));
+        std::fs::write(copy(4), real().replace("TWO", "TWO deux")).unwrap();
+        assert!(hand_in(&mut e, "codex (work)", 4).contains("is in the project"));
+        assert!(real().contains("TWO deux"));
+
+        // Taken as the draft has it: what it replaced is kept.
+        opened(&mut e, "codex (work)");
+        std::fs::write(copy(5), "mine\n").unwrap();
+        std::fs::write(work.join("list.txt"), "somebody else's\n").unwrap();
+        hand_in(&mut e, "codex (work)", 5);
+        assert_eq!(last(&e).changed_by, None, "not through a draft");
+        e.draft_said(&shown, Some(5), "draft-in").unwrap();
+        assert_eq!(real(), "mine\n");
+        let kept = std::fs::read_to_string(work.join(".lillignode/kept/5/list.txt")).unwrap();
+        assert_eq!(kept, "somebody else's\n");
+
+        // Dropped: the project keeps what it has, and the copies stay.
+        opened(&mut e, "codex (work)");
+        std::fs::write(copy(6), "again\n").unwrap();
+        e.draft_said(&shown, Some(6), "draft-drop").unwrap();
+        assert!(real() == "mine\n" && copy(6).exists());
+        assert!(e.draft_said(&shown, Some(6), "draft-in").is_err());
+        assert!(opened(&mut e, "codex (work)").contains("Draft 7 is open"), "its folder is not used again");
+        hand_in(&mut e, "codex (work)", 7);
+        e.plans[0].lines[0].yours = true;
+        e.check_line(&shown, "1", Some(0), true).unwrap();
+        assert_eq!(e.plans[0].state(), Finished);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn outside_git_one_draft_at_a_time_holds_a_file() {
+        let (mut e, _sent, root) = pair();
+        let work = root.join("work");
+        std::fs::write(work.join("prices.csv"), "4\n").unwrap();
+        let ask = |job: usize| serde_json::json!({ "files": ["Prices.csv"], "job": job });
+        assert!(calls(&mut e, &root, "claude (work)", "open_draft", ask(1)).contains("for a job in the plan"));
+        for title in ["The list", "The poster"] {
+            let steps = serde_json::json!({ "steps": [format!("{title} one"), format!("{title} two")], "title": title });
+            calls(&mut e, &root, "claude (work)", "lay_out_steps", steps);
+        }
+        calls(
+            &mut e,
+            &root,
+            "claude (work)",
+            "open_draft",
+            serde_json::json!({ "files": ["prices.csv"], "job": 1 }),
+        );
+        let said = calls(&mut e, &root, "codex (work)", "open_draft", ask(2));
+        assert!(said.contains("is in draft 1 by claude (work), for job 1"), "{said}");
+        calls(&mut e, &root, "claude (work)", "hand_in_draft", serde_json::json!({ "draft": 1 }));
+        assert!(calls(&mut e, &root, "codex (work)", "open_draft", ask(2)).contains("Draft"));
         let _ = std::fs::remove_dir_all(root);
     }
 

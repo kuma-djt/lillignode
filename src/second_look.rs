@@ -166,6 +166,8 @@ pub fn far(job: &Job) -> Far {
 pub fn due(job: &Job) -> bool {
     !job.closed
         && !job.steps.iter().any(|s| s.state == StepState::Open)
+        // What it is to look at is not in the project yet.
+        && !job.drafts.iter().any(crate::drafts::Draft::waits)
         && matches!(far(job), Far::ToCome | Far::Nobody)
 }
 
