@@ -890,5 +890,37 @@
     "with": "let Some((job, step)) = left.filter(|_| false) else { return };",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib an_agent_that_stops_with_work_left_leaves_a_note_that_says_so"
+  },
+  {
+    "proves": "a reason that another program checks a step is refused where both run the same",
+    "file": "src/picks.rs",
+    "find": "if other.kind == agent.kind {",
+    "with": "if other.kind == agent.kind && who.is_empty() {",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_pick_names_an_agent_that_is_there_and_a_reason_that_is_so"
+  },
+  {
+    "proves": "a rule of the person's gives a step to its agent, whatever the lead picks",
+    "file": "src/picks.rs",
+    "find": "let ruled = rules(&question(&a.work));",
+    "with": "let ruled = rules(&question(&a.work)).filter(|_| false);",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib what_the_person_chose_stands_over_the_lead_and_a_rule_over_its_pick"
+  },
+  {
+    "proves": "an agent the person chose for a step holds the lead from that moment",
+    "file": "src/engine.rs",
+    "find": "        if let Some(state) = self.state_folder() {\n            self.keep_plans(&state);\n        }\n        self.tell_lead(lead, &told);",
+    "with": "        self.tell_lead(lead, &told);",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_step_goes_to_the_agent_the_person_chose_and_a_rule_keeps_it"
+  },
+  {
+    "proves": "the answer of the person's own tool goes back once",
+    "file": "src/engine.rs",
+    "find": "        step.state = crate::steps::StepState::Done;\n        let told",
+    "with": "        let told",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_step_goes_to_the_agent_the_person_chose_and_a_rule_keeps_it"
   }
 ]

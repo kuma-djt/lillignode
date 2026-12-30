@@ -198,6 +198,8 @@ A lead can list its steps before it starts. The page shows them as the plan. The
 | `steps`, `words` | the steps in order, and what each says |
 | `handed`, `card`, `to` | the hand-offs that name the step, and the agent each is for |
 | `done`, `record` | whether that agent has finished it, and the card of the record that says so. On a step, `record` is the lead's own |
+| `pick`, `agent`, `because`, `work` | who is picked for a step, or null: the agent's label, why, and the kind of work. `yours` when the user chose, and then `because` is empty |
+| `prompt`, `may_rule` | what to give a tool of the user's own, when they do the step with one (`agent` is then null), and whether their choice can be kept as a rule |
 | `lines`, `yours`, `holds` | how the user will know the job worked, a line each with its `words`: whether only the user can check it, and whether it holds |
 | `how`, `seen` | how a line was checked (`used it`, `a test passed`, `read it only`, `could not check` or `failed`) and what was seen, with `by` and `at`; null before it is. `by` is null for the user |
 
@@ -462,6 +464,8 @@ Each is a POST of JSON with the page's own Origin and the token named above. An 
 | `approve-all`, `start-one`, `not-now` | answer an ask to start agents |
 | `choose-rule` | answer as `choose` does, and keep the answer as a rule of the project |
 | `job-close` | close a job on the plan: `to` is its project's folder as shown, `id` its number. Its open steps are dropped |
+| `pick`, `pick-rule` | who does a step nobody has yet: `to` and `id` as for `job-close`, `choice` its place in the job, from 0, `words` the agent's label, or empty for a tool of the user's own; and that choice kept as a rule |
+| `pick-answer` | what the user's own tool answered, in `words`: the step is done and the lead is given it |
 | `line-holds`, `line-open` | the user's word on a job's line: `to` and `id` as for `job-close`, `choice` the line, from 0 |
 | `rename`, `instructions`, `lead`, `open` | an agent's name, its standing instructions, its crew's lead, and opening finished work |
 | `remove-ask`, `remove`, `stop` | ask what taking an agent out would do, do it, or stop it |
@@ -681,6 +685,7 @@ The connector gives an agent seven tools over MCP (JSON-RPC, a line at a time, o
 | `add_note`, `note` | one line of at most 300 characters for whoever works in the project next |
 | `lay_out_steps`, `steps`, `title` | the lead's steps for one job, 2 to 12, each one line of at most 120 characters, and what the job is called |
 | `job` | in `lay_out_steps`: the job the list is a newer one for; left out, it is a new job. Beside `step`: which job the step is in |
+| `picks`, `agent`, `work`, `of` | who does each step, the kind of work, why, and the earlier step the reason is about |
 | `known_by`, `line`, `check` | how the user will know the job worked, 1 to 5 lines, each for an `agent` or a `person` to check |
 | `lines`, `how`, `seen` | on finished work: the lines that were checked, by their numbers, how, and what was seen |
 | `rules` | on finished work: the numbers of the user's rules it went by |

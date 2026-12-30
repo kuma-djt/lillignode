@@ -1182,6 +1182,26 @@ const checks = {
     await until(async () => await state() === "finished"); got.over = await state(); await p.context().close();
     return [!got.not && got.quiet && got.open === "open" && /used it\. All 62 times/.test(got.how) && got.left === "open" && got.over === "finished", JSON.stringify(got)];
   },
+  // Each step to come says who is picked for it and why. The user gives one to another agent and keeps that as a rule,
+  // and does one with a tool of their own: its prompt to copy, and its answer, which finishes the step.
+  async picks() {
+    const p = await open(), got = {}; await ready(p); await row(p, "claude").click();
+    const tool = await tools("claude"), here = p.locator('.plan section[aria-label="tide-table-2"]'), step = (words) => here.locator(".step").filter({ hasText: words }), who = (words) => step(words).locator("select.who");
+    const picks = [{ step: 1, agent: "claude", work: "drawing", why: "free now" }, { step: 2, agent: "codex", work: "checking", why: "another maker", of: 1 }];
+    got.false_ = await tool("lay_out_steps", { title: "A poster", steps: ["Draw the poster", "Check the poster"], picks: [picks[0], { ...picks[1], agent: "claude" }] });
+    got.said = await tool("lay_out_steps", { title: "A poster", steps: ["Draw the poster", "Check the poster", "Ask what paper costs"], picks });
+    await who("Check the poster").waitFor(); got.why = await step("Check the poster").locator("p.quiet").first().innerText(); await settled(p); await shot(p, "picks");
+    const choose = (words, one) => who(words).selectOption(one).then(() => until(async () => await who(words).inputValue() === one));
+    await choose("Check the poster", "claude (tide-table-2)"); const always = here.getByRole("button", { name: "Always claude for checking" }); await until(async () => { await always.click({ timeout: 500 }).catch(() => {}); return !await always.count(); });
+    got.kept = await step("Check the poster").locator("p.quiet").first().innerText(); got.refused = await tool("propose_hand_off", { to: "codex", do: "Check the poster", step: 2, job: +/job (\d+)/.exec(got.said)[1] });
+    // The first two are the lead's, which finishes them; then the last is the user's own.
+    await choose("Ask what paper costs", "own"); got.early = await step("Ask what paper costs").locator(".own").count();
+    for (const n of [1, 2]) await tool("raise_card", { kind: "result", title: "Step " + n, words: "Done.", finished: { step: n, job: +/job (\d+)/.exec(got.said)[1], waits: false } });
+    const own = step("Ask what paper costs").locator(".own"); await own.waitFor(); await own.locator("summary").click(); got.prompt = await own.locator(".words").innerText(); await settled(p); await shot(p, "picks-own");
+    await own.getByLabel("What it answered").fill("Four a sheet."); await until(async () => { await own.getByRole("button", { name: "Give it to the lead" }).click({ timeout: 500 }).catch(() => {}); return !await own.count(); });
+    got.told = await until(async () => (await p.locator(".screen pre").first().textContent()).includes("Four a sheet.")); await p.context().close();
+    return [/both run Claude Code/.test(got.false_) && got.why === "It checks what claude did, which is Claude Code" && got.kept === "Your rule for checking" && /the person chose claude/.test(got.refused) && !got.early && /Do only this step: Ask what paper costs/.test(got.prompt) && got.told, JSON.stringify(got)];
+  },
   // An answer kept as a rule, from the card it answers: the same question asked again raises no card, the project's page
   // says where the rule was used, and one that is taken away answers nothing more.
   async rules() {
