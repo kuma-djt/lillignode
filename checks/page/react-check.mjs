@@ -1226,6 +1226,22 @@ const checks = {
     await until(async () => await state() === "finished"); got.over = await state(); await p.context().close();
     return [got.asked && got.open === "open" && /nobody asked you/.test(got.itself) && /nothing that shows it/.test(got.bare) && /1 sent back/.test(got.said) && got.found && got.shown && got.fix && got.again && got.over === "finished", JSON.stringify(got)];
   },
+  // Two agents change the same line of one file, each in a draft: the first is moved in, the second stops and waits for the
+  // user, on a phone too, and what the user picks is in the project, with what it replaced kept.
+  async drafts() {
+    const p = await open(), got = {}, mine = await tools("claude"), other = await tools("codex"); await ready(p); await row(p, "claude").click();
+    const { state } = await (await fetch(url.replace(/\/?$/, "/state"))).json(), folder = state.agents.find((a) => a.name === "claude").folder_path, real = join(folder, "tides.csv"), holds = () => readFileSync(real, "utf8");
+    mkdirSync(join(folder, ".git"), { recursive: true }); writeFileSync(real, "Monday 5\nTuesday 6\nWednesday 7\n");
+    const said = await mine("lay_out_steps", { title: "The tide list", steps: ["Correct Monday", "Correct it again"] }), job = +/job (\d+)/.exec(said)[1];
+    const drafted = async (tool, line) => { const at_ = await tool("open_draft", { files: ["tides.csv"], job }), n = +/Draft (\d+)/.exec(at_)[1]; writeFileSync(join(folder, ".lillignode/drafts/" + n, "tides.csv"), holds().replace("Monday 5", line)); return n; };
+    const a = await drafted(mine, "Monday 5.1"), b = await drafted(other, "Monday 5.2"), box = p.locator(`.plan [data-draft="${b}"]`); await box.waitFor(); got.open = (await box.innerText()).includes("codex is working on it");
+    got.first = await mine("hand_in_draft", { draft: a }); got.second = await other("hand_in_draft", { draft: b }); got.kept = holds();
+    await until(async () => (await box.innerText()).includes("Nothing was moved in")); got.says = await box.locator("p").innerText(); await box.scrollIntoViewIfNeeded(); await settled(p); await shot(p, "drafts");
+    const small = await open({ width: 390, height: 844 }); await small.locator(".tabs button", { hasText: "Waiting" }).click(); const due = small.locator(`[data-draft="${b}"]`); await due.waitFor(); await settled(small); await shot(small, "drafts-small");
+    await due.getByRole("button", { name: "Use the draft" }).click(); await due.waitFor({ state: "detached" }); await small.context().close();
+    got.now = holds(); got.replaced = readFileSync(join(folder, ".lillignode/kept/" + b, "tides.csv"), "utf8"); await p.context().close(); rmSync(join(folder, ".git"), { recursive: true });
+    return [got.open && /is in the project: tides\.csv/.test(got.first) && /Nothing was moved/.test(got.second) && got.kept.startsWith("Monday 5.1") && got.says === "codex changed tides.csv, and so did claude. Nothing was moved in" && got.now.startsWith("Monday 5.2") && got.replaced.startsWith("Monday 5.1"), JSON.stringify(got)];
+  },
   // A project on Light: its lead is told so with the answer to its list, a big job is over with no second look, and the
   // choice stands when the page is read again.
   async care() {
