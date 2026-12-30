@@ -32,7 +32,7 @@ const POLICY: &str = "default-src 'none'; script-src 'unsafe-inline' 'wasm-unsaf
                       style-src 'unsafe-inline' HERE; img-src HERE data: blob:; media-src HERE data: blob:; \
                       font-src HERE data:; connect-src HERE; worker-src blob:; frame-src 'none'; \
                       base-uri 'none'; form-action 'none'; frame-ancestors 'self'; \
-                      require-trusted-types-for 'script'; trusted-types default; sandbox allow-scripts";
+                      require-trusted-types-for 'script'; trusted-types default; sandbox allow-scripts allow-pointer-lock";
 /// A file that is not a page runs nothing when it is opened as one: a picture
 /// can hold scripts too, and none of them would come after the first script.
 const POLICY_FILE: &str =
@@ -78,7 +78,7 @@ fn kind_of(name: &str) -> &'static str {
 
 /// Whether `name` is one plain name on every system: no way up, nothing
 /// hidden, no drive or stream, and none of the names Windows keeps for devices.
-fn is_plain(name: &str) -> bool {
+pub fn is_plain(name: &str) -> bool {
     let stem = name.split('.').next().unwrap_or("").trim_end().to_ascii_lowercase();
     let port = |of: &str| stem.strip_prefix(of).is_some_and(|n| n.chars().count() == 1);
     let device = ["con", "prn", "aux", "nul", "conin$", "conout$"].contains(&stem.as_str());
@@ -112,7 +112,7 @@ fn decoded(part: &str) -> Option<String> {
 }
 
 /// The folder `name` in a project, where it is one and not a link to one.
-fn own_folder(project: &Path, name: &str) -> Option<PathBuf> {
+pub fn own_folder(project: &Path, name: &str) -> Option<PathBuf> {
     let project = project.canonicalize().ok()?;
     let folder = project.join(name);
     if !std::fs::symlink_metadata(&folder).ok()?.is_dir() {

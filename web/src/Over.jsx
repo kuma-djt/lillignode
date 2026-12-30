@@ -119,7 +119,7 @@ export function useModWork({ source, modsOn, show, popUp = show, showPart, setOv
   const [feeds, store] = useFeeds(source, useMemo(() => modsOn.some((m) => wantsFeeds(m) || wantsKept(m) || showsPages(m)), [modsOn]), modsOn.some(showsPages));
   const does = useMemo(() => ({
     open: (a, own) => (own ? popUp(a) : show(a)), draft: (a, words) => { draftFor(a.key, words); show(a); }, answer: source.hand,
-    send: (a, text, agreed) => source.send(a.key, { text, agreed, by_mod: true }), store, pane: showPart, connect: (mod) => setOver(connectOf(mod)), add, source, setUp,
+    send: (a, text, agreed) => source.send(a.key, { text, agreed, by_mod: true }), bring: (what) => source.mod({ action: "bring", ...what }), store, pane: showPart, connect: (mod) => setOver(connectOf(mod)), add, source, setUp,
   }), [show, popUp, source, store, showPart, setOver, add, setUp]);
   return { feeds, does };
 }

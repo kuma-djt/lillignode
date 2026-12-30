@@ -739,6 +739,47 @@
     "run": "node checks/page/react-check.mjs target/break pagebox"
   },
   {
+    "proves": "a_copy_holds_nothing_that_a_program_loads_by_itself",
+    "file": "src/found.rs",
+    "find": "            quiet += \".held\";\n",
+    "with": "",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_copy_holds_nothing_that_a_program_loads_by_itself"
+  },
+  {
+    "proves": "a_copy_is_of_one_named_version_and_never_goes_over_what_is_there",
+    "file": "src/found.rs",
+    "find": "if at.symlink_metadata().is_ok() {",
+    "with": "if false {",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_copy_is_of_one_named_version_and_never_goes_over_what_is_there"
+  },
+  {
+    "proves": "a_copy_does_not_go_where_a_link_leads",
+    "file": "src/found.rs",
+    "find": "crate::stage::own_folder(project, FOLDER)",
+    "with": "Some(project.join(FOLDER))",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_copy_does_not_go_where_a_link_leads",
+    "system": "linux"
+  },
+  {
+    "proves": "a mistake in a game's own script is told with its file and its line",
+    "file": "src/stage-first.js",
+    "find": " e.setAttribute(\"crossorigin\", \"\");",
+    "with": " e.removeAttribute(\"crossorigin\");",
+    "build": "cargo build --release --all-targets --locked",
+    "run": "node checks/page/react-check.mjs target/break gamebox"
+  },
+  {
+    "proves": "a_copy_is_of_one_named_version_and_never_goes_over_what_is_there",
+    "file": "src/found.rs",
+    "find": "line.strip_prefix(\"fatal: \")",
+    "with": "line.strip_prefix(\"nothing: \")",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_copy_is_of_one_named_version_and_never_goes_over_what_is_there"
+  },
+  {
     "proves": "a_page_in_a_closed_box_reads_its_own_folder_while_a_phone_is_in",
     "file": "src/phone_door.rs",
     "find": ".or_else(|| self.any_visit())",
@@ -809,5 +850,13 @@
     "with": "if",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib a_lead_starts_agents_up_to_the_team_size_and_one_more_brings_a_card"
+  },
+  {
+    "proves": "a repository is not brought into a project whose last agent is closed",
+    "file": "src/mods.rs",
+    "find": "!may || !open.iter().any(|folder| folder == project)",
+    "with": "!may",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_repository_goes_only_into_a_project_with_an_agent_open_and_by_a_mod_that_may"
   }
 ]

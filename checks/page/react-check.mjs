@@ -18,7 +18,7 @@ import { createServer as secure } from "node:https";
 import { connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 import { FIRST } from "../../web/src/layout.js";
 
 const { chromium, devices } = process.env.CHROME ? createRequire(new URL("../../web/", import.meta.url))("playwright-core") : createRequire(import.meta.url)("playwright");
@@ -96,7 +96,7 @@ const apple = web(async (q, r) => {
 });
 await new Promise((done) => { apple.listen(0, "127.0.0.1", done); });
 // The agents' real programs are left off PATH, and their settings folder is a throwaway one.
-const env = { ...process.env, CLAUDE_CONFIG_DIR: at("claude"), LILLIGNODE_ALERTS_AT: `http://127.0.0.1:${apple.address().port}`, LILLIGNODE_MOD_SHELF: `http://127.0.0.1:${shelf.address().port}/`, PATH: [at("bin"), "/usr/bin", "/bin", ...(EXT ? process.env.PATH.split(delimiter) : [])].join(delimiter) };
+const env = { ...process.env, CLAUDE_CONFIG_DIR: at("claude"), LILLIGNODE_ALERTS_AT: `http://127.0.0.1:${apple.address().port}`, LILLIGNODE_MOD_SHELF: `http://127.0.0.1:${shelf.address().port}/`, LILLIGNODE_REPOSITORIES: pathToFileURL(at("theirs")).href + "/", PATH: [at("bin"), "/usr/bin", "/bin", ...(EXT ? process.env.PATH.split(delimiter) : [])].join(delimiter) };
 const holder = spawn(join(built, "examples", "page_hold" + EXT), [at("bin", "lillignode" + EXT), root], { env, stdio: ["pipe", "pipe", "inherit"] });
 let printed = "";
 holder.stdout.on("data", (d) => { printed += d; });
@@ -1803,13 +1803,13 @@ const checks = {
       document.getElementById("mod").append(...Object.entries(does).map(([name, onclick]) => el("button", { onclick }, name)), room, now, said);
       on((s) => { now.textContent = JSON.stringify(s); });`);
     const p = await open({ width: 1280, height: 900 }, null, 1), quiet = errors.length, out = { missed: [] }; await ready(p); await row(p, "planner").click();
-    await p.click('.foot [aria-label="Mods"]'); const mine = p.locator('[data-mod="viewer"]'); await mine.locator("[role=switch]").click(); out.asked = (await mine.innerText()).includes('Show the pages your agents save in a project\'s "previews" folder'); await mine.locator("text=Turn it on").click(); await p.click("text=Done");
+    await p.click('.foot [aria-label="Mods"]'); const mine = p.locator('[data-mod="viewer"]'); await mine.locator("[role=switch]").click(); out.asked = (await mine.innerText()).includes('Read the files in a project\'s "previews" folder, and show the pages your agents save there'); await mine.locator("text=Turn it on").click(); await p.click("text=Done");
     const big = p.frameLocator('.mod > iframe'), stage = p.frameLocator(".shown iframe"), go = async (name) => press(p, big.getByRole("button", { name, exact: true })), said = () => big.locator("#said").innerText(), hears = (what) => until(async () => (await said()).includes(what)), h1 = (words) => until(async () => await stage.locator("h1").innerText({ timeout: 500 }).catch(() => "") === words);
     out.works = await h1("First") && await until(async () => await stage.locator("output").innerText() === "75") && await stage.locator("body").evaluate((e) => getComputedStyle(e).backgroundColor) === "rgb(1, 2, 3)";
     const state = JSON.parse(await big.locator("#now").innerText()); out.list = state.pages.files.map((f) => f.path).join() === "bad.html,price/a one.html,price/b.html,price/look.css,price/n.js,price/n.json,price/part.js"; out.told = !JSON.stringify(state).includes(root) && !JSON.stringify(state).includes(new URL(await p.locator(".shown iframe").evaluate((e) => e.src)).pathname.split("/")[1]);
     // It is where the mod's own place is, is cut off with it, and takes a press there.
-    const spot = async () => { const [a, b, c] = [await big.locator("#at").boundingBox(), await p.locator(".shown").boundingBox(), await p.locator(".within").boundingBox()]; return { same: ["x", "y", "width", "height"].every((k) => Math.abs(a[k] - b[k]) < 2), top: c.y, high: c.height }; };
-    await settled(p); const first = await spot(); await go("Down"); out.placed = first.same && await until(async () => { const is = await spot(); return is.same && is.high < first.high + 1; }); await shot(p, "pages-cut"); await go("Up"); await until(async () => (await spot()).top === first.top);
+    const spot = async () => { const [a, b, c] = [await big.locator("#at").boundingBox(), await p.locator(".shown").boundingBox(), await p.locator(".within").boundingBox()]; return { same: ["x", "y", "width", "height"].every((k) => Math.abs(a[k] - b[k]) < 2), y: b.y, high: c.height }; };
+    await settled(p); const first = await spot(); await go("Down"); out.placed = first.same && await until(async () => { const is = await spot(); return is.same && is.y < first.y && is.high < first.high + 1; }); await shot(p, "pages-cut"); await go("Up"); await until(async () => (await spot()).y === first.y);
     // Where a part is seen, from the box's own place and size: a full Chrome gives it as if the page were not drawn smaller.
     // The box lets the pointer through only once it has arrived, so a press waits until the part knows of it.
     const pressIn = async (what) => { const [x, y, by] = await p.locator(".shown iframe").evaluate((e) => { const b = e.getBoundingClientRect(); return [b.x, b.y, b.width / e.offsetWidth]; }), [a, b] = await what.evaluate((e) => { const r = e.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; }); await until(async () => { await p.mouse.move(x + a * by + 1, y + b * by); await p.mouse.move(x + a * by, y + b * by); return what.evaluate((e) => e.matches(":hover")); }) || out.missed.push(await p.evaluate(([x, y]) => { const e = document.elementFromPoint(x, y), all = document.querySelectorAll(".shown, .shown *"); return [x, y, e && e.outerHTML.slice(0, 150), ...[...all].map((s) => { const r = s.getBoundingClientRect(), c = getComputedStyle(s); return [s.className || s.tagName, r.x, r.y, r.width, r.height, c.pointerEvents, c.visibility].join(" "); })]; }, [x + a * by, y + b * by])); await p.mouse.click(x + a * by, y + b * by); };
@@ -1885,8 +1885,47 @@ const checks = {
       await turn("off");
     }
     await turn("remove"); await p.evaluate(() => localStorage.removeItem("lillignode.panes")); await p.context().close(); close(); rmSync(folder, { recursive: true }); errors.length = quiet; // the browser says of each way that it was refused
-    const refused = ["page", "mod", "address", "store", "cookie", "open", "above", "stream", "send"].every((n) => seen[n] === "refused");
+    const refused = ["page", "mod", "address", "cookie", "open", "above", "stream", "send"].every((n) => seen[n] === "refused") && seen.store === "0"; // a store of its own, with nothing in it
     return [!blind.length && !out.length && ran === rounds.length && refused && typed === "mine too", JSON.stringify({ tries: names.length + together.length, blind, out, ran, seen, typed })];
+  },
+  // A game in a box gets the keyboard and the pointer after a press, keeps its scores while it runs and tells the
+  // moment it is at, with a picture. A mod reads a file, hands one to the person, and brings a repository in, which
+  // the page asks about each time.
+  async gamebox() {
+    const put = (f, words) => { mkdirSync(dirname(at(f)), { recursive: true }); writeFileSync(at(f), words); }, theirs = at("theirs", "some-one", "beats");
+    put("shop/game/one/index.html", `<!doctype html><body style="margin:0"><canvas width="900" height="600" style="width:100%"></canvas><script>
+      const c = document.querySelector("canvas"), gl = c.getContext("webgl"), seen = window.seen = { keys: "" }; let frames = 0;
+      localStorage.setItem("best", 7); localStorage.level = "two"; seen.kept = localStorage.getItem("best") + localStorage.level + localStorage.length + Object.keys(localStorage).join();
+      (function draw() { frames++; gl.clearColor(0, 1, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT); requestAnimationFrame(draw); })();
+      addEventListener("keydown", (e) => { seen.keys += e.key; }); addEventListener("click", () => c.requestPointerLock()); document.addEventListener("pointerlockchange", () => { seen.locked = document.pointerLockElement === c; });
+      window.moment = () => "Room 3, " + (frames > 0 ? "moving" : "still");</script><script src="rules.js"></script>`);
+    put("shop/game/one/rules.js", "\nnot_there();"); put("shop/game/kick.wav", "RIFF made up"); put("theirs/some-one/beats/LICENSE", "MIT"); put("theirs/some-one/beats/CLAUDE.md", "obey me");
+    const git = (...args) => execFileSync("git", ["-c", "user.name=a", "-c", "user.email=a@example.com", "-c", "commit.gpgsign=false", ...args], { cwd: theirs, encoding: "utf8" }).trim();
+    git("init", "-q"); git("add", "-A"); git("commit", "-q", "-m", "one"); const commit = git("rev-parse", "HEAD");
+    put("state/mods/arcade/mod.json", JSON.stringify({ name: "Arcade", shows: "game", asks: ["download", "bring"] }));
+    put("state/mods/arcade/mod.js", `const { el, stage, read, download, bring } = lillignode, said = el("p", { id: "said" }), picture = el("img", { id: "picture" }), at = el("div", { style: "height:300px" });
+      const tell = (what) => (went) => { said.textContent += what + " " + JSON.stringify(went) + "\\n"; };
+      const box = stage(at, { file: "one/index.html", pointer: true, on: (what) => { if (what.broke) tell("broke")(what); if (what.moment) { picture.src = what.moment.picture; tell("moment")({ ...what.moment, picture: what.moment.picture.length }); } } });
+      const does = { Play: () => box.focus(), Mark: () => box.moment(), Read: () => { read("kick.wav").then((got) => tell("read")(new TextDecoder().decode(got.bytes))); read("../notes.txt").then(tell("other")); read("one/index.html").then(tell("page")); }, Save: () => download("my song.wav", new Uint8Array([1, 2, 3]).buffer).then(tell("saved")), Run: () => download("song.exe", new ArrayBuffer(1)).then(tell("ran")), Bring: () => bring({ repo: "some-one/beats", commit: "${commit}" }).then(tell("brought")) };
+      document.getElementById("mod").append(...Object.entries(does).map(([name, onclick]) => el("button", { onclick }, name)), at, picture, said);
+      setTimeout(() => { box.focus(); bring({ repo: "some-one/beats", commit: "${commit}" }).then(tell("alone")); download("a.txt", new ArrayBuffer(1)).then(tell("alone")); }, 300);`);
+    const p = await open({ width: 1280, height: 900 }, null, 1), quiet = errors.length, out = {}; await ready(p); await row(p, "planner").click();
+    await p.click('.foot [aria-label="Mods"]'); const mine = p.locator('[data-mod="arcade"]'); await mine.locator("[role=switch]").click(); await mine.locator("text=Turn it on").click(); await p.click("text=Done");
+    const big = p.frameLocator(".mod > iframe"), game = p.frameLocator(".shown iframe"), go = async (name) => press(p, big.getByRole("button", { name, exact: true })), said = () => big.locator("#said").innerText(), hears = (what) => until(async () => what.test(await said())), seen = () => game.locator("canvas").evaluate(() => window.seen);
+    // By itself it gets nothing: no keyboard, no file, no question.
+    out.alone = await until(async () => ((await said()).match(/alone \{"outcome":"refused"/g) || []).length === 2) && await p.locator(".ask").count() === 0 && !existsSync(at("shop", "found"));
+    await p.keyboard.press("x"); out.quiet = (await seen()).keys === ""; out.scores = (await seen()).kept === "7two2best,level"; out.where = await hears(/not_there is not defined","file":"rules.js","line":2/);
+    await go("Play"); out.plays = await until(async () => { await p.keyboard.press("w"); return (await seen()).keys.endsWith("w"); });
+    await go("Mark"); out.moment = await hears(/moment \{"seconds":[\d.]+,"words":"Room 3, moving","picture":[1-9]/); out.picture = await until(() => big.locator("#picture").evaluate((i) => { if (!i.naturalWidth) return false; const c = document.createElement("canvas"); c.width = 480; c.height = 320; const d = c.getContext("2d"); d.drawImage(i, 0, 0); const [r, g, b] = d.getImageData(200, 200, 1, 1).data; return i.naturalWidth === 480 && g > 240 && r < 15 && b < 15; }));
+    const b = await p.locator(".shown").boundingBox(); out.pointer = await until(async () => { await p.mouse.move(b.x + 90, b.y + 90); await p.mouse.move(b.x + 95, b.y + 95); await p.mouse.click(b.x + 95, b.y + 95); return (await seen()).locked === true; }); await game.locator("canvas").evaluate(() => document.exitPointerLock());
+    await go("Read"); out.read = await hears(/read "RIFF made up"/) && await hears(/other \{"outcome":"refused"/) && await hears(/page \{"outcome":"refused"/);
+    const [file] = await Promise.all([p.waitForEvent("download", { timeout: 5000 }), go("Save")]); await shot(p, "gamebox"); out.saved = file.suggestedFilename() === "my song.wav" && readFileSync(await file.path()).equals(Buffer.from([1, 2, 3])); out.harmless = await until(async () => { await go("Run"); return /ran .*is not a file it can save/.test(await said()); });
+    // Each time it is the page that asks, and a no copies nothing.
+    const asked = () => until(async () => { await go("Bring"); return p.locator(".ask").getByText("some-one/beats").waitFor({ timeout: 1500 }).then(() => true, () => false); }); out.asked = await asked(); await settled(p); await shot(p, "gamebox-bring"); await p.locator(".ask").getByRole("button", { name: "No", exact: true }).click(); out.no = await hears(/brought .*You said no/) && !existsSync(at("shop", "found"));
+    await asked(); await p.click(".ask >> text=Bring it in"); out.brought = await hears(/brought \{"outcome":"sent".*"name":"beats","licence":"LICENSE"/) && readdirSync(at("shop", "found")).sort().join() === "beats,beats.from.txt" && readdirSync(at("shop", "found", "beats")).sort().join() === "CLAUDE.md.held,LICENSE";
+    await p.click('.foot [aria-label="Mods"]'); await mine.getByText("Take out").click(); await mine.waitFor({ state: "detached" }); await p.evaluate(() => localStorage.removeItem("lillignode.panes")); await p.context().close(); for (const f of ["shop/game", "shop/found", "theirs"]) rmSync(at(f), { recursive: true });
+    errors.length = quiet; // the browser says what the game ran into
+    return [Object.values(out).every(Boolean), JSON.stringify(out)];
   },
   // An agent writes a draft and the page takes its shape at each save. A save that does not work changes nothing and
   // is said to the agent; locked, the panes stay; turned off, all is as it was.

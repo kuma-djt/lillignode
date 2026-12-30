@@ -16,6 +16,7 @@ const CALLS: &[&str] = &[
     "to_socket_addrs",
     "ToSocketAddrs",
     "Command::new(\"curl\")",
+    "Command::new(\"git\")",
 ];
 
 /// Crates for web requests: none is allowed.

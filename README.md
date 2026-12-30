@@ -752,7 +752,7 @@ These are known and not yet fixed. Please do not report them as security problem
 ## What it touches on your machine
 
 - It does not ask for, read, or store API keys. Each agent uses the account it already has.
-- It sends nothing about you anywhere: no telemetry, no crash reports, no update checks. It uses the internet for two things, each only once you ask: to get a mod, and to send alerts to a phone you turned them on from. Every network call it makes is listed in `docs/network-calls.md`, and a test fails on any new one.
+- It sends nothing about you anywhere: no telemetry, no crash reports, no update checks. It uses the internet for three things, each only once you ask: to get a mod, to copy a public repository into a project, and to send alerts to a phone you turned them on from. Every network call it makes is listed in `docs/network-calls.md`, and a test fails on any new one.
 - It saves which agents are open, their folders, and their conversation ids. It never saves what an agent printed.
 - While the hub or cost is on, it reads Claude Code's own record of each conversation it started, read-only, and keeps only the token counts and the model name.
 - It does not change Claude Code's settings file. The crew's tools are given to Claude Code for that start only.

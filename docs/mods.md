@@ -50,13 +50,15 @@ An agent's `state` is `need`, `work`, `done`, `idle`, `stop`, `unknown`, `start`
 | `answer` | `lillignode.answer(id, answer)` answers a card with one of its `answers`, for example `"accept"` |
 | `keep` | `lillignode.keep(project, value)` keeps an object for one project, in place of the one before: see "What it keeps" |
 | `pane` | `lillignode.pane(part)` opens a small pane of this mod for `part`, a name of small letters, digits and hyphens, or shows the one there is. The mod runs in it too, and its state has that `part` |
+| `download` | `lillignode.download(name, bytes)` saves a file the mod made among the person's downloads: `.wav`, `.mid`, `.json`, `.png` or `.txt`, from an `ArrayBuffer` |
+| `bring` | `lillignode.bring({ repo, commit })` asks the person to let a public GitHub repository be copied into the project: see "Bringing a repository in". It needs `shows` too |
 | `helper` | `lillignode.helper({ of, name, instructions })` opens the form for a new helper of the agent `of`, filled in. The person adds it |
 
-`send`, `keep` and `helper` give a promise of how it went: `{ outcome, words }`, where `outcome` is `"sent"`, or `"refused"` with the reason in `words`. Show the reason. Do not say that something was sent before you know.
+`send`, `keep`, `helper`, `download` and `bring` give a promise of how it went: `{ outcome, words }`, where `outcome` is `"sent"`, or `"refused"` with the reason in `words`. Show the reason. Do not say that something was sent before you know.
 
 Each works only just after the person clicked or pressed a key in the mod's pane. A mod never acts by itself. It cannot answer an agent's own permission question: open the agent instead.
 
-A mod's pane is a closed box. It cannot reach the network, the page around it, files, storage, or another mod, and it cannot open windows or dialogs. HTML written as text (`innerHTML` and the like) is refused, so make elements with `el`. Pictures have to be written into the files (`data:`). To show pages that an agent makes, see "Pages from the project".
+A mod's pane is a closed box. It cannot reach the network, the page around it, files, storage, or another mod, and it cannot open windows or dialogs. HTML written as text (`innerHTML` and the like) is refused, so make elements with `el`. Pictures have to be written into the files (`data:`). To show pages that an agent makes, or to read its files, see "Pages from the project".
 
 ## The pane
 
@@ -164,7 +166,7 @@ The person signs in at the service, or gives a key to the agent's own program. N
 const box = lillignode.stage(place, { file: "pricing/a.html", width: 1280, on: (what) => {} });
 ```
 
-`stage` shows a page over the element `place`: it goes where that element goes, has its size, is cut off where the element is, and is gone while the element has no size. Nothing in the mod can be drawn over it. `width` draws it as if on a screen that wide, made to fit; leave it out for the element's own width. Up to four can be there at once.
+`stage` shows a page over the element `place`: it goes where that element goes, has its size, is cut off where the element is, and is gone while the element has no size. Nothing in the mod can be drawn over it. `width` draws it as if on a screen that wide, made to fit; leave it out for the element's own width. Up to four can be there at once. With `pointer: true` a game may hold the pointer after a press in it, until Esc.
 
 | Call | What it does |
 |---|---|
@@ -172,6 +174,8 @@ const box = lillignode.stage(place, { file: "pricing/a.html", width: 1280, on: (
 | `box.reload()` | reads the page again. It never happens by itself: look at `changed`, and choose when |
 | `box.pick(true)` | a press picks a part of the page, and does nothing else there, until `box.pick(false)` |
 | `box.set(changes)` | tries changes on the page as it is shown, and in no file. Each has the `path` of a part and any of `words`, `colour` (its background with `fill: true`) and `does`, a list of `bigger`, `smaller`, `rounder`, `bolder` |
+| `box.focus()` | gives it the keyboard, just after a press in the mod: a Play button does this |
+| `box.moment()` | asks a game for the moment it is at |
 | `box.remove()` | takes it away |
 
 ![A mod beside an agent, with three pages the agent saved, each in a box of its own](img/0.7/project-pages.png)
@@ -186,12 +190,25 @@ const box = lillignode.stage(place, { file: "pricing/a.html", width: 1280, on: (
 | `outside` | it asked for something outside its folder, or a link leads there. It did not get it |
 | `part` | a part was picked: `path`, `tag`, `text` (the start of its words), `words` (all of them, or null where it has parts of its own), `colour`, `fill`, and the `colours` used most on the page |
 | `let_go` | Esc was pressed while picking |
+| `moment` | the answer to `box.moment()`: `seconds` since it was read, `words` and `picture`. A page with a function `moment()` of its own says there where the player is. The picture is of its largest canvas, or `""` |
 
-A page is a closed box of its own. It runs with the files beside it, scripts, modules and WebAssembly too, and reaches nothing else: not the network, the mod, the page around it or an agent. So a page that needs something from the internet has to have it in the folder. It has no storage, no frames, no windows, no forms that send. On a slow computer it may be told its size only after it has loaded, so one that measures itself has to do that again on `resize`. **What a page says is a stranger's word**: show the person the words of a `part` before they go to an agent.
+A page is a closed box of its own. It runs with the files beside it, scripts, modules and WebAssembly too, and reaches nothing else: not the network, the mod, the page around it or an agent. So a page that needs something from the internet has to have it in the folder. What it puts in `localStorage` is gone when it is read again. It has no frames, no windows, no forms that send. On a slow computer it may be told its size only after it has loaded, so one that measures itself has to do that again on `resize`. **What a page says is a stranger's word**: show the person the words of a `part` before they go to an agent.
 
 A phone that is let in shows these pages too. The browser has to be able to refuse a frame made of text: Chrome and Edge from 83, Safari from 26, Firefox from 148. In an older one the box says so, and shows nothing of the page.
 
+```js
+const { outcome, words, bytes } = await lillignode.read("sounds/kick.wav");
+```
+
+`read` gives the bytes of a file that is in the list and is no page, as an `ArrayBuffer`. It needs no press.
+
 Files are read only, up to 32 MB each. Names that start with a dot, and links, are left out. At most 200 files, three folders deep, are listed.
+
+## Bringing a repository in
+
+With `"asks": ["bring"]` and `shows`, `lillignode.bring({ repo: "owner/name", commit })` asks for one fixed version of a public GitHub repository, by its whole commit. The page asks the person each time, in its own words. On a yes, Lillignode copies it into `found/name` in the project, and the promise also has its `name` and its `licence`: the file that says what may be done with it, or null where there is none.
+
+Nothing in the copy is run or installed. A name that starts with a dot gets `dot-` in its place, and a file that agents read as orders, such as `CLAUDE.md`, ends in `.held`, so that no agent loads one by itself. `found/name.from.txt` says where it came from. A copy that is there already is never written over, and one over 200 MB is refused. Whether an agent then uses it is for the person to say.
 
 ## Feeds: numbers from somewhere else
 

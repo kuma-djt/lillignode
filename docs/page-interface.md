@@ -364,6 +364,7 @@ With them comes `kept`: for each mod that is on and was allowed to keep somethin
 | `remove` | move a mod aside |
 | `problem` | write `words` beside a draft, for the agent that writes it |
 | `shelf`, `get` | read the list of mods to get, and get the mod `id` |
+| `bring` | copy one fixed version of a public repository (`repo`, `commit`) into the `project`, once the person has said yes |
 
 <!-- names: keys src/agent_settings.rs fn about -->
 

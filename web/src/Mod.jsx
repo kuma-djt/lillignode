@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState } from "react";
 import { Adder } from "./Adder.jsx";
-import { answerTo, buttonOf, isPart, pageAt, pagesFor, placeOf, saidOnStage, shownTo, stagesAfter, wantsFeeds } from "./mods.js";
+import { answerTo, broughtOf, buttonOf, downloadOf, fileAt, isPart, pageAt, pagesFor, placeOf, saidOnStage, shownTo, stagesAfter, wantsFeeds } from "./mods.js";
 import { Grip } from "./Pane.jsx";
 import { line } from "./Plan.jsx";
 
@@ -44,6 +44,14 @@ function useEntered(frame) {
   return { entered, cover: <div className="cover" ref={cover} onPointerEnter={reach} onPointerMove={reach} /> };
 }
 
+// Hands the browser a file to save, as it does with any download.
+function save({ name, bytes }) {
+  const link = Object.assign(document.createElement("a"), { href: URL.createObjectURL(new Blob([bytes])), download: name });
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(link.href), 60000);
+  return { outcome: "sent", words: "" };
+}
+
 // How much a page in a box may say in a second. One that says more is not heard until the next.
 const MOST_SAID = 40;
 
@@ -67,7 +75,8 @@ function Stage({ id, src, what, says, hears, hidden }) {
       if (is) to.current(id, is);
     };
     addEventListener("message", hear);
-    hears.current.set(id, tell);
+    // By its window: focused as an element, Chrome would go on calling it the one in use after a press elsewhere.
+    hears.current.set(id, { tell, go: () => { if (frame.current) frame.current.contentWindow.focus(); } });
     const all = hears.current;
     return () => { removeEventListener("message", hear); all.delete(id); };
   }, [id, hears]);
@@ -76,7 +85,7 @@ function Stage({ id, src, what, says, hears, hidden }) {
   return (
     <div className={"within" + (hidden || !src || !w || !h ? " coming" : "")} style={{ left: l, top: t, width: wide, height: high }}>
       <div className="shown" style={{ left: x - l, top: y - t, width: w, height: h }}>
-        {src && <iframe key={src + what.turn} ref={frame} title={what.file} src={src} sandbox="allow-scripts" referrerPolicy="no-referrer" inert={hidden} style={{ width: w / by, height: h / by, transform: `scale(${by})` }} />}
+        {src && <iframe key={src + what.turn} ref={frame} title={what.file} src={src} sandbox={"allow-scripts" + (what.pointer ? " allow-pointer-lock" : "")} referrerPolicy="no-referrer" inert={hidden} style={{ width: w / by, height: h / by, transform: `scale(${by})` }} />}
         {cover}
       </div>
     </div>
@@ -88,6 +97,8 @@ function Stage({ id, src, what, says, hears, hidden }) {
 function Frame({ src, shown, tell, hidden, name, pages }) {
   const frame = useRef(null), port = useRef(null), latest = useRef(shown), { entered, cover } = useEntered(frame);
   const [left, setLeft] = useState(false), [stages, setStages] = useState({}), hears = useRef(new Map());
+  const now = useRef(pages);
+  now.current = pages;
   latest.current = shown;
   const say = useRef(tell);
   say.current = tell;
@@ -102,15 +113,19 @@ function Frame({ src, shown, tell, hidden, name, pages }) {
     port.current = port1;
     // One after the other, so that the first thing a press asks for is the one it gets.
     const pressed = () => entered.current && document.activeElement === frame.current && navigator.userActivation.isActive;
+    const press = async () => { for (let i = 0; i < LOOKS && !pressed(); i++) await new Promise((done) => { setTimeout(done, 20); }); return pressed(); };
     const hear = async (what) => {
       if ("stage" in what) {
-        if (!what.tell) setStages((was) => stagesAfter(was, what));
-        else if (hears.current.has(what.stage)) hears.current.get(what.stage)(what.tell);
+        const box = hears.current.get(what.stage);
+        if (what.focus) { if (await press() && box) box.go(); } else if (!what.tell) setStages((was) => stagesAfter(was, what));
+        else if (box) box.tell(what.tell);
         return;
       }
-      for (let i = 0; what.ask && i < LOOKS && !pressed(); i++) await new Promise((done) => { setTimeout(done, 20); });
+      // It was let read them when it was turned on, so this needs no press.
+      if (typeof what.read === "string") { fileAt(now.current, what.read).then(({ bytes, words }) => port1.postMessage({ answered: what.id, outcome: bytes ? "sent" : "refused", words, more: { bytes } }, bytes ? [bytes] : [])); return; }
+      if (what.ask) await press();
       // How it went goes back to it, whenever that is known: the next ask does not wait for it.
-      Promise.resolve(say.current(what, pressed())).then((went) => { if (Number.isInteger(what.id)) port1.postMessage({ answered: what.id, outcome: went ? went.outcome : "refused", words: went ? went.words : "That needs a press in the mod, and leave to do it." }); });
+      Promise.resolve(say.current(what, pressed())).then((went) => { if (Number.isInteger(what.id)) port1.postMessage({ answered: what.id, outcome: went ? went.outcome : "refused", words: went ? went.words : "That needs a press in the mod, and leave to do it.", more: went && went.more }); });
     };
     let heard = Promise.resolve();
     port1.onmessage = ({ data }) => { heard = heard.then(() => hear(data && typeof data === "object" ? data : {})); };
@@ -153,6 +168,14 @@ export const Mod = memo(({ mod, box, state, cards, plan, feeds, look, handle, ba
     if (went.outcome !== "ask") return told(agent, went);
     return (await first(went.words, "Send it")) ? told(agent, await does.send(agent, words, true)) : NOT_SENT;
   };
+  // It always asks, and in the page's own words: what comes in was written by strangers.
+  const bring = async ({ repo, commit }) => {
+    if (!(await first(`Copy ${repo} from GitHub into ${front.name}? It goes in the folder found, at version ${commit.slice(0, 7)}. Strangers wrote it. Nothing in it is run.`, "Bring it in"))) return { outcome: "refused", words: "You said no, so nothing was copied." };
+    setSaid(`Copying ${repo}...`);
+    const { outcome, words, name, licence } = await does.bring({ id: mod.id, project: front.folder, repo, commit });
+    setSaid(words);
+    return { outcome, words, more: { name, licence } };
+  };
   const tell = (check) => (what, pressed) => {
     if (what.ready) { setShows(check); heard(mod.id, check, ""); return undefined; }
     if (typeof what.problem === "string") { heard(mod.id, check, "mod.js: " + what.problem.slice(0, 500)); return undefined; }
@@ -169,6 +192,8 @@ export const Mod = memo(({ mod, box, state, cards, plan, feeds, look, handle, ba
     if (what.ask === "open" && agent) does.open(agent, what.beside === true);
     if (what.ask === "draft" && agent && typeof what.words === "string") does.draft(agent, what.words.slice(0, 20000));
     if (what.ask === "send" && agent && typeof what.words === "string" && what.words.trim()) return send(agent, what.words.slice(0, 20000));
+    if (what.ask === "download") { const file = downloadOf(what); return file ? save(file) : { outcome: "refused", words: "That is not a file it can save." }; }
+    if (what.ask === "bring" && front && broughtOf(what)) return bring(broughtOf(what));
     if (what.ask === "pane" && isPart(what.part)) setSaid(does.pane(mod.id, what.part));
     if (what.ask === "helper" && agent && typeof what.name === "string" && typeof what.instructions === "string") {
       return new Promise((done) => setHelper({ of: agent, begin: { name: what.name.slice(0, 40), words: what.instructions.slice(0, 4000) }, done: (is) => { setHelper(null); done(is ? { outcome: "sent", words: "" } : { outcome: "refused", words: "No helper was added." }); } }));
