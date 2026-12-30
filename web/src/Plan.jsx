@@ -2,7 +2,7 @@ import { Fragment, memo, useEffect, useRef, useState } from "react";
 import { Card, plain, useHand } from "./Card.jsx";
 import { land, still } from "./feel.js";
 import { Grip, Tool } from "./Pane.jsx";
-import { checkLine, forYou, lookAt, needing, toStep } from "./progress.js";
+import { checkLine, forYou, isDone, lookAt, needing, onDraft, toStep } from "./progress.js";
 import { Node, progOf } from "./signs.jsx";
 
 export const line = (words) => plain(words).split("\n")[0].replace(/^(Do|Result): /, "");
@@ -64,10 +64,11 @@ function Known({ job, due, act, busy, can, folder }) {
     </li>
   );
 }
+const named = (label) => label.replace(/ \(.*\)$/, "");
 // A big job's second look, by an agent that did none of it: who, what it found with what shows it, and what the user
 // can say of it. `job.look.far` is how far it is.
 export function Look({ job, act, busy, can, folder }) {
-  const { far, by, faults, remarks } = job.look, who = by ? by.replace(/ \(.*\)$/, "") : "", say = (action) => () => act(lookAt({ job, folder }, action)), waits = far === "yours" || far === "nobody";
+  const { far, by, faults, remarks } = job.look, who = by ? named(by) : "", say = (action) => () => act(lookAt({ job, folder }, action)), waits = far === "yours" || far === "nobody";
   const words = { "to-come": "Once the steps are done", nobody: "Every agent here did some of this work. Add one to look at it", with: `${who} is looking`, fixing: `${who} found this, and it is being put right`, yours: `${who} looked again, and it is still wrong`, passed: `${who} found nothing wrong` }[far];
   const press = (action, name, kind) => can && <button type="button" className={"btn " + kind} disabled={busy} onClick={say(action)}>{name}</button>;
   if (far === "off") return press("look-on", "Ask for a second look", "qui more") || null;
@@ -77,6 +78,20 @@ export function Look({ job, act, busy, can, folder }) {
       {(far === "fixing" || far === "yours") && <ul>{faults.map((f) => <li key={f.what}><details><summary>{f.what}</summary><p className="words">{plain(f.shown)}</p></details></li>)}</ul>}
       {remarks.length > 0 && far !== "with" && <details><summary>{remarks.length} remark{remarks.length === 1 ? "" : "s"}</summary><ul>{remarks.map((r) => <li key={r}>{r}</li>)}</ul></details>}
       {far !== "passed" && <div className="acts">{far === "yours" && press("look-more", "Fix it once more", "pri")}{press("look-off", waits || far === "fixing" ? "Take it as it is" : "Skip it", waits ? "sec" : "qui")}</div>}
+    </div>
+  );
+}
+// A draft whose work is not in the project yet: whose, of which files and, where the project's own files changed
+// meanwhile, what the user says is to happen. `done`: its job has no step left, so it may only have been forgotten.
+export function Draft({ job, draft: d, done, act, busy, can, folder }) {
+  const who = named(d.by), files = d.files.join(", "), waits = d.state === "stopped" || (done && d.state === "open");
+  const press = (action, name, kind) => <button type="button" className={"btn " + kind} disabled={busy} onClick={() => act(onDraft({ folder, job }, d, action))}>{name}</button>;
+  return (
+    <div className={"look" + (waits ? " need" : "")} data-draft={d.draft}><h4>Draft of {files}</h4>
+      <p className="quiet">{d.state === "stopped" ? `${who} changed ${d.clash.join(", ")}, and so did ${d.changed_by === d.by ? "another of its drafts" : d.changed_by ? named(d.changed_by) : "something outside a draft"}. Nothing was moved in`
+        : d.state === "joining" ? `${who} is putting both changes together` : done ? `${who} has not moved it in` : `${who} is working on it`}</p>
+      {can && <div className="acts">{d.state === "stopped" ? <>{press("draft-both", "Keep both changes", "pri")}{press("draft-in", "Use the draft", "sec")}{press("draft-drop", "Keep the project's", "sec")}</>
+        : <>{waits && press("draft-in", "Move it in", "pri")}{press("draft-drop", "Drop it", "qui")}</>}</div>}
     </div>
   );
 }
@@ -193,6 +208,7 @@ export const Plan = memo(({ state, agents, plan, front, hidden, shut, close, bes
                   </div>
                 </li>
                 {s.job && s.job !== (p.steps[i + 1] || {}).job && (s.job.lines || []).length > 0 && <Known job={s.job} due={p.due} act={act} busy={busy} can={can} folder={folder} />}
+                {s.job && s.job !== (p.steps[i + 1] || {}).job && (s.job.drafts || []).map((d) => <li key={"draft " + d.draft} className="known"><Draft job={s.job} draft={d} done={isDone(s.job)} act={act} busy={busy} can={can} folder={folder} /></li>)}
                 {s.job && s.job !== (p.steps[i + 1] || {}).job && s.job.look && (s.job.state === "open" || s.job.look.far === "passed") && <li className="known"><Look job={s.job} act={act} busy={busy} can={can} folder={folder} /></li>}
                 </Fragment>
               ))}
