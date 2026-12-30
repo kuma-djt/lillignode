@@ -66,6 +66,7 @@ const READER: &[&str] = &[
     "adapter",
     "attached",
     "board",
+    "drafts",
     "notes",
     "page",
     "phone_door",

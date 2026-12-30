@@ -14,6 +14,7 @@ pub mod cost;
 pub mod crew_talk;
 pub mod desktop;
 pub mod door;
+pub mod drafts;
 pub mod engine;
 pub mod feeds;
 pub mod fit;

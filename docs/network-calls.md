@@ -13,6 +13,7 @@ Lillignode sends nothing about you or your use anywhere: no telemetry, no crash 
 | `src/phone_door.rs` | `listen_alone` | The door a phone comes through listens on 127.0.0.1 only, on a port the system picks. Only while phone access is on, which you turn on from the page. Tailscale, not Lillignode, is what a phone reaches. |
 | `src/phone_door.rs` | `TcpStream::connect` | What a phone asked, passed on to Lillignode's own page on 127.0.0.1. |
 | `src/mods.rs` | `Command::new("curl")` | Reads the list of mods, or one mod's files, from `raw.githubusercontent.com/kuma-djt/lillignode-mods` with the system's own `curl`. Only when you press Look for mods or Get under Mods, or run `lillignode mod get`. Nothing about you is sent, and nothing looks for updates. |
+| `src/drafts.rs` | `Command::new("git")` | Puts two changes to one text file together, with `git merge-file`, on copies in Lillignode's own folder. It reaches no network. Only when an agent hands in a draft of a file that changed in the project meanwhile. |
 | `src/found.rs` | `Command::new("git")` | Copies one fixed version of a public repository from `github.com` into the project's `found` folder, with the system's own `git` and no stored password. Only when you press Bring it in at the question on the page, which names the repository. Nothing about you is sent, and nothing in the copy is run. |
 | `src/alerts.rs` | `Command::new("curl")` | Sends an alert to a phone, at the address Apple gave that phone (under `push.apple.com`), with the system's own `curl`. Only while phone access is on and a phone has turned alerts on: one when it does, then one when something has waited for you for half a minute, at most one a minute. The words are "Something waits for you" or how many things do, and your computer's Tailscale address for the phone to open, encrypted so that only that phone can read them. Apple can see that an alert was sent, when, from which internet address, to which phone, and that Lillignode sent it. |
 
@@ -39,5 +40,6 @@ Lillignode starts these programs; what they do on the network is their own, unde
 <!-- allow: src/phone_door.rs listen_alone -->
 <!-- allow: src/phone_door.rs TcpStream::connect -->
 <!-- allow: src/mods.rs Command::new("curl") -->
+<!-- allow: src/drafts.rs Command::new("git") -->
 <!-- allow: src/found.rs Command::new("git") -->
 <!-- allow: src/alerts.rs Command::new("curl") -->
