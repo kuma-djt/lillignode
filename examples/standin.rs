@@ -841,7 +841,10 @@ fn main() {
                 }
                 // "RUN <file>": starts the program the file names, from inside this agent, as a
                 // real agent starts its tool servers; the file is {"command", "args", "input"}.
-                if let Some(file) = message.trim().strip_prefix("RUN ") {
+                // Lillignode may put news of the project above it.
+                if let Some(file) =
+                    message.trim().rsplit(['\r', '\n']).next().and_then(|l| l.strip_prefix("RUN "))
+                {
                     say(&format!("RAN {}", run_from(file.trim())));
                     return;
                 }

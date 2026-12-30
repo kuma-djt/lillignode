@@ -296,6 +296,23 @@ async function waysOut(files = {}) {
   return { S, PEER, ways, hits, after, close: () => { spy.close(); calls.close(); later.close(); } };
 }
 
+// The tools the agent of this name is given, called through its own connector, and `post`, which sends as the page does.
+let runs = 0;
+async function tools(who) {
+  const { state } = await (await fetch(url.replace(/\/?$/, "/state"))).json(), lead = state.agents.find((a) => a.name === who), kit = at("state", "kit");
+  const servers = readdirSync(kit).filter((f) => /^claude-mcp-.*\.json$/.test(f)).map((f) => JSON.parse(readFileSync(join(kit, f), "utf8")).mcpServers.lillignode);
+  const server = servers.find((x) => x.args.includes(lead.label));
+  const post = (what, body) => fetch(url.replace(/\/?$/, "/" + what), { method: "POST", headers: { "Content-Type": "application/json", Origin: new URL(url).origin }, body: JSON.stringify(body) }).then((r) => r.json());
+  // The stand-in runs what a RUN file names from inside itself, as Claude Code starts its tools: only so is its seat known.
+  const tool = async (name, args) => {
+    const file = at("run-" + ++runs + ".json"), call = [{ jsonrpc: "2.0", id: 0, method: "initialize", params: { protocolVersion: "2025-06-18" } }, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }];
+    writeFileSync(file, JSON.stringify({ command: server.command, args: server.args, input: call.map((l) => JSON.stringify(l) + "\n").join("") }));
+    const went = await post("send", { token: state.typing, run: state.run, agent: lead.key, text: "RUN " + file, agreed: true });
+    for (let i = 0; i < 80; i++) { await sleep(100); const said = existsSync(file + ".out") ? readFileSync(file + ".out", "utf8").split("\n").filter(Boolean) : []; if (said.length === 2) return JSON.parse(said[1]).result.content[0].text; }
+    return "no answer: " + JSON.stringify(went);
+  };
+  return tool;
+}
 const checks = {
   async rail() {
     const names = await page.locator("[data-agent]").evaluateAll((l) => l.map((e) => e.dataset.agent));
@@ -1073,18 +1090,7 @@ const checks = {
   // step stays, says so, and is not counted.
   async steps() {
     const p = await open(); await ready(p); await row(p, "planner").click(); // no pane of this project is open, so its cards are on the plan
-    const { state } = await (await fetch(url.replace(/\/?$/, "/state"))).json(), lead = state.agents.find((a) => a.name === "claude"), kit = at("state", "kit");
-    const servers = readdirSync(kit).filter((f) => /^claude-mcp-.*\.json$/.test(f)).map((f) => JSON.parse(readFileSync(join(kit, f), "utf8")).mcpServers.lillignode);
-    const server = servers.find((x) => x.args.includes(lead.label)); let runs = 0;
-    const post = (what, body) => fetch(url.replace(/\/?$/, "/" + what), { method: "POST", headers: { "Content-Type": "application/json", Origin: new URL(url).origin }, body: JSON.stringify(body) }).then((r) => r.json());
-    // The stand-in runs what a RUN file names from inside itself, as Claude Code starts its tools: only so is its seat known.
-    const tool = async (name, args) => {
-      const file = at("run-" + ++runs + ".json"), call = [{ jsonrpc: "2.0", id: 0, method: "initialize", params: { protocolVersion: "2025-06-18" } }, { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }];
-      writeFileSync(file, JSON.stringify({ command: server.command, args: server.args, input: call.map((l) => JSON.stringify(l) + "\n").join("") }));
-      await post("send", { token: state.typing, run: state.run, agent: lead.key, text: "RUN " + file, agreed: true });
-      for (let i = 0; i < 80; i++) { await sleep(100); const said = existsSync(file + ".out") ? readFileSync(file + ".out", "utf8").split("\n").filter(Boolean) : []; if (said.length === 2) return JSON.parse(said[1]).result.content[0].text; }
-      return "no answer";
-    };
+    const tool = await tools("claude");
     const here = p.locator('.plan section[aria-label="tide-table-2"]'), reads = () => here.locator(".step").evaluateAll((l) => l.map((e) => e.querySelector(".what span").textContent + ": " + e.dataset.step));
     const reach = async (want) => { for (let i = 0; i < 80; i++) { if ((await reads()).join() === want.join()) return true; await sleep(100); } return false; };
     const said = await tool("lay_out_steps", { steps: ["Find the tides", "Draw the table", "Check the times"] });
@@ -1125,6 +1131,37 @@ const checks = {
     const gone = q.locator(".step.dropped"), dropped = await gone.locator(".quiet").innerText() + ", " + await q.locator('.plan section[aria-label="tide-table-2"] .far').innerText();
     await settled(q); await shot(q, "steps-dropped"); await q.context().close();
     return [dropped === "Dropped, 1 of 3" && /1\. Find the tides/.test(said) && listed && back && free && counted && waits && exact === "Draw it." && sent && file && crossed && own, JSON.stringify({ said: said.slice(0, 40), listed, back, free, counted, waits, exact, sent, crossed, file, own, dropped })];
+  },
+  // A second ask is a job of its own on the plan: the first job's open steps stay where they are. A job is closed only
+  // after it is said what is dropped, and then stands with the ones that are over.
+  async jobs() {
+    const p = await open(), got = {}; await ready(p); await row(p, "planner").click();
+    const tool = await tools("claude"), here = p.locator('.plan section[aria-label="tide-table-2"]'), names = () => here.locator(".job h3").allInnerTexts(), steps = () => here.locator(".step .what span:first-child").allInnerTexts();
+    if (!await here.locator(".step").count()) await tool("lay_out_steps", { steps: ["Find the tides", "Check the times"] });
+    await until(async () => (await steps()).includes("Check the times")); const before = await steps();
+    got.said = await tool("lay_out_steps", { title: "A printed copy", steps: ["Choose the paper", "Print it"] });
+    await until(async () => (await names()).includes("A printed copy")); got.names = await names(); got.kept = (await steps()).join() === [...before.slice(0, 3), "Choose the paper", "Print it", ...before.slice(3)].join();
+    got.read = await tool("read_plan", {}); await settled(p); await shot(p, "jobs");
+    const close = here.getByRole("button", { name: "Close A printed copy" }); await close.click(); got.asks = await close.innerText(); got.still = (await steps()).includes("Print it"); await close.click();
+    await until(async () => !(await steps()).includes("Print it")); got.left = (await steps()).join() === before.join();
+    await here.locator(".over summary").click(); got.over = (await here.locator(".over li").allInnerTexts()).join().replace(/\s+/g, " "); await settled(p); await shot(p, "jobs-closed");
+    await p.context().close();
+    return [got.kept && got.names[1] === "A printed copy" && /Check the times/.test(got.read) && /Choose the paper/.test(got.read) && got.asks === "Drop 2 steps?" && got.still && got.left && got.over === "A printed copy Closed", JSON.stringify(got)];
+  },
+  // An agent's note stands on the project's page with who wrote it, and the user changes or removes it there. How many
+  // agents the lead may start is kept.
+  async notes() {
+    const p = await open(), got = {}, tool = await tools("claude"); await ready(p);
+    got.said = await tool("add_note", { note: "High water is an hour later each day." }); await tool("add_note", { note: "The old table is wrong." });
+    const page_ = async () => { await p.click('.rail [aria-label="Open tide-table-2"]'); await p.waitForSelector(".notes li"); }; await page_();
+    const list = p.locator(".notes li"), read = async () => (await list.locator("p:first-child").allInnerTexts()).join("|"); got.first = await read(); got.by = await list.first().locator(".quiet").innerText();
+    const size = p.getByLabel("The lead may start agents"); got.asks = await size.inputValue(); await size.selectOption("4"); await settled(p); await shot(p, "notes");
+    await list.first().getByRole("button", { name: "Change this note" }).click(); await p.fill('.notes [aria-label="Note"]', "High water is fifty minutes later each day."); await list.first().getByRole("button", { name: "Save" }).click();
+    await until(async () => /fifty/.test(await read())); got.mine = await list.first().locator(".quiet").innerText();
+    await list.nth(1).getByRole("button", { name: "Remove this note" }).click(); await until(async () => await list.count() === 1);
+    await p.reload(); await ready(p); await page_(); got.after = await read(); await until(async () => await size.inputValue() === "4"); got.size = await size.inputValue();
+    got.file = readdirSync(at("state", "notes")).map((f) => readFileSync(at("state", "notes", f), "utf8")).join().includes("fifty minutes later"); await p.context().close();
+    return [got.first === "High water is an hour later each day.|The old table is wrong." && /^claude/.test(got.by) && got.asks === "" && /^You/.test(got.mine) && got.after === "High water is fifty minutes later each day." && got.size === "4" && got.file, JSON.stringify(got)];
   },
   // From a project's tile an agent is added to it, under its lead when asked. The words wait in its message box:
   // they are not sent.
