@@ -1144,9 +1144,10 @@ const checks = {
     got.read = await tool("read_plan", {}); await settled(p); await shot(p, "jobs");
     const close = here.getByRole("button", { name: "Close A printed copy" }); await close.click(); got.asks = await close.innerText(); got.still = (await steps()).includes("Print it"); await close.click();
     await until(async () => !(await steps()).includes("Print it")); got.left = (await steps()).join() === before.join();
+    got.last = await here.getByRole("button", { name: "Close Job 1" }).count(); // alone and with no title, it can still be closed
     await here.locator(".over summary").click(); got.over = (await here.locator(".over li").allInnerTexts()).join().replace(/\s+/g, " "); await settled(p); await shot(p, "jobs-closed");
     await p.context().close();
-    return [got.kept && got.names[1] === "A printed copy" && /Check the times/.test(got.read) && /Choose the paper/.test(got.read) && got.asks === "Drop 2 steps?" && got.still && got.left && got.over === "A printed copy Closed", JSON.stringify(got)];
+    return [got.kept && got.names[1] === "A printed copy" && /Check the times/.test(got.read) && /Choose the paper/.test(got.read) && got.asks === "Drop 2 steps?" && got.still && got.left && got.last === 1 && got.over === "A printed copy Closed", JSON.stringify(got)];
   },
   // An agent's note stands on the project's page with who wrote it, and the user changes or removes it there. How many
   // agents the lead may start is kept.

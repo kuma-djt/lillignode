@@ -122,7 +122,7 @@ export const Plan = memo(({ state, agents, plan, front, hidden, shut, close, bes
             {p.steps.length > 0 && <ol>
               {p.steps.map((s, i) => (
                 <Fragment key={s.id}>
-                {s.job && s.job !== (p.steps[i - 1] || {}).job && (s.job.title || jobs > 1) && <Job job={s.job} act={act} busy={busy} can={can} folder={folder} />}
+                {s.job && s.job !== (p.steps[i - 1] || {}).job && (s.job.title || jobs > 1 || s.job.state === "open") && <Job job={s.job} act={act} busy={busy} can={can} folder={folder} />}
                 {!s.job && i > 0 && p.steps[i - 1].job && (p.steps[i - 1].job.title || jobs > 1) && <li className="job"><h3>Other asks</h3></li>}
                 <li className={"step " + s.state + (passed(s) ? " passed" : "")} data-step={s.state} title={s.word}>
                   <Sign step={s} />
