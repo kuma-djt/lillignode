@@ -862,8 +862,8 @@
   {
     "proves": "a job stays open while a line on how it worked is unchecked",
     "file": "src/steps.rs",
-    "find": "} else if self.unchecked().next().is_some() {",
-    "with": "} else if false {",
+    "find": "self.unchecked().next().is_some() ||",
+    "with": "",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib a_job_is_open_until_each_line_on_how_it_worked_holds"
   },
@@ -922,5 +922,37 @@
     "with": "        let told",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib a_step_goes_to_the_agent_the_person_chose_and_a_rule_keeps_it"
+  },
+  {
+    "proves": "a big job is not over before another agent has looked at it",
+    "file": "src/steps.rs",
+    "find": " || !crate::second_look::far(self).over()",
+    "with": "",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_wrong_price_and_a_bug_come_back_with_what_shows_them_before_a_big_job_is_over"
+  },
+  {
+    "proves": "an agent that did any of a job does not look at it",
+    "file": "src/second_look.rs",
+    "find": "!did.contains(&c.label.as_str()) && ",
+    "with": "",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib whoever_did_any_of_it_does_not_look_and_another_maker_comes_first"
+  },
+  {
+    "proves": "a fault with nothing that shows it is not sent back",
+    "file": "src/second_look.rs",
+    "find": "if shown.is_empty() {",
+    "with": "if false && shown.is_empty() {",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_fault_needs_what_shows_it_and_nothing_found_is_an_answer"
+  },
+  {
+    "proves": "after two looks that found something the work stops for the person",
+    "file": "src/second_look.rs",
+    "find": "Some(_) if failed >= ROUNDS + look.more => Far::Yours,",
+    "with": "Some(_) if failed > ROUNDS + look.more => Far::Yours,",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib after_two_looks_that_found_something_the_person_says_what_now"
   }
 ]

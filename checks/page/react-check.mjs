@@ -301,7 +301,9 @@ let runs = 0;
 async function tools(who) {
   const { state } = await (await fetch(url.replace(/\/?$/, "/state"))).json(), lead = state.agents.find((a) => a.name === who), kit = at("state", "kit");
   const servers = readdirSync(kit).filter((f) => /^claude-mcp-.*\.json$/.test(f)).map((f) => JSON.parse(readFileSync(join(kit, f), "utf8")).mcpServers.lillignode);
-  const server = servers.find((x) => x.args.includes(lead.label));
+  // Codex reads its own from a file in its folder, whose lists are written as JSON's are.
+  const own = lead.kind_name === "Codex" ? readFileSync(join(lead.folder_path, ".codex", "config.toml"), "utf8") : "", part = (k) => JSON.parse(own.split("[mcp_servers.lillignode]")[1].match(new RegExp(`^${k} = (.*)$`, "m"))[1]);
+  const server = own ? { command: part("command"), args: part("args") } : servers.find((x) => x.args.includes(lead.label));
   const post = (what, body) => fetch(url.replace(/\/?$/, "/" + what), { method: "POST", headers: { "Content-Type": "application/json", Origin: new URL(url).origin }, body: JSON.stringify(body) }).then((r) => r.json());
   // The stand-in runs what a RUN file names from inside itself, as Claude Code starts its tools: only so is its seat known.
   const tool = async (name, args) => {
@@ -311,6 +313,7 @@ async function tools(who) {
     for (let i = 0; i < 80; i++) { await sleep(100); const said = existsSync(file + ".out") ? readFileSync(file + ".out", "utf8").split("\n").filter(Boolean) : []; if (said.length === 2) return JSON.parse(said[1]).result.content[0].text; }
     return "no answer: " + JSON.stringify(went);
   };
+  tool.say = (text) => post("send", { token: state.typing, run: state.run, agent: lead.key, text, agreed: true });
   return tool;
 }
 const checks = {
@@ -1201,6 +1204,27 @@ const checks = {
     await own.getByLabel("What it answered").fill("Four a sheet."); await until(async () => { await own.getByRole("button", { name: "Give it to the lead" }).click({ timeout: 500 }).catch(() => {}); return !await own.count(); });
     got.told = await until(async () => (await p.locator(".screen pre").first().textContent()).includes("Four a sheet.")); await p.context().close();
     return [/both run Claude Code/.test(got.false_) && got.why === "It checks what claude did, which is Claude Code" && got.kept === "Your rule for checking" && /the person chose claude/.test(got.refused) && !got.early && /Do only this step: Ask what paper costs/.test(got.prompt) && got.told, JSON.stringify(got)];
+  },
+  // A big job is not over by the word of the one that did it: another looks, sends back only what it can show, and after
+  // two looks that found something it waits for the user, who has it put right once more or takes it as it is.
+  async look() {
+    const p = await open(), got = {}; await ready(p); await row(p, "claude").click();
+    const tool = await tools("claude"), other = await tools("codex"), here = p.locator('.plan section[aria-label="tide-table-2"]'), box = here.locator(".look"), says = (words) => until(async () => await box.count() === 1 && (await box.innerText()).includes(words));
+    got.job = +/job (\d+)/.exec(await tool("lay_out_steps", { title: "The price list", steps: ["Find the prices", "Write the list", "Add up", "Test the sum"] }))[1];
+    const finished = (step) => tool("raise_card", { kind: "result", title: "Step " + step, words: "Done.", finished: { step, job: got.job, waits: false, path: "/shop/prices.txt" } });
+    const state = async () => (await (await fetch(url.replace(/\/?$/, "/state"))).json()).state.plans.find((j) => j.title === "The price list").state;
+    await other.say("REPORT state=idle:app=codex"); await row(p, "codex").click(); for (const n of [1, 2, 3, 4]) await finished(n);
+    // Asked in its own window, and taken in there, before it answers.
+    const asked = (words) => until(async () => { const t = (await p.locator(".screen pre").first().textContent()).split(words); return t.length > 1 && /ENTER[^]*STATUS/.test(t.at(-1)); });
+    got.asked = await says("codex is looking") && await asked("A second look at job"); got.open = await state(); got.itself = await tool("second_look", { job: got.job });
+    const fault = { what: "The price of a tide table is 5, not 4", shown: "prices.txt, line 2: tide table 5" };
+    got.bare = await other("second_look", { job: got.job, faults: [{ what: fault.what }] }); got.said = await other("second_look", { job: got.job, faults: [fault], remarks: ["The title could be shorter"] });
+    got.found = await says(fault.what); await box.getByText(fault.what).click(); got.shown = await box.getByText(fault.shown).isVisible(); await settled(p); await shot(p, "look");
+    await finished(5); got.fix = await asked("Check only whether"); got.second = await other("second_look", { job: got.job, faults: [fault] }); got.again = await says("it is still wrong"); await settled(p); await shot(p, "look-again");
+    const small = await open({ width: 390, height: 844 }); await small.locator(".tabs button", { hasText: "Waiting" }).click(); const due = small.locator('li:has-text("The price list")'); await due.waitFor(); await settled(small); await shot(small, "look-small");
+    await due.getByRole("button", { name: "Take it as it is" }).click(); await due.waitFor({ state: "detached" }); await small.context().close();
+    await until(async () => await state() === "finished"); got.over = await state(); await p.context().close();
+    return [got.asked && got.open === "open" && /nobody asked you/.test(got.itself) && /nothing that shows it/.test(got.bare) && /1 sent back/.test(got.said) && got.found && got.shown && got.fix && got.again && got.over === "finished", JSON.stringify(got)];
   },
   // An answer kept as a rule, from the card it answers: the same question asked again raises no card, the project's page
   // says where the rule was used, and one that is taken away answers nothing more.
