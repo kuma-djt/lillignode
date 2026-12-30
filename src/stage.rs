@@ -231,12 +231,6 @@ impl Stages {
         Value::Object(all)
     }
 
-    /// Whether pages of `project` may be shown now.
-    pub fn is_open(&self, project: &Path) -> bool {
-        let places = self.places.lock().unwrap_or_else(|p| p.into_inner());
-        places.keys().any(|(open, _)| open == project)
-    }
-
     /// The project and the folder's name read under `word`, if there is one.
     pub fn place(&self, word: &str) -> Option<(PathBuf, String)> {
         let places = self.places.lock().unwrap_or_else(|p| p.into_inner());
@@ -378,7 +372,6 @@ mod tests {
         // The same word as long as it stays open, and none once it is not.
         assert_eq!(word(&stages.open(std::slice::from_ref(&one), &shows), &one), first);
         assert!(stages.place(&second).is_none());
-        assert!(stages.is_open(&one) && !stages.is_open(&two));
         stages.open(std::slice::from_ref(&one), &[]);
         assert!(stages.place(&first).is_none());
         for at in [one, two] {

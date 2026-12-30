@@ -818,5 +818,13 @@
     "with": "",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib a_projects_pages_are_read_under_their_own_word_by_a_page_from_nowhere_and_open_nothing_else"
+  },
+  {
+    "proves": "a repository is not brought into a project whose last agent is closed",
+    "file": "src/mods.rs",
+    "find": "!may || !open.iter().any(|folder| folder == project)",
+    "with": "!may",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_repository_goes_only_into_a_project_with_an_agent_open_and_by_a_mod_that_may"
   }
 ]

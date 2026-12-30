@@ -575,10 +575,17 @@ impl Mods {
 
     /// Copies a repository into a project that the mod is in, as the person
     /// was asked on the page. `found.rs` says what the copy is.
-    fn bring(&self, id: &str, project: &str, repo: &str, commit: &str) -> Result<Value, String> {
+    fn bring(
+        &self,
+        id: &str,
+        project: &str,
+        repo: &str,
+        commit: &str,
+        open: &[PathBuf],
+    ) -> Result<Value, String> {
         let may = self.on().iter().any(|(on, agreed)| on == id && agreed.may("ask bring"));
         let project = Path::new(project);
-        if !may || !self.stages.is_open(project) {
+        if !may || !open.iter().any(|folder| folder == project) {
             return Err("It is not allowed to bring anything into this project. Nothing was changed.".into());
         }
         crate::found::bring(project, &self.repositories, repo, commit)
@@ -628,8 +635,9 @@ impl Mods {
     }
 
     /// What the page or the terminal asks for, by its `action`. Answers what
-    /// came of it as {outcome, words}, with what else was asked for.
-    pub fn act(&self, ask: &Value) -> Value {
+    /// came of it as {outcome, words}, with what else was asked for. `open`
+    /// are the folders where an agent is open.
+    pub fn act(&self, ask: &Value, open: &[PathBuf]) -> Value {
         let said = |name: &str| ask[name].as_str().unwrap_or("");
         let id = said("id");
         let done = match said("action") {
@@ -643,7 +651,7 @@ impl Mods {
                 .map(|()| json!({ "words": "Turned off." })),
             "choose" => self.choose(id, said("setting"), said("option")),
             "store" => self.store(id, said("project"), ask["n"].as_u64().unwrap_or(0), &ask["value"]),
-            "bring" => self.bring(id, said("project"), said("repo"), said("commit")),
+            "bring" => self.bring(id, said("project"), said("repo"), said("commit"), open),
             "make" => self.make(id),
             "keep" => self.keep(id),
             "remove" => self.remove(id),
@@ -909,7 +917,7 @@ mod tests {
     }
 
     fn act(mods: &Mods, action: &str, id: &str, check: &Value) -> Value {
-        mods.act(&json!({ "action": action, "id": id, "check": check }))
+        mods.act(&json!({ "action": action, "id": id, "check": check }), &[])
     }
 
     #[test]
@@ -996,7 +1004,7 @@ mod tests {
         let chosen = |id: &str| one(&mods, id)["settings"][0]["chosen"].clone();
         let choose = |setting: &str, option: &str| {
             let ask = json!({ "action": "choose", "id": id, "setting": setting, "option": option });
-            mods.act(&ask)["outcome"].clone()
+            mods.act(&ask, &[])["outcome"].clone()
         };
         write(&format!("{play},{real}"));
         assert_eq!(chosen(id), "play");
@@ -1102,6 +1110,30 @@ mod tests {
     }
 
     #[test]
+    fn a_repository_goes_only_into_a_project_with_an_agent_open_and_by_a_mod_that_may() {
+        let (folder, mods) = mods("brings");
+        let (at, project) = (folder.join("mods/board"), folder.join("project"));
+        std::fs::create_dir_all(&at).unwrap();
+        std::fs::create_dir_all(&project).unwrap();
+        std::fs::write(at.join("mod.js"), "").unwrap();
+        // The name is no repository's, so nothing is fetched even where it is allowed.
+        let turned_away = |asks: &str, open: &[PathBuf]| {
+            std::fs::write(at.join("mod.json"), format!(r#"{{"name":"B","asks":[{asks}]}}"#)).unwrap();
+            act(&mods, "on", "board", &json!(read_mod(&at).check));
+            let ask =
+                json!({ "action": "bring", "id": "board", "project": project, "repo": "none", "commit": "" });
+            let went = mods.act(&ask, open);
+            assert_eq!(went["outcome"], "refused");
+            went["words"].as_str().unwrap().starts_with("It is not allowed")
+        };
+        let here = std::slice::from_ref(&project);
+        assert!(!turned_away(r#""bring""#, here));
+        assert!(turned_away(r#""bring""#, &[]), "its last agent is closed");
+        assert!(turned_away("", here), "the mod may not");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
     fn a_mod_keeps_something_for_each_project_and_writes_over_nothing_it_did_not_read() {
         let (folder, mods) = mods("kept");
         let at = folder.join("mods/board");
@@ -1109,10 +1141,10 @@ mod tests {
         std::fs::write(at.join("mod.js"), "").unwrap();
         let manifest =
             |asks: &str| std::fs::write(at.join("mod.json"), format!(r#"{{"name":"B","asks":[{asks}]}}"#));
-        let on = || mods.act(&json!({ "action": "on", "id": "board", "check": read_mod(&at).check }));
+        let on = || mods.act(&json!({ "action": "on", "id": "board", "check": read_mod(&at).check }), &[]);
         let store = |project: &str, n: u64, value: Value| {
             let ask = json!({ "action": "store", "id": "board", "project": project, "n": n, "value": value });
-            mods.act(&ask)["outcome"] == "sent"
+            mods.act(&ask, &[])["outcome"] == "sent"
         };
         manifest("").unwrap();
         on();
@@ -1134,7 +1166,7 @@ mod tests {
         assert!(mods.feeds(&[])["kept"]["board"]["problem"].is_string() && !store("/c", 0, json!({})));
         assert_eq!(std::fs::read_to_string(&file).unwrap(), "{ half");
         // Off, it is given nothing.
-        mods.act(&json!({ "action": "off", "id": "board" }));
+        mods.act(&json!({ "action": "off", "id": "board" }), &[]);
         assert!(mods.feeds(&[])["kept"]["board"].is_null() && !store("/c", 0, json!({})));
         std::fs::remove_dir_all(folder).unwrap();
     }

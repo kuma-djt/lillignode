@@ -1344,7 +1344,7 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
         }
         if let (Some(token), Some("mod"), Some(mods), Some(_)) = (token, rest, &serving.mods, &serving.typing)
         {
-            return take_mod(stream, &request.body, mods, token);
+            return take_mod(stream, &request.body, mods, &open_folders(serving), token);
         }
         if let (Some(token), Some("tabs"), true, Some(folder)) = (token, rest, serving.hub, &serving.folder) {
             return take_tabs(stream, &request.body, folder, token);
@@ -2110,14 +2110,20 @@ fn take_skill(
 
 /// The hub's tabs, put in a new order by the person.
 /// What the page asks of a mod: turning it on or off, starting a draft, getting one.
-fn take_mod(stream: &TcpStream, body: &[u8], mods: &crate::mods::Mods, token: &str) -> std::io::Result<()> {
+fn take_mod(
+    stream: &TcpStream,
+    body: &[u8],
+    mods: &crate::mods::Mods,
+    open: &[PathBuf],
+    token: &str,
+) -> std::io::Result<()> {
     let Ok(ask) = serde_json::from_slice::<Value>(body) else {
         return refuse(stream, "400 Bad Request", "The request could not be read.");
     };
     if !same(ask["token"].as_str().unwrap_or(""), token) {
         return refuse(stream, "403 Forbidden", STALE);
     }
-    send(stream, "200 OK", "application/json", &mods.act(&ask).to_string())
+    send(stream, "200 OK", "application/json", &mods.act(&ask, open).to_string())
 }
 
 fn take_tabs(stream: &TcpStream, body: &[u8], folder: &Path, token: &str) -> std::io::Result<()> {
@@ -4169,7 +4175,7 @@ mod tests {
         let mods = Arc::new(crate::mods::Mods::new(&folder, new_word));
         let turn = |action: &str| {
             let check = mods.list()["mods"][0]["check"].clone();
-            mods.act(&json!({ "action": action, "id": "viewer", "check": check }))["outcome"].clone()
+            mods.act(&json!({ "action": action, "id": "viewer", "check": check }), &[])["outcome"].clone()
         };
         let key = project.display().to_string();
         let open = || mods.feeds(std::slice::from_ref(&project))["shown"][&key]["previews"].clone();
