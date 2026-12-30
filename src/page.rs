@@ -2630,6 +2630,19 @@ fn plan_json(p: &crate::steps::Job) -> Value {
             "seen": l.check.as_ref().map(|c| c.seen.clone()),
             "by": l.check.as_ref().and_then(|c| c.by.clone()),
         })).collect::<Vec<_>>(),
+        "look": look_json(p),
+    })
+}
+
+/// A job's second look, with what the last one that answered found.
+fn look_json(p: &crate::steps::Job) -> Value {
+    let rounds = p.look.as_ref().map(|l| l.rounds.as_slice()).unwrap_or_default();
+    let found = rounds.iter().rev().find_map(|r| r.found.as_ref());
+    json!({
+        "far": crate::second_look::far(p).slug(),
+        "by": rounds.last().map(|r| r.by.clone()),
+        "faults": found.map(|f| f.faults.iter().map(|x| json!({ "what": x.what, "shown": x.shown })).collect::<Vec<_>>()).unwrap_or_default(),
+        "remarks": found.map(|f| f.remarks.clone()).unwrap_or_default(),
     })
 }
 

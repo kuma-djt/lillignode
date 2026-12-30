@@ -73,6 +73,7 @@ const READER: &[&str] = &[
     "private",
     "projects",
     "rules",
+    "second_look",
     "teams",
 ];
 

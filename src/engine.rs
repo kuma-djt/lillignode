@@ -2591,6 +2591,10 @@ impl<B: AgentBackend> Engine<B> {
         }
         crate::handoff::clear_answers(&state, SystemTime::now());
         self.plans = crate::steps::read(&state);
+        // A look that had not answered is asked for again: what was typed for it may never have gone.
+        for look in self.plans.iter_mut().filter_map(|j| j.look.as_mut()) {
+            look.rounds.retain(|r| r.found.is_some());
+        }
         self.plans_kept = self.plans.clone();
         self.handoffs = Some((cards, state));
     }
@@ -3198,7 +3202,7 @@ impl<B: AgentBackend> Engine<B> {
                 // Its connector waits a moment to hear what became of these.
                 let waits = found.as_ref().ok().and_then(|c| {
                     let x = c.extra.as_ref()?;
-                    let kept = ["steps", "note", "start"].iter().any(|k| !x[*k].is_null())
+                    let kept = ["steps", "note", "look", "start"].iter().any(|k| !x[*k].is_null())
                         || (x["options"].is_array() && x["wait"] != true);
                     c.proposal.clone().filter(|_| kept)
                 });
@@ -3428,6 +3432,8 @@ impl<B: AgentBackend> Engine<B> {
             Some(self.take_steps(card, now))
         } else if extra["note"].is_string() {
             Some(self.take_note(card, now))
+        } else if extra["look"].is_object() {
+            Some(self.take_look(card, now))
         } else if extra["start"].is_array() {
             self.start_within_team(card).map(Ok)
         } else {
@@ -3561,6 +3567,11 @@ impl<B: AgentBackend> Engine<B> {
             .map_err(|why| format!("{why}. The plan is as it was"))?,
             None => Default::default(),
         };
+        if let Some(look) =
+            plans.iter_mut().find(|j| j.folder == folder && j.job == job).and_then(|j| j.look.as_mut())
+        {
+            look.goes_out |= extra["goes_out"] == true;
+        }
         self.plans = plans;
         for rule in used {
             self.rule_used(&folder, rule, card, None, now);
@@ -3612,8 +3623,15 @@ impl<B: AgentBackend> Engine<B> {
             return;
         }
         let Some(job) = crate::steps::meant(&mut self.plans, &folder, job_of(&finished)) else { return };
+        let lookers: Vec<String> = job.look.iter().flat_map(|l| &l.rounds).map(|r| r.by.clone()).collect();
         for (n, how, seen) in checks {
-            if let Some(line) = job.lines.get_mut(n - 1).filter(|l| !l.yours) {
+            // What a second look found not to hold, only that one or the person says holds again.
+            let looked = |c: &crate::steps::Check| {
+                !c.how.holds() && c.by.as_deref().is_some_and(|b| b != by && lookers.contains(&b.to_string()))
+            };
+            if let Some(line) =
+                job.lines.get_mut(n - 1).filter(|l| !l.yours && !l.check.as_ref().is_some_and(looked))
+            {
                 let (by, card, at) = (Some(by.clone()), Some(card.id.clone()), crate::steps::millis(now));
                 line.check = Some(crate::steps::Check { how, seen, by, at, card });
             }
@@ -3972,7 +3990,227 @@ impl<B: AgentBackend> Engine<B> {
             }
         }
         self.plans = plans;
+        self.tend_looks();
         self.keep_plans(state);
+    }
+
+    /// Asks for a second look at each job that is due one, of an agent that
+    /// did none of it. One that has gone without answering is asked no more.
+    fn tend_looks(&mut self) {
+        let now = SystemTime::now();
+        for at in 0..self.plans.len() {
+            let folder = self.plans[at].folder.clone();
+            let Some(last) = self.plans[at]
+                .look
+                .as_ref()
+                .map(|l| l.rounds.last().filter(|r| r.found.is_none()).map(|r| r.by.clone()))
+            else {
+                continue;
+            };
+            if let Some(by) = last {
+                let here = self
+                    .handoff_target(&by)
+                    .and_then(|k| self.ws.by_key(k))
+                    .filter(|e| e.is_running())
+                    .map(Entry::label);
+                let rounds = &mut self.plans[at].look.get_or_insert_with(Default::default).rounds;
+                match (here, rounds.last_mut()) {
+                    (Some(label), Some(r)) => r.by = label,
+                    _ => drop(rounds.pop()),
+                }
+            }
+            let Some(lead) = self.ws.lead_of(&folder).filter(|_| crate::second_look::due(&self.plans[at]))
+            else {
+                continue;
+            };
+            // Only one whose program says how it stands: what is asked is typed once it says it is free.
+            let mut crew = self.able(&folder, now);
+            crew.retain(|c| {
+                let here = self.handoff_target(&c.label).and_then(|k| self.ws.by_key(k));
+                here.and_then(Entry::own_status).is_some_and(|s| !matches!(s, AgentStatus::Unknown(_)))
+            });
+            let goal = self.goal_of(&folder);
+            let job = &self.plans[at];
+            let by = crate::second_look::who(job, &crew);
+            // The best one is at work: it is asked once it is free.
+            if by.is_some_and(|c| !c.free) {
+                continue;
+            }
+            let by = by.map(|c| c.label.clone());
+            let words = crate::second_look::asks(goal.as_deref(), job, &self.results_of(job));
+            let steps = job
+                .steps
+                .iter()
+                .filter(|s| s.state == crate::steps::StepState::Done)
+                .map(|s| s.words.clone())
+                .collect();
+            let (called, job) = (job.called(), &mut self.plans[at]);
+            let Some(look) = job.look.as_mut() else { continue };
+            let Some(by) = by else {
+                if !std::mem::replace(&mut look.nobody, true) {
+                    self.ask_agent(lead, &format!("{called} is done and is to have a second look, and every agent here that could do it did some of the work. Ask for one more with propose_agents, best of another program than the ones that did it. The person can also take the job as it is."));
+                }
+                continue;
+            };
+            look.nobody = false;
+            look.rounds.push(crate::second_look::Round { by: by.clone(), steps, found: None });
+            if let Some(key) = self.handoff_target(&by) {
+                self.ask_agent(key, &words);
+            }
+        }
+    }
+
+    /// What came of a job's steps, for one that looks at it: where each
+    /// result is, or else what changed. Never why.
+    fn results_of(&self, job: &crate::steps::Job) -> Vec<String> {
+        let cards: &[crate::handoff::Card] = self.handoffs.as_ref().map_or(&[], |(c, _)| &c.cards);
+        let of = |s: &crate::steps::Step| {
+            s.record
+                .clone()
+                .into_iter()
+                .chain(s.handed.iter().filter_map(|h| h.record.clone()))
+                .collect::<Vec<_>>()
+        };
+        let mut out: Vec<String> = Vec::new();
+        for id in job.steps.iter().filter(|s| s.state == crate::steps::StepState::Done).flat_map(of) {
+            let Some(done) =
+                cards.iter().find(|c| c.id == id).and_then(|c| c.extra.as_ref()).map(|x| &x["finished"])
+            else {
+                continue;
+            };
+            let said = ["path", "changed", "after"]
+                .iter()
+                .find_map(|k| done[*k].as_str())
+                .map(|t| t.chars().take(300).collect::<String>());
+            if let Some(said) = said.filter(|s| !out.contains(s)) {
+                out.push(said);
+            }
+        }
+        out
+    }
+
+    /// Asks something of an agent for Lillignode itself, typed once it is free.
+    fn ask_agent(&mut self, agent: AgentKey, what: &str) {
+        let line: String = what.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+        let notes = self.notes.get_or_insert_with(Notes::default);
+        notes.waiting.push((
+            agent.number(),
+            format!("[From Lillignode, for the person] {line}"),
+            std::time::Instant::now(),
+        ));
+    }
+
+    /// Takes in what a second look found, from the agent that was asked for it and no other.
+    fn take_look(&mut self, card: &crate::handoff::Card, now: SystemTime) -> Result<String, String> {
+        let from = card.from.as_deref().unwrap_or("an agent it does not name");
+        let agent = self
+            .handoff_target(from)
+            .filter(|_| self.ws.seat_tied(from, card.seat_key.as_deref()))
+            .and_then(|k| self.ws.by_key(k));
+        let Some((label, folder)) = agent.map(|e| (e.label(), e.saved.folder.clone())) else {
+            return Err(format!(
+                "a second look from {from} was refused: Lillignode cannot tell that it is that agent's"
+            ));
+        };
+        let answer = card.extra.as_ref().map(|x| x["look"].clone()).unwrap_or_default();
+        let mut found = crate::second_look::checked(&answer["faults"], &answer["remarks"])?;
+        let checks = crate::steps::checked_checks(&answer["lines"])?;
+        let number = crate::steps::checked_job(&answer["job"])?;
+        let lead = self.ws.lead_of(&folder);
+        let job = self
+            .plans
+            .iter_mut()
+            .find(|j| j.folder == folder && Some(j.job) == number)
+            .ok_or("there is no such job in the plan")?;
+        let waits = job
+            .look
+            .as_ref()
+            .and_then(|l| l.rounds.last())
+            .is_some_and(|r| r.found.is_none() && r.by == label);
+        if !waits {
+            return Err(format!(
+                "nobody asked you for a second look at {}, or you have answered; nothing was changed",
+                job.called()
+            ));
+        }
+        let mut unseen = Vec::new();
+        for (n, how, seen) in checks {
+            let Some(line) = job.lines.get_mut(n - 1).filter(|l| !l.yours) else { continue };
+            match how {
+                // A line that does not hold is a fault, whether or not it was named as one.
+                crate::steps::How::Failed => found.faults.push(crate::second_look::Fault {
+                    what: format!("It has to be so, and is not: {}", line.words),
+                    shown: seen.clone(),
+                }),
+                crate::steps::How::CouldNot => unseen.push(format!("line {n}, {seen}")),
+                _ => {}
+            }
+            line.check = Some(crate::steps::Check {
+                how,
+                seen,
+                by: Some(label.clone()),
+                at: crate::steps::millis(now),
+                card: None,
+            });
+        }
+        if let Some(round) = job.look.as_mut().and_then(|l| l.rounds.last_mut()) {
+            round.found = Some(found.clone());
+        }
+        if !found.faults.is_empty() && crate::second_look::far(job) != crate::second_look::Far::Yours {
+            crate::second_look::add_fix(job);
+        }
+        let mut told = crate::second_look::told(job, &label, &found);
+        if !unseen.is_empty() {
+            told.push_str(&format!(" It could not check {}: that is still open.", unseen.join("; ")));
+        }
+        if let Some(lead) = lead {
+            self.ask_agent(lead, &told);
+        }
+        Ok(match found.faults.len() {
+            0 => "Taken in: you found nothing wrong. Go on with what you were doing.".into(),
+            n => format!("Taken in: {n} sent back to the lead. Change nothing yourself; you are asked again once it is put right."),
+        })
+    }
+
+    /// The person says of a job that it is to have a second look, or that it
+    /// is not, or that what was found is to be put right once more.
+    pub fn look_at_job(&mut self, folder_shown: &str, job: &str, how: &str) -> Result<String, String> {
+        let folder = self.folder_shown(folder_shown).ok_or("no agent works in that folder")?;
+        let lead = self.ws.lead_of(&folder);
+        let job = job
+            .parse::<usize>()
+            .ok()
+            .and_then(|n| self.plans.iter_mut().find(|j| j.folder == folder && j.job == n))
+            .filter(|j| !j.closed)
+            .ok_or("that job is not in the plan any more")?;
+        let called = job.called();
+        let far = crate::second_look::far(job);
+        let look = job.look.get_or_insert_with(Default::default);
+        let told = match how {
+            "look-on" => {
+                look.asked = Some(true);
+                None
+            }
+            "look-off" => {
+                look.asked = Some(false);
+                Some(format!("The person takes {called} as it is, with no second look."))
+            }
+            _ if far != crate::second_look::Far::Yours => {
+                return Err("that job does not wait for you to say so".into())
+            }
+            _ => {
+                look.more += 1;
+                crate::second_look::add_fix(job);
+                Some(format!("The person wants {called} put right once more. A step was added for it: go about it another way than before, then it is looked at again."))
+            }
+        };
+        if let (Some(lead), Some(told)) = (lead, told) {
+            self.tell_lead(lead, &told);
+        }
+        if let Some(state) = self.state_folder() {
+            self.keep_plans(&state);
+        }
+        Ok("Done.".into())
     }
 
     /// Writes the plans down where they changed. A choice of the person's is
@@ -10238,6 +10476,130 @@ mod crew_tests {
         let card = serde_json::json!({ "options": ["Yes", "No"] });
         carry_as(&mut e, &root, "codex", "key-claude", "you", card);
         assert_eq!(last(&e).state, crate::handoff::CardState::Waiting);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    fn reports(e: &mut Engine<Fake>, agent: u32, state: &str) {
+        e.ws.handle(AgentEvent::Output(
+            AgentId(agent),
+            format!("\x1b]7501;state={state}\x1b\\").into_bytes(),
+        ));
+    }
+
+    /// A big job of the lead's, each step done and recorded by the lead itself.
+    fn big_job(e: &mut Engine<Fake>, root: &std::path::Path) {
+        let known = serde_json::json!([{ "line": "The price is the shop's", "check": "agent" }]);
+        let steps = ["Find the prices", "Write the report", "Fix the sum", "Test the sum"];
+        let list = serde_json::json!({ "steps": steps, "title": "The report", "known_by": known });
+        calls(e, root, "claude (work)", "lay_out_steps", list);
+        for n in 1..=4 {
+            finish_step(e, root, n);
+        }
+    }
+
+    /// The lead records a step of its job as done, and says each line holds.
+    fn finish_step(e: &mut Engine<Fake>, root: &std::path::Path, n: usize) {
+        let finished = serde_json::json!({ "step": n, "waits": false, "path": "/shop/report.txt", "why": "I guessed it",
+            "lines": [{ "line": 1, "how": "read it only", "seen": "It looks right" }] });
+        let card = serde_json::json!({ "kind": "result", "title": format!("Step {n}"), "words": "Done.", "finished": finished });
+        calls(e, root, "claude (work)", "raise_card", card);
+        look(e);
+    }
+
+    #[test]
+    fn a_wrong_price_and_a_bug_come_back_with_what_shows_them_before_a_big_job_is_over() {
+        use crate::second_look::{far, Far};
+        let (mut e, _sent, root) = pair();
+        let waiting = |e: &Engine<Fake>, n: u64| {
+            let to: Vec<String> =
+                e.notes.iter().flat_map(|w| &w.waiting).filter(|w| w.0 == n).map(|w| w.1.clone()).collect();
+            to.last().cloned().unwrap_or_default()
+        };
+        let (lead, other) = (key_of(&e, "claude").number(), key_of(&e, "codex").number());
+        // One whose program says nothing of how it stands is not asked: nobody could tell when to.
+        reports(&mut e, 2, "clear");
+        big_job(&mut e, &root);
+        assert_eq!(far(&e.plans[0]), Far::Nobody);
+        // One at work is asked once it is free.
+        reports(&mut e, 2, "working");
+        look(&mut e);
+        assert!(waiting(&e, other).is_empty());
+        reports(&mut e, 2, "idle");
+        look(&mut e);
+        // Every step is done and every line holds by the lead's own word, and it is not over: another looks first.
+        assert_eq!((far(&e.plans[0]), e.plans[0].state()), (Far::With, crate::steps::JobState::Open));
+        let asked = waiting(&e, other);
+        assert!(asked.contains("A second look at job 1") && asked.contains("/shop/report.txt"), "{asked}");
+        assert!(!asked.contains("guessed"), "the result, not how it was reached: {asked}");
+        // The one that did it cannot pass it.
+        let said = calls(&mut e, &root, "claude (work)", "second_look", serde_json::json!({ "job": 1 }));
+        assert!(said.contains("nobody asked you"), "{said}");
+        let price = serde_json::json!({ "what": "The price is 5, not 4", "shown": "prices.txt line 2: 5" });
+        let bug =
+            serde_json::json!({ "what": "The sum leaves out the last row", "shown": "sum 1 2 3 printed 3" });
+        let bare = serde_json::json!({ "job": 1, "faults": [{ "what": "The price is wrong" }] });
+        assert!(calls(&mut e, &root, "codex (work)", "second_look", bare).contains("nothing that shows it"));
+        let both = serde_json::json!({ "job": 1, "faults": [price, bug] });
+        let said = calls(&mut e, &root, "codex (work)", "second_look", both.clone());
+        assert!(said.starts_with("Taken in: 2 sent back"), "{said}");
+        let told = waiting(&e, lead);
+        assert!(told.contains("prices.txt line 2: 5") && told.contains("sum 1 2 3 printed 3"), "{told}");
+        assert!(told.contains("step 5"), "{told}");
+        // Put right: looked at once more, only for the fix, by the same one.
+        finish_step(&mut e, &root, 5);
+        assert!(waiting(&e, other).contains("Check only whether this was put right"));
+        // Wrong again: it stops there and waits for the person.
+        calls(&mut e, &root, "codex (work)", "second_look", both);
+        look(&mut e);
+        assert_eq!(far(&e.plans[0]), Far::Yours);
+        assert!(waiting(&e, lead).contains("Stop changing it"));
+        let shown = crate::agent_settings::shown_path(&root.join("work"));
+        e.look_at_job(&shown, "1", "look-more").unwrap();
+        assert!(e.look_at_job(&shown, "1", "look-more").is_err(), "once for each time it is asked");
+        finish_step(&mut e, &root, 6);
+        let fine =
+            serde_json::json!({ "job": 1, "lines": [{ "line": 1, "how": "used it", "seen": "5 in both" }] });
+        let said = calls(&mut e, &root, "codex (work)", "second_look", fine);
+        assert!(said.contains("nothing wrong"), "{said}");
+        assert_eq!((far(&e.plans[0]), e.plans[0].state()), (Far::Passed, crate::steps::JobState::Finished));
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_line_a_second_look_found_wrong_is_not_made_right_by_the_one_that_did_it() {
+        let (mut e, _sent, root) = pair();
+        reports(&mut e, 2, "idle");
+        big_job(&mut e, &root);
+        let wrong = serde_json::json!({ "job": 1, "lines": [{ "line": 1, "how": "failed", "seen": "4 here, 5 there" }] });
+        calls(&mut e, &root, "codex (work)", "second_look", wrong);
+        finish_step(&mut e, &root, 5);
+        assert!(!e.plans[0].lines[0].holds(), "the lead says it holds, and did the work");
+        calls(
+            &mut e,
+            &root,
+            "codex (work)",
+            "second_look",
+            serde_json::json!({ "job": 1, "lines": [{ "line": 1, "how": "used it", "seen": "5 in both" }] }),
+        );
+        assert!(e.plans[0].lines[0].holds());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn with_nobody_to_look_the_lead_is_told_once_and_the_person_can_take_it_as_it_is() {
+        use crate::second_look::{far, Far};
+        let (mut e, _sent, root) = pair();
+        e.handle(AgentEvent::Exited(AgentId(2), crate::agent::Exit { code: 0 }));
+        big_job(&mut e, &root);
+        look(&mut e);
+        look(&mut e);
+        assert_eq!(far(&e.plans[0]), Far::Nobody);
+        let asked =
+            e.notes.iter().flat_map(|w| &w.waiting).filter(|w| w.1.contains("propose_agents")).count();
+        assert_eq!(asked, 1);
+        let shown = crate::agent_settings::shown_path(&root.join("work"));
+        e.look_at_job(&shown, "1", "look-off").unwrap();
+        assert_eq!(e.plans[0].state(), crate::steps::JobState::Finished);
         let _ = std::fs::remove_dir_all(root);
     }
 

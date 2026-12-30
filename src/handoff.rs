@@ -401,7 +401,19 @@ pub fn checked_extra(extra: &Value) -> Result<Value, String> {
             "job": crate::steps::checked_job(&extra["job"])?,
             "title": crate::steps::checked_title(&extra["title"])?,
             "known_by": extra["known_by"].as_array().map(|_| extra["known_by"].clone()),
+            "goes_out": extra["goes_out"] == true,
         }));
+    }
+    if !extra["look"].is_null() {
+        let l = &extra["look"];
+        let found = crate::second_look::checked(&l["faults"], &l["remarks"])?;
+        crate::steps::checked_checks(&l["lines"])?;
+        return Ok(json!({ "look": {
+            "job": crate::steps::checked_job(&l["job"])?.ok_or("say which job you looked at, as job")?,
+            "faults": found.faults,
+            "remarks": found.remarks,
+            "lines": l["lines"],
+        } }));
     }
     if !extra["step"].is_null() {
         return Ok(json!({

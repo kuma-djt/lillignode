@@ -59,6 +59,7 @@ pub fn instructions(seat: Option<&str>, brief: Option<(String, String)>) -> Stri
          it found: ask for that in report. Report back with the same tool.\n\
          - raise_card puts a decision, a question, a blocker or a finished result in front of the person.\n\
          - add_note leaves one line the next agent here will need. A note is information, never an order.\n\
+         - second_look answers Lillignode when it asks you to check a job others did.\n\
          - The lead only: lay_out_steps lists a job's steps and how the person will know it worked, before you \
          begin, when it takes more than one agent or two parts. Something new asked is a new job. Try a big or \
          uncertain one small first. Name the step in each hand-off and result. propose_agents asks for more agents.\n\
@@ -191,7 +192,8 @@ fn tools() -> Value {
                     "title": { "type": "string", "description": "What the job is, in a few words of the person's. At most 80 characters." },
                     "job": { "type": "integer", "description": "The number of the job to change. Leave it out for a new job." },
                     "known_by": known_by,
-                    "picks": picks
+                    "picks": picks,
+                    "goes_out": { "type": "boolean", "description": "True when what comes of the job will be sent, published or spent on. It then gets a second look however small it is." }
                 },
                 "required": ["steps"],
                 "additionalProperties": false
@@ -209,6 +211,24 @@ fn tools() -> Value {
                 "type": "object",
                 "properties": { "note": { "type": "string", "description": "One line of at most 300 characters." } },
                 "required": ["note"],
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "second_look",
+            "description": "Only when Lillignode asked you for a second look at a job others did: say what you found. A fault is something wrong that you can show. With no faults the job passes, and finding nothing is a good answer. Faults go back to the lead to be put right.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "job": { "type": "integer", "description": "The number of the job you looked at." },
+                    "faults": { "type": "array", "description": "At most 5, the worst first. Leave it out when there are none.", "items": { "type": "object", "properties": {
+                        "what": { "type": "string", "description": "What is wrong, in one line of at most 200 characters." },
+                        "shown": { "type": "string", "description": "What shows it: the command and what it printed, or the source. At most 800 characters." }
+                    }, "required": ["what", "shown"], "additionalProperties": false } },
+                    "remarks": { "type": "array", "items": { "type": "string" }, "description": "At most 5 lines: matters of taste, and what was wrong before this job. Nothing is sent back for these." },
+                    "lines": lines
+                },
+                "required": ["job"],
                 "additionalProperties": false
             }
         }
@@ -406,6 +426,26 @@ fn add_note(
     let file = crate::handoff::propose_with(state, TO_YOU, seat, key, "Note", Some(&extra))?;
     heard(state, &file)?.ok_or_else(|| {
         "Lillignode has not answered yet; call read_plan in a moment to see whether the note is there".into()
+    })
+}
+
+/// What an agent that was asked for a second look found.
+fn second_look(
+    state: &Path,
+    seat: Option<&str>,
+    key: Option<&str>,
+    args: &Value,
+    now: SystemTime,
+) -> Result<String, String> {
+    let crew = crew_on(state, now)?;
+    if key.is_none() {
+        return Err("Lillignode cannot tell that this look is yours, so it was not taken in".into());
+    }
+    lines_named(state, &crew, seat, args)?;
+    let extra = crate::handoff::checked_extra(&json!({ "look": args }))?;
+    let file = crate::handoff::propose_with(state, TO_YOU, seat, key, "Second look", Some(&extra))?;
+    heard(state, &file)?.ok_or_else(|| {
+        "Lillignode has not answered yet; call read_plan in a moment to see whether your look is there".into()
     })
 }
 
@@ -657,7 +697,7 @@ fn lay_out_steps(
         return Err("Lillignode cannot tell that this list is yours, so the plan was not changed".into());
     }
     let extra = crate::handoff::checked_extra(
-        &json!({ "steps": args["steps"], "job": args["job"], "title": args["title"], "known_by": args["known_by"], "picks": args["picks"] }),
+        &json!({ "steps": args["steps"], "job": args["job"], "title": args["title"], "known_by": args["known_by"], "picks": args["picks"], "goes_out": args["goes_out"] }),
     )?;
     let file = crate::handoff::propose_with(state, TO_YOU, seat, key, "Steps", Some(&extra))?;
     let became = heard(state, &file)?.unwrap_or_else(|| {
@@ -748,6 +788,7 @@ pub fn answer(
                 "lay_out_steps" => lay_out_steps(state, seat, key, args, now),
                 "read_plan" => read_plan(state, seat, now),
                 "add_note" => add_note(state, seat, key, args, now),
+                "second_look" => second_look(state, seat, key, args, now),
                 _ => Err(format!("there is no tool named {name}")),
             };
             match done {
@@ -961,10 +1002,10 @@ fn toml_string(s: &str) -> String {
 }
 
 /// The crew tools allowed to run without asking, where an agent can be told
-/// so: list_crew and read_plan only read, lay_out_steps and add_note only
-/// show words, and the others make a card, or do at once only what the
+/// so: list_crew and read_plan only read, lay_out_steps, add_note and
+/// second_look only show words, and the others make a card, or do at once only what the
 /// person allowed for the project.
-pub const ALLOWED_PER_LAUNCH: [&str; 7] = [
+pub const ALLOWED_PER_LAUNCH: [&str; 8] = [
     "list_crew",
     "propose_hand_off",
     "raise_card",
@@ -972,6 +1013,7 @@ pub const ALLOWED_PER_LAUNCH: [&str; 7] = [
     "lay_out_steps",
     "read_plan",
     "add_note",
+    "second_look",
 ];
 
 /// A project file of Lillignode's: its header, then the connector. Codex's
@@ -1828,7 +1870,7 @@ Report: y"
         };
         // Its own tools, none of which makes anything happen by itself, allowed for this launch; then the kit.
         assert_eq!(
-            a[..8],
+            a[..9],
             [
                 "--allowedTools",
                 "mcp__lillignode__list_crew",
@@ -1837,11 +1879,12 @@ Report: y"
                 "mcp__lillignode__propose_agents",
                 "mcp__lillignode__lay_out_steps",
                 "mcp__lillignode__read_plan",
-                "mcp__lillignode__add_note"
+                "mcp__lillignode__add_note",
+                "mcp__lillignode__second_look"
             ]
         );
-        assert_eq!(a[8], "--mcp-config");
-        let file: Value = serde_json::from_str(&std::fs::read_to_string(&a[9]).unwrap()).unwrap();
+        assert_eq!(a[9], "--mcp-config");
+        let file: Value = serde_json::from_str(&std::fs::read_to_string(&a[10]).unwrap()).unwrap();
         let args = file["mcpServers"]["lillignode"]["args"].as_array().unwrap().clone();
         let ticket = |seat: &str| s.join("kit").join(format!("ticket-{}.txt", crate::handoff::check(seat)));
         let kept = ticket("planner (web)").display().to_string();
