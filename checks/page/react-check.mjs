@@ -159,6 +159,9 @@ async function openIn(as, before, first) {
   return page;
 }
 const ready = (page) => page.waitForSelector(".pane .line");
+// The saved teams, as where the page may not start agents. A read that is refused is refused to the page too, which makes
+// it once more, as above.
+const noStart = async (r) => { const was = await r.fetch().catch(() => null); await (was ? r.fulfill({ json: { ...(await was.json()), starting: null } }) : r.abort("connectionrefused")); };
 // Turns one of the switches in Settings, and goes back to the panes.
 const turn = async (page, name) => { await page.click('.foot [aria-label="Settings"]'); await page.getByRole("switch", { name }).click(); await page.click(".home >> text=Done"); await settled(page); };
 const row = (page, name) => page.locator(`[data-agent="${name}"]`);
@@ -566,8 +569,7 @@ const checks = {
     const two = await panes(page);
     const of = (n) => page.locator(".pane", { has: page.locator(`h1:text-is("${n}")`) }).locator(".screen pre");
     await page.waitForFunction(() => [...document.querySelectorAll(".pane .screen pre")].every((e) => e.querySelector(".line")), null, { timeout: 8000 });
-    const was = await of("checkout").innerText(); await sleep(700);
-    const moves = was !== await of("checkout").innerText();
+    const was = await of("checkout").innerText(), moves = await until(async () => was !== await of("checkout").innerText());
     await page.locator(".pane", { has: page.locator('h1:text-is("planner")') }).locator(".message textarea").fill("said beside");
     await page.keyboard.press("Enter");
     await page.waitForFunction(() => [...document.querySelectorAll(".pane")].find((e) => e.querySelector("h1").textContent === "planner").querySelector("pre").textContent.includes("said beside"), null, { timeout: 8000 });
@@ -1076,7 +1078,7 @@ const checks = {
     propose("log (docs)", [{ kind: "Codex" }]);
     await shows("Codex"); got.start = await ask.getByRole("button", { name: "Start it" }).count();
     // Where the page may not start any, the card says so and only puts it off.
-    const q = await open(undefined, (w) => w.route("**/teams*", async (r) => { const was = await r.fetch(); await r.fulfill({ json: { ...(await was.json()), starting: null } }); })); await ready(q); await row(q, "log").click();
+    const q = await open(undefined, (w) => w.route("**/teams*", noStart)); await ready(q); await row(q, "log").click();
     await q.locator(".pane.front .ask").getByText('This page may not start agents: "page_can_start" is off in Lillignode\'s settings.').waitFor({ timeout: 8000 }); got.noStart = (await q.locator(".pane.front .ask .acts button").allInnerTexts()).join(); await shot(q, "cards-no-start"); await q.context().close();
     await press("Not now"); await ask.waitFor({ state: "detached", timeout: 8000 });
     raise("log (docs)", { kind: "result", title: "Lines sorted", words: "All of them.", finished: { asked: "sort the lines", checked: "read twice", waits: true } });
@@ -1572,7 +1574,7 @@ const checks = {
   async none() {
     const p = await open(undefined, async (q) => {
       await q.addInitScript(() => { const read = JSON.parse; JSON.parse = (t) => { const v = read(t); if (v && v.state && v.state.agents) v.state.agents = []; return v; }; });
-      await q.route("**/teams*", async (r) => { const was = await r.fetch(); await r.fulfill({ json: { ...(await was.json()), starting: null } }); });
+      await q.route("**/teams*", noStart);
     });
     await p.waitForSelector(".note:has-text('page_can_start')", { timeout: 8000 });
     const back = await p.locator("text=Back to your agents").count(), off = await p.locator('.maker [type="submit"]').isDisabled();
