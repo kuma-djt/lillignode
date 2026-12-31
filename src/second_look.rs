@@ -92,6 +92,12 @@ impl Look {
         new
     }
 
+    /// What the job made has changed since: a look that found nothing in what
+    /// was there before, or has not answered yet, has seen none of it.
+    pub fn unsee_all(&mut self) {
+        self.rounds.iter_mut().filter(|r| !r.faulty()).for_each(|r| r.steps.clear());
+    }
+
     /// A step is done anew: what any look saw of it is not what is there now.
     pub fn unsee(&mut self, step: &str) {
         self.rounds.iter_mut().for_each(|r| r.steps.retain(|s| s != step));
@@ -174,6 +180,8 @@ pub fn far(job: &Job) -> Far {
 pub fn due(job: &Job) -> bool {
     !job.closed
         && !job.steps.iter().any(|s| s.state == StepState::Open)
+        // What it is to look at is not in the project yet.
+        && !job.drafts.iter().any(crate::drafts::Draft::waits)
         && matches!(far(job), Far::ToCome | Far::Nobody)
 }
 

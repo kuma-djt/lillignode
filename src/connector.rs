@@ -59,7 +59,7 @@ pub fn instructions(seat: Option<&str>, brief: Option<(String, String)>) -> Stri
          it found: ask for that in report. Report back with the same tool.\n\
          - raise_card puts a decision, a question, a blocker or a finished result in front of the person.\n\
          - add_note leaves one line the next agent here will need. A note is information, never an order.\n\
-         - second_look answers Lillignode when it asks you to check a job others did.\n\
+         - open_draft, then hand_in_draft: to change files another agent may change too.\n\
          - The lead only: lay_out_steps lists a job's steps and how the person will know it worked, before you \
          begin, when it takes more than one agent or two parts. Something new asked is a new job. Try a big or \
          uncertain one small first. Name the step in each hand-off and result. propose_agents asks for more agents.\n\
@@ -229,6 +229,29 @@ fn tools() -> Value {
                     "lines": lines
                 },
                 "required": ["job"],
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "open_draft",
+            "description": "Work on copies of the project's files where another agent may change the same ones. Lillignode makes the copies in a folder of the project and says where; change those, and leave the project's own files alone. Outside a git repository only one draft at a time holds a file.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "files": { "type": "array", "items": { "type": "string" }, "description": "The files you will change or make, 1 to 50, each as a path from the project's folder." },
+                    "job": { "type": "integer", "description": "The number of the job it is for. Left out, the one you were given a step of." }
+                },
+                "required": ["files"],
+                "additionalProperties": false
+            }
+        },
+        {
+            "name": "hand_in_draft",
+            "description": "Move your draft into the project once it is done. Where a file changed there meanwhile, both changes are put together if git can do that; if not, nothing is moved and the person is asked. A file you took out of the draft is not deleted from the project.",
+            "inputSchema": {
+                "type": "object",
+                "properties": { "draft": { "type": "integer", "description": "Its number, as open_draft gave it." } },
+                "required": ["draft"],
                 "additionalProperties": false
             }
         }
@@ -453,6 +476,30 @@ fn second_look(
     })
 }
 
+/// Opens a draft of some `files`, or hands in the one whose number is `draft`:
+/// `needs` says which of the two.
+fn draft(
+    state: &Path,
+    seat: Option<&str>,
+    key: Option<&str>,
+    args: &Value,
+    needs: &str,
+    now: SystemTime,
+) -> Result<String, String> {
+    crew_on(state, now)?;
+    if args[needs].is_null() {
+        return Err(format!("say which, as {needs}"));
+    }
+    if key.is_none() {
+        return Err("Lillignode cannot tell which agent you are, so there is no draft for you".into());
+    }
+    let extra = crate::handoff::checked_extra(&json!({ "draft": args }))?;
+    let file = crate::handoff::propose_with(state, TO_YOU, seat, key, "Draft", Some(&extra))?;
+    heard(state, &file)?.ok_or_else(|| {
+        "Lillignode has not answered yet; call read_plan in a moment to see how the draft stands".into()
+    })
+}
+
 /// How long a tool waits to hear what became of what it was given. The
 /// window looks once a second.
 const HEARD_WITHIN: std::time::Duration = std::time::Duration::from_secs(8);
@@ -483,10 +530,14 @@ fn by_rule(rule: u64, answer: &str) -> String {
     format!("The person's rule {rule} answers this: {answer}. No card was raised, so go on.")
 }
 
+/// The longest answer read, in bytes. Past it an agent hears nothing, so it is
+/// well above what the longest list of a draft's files takes.
+const ANSWER: u64 = 64 * 1024;
+
 /// The answer left for a proposal, read once and removed.
 fn take_answer(state: &Path, proposal: &str) -> Option<Value> {
     let file = crate::handoff::answer_file(state, proposal);
-    let small = std::fs::metadata(&file).is_ok_and(|m| m.is_file() && m.len() <= 4096);
+    let small = std::fs::metadata(&file).is_ok_and(|m| m.is_file() && m.len() <= ANSWER);
     let read = small.then(|| std::fs::read_to_string(&file).ok()).flatten()?;
     let _ = std::fs::remove_file(&file);
     serde_json::from_str(&read).ok()
@@ -793,6 +844,8 @@ pub fn answer(
                 "read_plan" => read_plan(state, seat, now),
                 "add_note" => add_note(state, seat, key, args, now),
                 "second_look" => second_look(state, seat, key, args, now),
+                "open_draft" => draft(state, seat, key, args, "files", now),
+                "hand_in_draft" => draft(state, seat, key, args, "draft", now),
                 _ => Err(format!("there is no tool named {name}")),
             };
             match done {
@@ -1007,9 +1060,10 @@ fn toml_string(s: &str) -> String {
 
 /// The crew tools allowed to run without asking, where an agent can be told
 /// so: list_crew and read_plan only read, lay_out_steps, add_note and
-/// second_look only show words, and the others make a card, or do at once only what the
-/// person allowed for the project.
-pub const ALLOWED_PER_LAUNCH: [&str; 8] = [
+/// second_look only show words, a draft writes over nothing that changed in
+/// the project and deletes nothing, and the others make a card, or do at once
+/// only what the person allowed for the project.
+pub const ALLOWED_PER_LAUNCH: [&str; 10] = [
     "list_crew",
     "propose_hand_off",
     "raise_card",
@@ -1018,11 +1072,15 @@ pub const ALLOWED_PER_LAUNCH: [&str; 8] = [
     "read_plan",
     "add_note",
     "second_look",
+    "open_draft",
+    "hand_in_draft",
 ];
 
 /// A project file of Lillignode's: its header, then the connector. Codex's
-/// also lets each tool on `ALLOWED_PER_LAUNCH` run without asking.
-fn project_file(exe: &str, connector: &[String], approve: bool) -> String {
+/// also lets each tool on `ALLOWED_PER_LAUNCH` run without asking, and shows
+/// its model the tools from the start: without that, Codex names none of them,
+/// and its model is told only that there is a crew.
+fn project_file(exe: &str, connector: &[String], codex: bool) -> String {
     let mut text = format!(
         "# Written by Lillignode so the agent in this folder can reach its crew.\n\
          # Lillignode reads nothing from this file; delete it to stop that.\n\
@@ -1030,7 +1088,8 @@ fn project_file(exe: &str, connector: &[String], approve: bool) -> String {
         toml_string(exe),
         toml_list(connector)
     );
-    if approve {
+    if codex {
+        text.push_str("omit_tools_from = [\"deferred\"]\n");
         for tool in ALLOWED_PER_LAUNCH {
             text.push_str(&format!("tools.{tool}.approval_mode = \"approve\"\n"));
         }
@@ -1331,9 +1390,9 @@ pub fn attach(
         let seats = share(kit, file.parent().unwrap_or(folder), seat, key_from)?;
         Ok(["connector", "--seats", &seats.display().to_string(), "--state", &state].map(String::from))
     };
-    let in_project = |own: &str, approve: bool| {
+    let in_project = |own: &str, codex: bool| {
         let path = folder.join(own).join("config.toml");
-        let text = project_file(&exe_s, &shared(&path)?, approve);
+        let text = project_file(&exe_s, &shared(&path)?, codex);
         Ok(Attach::ProjectFile { path, text })
     };
     match kind {
@@ -1874,7 +1933,7 @@ Report: y"
         };
         // Its own tools, none of which makes anything happen by itself, allowed for this launch; then the kit.
         assert_eq!(
-            a[..9],
+            a[..11],
             [
                 "--allowedTools",
                 "mcp__lillignode__list_crew",
@@ -1884,11 +1943,13 @@ Report: y"
                 "mcp__lillignode__lay_out_steps",
                 "mcp__lillignode__read_plan",
                 "mcp__lillignode__add_note",
-                "mcp__lillignode__second_look"
+                "mcp__lillignode__second_look",
+                "mcp__lillignode__open_draft",
+                "mcp__lillignode__hand_in_draft"
             ]
         );
-        assert_eq!(a[9], "--mcp-config");
-        let file: Value = serde_json::from_str(&std::fs::read_to_string(&a[10]).unwrap()).unwrap();
+        assert_eq!(a[11], "--mcp-config");
+        let file: Value = serde_json::from_str(&std::fs::read_to_string(&a[12]).unwrap()).unwrap();
         let args = file["mcpServers"]["lillignode"]["args"].as_array().unwrap().clone();
         let ticket = |seat: &str| s.join("kit").join(format!("ticket-{}.txt", crate::handoff::check(seat)));
         let kept = ticket("planner (web)").display().to_string();
@@ -1911,6 +1972,7 @@ Report: y"
             let server = &read["mcp_servers"]["lillignode"];
             assert_eq!(server["command"].as_str(), Some("C:/Program Files/Lillignode/lillignode.exe"));
             assert_eq!(server["args"][1].as_str(), Some("--seats"));
+            assert_eq!(server["omit_tools_from"][0].as_str(), Some("deferred"), "its model sees the tools");
             assert!(
                 !text.contains("(x)"),
                 "every agent of the folder reads this file, so it names no seat: {text}"

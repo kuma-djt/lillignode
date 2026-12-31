@@ -404,6 +404,13 @@ pub fn checked_extra(extra: &Value) -> Result<Value, String> {
             "goes_out": extra["goes_out"] == true,
         }));
     }
+    if !extra["draft"].is_null() {
+        let d = &extra["draft"];
+        return Ok(json!({ "draft": match &d["draft"] {
+            Value::Null => json!({ "files": crate::drafts::checked(&d["files"])?, "job": crate::steps::checked_job(&d["job"])? }),
+            n => json!({ "draft": n.as_u64().ok_or("draft is a draft's number, as open_draft gave it")? }),
+        } }));
+    }
     if !extra["look"].is_null() {
         let l = &extra["look"];
         let found = crate::second_look::checked(&l["faults"], &l["remarks"])?;

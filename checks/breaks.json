@@ -910,7 +910,7 @@
   {
     "proves": "a job stays open while a line on how it worked is unchecked",
     "file": "src/steps.rs",
-    "find": "self.unchecked().next().is_some() ||",
+    "find": "\n            || self.unchecked().next().is_some()",
     "with": "",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib a_job_is_open_until_each_line_on_how_it_worked_holds"
@@ -1026,6 +1026,46 @@
     "with": "        if false {\n            said.push_str",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib a_project_on_light_finishes_a_big_job_without_a_second_look_and_a_thorough_one_looks_at_a_small_one"
+  },
+  {
+    "proves": "a draft is not moved over a file that changed in the project",
+    "file": "src/drafts.rs",
+    "find": "None => clash.push(file),",
+    "with": "None => changes.push(Change { file, now, here }),",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib changes_to_the_same_line_stop_the_whole_draft_and_nothing_is_written_over"
+  },
+  {
+    "proves": "outside git one draft at a time holds a file",
+    "file": "src/engine.rs",
+    "find": "files.iter().filter(|f| !crate::drafts::shared(&folder, f))",
+    "with": "files.iter().filter(|_| false)",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib outside_git_one_draft_at_a_time_holds_a_file"
+  },
+  {
+    "proves": "a draft reaches no file outside the project",
+    "file": "src/drafts.rs",
+    "find": "            _ => return Err(bad()),",
+    "with": "            _ => {}",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_draft_reaches_no_file_outside_the_project_nor_gits_own"
+  },
+  {
+    "proves": "a job is open while a draft is not in the project",
+    "file": "src/steps.rs",
+    "find": "self.drafts.iter().any(crate::drafts::Draft::waits)\n            || ",
+    "with": "",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib two_agents_change_one_file_and_neither_ones_work_is_lost"
+  },
+  {
+    "proves": "what was checked before two changes came together is checked again",
+    "file": "src/engine.rs",
+    "find": "                        line.check = None;\n                        again",
+    "with": "                        again",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib two_agents_change_one_file_and_neither_ones_work_is_lost"
   },
   {
     "proves": "a rule answers no question with the same name and other words below it",
@@ -1196,6 +1236,56 @@
     "run": "cargo test --locked --lib spending_sending_publishing_and_deleting_are_asked_each_time"
   },
   {
+    "proves": "a draft that cannot be moved whole leaves the project as it was",
+    "file": "src/drafts.rs",
+    "find": "filter(|c| take_back(folder, c).is_err())",
+    "with": "filter(|_| false)",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_draft_that_cannot_be_moved_whole_leaves_the_project_as_it_was"
+  },
+  {
+    "proves": "a draft follows no link out of its own folders",
+    "system": "linux",
+    "file": "src/drafts.rs",
+    "find": "Ok(m) if m.file_type().is_symlink() => {",
+    "with": "Ok(m) if m.file_type().is_symlink() && file.is_empty() => {",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_link_in_the_drafts_own_folders_reaches_nothing_outside"
+  },
+  {
+    "proves": "a draft does not carry an agent's settings",
+    "file": "src/drafts.rs",
+    "find": "if SETTINGS.contains(&low.as_str()) {",
+    "with": "if false {",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_draft_reaches_no_file_outside_the_project_nor_gits_own"
+  },
+  {
+    "proves": "a draft does not reach git's folder under a short name",
+    "file": "src/drafts.rs",
+    "find": "|| is_alias(&low)",
+    "with": "",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_draft_reaches_no_file_outside_the_project_nor_gits_own"
+  },
+  {
+    "proves": "a file that may run may still run once its draft is in",
+    "system": "linux",
+    "file": "src/drafts.rs",
+    "find": "if whole.runs { mode | ((mode & 0o444) >> 2) } else { mode & !0o111 }",
+    "with": "mode & !0o111",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib who_may_read_a_file_and_whether_it_runs_go_with_it"
+  },
+  {
+    "proves": "a button for a draft from before it stopped does not write over the project",
+    "file": "src/engine.rs",
+    "find": "_ if (how == \"draft-use\") != (draft.state == State::Stopped) => {",
+    "with": "_ if how.is_empty() => {",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib two_agents_change_one_file_and_neither_ones_work_is_lost"
+  },
+  {
     "proves": "a rule answers while as many cards as may wait are waiting",
     "file": "src/handoff.rs",
     "find": "let waits = card.state.open();",
@@ -1224,6 +1314,38 @@
     "file": "src/engine.rs",
     "find": "if (told || went_on) && self",
     "with": "if told && self",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_changed_setting_is_told_to_the_lead_and_to_no_other"
+  },
+  {
+    "proves": "a draft moved in after a look is looked at too",
+    "file": "src/engine.rs",
+    "find": "job.look.as_mut().filter(|_| !done.moved.is_empty())",
+    "with": "job.look.as_mut().filter(|_| false)",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_draft_moved_in_after_a_look_is_looked_at_too"
+  },
+  {
+    "proves": "a file a draft left alone that changed in the project has what was checked checked again",
+    "file": "src/engine.rs",
+    "find": "                    || !done.elsewhere.is_empty()\n",
+    "with": "",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_draft_moved_in_after_a_look_is_looked_at_too"
+  },
+  {
+    "proves": "Codex's model is shown the crew tools by name from the start",
+    "file": "src/connector.rs",
+    "find": "        text.push_str(\"omit_tools_from = [\\\"deferred\\\"]\\n\");\n",
+    "with": "",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib each_agent_is_attached_for_its_run_and_a_persons_file_is_never_overwritten"
+  },
+  {
+    "proves": "a new lead is told how a step it does is marked done",
+    "file": "src/engine.rs",
+    "find": "            lines.push(STEP_DONE.to_string());\n",
+    "with": "            let _ = STEP_DONE;\n",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib a_changed_setting_is_told_to_the_lead_and_to_no_other"
   }
