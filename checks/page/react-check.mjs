@@ -1235,7 +1235,7 @@ const checks = {
     const state = async () => (await (await fetch(url.replace(/\/?$/, "/state"))).json()).state.plans.find((j) => j.title === "The tide leaflet");
     await page(); got.first = await how.inputValue(); await how.selectOption("light"); await until(async () => await how.inputValue() === "light"); await settled(p); await shot(p, "care");
     await p.reload(); await ready(p); await page(); got.kept = await how.inputValue();
-    const said = await tool("lay_out_steps", { title: "The tide leaflet", steps: ["Find the tides", "Write them up", "Lay it out", "Read it through"] }); got.told = /This project is on Light: pick the lightest model/.test(said); const job = +/job (\d+)/.exec(said)[1];
+    const said = await tool("lay_out_steps", { title: "The tide leaflet", steps: ["Look up the tides", "Write them up", "Lay it out", "Read it through"] }); got.told = /This project is on Light: pick the lightest model/.test(said); const job = +/job (\d+)/.exec(said)[1];
     for (const step of [1, 2, 3, 4]) await tool("raise_card", { kind: "result", title: "Step " + step, words: "Done.", finished: { step, job, waits: false } });
     await until(async () => (await state()).state === "finished"); const over = await state(); got.over = [over.state, over.look.far].join();
     await how.selectOption("normal"); await until(async () => await how.inputValue() === "normal"); await p.context().close();
