@@ -680,6 +680,7 @@ fn main() -> ExitCode {
     }
     if let (Some(dir), true) = (&page_folder, app.config.handoffs) {
         app.engine.allow_handoffs(dir.clone());
+        app.engine.page_can_start = app.config.page_can_start;
         if app.config.tell_sender {
             app.engine.tell_senders();
         }

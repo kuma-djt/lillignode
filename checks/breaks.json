@@ -820,6 +820,38 @@
     "run": "cargo test --locked --lib a_projects_pages_are_read_under_their_own_word_by_a_page_from_nowhere_and_open_nothing_else"
   },
   {
+    "proves": "a second ask leaves the first job's open steps on the plan",
+    "file": "src/steps.rs",
+    "find": "if mine.len() >= MOST_JOBS {",
+    "with": "if !mine.is_empty() {",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_second_ask_leaves_the_first_jobs_open_steps_in_place"
+  },
+  {
+    "proves": "an agent started later is given the notes the others left",
+    "file": "src/engine.rs",
+    "find": "lines.extend(notes.iter().skip(earlier).map(crate::notes::Note::told));",
+    "with": "",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_codex_started_later_is_given_the_note_that_claude_code_wrote"
+  },
+  {
+    "proves": "a new lead is given the open steps",
+    "file": "src/engine.rs",
+    "find": "        lines.extend(jobs);\n",
+    "with": "",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_new_lead_lists_the_open_steps_without_being_told_them"
+  },
+  {
+    "proves": "a lead's start past the team size is a card, not an agent",
+    "file": "src/engine.rs",
+    "find": "if running + asked.len() > size ||",
+    "with": "if",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_lead_starts_agents_up_to_the_team_size_and_one_more_brings_a_card"
+  },
+  {
     "proves": "a repository is not brought into a project whose last agent is closed",
     "file": "src/mods.rs",
     "find": "!may || !open.iter().any(|folder| folder == project)",

@@ -384,15 +384,26 @@ pub const MOST_TO_START: usize = 6;
 /// a path; waits: whether it waits on the person), `options` (2 to 4, at
 /// most one `recommended`; `wait`: the sender waits for the choice), or
 /// `start` (1 to 6 agents, each a known kind and a model name or none).
-/// `steps` is no card but the lead's step list (see `steps`). A hand-off
-/// between agents may carry `step`, and finished work too: which of the
-/// lead's steps it is for.
+/// `steps` is no card but the lead's list for a job, with the job's number
+/// and title (see `steps`), and `note` none but a note for the project (see
+/// `notes`). A hand-off between agents may carry `step` and its `job`, and
+/// finished work too: which of the lead's steps it is for.
 pub fn checked_extra(extra: &Value) -> Result<Value, String> {
     if !extra["steps"].is_null() {
-        return Ok(json!({ "steps": crate::steps::checked(&extra["steps"])? }));
+        return Ok(json!({
+            "steps": crate::steps::checked(&extra["steps"])?,
+            "job": crate::steps::checked_job(&extra["job"])?,
+            "title": crate::steps::checked_title(&extra["title"])?,
+        }));
     }
     if !extra["step"].is_null() {
-        return Ok(json!({ "step": crate::steps::checked_number(&extra["step"])? }));
+        return Ok(json!({
+            "step": crate::steps::checked_number(&extra["step"])?,
+            "job": crate::steps::checked_job(&extra["job"])?,
+        }));
+    }
+    if !extra["note"].is_null() {
+        return Ok(json!({ "note": crate::notes::checked(extra["note"].as_str().unwrap_or_default())? }));
     }
     let text = |v: &Value, most: usize, what: &str| -> Result<Option<String>, String> {
         match v {
@@ -416,6 +427,7 @@ pub fn checked_extra(extra: &Value) -> Result<Value, String> {
         }
         if !f["step"].is_null() {
             out.insert("step".into(), json!(crate::steps::checked_number(&f["step"])?));
+            out.insert("job".into(), json!(crate::steps::checked_job(&f["job"])?));
         }
         out.insert("waits".into(), Value::Bool(f["waits"].as_bool().unwrap_or(true)));
         return Ok(json!({ "finished": out }));
@@ -484,6 +496,29 @@ pub fn checked_extra(extra: &Value) -> Result<Value, String> {
 pub fn answer_file(state: &Path, proposal: &str) -> PathBuf {
     state.join("handoff-answers").join(format!("{proposal}.json"))
 }
+
+/// Leaves the answer to a proposal, for the connector that waits for it.
+pub fn leave_answer(state: &Path, proposal: &str, answer: &Value) -> Result<(), String> {
+    let file = answer_file(state, proposal);
+    let (Some(folder), Some(name)) = (file.parent(), file.file_name()) else { return Ok(()) };
+    std::fs::create_dir_all(folder)
+        .and_then(|()| crate::private::write_whole(folder, &name.to_string_lossy(), answer.to_string()))
+        .map_err(|e| format!("the answer could not be kept ({e})"))
+}
+
+/// Clears the answers no connector read: it had stopped waiting.
+pub fn clear_answers(state: &Path, now: SystemTime) {
+    let Ok(entries) = std::fs::read_dir(state.join("handoff-answers")) else { return };
+    for e in entries.flatten().filter(|e| e.file_type().is_ok_and(|t| t.is_file())) {
+        let at = e.metadata().and_then(|m| m.modified()).unwrap_or(now);
+        if now.duration_since(at).is_ok_and(|age| age >= ANSWER_LEFT_AFTER) {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+}
+
+/// How old an answer is when nobody can be waiting for it any more.
+const ANSWER_LEFT_AFTER: std::time::Duration = std::time::Duration::from_secs(3600);
 
 /// Names are shown, never long: at most 80 characters, no control ones.
 fn clip(text: &str) -> String {

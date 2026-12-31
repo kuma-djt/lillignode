@@ -1,26 +1,33 @@
-//! The lead's step list: what the agent leading a project says it will do,
-//! in order, shown as the page's plan.
+//! A project's plan: its jobs, each a list of steps the agent leading the
+//! project says it will do, in order. Something new asked is a job of its
+//! own, so what was open before stays open.
 //!
-//! The list only shows. It sends nothing, starts nothing and waits for no
+//! The plan only shows. It sends nothing, starts nothing and waits for no
 //! approval. A step is crossed off when an agent it was handed to answers or
 //! leaves a record of finished work, or when the lead leaves a record naming
 //! it. An agent that only stopped has not finished its step.
 //!
-//! Lists are kept in `steps.json` in the state folder, one for each project,
-//! so a plan reads the same after a quit and a start.
+//! Jobs are kept in `steps.json` in the state folder, so a plan reads the
+//! same after a quit and a start, and whoever leads next.
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
-/// The file the lists are kept in, in the state folder.
+/// The file the jobs are kept in, in the state folder.
 pub const FILE: &str = "steps.json";
 /// The fewest and the most steps a list may have.
 pub const COUNT: std::ops::RangeInclusive<usize> = 2..=12;
 /// The most characters one step may hold.
 pub const MOST_WORDS: usize = 120;
-/// Lists are kept for this many projects, the newest first.
+/// The most characters a job's title may hold.
+pub const MOST_TITLE: usize = 80;
+/// The most jobs one project keeps. The oldest that is over goes first.
+pub const MOST_JOBS: usize = 20;
+/// Jobs are kept for this many projects, the newest first.
 const KEEP: usize = 50;
+/// How many jobs that are over an agent is told of.
+const OVER_TOLD: usize = 5;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -67,31 +74,62 @@ pub struct Step {
     pub record: Option<String>,
 }
 
-/// One project's list.
+/// How far a job is. One of several on purpose: a job may come to have a
+/// state after its last step, such as being checked by someone else.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum JobState {
+    /// It has steps to do.
+    Open,
+    /// Nothing in it is left to do.
+    Finished,
+    /// The person closed it with steps left.
+    Closed,
+}
+
+impl JobState {
+    pub fn slug(self) -> &'static str {
+        match self {
+            JobState::Open => "open",
+            JobState::Finished => "finished",
+            JobState::Closed => "closed",
+        }
+    }
+}
+
+fn first_job() -> usize {
+    1
+}
+
+/// One job of a project.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Plan {
+pub struct Job {
     pub folder: PathBuf,
-    /// The label of the lead that wrote it.
+    /// Its number in its project, from 1, which stays its own.
+    #[serde(default = "first_job")]
+    pub job: usize,
+    /// What it is, in a few words.
+    #[serde(default)]
+    pub title: Option<String>,
+    /// The person closed it before it was finished.
+    #[serde(default)]
+    pub closed: bool,
+    /// The label of the lead that last listed it.
     pub by: String,
     /// When its first version was written, in milliseconds since 1970.
     pub at: u64,
     pub steps: Vec<Step>,
 }
 
-impl Plan {
-    /// The lead's list, taking over what `old` knows of the steps both have.
-    /// Steps are the same when their words are. When `fresh`, the person has
-    /// asked for something since `old`: what the new list lacks leaves the
-    /// plan. Otherwise it stays, crossed off or marked as dropped.
-    pub fn revised(
-        old: Option<Plan>,
-        folder: &Path,
-        by: &str,
-        words: Vec<String>,
-        at: u64,
-        fresh: bool,
-    ) -> Plan {
-        let mut before = old.as_ref().map_or_else(Vec::new, |p| p.steps.clone());
+impl Job {
+    pub fn new(folder: &Path, job: usize, title: Option<String>, by: &str, at: u64) -> Self {
+        Self { folder: folder.to_path_buf(), job, title, closed: false, by: by.into(), at, steps: Vec::new() }
+    }
+
+    /// Takes in the lead's list. Steps are the same when their words are, and
+    /// keep what is known of them. One the new list lacks stays where it
+    /// stood, crossed off or marked as dropped.
+    pub fn list(&mut self, by: &str, words: Vec<String>) {
+        let mut before = std::mem::take(&mut self.steps);
         let mut steps: Vec<Step> = Vec::new();
         for (i, words) in words.into_iter().enumerate() {
             let known = before.iter().position(|s| s.words.eq_ignore_ascii_case(&words));
@@ -102,34 +140,158 @@ impl Plan {
             (step.words, step.number) = (words, Some(i + 1));
             steps.push(step);
         }
-        let fresh = fresh || old.is_none();
-        if !fresh {
-            for i in 0..before.len() {
-                if steps.iter().any(|s| s.words.eq_ignore_ascii_case(&before[i].words)) {
-                    continue;
-                }
-                let step = &mut before[i];
-                step.number = None;
-                if step.state != StepState::Done {
-                    // Its hand-offs go on as steps of their own.
-                    step.state = StepState::Dropped;
-                    step.handed.clear();
-                }
-                // Where it stood: after the step that was before it.
-                let after = i
-                    .checked_sub(1)
-                    .and_then(|p| steps.iter().position(|s| s.words.eq_ignore_ascii_case(&before[p].words)));
-                steps.insert(after.map_or(0, |p| p + 1), before[i].clone());
+        for i in 0..before.len() {
+            if steps.iter().any(|s| s.words.eq_ignore_ascii_case(&before[i].words)) {
+                continue;
             }
+            let step = &mut before[i];
+            step.number = None;
+            step.drop_unfinished();
+            // Where it stood: after the step that was before it.
+            let after = i
+                .checked_sub(1)
+                .and_then(|p| steps.iter().position(|s| s.words.eq_ignore_ascii_case(&before[p].words)));
+            steps.insert(after.map_or(0, |p| p + 1), before[i].clone());
         }
-        let at = old.filter(|_| !fresh).map_or(at, |p| p.at);
-        Plan { folder: folder.to_path_buf(), by: by.to_string(), at, steps }
+        (self.by, self.closed, self.steps) = (by.to_string(), false, steps);
+    }
+
+    /// Closes it: what is left to do is dropped, and what is finished stays so.
+    pub fn close(&mut self) {
+        self.closed = true;
+        self.steps.iter_mut().for_each(Step::drop_unfinished);
+    }
+
+    pub fn state(&self) -> JobState {
+        match self.steps.iter().any(|s| s.state == StepState::Open) {
+            true => JobState::Open,
+            false if self.closed => JobState::Closed,
+            false => JobState::Finished,
+        }
+    }
+
+    /// What it is called: its title, or its number.
+    pub fn called(&self) -> String {
+        match &self.title {
+            Some(title) => format!("job {} \"{title}\"", self.job),
+            None => format!("job {}", self.job),
+        }
     }
 
     /// The step with this number in the lead's latest list.
     pub fn numbered(&mut self, number: usize) -> Option<&mut Step> {
         self.steps.iter_mut().find(|s| s.number == Some(number))
     }
+}
+
+impl Step {
+    fn drop_unfinished(&mut self) {
+        if self.state != StepState::Done {
+            // Its hand-offs go on as steps of their own.
+            self.state = StepState::Dropped;
+            self.handed.clear();
+        }
+    }
+}
+
+/// A project's jobs, by number.
+pub fn of<'a>(jobs: &'a [Job], folder: &Path) -> Vec<&'a Job> {
+    let mut mine: Vec<&Job> = jobs.iter().filter(|j| j.folder == folder).collect();
+    mine.sort_by_key(|j| j.job);
+    mine
+}
+
+/// Which of a project's jobs a step's number is meant in: the one named, or
+/// the newest one still open, if one is.
+pub fn meant<'a>(jobs: &'a mut [Job], folder: &Path, job: Option<usize>) -> Option<&'a mut Job> {
+    jobs.iter_mut()
+        .filter(|j| j.folder == folder)
+        .filter(|j| job.is_none_or(|n| j.job == n))
+        .max_by_key(|j| (j.state() == JobState::Open, j.job))
+}
+
+/// Adds the lead's list to a project's jobs: as job `job` where it names
+/// one, and otherwise as a new job, which changes no other. A new list that
+/// repeats a step still open elsewhere is refused: it is that job, changed.
+/// The job's number.
+pub fn add(
+    jobs: &mut Vec<Job>,
+    folder: &Path,
+    job: Option<usize>,
+    title: Option<String>,
+    by: &str,
+    words: Vec<String>,
+    at: u64,
+) -> Result<usize, String> {
+    let mine = of(jobs, folder);
+    if let Some(number) = job {
+        let Some(known) = jobs.iter_mut().find(|j| j.folder == folder && j.job == number) else {
+            return Err(format!("there is no job {number} in this project; the plan is as it was"));
+        };
+        known.title = title.or(known.title.take());
+        known.list(by, words);
+        return Ok(number);
+    }
+    let repeated = mine.iter().filter(|j| j.state() == JobState::Open).find_map(|j| {
+        let step = j
+            .steps
+            .iter()
+            .find(|s| s.state == StepState::Open && words.iter().any(|w| w.eq_ignore_ascii_case(&s.words)))?;
+        Some((j.job, step.words.clone()))
+    });
+    if let Some((number, step)) = repeated {
+        return Err(format!(
+            "\"{step}\" is still open in job {number}; to change that job, send its whole list with job {number}. \
+             The plan is as it was"
+        ));
+    }
+    let number = mine.last().map_or(1, |j| j.job + 1);
+    if mine.len() >= MOST_JOBS {
+        let Some(over) = mine.iter().find(|j| j.state() != JobState::Open).map(|j| j.job) else {
+            return Err(format!(
+                "{MOST_JOBS} jobs are open in this project, the most there can be; the plan is as it was"
+            ));
+        };
+        jobs.retain(|j| j.folder != folder || j.job != over);
+    }
+    let mut new = Job::new(folder, number, title, by, at);
+    new.list(by, words);
+    jobs.push(new);
+    Ok(number)
+}
+
+/// A project's plan as an agent is told it, a line each: every open job
+/// with its steps and, where `over`, the last jobs that are over.
+pub fn told(jobs: &[Job], folder: &Path, over: bool) -> Vec<String> {
+    let mine = of(jobs, folder);
+    let mut lines = Vec::new();
+    for j in mine.iter().filter(|j| j.state() == JobState::Open) {
+        lines.push(format!("Open {}:", j.called()));
+        for s in j.steps.iter().filter(|s| s.state != StepState::Dropped) {
+            let with: Vec<&str> = s.handed.iter().filter(|h| !h.done).map(|h| h.to.as_str()).collect();
+            let state = match s.state {
+                StepState::Done => ", done".to_string(),
+                _ if !with.is_empty() => format!(", open, with {}", with.join(" and ")),
+                _ => ", open".to_string(),
+            };
+            let number = s.number.map_or("-".to_string(), |n| format!("{n}."));
+            lines.push(format!("{number} {}{state}", s.words));
+        }
+    }
+    let ended: Vec<&&Job> = mine.iter().filter(|j| j.state() != JobState::Open).collect();
+    for j in ended.iter().rev().take(if over { OVER_TOLD } else { 0 }) {
+        let done = j.steps.iter().filter(|s| s.state == StepState::Done).count();
+        lines.push(format!(
+            "{} {}: {done} of {} steps done",
+            match j.state() {
+                JobState::Closed => "Closed",
+                _ => "Finished",
+            },
+            j.called(),
+            j.steps.len()
+        ));
+    }
+    lines
 }
 
 /// The steps of a list as it was sent, each trimmed, or what to fix.
@@ -166,24 +328,55 @@ pub fn checked_number(number: &Value) -> Result<usize, String> {
         .ok_or_else(|| "step is the number of one step in your list, from 1".to_string())
 }
 
-/// Milliseconds since 1970, as a list keeps its times.
+/// A job's number as it was sent, or what to fix. None when there is none.
+pub fn checked_job(job: &Value) -> Result<Option<usize>, String> {
+    match job {
+        Value::Null => Ok(None),
+        n => match n.as_u64() {
+            Some(n) if n > 0 => Ok(Some(n as usize)),
+            _ => Err("job is the number of one of the project's jobs, from 1".to_string()),
+        },
+    }
+}
+
+/// A job's title as it was sent, or what to fix. None when there is none.
+pub fn checked_title(title: &Value) -> Result<Option<String>, String> {
+    let Some(title) = title.as_str().map(str::trim).filter(|t| !t.is_empty()) else { return Ok(None) };
+    if title.chars().count() > MOST_TITLE
+        || title.chars().any(|c| c.is_control() || crate::handoff::hidden(c))
+    {
+        return Err(format!("title is one line of at most {MOST_TITLE} characters"));
+    }
+    Ok(Some(title.to_string()))
+}
+
+/// Milliseconds since 1970, as a job keeps its times.
 pub fn millis(at: std::time::SystemTime) -> u64 {
     at.duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
 }
 
-/// The lists kept at the last quit. None when there is no readable file.
-pub fn read(state: &Path) -> Vec<Plan> {
+/// The jobs kept at the last quit. None when there is no readable file.
+pub fn read(state: &Path) -> Vec<Job> {
     std::fs::read_to_string(state.join(FILE))
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
         .unwrap_or_default()
 }
 
-/// Keeps the lists, in a file only this user can read.
-pub fn write(state: &Path, plans: &[Plan]) -> Result<(), String> {
-    let mut newest: Vec<&Plan> = plans.iter().collect();
-    newest.sort_by_key(|p| std::cmp::Reverse(p.at));
-    newest.truncate(KEEP);
+/// Keeps the jobs, the newest first, in a file only this user can read.
+pub fn write(state: &Path, jobs: &[Job]) -> Result<(), String> {
+    let mut newest: Vec<&Job> = jobs.iter().collect();
+    newest.sort_by_key(|j| std::cmp::Reverse((j.at, j.job)));
+    let mut folders: Vec<&Path> = Vec::new();
+    newest.retain(|j| {
+        if !folders.contains(&j.folder.as_path()) {
+            if folders.len() == KEEP {
+                return false;
+            }
+            folders.push(&j.folder);
+        }
+        true
+    });
     let text = serde_json::to_string_pretty(&newest).map_err(|e| e.to_string())?;
     crate::private::write_whole(state, FILE, text).map_err(|e| e.to_string())
 }
@@ -193,28 +386,22 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    fn list(old: Option<Plan>, words: &[&str], at: u64, fresh: bool) -> Plan {
-        Plan::revised(
-            old,
-            Path::new("shop"),
-            "a (shop)",
-            words.iter().map(|w| w.to_string()).collect(),
-            at,
-            fresh,
-        )
+    fn lists(jobs: &mut Vec<Job>, job: Option<usize>, words: &[&str]) -> Result<usize, String> {
+        let words = words.iter().map(|w| w.to_string()).collect();
+        add(jobs, Path::new("shop"), job, None, "a (shop)", words, 5)
     }
-    fn reads(p: &Plan) -> Vec<(&str, &str, Option<usize>)> {
-        p.steps.iter().map(|s| (s.words.as_str(), s.state.slug(), s.number)).collect()
+    fn reads(j: &Job) -> Vec<(&str, &str, Option<usize>)> {
+        j.steps.iter().map(|s| (s.words.as_str(), s.state.slug(), s.number)).collect()
     }
 
     #[test]
     fn a_changed_list_keeps_what_is_finished_and_marks_what_was_dropped_where_it_stood() {
-        let mut p = list(None, &["Find it", "Fix it", "Test it", "Ship it"], 5, false);
-        p.numbered(1).unwrap().state = StepState::Done;
-        let p = list(Some(p), &["Test it", "Write it up"], 9, false);
-        assert_eq!(p.at, 5, "the same plan");
+        let mut jobs = Vec::new();
+        assert_eq!(lists(&mut jobs, None, &["Find it", "Fix it", "Test it", "Ship it"]), Ok(1));
+        jobs[0].numbered(1).unwrap().state = StepState::Done;
+        assert_eq!(lists(&mut jobs, Some(1), &["Test it", "Write it up"]), Ok(1));
         assert_eq!(
-            reads(&p),
+            reads(&jobs[0]),
             [
                 ("Find it", "done", None),
                 ("Fix it", "dropped", None),
@@ -223,12 +410,56 @@ mod tests {
                 ("Write it up", "open", Some(2)),
             ]
         );
-        // Asked for something new since: only the new list, with what it repeats still crossed off.
-        let p = list(Some(p), &["Find it", "Paint it"], 12, true);
+    }
+
+    #[test]
+    fn a_new_ask_is_a_job_of_its_own_and_leaves_the_open_steps_of_the_first() {
+        let mut jobs = Vec::new();
+        lists(&mut jobs, None, &["Find it", "Fix it"]).unwrap();
+        let before = jobs[0].clone();
+        assert_eq!(lists(&mut jobs, None, &["Paint it", "Hang it"]), Ok(2));
+        assert_eq!(jobs[0], before, "the first job is as it was");
+        // The first list sent again with no number would stand twice: refused, with what to do.
+        let why = lists(&mut jobs, None, &["Look again", "fix it"]).unwrap_err();
+        assert!(why.contains("still open in job 1") && jobs.len() == 2, "{why}");
+        assert!(lists(&mut jobs, Some(7), &["A", "B"]).unwrap_err().contains("no job 7"));
+        // A number alone is meant in the newest open job.
+        assert_eq!(meant(&mut jobs, Path::new("shop"), None).unwrap().job, 2);
+        jobs[1].close();
+        assert_eq!((jobs[1].state(), reads(&jobs[1])[0].1), (JobState::Closed, "dropped"));
+        assert_eq!(meant(&mut jobs, Path::new("shop"), None).unwrap().job, 1);
         assert_eq!(
-            (p.at, reads(&p)),
-            (12, vec![("Find it", "done", Some(1)), ("Paint it", "open", Some(2))])
+            told(&jobs, Path::new("shop"), true),
+            ["Open job 1:", "1. Find it, open", "2. Fix it, open", "Closed job 2: 0 of 2 steps done"]
         );
+    }
+
+    #[test]
+    fn old_jobs_make_room_and_open_ones_never_do() {
+        let mut jobs = Vec::new();
+        for n in 0..MOST_JOBS {
+            lists(&mut jobs, None, &[&format!("a{n}"), &format!("b{n}")]).unwrap();
+        }
+        assert!(lists(&mut jobs, None, &["One", "Two"]).unwrap_err().contains("the most there can be"));
+        jobs[3].close();
+        assert_eq!(lists(&mut jobs, None, &["One", "Two"]), Ok(MOST_JOBS + 1));
+        assert!(jobs.len() == MOST_JOBS && jobs.iter().all(|j| j.job != 4));
+    }
+
+    #[test]
+    fn the_file_of_an_earlier_version_is_read_as_each_projects_first_job() {
+        let dir = std::env::temp_dir().join(format!("lillignode-steps-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let old = json!([{ "folder": "shop", "by": "a (shop)", "at": 5, "steps": [
+            { "words": "Find it", "state": "done", "number": 1, "handed": [], "record": null }] }]);
+        std::fs::write(dir.join(FILE), old.to_string()).unwrap();
+        let mut jobs = read(&dir);
+        assert_eq!((jobs[0].job, jobs[0].state()), (1, JobState::Finished));
+        lists(&mut jobs, None, &["Paint it", "Hang it"]).unwrap();
+        write(&dir, &jobs).unwrap();
+        jobs.reverse();
+        assert_eq!(read(&dir), jobs, "both kept, the newest first");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

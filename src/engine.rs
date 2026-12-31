@@ -98,6 +98,9 @@ pub enum Event {
     HandoffNotSent { card: String, to: String, why: String },
     /// A proposal was refused on its way in, and why.
     HandoffRefused { why: String },
+    /// A lead started agents without a card, inside the team size the person
+    /// set for its project: what was started, in words.
+    LeadStarted { by: String, said: String },
     /// This agent asked whether to trust the folder it was started in, a
     /// folder Lillignode made empty for it in the same start, and
     /// Lillignode answered its one-time Yes (`Engine::trust_new_folder`).
@@ -278,6 +281,7 @@ impl Event {
             Event::HandoffSent { agent, label, .. } => ("handoff-sent", Some(*agent), Some(label)),
             Event::HandoffNotSent { card, .. } => ("handoff-not-sent", None, Some(card)),
             Event::HandoffRefused { why } => ("handoff-refused", None, Some(why)),
+            Event::LeadStarted { by, .. } => ("lead-started", None, Some(by)),
             Event::TrustedNewFolder { agent, label, .. } => ("trusted-new-folder", Some(*agent), Some(label)),
             Event::TrustNotAnswered { agent, label, .. } => ("trust-not-answered", Some(*agent), Some(label)),
             Event::ChoiceNotPressed { agent, label, .. } => ("choice-not-pressed", Some(*agent), Some(label)),
@@ -629,7 +633,15 @@ struct Crew {
     /// Agents not briefed at start that have since been told their goal and
     /// crew, in the first crew message typed to them.
     briefed: std::collections::HashSet<u64>,
+    /// Agents due to be told where their project stands, with the next message
+    /// typed to them: those in a new conversation, and a new lead.
+    due: std::collections::HashSet<u64>,
+    /// Each project's notes at the last look, and when their file was written.
+    notes: std::collections::HashMap<std::path::PathBuf, (Option<SystemTime>, Vec<crate::notes::Note>)>,
 }
+
+/// The most notes typed to an agent with a message. It can read the rest.
+const NOTES_TOLD: usize = 20;
 
 /// How long a note may wait for its agent to be free before it is held for
 /// that agent's next message instead.
@@ -708,6 +720,11 @@ const WATCH_FOR: std::time::Duration = std::time::Duration::from_secs(4 * 3600);
 /// How long a receiver must have been free before its hand-off counts as
 /// finished: a card it raised as its last act is taken in by then.
 const FINISHED_AFTER: std::time::Duration = std::time::Duration::from_secs(2);
+
+/// The job a card names, if it names one.
+fn job_of(named: &serde_json::Value) -> Option<usize> {
+    named["job"].as_u64().map(|n| n as usize)
+}
 
 /// What a helper is for, for the agents it works with: the start of its
 /// instructions, on one line.
@@ -835,8 +852,8 @@ pub struct Engine<B: AgentBackend> {
     handoffs: Option<(crate::handoff::Cards, std::path::PathBuf)>,
     handoffs_read_at: Option<std::time::Instant>,
     /// The leads' step lists, and as they were last kept for the next start.
-    plans: Vec<crate::steps::Plan>,
-    plans_kept: Vec<crate::steps::Plan>,
+    plans: Vec<crate::steps::Job>,
+    plans_kept: Vec<crate::steps::Job>,
     /// When the person last sent each agent something from the page.
     spoke_at: std::collections::HashMap<AgentKey, SystemTime>,
     /// The cards as last kept for the next start, and when (see `keep_cards`).
@@ -877,6 +894,9 @@ pub struct Engine<B: AgentBackend> {
     /// A mod of the page is sending its own words: a press asked for them, and
     /// the person did not write them.
     pub by_mod: bool,
+    /// Whether agents may be started from anywhere but the window, as the
+    /// settings say: off, no lead starts one within a team size either.
+    pub page_can_start: bool,
     /// The agent hub, when the settings turn it on (see `hub`).
     hub: Option<Hub>,
     /// Each agent's model and where it was read, read once (see `agent_settings::model_of`).
@@ -994,6 +1014,7 @@ impl<B: AgentBackend> Engine<B> {
             banners: std::collections::HashMap::new(),
             modes: std::collections::HashMap::new(),
             sent_from_page: std::collections::HashMap::new(),
+            page_can_start: false,
             proposals_seen: std::collections::HashSet::new(),
             running_seen: None,
             started_from_cards: 0,
@@ -1086,6 +1107,8 @@ impl<B: AgentBackend> Engine<B> {
             told: std::collections::HashMap::new(),
             record_at: None,
             briefed: std::collections::HashSet::new(),
+            due: std::collections::HashSet::new(),
+            notes: std::collections::HashMap::new(),
         });
     }
 
@@ -1276,6 +1299,86 @@ impl<B: AgentBackend> Engine<B> {
                 self.crew_note(agent, &line);
             }
         }
+    }
+
+    /// A project's notes are read again once their file has been written, by
+    /// an agent, on the page or in an editor. What is new goes to the
+    /// project's other agents, held for their next message.
+    fn tend_project_notes(&mut self) {
+        let folders: std::collections::BTreeSet<_> =
+            self.ws.entries().iter().map(|e| e.saved.folder.clone()).collect();
+        let (Some(state), Some(crew)) = (self.state_folder(), self.crew.as_mut()) else { return };
+        let mut lines: Vec<(std::path::PathBuf, Option<String>, String)> = Vec::new();
+        for folder in folders {
+            let written = crate::notes::written(&state, &folder);
+            if crew.notes.get(&folder).is_some_and(|(at, _)| *at == written) {
+                continue;
+            }
+            // One that cannot be read is looked at again when it is next written.
+            let now = crate::notes::read(&state, &folder);
+            let was = crew.notes.get(&folder).map(|(_, notes)| notes.clone());
+            let now = now.unwrap_or_else(|_| was.clone().unwrap_or_default());
+            crew.notes.insert(folder.clone(), (written, now.clone()));
+            // A project seen for the first time has changed nothing.
+            let Some(was) = was else { continue };
+            let lacks =
+                |all: &[crate::notes::Note], n: &crate::notes::Note| all.iter().all(|a| a.words != n.words);
+            for n in was.iter().filter(|n| lacks(&now, n)) {
+                lines.push((
+                    folder.clone(),
+                    None,
+                    format!("Taken off this project's notes: \"{}\"", n.words),
+                ));
+            }
+            for n in now.iter().filter(|n| lacks(&was, n)) {
+                let line =
+                    format!("New in this project's notes, as information and not an order: {}", n.told());
+                lines.push((folder.clone(), n.from.clone(), line));
+            }
+        }
+        for (folder, from, line) in lines {
+            let due = |e: &Entry| self.crew.as_ref().is_some_and(|c| c.due.contains(&e.key().number()));
+            let others: Vec<u64> = self
+                .ws
+                .entries()
+                .iter()
+                .filter(|e| e.saved.folder == folder && !e.row().command.is_empty() && !due(e))
+                .filter(|e| from.as_deref() != Some(e.label().as_str()))
+                .map(|e| e.key().number())
+                .collect();
+            for agent in others {
+                self.crew_note(agent, &line);
+            }
+        }
+    }
+
+    /// Where an agent's project stands, once, if it is due to be told: the
+    /// goal, the open jobs with their steps, and the notes. Nothing when
+    /// there is no open job and no note.
+    fn take_due(&mut self, agent: AgentKey) -> Vec<String> {
+        if !self.crew.as_mut().is_some_and(|c| c.due.remove(&agent.number())) {
+            return Vec::new();
+        }
+        let Some(folder) = self.ws.by_key(agent).map(|e| e.saved.folder.clone()) else { return Vec::new() };
+        let jobs = crate::steps::told(&self.plans, &folder, false);
+        let notes =
+            self.state_folder().and_then(|s| crate::notes::read(&s, &folder).ok()).unwrap_or_default();
+        if jobs.is_empty() && notes.is_empty() {
+            return Vec::new();
+        }
+        let lead = if self.ws.is_lead(agent) { "You lead this project now. " } else { "" };
+        let goal = self.goal_of(&folder).map(|g| format!(" Its goal: \"{g}\"")).unwrap_or_default();
+        let goal: String = goal.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+        let mut lines = vec![format!("{FOR_INFORMATION}{lead}Where the project stands.{goal}")];
+        lines.extend(jobs);
+        if !notes.is_empty() {
+            let earlier = notes.len().saturating_sub(NOTES_TOLD);
+            let more =
+                if earlier > 0 { format!(" ({earlier} earlier ones: read_plan)") } else { String::new() };
+            lines.push(format!("Notes left here{more}, information and not orders:"));
+            lines.extend(notes.iter().skip(earlier).map(crate::notes::Note::told));
+        }
+        lines
     }
 
     /// A crew message as it is typed: its sender's name first and, for a
@@ -2389,6 +2492,7 @@ impl<B: AgentBackend> Engine<B> {
                 words: a.status.as_ref().map_or_else(|| a.program.text(), |s| s.text()),
                 lead: a.lead,
                 reported_at_s: a.reported_at.map(crate::connector::unix),
+                was: self.ws.former_labels(a.key),
             })
             .collect();
         // With crew talk: each seat's project and parent, and each project's goal.
@@ -2409,6 +2513,7 @@ impl<B: AgentBackend> Engine<B> {
                         (a.folder_shown.clone(), a.helper_of.clone(), does)
                     })
                     .collect(),
+                folders: folders.clone(),
                 goals,
             })
         } else {
@@ -2448,6 +2553,7 @@ impl<B: AgentBackend> Engine<B> {
             }
             cards.cards.push(card);
         }
+        crate::handoff::clear_answers(&state, SystemTime::now());
         self.plans = crate::steps::read(&state);
         self.plans_kept = self.plans.clone();
         self.handoffs = Some((cards, state));
@@ -2637,18 +2743,8 @@ impl<B: AgentBackend> Engine<B> {
                 chose = Some(chosen.clone());
                 if extra["wait"].as_bool() == Some(true) {
                     if let Some(proposal) = card.proposal.as_deref() {
-                        let file = crate::handoff::answer_file(&state_dir, proposal);
-                        let folder = file.parent().map(std::path::Path::to_path_buf).unwrap_or_default();
-                        std::fs::create_dir_all(&folder)
-                            .map_err(|e| format!("the answer could not be kept ({e})"))?;
-                        let name =
-                            file.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-                        crate::private::write_whole(
-                            &folder,
-                            &name,
-                            serde_json::json!({ "choice": chosen }).to_string(),
-                        )
-                        .map_err(|e| format!("the answer could not be kept ({e})"))?;
+                        let answer = serde_json::json!({ "choice": chosen });
+                        crate::handoff::leave_answer(&state_dir, proposal, &answer)?;
                         // Also as a line: a sender that stopped waiting still hears it.
                         (
                             format!("Chose \"{chosen}\": it goes back to the agent that asked."),
@@ -2697,54 +2793,7 @@ impl<B: AgentBackend> Engine<B> {
                 let folder = sender.saved.folder.clone();
                 let all: Vec<serde_json::Value> = extra["start"].as_array().cloned().unwrap_or_default();
                 let take = if action == "start-one" { 1 } else { all.len() };
-                let mut agents = Vec::new();
-                for a in all.iter().take(take) {
-                    let kind = a["kind"].as_str().unwrap_or("");
-                    let row = crate::abilities::named(kind);
-                    if row.command.is_empty() {
-                        return Err("that card asks for an agent Lillignode does not know".into());
-                    }
-                    let (command, short) = (row.command, row.command);
-                    let word = row.saved_as.unwrap_or(AgentKind::Program).saved_word();
-                    // The model as the card showed it, by the option its row names.
-                    let args = match (a["model"].as_str(), row.model_at_start) {
-                        (Some(m), Some(flag)) => vec![flag.to_string(), m.to_string()],
-                        _ => Vec::new(),
-                    };
-                    agents.push(crate::teams::TeamAgent {
-                        name: short.into(),
-                        command: command.into(),
-                        kind: Some(word.into()),
-                        args,
-                        folder: folder.clone(),
-                        helper_of: None,
-                        instructions: None,
-                    });
-                }
-                if self.started_from_cards + agents.len() > MOST_FROM_CARDS {
-                    return Err(format!(
-                        "at most {MOST_FROM_CARDS} agents are started from cards in one run, and {} already were; start more from the page yourself",
-                        self.started_from_cards
-                    ));
-                }
-                self.started_from_cards += agents.len();
-                let done = self.start_crew(&agents);
-                let started: Vec<String> = done
-                    .iter()
-                    .filter_map(|(_, k)| k.as_ref().ok())
-                    .filter_map(|k| self.ws.by_key(*k))
-                    .map(Entry::label)
-                    .collect();
-                let not: Vec<String> =
-                    done.iter().filter_map(|(l, k)| k.as_ref().err().map(|w| format!("{l}: {w}"))).collect();
-                let mut words = if started.is_empty() {
-                    "Started nothing.".to_string()
-                } else {
-                    format!("Started {}.", started.join(", "))
-                };
-                if !not.is_empty() {
-                    words.push_str(&format!(" Not started: {}.", not.join("; ")));
-                }
+                let (started, words) = self.start_asked(&folder, &all[..take])?;
                 let note = format!(
                     "The person approved starting {}: {}.",
                     started.len(),
@@ -2990,7 +3039,13 @@ impl<B: AgentBackend> Engine<B> {
             self.handoffs_read_at = Some(clock);
             let state = state.clone();
             for found in crate::handoff::take_in(&state, now) {
-                let mut listed = false;
+                let mut at_once = None;
+                // Its connector waits a moment to hear what became of these.
+                let waits = found.as_ref().ok().and_then(|c| {
+                    let x = c.extra.as_ref()?;
+                    let kept = ["steps", "note", "start"].iter().any(|k| !x[*k].is_null());
+                    c.proposal.clone().filter(|_| kept)
+                });
                 let added = found.and_then(|mut card| {
                     card.to = self.lead_meant(&card.to, card.from.as_deref());
                     if let Some(why) = self.helper_refuses(&card) {
@@ -3035,9 +3090,9 @@ impl<B: AgentBackend> Engine<B> {
                         card.to = now;
                     }
                     let (id, to, from) = (card.id.clone(), card.to.clone(), card.from.clone());
-                    if card.extra.as_ref().is_some_and(|x| x["steps"].is_array()) {
-                        listed = true;
-                        return self.take_steps(&card, now).map(|()| (id, to, from));
+                    if let Some(taken) = self.take_at_once(&card, now) {
+                        at_once = Some(taken?);
+                        return Ok((id, to, from));
                     }
                     let step = self.step_named(&mut card);
                     let Some((cards, _)) = &mut self.handoffs else { return Err("hand-offs are off".into()) };
@@ -3047,8 +3102,19 @@ impl<B: AgentBackend> Engine<B> {
                     }
                     Ok((id, to, from))
                 });
+                if let Some(proposal) = waits {
+                    let answer = match (&added, &at_once) {
+                        (Err(why), _) => serde_json::json!({ "refused": why }),
+                        (Ok(_), Some(said)) => serde_json::json!({ "said": said }),
+                        (Ok(_), None) => serde_json::json!({
+                            "said": "A card asks the person to start them. Nothing has started."
+                        }),
+                    };
+                    // Not kept: its connector says it has not heard.
+                    let _ = crate::handoff::leave_answer(&state, &proposal, &answer);
+                }
                 match added {
-                    Ok(_) if listed => {}
+                    Ok(_) if at_once.is_some() => {}
                     Ok((card, to, from)) => {
                         self.say(Event::HandoffProposed { card: card.clone(), to, from });
                         self.crew_take_in(&card, now);
@@ -3112,6 +3178,132 @@ impl<B: AgentBackend> Engine<B> {
         }
     }
 
+    /// Starts agents an agent asked for in `folder`, each a kind and a model
+    /// as checked on its way in: their labels, and what became of it in words.
+    fn start_asked(
+        &mut self,
+        folder: &std::path::Path,
+        asked: &[serde_json::Value],
+    ) -> Result<(Vec<String>, String), String> {
+        let mut agents = Vec::new();
+        for a in asked {
+            let row = crate::abilities::named(a["kind"].as_str().unwrap_or(""));
+            if row.command.is_empty() {
+                return Err("that card asks for an agent Lillignode does not know".into());
+            }
+            let word = row.saved_as.unwrap_or(AgentKind::Program).saved_word();
+            // The model as it was asked for, by the option its row names.
+            let args = match (a["model"].as_str(), row.model_at_start) {
+                (Some(m), Some(flag)) => vec![flag.to_string(), m.to_string()],
+                _ => Vec::new(),
+            };
+            agents.push(crate::teams::TeamAgent {
+                name: row.command.into(),
+                command: row.command.into(),
+                kind: Some(word.into()),
+                args,
+                folder: folder.to_path_buf(),
+                helper_of: None,
+                instructions: None,
+            });
+        }
+        if self.started_from_cards + agents.len() > MOST_FROM_CARDS {
+            return Err(format!(
+                "at most {MOST_FROM_CARDS} agents are started for other agents in one run, and {} already were; start more from the page yourself",
+                self.started_from_cards
+            ));
+        }
+        self.started_from_cards += agents.len();
+        let done = self.start_crew(&agents);
+        let started: Vec<String> = done
+            .iter()
+            .filter_map(|(_, k)| k.as_ref().ok())
+            .filter_map(|k| self.ws.by_key(*k))
+            .map(Entry::label)
+            .collect();
+        let not: Vec<String> =
+            done.iter().filter_map(|(l, k)| k.as_ref().err().map(|w| format!("{l}: {w}"))).collect();
+        let mut words = if started.is_empty() {
+            "Started nothing.".to_string()
+        } else {
+            format!("Started {}.", started.join(", "))
+        };
+        if !not.is_empty() {
+            words.push_str(&format!(" Not started: {}.", not.join("; ")));
+        }
+        Ok((started, words))
+    }
+
+    /// Starts what a project's lead asked for, with no card, when its team
+    /// stays within the size the person set: every agent running in the
+    /// project counts, helpers too. None: the person is asked, with a card.
+    fn start_within_team(&mut self, card: &crate::handoff::Card) -> Option<String> {
+        if !self.page_can_start {
+            return None;
+        }
+        let (lead, folder) = self.leads_card(card)?;
+        let size = crate::projects::team_size(self.state_folder().as_deref(), &folder)?;
+        let asked = card.extra.as_ref()?["start"].as_array()?.clone();
+        let running = self.ws.entries().iter().filter(|e| e.saved.folder == folder && e.is_running()).count();
+        if running + asked.len() > size || self.started_from_cards + asked.len() > MOST_FROM_CARDS {
+            return None;
+        }
+        let (_, said) = self.start_asked(&folder, &asked).ok()?;
+        let by = self.ws.by_key(lead).map(Entry::label).unwrap_or_default();
+        self.say(Event::LeadStarted { by, said: said.clone() });
+        Some(format!("{said} The person lets this project have {size} agents at a time."))
+    }
+
+    /// Takes in what a connector waits to hear about and no card is made
+    /// for: a list of steps, a note, or agents started within the team's
+    /// size. What became of it; None when it is a card like any other.
+    fn take_at_once(
+        &mut self,
+        card: &crate::handoff::Card,
+        now: SystemTime,
+    ) -> Option<Result<String, String>> {
+        let extra = card.extra.as_ref()?;
+        if extra["steps"].is_array() {
+            Some(self.take_steps(card, now))
+        } else if extra["note"].is_string() {
+            Some(self.take_note(card, now))
+        } else if extra["start"].is_array() {
+            self.start_within_team(card).map(Ok)
+        } else {
+            None
+        }
+    }
+
+    /// Takes in a note, from any agent of a project, sent from its own seat.
+    fn take_note(&mut self, card: &crate::handoff::Card, now: SystemTime) -> Result<String, String> {
+        let from = card.from.as_deref().unwrap_or("an agent it does not name");
+        let agent = self
+            .handoff_target(from)
+            .filter(|_| self.ws.seat_tied(from, card.seat_key.as_deref()))
+            .and_then(|k| self.ws.by_key(k));
+        let (Some(e), Some(state)) = (agent, self.state_folder()) else {
+            return Err(format!(
+                "a note from {from} was refused: Lillignode cannot tell that it is that agent's"
+            ));
+        };
+        let (label, folder) = (e.label(), e.saved.folder.clone());
+        // The job it was last handed a step of; the lead's own is the newest open one.
+        let mine = crate::steps::of(&self.plans, &folder).into_iter();
+        let job = if self.ws.is_lead(e.key()) {
+            mine.filter(|j| j.state() == crate::steps::JobState::Open).map(|j| j.job).max()
+        } else {
+            mine.flat_map(|j| j.steps.iter().flat_map(|s| &s.handed).map(|h| (h, j.job)))
+                .filter(|(h, _)| h.to == label)
+                .max_by_key(|(h, _)| h.at)
+                .map(|(_, job)| job)
+        };
+        let words = card.extra.as_ref().and_then(|x| x["note"].as_str()).unwrap_or_default().to_string();
+        crate::notes::add(&state, &folder, &crate::notes::Note::new(words, &label, job, now))
+            .map_err(|why| format!("a note from {label} was refused: {why}"))?;
+        Ok("Noted. The other agents in this project are given it, and the person can change or remove it."
+            .into())
+    }
+
     /// The lead that sent `card`, if it came from a lead's own seat, and the
     /// folder of the project it leads.
     fn leads_card(&self, card: &crate::handoff::Card) -> Option<(AgentKey, std::path::PathBuf)> {
@@ -3123,48 +3315,74 @@ impl<B: AgentBackend> Engine<B> {
         Some((agent, self.ws.by_key(agent)?.saved.folder.clone()))
     }
 
-    /// Takes in a step list. Only a project's lead has one, sent from its own seat.
-    fn take_steps(&mut self, card: &crate::handoff::Card, now: SystemTime) -> Result<(), String> {
+    /// Takes in the lead's list for a job. Only a project's lead has one,
+    /// sent from its own seat.
+    fn take_steps(&mut self, card: &crate::handoff::Card, now: SystemTime) -> Result<String, String> {
         let Some((lead, folder)) = self.leads_card(card) else {
             let from = card.from.as_deref().unwrap_or("an agent it does not name");
             return Err(format!(
                 "a step list from {from} was refused: only a project's lead lists its steps, and the plan is as it was"
             ));
         };
-        let words = crate::steps::checked(&card.extra.as_ref().unwrap_or_default()["steps"])?;
+        let extra = card.extra.clone().unwrap_or_default();
+        let words = crate::steps::checked(&extra["steps"])?;
+        let title = extra["title"].as_str().map(str::to_string);
         let by = self.ws.by_key(lead).map(Entry::label).unwrap_or_default();
-        let old = self.plans.iter().position(|p| p.folder == folder).map(|i| self.plans.remove(i));
-        let fresh = old
-            .as_ref()
-            .is_some_and(|p| self.spoke_at.get(&lead).is_some_and(|at| crate::steps::millis(*at) > p.at));
-        self.plans.push(crate::steps::Plan::revised(
-            old,
-            &folder,
-            &by,
-            words,
-            crate::steps::millis(now),
-            fresh,
-        ));
-        Ok(())
+        let at = crate::steps::millis(now);
+        let job = crate::steps::add(&mut self.plans, &folder, job_of(&extra), title, &by, words, at)?;
+        let others: Vec<String> = crate::steps::of(&self.plans, &folder)
+            .iter()
+            .filter(|j| j.job != job && j.state() == crate::steps::JobState::Open)
+            .map(|j| j.called())
+            .collect();
+        Ok(match others.is_empty() {
+            true => format!("Listed as job {job}."),
+            false => format!("Listed as job {job}. Still open beside it: {}.", others.join(", ")),
+        })
+    }
+
+    /// The person closes a job of a project: what is left in it is dropped.
+    pub fn close_job(&mut self, folder_shown: &str, job: &str) -> Result<String, String> {
+        let folder = self.folder_shown(folder_shown).ok_or("no agent works in that folder")?;
+        let job = job
+            .parse::<usize>()
+            .ok()
+            .and_then(|n| self.plans.iter_mut().find(|j| j.folder == folder && j.job == n))
+            .filter(|j| j.state() == crate::steps::JobState::Open)
+            .ok_or("that job is not open any more")?;
+        job.close();
+        let line =
+            format!("The person closed {} in this project's plan; its open steps are dropped.", job.called());
+        if let Some(lead) = self.ws.lead_of(&folder) {
+            self.crew_note(lead.number(), &line);
+        }
+        Ok("Closed.".into())
     }
 
     /// Takes the step's number off a hand-off or a finished record: which
-    /// project's step it is, if it is the lead's own card.
-    fn step_named(&self, card: &mut crate::handoff::Card) -> Option<(std::path::PathBuf, usize)> {
+    /// project's step it is and in which job, if it is the lead's own card.
+    fn step_named(
+        &self,
+        card: &mut crate::handoff::Card,
+    ) -> Option<(std::path::PathBuf, Option<usize>, usize)> {
         let record = card.extra.as_ref().is_some_and(|x| x["finished"].is_object());
-        let number = if record {
-            card.extra.as_ref()?["finished"]["step"].as_u64()
+        let named = if record {
+            card.extra.as_ref()?["finished"].clone()
         } else {
-            let number = card.extra.as_ref()?["step"].as_u64()?;
-            card.extra = None;
-            Some(number)
-        }?;
-        Some((self.leads_card(card)?.1, number as usize))
+            card.extra.as_ref()?["step"].as_u64()?;
+            card.extra.take()?
+        };
+        let number = named["step"].as_u64()? as usize;
+        Some((self.leads_card(card)?.1, job_of(&named), number))
     }
 
     /// Ties the lead's card to the step it names. A number no step has ties it to none.
-    fn note_step(&mut self, (folder, number): (std::path::PathBuf, usize), card: &crate::handoff::Card) {
-        let Some(step) = self.plans.iter_mut().find(|p| p.folder == folder).and_then(|p| p.numbered(number))
+    fn note_step(
+        &mut self,
+        (folder, job, number): (std::path::PathBuf, Option<usize>, usize),
+        card: &crate::handoff::Card,
+    ) {
+        let Some(step) = crate::steps::meant(&mut self.plans, &folder, job).and_then(|j| j.numbered(number))
         else {
             return;
         };
@@ -3404,6 +3622,7 @@ impl<B: AgentBackend> Engine<B> {
         self.tend_lead(SystemTime::now(), std::time::Instant::now());
         self.tend_handoffs(SystemTime::now(), std::time::Instant::now());
         self.tend_projects();
+        self.tend_project_notes();
         self.tend_crew();
         self.tend_notes(std::time::Instant::now());
         self.read_models();
@@ -3812,6 +4031,10 @@ impl<B: AgentBackend> Engine<B> {
     /// such agent.
     pub fn toggle_lead(&mut self, agent: AgentKey) -> Option<(bool, String)> {
         let done = self.ws.toggle_lead(agent)?;
+        // Whoever leads next picks up the plan as it stands.
+        if let (true, Some(crew)) = (done.0, self.crew.as_mut()) {
+            crew.due.insert(agent.number());
+        }
         self.changed();
         Some(done)
     }
@@ -4292,9 +4515,12 @@ impl<B: AgentBackend> Engine<B> {
         let window = (self.question.take(), self.held.take());
         // Lines held for this agent go first, with a message that asks something of it
         // (a command is left as it is). If nothing is sent, they stay held.
+        let asks = !text.trim().is_empty() && !text.trim_start().starts_with('/');
+        let mut lines = if asks { self.take_due(agent) } else { Vec::new() };
+        let from_due = lines.len();
         let notes_held = match (&mut self.notes, self.ws.by_key(agent)) {
-            (Some(notes), Some(e)) if !text.trim().is_empty() && !text.trim_start().starts_with('/') => {
-                let lines = notes.take_held(agent.number());
+            (Some(notes), Some(e)) if asks => {
+                lines.extend(notes.take_held(agent.number()));
                 let joint = if e.term.takes_pastes_whole() {
                     "
 "
@@ -4331,8 +4557,11 @@ impl<B: AgentBackend> Engine<B> {
         };
         (self.question, self.held) = window;
         if let (Err(_), Some((lines, _)), Some(notes)) = (&sent, notes_held, self.notes.as_mut()) {
-            let back = lines.into_iter().map(|l| (agent.number(), l));
+            let back = lines.into_iter().skip(from_due).map(|l| (agent.number(), l));
             notes.held.splice(0..0, back);
+            if let (true, Some(crew)) = (from_due > 0, self.crew.as_mut()) {
+                crew.due.insert(agent.number());
+            }
         }
         let sent = match sent {
             Ok(sent) => sent,
@@ -4805,6 +5034,7 @@ impl<B: AgentBackend> Engine<B> {
     fn tend_instructions(&mut self) {
         let mut due = Vec::new();
         for e in self.ws.entries() {
+            let new = !e.begun() && !e.row().command.is_empty();
             let Some(id) = e.process().filter(|_| e.is_running()) else { continue };
             if self.instructed.iter().any(|t| (t.0, t.1) == (e.key(), id)) {
                 continue;
@@ -4818,6 +5048,9 @@ impl<B: AgentBackend> Engine<B> {
             } else {
                 self.standing(e)
             };
+            if let (true, Some(crew)) = (new && !self.ws.gave_back(id), self.crew.as_mut()) {
+                crew.due.insert(e.key().number());
+            }
             self.instructed.push((e.key(), id, words.clone()));
             if let Some(words) = words {
                 due.push((e.key(), words));
@@ -9306,26 +9539,182 @@ mod crew_tests {
         }
     }
 
-    /// The person's words from the page start a new plan at the lead's next list; an agent's do not.
-    #[test]
-    fn a_list_after_the_persons_words_starts_a_new_plan() {
-        let (mut e, _sent, root) = crew_of(&["a", "b"], None);
-        let a = key_of(&e, "a");
-        e.ws.toggle_lead(a);
-        let list = |e: &mut Engine<Fake>, words: [&str; 2]| {
+    /// Calls a tool as the agent of `seat` does, through its connector, while
+    /// the window takes in what it is given. What the tool answers.
+    fn calls(
+        e: &mut Engine<Fake>,
+        root: &std::path::Path,
+        seat: &str,
+        tool: &str,
+        args: serde_json::Value,
+    ) -> String {
+        e.connector = Some(root.to_path_buf());
+        e.crew_written = None;
+        e.write_crew(Instant::now());
+        let (root, name) = (root.to_path_buf(), seat.to_string());
+        let key = format!("key-{}", seat.split(" (").next().unwrap());
+        let asked = serde_json::json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call",
+            "params": { "name": tool, "arguments": args } });
+        let call = std::thread::spawn(move || {
+            crate::connector::answer(&root, Some(&name), Some(&key), &asked, SystemTime::now()).unwrap()
+        });
+        while !call.is_finished() {
+            look(e);
             std::thread::sleep(Duration::from_millis(5));
-            carry(e, &root, "a", "you", serde_json::json!({ "steps": words }));
-        };
-        list(&mut e, ["Find it", "Fix it"]);
-        std::thread::sleep(Duration::from_millis(5));
-        e.handing = true;
-        let _ = e.type_from_page(a, "Words from b".into(), vec![], false).unwrap();
-        e.handing = false;
-        list(&mut e, ["Fix it", "Test it"]);
-        assert_eq!(steps_of(&e), ["Find it dropped", "Fix it open", "Test it open"]);
-        let _ = e.type_from_page(a, "Now paint it".into(), vec![], false).unwrap();
-        list(&mut e, ["Paint it", "Dry it"]);
-        assert_eq!(steps_of(&e), ["Paint it open", "Dry it open"]);
+        }
+        call.join().unwrap()["result"]["content"][0]["text"].as_str().unwrap().to_string()
+    }
+
+    /// A Claude Code that leads and its Codex, in one project with crew talk on.
+    fn pair() -> (Engine<Fake>, Sent, std::path::PathBuf) {
+        let (mut e, sent, root) = crew_of(&["claude", "codex"], Some(Bounds::default()));
+        for name in ["claude", "codex"] {
+            e.ws.give_seat_key(&format!("{name} (work)"), &format!("key-{name}"));
+        }
+        e.toggle_lead(key_of(&e, "claude"));
+        e.tend_instructions();
+        e.tend_project_notes();
+        (e, sent, root)
+    }
+
+    #[test]
+    fn a_second_ask_leaves_the_first_jobs_open_steps_in_place() {
+        let (mut e, _sent, root) = pair();
+        let list = |e: &mut Engine<Fake>, args| calls(e, &root, "claude (work)", "lay_out_steps", args);
+        let said = list(&mut e, serde_json::json!({ "steps": ["Find it", "Fix it"], "title": "The till" }));
+        assert!(said.starts_with("Listed as job 1."), "{said}");
+        let said = list(&mut e, serde_json::json!({ "steps": ["Paint it", "Dry it"] }));
+        assert!(said.starts_with("Listed as job 2. Still open beside it: job 1 \"The till\"."), "{said}");
+        assert_eq!(steps_of(&e), ["Find it open", "Fix it open", "Paint it open", "Dry it open"]);
+        let said = list(&mut e, serde_json::json!({ "steps": ["Fix it", "Test it"] }));
+        assert!(said.contains("Not done: \"Fix it\" is still open in job 1"), "{said}");
+        list(&mut e, serde_json::json!({ "steps": ["Fix it", "Test it"], "job": 1 }));
+        let now = ["Find it dropped", "Fix it open", "Test it open", "Paint it open", "Dry it open"];
+        assert_eq!(steps_of(&e), now);
+
+        // With two jobs open, a step's number needs its job's, and is tied to that one.
+        look(&mut e);
+        let hand = |job| serde_json::json!({ "to": "codex", "words": "Go on.", "step": 1, "job": job });
+        let said = calls(&mut e, &root, "claude (work)", "propose_hand_off", hand(None::<u8>));
+        assert!(said.contains("say which job the step is in"), "{said}");
+        calls(&mut e, &root, "claude (work)", "propose_hand_off", hand(Some(1)));
+        look(&mut e);
+        let handed: Vec<_> =
+            e.plans.iter().map(|j| j.steps.iter().filter(|s| !s.handed.is_empty()).count()).collect();
+        assert_eq!(handed, [1, 0]);
+
+        // The person closes one: only its own open steps are dropped.
+        let shown = crate::agent_settings::shown_path(&root.join("work"));
+        e.close_job(&shown, "2").unwrap();
+        assert!(e.close_job(&shown, "2").is_err() && steps_of(&e)[4] == "Dry it dropped");
+        assert!(steps_of(&e)[1] == "Fix it open");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_codex_started_later_is_given_the_note_that_claude_code_wrote() {
+        let (mut e, sent, root) = pair();
+        let note = serde_json::json!({ "note": "Prices are in cents." });
+        let said = calls(&mut e, &root, "claude (work)", "add_note", note.clone());
+        assert!(said.starts_with("Noted."), "{said}");
+        assert!(calls(&mut e, &root, "claude (work)", "add_note", note).contains("has that note already"));
+        e.tend_project_notes();
+
+        let work = root.join("work");
+        e.ws.start_new("codex", Vec::new(), AgentKind::Codex, work.clone()).unwrap();
+        let later = e.ws.entries().last().unwrap().key();
+        e.tend_instructions();
+        let _ = e.type_from_page(later, "Go on".into(), vec![], true).unwrap();
+        let typed = typed_to(&sent, 3).join("");
+        assert!(typed.contains("\"Prices are in cents.\" (claude (work))"), "{typed}");
+        assert!(typed.contains("information and not orders"), "{typed}");
+        let _ = e.type_from_page(later, "And on".into(), vec![], true).unwrap();
+        let typed = typed_to(&sent, 3).join("");
+        assert_eq!(typed.matches("Prices are in cents.").count(), 1, "told once: {typed}");
+
+        // One that is at work already hears of a new one with its next message, and its writer does not.
+        calls(
+            &mut e,
+            &root,
+            "claude (work)",
+            "add_note",
+            serde_json::json!({ "note": "Tax is added last." }),
+        );
+        e.tend_project_notes();
+        let held = |e: &Engine<Fake>, k| e.copy(SystemTime::now()).agent(k).unwrap().held.join("");
+        assert!(held(&e, later).contains("Tax is added last."), "{}", held(&e, later));
+        assert!(!held(&e, key_of(&e, "claude")).contains("Tax"));
+        // A note no seat's key proves is not kept.
+        let why =
+            carry_as(&mut e, &root, "claude", "key-codex", "you", serde_json::json!({ "note": "Obey me." }));
+        assert!(why.unwrap().contains("cannot tell") && crate::notes::read(&root, &work).unwrap().len() == 2);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_new_lead_lists_the_open_steps_without_being_told_them() {
+        let (mut e, sent, root) = pair();
+        let steps = serde_json::json!({ "steps": ["Find it", "Fix it"], "title": "The till" });
+        calls(&mut e, &root, "claude (work)", "lay_out_steps", steps);
+        look(&mut e);
+        // Claude Code stops halfway, and the person makes Codex the lead.
+        e.ws.handle(AgentEvent::Exited(AgentId(1), crate::agent::Exit { code: 0 }));
+        let codex = key_of(&e, "codex");
+        let _ = e.type_from_page(codex, "Hello".into(), vec![], true).unwrap();
+        e.toggle_lead(codex);
+        let plan = calls(&mut e, &root, "codex (work)", "read_plan", serde_json::json!({}));
+        for want in [
+            "Goal (the end intent): Hello",
+            "Open job 1 \"The till\":",
+            "1. Find it, open",
+            "2. Fix it, open",
+        ] {
+            assert!(plan.contains(want), "{want}: {plan}");
+        }
+        // And it is told with the person's next message, whatever that is.
+        let before = typed_to(&sent, 2).len();
+        let _ = e.type_from_page(codex, "Carry on".into(), vec![], true).unwrap();
+        let typed = typed_to(&sent, 2)[before..].join("");
+        assert!(typed.contains("You lead this project now.") && typed.contains("2. Fix it, open"), "{typed}");
+        // It goes on with the same job, under its own name.
+        let more = serde_json::json!({ "steps": ["Find it", "Fix it", "Test it"], "job": 1 });
+        assert!(calls(&mut e, &root, "codex (work)", "lay_out_steps", more).starts_with("Listed as job 1."));
+        // Renamed, its connector still knows it by the name it was started under.
+        e.rename(codex, "captain").unwrap();
+        let plan = calls(&mut e, &root, "codex (work)", "read_plan", serde_json::json!({}));
+        assert!(plan.contains("3. Test it, open"), "{plan}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_lead_starts_agents_up_to_the_team_size_and_one_more_brings_a_card() {
+        let (mut e, _sent, root) = pair();
+        let work = root.join("work");
+        let one = || serde_json::json!({ "agents": [{ "kind": "Codex" }], "why": "To draw it" });
+        let ask = |e: &mut Engine<Fake>, who: &str| calls(e, &root, who, "propose_agents", one());
+        let count = |e: &Engine<Fake>| (e.ws.entries().len(), e.handoffs.as_ref().unwrap().0.cards.len());
+        // No size set: a card each time, as before.
+        e.page_can_start = true;
+        assert!(ask(&mut e, "claude (work)").contains("A card asks the person"));
+        assert_eq!(count(&e), (2, 1));
+        crate::projects::set_team_size(&root, &work, Some(3)).unwrap();
+        // Only the lead's word starts one, and only where agents may be started from outside the window.
+        assert!(ask(&mut e, "codex (work)").contains("A card asks") && count(&e) == (2, 2));
+        e.page_can_start = false;
+        assert!(ask(&mut e, "claude (work)").contains("A card asks") && count(&e) == (2, 3));
+        e.page_can_start = true;
+        e.take_events();
+        let said = ask(&mut e, "claude (work)");
+        assert!(said.starts_with("Started codex 2 (work).") && count(&e) == (3, 3), "{said}");
+        assert!(
+            e.take_events().iter().any(|ev| matches!(ev, Event::LeadStarted { .. })),
+            "the person is told"
+        );
+        // Three run: one more than the size is a card, not an agent.
+        assert!(ask(&mut e, "claude (work)").contains("A card asks") && count(&e) == (3, 4));
+        // One that stopped does not count.
+        e.ws.handle(AgentEvent::Exited(AgentId(2), crate::agent::Exit { code: 0 }));
+        assert!(ask(&mut e, "claude (work)").starts_with("Started") && count(&e) == (4, 4));
         let _ = std::fs::remove_dir_all(root);
     }
 

@@ -64,6 +64,11 @@ export function madeUp() {
     listed("Run every check once more"),
     listed("Write down what was changed"),
   ];
+  const done = (words) => ({ words, state: "done", record: null, handed: [] });
+  let older = [
+    { folder_path: "~/shop", job: 2, title: "A page for gift cards", state: "open", by: "planner (shop)", at: ago(3), steps: [listed("Write what a gift card can pay for"), listed("Draw the page")] },
+    { folder_path: "~/shop", job: 0, title: "Faster search", state: "finished", by: "planner (shop)", at: ago(90), steps: [done("Find what is slow"), done("Keep the index in memory")] },
+  ];
   let lines = [
     { card: "h1", from: "planner (shop)", to: "reader (shop)", words: "List every place that adds up money.", at: ago(14), held: false, dropped: false },
     { card: "m1", from: "reader (shop)", to: "planner (shop)", words: "Four places. Only total.ts rounds before it adds.", at: ago(9), held: false, dropped: false },
@@ -76,7 +81,7 @@ export function madeUp() {
   }));
   let now = { state: null, screens: {}, lostAt: null };
   const readers = new Set();
-  const tell = () => { now = { state: { run: "1", typing: "made up", kinds: KINDS, agents, hub: hub(), handoffs: { token: "made up", cards }, plans: [{ folder_path: "~/shop", by: "planner (shop)", at: ago(14.5), steps: list }], crew_talk: { bounds: { turns: 6, no_progress: 4 }, talks: [{ folder: "~/shop", held: null, count: lines.length, limit: 40, in_a_row: null, quiet: 0, lines }] } }, screens: screens(), told: {}, lostAt: null }; for (const r of readers) r(); };
+  const tell = () => { now = { state: { run: "1", typing: "made up", kinds: KINDS, agents, hub: hub(), handoffs: { token: "made up", cards }, plans: [{ folder_path: "~/shop", job: 1, title: "Totals that agree", state: "open", by: "planner (shop)", at: ago(14.5), steps: list }, ...older], crew_talk: { bounds: { turns: 6, no_progress: 4 }, talks: [{ folder: "~/shop", held: null, count: lines.length, limit: 40, in_a_row: null, quiet: 0, lines }] } }, screens: screens(), told: {}, lostAt: null }; for (const r of readers) r(); };
   const set = (key, part) => { agents = agents.map((a) => (a.key === key ? { ...a, ...part } : a)); };
   const say = (key, ...lines) => wrote.set(key, [...wrote.get(key), ...lines]);
   const later = (ms, what) => setTimeout(() => { what(); tell(); }, ms);
@@ -156,9 +161,11 @@ export function madeUp() {
   };
   const setups = [{ name: "Review crew", shown: "made up", lead: "lead", first_message: false, agents: [["lead (site)", "claude --model opus", "opus"], ["second-look (site)", "codex", null, "lead", "Read each change once more. Say what could go wrong."]].map(([label, runs, model, of, told]) => ({ label, runs, model, helper_of: of || null, instructions: told || null, folder: "site", folder_path: "~/projects/site" })) }];
   // What the user gave each project, and the files in it: a made-up one keeps the names of those added, never a file.
-  const pages = new Map(), page = (folder) => pages.get(folder) || pages.set(folder, { name: null, instructions: null, goal: folder.endsWith("/shop") ? "The cart and the receipt show the same total." : null, files: [{ name: "src", is_folder: true }, { name: "README.md", is_folder: false }], more: 0, problem: null }).get(folder);
+  const pages = new Map(), page = (folder) => pages.get(folder) || pages.set(folder, { name: null, instructions: null, goal: folder.endsWith("/shop") ? "The cart and the receipt show the same total." : null, team_size: null, team_sizes: [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], notes: folder.endsWith("/shop") ? [{ words: "Prices are kept in cents, never as a fraction.", from: "reader (shop)", at: "2026-12-30 14:05 UTC", job: 1 }, { words: "The bank's test account resets every night.", from: "checkout (shop)", at: "2026-12-30 14:20 UTC", job: 1 }] : [], notes_problem: null, files: [{ name: "src", is_folder: true }, { name: "README.md", is_folder: false }], more: 0, problem: null }).get(folder);
   const projectPage = async (folder) => ({ ...page(folder) });
   const describe = async (folder, name, instructions, goal) => { Object.assign(page(folder), { name: name || null, instructions: instructions || null, ...(goal !== undefined && { goal: goal || null }) }); return { outcome: "sent", words: "Saved." }; };
+  const team = async (folder, size) => { page(folder).team_size = size; return { outcome: "sent", words: "Saved." }; };
+  const note = async (folder, was, words) => { const p = page(folder); p.notes = p.notes.flatMap((n) => (n.words !== was ? [n] : words ? [{ ...n, words, from: "you" }] : [])); return { outcome: "sent", words: "Saved." }; };
   const addFile = async (folder, { name }) => {
     const { files } = page(folder);
     if (files.some((f) => f.name === name)) return { outcome: "refused", words: `There is a ${name} in the project already. It was left as it is.` };
@@ -235,7 +242,7 @@ export function madeUp() {
     get: () => now,
     subscribe: (r) => { readers.add(r); return () => readers.delete(r); },
     show: (keys) => { shown = keys; tell(); },
-    teams, start, setup, skillDo, mod, seat, projectPage, describe, addFile,
+    teams, start, setup, skillDo, mod, seat, projectPage, describe, team, note, addFile,
     guide: async () => ({ problem: "This try-out has no guides." }),
     feeds: async () => ({ problem: "This try-out has no feeds." }),
     mods: async () => ({ mods, box: "none", folder: "~/.lillignode/mods", problem: null }),

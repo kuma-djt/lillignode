@@ -30,6 +30,7 @@ pub mod lead_gnomes;
 pub mod local;
 pub mod look;
 pub mod mods;
+pub mod notes;
 pub mod page;
 pub mod phone_door;
 pub mod phone_setup;
