@@ -25,7 +25,7 @@ No other file opens, accepts or looks up a network connection, and the program u
 
 Lillignode starts these programs; what they do on the network is their own, under their own settings:
 
-- **Your agents** (Claude Code, Codex, Grok Build, Pi, Antigravity, OpenCode, Copilot CLI, Qwen Code, Kimi Code, anything you start), each with the account it already has.
+- **Your agents** (Claude Code, Codex, Grok Build, Pi, Antigravity, OpenCode, Copilot CLI, Qwen Code, Kimi Code, Muse Code, anything you start), each with the account it already has.
 - **A Board adapter and a helper**, only if your settings name them.
 - **`claude agents --json --all`**, every 3 seconds, only with `"claude_background"`.
 - **`claude --bg`, `claude attach`, `claude stop`**, only with `"claude_supervisor"`.

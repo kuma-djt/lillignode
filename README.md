@@ -15,11 +15,11 @@ The name is said "Lilli-node": the g is silent, as in gnome.
 - **Make the page your own.** Move its panes by dragging, choose a look, or have an agent make a mod while you watch. See [Mods and looks](#mods-and-looks).
 - **Use it from your phone or tablet.** Through Tailscale and a PIN, once you set it up. See [From your phone](#from-your-phone-you-set-it-up-page_phone-false-takes-the-button-away).
 - **Your setup, on one page.** What is left on each plan, each agent's model, and its skills, hooks and tool servers. See [Your setup](#your-setup-the-hub).
-- **Several agents in one window.** Claude Code, Codex, Grok Build, Pi, Antigravity, OpenCode, Copilot CLI, Qwen Code, Kimi Code or any other command-line agent. Each has its own folder and its own screen. One agent is in front and takes your typing; the sidebar lists the rest.
+- **Several agents in one window.** Claude Code, Codex, Grok Build, Pi, Antigravity, OpenCode, Copilot CLI, Qwen Code, Kimi Code, Muse Code or any other command-line agent. Each has its own folder and its own screen. One agent is in front and takes your typing; the sidebar lists the rest.
 - **Hop between them.** Press the menu key (Ctrl+Q or F12), then Tab.
 - **See what each one is doing.** The sidebar shows Starting, Working, Needs you, Done, Idle or Error, as the agent itself reports it. Claude Code and Codex CLI report; so can any other program (see [Status](#status)). When Lillignode cannot tell, it says Unknown. It never guesses at a status itself; a helper you name may offer a guess, shown as one (see [A helper's guess](#a-helpers-guess-off-unless-you-name-one)).
 - **Two side by side, when you want.** Menu key, then `v`: the agent in front on the left, the next one beside it, each half the width. `v` again goes back to one. See [Two side by side](#two-side-by-side).
-- **Come back to where you were.** Quit and start again: the same agents reopen in the same folders, and each of those nine continues its conversation where Lillignode can tell which it was. Any other agent is started again and begins a new one; Lillignode says which.
+- **Come back to where you were.** Quit and start again: the same agents reopen in the same folders, and each of those but Muse Code continues its conversation where Lillignode can tell which it was. Any other agent is started again and begins a new one; Lillignode says which.
 - **Read back what scrolled away.** The last 5,000 lines per agent, with Shift+PgUp.
 - **Paste safely.** A multi-line paste reaches the agent as one paste, never as a string of Enter presses. Control characters are left out, and you are told when they were (in Windows Terminal the terminal removes them first, so you are not told: see Known limits). Where a paste has to be sent as typed keys, its tabs are sent as spaces.
 - **Saved teams.** Save the agents open now under a name and start them again by it (menu key, then `t`), or from the page, which calls them setups.
@@ -100,7 +100,7 @@ To use Lillignode as a terminal program only, as in 0.3, put `{ "page": false }`
 
 ## New to coding agents: the guided setup
 
-On the first screen (or the menu key, then `g`), **g** opens a guided setup for Claude Code, Codex, Grok Build, Pi, Antigravity, OpenCode, Copilot CLI, Qwen Code or Kimi Code (`1` to `9`): what to type to install it, where to sign in, and a check Lillignode runs itself (`c`), which looks for the program and asks its own version and, where it can say, whether it is signed in (`claude auth status`, `codex login status`). `n` then starts it. You sign in inside the agent's own program, on your own plan or key; Lillignode never asks for, keeps or sees a key or password. After installing, open a new terminal: one opened before the install does not see the new program.
+On the first screen (or the menu key, then `g`), **g** opens a guided setup for Claude Code, Codex, Grok Build, Pi, Antigravity, OpenCode, Copilot CLI, Qwen Code, Kimi Code or Muse Code (`1` to `9`, then `0`): what to type to install it, where to sign in, and a check Lillignode runs itself (`c`), which looks for the program and asks its own version and, where it can say, whether it is signed in (`claude auth status`, `codex login status`). `n` then starts it. You sign in inside the agent's own program, on your own plan or key; Lillignode never asks for, keeps or sees a key or password. After installing, open a new terminal: one opened before the install does not see the new program.
 
 On the page, **Set up** in the bar on the left lists the agents that are not on this computer. Each shows what the agent is, its maker's install line and a link to its instructions, and **Check again**, which looks for it again the way a new terminal would, so Lillignode need not be restarted.
 
@@ -470,7 +470,7 @@ Any program that speaks those lines can be the helper, including a small languag
 
 **Hand-offs** pass work from one agent to another: on your yes, or at once between the agents of one project while crew talk is on (see "Crew talk is held at its bounds"). They are on while the page can type; `"handoffs": false` turns them off.
 
-- **An agent proposes one by running a command**, the same for Claude Code, Codex, Grok Build, Pi, Antigravity, OpenCode, Copilot CLI, Qwen Code, Kimi Code or anything else that can run one:
+- **An agent proposes one by running a command**, the same for Claude Code, Codex, Grok Build, Pi, Antigravity, OpenCode, Copilot CLI, Qwen Code, Kimi Code, Muse Code or anything else that can run one:
   `lillignode handoff --to "Codex (api)" --from "Claude Code (web)" --text "Write the tests for parse.rs"`
   (`--text -` reads the words from standard input; `--to lead` names the lead; `lillignode crew` lists the names.) The command writes one file into `handoffs` beside the workspace and ends. It types into no agent. While hand-offs are on, every agent is started with `LILLIGNODE_EXE`, `LILLIGNODE_STATE_DIR` and Lillignode's folder first on its `PATH`, so the command is found.
 - **Inside one project it goes at once,** while crew talk is on, and the plan shows it. It waits for you as a card when its words are ones that ask, when a bound is reached, when Lillignode cannot tell which agent sent it, when it is for an agent in another project, or when you chose "Ask me first".
@@ -727,6 +727,12 @@ These are known and not yet fixed. Please do not report them as security problem
 - **An Android phone has not been tried.** An iPhone and an iPad have been used by hand. Alerts are for those two only.
 - **Copilot CLI and Qwen Code** do not say whether they are signed in. See [Copilot CLI](#copilot-cli) and [Qwen Code](#qwen-code).
 - **Grok Build** sends no report unless its own status setting is on. For Grok Build 2, Lillignode reads Working, Done and Idle from the log it writes, at most a second late. That log does not say when it waits for you: its questions are read from its screen. Grok Build 1 shows Unknown without the setting.
+## Muse Code
+
+Start Meta's Muse Code like any agent: press `n`, type `muse`, then the folder. A program whose file is named `muse` is taken for Muse Code. Sign in on its own screen, with `/login`.
+
+Lillignode knows how to install it and how it is given a model. It starts a new conversation each time, and has no crew tools yet. **Not checked** with the real program: this follows Meta's documentation.
+
 - **Claude Code 2.1.325** sends no report at its "do you trust this folder" question, so the row does not say it is waiting. 2.1.329 does report there.
 - **Gemini CLI and Cursor's CLI** sent no status reports in the versions tried (Gemini CLI 0.68.0, Cursor's CLI build of 2026-11-13, each started once by script). They show Unknown.
 - **Cost** has not been compared with Claude Code's own `/usage`. Trust `/usage`.

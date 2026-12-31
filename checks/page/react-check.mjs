@@ -1020,7 +1020,7 @@ const checks = {
       }
       await p.context().close();
     }
-    return [/Codex/.test(got.here) && !/Grok|Pi/.test(got.here) && got.more === "7 more to set up" && got.done820 && got.done1280 && got.done1920 && got.tab && got.doneBack === "Set up" && ["Home", "Set up", "Settings", "Mods"].every((n) => got[n] === n) && got.kept === "a big clock", JSON.stringify(got)];
+    return [/Codex/.test(got.here) && !/Grok|Pi/.test(got.here) && got.more === "8 more to set up" && got.done820 && got.done1280 && got.done1920 && got.tab && got.doneBack === "Set up" && ["Home", "Set up", "Settings", "Mods"].every((n) => got[n] === n) && got.kept === "a big clock", JSON.stringify(got)];
   },
   // Home: the words name the folder, a taken name gives way to the next, and nothing is made until Start. An agent
   // that is not signed in holds Start back, and signs in from here. Then the lead's pane opens with the words sent.
@@ -1053,7 +1053,7 @@ const checks = {
     await settled(p); await shot(p, "home-started");
     const made = await p.locator('section[aria-label="tide-table-2"] [data-agent]').evaluateAll((l) => l.map((e) => e.dataset.agent + (e.querySelector(".cap") ? " leads" : "")).join());
     await p.context().close();
-    return [first[0] === "" && first[1] && free[1] && kinds.join() === "Claude Code,Codex,Grok Build: Set up,Pi: Set up,Antigravity: Set up,OpenCode: Set up,Copilot CLI: Set up,Qwen Code: Set up,Kimi Code: Set up" && /^Codex is not signed in/.test(held[0]) && held[1] && early === 0 && asked.length === 1 && shows === "claude" && made === "claude leads,codex",
+    return [first[0] === "" && first[1] && free[1] && kinds.join() === "Claude Code,Codex,Grok Build: Set up,Pi: Set up,Antigravity: Set up,OpenCode: Set up,Copilot CLI: Set up,Qwen Code: Set up,Kimi Code: Set up,Muse Code: Set up" && /^Codex is not signed in/.test(held[0]) && held[1] && early === 0 && asked.length === 1 && shows === "claude" && made === "claude leads,codex",
       JSON.stringify({ first, free: free[1], kinds, held, early, asked: asked.length, shows, made })];
   },
   // What an agent raised is answered in that agent's own pane, and counted at its name: words for another agent, sent

@@ -213,6 +213,20 @@ pub const AGENTS: &[GuideAgent] = &[
         check_installed: &["--version"],
         check_signed_in: Some(&["provider", "list"]),
     },
+    GuideAgent {
+        name: "Muse Code",
+        command: "muse",
+        what: "Meta's coding agent. It runs in your terminal as muse.",
+        docs: "dev.meta.ai/docs/muse-code",
+        install_windows: &["irm https://dev.meta.ai/install.ps1 | iex"],
+        install_unix: &["curl -fsSL https://dev.meta.ai/install.sh | bash"],
+        sign_in: &["Type muse in a terminal. It asks how to sign in the first time; /login asks again."],
+        // Its own `muse login` prints a code to approve in the browser, which the page does not show.
+        sign_in_args: &[],
+        account: "a Meta account, or a key for Meta's model service",
+        check_installed: &["--version"],
+        check_signed_in: None,
+    },
 ];
 
 /// What a check found, in words a person reads.
@@ -387,7 +401,7 @@ mod tests {
 
     #[test]
     fn every_agent_has_every_step_and_none_asks_for_a_key_here() {
-        assert_eq!(AGENTS.len(), 9);
+        assert_eq!(AGENTS.len(), 10);
         for a in AGENTS {
             assert!(
                 !a.install_windows.is_empty() && !a.install_unix.is_empty() && !a.sign_in.is_empty(),

@@ -3195,8 +3195,9 @@ impl<B: AgentBackend> App<B> {
         let Mode::Guide(guide) = &mut self.mode else { return };
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') => self.mode = Mode::Normal,
-            KeyCode::Char(c @ '1'..='9') => {
-                guide.agent = (c as usize - '1' as usize).min(crate::guide::AGENTS.len() - 1);
+            // As the keys stand: 0 comes after 9.
+            KeyCode::Char(c @ '0'..='9') => {
+                guide.agent = ((c as usize - '0' as usize + 9) % 10).min(crate::guide::AGENTS.len() - 1);
                 guide.checked = None;
             }
             KeyCode::Right | KeyCode::Tab => {
@@ -3238,7 +3239,7 @@ impl<B: AgentBackend> App<B> {
             agents
                 .iter()
                 .enumerate()
-                .map(|(i, x)| if i == guide.agent { format!("[{} {}]", i + 1, x.name) } else { format!(" {} {} ", i + 1, x.name) })
+                .map(|(i, x)| if i == guide.agent { format!("[{} {}]", (i + 1) % 10, x.name) } else { format!(" {} {} ", (i + 1) % 10, x.name) })
                 .collect::<Vec<_>>()
                 .join("  "),
             String::new(),
@@ -3838,7 +3839,7 @@ impl<B: AgentBackend> App<B> {
                 mode("SETUP"),
                 key("Esc"),
                 key("1"),
-                key(&crate::guide::AGENTS.len().to_string()),
+                key(&(crate::guide::AGENTS.len() % 10).to_string()),
                 key("c"),
                 key("n"),
             ),
