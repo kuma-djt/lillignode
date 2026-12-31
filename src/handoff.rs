@@ -697,14 +697,17 @@ pub struct Cards {
 impl Cards {
     pub fn add(&mut self, card: Card) -> Result<(), String> {
         // Cards raised for the person have a small limit of their own, so no
-        // agent can fill the Board and keep hand-offs out.
+        // agent can fill the Board and keep hand-offs out. One that waits
+        // for nobody takes no place, such as a question a rule has answered.
         let for_you = |c: &Card| c.to.trim().eq_ignore_ascii_case("you");
-        if for_you(&card)
+        let waits = card.state.open();
+        if waits
+            && for_you(&card)
             && self.cards.iter().filter(|c| for_you(c) && c.state.open()).count() >= MOST_FOR_YOU
         {
             return Err(format!("{MOST_FOR_YOU} cards for you are already waiting; this one was not added"));
         }
-        if self.waiting() >= MOST_WAITING {
+        if waits && self.waiting() >= MOST_WAITING {
             return Err(format!("{MOST_WAITING} hand-offs are already waiting; this one was not added"));
         }
         self.cards.push(card);

@@ -1180,10 +1180,11 @@ const checks = {
     await until(async () => /could not check/.test(await lines.first().innerText())); got.not = await tick(0).isChecked(); got.quiet = await here.locator(".known .need").count() === 1;
     got.open = await state(); await finished(2, { lines: [{ line: 1, how: "used it", seen: "All 62 times are the same." }] });
     await until(() => tick(0).isChecked()); got.how = await lines.first().locator(".quiet").innerText(); got.left = await state(); await settled(p); await shot(p, "known");
+    const close = here.getByRole("button", { name: "Close The table on a wall" }); await close.click(); got.asks = await close.innerText(); await close.blur(); // every step is done, and it can still be closed
     const small = await open({ width: 390, height: 844 }); await small.locator(".tabs button", { hasText: "Waiting" }).click(); const due = small.locator('li:has-text("It reads well from the door")'); await due.waitFor(); await settled(small); await shot(small, "known-small");
     await due.getByRole("button", { name: "Yes, it is so" }).click(); await due.waitFor({ state: "detached" }); await small.context().close();
     await until(async () => await state() === "finished"); got.over = await state(); await p.context().close();
-    return [!got.not && got.quiet && got.open === "open" && /used it\. All 62 times/.test(got.how) && got.left === "open" && got.over === "finished", JSON.stringify(got)];
+    return [!got.not && got.quiet && got.open === "open" && /used it\. All 62 times/.test(got.how) && got.asks === "Close it as it is?" && got.left === "open" && got.over === "finished", JSON.stringify(got)];
   },
   // Each step to come says who is picked for it and why. The user gives one to another agent and keeps that as a rule,
   // and does one with a tool of their own: its prompt to copy, and its answer, which finishes the step.
