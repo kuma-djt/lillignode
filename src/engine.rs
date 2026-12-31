@@ -1226,36 +1226,9 @@ impl<B: AgentBackend> Engine<B> {
         (!all.is_empty()).then(|| all.join("\n\n"))
     }
 
-    /// The person's first words to a project are its goal, kept in the
-    /// projects record; later words do not change it, its page does.
-    fn note_goal(&mut self, agent: AgentKey, words: &str) {
-        if self.crew.is_none() || !self.person_writes() {
-            return;
-        }
-        let Some(folder) = self.ws.by_key(agent).map(|e| e.saved.folder.clone()) else { return };
-        if self.goal_of(&folder).is_some() {
-            return;
-        }
-        let words = words.trim();
-        let mut goal: String = words.chars().take(crate::projects::GOAL_MAX).collect();
-        if goal.len() < words.len() {
-            // Too long to keep whole: it ends with a whole word.
-            goal.truncate(goal.rfind(char::is_whitespace).unwrap_or(goal.len()));
-        }
-        // A slash command is the agent's own command, not what the project is for.
-        if goal.is_empty() || goal.starts_with('/') {
-            return;
-        }
-        let _ = crate::projects::set_goal(self.state_folder().as_deref(), &folder, &goal);
-        if let Some(crew) = self.crew.as_mut() {
-            crew.goals.insert(folder.clone(), Some(goal.clone()));
-        }
-        self.tell_goal(&folder, Some(agent), &format!("The person set this project's goal: \"{goal}\""));
-    }
-
-    /// Tells a project's agents about its goal, but for the one it came
-    /// from. One not briefed yet hears it in its brief, so not twice.
-    fn tell_goal(&mut self, folder: &std::path::Path, but: Option<AgentKey>, line: &str) {
+    /// Tells a project's agents about its goal. One not briefed yet hears it
+    /// in its brief, so not twice.
+    fn tell_goal(&mut self, folder: &std::path::Path, line: &str) {
         let briefed = |e: &Entry| {
             e.kind() == AgentKind::ClaudeCode
                 || self.crew.as_ref().is_some_and(|c| c.briefed.contains(&e.key().number()))
@@ -1264,7 +1237,7 @@ impl<B: AgentBackend> Engine<B> {
             .ws
             .entries()
             .iter()
-            .filter(|e| e.saved.folder == folder && Some(e.key()) != but && briefed(e))
+            .filter(|e| e.saved.folder == folder && briefed(e))
             .map(|e| e.key().number())
             .collect();
         for other in others {
@@ -1343,7 +1316,7 @@ impl<B: AgentBackend> Engine<B> {
         }
         for (folder, goal, told) in changed {
             if let Some(line) = goal {
-                self.tell_goal(&folder, None, &line);
+                self.tell_goal(&folder, &line);
             }
             let Some(line) = told else { continue };
             // One not looked at since it started gets them as its first message.
@@ -5668,8 +5641,7 @@ impl<B: AgentBackend> Engine<B> {
     ) -> Result<PageTyped, Refused> {
         let text_len = text.chars().count();
         let asked = self.asked_in(agent, &text).chars();
-        let asked: String = asked.filter(|c| !c.is_control() || *c == '\n').collect();
-        let words: String = asked.chars().take(200).collect();
+        let words: String = asked.filter(|c| !c.is_control() || *c == '\n').take(200).collect();
         // A waiting Enter is settled first, before this send touches the
         // box: one whose agent was typed into or started again is dropped
         // now, one that has settled is pressed now. Only what is left joins.
@@ -5739,7 +5711,6 @@ impl<B: AgentBackend> Engine<B> {
             Ok(sent) => sent,
             Err(done) => return done,
         };
-        self.note_goal(agent, &asked);
         if self.person_writes() {
             self.spoke_at.insert(agent, SystemTime::now());
             let folder = self.ws.by_key(agent).map(|e| &e.saved.folder);
@@ -9825,6 +9796,11 @@ mod crew_tests {
         (e, sent, root)
     }
 
+    /// The person writes this project's goal on its page.
+    fn say_goal(root: &std::path::Path, goal: &str) {
+        crate::projects::describe(root, &root.join("work"), "", "", Some(goal)).unwrap();
+    }
+
     /// Switch now, for a kind that cannot take a model while it runs: the
     /// agent is stopped and started again on the new model, continuing its
     /// conversation where its row says it can, and the words say which.
@@ -10184,17 +10160,15 @@ mod crew_tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
-    /// The crew's file names the project's goal (the person's first
-    /// words to it), each agent's project, and each helper's parent.
+    /// The crew's file names the project's goal, each agent's project, and
+    /// each helper's parent.
     #[test]
     fn the_crew_file_names_the_goal_the_project_and_each_helpers_parent() {
         let (mut e, _, root) = crew_of(&["a", "b"], Some(Bounds::default()));
         e.use_connector(root.clone(), std::path::PathBuf::from("lillignode"));
         let b = key_of(&e, "b");
         e.mark_helper(b, "a");
-        let a = key_of(&e, "a");
-        let _ = e.type_from_page(a, "Build a recipe tracker with tags".into(), vec![], false).unwrap();
-        let _ = e.type_from_page(a, "Now add search".into(), vec![], false).unwrap();
+        say_goal(&root, "Build a recipe tracker with tags");
         e.write_crew(Instant::now());
         let crew: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(root.join(crate::connector::CREW_FILE)).unwrap())
@@ -10202,11 +10176,7 @@ mod crew_tests {
         assert_eq!(crew["crew_talk"], true, "{crew}");
         let project = &crew["agents"][0]["project"];
         assert_eq!(project.as_str(), Some(work(&root).as_str()), "{crew}");
-        assert_eq!(
-            crew["goals"][work(&root)],
-            "Build a recipe tracker with tags",
-            "the first words only: {crew}"
-        );
+        assert_eq!(crew["goals"][work(&root)], "Build a recipe tracker with tags", "{crew}");
         assert_eq!(crew["agents"][1]["helper_of"], "a", "{crew}");
         let _ = std::fs::remove_dir_all(root);
     }
@@ -10216,8 +10186,7 @@ mod crew_tests {
     fn with_crew_talk_off_the_crew_file_is_as_before() {
         let (mut e, _, root) = crew_of(&["a"], None);
         e.use_connector(root.clone(), std::path::PathBuf::from("lillignode"));
-        let a = key_of(&e, "a");
-        let _ = e.type_from_page(a, "Build a recipe tracker".into(), vec![], false).unwrap();
+        say_goal(&root, "Build a recipe tracker");
         e.write_crew(Instant::now());
         let text = std::fs::read_to_string(root.join(crate::connector::CREW_FILE)).unwrap();
         for word in ["crew_talk", "goals", "project", "helper_of"] {
@@ -10291,8 +10260,7 @@ mod crew_tests {
         e.start_new("cc", Vec::new(), AgentKind::ClaudeCode, root.join("work")).unwrap();
         e.ws.handle(AgentEvent::Output(AgentId(3), b"\x1b]7501;state=idle\x1b\\".to_vec()));
         e.ws.give_seat_key("Claude Code", "key-Claude Code");
-        let a = key_of(&e, "a");
-        let _ = e.type_from_page(a, "Build a recipe tracker.".into(), vec![], false).unwrap();
+        say_goal(&root, "Build a recipe tracker.");
         propose(&mut e, &root, "a", "b", "Do: write the parser", 0).unwrap();
         let later = SystemTime::now() + Duration::from_secs(60);
         e.tend_handoffs(later, Instant::now() + Duration::from_secs(60));
@@ -10314,21 +10282,19 @@ mod crew_tests {
         let to_cc = typed_to(&sent, 3).join("\n");
         assert!(to_cc.contains("[From a (work), through Lillignode] Do: review the parser"), "{to_cc}");
         assert!(!to_cc.contains("told once"), "Claude Code was briefed at start: {to_cc}");
-        // The goal, held for it as information, went first with that message, once.
-        assert_eq!(to_cc.matches("The person set this project's goal").count(), 1, "{to_cc}");
         let _ = std::fs::remove_dir_all(root);
     }
 
-    /// A slash command typed to an agent (as About's buttons do) is
-    /// the agent's own command, never the project's goal.
+    /// What the person asks of an agent is a request, not what the project is
+    /// for. The first one was once told to every agent as the goal.
     #[test]
-    fn a_slash_command_is_never_taken_as_the_goal() {
-        let (mut e, _, root) = crew_of(&["a"], Some(Bounds::default()));
-        let a = key_of(&e, "a");
-        let _ = e.type_from_page(a, "/hooks".into(), vec![], false).unwrap();
-        let _ = e.type_from_page(a, "Build a recipe tracker".into(), vec![], false).unwrap();
-        let folder = root.join("work");
-        assert_eq!(e.goal_of(&folder).as_deref(), Some("Build a recipe tracker"));
+    fn a_first_request_is_not_the_projects_goal() {
+        let (mut e, sent, root) = crew_of(&["a", "b"], Some(Bounds::default()));
+        let _ = e.type_from_page(key_of(&e, "a"), "Fix one typo".into(), vec![], false).unwrap();
+        propose(&mut e, &root, "a", "b", "Do: write the parser", 0).unwrap();
+        assert_eq!(e.goal_of(&root.join("work")), None);
+        let to_b = typed_to(&sent, 2).join("\n");
+        assert!(to_b.contains("has not said the project's goal") && !to_b.contains("Fix one typo"), "{to_b}");
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -10357,37 +10323,12 @@ mod crew_tests {
         }
     }
 
-    /// An agent started before the person's first words to its project
-    /// is told the goal in one line once those words set it: held, and
-    /// typed when the person opens it. One not briefed yet hears it in its
-    /// brief instead, so it is not told twice.
-    #[test]
-    fn an_agent_started_before_the_goal_is_told_it_when_it_is_set() {
-        let (mut e, sent, root) = crew_of(&["a", "b"], Some(Bounds::default()));
-        e.start_new("cc", Vec::new(), AgentKind::ClaudeCode, root.join("work")).unwrap();
-        e.ws.handle(AgentEvent::Output(AgentId(3), b"\x1b]7501;state=idle\x1b\\".to_vec()));
-        let a = key_of(&e, "a");
-        let _ = e.type_from_page(a, "Build a recipe tracker".into(), vec![], false).unwrap();
-        let _ = e.type_from_page(a, "Now add search".into(), vec![], false).unwrap();
-        e.tend_notes(Instant::now());
-        e.tend_notes(Instant::now());
-        assert!(typed_to(&sent, 3).is_empty(), "held, not typed on its own");
-        let cc = e.ws.entries().iter().find(|x| x.kind() == AgentKind::ClaudeCode).map(Entry::key).unwrap();
-        let _ = e.type_from_page(cc, "Hello".into(), vec![], false).unwrap();
-        e.tend_notes(Instant::now());
-        let to_cc = typed_to(&sent, 3).join("\n");
-        assert_eq!(to_cc.matches("Build a recipe tracker").count(), 1, "{to_cc}");
-        assert!(!to_cc.contains("Now add search"), "{to_cc}");
-        assert!(typed_to(&sent, 2).is_empty(), "b hears it in its brief");
-        let _ = std::fs::remove_dir_all(root);
-    }
-
-    /// A helper is told what it is for before anyone says what the project is
-    /// for. Its instructions were once taken as the project's goal.
+    /// A helper is told what it is for before anyone asks it for something.
+    /// Its instructions were once shown as the plan's goal.
     #[test]
     fn standing_instructions_are_not_the_goal() {
         let (mut e, _, root) = crew_of(&["a", "b"], Some(Bounds::default()));
-        let (a, b, work) = (key_of(&e, "a"), key_of(&e, "b"), root.join("work"));
+        let (a, b) = (key_of(&e, "a"), key_of(&e, "b"));
         let told = "Look facts up.\t".repeat(20).trim().to_string();
         for (agent, id) in [(a, 1), (b, 2)] {
             e.instructed.retain(|t| t.0 != agent);
@@ -10396,13 +10337,9 @@ mod crew_tests {
             e.instructed.push((agent, AgentId(id), Some(told.clone())));
         }
         let _ = e.type_from_page(b, told.clone(), vec![], false).unwrap();
-        assert_eq!(e.goal_of(&work), None);
         assert!(!e.sent_from_page.contains_key(&b), "the plan would show it as the goal");
-        // Longer than a goal may be: it is kept to its last whole word there.
-        let asked = "Build a recipe tracker ".repeat(40);
-        let _ = e.type_from_page(a, format!("{told}\n\n{asked}"), vec![], true).unwrap();
-        let goal = e.goal_of(&work).unwrap();
-        assert!(goal.len() > 550 && asked.starts_with(&format!("{goal} ")), "{goal}");
+        let _ = e.type_from_page(a, format!("{told}\n\nBuild a recipe tracker"), vec![], true).unwrap();
+        assert_eq!(e.sent_from_page[&a][0].0, "Build a recipe tracker");
         let _ = std::fs::remove_dir_all(root);
     }
 
@@ -10419,7 +10356,6 @@ mod crew_tests {
         let cc = e.ws.entries()[1].key();
         let _ = e.type_from_page(cc, "Hi there".into(), vec![], false).unwrap();
         e.settle();
-        assert_eq!(e.goal_of(&work).as_deref(), Some("Hi there"));
         let describe = |goal, told| {
             std::thread::sleep(std::time::Duration::from_millis(20)); // a file's time has its own steps
             crate::projects::describe(&root, &work, "", told, goal).unwrap();
@@ -11574,7 +11510,7 @@ mod crew_tests {
         e.toggle_lead(codex);
         let plan = calls(&mut e, &root, "codex (work)", "read_plan", serde_json::json!({}));
         for want in [
-            "Goal (the end intent): Hello",
+            "Goal (the end intent): not said yet",
             "Open job 1 \"The till\":",
             "1. Find it, open",
             "2. Fix it, open",
@@ -11693,7 +11629,7 @@ mod crew_tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
-    /// What a mod sends is not the person's word: it is never the project's goal, starts no new plan and lets no
+    /// What a mod sends is not the person's word: it is never the plan's goal, starts no new plan and lets no
     /// crew talk go on for longer.
     #[test]
     fn a_mods_words_do_not_count_as_the_person_there() {
@@ -11709,10 +11645,9 @@ mod crew_tests {
         e.by_mod = true;
         let _ = e.type_from_page(a, "Make a widget".into(), vec![], false).unwrap();
         e.by_mod = false;
-        assert!(e.goal_of(&folder).is_none() && !e.spoke_at.contains_key(&a) && limit(&e) == was);
+        assert!(!e.spoke_at.contains_key(&a) && limit(&e) == was);
         assert!(!e.sent_from_page.contains_key(&a), "the plan would show it as the goal");
         let _ = e.type_from_page(a, "Build the shop".into(), vec![], false).unwrap();
-        assert_eq!(e.goal_of(&folder).as_deref(), Some("Build the shop"));
         assert!(e.spoke_at.contains_key(&a) && limit(&e) == was + 1);
         assert_eq!(e.sent_from_page[&a].len(), 1);
         let _ = std::fs::remove_dir_all(root);
