@@ -1349,7 +1349,9 @@ fn answer(stream: &TcpStream, serving: &Serving) -> std::io::Result<()> {
         }
         if let (Some(token), Some("mod"), Some(mods), Some(_)) = (token, rest, &serving.mods, &serving.typing)
         {
-            return take_mod(stream, &request.body, mods, &open_folders(serving), token);
+            // A phone reads the page at an address of its own (`phone_door.rs`).
+            let from_phone = request.seen_at.starts_with("https://");
+            return take_mod(stream, &request.body, mods, &open_folders(serving), from_phone, token);
         }
         if let (Some(token), Some("tabs"), true, Some(folder)) = (token, rest, serving.hub, &serving.folder) {
             return take_tabs(stream, &request.body, folder, token);
@@ -2120,14 +2122,16 @@ fn take_mod(
     body: &[u8],
     mods: &crate::mods::Mods,
     open: &[PathBuf],
+    from_phone: bool,
     token: &str,
 ) -> std::io::Result<()> {
-    let Ok(ask) = serde_json::from_slice::<Value>(body) else {
+    let Ok(mut ask) = serde_json::from_slice::<Value>(body) else {
         return refuse(stream, "400 Bad Request", "The request could not be read.");
     };
     if !same(ask["token"].as_str().unwrap_or(""), token) {
         return refuse(stream, "403 Forbidden", STALE);
     }
+    ask["from_phone"] = from_phone.into();
     send(stream, "200 OK", "application/json", &mods.act(&ask, open).to_string())
 }
 
@@ -4207,7 +4211,7 @@ mod tests {
         std::fs::write(project.join("previews").join("a.html"), "<h1>Hello</h1>").unwrap();
         std::fs::write(viewer.join("mod.json"), r#"{"name":"Viewer","shows":"previews"}"#).unwrap();
         std::fs::write(viewer.join("mod.js"), "1").unwrap();
-        let mods = Arc::new(crate::mods::Mods::new(&folder, new_word));
+        let mods = Arc::new(crate::mods::Mods::new(&folder, new_word, |_| Ok(())));
         let turn = |action: &str| {
             let check = mods.list()["mods"][0]["check"].clone();
             mods.act(&json!({ "action": action, "id": "viewer", "check": check }), &[])["outcome"].clone()

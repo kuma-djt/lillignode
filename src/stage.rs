@@ -123,7 +123,7 @@ pub fn own_folder(project: &Path, name: &str) -> Option<PathBuf> {
 }
 
 /// The plain file at `names` in `folder`, with no link on the way to it.
-fn own_file(folder: &Path, names: &[String]) -> Option<PathBuf> {
+pub fn own_file(folder: &Path, names: &[String]) -> Option<PathBuf> {
     let mut at = folder.to_path_buf();
     for (i, name) in names.iter().enumerate() {
         at.push(name);

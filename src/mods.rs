@@ -47,8 +47,9 @@ const MOST_PROJECTS: usize = 200;
 const SHELF: &str = "https://raw.githubusercontent.com/kuma-djt/lillignode-mods/main/";
 
 /// Everything a mod may want, by the names `mod.json` uses.
-const READS: &[&str] = &["agents", "cards", "plan"];
-const ASKS: &[&str] = &["open", "draft", "send", "answer", "keep", "pane", "helper", "download", "bring"];
+const READS: &[&str] = &["agents", "cards", "plan", "documents"];
+const ASKS: &[&str] =
+    &["open", "draft", "send", "answer", "keep", "pane", "helper", "download", "bring", "obsidian"];
 
 /// What the browser may do with a mod's frame: run what is written in it,
 /// and nothing else. `sandbox` gives it no address of its own, so it is a
@@ -283,6 +284,7 @@ pub struct Mods {
     repositories: String,
     feeds: crate::feeds::Feeds,
     stages: crate::stage::Stages,
+    obsidian: crate::vault::Obsidian,
     /// One change to the record at a time.
     changing: Mutex<()>,
 }
@@ -377,7 +379,8 @@ fn allowed(on: &[(String, Agreed)], verb: &str) -> Vec<String> {
 
 impl Mods {
     /// The mods kept under `folder`. `new_word` gives a word nobody has been told, a new one each time.
-    pub fn new(folder: &Path, new_word: fn() -> String) -> Self {
+    /// `open` hands one of Obsidian's addresses to the system.
+    pub fn new(folder: &Path, new_word: fn() -> String, open: fn(&str) -> Result<(), String>) -> Self {
         // Only a copy of the shelf on this machine may stand in for it: the checks have one.
         let stand_in =
             std::env::var("LILLIGNODE_MOD_SHELF").ok().filter(|at| at.starts_with("http://127.0.0.1:"));
@@ -390,6 +393,7 @@ impl Mods {
             repositories: theirs.unwrap_or_else(|| crate::found::FROM.to_string()),
             feeds: crate::feeds::Feeds::new(folder),
             stages: crate::stage::Stages::new(new_word),
+            obsidian: crate::vault::Obsidian::here(open),
             changing: Mutex::new(()),
         }
     }
@@ -500,11 +504,19 @@ impl Mods {
     }
 
     /// The feeds the mods that are on were allowed, in `kept` what each of them
-    /// keeps, and in `shown` the pages they may show from `projects`.
+    /// keeps, and in `shown` the pages they may show from `projects`. For those
+    /// that may, `documents` has each project's notes, and `obsidian` what it is to Obsidian.
     pub fn feeds(&self, projects: &[PathBuf]) -> Value {
         let on = self.on();
         let mut read = self.feeds.read(&allowed(&on, "feed "));
         read["shown"] = self.stages.open(projects, &allowed(&on, "show "));
+        let of_each = |want: &str, about: &dyn Fn(&Path) -> Value| {
+            let may = on.iter().any(|(_, agreed)| agreed.may(want));
+            let all = projects.iter().filter(|_| may).map(|p| (p.display().to_string(), about(p)));
+            Value::Object(all.collect())
+        };
+        read["documents"] = of_each("read documents", &crate::vault::documents);
+        read["obsidian"] = of_each("ask obsidian", &|project| self.obsidian.about(project));
         let keeps = on.iter().filter(|(_, agreed)| agreed.may_keep());
         read["kept"] = keeps
             .map(|(id, _)| {
@@ -573,6 +585,12 @@ impl Mods {
         Ok(json!({ "words": "" }))
     }
 
+    /// Whether the mod `id` is on and allowed `what`, in a `project` that is one of `open`.
+    fn may_in(&self, id: &str, what: &str, project: &Path, open: &[PathBuf]) -> bool {
+        self.on().iter().any(|(on, agreed)| on == id && agreed.may(what))
+            && open.iter().any(|folder| folder == project)
+    }
+
     /// Copies a repository into a project that the mod is in, as the person
     /// was asked on the page. `found.rs` says what the copy is.
     fn bring(
@@ -583,12 +601,27 @@ impl Mods {
         commit: &str,
         open: &[PathBuf],
     ) -> Result<Value, String> {
-        let may = self.on().iter().any(|(on, agreed)| on == id && agreed.may("ask bring"));
         let project = Path::new(project);
-        if !may || !open.iter().any(|folder| folder == project) {
+        if !self.may_in(id, "ask bring", project, open) {
             return Err("It is not allowed to bring anything into this project. Nothing was changed.".into());
         }
         crate::found::bring(project, &self.repositories, repo, commit)
+    }
+
+    /// Opens a project that the mod is in, or a note there, in the person's
+    /// own Obsidian, or shows Obsidian's `vaults`. `vault.rs` says what that is.
+    fn obsidian(&self, id: &str, ask: &Value, open: &[PathBuf]) -> Result<Value, String> {
+        if ask["from_phone"] == true {
+            return Err("Obsidian opens on the computer Lillignode runs on, so press this there.".into());
+        }
+        let project = Path::new(ask["project"].as_str().unwrap_or(""));
+        if !self.may_in(id, "ask obsidian", project, open) {
+            return Err("It is not allowed to open this project in Obsidian. Nothing was opened.".into());
+        }
+        if ask["vaults"] == true {
+            return self.obsidian.show_vaults();
+        }
+        self.obsidian.open(project, ask["file"].as_str().unwrap_or(""))
     }
 
     /// Whether `word` is one that a project's pages are read under.
@@ -652,6 +685,7 @@ impl Mods {
             "choose" => self.choose(id, said("setting"), said("option")),
             "store" => self.store(id, said("project"), ask["n"].as_u64().unwrap_or(0), &ask["value"]),
             "bring" => self.bring(id, said("project"), said("repo"), said("commit"), open),
+            "obsidian" => self.obsidian(id, ask, open),
             "make" => self.make(id),
             "keep" => self.keep(id),
             "remove" => self.remove(id),
@@ -909,7 +943,10 @@ mod tests {
         let folder = std::env::temp_dir().join(format!("lillignode-mods-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         std::fs::create_dir_all(&folder).unwrap();
-        (folder.clone(), Mods::new(&folder, || "boxword".into()))
+        (
+            folder.clone(),
+            Mods::new(&folder, || "boxword".into(), |_| Err("nothing is opened in a test".into())),
+        )
     }
 
     fn one(mods: &Mods, id: &str) -> Value {
@@ -1130,6 +1167,47 @@ mod tests {
         assert!(!turned_away(r#""bring""#, here));
         assert!(turned_away(r#""bring""#, &[]), "its last agent is closed");
         assert!(turned_away("", here), "the mod may not");
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn obsidian_is_opened_only_on_a_project_with_an_agent_open_and_by_a_mod_that_may() {
+        let (folder, mut mods) = mods("obsidian");
+        let (at, project, theirs) = (folder.join("mods/vault"), folder.join("shop"), folder.join("theirs"));
+        for made in [&at, &project, &theirs] {
+            std::fs::create_dir_all(made).unwrap();
+        }
+        mods.obsidian = crate::vault::Obsidian::standing_in(theirs.clone());
+        std::fs::write(
+            theirs.join("obsidian.json"),
+            json!({ "vaults": { "a": { "path": project } } }).to_string(),
+        )
+        .unwrap();
+        std::fs::write(project.join("a.md"), "").unwrap();
+        std::fs::write(at.join("mod.js"), "").unwrap();
+        let wants = |text: &str| {
+            std::fs::write(at.join("mod.json"), format!(r#"{{"name":"V",{text}}}"#)).unwrap();
+            act(&mods, "on", "vault", &json!(read_mod(&at).check));
+        };
+        let here = std::slice::from_ref(&project);
+        let ask = |more: Value, open: &[PathBuf]| {
+            let mut ask = json!({ "action": "obsidian", "id": "vault", "project": project, "file": "a.md" });
+            ask.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+            mods.act(&ask, open)["outcome"].clone()
+        };
+        let told = |of: &str| mods.feeds(here)[of].as_object().unwrap().len();
+        wants(r#""reads":["agents"]"#);
+        assert_eq!((ask(json!({}), here), told("documents"), told("obsidian")), (json!("refused"), 0, 0));
+        wants(r#""reads":["documents"]"#);
+        assert_eq!((told("documents"), told("obsidian")), (1, 0));
+        wants(r#""asks":["obsidian"]"#);
+        assert_eq!((told("documents"), told("obsidian")), (0, 1));
+        assert_eq!(ask(json!({}), &[]), "refused", "its last agent is closed");
+        assert_eq!(ask(json!({ "from_phone": true }), here), "refused");
+        assert_eq!(ask(json!({ "from_phone": true, "vaults": true }), here), "refused");
+        assert!(!theirs.join("opened.txt").exists());
+        assert_eq!(ask(json!({}), here), "sent");
+        assert_eq!(std::fs::read_to_string(theirs.join("opened.txt")).unwrap().lines().count(), 1);
         std::fs::remove_dir_all(folder).unwrap();
     }
 

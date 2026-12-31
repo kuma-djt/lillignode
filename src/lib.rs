@@ -52,6 +52,7 @@ pub mod supervisor;
 pub mod teams;
 pub mod terminal;
 pub mod ui;
+pub mod vault;
 pub mod view;
 pub mod workspace;
 

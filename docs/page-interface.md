@@ -353,6 +353,17 @@ These are in `shown`: the pages that the mods that are on may show, as `{folder:
 
 With them comes `kept`: for each mod that is on and was allowed to keep something, by its `id`, `{"of": {folder: {"n", "value"}}}`, or `{"problem"}` when it could not be read.
 
+<!-- names: keys src/vault.rs fn documents + keys src/vault.rs fn about -->
+
+| Notes field | What it is |
+| --- | --- |
+| `files`, `path`, `changed` | each Markdown file of a project, the one changed last first: its path in the project, and when it was changed, in milliseconds |
+| `problem` | that some files were left out |
+| `knows` | whether Obsidian opens the folder: `yes`, `not-yet`, `no-obsidian` where it was not found, or `unsure` where its list could not be read |
+| `plugins` | whether the folder brings plugins for Obsidian |
+
+The first two rows are in `documents` and the last two in `obsidian`, each by the folder of an open agent, while a mod that is on was allowed them.
+
 <!-- names: words src/mods.rs fn act -->
 
 | `mod` action | What it is |
@@ -365,6 +376,7 @@ With them comes `kept`: for each mod that is on and was allowed to keep somethin
 | `problem` | write `words` beside a draft, for the agent that writes it |
 | `shelf`, `get` | read the list of mods to get, and get the mod `id` |
 | `bring` | copy one fixed version of a public repository (`repo`, `commit`) into the `project`, once the person has said yes |
+| `obsidian` | open the `project`, or the note at `file` in it, in the person's Obsidian, or with `vaults` show Obsidian's list of them. Where there is something to do first, nothing is opened, and `needs` says `add` or `get`, with the `folder` |
 
 <!-- names: keys src/agent_settings.rs fn about -->
 
