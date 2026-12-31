@@ -3527,12 +3527,13 @@ await test("nostart: a card that asks for agents offers only Not now where the p
   const seen = {};
   for (const no_start of [false, true]) {
     await patched({ no_start, handoffs: { cards: [card] } });
+    await openProj(keyOf("w1"));
     seen[no_start] = await ev(`(() => { document.body.classList.remove('view-agent'); document.body.classList.add('view-board');
       const c = document.querySelector('#board .card[data-id="h-start"]');
       return c && { acts: [...c.querySelectorAll('.acts button')].map((b) => b.textContent), why: (c.querySelector('.bad') || {}).textContent || '' }; })()`);
   }
   await patched({});
-  const good = seen[false] && seen[false].acts.join() === "Add all 2 to crew,Add 1 now,Not now" && !seen[false].why
+  const good = !!seen[false] && seen[false].acts.join() === "Add all 2 to crew,Add 1 now,Not now" && !seen[false].why
     && seen[true] && seen[true].acts.join() === "Not now" && /page_can_start/.test(seen[true].why);
   return [good, JSON.stringify(seen)];
 });
