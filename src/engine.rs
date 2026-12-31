@@ -4389,7 +4389,13 @@ impl<B: AgentBackend> Engine<B> {
                 kept.moved_at = Some(at);
                 kept.files.extend(done.moved.iter().filter(|f| !draft.files.contains(f)).cloned());
                 // What was checked before the project held both is checked again.
-                let combined = !since.is_empty() || !done.joined.is_empty() || !draft.clash.is_empty();
+                let combined = !since.is_empty()
+                    || !done.joined.is_empty()
+                    || !done.elsewhere.is_empty()
+                    || !draft.clash.is_empty();
+                if let Some(look) = job.look.as_mut().filter(|_| !done.moved.is_empty()) {
+                    look.unsee_all();
+                }
                 if combined {
                     for (i, line) in job.lines.iter_mut().enumerate().filter(|(_, l)| !l.yours) {
                         line.check = None;
@@ -4404,6 +4410,12 @@ impl<B: AgentBackend> Engine<B> {
                     said.push_str(&format!(
                         " {} had changed there too, and holds both changes now: read it.",
                         some(&done.joined)
+                    ));
+                }
+                if !done.elsewhere.is_empty() {
+                    said.push_str(&format!(
+                        " Changed in the project meanwhile, and not by this draft: {}.",
+                        some(&done.elsewhere)
                     ));
                 }
                 if !done.gone.is_empty() {
@@ -11572,6 +11584,50 @@ mod crew_tests {
         e.rename(codex, "captain").unwrap();
         let plan = calls(&mut e, &root, "codex (work)", "read_plan", serde_json::json!({}));
         assert!(plan.contains("3. Test it, open"), "{plan}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_draft_moved_in_after_a_look_is_looked_at_too() {
+        use crate::second_look::{far, Far};
+        let (mut e, _sent, root) = pair();
+        let work = root.join("work");
+        for file in ["report.txt", "rates.txt"] {
+            std::fs::write(work.join(file), "5\n").unwrap();
+        }
+        reports(&mut e, 2, "idle");
+        big_job(&mut e, &root);
+        let passes = |e: &mut Engine<Fake>| {
+            calls(e, &root, "codex (work)", "second_look", serde_json::json!({ "job": 1, "faults": [] }))
+        };
+        let draft = |e: &mut Engine<Fake>, n: usize| {
+            let files = serde_json::json!({ "files": ["report.txt", "rates.txt"], "job": 1 });
+            calls(e, &root, "claude (work)", "open_draft", files);
+            std::fs::write(work.join(format!(".lillignode/drafts/{n}/report.txt")), format!("now {n}\n"))
+                .unwrap();
+        };
+        let hand_in = |e: &mut Engine<Fake>, n: usize| {
+            let said = calls(e, &root, "claude (work)", "hand_in_draft", serde_json::json!({ "draft": n }));
+            look(e);
+            said
+        };
+        passes(&mut e);
+        assert_eq!(far(&e.plans[0]), Far::Passed);
+        draft(&mut e, 1);
+        hand_in(&mut e, 1);
+        assert_eq!(far(&e.plans[0]), Far::With, "what it passed is not what is there now");
+        // One that comes in while it looks is not in what it answers about.
+        draft(&mut e, 2);
+        std::fs::write(work.join("rates.txt"), "6\n").unwrap();
+        assert!(e.plans[0].lines[0].holds());
+        let said = hand_in(&mut e, 2);
+        assert!(said.contains("not by this draft: rates.txt"), "{said}");
+        assert!(!e.plans[0].lines[0].holds(), "it was checked with the rates there were");
+        passes(&mut e);
+        look(&mut e);
+        assert_eq!(far(&e.plans[0]), Far::With);
+        passes(&mut e);
+        assert_eq!(far(&e.plans[0]), Far::Passed);
         let _ = std::fs::remove_dir_all(root);
     }
 

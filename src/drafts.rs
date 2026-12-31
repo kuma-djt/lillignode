@@ -374,6 +374,8 @@ pub struct In {
     pub moved: Vec<String>,
     /// Those of them that had changed in the project too, both changes now in.
     pub joined: Vec<String>,
+    /// Those the draft holds as they were, which have changed in the project.
+    pub elsewhere: Vec<String>,
     /// Those it was opened with and no longer holds: left as they are.
     pub gone: Vec<String>,
 }
@@ -413,7 +415,13 @@ pub fn hand_in(folder: &Path, state: &Path, draft: &Draft) -> Result<In, Not> {
             }
             continue;
         };
-        if Some(&now) == was.as_ref() || Some(&now) == here.as_ref() {
+        if Some(&now) == was.as_ref() {
+            if here != was {
+                done.elsewhere.push(file);
+            }
+            continue;
+        }
+        if Some(&now) == here.as_ref() {
             continue;
         }
         if here == was {
@@ -685,6 +693,22 @@ mod tests {
         here.write(&a, "new.csv", "mine\n");
         assert_eq!(here.hand_in(&a), Err(Not::Clash(vec!["prices.csv".into(), "new.csv".into()])));
         assert_eq!(here.holds("new.csv"), "somebody made it first\n");
+    }
+
+    #[test]
+    fn a_file_the_draft_left_alone_that_changed_in_the_project_is_named() {
+        let here = Here::new(false);
+        here.has("sums.txt", "as it was\n");
+        here.has("rates.txt", "3\n");
+        let a = here.draft(1, &["sums.txt", "rates.txt"]);
+        here.write(&a, "sums.txt", "changed\n");
+        here.has("rates.txt", "4\n");
+        let done = here.hand_in(&a).unwrap();
+        assert_eq!(
+            (done.moved, done.elsewhere),
+            (vec!["sums.txt".to_string()], vec!["rates.txt".to_string()])
+        );
+        assert_eq!(here.holds("rates.txt"), "4\n");
     }
 
     #[test]

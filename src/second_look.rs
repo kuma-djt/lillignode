@@ -92,6 +92,12 @@ impl Look {
         new
     }
 
+    /// What the job made has changed since: a look that found nothing in what
+    /// was there before, or has not answered yet, has seen none of it.
+    pub fn unsee_all(&mut self) {
+        self.rounds.iter_mut().filter(|r| !r.faulty()).for_each(|r| r.steps.clear());
+    }
+
     /// A step is done anew: what any look saw of it is not what is there now.
     pub fn unsee(&mut self, step: &str) {
         self.rounds.iter_mut().for_each(|r| r.steps.retain(|s| s != step));

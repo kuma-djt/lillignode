@@ -1266,5 +1266,21 @@
     "with": "if told && self",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib a_changed_setting_is_told_to_the_lead_and_to_no_other"
+  },
+  {
+    "proves": "a draft moved in after a look is looked at too",
+    "file": "src/engine.rs",
+    "find": "job.look.as_mut().filter(|_| !done.moved.is_empty())",
+    "with": "job.look.as_mut().filter(|_| false)",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_draft_moved_in_after_a_look_is_looked_at_too"
+  },
+  {
+    "proves": "a file a draft left alone that changed in the project has what was checked checked again",
+    "file": "src/engine.rs",
+    "find": "                    || !done.elsewhere.is_empty()\n",
+    "with": "",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_draft_moved_in_after_a_look_is_looked_at_too"
   }
 ]
