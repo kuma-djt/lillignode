@@ -1024,8 +1024,12 @@ impl<B: AgentBackend> Workspace<B> {
                 _ => Ok(()),
             };
             if let Err(why) = given {
-                self.kit_problems
-                    .push((seat, format!("{why}, so it does not ask before it deletes or pushes either")));
+                self.kit_problems.push((
+                    seat,
+                    format!(
+                        "{why}, so it does not ask before it deletes, pushes, publishes or deploys either"
+                    ),
+                ));
             }
         }
         let Some(supervisor) = self.supervisor.clone().filter(|_| kind_of(saved) == AgentKind::ClaudeCode)
@@ -3608,7 +3612,9 @@ mod tests {
             let mut ws = Workspace::new(Fake::default(), SIZE);
             ws.keep_add_ons_in(dir.join("a-file"));
             ws.restore(saved(vec![agent(program, "web")], Some(0)));
-            assert!(ws.kit_problems[0].1.contains("does not ask before it deletes or pushes"));
+            assert!(ws.kit_problems[0]
+                .1
+                .contains("does not ask before it deletes, pushes, publishes or deploys"));
         }
         let _ = std::fs::remove_dir_all(dir);
     }

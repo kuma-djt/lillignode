@@ -80,7 +80,7 @@ export const Project = memo(({ path, agents, bots, openBot, newBot, talk, source
         </section>
         <section>
           {talk && <><h2>Goal</h2>
-            <Words value={goal} data-saved={was.goal} maxLength={MOST_GOAL} disabled={!can} aria-label="Goal" placeholder="What this project is for. Left empty, your next message says it" onChange={(e) => write({ goal: e.target.value })} /></>}
+            <Words value={goal} data-saved={was.goal} maxLength={MOST_GOAL} disabled={!can} aria-label="Goal" placeholder="What this project is for" onChange={(e) => write({ goal: e.target.value })} /></>}
           {talk && now && now.care && <label className="team">How thorough
             <select value={now.care} disabled={!can} onChange={(e) => source.care(path, e.target.value).then((heard) => { setSaid(heard.outcome === "sent" ? "" : heard.words); return read(); })}>
               {CARE.map(([care, says]) => <option key={care} value={care}>{says}</option>)}

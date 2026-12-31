@@ -1294,7 +1294,7 @@ fn cmd_misreads(path: &str) -> bool {
 }
 
 /// Writes the add-on a Pi is started with into the kit folder, and says how
-/// to start it. The add-on has Pi ask before it deletes or pushes, and holds
+/// to start it. The add-on has Pi ask before it deletes, pushes, publishes or deploys, and holds
 /// the connector where there is one.
 pub fn pi_add_on(
     command: &str,
@@ -1330,7 +1330,7 @@ pub fn opencode_figures(kit: &Path, seat: &str) -> PathBuf {
 /// Writes the add-on every OpenCode is started with into the kit folder, and
 /// says what else to start it with: settings for this run, added to any the
 /// person gives by the same variable (`theirs`). The add-on has OpenCode ask
-/// before it deletes or pushes, and keeps the seat's figures. The settings
+/// before it deletes, pushes, publishes or deploys, and keeps the seat's figures. The settings
 /// name the connector too, where there is one.
 pub fn opencode_add_on(
     saved: &crate::state::SavedAgent,

@@ -73,8 +73,7 @@ pub struct Known {
     pub folder: PathBuf,
     /// When an agent was last started there, in milliseconds since 1970.
     pub used_at: u64,
-    /// The project's goal: what the person wrote on its page or, until then,
-    /// their first words to it while crew talk is on (see `set_goal`).
+    /// The project's goal, as the person wrote it on its page.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub goal: Option<String>,
     /// What the person calls it, where that is not its folder's name.
@@ -192,14 +191,6 @@ pub fn goal(state: Option<&Path>, folder: &Path) -> Option<String> {
     read(state).into_iter().find(|k| same(&k.folder, folder)).and_then(|k| k.goal)
 }
 
-/// Keeps the person's first words to a project as its goal. A goal already
-/// kept is not changed: that is for its page (`describe`).
-pub fn set_goal(state: Option<&Path>, folder: &Path, goal: &str) -> Result<(), String> {
-    change(state, folder, |k| {
-        k.goal.get_or_insert_with(|| goal.to_string());
-    })
-}
-
 /// What the person told every agent in a project, as the record keeps it.
 pub fn instructions(state: Option<&Path>, folder: &Path) -> Option<String> {
     read(state).into_iter().find(|k| same(&k.folder, folder)).and_then(|k| k.instructions)
@@ -207,7 +198,7 @@ pub fn instructions(state: Option<&Path>, folder: &Path) -> Option<String> {
 
 /// Keeps a project's name, its instructions and, where one is given, its
 /// goal. An empty one is taken away: the project goes by its folder's name,
-/// its agents are told nothing, or the person's next words become the goal.
+/// its agents are told nothing, or that no goal is said yet.
 pub fn describe(
     state: &Path,
     folder: &Path,
@@ -466,7 +457,7 @@ mod tests {
         let dir = tmp("unreadable");
         let old = r#"{ "projects": [{ "folder": 5 }] }"#;
         std::fs::write(dir.join(FILE), old).unwrap();
-        set_goal(Some(&dir), Path::new("shop"), "Sell shoes").unwrap();
+        describe(&dir, Path::new("shop"), "", "", Some("Sell shoes")).unwrap();
         assert_eq!(goal(Some(&dir), Path::new("shop")).as_deref(), Some("Sell shoes"));
         assert_eq!(std::fs::read_to_string(dir.join(format!("{FILE}.unreadable"))).unwrap(), old);
         let _ = std::fs::remove_dir_all(dir);
@@ -525,8 +516,8 @@ mod tests {
     #[test]
     fn a_projects_name_and_instructions_stay_when_agents_start_there_again() {
         let (dir, shop) = (tmp("words"), Path::new("/w/shop"));
-        describe(&dir, shop, " The shop ", "Use British spelling.\r\nKeep it short.\x07", None).unwrap();
-        set_goal(Some(&dir), shop, "Sell tea").unwrap();
+        describe(&dir, shop, " The shop ", "Use British spelling.\r\nKeep it short.\x07", Some("Sell tea"))
+            .unwrap();
         note_at(Some(&dir), shop, 9).unwrap();
         let one = read(Some(&dir)).remove(0);
         assert_eq!((one.name.as_deref(), one.goal.as_deref()), (Some("The shop"), Some("Sell tea")));

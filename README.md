@@ -221,7 +221,7 @@ Acting on a Board's cards, telling an agent what became of its hand-off (`"tell_
 - **Its page.** Press a project's name to change its name, its goal, the instructions each of its agents gets, and to add files. A file let go there is copied into the project's folder, and none there is written over.
 - **Its agents.** The plus beside a project adds an agent; the plus on an agent's row adds a helper. When the lead asks for more agents, you get a card. Set a team size on the project's page, and the lead starts agents itself until that many are running, the lead and helpers counted; one more is a card again. An agent works for you. A helper works for the agent it was given to and has none of its own. It can have its own instructions and model.
 
-**The crew.** Agents in one project are its crew; one of them may be the lead (menu key, then `l`). With crew talk on, each agent Lillignode starts is told its project's goal (your first words to it, until you write another on the project's page), its instructions and its crew, with what each helper is for, and a helper takes work only from its parent. When an agent stops to ask you something, its question and its options come to you as a card. Finished work comes as a record of what was asked, changed and checked, with **Accept it** and **Send it back**.
+**The crew.** Agents in one project are its crew; one of them may be the lead (menu key, then `l`). With crew talk on, each agent Lillignode starts is told its project's goal (what you write on the project's page; until then, that you have not said one), its instructions and its crew, with what each helper is for, and a helper takes work only from its parent. When an agent stops to ask you something, its question and its options come to you as a card. Finished work comes as a record of what was asked, changed and checked, with **Accept it** and **Send it back**.
 
 **Lines for an agent's information** (a member joined or left the crew, a hand-off it sent was finished) are never typed to it on their own: each would cost the agent a turn. They wait, and go first in the next message you type to that agent, marked as from Lillignode, for its information. Until then the page shows them over the message box. Opening the agent types nothing.
 
@@ -614,13 +614,15 @@ Start Pi like any agent: press `n`, type `pi`, then the folder. A program whose 
 - pushes (`git push`, `docker push`)
 - deletes (`rm`, `Remove-Item`, `find … -delete`, `gh repo delete`)
 - throws changes away (`git reset --hard`, `git clean`, `git checkout -- …`, `git stash drop`)
+- publishes (`npm publish`, `cargo publish`, `twine upload`, `gh release create`)
+- deploys (`vercel`, `fly deploy`, `npm run deploy`, `kubectl apply`, `terraform apply`)
 
 The question shows the command. It is a Needs you like any other, and you answer it with No or Yes on the page or in Pi's pane. No comes first, so a stray Enter refuses.
 
 What it does not catch:
 
 - **What a script does once it runs.** It goes by the words of the command, so `npm run clean` is not asked about. For the same reason it sometimes asks about a harmless command that holds one of those words.
-- **Publishing and deploying,** such as `npm publish`.
+- **A publishing or deploying tool it does not know by name.**
 - **Pi's own file tools,** which can overwrite a file.
 - **A command you type yourself** with `!`.
 - **A Pi started without the add-on.** Where Lillignode cannot write it, a notice says so.
@@ -651,7 +653,7 @@ What to watch for:
 
 Start [OpenCode](https://opencode.ai/docs) like any agent: press `n`, type `opencode`, then the folder. A program whose file is named `opencode` is taken for OpenCode. **It must be OpenCode 2.** OpenCode 1, the npm package `opencode-ai`, shows its help and ends; Lillignode then says which version it needs. OpenCode runs models from many services: connect one with `/connect` on its own screen.
 
-**OpenCode runs commands without asking you, unless its settings say otherwise.** So Lillignode gives it a small add-on for that run, and OpenCode then asks before a command that deletes, throws changes away or pushes. These are the same commands as [Pi's](#pi), with the same gaps. What your own settings refuse or ask about stays that way.
+**OpenCode runs commands without asking you, unless its settings say otherwise.** So Lillignode gives it a small add-on for that run, and OpenCode then asks before a command that deletes, throws changes away, pushes, publishes or deploys. These are the same commands as [Pi's](#pi), with the same gaps. What your own settings refuse or ask about stays that way.
 
 What else OpenCode gets:
 

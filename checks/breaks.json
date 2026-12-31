@@ -1350,6 +1350,38 @@
     "run": "cargo test --locked --lib a_changed_setting_is_told_to_the_lead_and_to_no_other"
   },
   {
+    "proves": "a_first_request_is_not_the_projects_goal",
+    "file": "src/engine.rs",
+    "find": "        if self.person_writes() {\n            self.spoke_at.insert(agent, SystemTime::now());",
+    "with": "        if self.person_writes() {\n            let (root, folder) = (self.state_folder().unwrap(), self.ws.by_key(agent).unwrap().saved.folder.clone());\n            crate::projects::describe(&root, &folder, \"\", \"\", Some(&words)).unwrap();\n            self.spoke_at.insert(agent, SystemTime::now());",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_first_request_is_not_the_projects_goal"
+  },
+  {
+    "proves": "Pi and OpenCode ask before a command that publishes",
+    "file": "src/risk.js",
+    "find": "[\"publish something\", /\\b(npm|",
+    "with": "[\"publish something\", /\\b(none|",
+    "build": "node --check src/risk.js",
+    "run": "node checks/add-ons.mjs"
+  },
+  {
+    "proves": "Pi and OpenCode ask before a command that deploys",
+    "file": "src/risk.js",
+    "find": "[\"deploy something\", /\\b(npm|",
+    "with": "[\"deploy something\", /\\b(none|",
+    "build": "node --check src/risk.js",
+    "run": "node checks/add-ons.mjs"
+  },
+  {
+    "proves": "a new mod says of one agent that it needs you",
+    "file": "src/mod-first.js",
+    "find": "count(state) === 1 ? \"needs you\"",
+    "with": "count(state) === 0 ? \"needs you\"",
+    "build": "node --check src/mod-first.js",
+    "run": "node checks/add-ons.mjs"
+  },
+  {
     "proves": "a bot Lillignode starts is not given a job again for answering it as it did the one before",
     "file": "src/bots.rs",
     "find": "            Some(job) => self.reports.iter().any(|r| r.id.as_ref() == Some(job)),\n",

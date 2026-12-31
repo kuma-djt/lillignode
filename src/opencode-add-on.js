@@ -3,8 +3,9 @@
 //
 // Unless its settings say otherwise, OpenCode runs every command its model
 // asks for. With this it asks you first when a command deletes, throws changes
-// away or pushes. What your settings refuse stays refused, and what they ask
-// about is still asked. A command you type yourself is not asked about.
+// away, pushes, publishes or deploys. What your settings refuse stays refused,
+// and what they ask about is still asked. A command you type yourself is not
+// asked about.
 //
 // It also keeps the model and the tokens of this seat's conversation in a file
 // of Lillignode's, as OpenCode has them in a database of its own.
