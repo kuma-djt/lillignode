@@ -644,7 +644,8 @@ mod tests {
             std::thread::sleep(Duration::from_millis(100));
         }
         reg(&["delete", &key, "/f"]);
-        assert_eq!((went, read()), (Ok(()), address));
+        // Windows puts a slash after the first word, as in `open/?path=`. Obsidian takes that too.
+        assert_eq!((went, read().replace("open/?", "open?")), (Ok(()), address));
         let _ = std::fs::remove_dir_all(folder);
     }
 
