@@ -95,6 +95,14 @@ test("the parts of breaks.json hold every entry once, and share the slow builds"
   assert.ok(Math.max(...parts.map(slow)) - Math.min(...parts.map(slow)) <= 1);
 });
 
+test("a check that is not built on Windows is not one of those run there", () => {
+  const unbuilt = JSON.parse(beside("breaks.json")).filter((b) => {
+    const named = /^cargo test .* (\w+)$/.exec(b.run), text = beside("../" + b.file).replaceAll("\r\n", "\n");
+    return named && !b.system && new RegExp(`#\\[cfg\\(unix\\)\\]\\n\\s*#\\[test\\]\\n\\s*fn ${named[1]}\\(`).test(text);
+  });
+  assert.deepEqual(unbuilt.map((b) => b.proves), []);
+});
+
 test("the job a merge waits for runs even when a part of breaks.json failed", () => {
   const job = /\n  breaks:\r?\n[^]*?steps:/.exec(beside("../.github/workflows/browser-checks.yml"))[0];
   assert.match(job, /needs: breaks-part/);
