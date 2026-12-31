@@ -375,6 +375,21 @@ A team is a named set of agents: each one's program, kind, options and folder. T
 - **Kept in `teams.json`** beside your workspace (`lillignode --where` says where), written whole and private. A file that cannot be read, or holds what Lillignode would not write (a folder that is not a full path, a hidden character, more than 50 teams or 20 agents a team), is said, never started from and never written over. So is one that others on this machine could change, by the same rule as `board.json`: a team is a list of commands to run.
 - **On the page** the saved teams are listed as setups on Home. Each has a Start button (on with the page; `"page_can_start": false` turns it off), on the same terms as typing and acting: under the word, from this machine, with the page's token, for this run of Lillignode. The page shows what each agent runs before you press Start; the agent in front stays in front; a start is refused while Lillignode's window is asking you something. While the page can start teams, its address is new each time Lillignode starts. "Save as a setup" on a project's page saves that project's agents. "Use its agents" on a setup brings the same crew to a new project: each agent with its options, model, instructions and the agent it helps.
 
+### Bots in a project
+
+A bot is a program that runs somewhere else and is a member of a project here: a Grok Bot, Hermes, OpenClaw, DeepSeek, or anything that takes a connector. In a project on the page, press **Add a bot**, pick it and name it. In the window, the menu key, then **b**, lists the bots, gives one a job and removes one.
+
+- **The lead can give it steps**, as it gives them to an agent, and so can you. What it hands in goes to its step in the plan and is kept on the bot's page.
+- **It has one tool, `work`,** which hands in what it did and gets its next job. It is shown the words of its own jobs. Through that tool it cannot read your files, your screens or your other projects.
+- **You allow it once.** Adding it is the yes. A job whose words ask to spend, send, publish or delete still waits for you on a card.
+- **Grok Bot** is told of Lillignode in the Grok app on this computer. The page gives you the three things to copy, goes on by itself when the bot connects, and then gives you the words to say to it.
+- **Without that app,** or with a bot that takes no connector, you copy the job over and paste the answer back.
+- **Hermes, OpenClaw and DeepSeek** are started by Lillignode, when they are installed on this computer.
+- **Duet,** in the same list, talks to a Claude Code agent. Lillignode starts that agent under the name you give, with its Remote Control on.
+- **"Away" means it is not asking for work now.** Lillignode does not see what a bot does between two calls and does not guess. Its jobs wait until it is back, and one it did not hand in is given to it again.
+
+**Checked by a scripted run** with stand-ins for Grok Bot. Not checked: a real bot in its place in a project, and the plans each bot's maker asks for.
+
 ## Settings
 
 One JSON file; `lillignode --where` says where it is.
@@ -712,6 +727,12 @@ What to watch for:
 
 **Checked by a scripted run** of the real Kimi Code 2.11.0 on Linux with a made-up model. Not checked: a real account, a real model, Windows, macOS.
 
+## Muse Code
+
+Start Meta's Muse Code like any agent: press `n`, type `muse`, then the folder. A program whose file is named `muse` is taken for Muse Code. Sign in on its own screen, with `/login`.
+
+Lillignode knows how to install it and how it is given a model. It starts a new conversation each time, and has no crew tools yet. **Not checked** with the real program: this follows Meta's documentation.
+
 ## Known limits in 0.6
 
 These are known and not yet fixed. Please do not report them as security problems.
@@ -727,12 +748,6 @@ These are known and not yet fixed. Please do not report them as security problem
 - **An Android phone has not been tried.** An iPhone and an iPad have been used by hand. Alerts are for those two only.
 - **Copilot CLI and Qwen Code** do not say whether they are signed in. See [Copilot CLI](#copilot-cli) and [Qwen Code](#qwen-code).
 - **Grok Build** sends no report unless its own status setting is on. For Grok Build 2, Lillignode reads Working, Done and Idle from the log it writes, at most a second late. That log does not say when it waits for you: its questions are read from its screen. Grok Build 1 shows Unknown without the setting.
-## Muse Code
-
-Start Meta's Muse Code like any agent: press `n`, type `muse`, then the folder. A program whose file is named `muse` is taken for Muse Code. Sign in on its own screen, with `/login`.
-
-Lillignode knows how to install it and how it is given a model. It starts a new conversation each time, and has no crew tools yet. **Not checked** with the real program: this follows Meta's documentation.
-
 - **Claude Code 2.1.325** sends no report at its "do you trust this folder" question, so the row does not say it is waiting. 2.1.329 does report there.
 - **Gemini CLI and Cursor's CLI** sent no status reports in the versions tried (Gemini CLI 0.68.0, Cursor's CLI build of 2026-11-13, each started once by script). They show Unknown.
 - **Cost** has not been compared with Claude Code's own `/usage`. Trust `/usage`.
@@ -759,7 +774,7 @@ Lillignode knows how to install it and how it is given a model. It starts a new 
 ## Keys worth knowing
 
 - The menu key, then **j**: the next agent that needs you, coming round after the last.
-- The menu key, then **g**: the guided setup. **l**: make the agent in front the lead. **q**: quit; if agents would keep running, it asks whether to leave them or turn everything off. **Shift+Q**: turn everything off.
+- The menu key, then **g**: the guided setup. **l**: make the agent in front the lead. **b**: the projects' bots, to give one a job, read what it handed in, or remove it. **q**: quit; if agents would keep running, it asks whether to leave them or turn everything off. **Shift+Q**: turn everything off.
 
 ## What it touches on your machine
 
@@ -775,6 +790,7 @@ Lillignode knows how to install it and how it is given a model. It starts a new 
 - It keeps `teams.json` beside the workspace once you save a team; with acting on, the Board's outbox (`board-outbox.jsonl`) and what waits (`board-sent.json`), both readable by you alone.
 - A project's name, goal, instructions, team size, Light, Normal or Thorough, and rules, given on its page in the React look, are kept in `projects.json` beside the workspace. The instructions are typed to each agent Lillignode knows there when it starts a new conversation. A file you add on that page is copied into the project's folder, never over one that is there.
 - Notes that agents leave are kept in a `notes` folder beside the workspace, one plain Markdown file for each project, at most 50 notes in each. They are given to the project's agents as information, never as orders.
+- The bots of your projects, with their jobs and what they handed in, are kept in `bots.json` beside the workspace, and a bot asks for work through files in `bot-calls` there.
 - While `handoffs` is on, it reads proposals from a `handoffs` folder beside the workspace, and types the words of a card you approved, or of a hand-off crew talk passed, into the agent it names.
 - Only if you switch `keep_running` on, it starts a background Lillignode that keeps your agents running after the window closes, reached through a pipe or socket of your account alone (no network port), with a key kept in `host.json`, readable by you alone; it ends itself when no agent runs and no window is open.
 - Only if you switch `claude_background` on, it runs `claude agents --json --all` every 3 seconds and reads what it prints.

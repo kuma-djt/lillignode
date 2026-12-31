@@ -37,7 +37,7 @@ use crate::background::{BgList, BgState};
 use crate::cost::Cost;
 use crate::fit;
 use crate::look::{self, Palette, Tone};
-use crate::snapshot::{AgentCopy, StateCopy};
+use crate::snapshot::{AgentCopy, BotCopy, StateCopy};
 use crate::status::AgentStatus;
 use crate::view;
 use crate::workspace::{printable, Entry, Status};
@@ -326,6 +326,28 @@ fn background_rows(list: &BgList, width: usize, room: usize, p: Palette) -> Vec<
     rows
 }
 
+/// The projects' bots, under the agents: a heading, then one row for each,
+/// its name and how it stands, in at most `room` rows.
+fn bot_rows(bots: &[BotCopy], width: usize, room: usize, p: Palette) -> Vec<Line<'static>> {
+    let mut rows = vec![Line::from(Span::styled(clip(" Bots", width), p.dim()))];
+    let indent = " ".repeat(DETAIL_AT);
+    let fits = room.saturating_sub(1);
+    let shown = if bots.len() > fits { fits.saturating_sub(1) } else { bots.len() };
+    for b in &bots[..shown] {
+        let words = b.words();
+        let name = clip(&b.bot.name, width.saturating_sub(DETAIL_AT + fit::width(words) + 2));
+        rows.push(Line::from(vec![Span::raw(format!("{indent}{name}  ")), Span::styled(words, p.dim())]));
+    }
+    if shown < bots.len() {
+        rows.push(Line::from(Span::styled(
+            clip(&format!("{indent}{} more: menu, then b", bots.len() - shown), width),
+            p.dim(),
+        )));
+    }
+    rows.truncate(room);
+    rows
+}
+
 fn draw_sidebar<B: AgentBackend>(frame: &mut Frame, area: Rect, app: &App<B>, state: &StateCopy, p: Palette) {
     let panel = p.panel();
     let row = (area.width - 1) as usize;
@@ -356,6 +378,10 @@ fn draw_sidebar<B: AgentBackend>(frame: &mut Frame, area: Rect, app: &App<B>, st
         background_rows(list, row, want.min((room / 2).max(2)), p)
     });
     let room = room.saturating_sub(background.as_ref().map_or(0, |b| b.len() + 1));
+    // The bots take a quarter of what is left at most: the agents go first.
+    let bots = state.bots.as_deref().filter(|all| !all.is_empty());
+    let bots = bots.map(|all| bot_rows(all, row, (all.len() + 1).min((room / 4).max(2)), p));
+    let room = room.saturating_sub(bots.as_ref().map_or(0, |b| b.len() + 1));
     let total_fits = entries.len() * per + total.len() <= room;
     // With no room for the total, one dim row at the foot says where it is.
     let pointer = !total.is_empty() && !total_fits;
@@ -404,9 +430,9 @@ fn draw_sidebar<B: AgentBackend>(frame: &mut Frame, area: Rect, app: &App<B>, st
     if last + 1 < entries.len() {
         lines.extend(more_rows(&entries[last + 1..], "below", row, p));
     }
-    if let Some(background) = background {
+    for under in [bots, background].into_iter().flatten() {
         lines.push(Line::from(""));
-        lines.extend(background);
+        lines.extend(under);
     }
     frame.render_widget(Paragraph::new(lines).style(panel), Rect { width: area.width - 1, ..area });
     // The total stays at the foot of the sidebar, below every agent row.
@@ -790,6 +816,11 @@ fn draw_agent<B: AgentBackend>(frame: &mut Frame, area: Rect, app: &App<B>, stat
     if matches!(app.mode, Mode::Guide(_)) {
         let rows: Vec<Line> = app.guide_text().into_iter().map(Line::from).collect();
         frame.render_widget(Paragraph::new(rows).wrap(ratatui::widgets::Wrap { trim: false }), padded(area));
+        return;
+    }
+    if matches!(app.mode, Mode::Bots(_)) {
+        let rows: Vec<Line> = app.bots_text().into_iter().map(Line::from).collect();
+        frame.render_widget(Paragraph::new(rows).wrap(Wrap { trim: false }), padded(area));
         return;
     }
     let Some(front) = app.engine.ws.focused().filter(|_| !app.on_home()) else {

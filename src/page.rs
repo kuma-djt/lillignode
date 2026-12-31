@@ -182,6 +182,8 @@ pub struct Started {
     pub members: Vec<(String, String)>,
     /// The model picked for each member, in order: "" for its default.
     pub models: Vec<String>,
+    /// Which members the person's Duet is to reach, in order.
+    pub duet: Vec<bool>,
     /// Which agent of the team `name` each member is, in order, counted from
     /// 0: it starts with all that is saved of it. None: a new agent.
     pub saved: Vec<Option<usize>>,
@@ -1884,6 +1886,9 @@ struct MemberBody {
     /// Which agent of the saved team named beside `members` it is.
     #[serde(default)]
     saved: Option<usize>,
+    /// Started so that the person's Duet can reach it, by its name here.
+    #[serde(default)]
+    duet: bool,
 }
 
 /// A team to start, from this page: check its token, pass it on, and say
@@ -1902,6 +1907,7 @@ fn take_started(stream: &TcpStream, body: &[u8], starting: &Starting, token: &st
         shown: sent.shown,
         folder: sent.folder,
         models: sent.members.iter().take(16).map(|m| m.model.clone()).collect(),
+        duet: sent.members.iter().take(16).map(|m| m.duet).collect(),
         saved: sent.members.iter().take(16).map(|m| m.saved).collect(),
         members: sent.members.into_iter().take(16).map(|m| (m.kind, m.name)).collect(),
         beside: sent.beside,
@@ -2511,7 +2517,7 @@ fn state_json(
         .filter(|e| e.number > after)
         .map(|e| json!({ "n": e.number, "what": e.what, "agent": e.agent.map(|a| a.number()), "label": e.label }))
         .collect();
-    json!({
+    let mut whole = json!({
         "run": state.run.to_string(),
         "as_of": state.as_of,
         "agents": agents,
@@ -2571,7 +2577,9 @@ fn state_json(
                 })).collect::<Vec<_>>(),
             })).collect::<Vec<_>>(),
         })),
-    })
+    });
+    whole["bots"] = json!(state.bots.as_ref().map(|all| bots_json(all)));
+    whole
 }
 
 /// One hand-off as the page reads it: the words whole, as they will be
@@ -2603,8 +2611,42 @@ fn handoff_json(h: &crate::snapshot::HandoffCopy) -> Value {
         // What the person answered on it, kept by Lillignode.
         "answer": c.answer,
         "openable": h.openable,
+        // Whether an agent can be told what the person answers.
+        "tied": h.tied,
         // Whether the answer may be kept as a rule, and what was answered before.
         "rule": h.rule.as_ref().map(|before| json!({ "before": before })),
+    })
+}
+
+/// The bots with a seat in a project, and the kinds there are. What a bot's
+/// connection is known by is never among it.
+fn bots_json(all: &[crate::snapshot::BotCopy]) -> Value {
+    let kinds = crate::bots::KINDS.iter().map(|k| json!({ "name": k.name, "starts": k.starts.join(" ") }));
+    json!({ "all": all.iter().map(bot_json).collect::<Vec<_>>(), "kinds": kinds.collect::<Vec<_>>() })
+}
+
+/// One bot as the page reads it.
+fn bot_json(b: &crate::snapshot::BotCopy) -> Value {
+    json!({
+        "id": b.bot.number.to_string(),
+        "name": b.bot.name,
+        "label": b.label,
+        "kind": b.bot.kind,
+        "folder_path": b.bot.folder.display().to_string(),
+        "folder_shown": b.folder_shown,
+        "under": b.bot.under,
+        "stand": b.stand.slug(),
+        "words": b.words(),
+        "starts": b.starts,
+        "trouble": b.trouble,
+        "connected": b.bot.connected,
+        "seen": b.bot.seen,
+        "jobs": b.bot.jobs.iter().map(|j| json!({
+            "id": j.id, "words": j.words, "from": j.from, "at": j.at, "given": j.given,
+        })).collect::<Vec<_>>(),
+        "reports": b.bot.reports.iter().map(|r| json!({
+            "id": r.id, "job": r.job, "words": r.words, "at": r.at, "failed": r.failed, "pasted": r.pasted,
+        })).collect::<Vec<_>>(),
     })
 }
 
@@ -2844,6 +2886,7 @@ mod tests {
             answer: Some("send-back".into()),
         };
         let copy = crate::snapshot::HandoffCopy {
+            tied: true,
             check: card.check(),
             card,
             to_label: None,
@@ -2967,6 +3010,7 @@ mod tests {
                 settings_problem: None,
                 helper: None,
                 background: None,
+                bots: None,
                 plans: Vec::new(),
                 handoffs: None,
                 crew_talk: None,
