@@ -4037,6 +4037,9 @@ impl<B: AgentBackend> Engine<B> {
                 if own.is_some_and(sent_back) {
                     (step.record, again) = (None, true);
                 }
+                if let Some(look) = plan.look.as_mut().filter(|_| again) {
+                    look.unsee(&step.words);
+                }
                 let handed = !step.handed.is_empty() && step.handed.iter().all(|h| h.done);
                 if handed || own.is_some_and(finished) {
                     step.state = StepState::Done;
@@ -10896,6 +10899,27 @@ mod crew_tests {
         e.rename(codex, "captain").unwrap();
         let plan = calls(&mut e, &root, "codex (work)", "read_plan", serde_json::json!({}));
         assert!(plan.contains("3. Test it, open"), "{plan}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn work_sent_back_after_a_look_that_passed_is_looked_at_again() {
+        use crate::second_look::{far, Far};
+        let (mut e, _sent, root) = pair();
+        reports(&mut e, 2, "idle");
+        big_job(&mut e, &root);
+        let fine = || serde_json::json!({ "job": 1, "faults": [] });
+        calls(&mut e, &root, "codex (work)", "second_look", fine());
+        assert_eq!(far(&e.plans[0]), Far::Passed);
+        let id = e.plans[0].steps[1].record.clone().unwrap();
+        let check = e.handoffs.as_ref().unwrap().0.cards.iter().find(|c| c.id == id).unwrap().check();
+        e.card_reply(&id, &check, "send-back", None, "Say where each price is from").unwrap();
+        look(&mut e);
+        assert_eq!(e.plans[0].steps[1].state, crate::steps::StepState::Open);
+        finish_step(&mut e, &root, 2);
+        assert_eq!(far(&e.plans[0]), Far::With, "what it passed is not what is there now");
+        calls(&mut e, &root, "codex (work)", "second_look", fine());
+        assert_eq!(far(&e.plans[0]), Far::Passed);
         let _ = std::fs::remove_dir_all(root);
     }
 

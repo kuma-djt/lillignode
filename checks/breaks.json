@@ -1122,5 +1122,13 @@
     "with": "if let Some(why) = step.as_ref().filter(|_| false).and_then(|s| self.chosen_since(s, &card, now)) {",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib a_step_goes_to_the_agent_the_person_chose_and_a_rule_keeps_it"
+  },
+  {
+    "proves": "work the person sent back is looked at again once it is done",
+    "file": "src/engine.rs",
+    "find": "plan.look.as_mut().filter(|_| again)",
+    "with": "plan.look.as_mut().filter(|_| false)",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib work_sent_back_after_a_look_that_passed_is_looked_at_again"
   }
 ]
