@@ -139,7 +139,7 @@ export const allWaiting = (agents, plan) => {
 };
 export const needing = (plan) => plan.flatMap((p) => p.steps).filter((s) => s.state === "need").length + plan.flatMap((p) => p.due).length;
 // What is done to a step on the plan: who does it, that kept as a rule, or the answer of the user's own tool.
-export const toStep = (s, action, words) => ({ action, to: s.folder, id: String(s.job.job), choice: s.nth, ...(words && { words }) });
+export const toStep = (s, action, words) => ({ action, to: s.folder, id: String(s.job.job), choice: s.nth, check: s.words, ...(words && { words }) });
 // What is done about a job's second look: "look-on", "look-off" or "look-more".
 export const lookAt = ({ job, folder }, action) => ({ action, to: folder, id: String(job.job) });
 // What a press on a job's line says of it: that it holds, or no longer does.

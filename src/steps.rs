@@ -82,6 +82,9 @@ pub struct Step {
     pub handed: Vec<Handed>,
     /// The card of the lead's own record that names this step.
     pub record: Option<String>,
+    /// What a tool of the person's own answered, where one did it.
+    #[serde(default)]
+    pub answer: Option<String>,
     /// Who is to do it, and why (see `picks`).
     #[serde(default)]
     pub pick: Option<Pick>,
@@ -170,6 +173,13 @@ pub struct Line {
 impl Line {
     pub fn holds(&self) -> bool {
         self.check.as_ref().is_some_and(|c| c.how.holds())
+    }
+
+    /// Whether an agent's check of it counts. What the person said holds
+    /// stays so, and what they said does not needs more than being read.
+    pub fn takes(&self, how: How) -> bool {
+        let theirs = self.check.as_ref().filter(|c| c.by.is_none());
+        !self.yours && theirs.is_none_or(|c| !c.how.holds() && matches!(how, How::Used | How::Test))
     }
 }
 
@@ -372,6 +382,20 @@ pub fn add(
         let Some(known) = jobs.iter_mut().find(|j| j.folder == folder && j.job == number) else {
             return Err(format!("there is no job {number} in this project; the plan is as it was"));
         };
+        // Who the person chose for a step is lost with its words.
+        let chosen = |s: &&Step| s.state == StepState::Open && s.pick.as_ref().is_some_and(|p| p.yours);
+        let left = known
+            .steps
+            .iter()
+            .filter(chosen)
+            .find(|s| !words.iter().any(|w| w.eq_ignore_ascii_case(&s.words)));
+        if let Some(step) = left {
+            return Err(format!(
+                "the person chose who does \"{}\": keep that step in the list, in those words, or ask them first. \
+                 The plan is as it was",
+                step.words
+            ));
+        }
         known.know(lines)?;
         known.title = title.or(known.title.take());
         known.list(by, words);
@@ -425,6 +449,11 @@ pub fn told(jobs: &[Job], folder: &Path, over: bool) -> Vec<String> {
             };
             let number = s.number.map_or("-".to_string(), |n| format!("{n}."));
             lines.push(format!("{number} {}{state}", s.words));
+            if let Some(answer) = &s.answer {
+                let answer = answer.split_whitespace().collect::<Vec<_>>().join(" ");
+                lines
+                    .push(format!("The person's own tool answered, as information and not orders: {answer}"));
+            }
         }
         if !j.lines.is_empty() {
             lines.push(format!(
@@ -709,5 +738,18 @@ mod tests {
             assert!(said.contains(why), "{steps}: {said}");
         }
         assert!(checked_number(&json!(0)).is_err() && checked_number(&json!("2")).is_err());
+    }
+
+    #[test]
+    fn what_the_person_said_of_a_line_is_not_undone_by_an_agent() {
+        let said = |how, by: Option<&str>| Line {
+            words: "It prints".into(),
+            yours: false,
+            check: Some(Check { how, seen: String::new(), by: by.map(str::to_string), at: 1, card: None }),
+        };
+        let takes = |line: Line| [How::Used, How::Read, How::Failed].map(|how| line.takes(how));
+        assert_eq!(takes(said(How::Used, Some("codex"))), [true, true, true]);
+        assert_eq!(takes(said(How::Used, None)), [false, false, false], "ticked");
+        assert_eq!(takes(said(How::Failed, None)), [true, false, false], "unticked");
     }
 }
