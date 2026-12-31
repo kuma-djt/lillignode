@@ -1286,8 +1286,10 @@ impl<B: AgentBackend> Engine<B> {
             let goal = new(crew.goals.insert(folder.clone(), goal.clone()), &goal, "goal");
             let told = new(crew.told.insert(folder.clone(), told.clone()), &told, "instructions");
             let care = kept.map(|k| k.care).unwrap_or_default();
-            if crew.care.insert(folder.clone(), care).is_some_and(|was| was != care) {
-                cared.push((folder.clone(), care));
+            // Changed while none of its agents was here, it still reaches the jobs that are open.
+            let was = crew.care.insert(folder.clone(), care);
+            if was != Some(care) {
+                cared.push((folder.clone(), care, was.is_some()));
             }
             let rules = kept.map(|k| k.rules.clone()).unwrap_or_default();
             if let Some(was) = crew.rules.insert(folder.clone(), rules.clone()) {
@@ -1306,14 +1308,14 @@ impl<B: AgentBackend> Engine<B> {
             }
             changed.push((folder, goal, told));
         }
-        for (folder, care) in cared {
+        for (folder, care, told) in cared {
             // A job that is over stays over, whatever the setting is now.
             let open =
                 |j: &&mut crate::steps::Job| j.folder == folder && j.state() == crate::steps::JobState::Open;
             for look in self.plans.iter_mut().filter(open).filter_map(|j| j.look.as_mut()) {
                 look.go_by(care);
             }
-            if let Some(lead) = self.ws.lead_of(&folder).map(AgentKey::number) {
+            if let Some(lead) = self.ws.lead_of(&folder).map(AgentKey::number).filter(|_| told) {
                 if self.not_due(&folder, None).contains(&lead) {
                     self.crew_note(lead, &format!("The person changed a setting. {}", care.told()));
                 }
@@ -3583,6 +3585,9 @@ impl<B: AgentBackend> Engine<B> {
         let asked = crate::picks::checked(&extra["picks"], words.len())?;
         // On a copy: a list with a pick that is refused leaves the plan as it was.
         let mut plans = self.plans.clone();
+        let over = crate::steps::of(&self.plans, &folder)
+            .iter()
+            .any(|j| Some(j.job) == job_of(&extra) && j.state() != crate::steps::JobState::Open);
         let job = crate::steps::add(&mut plans, &folder, job_of(&extra), title, &by, (words, lines), at)?;
         let crew = self.able(&folder, now);
         let rules = crate::projects::rules(self.state_folder().as_deref(), &folder);
@@ -3601,7 +3606,10 @@ impl<B: AgentBackend> Engine<B> {
             plans.iter_mut().find(|j| j.folder == folder && j.job == job).and_then(|j| j.look.as_mut())
         {
             look.goes_out |= extra["goes_out"] == true;
-            look.go_by(care);
+            // One that was over stays as it was done.
+            if !over {
+                look.go_by(care);
+            }
         }
         self.plans = plans;
         for rule in used {
@@ -10708,6 +10716,30 @@ mod crew_tests {
         set(&mut e, "light");
         assert_eq!(far(&e.plans[1]), Far::With, "a look that has begun is finished");
         assert!(crate::projects::set_care(&root, &work, "careless").is_err());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_setting_changed_while_nobody_was_here_reaches_open_jobs_and_no_job_that_is_over() {
+        use crate::second_look::{far, Far};
+        use crate::steps::{JobState::Finished, StepState};
+        let (mut e, _sent, root) = pair();
+        let work = root.join("work");
+        e.tend_projects();
+        for title in ["One price", "Two prices"] {
+            let list = serde_json::json!({ "steps": [format!("Look for {title}"), format!("Write {title}")], "title": title });
+            calls(&mut e, &root, "claude (work)", "lay_out_steps", list);
+        }
+        e.plans[0].steps.iter_mut().for_each(|s| s.state = StepState::Done);
+        crate::projects::set_care(&root, &work, "thorough").unwrap();
+        // As after a quit: nothing is known of the setting there was.
+        e.crew.as_mut().unwrap().care.clear();
+        e.crew.as_mut().unwrap().record_at = None;
+        e.tend_projects();
+        assert_eq!((far(&e.plans[0]), far(&e.plans[1])), (Far::Off, Far::ToCome));
+        let again = serde_json::json!({ "steps": ["Look for One price", "Write One price"], "job": 1 });
+        calls(&mut e, &root, "claude (work)", "lay_out_steps", again);
+        assert_eq!((far(&e.plans[0]), e.plans[0].state()), (Far::Off, Finished));
         let _ = std::fs::remove_dir_all(root);
     }
 

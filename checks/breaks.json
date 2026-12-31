@@ -1116,6 +1116,22 @@
     "run": "cargo test --locked --lib a_full_list_sent_again_keeps_the_step_that_puts_a_fault_right"
   },
   {
+    "proves": "a setting changed while nobody was here reaches the open jobs",
+    "file": "src/engine.rs",
+    "find": "if was != Some(care) {",
+    "with": "if was.is_some_and(|w| w != care) {",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_setting_changed_while_nobody_was_here_reaches_open_jobs_and_no_job_that_is_over"
+  },
+  {
+    "proves": "a new setting does not open a job that is over",
+    "file": "src/engine.rs",
+    "find": "            if !over {\n                look.go_by(care);\n            }",
+    "with": "            look.go_by(care);",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_setting_changed_while_nobody_was_here_reaches_open_jobs_and_no_job_that_is_over"
+  },
+  {
     "proves": "a record of projects that cannot be read is not lost",
     "file": "src/projects.rs",
     "find": "std::fs::copy(&path, &aside)",
