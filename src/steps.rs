@@ -82,6 +82,10 @@ pub struct Step {
     pub handed: Vec<Handed>,
     /// The card of the lead's own record that names this step.
     pub record: Option<String>,
+    /// The labels of the agents that did it, once it is done. Kept for the
+    /// second look, which none of them may give, whoever leads by then.
+    #[serde(default)]
+    pub did: Vec<String>,
     /// What a tool of the person's own answered, where one did it.
     #[serde(default)]
     pub answer: Option<String>,
@@ -271,12 +275,20 @@ impl Job {
             }
             let step = &mut before[i];
             step.number = None;
-            step.drop_unfinished();
+            // What a second look found is put right, whatever the list says.
+            if step.state != StepState::Open || !crate::second_look::is_fix(step) {
+                step.drop_unfinished();
+            }
             // Where it stood: after the step that was before it.
             let after = i
                 .checked_sub(1)
                 .and_then(|p| steps.iter().position(|s| s.words.eq_ignore_ascii_case(&before[p].words)));
             steps.insert(after.map_or(0, |p| p + 1), before[i].clone());
+        }
+        let mut last = steps.iter().filter_map(|s| s.number).max().unwrap_or(0);
+        for step in steps.iter_mut().filter(|s| s.number.is_none() && s.state == StepState::Open) {
+            last += 1;
+            step.number = Some(last);
         }
         (self.by, self.closed, self.steps) = (by.to_string(), false, steps);
     }
@@ -310,6 +322,7 @@ impl Job {
     pub fn close(&mut self) {
         self.closed = true;
         self.steps.iter_mut().for_each(Step::drop_unfinished);
+        crate::second_look::call_off(self);
     }
 
     pub fn state(&self) -> JobState {
@@ -339,7 +352,7 @@ impl Job {
 }
 
 impl Step {
-    fn drop_unfinished(&mut self) {
+    pub(crate) fn drop_unfinished(&mut self) {
         if self.state != StepState::Done {
             // Its hand-offs go on as steps of their own.
             self.state = StepState::Dropped;

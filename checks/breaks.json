@@ -1036,6 +1036,62 @@
     "run": "cargo test --locked --lib what_the_person_said_of_a_line_is_not_undone_by_an_agent"
   },
   {
+    "proves": "a second look the person did without changes nothing when it comes",
+    "file": "src/second_look.rs",
+    "find": "rounds.pop_if(|r| r.found.is_none()).map(|r| r.by)",
+    "with": "rounds.last().filter(|r| r.found.is_none()).map(|r| r.by.clone())",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_look_the_person_did_without_changes_nothing_when_it_answers"
+  },
+  {
+    "proves": "a step to put right goes when the person takes the job as it is",
+    "file": "src/second_look.rs",
+    "find": "filter(|s| is_fix(s) && s.state == StepState::Open)",
+    "with": "filter(|_| false)",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_look_the_person_did_without_changes_nothing_when_it_answers"
+  },
+  {
+    "proves": "a lead that did the work does not look at it once another leads",
+    "file": "src/second_look.rs",
+    "find": "if !step.did.is_empty() {",
+    "with": "if false {",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_lead_that_did_the_work_does_not_look_at_it_under_a_new_name_or_once_another_leads"
+  },
+  {
+    "proves": "a second look is not asked of an agent that has no tools to answer with",
+    "file": "src/engine.rs",
+    "find": "!stuck && self.ws.can_answer(&c.label)",
+    "with": "!stuck",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_look_is_asked_only_of_an_agent_that_can_answer"
+  },
+  {
+    "proves": "a second look is not asked of an agent that stopped on an error",
+    "file": "src/engine.rs",
+    "find": "None | Some(AgentStatus::Unknown(_) | AgentStatus::Error(_) | AgentStatus::UsageLimit(_))",
+    "with": "None | Some(AgentStatus::Unknown(_))",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_look_is_asked_only_of_an_agent_that_can_answer"
+  },
+  {
+    "proves": "the next look is told of a step added after a fault",
+    "file": "src/second_look.rs",
+    "find": "            if !new.is_empty() {",
+    "with": "            if false {",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_step_added_after_a_fault_is_named_in_the_next_look"
+  },
+  {
+    "proves": "a new list keeps the step that puts a fault right",
+    "file": "src/steps.rs",
+    "find": "if step.state != StepState::Open || !crate::second_look::is_fix(step) {",
+    "with": "if true {",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_full_list_sent_again_keeps_the_step_that_puts_a_fault_right"
+  },
+  {
     "proves": "a record of projects that cannot be read is not lost",
     "file": "src/projects.rs",
     "find": "std::fs::copy(&path, &aside)",

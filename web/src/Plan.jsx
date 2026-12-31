@@ -68,7 +68,7 @@ function Known({ job, due, act, busy, can, folder }) {
 // can say of it. `job.look.far` is how far it is.
 export function Look({ job, act, busy, can, folder }) {
   const { far, by, faults, remarks } = job.look, who = by ? by.replace(/ \(.*\)$/, "") : "", say = (action) => () => act(lookAt({ job, folder }, action)), waits = far === "yours" || far === "nobody";
-  const words = { "to-come": "Once the steps are done", nobody: "Every agent here did some of this work. Add one to look at it", with: `${who} is looking`, fixing: `${who} found this, and it is being put right`, yours: `${who} looked again, and it is still wrong`, passed: `${who} found nothing wrong` }[far];
+  const words = { "to-come": job.steps.some((s) => s.state === "open") ? "Once the steps are done" : "Waits for an agent to be free", nobody: "Nobody here can: each did some of this work, or cannot answer. Add one to look at it", with: `${who} is looking`, fixing: `${who} found this, and it is being put right`, yours: `${who} looked again, and it is still wrong`, passed: `${who} found nothing wrong` }[far];
   const press = (action, name, kind) => can && <button type="button" className={"btn " + kind} disabled={busy} onClick={say(action)}>{name}</button>;
   if (far === "off") return press("look-on", "Ask for a second look", "qui more") || null;
   return (

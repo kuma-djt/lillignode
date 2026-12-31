@@ -120,7 +120,7 @@ export function progress({ agents, handoffs, plans = [], crew_talk: talk }) {
     // So does a job a second look keeps finding wrong, or one nobody else here can look at.
     due.push(...shown.filter((p) => p.look && (p.look.far === "yours" || p.look.far === "nobody") && p.state === "open").map((p) => ({ id: `${key}:${p.job}:look`, job: p, look: p.look, folder: here.length ? here[0].folder_shown : key, at: p.at })));
     return {
-      due, unchecked: shown.reduce((n, p) => n + (p.lines || []).filter((l) => !l.holds).length + (p.look && !["off", "passed"].includes(p.look.far) ? 1 : 0), 0),
+      due, unchecked: shown.reduce((n, p) => n + (p.lines || []).filter((l) => !l.holds).length + (p.look && p.state === "open" && !["off", "passed"].includes(p.look.far) ? 1 : 0), 0),
       over: jobs.filter((p) => !shown.includes(p)).reverse(),
       key, name: here.length ? here[0].folder : "Sender not known", goal: goal ? goal.words : null, steps: now,
       done: now.filter((s) => s.state === "done").length, of: now.filter((s) => s.state !== "dropped").length,
