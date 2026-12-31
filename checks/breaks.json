@@ -966,8 +966,8 @@
   {
     "proves": "a setting does not drop what a second look has begun",
     "file": "src/second_look.rs",
-    "find": "if self.rounds.is_empty() {\n            self.care = care;",
-    "with": "if true {\n            self.care = care;",
+    "find": "self.rounds.is_empty() && self.care != care",
+    "with": "self.care != care",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib a_project_on_light_finishes_a_big_job_without_a_second_look_and_a_thorough_one_looks_at_a_small_one"
   },
@@ -1234,5 +1234,37 @@
     "with": "_ if how.is_empty() => {",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib two_agents_change_one_file_and_neither_ones_work_is_lost"
+  },
+  {
+    "proves": "a rule answers while as many cards as may wait are waiting",
+    "file": "src/handoff.rs",
+    "find": "let waits = card.state.open();",
+    "with": "let waits = true;",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_rule_from_one_answer_decides_the_same_question_for_another_maker"
+  },
+  {
+    "proves": "a hand-off on its way goes to nobody the person did not choose",
+    "file": "src/engine.rs",
+    "find": "if let Some(why) = step.as_ref().and_then(|s| self.chosen_since(s, &card, now)) {",
+    "with": "if let Some(why) = step.as_ref().filter(|_| false).and_then(|s| self.chosen_since(s, &card, now)) {",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_step_goes_to_the_agent_the_person_chose_and_a_rule_keeps_it"
+  },
+  {
+    "proves": "work the person sent back is looked at again once it is done",
+    "file": "src/engine.rs",
+    "find": "plan.look.as_mut().filter(|_| again)",
+    "with": "plan.look.as_mut().filter(|_| false)",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib work_sent_back_after_a_look_that_passed_is_looked_at_again"
+  },
+  {
+    "proves": "a lead that goes on with its conversation is told of a setting changed while it was away",
+    "file": "src/engine.rs",
+    "find": "if (told || went_on) && self",
+    "with": "if told && self",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_changed_setting_is_told_to_the_lead_and_to_no_other"
   }
 ]

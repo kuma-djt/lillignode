@@ -83,10 +83,18 @@ pub struct Look {
 impl Look {
     /// Goes by the project's setting from now on. One that has begun is
     /// finished as it began: what it found is not dropped by a setting.
-    pub fn go_by(&mut self, care: Care) {
-        if self.rounds.is_empty() {
+    /// Whether that changed it.
+    pub fn go_by(&mut self, care: Care) -> bool {
+        let new = self.rounds.is_empty() && self.care != care;
+        if new {
             self.care = care;
         }
+        new
+    }
+
+    /// A step is done anew: what any look saw of it is not what is there now.
+    pub fn unsee(&mut self, step: &str) {
+        self.rounds.iter_mut().for_each(|r| r.steps.retain(|s| s != step));
     }
 }
 

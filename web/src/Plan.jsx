@@ -22,7 +22,7 @@ function Job({ job, act, busy, can, folder }) {
   const [sure, setSure] = useState(false), left = job.steps.filter((s) => s.state === "open").length;
   return (
     <li className="job"><h3>{called(job)}</h3>
-      {can && left > 0 && <button type="button" className="btn qui" disabled={busy} onBlur={() => setSure(false)} aria-label={`Close ${called(job)}`} onClick={() => (sure ? act({ action: "job-close", to: folder, id: String(job.job) }) : setSure(true))}>{sure ? `Drop ${left} step${left === 1 ? "" : "s"}?` : "Close"}</button>}
+      {can && job.state === "open" && <button type="button" className="btn qui" disabled={busy} onBlur={() => setSure(false)} aria-label={`Close ${called(job)}`} onClick={() => (sure ? act({ action: "job-close", to: folder, id: String(job.job) }) : setSure(true))}>{!sure ? "Close" : left ? `Drop ${left} step${left === 1 ? "" : "s"}?` : "Close it as it is?"}</button>}
     </li>
   );
 }
