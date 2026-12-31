@@ -966,8 +966,8 @@
   {
     "proves": "a setting does not drop what a second look has begun",
     "file": "src/second_look.rs",
-    "find": "if self.rounds.is_empty() {\n            self.care = care;",
-    "with": "if true {\n            self.care = care;",
+    "find": "self.rounds.is_empty() && self.care != care",
+    "with": "self.care != care",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib a_project_on_light_finishes_a_big_job_without_a_second_look_and_a_thorough_one_looks_at_a_small_one"
   },
@@ -1170,5 +1170,13 @@
     "with": "plan.look.as_mut().filter(|_| false)",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib work_sent_back_after_a_look_that_passed_is_looked_at_again"
+  },
+  {
+    "proves": "a lead that goes on with its conversation is told of a setting changed while it was away",
+    "file": "src/engine.rs",
+    "find": "if (told || went_on) && self",
+    "with": "if told && self",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_changed_setting_is_told_to_the_lead_and_to_no_other"
   }
 ]

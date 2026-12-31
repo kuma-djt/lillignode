@@ -1312,13 +1312,14 @@ impl<B: AgentBackend> Engine<B> {
             // A job that is over stays over, whatever the setting is now.
             let open =
                 |j: &&mut crate::steps::Job| j.folder == folder && j.state() == crate::steps::JobState::Open;
-            for look in self.plans.iter_mut().filter(open).filter_map(|j| j.look.as_mut()) {
-                look.go_by(care);
-            }
-            if let Some(lead) = self.ws.lead_of(&folder).map(AgentKey::number).filter(|_| told) {
-                if self.not_due(&folder, None).contains(&lead) {
-                    self.crew_note(lead, &format!("The person changed a setting. {}", care.told()));
-                }
+            let looks = self.plans.iter_mut().filter(open).filter_map(|j| j.look.as_mut());
+            let moved = looks.map(|look| look.go_by(care)).filter(|new| *new).count() > 0;
+            let Some(lead) = self.ws.lead_of(&folder) else { continue };
+            // A lead that goes on with its conversation knows the setting it had there. One in a new
+            // conversation is told of it when it starts.
+            let went_on = moved && self.ws.by_key(lead).is_some_and(Entry::begun);
+            if (told || went_on) && self.not_due(&folder, None).contains(&lead.number()) {
+                self.crew_note(lead.number(), &format!("The person changed a setting. {}", care.told()));
             }
         }
         for (folder, line) in ruled {
@@ -10800,11 +10801,21 @@ mod crew_tests {
         let held = |e: &Engine<Fake>, key| e.copy(SystemTime::now()).agent(key).unwrap().held.join("");
         assert!(held(&e, lead).contains("pick the lightest model"), "{}", held(&e, lead));
         assert!(!held(&e, other).contains("Light"));
+        // Changed while it was away, as after a quit: a lead that goes on where it was is told too.
+        let list = (vec!["Find it".to_string()], Vec::new());
+        crate::steps::add(&mut e.plans, &work, None, None, "codex", list, 1).unwrap();
+        crate::projects::set_care(&root, &work, "thorough").unwrap();
+        e.ws.written(lead, AgentStatus::Idle);
+        let crew = e.crew.as_mut().unwrap();
+        (crew.record_at, crew.care) = (None, Default::default());
+        e.tend_projects();
+        assert!(held(&e, lead).contains("pick the strongest model"), "{}", held(&e, lead));
+        assert!(!held(&e, other).contains("Thorough"));
         // A new lead has it with the first message typed to it.
         e.toggle_lead(other);
         let _ = e.type_from_page(other, "Go on".into(), vec![], true).unwrap();
         let told = typed_to(&sent, 4).join("");
-        assert!(told.contains("You lead this project now") && told.contains("on Light"), "{told}");
+        assert!(told.contains("You lead this project now") && told.contains("on Thorough"), "{told}");
         let _ = std::fs::remove_dir_all(root);
     }
 
