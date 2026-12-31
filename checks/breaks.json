@@ -983,7 +983,7 @@
     "proves": "a draft is not moved over a file that changed in the project",
     "file": "src/drafts.rs",
     "find": "None => clash.push(file),",
-    "with": "None => to_write.push((file, now, here)),",
+    "with": "None => changes.push(Change { file, now, here }),",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib changes_to_the_same_line_stop_the_whole_draft_and_nothing_is_written_over"
   },
@@ -1186,5 +1186,53 @@
     "with": "",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib spending_sending_publishing_and_deleting_are_asked_each_time"
+  },
+  {
+    "proves": "a draft that cannot be moved whole leaves the project as it was",
+    "file": "src/drafts.rs",
+    "find": "filter(|c| take_back(folder, c).is_err())",
+    "with": "filter(|_| false)",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_draft_that_cannot_be_moved_whole_leaves_the_project_as_it_was"
+  },
+  {
+    "proves": "a draft follows no link out of its own folders",
+    "file": "src/drafts.rs",
+    "find": "Ok(m) if m.file_type().is_symlink() => {",
+    "with": "Ok(m) if m.file_type().is_symlink() && file.is_empty() => {",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_link_in_the_drafts_own_folders_reaches_nothing_outside"
+  },
+  {
+    "proves": "a draft does not carry an agent's settings",
+    "file": "src/drafts.rs",
+    "find": "if SETTINGS.contains(&low.as_str()) {",
+    "with": "if false {",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_draft_reaches_no_file_outside_the_project_nor_gits_own"
+  },
+  {
+    "proves": "a draft does not reach git's folder under a short name",
+    "file": "src/drafts.rs",
+    "find": "|| is_alias(&low)",
+    "with": "",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_draft_reaches_no_file_outside_the_project_nor_gits_own"
+  },
+  {
+    "proves": "a file that may run may still run once its draft is in",
+    "file": "src/drafts.rs",
+    "find": "if whole.runs { mode | ((mode & 0o444) >> 2) } else { mode & !0o111 }",
+    "with": "mode & !0o111",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib who_may_read_a_file_and_whether_it_runs_go_with_it"
+  },
+  {
+    "proves": "a button for a draft from before it stopped does not write over the project",
+    "file": "src/engine.rs",
+    "find": "_ if (how == \"draft-use\") != (draft.state == State::Stopped) => {",
+    "with": "_ if how.is_empty() => {",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib two_agents_change_one_file_and_neither_ones_work_is_lost"
   }
 ]
