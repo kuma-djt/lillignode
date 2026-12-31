@@ -464,8 +464,8 @@ Each is a POST of JSON with the page's own Origin and the token named above. An 
 | `approve-all`, `start-one`, `not-now` | answer an ask to start agents |
 | `choose-rule` | answer as `choose` does, and keep the answer as a rule of the project |
 | `job-close` | close a job on the plan: `to` is its project's folder as shown, `id` its number. Its open steps are dropped |
-| `pick`, `pick-rule` | who does a step nobody has yet: `to` and `id` as for `job-close`, `choice` its place in the job, from 0, `words` the agent's label, or empty for a tool of the user's own; and that choice kept as a rule |
-| `pick-answer` | what the user's own tool answered, in `words`: the step is done and the lead is given it |
+| `pick`, `pick-rule` | who does a step nobody has yet: `to` and `id` as for `job-close`, `choice` its place in the job, from 0, `words` the agent's label, or empty for a tool of the user's own; and that choice kept as a rule. `check` is the step's words: the press is refused where the plan has changed since |
+| `pick-answer` | what the user's own tool answered, in `words`, and `check` as for `pick`: the step is done and the lead is given it |
 | `line-holds`, `line-open` | the user's word on a job's line: `to` and `id` as for `job-close`, `choice` the line, from 0 |
 | `rename`, `instructions`, `lead`, `open` | an agent's name, its standing instructions, its crew's lead, and opening finished work |
 | `remove-ask`, `remove`, `stop` | ask what taking an agent out would do, do it, or stop it |

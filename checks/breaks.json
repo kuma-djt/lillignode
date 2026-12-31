@@ -910,16 +910,16 @@
   {
     "proves": "an agent the person chose for a step holds the lead from that moment",
     "file": "src/engine.rs",
-    "find": "        if let Some(state) = self.state_folder() {\n            self.keep_plans(&state);\n        }\n        self.tell_lead(lead, &told);",
-    "with": "        self.tell_lead(lead, &told);",
+    "find": "        step.pick = Some(pick);\n        if let Some(state) = self.state_folder() {\n            self.keep_plans(&state);\n        }",
+    "with": "        step.pick = Some(pick);",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib a_step_goes_to_the_agent_the_person_chose_and_a_rule_keeps_it"
   },
   {
     "proves": "the answer of the person's own tool goes back once",
     "file": "src/engine.rs",
-    "find": "        step.state = crate::steps::StepState::Done;\n        let told",
-    "with": "        let told",
+    "find": "        step.state = crate::steps::StepState::Done;\n        step.answer",
+    "with": "        step.answer",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib a_step_goes_to_the_agent_the_person_chose_and_a_rule_keeps_it"
   },
@@ -962,6 +962,38 @@
     "with": "self.at",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib a_rule_never_used_is_offered_for_removal_after_a_month"
+  },
+  {
+    "proves": "a new list does not drop a step the person chose an agent for",
+    "file": "src/steps.rs",
+    "find": "if let Some(step) = left {",
+    "with": "if let Some(step) = left.filter(|_| false) {",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_step_goes_to_the_agent_the_person_chose_and_a_rule_keeps_it"
+  },
+  {
+    "proves": "the answer of the person's own tool stays in the plan",
+    "file": "src/engine.rs",
+    "find": "        step.answer = Some(words.to_string());\n",
+    "with": "",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_step_goes_to_the_agent_the_person_chose_and_a_rule_keeps_it"
+  },
+  {
+    "proves": "what the person cannot see in a pasted answer is taken out",
+    "file": "src/engine.rs",
+    "find": "words.chars().filter(|c| !crate::handoff::hidden(*c)).collect();\n        let words = words.trim();\n        if words.is_empty() || words.chars().count() > crate::picks::MOST_ANSWER",
+    "with": "words.chars().collect();\n        let words = words.trim();\n        if words.is_empty() || words.chars().count() > crate::picks::MOST_ANSWER",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_step_goes_to_the_agent_the_person_chose_and_a_rule_keeps_it"
+  },
+  {
+    "proves": "a press on a step that is another one by now changes nothing",
+    "file": "src/engine.rs",
+    "find": ".filter(|n| job.steps.get(*n).is_some_and(|s| s.words == words))",
+    "with": ".filter(|n| *n < job.steps.len() || words.is_empty())",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_step_goes_to_the_agent_the_person_chose_and_a_rule_keeps_it"
   },
   {
     "proves": "a line the person ticked is not unticked by an agent",
