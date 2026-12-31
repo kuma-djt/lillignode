@@ -1197,6 +1197,7 @@
   },
   {
     "proves": "a draft follows no link out of its own folders",
+    "system": "linux",
     "file": "src/drafts.rs",
     "find": "Ok(m) if m.file_type().is_symlink() => {",
     "with": "Ok(m) if m.file_type().is_symlink() && file.is_empty() => {",
@@ -1221,6 +1222,7 @@
   },
   {
     "proves": "a file that may run may still run once its draft is in",
+    "system": "linux",
     "file": "src/drafts.rs",
     "find": "if whole.runs { mode | ((mode & 0o444) >> 2) } else { mode & !0o111 }",
     "with": "mode & !0o111",
