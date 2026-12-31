@@ -88,6 +88,11 @@ impl Look {
             self.care = care;
         }
     }
+
+    /// A step is done anew: what any look saw of it is not what is there now.
+    pub fn unsee(&mut self, step: &str) {
+        self.rounds.iter_mut().for_each(|r| r.steps.retain(|s| s != step));
+    }
 }
 
 /// How far a job's second look is.

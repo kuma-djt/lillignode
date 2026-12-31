@@ -3289,6 +3289,9 @@ impl<B: AgentBackend> Engine<B> {
                         return Ok((id, to, from));
                     }
                     let step = self.step_named(&mut card);
+                    if let Some(why) = step.as_ref().and_then(|s| self.chosen_since(s, &card, now)) {
+                        return Err(why);
+                    }
                     let Some((cards, _)) = &mut self.handoffs else { return Err("hand-offs are off".into()) };
                     cards.add(card.clone())?;
                     if let Some(step) = step {
@@ -3938,6 +3941,28 @@ impl<B: AgentBackend> Engine<B> {
         Some((self.leads_card(card)?.1, job_of(&named), number))
     }
 
+    /// Why a step's hand-off is not sent on: between the lead's asking and
+    /// now, the person chose who does it. The lead is told. What is a record
+    /// of finished work stands, as that was done before they chose.
+    fn chosen_since(
+        &mut self,
+        (folder, job, number): &(std::path::PathBuf, Option<usize>, usize),
+        card: &crate::handoff::Card,
+        now: SystemTime,
+    ) -> Option<String> {
+        if card.extra.is_some() {
+            return None;
+        }
+        let crew = self.able(folder, now);
+        let open: Vec<&str> = crew.iter().map(|c| c.label.as_str()).collect();
+        let step = crate::steps::meant(&mut self.plans, folder, *job)?.numbered(*number)?;
+        let why = format!("{}; nothing was sent", crate::picks::against(step, &card.to, &open)?);
+        if let Some(lead) = self.ws.lead_of(folder) {
+            self.tell_lead(lead, &format!("Your hand-off of step {number} was not sent on: {why}."));
+        }
+        Some(why)
+    }
+
     /// Ties the lead's card to the step it names. A number no step has ties it to none.
     fn note_step(
         &mut self,
@@ -4048,6 +4073,9 @@ impl<B: AgentBackend> Engine<B> {
                 let own = step.record.as_deref().and_then(find);
                 if own.is_some_and(sent_back) {
                     (step.record, again) = (None, true);
+                }
+                if let Some(look) = plan.look.as_mut().filter(|_| again) {
+                    look.unsee(&step.words);
                 }
                 let handed = !step.handed.is_empty() && step.handed.iter().all(|h| h.done);
                 if handed || own.is_some_and(finished) {
@@ -10516,6 +10544,14 @@ mod crew_tests {
         assert_eq!((last(&e).state, offered(&e, &last(&e).id)), (crate::handoff::CardState::Dismissed, None));
         let rules = || crate::projects::rules(Some(&root), &work).rules;
         assert_eq!((rules()[0].used, rules()[0].uses[0].by.as_str()), (1, "codex (work)"));
+        // As many cards as may wait are waiting already: a rule still answers.
+        for n in 0..crate::handoff::MOST_FOR_YOU {
+            calls(&mut e, &root, "claude (work)", "raise_card", ask(&format!("Which size for page {n}?")));
+        }
+        let full = calls(&mut e, &root, "codex (work)", "raise_card", ask("Which font?"));
+        assert!(full.contains("already waiting"), "{full}");
+        let said = calls(&mut e, &root, "codex (work)", "raise_card", ask("Which colour?"));
+        assert!(said.starts_with("The person's rule 1 answers this: Blue."), "{said}");
         let plan = calls(&mut e, &root, "codex (work)", "read_plan", serde_json::json!({}));
         assert!(plan.starts_with("Rules the person set"), "{plan}");
         // One it went by without asking is noted with the work.
@@ -10523,7 +10559,7 @@ mod crew_tests {
             "finished": { "waits": false, "rules": [1] } });
         calls(&mut e, &root, "codex (work)", "raise_card", done);
         look(&mut e);
-        assert_eq!((rules()[0].used, rules()[0].uses[1].on.as_deref()), (2, Some("Result: The header")));
+        assert_eq!((rules()[0].used, rules()[0].uses[2].on.as_deref()), (3, Some("Result: The header")));
         // One started later is given it.
         let start = |e: &mut Engine<Fake>| {
             e.ws.start_new("codex", Vec::new(), AgentKind::Codex, work.clone()).unwrap();
@@ -10897,6 +10933,15 @@ mod crew_tests {
         let said = calls(&mut e, &root, "claude (work)", "propose_hand_off", hand("codex"));
         assert!(said.contains("the person chose claude for this step"), "{said}");
         assert_eq!(e.notes.as_ref().unwrap().waiting.len(), 1);
+        // One the lead had asked for just before the person chose goes to nobody either.
+        let step = serde_json::json!({ "step": 2, "job": 1 });
+        let (from, key) = (Some("claude (work)"), Some("key-claude"));
+        crate::handoff::propose_with(&root, "codex", from, key, "Check it", Some(&step)).unwrap();
+        e.handoffs_read_at = None;
+        look(&mut e);
+        assert!(e.plans[0].steps[1].handed.is_empty() && typed_to(&sent, 2).is_empty());
+        let told = &e.notes.as_ref().unwrap().waiting;
+        assert!(told.iter().any(|(_, w, _)| w.contains("hand-off of step 2 was not sent on")), "{told:?}");
         // Kept as a rule, it holds for the next job, whatever its lead picks.
         assert!(who(&e, 1).may_rule());
         e.pick_as_rule(&shown, "1", (Some(1), "Check it")).unwrap();
@@ -10987,6 +11032,27 @@ mod crew_tests {
         e.rename(codex, "captain").unwrap();
         let plan = calls(&mut e, &root, "codex (work)", "read_plan", serde_json::json!({}));
         assert!(plan.contains("3. Test it, open"), "{plan}");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn work_sent_back_after_a_look_that_passed_is_looked_at_again() {
+        use crate::second_look::{far, Far};
+        let (mut e, _sent, root) = pair();
+        reports(&mut e, 2, "idle");
+        big_job(&mut e, &root);
+        let fine = || serde_json::json!({ "job": 1, "faults": [] });
+        calls(&mut e, &root, "codex (work)", "second_look", fine());
+        assert_eq!(far(&e.plans[0]), Far::Passed);
+        let id = e.plans[0].steps[1].record.clone().unwrap();
+        let check = e.handoffs.as_ref().unwrap().0.cards.iter().find(|c| c.id == id).unwrap().check();
+        e.card_reply(&id, &check, "send-back", None, "Say where each price is from").unwrap();
+        look(&mut e);
+        assert_eq!(e.plans[0].steps[1].state, crate::steps::StepState::Open);
+        finish_step(&mut e, &root, 2);
+        assert_eq!(far(&e.plans[0]), Far::With, "what it passed is not what is there now");
+        calls(&mut e, &root, "codex (work)", "second_look", fine());
+        assert_eq!(far(&e.plans[0]), Far::Passed);
         let _ = std::fs::remove_dir_all(root);
     }
 
