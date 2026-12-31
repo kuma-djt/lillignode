@@ -21,6 +21,8 @@ const USES: usize = 10;
 const ANSWERS: usize = 20;
 /// A rule not used for this long is offered for removal, in milliseconds.
 const IDLE: u64 = 30 * 24 * 60 * 60 * 1000;
+/// How much of what a card said an agent is told with its rule, in characters.
+const MOST_ABOUT: usize = 200;
 /// What an agent is told with the rules.
 pub const LIMIT: &str = "No rule lets you spend, send, publish or delete anything: ask the person each time.";
 
@@ -41,6 +43,17 @@ pub struct Rule {
     /// Its number in its project, which stays its own.
     pub number: usize,
     pub question: String,
+    /// What the card said below its title: the same title over other words
+    /// is another question.
+    #[serde(default)]
+    pub about: String,
+    /// What there was to choose from.
+    #[serde(default)]
+    pub options: Vec<String>,
+    /// The kind of work it says who does, for one made on the plan (see
+    /// `picks`). Such a rule answers no card, and a card's gives no step away.
+    #[serde(default)]
+    pub work: Option<String>,
     pub answer: String,
     /// When the person made it, in milliseconds since 1970.
     pub at: u64,
@@ -56,6 +69,22 @@ pub struct Rule {
 pub struct Answer {
     pub question: String,
     pub answer: String,
+}
+
+/// A question as a card asks it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Asked {
+    pub question: String,
+    pub about: String,
+    pub options: Vec<String>,
+}
+
+impl Asked {
+    pub fn of(words: &str, options: &[&str]) -> Self {
+        let about = words.split_once('\n').map_or("", |(_, rest)| rest).trim().to_string();
+        let options = options.iter().map(|o| o.to_string()).collect();
+        Self { question: question(words), about, options }
+    }
 }
 
 /// A project's rules, and the last answers.
@@ -103,11 +132,22 @@ pub fn always_asked<'a>(words: impl IntoIterator<Item = &'a str>) -> bool {
         wipe wipes wiped drop drops dropped dropping discard discards overwrite overwrites overwritten \
         overwriting replace replaces replaced reset resets revert reverts force uninstall \
         purge destroy trash rm cancel cancels password passwords credential credentials \
-        secret secrets token tokens";
+        secret secrets token tokens \
+        charge charges charged charging order orders ordered ordering transfer transfers transferred eur gbp \
+        upgrade upgrades upgraded signup sign signs signed book books booked booking bid bids hire tip \
+        pr prs reply replies replied message messages messaged forward forwards forwarded comment comments \
+        commented call calls announce announces share visible unpublish clear clears cleared clean cleans \
+        cleaned cleanup kill kills killed terminate stop shutdown bin migrate migrates migrated migration \
+        migrations truncate prod agree agrees consent contract";
+    // Words that are harmless in other places.
+    const PHRASES: [&str; 3] = ["pull request", "format the", "format this"];
     words.into_iter().any(|text| {
         let lower = text.to_lowercase();
         crate::crew_talk::needs_the_person(text).is_some()
-            || lower.contains(['$', '€', '£'])
+            || lower.contains(['$', '€', '£', '¥', '₹'])
+            // The lists are of English words: what they cannot read is asked.
+            || text.chars().any(|c| (c.is_alphabetic() && !c.is_ascii()) || crate::handoff::hidden(c))
+            || PHRASES.iter().any(|p| lower.contains(p))
             || lower
                 .split(|c: char| !c.is_alphanumeric())
                 .any(|w| !w.is_empty() && WORDS.split_whitespace().any(|k| k == w))
@@ -119,12 +159,15 @@ impl Rules {
         *self == Self::default()
     }
 
-    /// The rule for a question, where its answer is one of the options.
-    pub fn answering(&self, question: &str, options: &[&str]) -> Option<&Rule> {
-        self.rules
-            .iter()
-            .find(|r| plain(&r.question) == plain(question))
-            .filter(|r| options.contains(&r.answer.as_str()))
+    /// The rule for a question: made of the same one, with the same words
+    /// below it and the same to choose from.
+    pub fn answering(&self, asked: &Asked) -> Option<&Rule> {
+        self.rules.iter().find(|r| r.answers(asked)).filter(|r| asked.options.contains(&r.answer))
+    }
+
+    /// Who the person set for a kind of work.
+    pub fn doing(&self, work: &str) -> Option<&Rule> {
+        self.rules.iter().find(|r| r.does(work))
     }
 
     /// What the person last answered to this question, with no rule made.
@@ -143,19 +186,47 @@ impl Rules {
 
     /// Makes an answer a rule. One for the same question is replaced, and
     /// starts anew. Its number, or why not.
-    pub fn keep(&mut self, question: &str, answer: &str, at: u64) -> Result<usize, String> {
-        let left = self.rules.iter().filter(|r| plain(&r.question) != plain(question)).count();
-        if left >= MOST {
+    pub fn keep(&mut self, asked: &Asked, answer: &str, at: u64) -> Result<usize, String> {
+        let number = self.add(asked, None, answer, at, |r| r.answers(asked))?;
+        self.answers.retain(|a| plain(&a.question) != plain(&asked.question));
+        Ok(number)
+    }
+
+    /// Makes a rule of who does a kind of work.
+    pub fn keep_doing(&mut self, work: &str, who: &str, at: u64) -> Result<usize, String> {
+        let asked = Asked { question: crate::picks::question(work), ..Asked::default() };
+        self.add(&asked, Some(work.to_string()), who, at, |r| r.does(work))
+    }
+
+    fn add(
+        &mut self,
+        asked: &Asked,
+        work: Option<String>,
+        answer: &str,
+        at: u64,
+        same: impl Fn(&Rule) -> bool,
+    ) -> Result<usize, String> {
+        if self.rules.iter().filter(|r| !same(r)).count() >= MOST {
             return Err(format!(
                 "the project has {MOST} rules, the most it can have; remove one on its page"
             ));
         }
         self.last += 1;
         let number = self.last;
-        self.rules.retain(|r| plain(&r.question) != plain(question));
-        self.answers.retain(|a| plain(&a.question) != plain(question));
-        let (question, answer) = (question.to_string(), answer.to_string());
-        self.rules.push(Rule { number, question, answer, at, used: 0, uses: Vec::new() });
+        self.rules.retain(|r| !same(r));
+        let Asked { question, about, options } = asked.clone();
+        let answer = answer.to_string();
+        self.rules.push(Rule {
+            number,
+            question,
+            about,
+            options,
+            work,
+            answer,
+            at,
+            used: 0,
+            uses: Vec::new(),
+        });
         Ok(number)
     }
 
@@ -170,14 +241,32 @@ impl Rules {
 }
 
 impl Rule {
-    /// Never used, for long enough that it may as well go.
+    fn answers(&self, asked: &Asked) -> bool {
+        let set = |of: &[String]| of.iter().map(|o| plain(o)).collect::<std::collections::BTreeSet<_>>();
+        self.work.is_none()
+            && plain(&self.question) == plain(&asked.question)
+            && plain(&self.about) == plain(&asked.about)
+            && set(&self.options) == set(&asked.options)
+    }
+
+    fn does(&self, work: &str) -> bool {
+        self.work.as_deref().is_some_and(|w| plain(w) == plain(work))
+    }
+
+    /// Not used for long enough that it may as well go.
     pub fn idle(&self, now: u64) -> bool {
-        self.used == 0 && now.saturating_sub(self.at) >= IDLE
+        now.saturating_sub(self.uses.last().map_or(self.at, |u| u.at)) >= IDLE
     }
 
     /// The rule as an agent is told it.
     pub fn told(&self) -> String {
-        format!("rule {}. {} {}", self.number, self.question, self.answer)
+        let about: String = self.about.split_whitespace().collect::<Vec<_>>().join(" ");
+        let about = match about.chars().count() {
+            0 => String::new(),
+            n if n > MOST_ABOUT => format!(" ({}...)", about.chars().take(MOST_ABOUT).collect::<String>()),
+            _ => format!(" ({about})"),
+        };
+        format!("rule {}. {}{about} {}", self.number, self.question, self.answer)
     }
 }
 
@@ -202,15 +291,30 @@ mod tests {
     #[test]
     fn a_rule_answers_the_same_question_whoever_asks_it() {
         let mut r = Rules::default();
-        assert_eq!(r.keep("Which colour for the header?", "Blue", 5), Ok(1));
+        let asked = |title: &str, options: &[&str]| Asked::of(title, options);
         let options = ["Green", "Blue"];
-        assert_eq!(r.answering("which  colour for the Header", &options).unwrap().number, 1);
-        assert!(r.answering("Which colour for the footer?", &options).is_none(), "another question");
-        assert!(r.answering("Which colour for the header?", &["Red", "Green"]).is_none(), "not an option");
+        let header = asked("Which colour for the header?\nIt is on every page.", &options);
+        assert_eq!(r.keep(&header, "Blue", 5), Ok(1));
+        let again =
+            asked("Question: which  colour for the Header\n\nIt is on every  page", &["Blue", "Green"]);
+        assert_eq!(r.answering(&again).unwrap().number, 1);
+        for (other, why) in [
+            (asked("Which colour for the footer?\nIt is on every page.", &options), "another question"),
+            (
+                asked("Which colour for the header?\nOnly on the letter.", &options),
+                "the same name over other words",
+            ),
+            (
+                asked("Which colour for the header?\nIt is on every page.", &["Blue", "Green", "Any"]),
+                "other options",
+            ),
+        ] {
+            assert!(r.answering(&other).is_none(), "{why}");
+        }
         r.used(1, Use { by: "codex (shop)".into(), at: 9, on: None });
         assert_eq!((r.rules[0].used, r.rules[0].uses[0].by.as_str()), (1, "codex (shop)"));
         // The same question again replaces it, under a number no agent was told before.
-        assert_eq!(r.keep("Which colour for the header?", "Green", 6), Ok(2));
+        assert_eq!(r.keep(&header, "Green", 6), Ok(2));
         assert_eq!((r.rules.len(), r.rules[0].answer.as_str(), r.rules[0].used), (1, "Green", 0));
     }
 
@@ -226,12 +330,44 @@ mod tests {
             "Delete the old fixtures?",
             "Overwrite the file?",
             "Is it ready to go live?",
+            "Charge the card on file?",
+            "Transfer 500 EUR to the supplier?",
+            "Order 200 units now?",
+            "Sign up for the Pro plan?",
+            "Book the flight?",
+            "Open a pull request on their repository?",
+            "Reply to the customer?",
+            "Message the client with the quote?",
+            "Make the repo visible to everyone?",
+            "Clear the database?",
+            "Clean out old backups?",
+            "Format the disk?",
+            "Kill the running server?",
+            "Apply the migration to prod?",
+            "d\u{435}lete it all?",
+            "\u{ff44}\u{ff45}\u{ff4c}\u{ff45}\u{ff54}\u{ff45} it?",
+            "\u{bf}Borrar la tabla? S\u{ed}",
         ] {
             assert!(always_asked([asks]), "{asks}");
         }
-        for free in ["Which colour for the header?", "Tabs or spaces?", "Feet or metres?"] {
+        for free in
+            ["Which colour for the header?", "Tabs or spaces?", "Feet or metres?", "Which date format?"]
+        {
             assert!(!always_asked([free]), "{free}");
         }
+    }
+
+    #[test]
+    fn a_rule_on_who_does_a_kind_of_work_and_one_from_a_card_never_stand_in_for_each_other() {
+        let mut r = Rules::default();
+        let card = Asked::of("Who does checking?\nJust for this typo.", &["codex", "claude"]);
+        r.keep(&card, "codex", 1).unwrap();
+        assert!(r.doing("checking").is_none());
+        r.keep_doing("checking", "claude", 2).unwrap();
+        assert_eq!((r.rules.len(), r.doing("Checking").unwrap().answer.as_str()), (2, "claude"));
+        assert_eq!(r.answering(&card).unwrap().answer, "codex");
+        assert!(r.answering(&Asked::of("Who does checking?", &["codex", "claude"])).is_none());
+        assert!(told(&r.rules)[1].contains("Who does checking? (Just for this typo.) codex"));
     }
 
     #[test]
@@ -243,18 +379,18 @@ mod tests {
             r.answer(&format!("Question {i}"), "Yes");
         }
         assert_eq!((r.answers.len(), r.answered("Tabs or spaces?")), (ANSWERS, None));
-        r.keep("Question 29", "Yes", 1).unwrap();
+        r.keep(&Asked::of("Question 29", &["Yes"]), "Yes", 1).unwrap();
         assert_eq!(r.answered("Question 29"), None, "a rule now");
     }
 
     #[test]
     fn a_rule_never_used_is_offered_for_removal_after_a_month() {
         let mut r = Rules::default();
-        r.keep("Feet or metres?", "Metres", 1000).unwrap();
+        r.keep(&Asked::of("Feet or metres?", &["Feet", "Metres"]), "Metres", 1000).unwrap();
         assert!(!r.rules[0].idle(IDLE));
         assert!(r.rules[0].idle(IDLE + 1000));
-        r.used(1, Use { by: "a".into(), at: 1, on: None });
-        assert!(!r.rules[0].idle(IDLE * 2));
+        r.used(1, Use { by: "a".into(), at: IDLE, on: None });
+        assert!(!r.rules[0].idle(IDLE + 1000) && r.rules[0].idle(IDLE * 2), "a month from its last use");
         assert_eq!(told(&r.rules)[1], "rule 1. Feet or metres? Metres");
         assert!(told(&r.rules)[0].contains(LIMIT) && told(&[]).is_empty());
     }

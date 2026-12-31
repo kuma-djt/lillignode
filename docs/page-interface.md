@@ -584,7 +584,7 @@ The actions of `alerts` are `look` and `off`, with the phone's own address at Ap
 | `problem` | why the folder could not be read, or null |
 | `team_size`, `team_sizes` | the team size, or null, and those that can be picked, or null while the page may not start agents |
 | `notes`, `words`, `from`, `at`, `job` | the project's notes, each with who wrote it (`you` for the user), when, and which job it came from; null where that is not known |
-| `rules`, `rule`, `question`, `answer` | the answers the user kept, each with its number |
+| `rules`, `rule`, `question`, `about`, `answer` | the answers the user kept, each with its number, and what the card said under its question, or an empty text |
 | `used`, `uses`, `by`, `on`, `idle` | how often a rule answered in the user's place, the last times with who asked and for which job, and whether it has gone a month without use |
 | `notes_problem` | why the notes could not be read, or null |
 | `outcome`, `words` | on every other action: whether it was kept |

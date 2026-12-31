@@ -174,7 +174,7 @@ pub fn put(
             told.push(format!("Step {}: {}.", a.step, theirs.told()));
             continue;
         }
-        let ruled = rules(&question(&a.work));
+        let ruled = rules(&a.work);
         let set = ruled.and_then(|(n, who)| Some((n, crew.iter().find(|c| names(&who, &c.label))?)));
         let agent = match set {
             Some((_, able)) => able,
@@ -444,7 +444,7 @@ mod tests {
         let mut job = job();
         job.steps[0].pick =
             Some(Pick { agent: Some("claude (shop)".into()), yours: true, ..Pick::default() });
-        let rule = |q: &str| (q == "Who does checking?").then(|| (4, "claude".to_string()));
+        let rule = |q: &str| (q == "checking").then(|| (4, "claude".to_string()));
         let (told, used) = put(&asked, &mut job, &[], &crew(), rule).unwrap();
         let who = |n: usize| job.steps[n].pick.as_ref().unwrap().agent.as_deref();
         assert_eq!((who(0), who(1)), (Some("claude (shop)"), Some("claude (shop)")));
