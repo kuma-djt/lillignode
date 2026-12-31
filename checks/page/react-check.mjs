@@ -566,8 +566,7 @@ const checks = {
     const two = await panes(page);
     const of = (n) => page.locator(".pane", { has: page.locator(`h1:text-is("${n}")`) }).locator(".screen pre");
     await page.waitForFunction(() => [...document.querySelectorAll(".pane .screen pre")].every((e) => e.querySelector(".line")), null, { timeout: 8000 });
-    const was = await of("checkout").innerText(); await sleep(700);
-    const moves = was !== await of("checkout").innerText();
+    const was = await of("checkout").innerText(), moves = await until(async () => was !== await of("checkout").innerText());
     await page.locator(".pane", { has: page.locator('h1:text-is("planner")') }).locator(".message textarea").fill("said beside");
     await page.keyboard.press("Enter");
     await page.waitForFunction(() => [...document.querySelectorAll(".pane")].find((e) => e.querySelector("h1").textContent === "planner").querySelector("pre").textContent.includes("said beside"), null, { timeout: 8000 });
