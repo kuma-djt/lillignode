@@ -112,6 +112,7 @@ export function lillignode() {
     // Keeps its name, what its agents are told first and, where one is given, its goal.
     describe: (folder, name, instructions, goal) => post("project-page", { token: now.state.typing, folder, action: "save", name, instructions, goal }),
     // Keeps how many agents its lead may have running; none, it asks for each.
+    care: (folder, care) => post("project-page", { token: now.state.typing, folder, action: "care", care }),
     team: (folder, team) => post("project-page", { token: now.state.typing, folder, action: "team", team }),
     dropRule: (folder, rule) => post("project-page", { token: now.state.typing, folder, action: "rule-remove", rule }),
     // Changes the note that says `was`; with no `words` it is removed.

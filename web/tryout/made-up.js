@@ -84,8 +84,10 @@ export function madeUp() {
     return [key, { key, lines, cursor: null, history: null }];
   }));
   let now = { state: null, screens: {}, lostAt: null };
+  // The second look at the job, which comes once its steps are done.
+  let look = { far: "fixing", by: "reader (shop)", faults: [{ what: "The receipt rounds down where the cart rounds up", shown: "node totals.js 19.995\ncart 20.00\nreceipt 19.99" }], remarks: ["The two could share one function"] };
   const readers = new Set();
-  const tell = () => { now = { state: { run: "1", typing: "made up", kinds: KINDS, agents, hub: hub(), handoffs: { token: "made up", cards }, plans: [{ folder_path: "~/shop", job: 1, title: "Totals that agree", state: "open", by: "planner (shop)", at: ago(14.5), steps: list, lines: known }, ...older], crew_talk: { bounds: { turns: 6, no_progress: 4 }, talks: [{ folder: "~/shop", held: null, count: lines.length, limit: 40, in_a_row: null, quiet: 0, lines }] } }, screens: screens(), told: {}, lostAt: null }; for (const r of readers) r(); };
+  const tell = () => { now = { state: { run: "1", typing: "made up", kinds: KINDS, agents, hub: hub(), handoffs: { token: "made up", cards }, plans: [{ folder_path: "~/shop", job: 1, title: "Totals that agree", state: "open", by: "planner (shop)", at: ago(14.5), steps: list, lines: known, look }, ...older], crew_talk: { bounds: { turns: 6, no_progress: 4 }, talks: [{ folder: "~/shop", held: null, count: lines.length, limit: 40, in_a_row: null, quiet: 0, lines }] } }, screens: screens(), told: {}, lostAt: null }; for (const r of readers) r(); };
   const set = (key, part) => { agents = agents.map((a) => (a.key === key ? { ...a, ...part } : a)); };
   const say = (key, ...lines) => wrote.set(key, [...wrote.get(key), ...lines]);
   const later = (ms, what) => setTimeout(() => { what(); tell(); }, ms);
@@ -165,9 +167,10 @@ export function madeUp() {
   };
   const setups = [{ name: "Review crew", shown: "made up", lead: "lead", first_message: false, agents: [["lead (site)", "claude --model opus", "opus"], ["second-look (site)", "codex", null, "lead", "Read each change once more. Say what could go wrong."]].map(([label, runs, model, of, told]) => ({ label, runs, model, helper_of: of || null, instructions: told || null, folder: "site", folder_path: "~/projects/site" })) }];
   // What the user gave each project, and the files in it: a made-up one keeps the names of those added, never a file.
-  const pages = new Map(), page = (folder) => pages.get(folder) || pages.set(folder, { name: null, instructions: null, goal: folder.endsWith("/shop") ? "The cart and the receipt show the same total." : null, team_size: null, team_sizes: [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], notes: folder.endsWith("/shop") ? [{ words: "Prices are kept in cents, never as a fraction.", from: "reader (shop)", at: "2026-12-30 14:05 UTC", job: 1 }, { words: "The bank's test account resets every night.", from: "checkout (shop)", at: "2026-12-30 14:20 UTC", job: 1 }] : [], rules: folder.endsWith("/shop") ? [{ rule: 1, question: "Round before or after adding?", answer: "After", at: ago(300), used: 1, idle: false, uses: [{ by: "tests (shop)", at: ago(10), on: "job 1" }] }] : [], notes_problem: null, files: [{ name: "src", is_folder: true }, { name: "README.md", is_folder: false }], more: 0, problem: null }).get(folder);
+  const pages = new Map(), page = (folder) => pages.get(folder) || pages.set(folder, { name: null, instructions: null, goal: folder.endsWith("/shop") ? "The cart and the receipt show the same total." : null, care: "normal", team_size: null, team_sizes: [2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], notes: folder.endsWith("/shop") ? [{ words: "Prices are kept in cents, never as a fraction.", from: "reader (shop)", at: "2026-12-30 14:05 UTC", job: 1 }, { words: "The bank's test account resets every night.", from: "checkout (shop)", at: "2026-12-30 14:20 UTC", job: 1 }] : [], rules: folder.endsWith("/shop") ? [{ rule: 1, question: "Round before or after adding?", answer: "After", at: ago(300), used: 1, idle: false, uses: [{ by: "tests (shop)", at: ago(10), on: "job 1" }] }] : [], notes_problem: null, files: [{ name: "src", is_folder: true }, { name: "README.md", is_folder: false }], more: 0, problem: null }).get(folder);
   const projectPage = async (folder) => ({ ...page(folder) });
   const describe = async (folder, name, instructions, goal) => { Object.assign(page(folder), { name: name || null, instructions: instructions || null, ...(goal !== undefined && { goal: goal || null }) }); return { outcome: "sent", words: "Saved." }; };
+  const care = async (folder, how) => { page(folder).care = how; return { outcome: "sent", words: "Saved." }; };
   const team = async (folder, size) => { page(folder).team_size = size; return { outcome: "sent", words: "Saved." }; };
   const note = async (folder, was, words) => { const p = page(folder); p.notes = p.notes.flatMap((n) => (n.words !== was ? [n] : words ? [{ ...n, words, from: "you" }] : [])); return { outcome: "sent", words: "Saved." }; };
   const dropRule = async (folder, rule) => { const p = page(folder); p.rules = p.rules.filter((r) => r.rule !== rule); return { outcome: "sent", words: "Saved." }; };
@@ -247,7 +250,7 @@ export function madeUp() {
     get: () => now,
     subscribe: (r) => { readers.add(r); return () => readers.delete(r); },
     show: (keys) => { shown = keys; tell(); },
-    teams, start, setup, skillDo, mod, seat, projectPage, describe, team, note, dropRule, addFile,
+    teams, start, setup, skillDo, mod, seat, projectPage, describe, care, team, note, dropRule, addFile,
     guide: async () => ({ problem: "This try-out has no guides." }),
     feeds: async () => ({ problem: "This try-out has no feeds." }),
     mods: async () => ({ mods, box: "none", folder: "~/.lillignode/mods", problem: null }),
@@ -261,6 +264,9 @@ export function madeUp() {
     attach: (file) => new Promise((done) => setTimeout(() => done({ outcome: "sent", words: "", path: "~/.lillignode/attached/" + file.name }), 400)),
     about: async (key) => (agents.find((a) => a.key === key).kind_name === "program" ? { skills: null, servers: [] } : { skills: SKILLS, servers: SERVERS, files: [{ group: "Instructions", whose: "this project", path: "~/shop/AGENTS.md", check: "1" }] }),
     hand: ({ action, id, choice, words }) => new Promise((done) => setTimeout(() => {
+      if (action.startsWith("look-")) {
+        look = { ...look, far: { "look-on": "to-come", "look-off": "off", "look-more": "fixing" }[action] }; tell(); return done({ outcome: "sent", words: "" });
+      }
       if (action.startsWith("pick")) {
         const says = action === "pick-answer" ? { state: "done" } : {}, it = list[choice].pick || {};
         const pick = action === "pick" ? { agent: words || null, work: it.work || "", because: "", yours: true, prompt: words ? null : "Do only this step: " + list[choice].words, may_rule: !!(words && it.work) } : { ...it, may_rule: false, ...(action === "pick-rule" && { because: "Your rule for " + it.work }) };

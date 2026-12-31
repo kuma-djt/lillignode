@@ -68,7 +68,7 @@ jobs:
           retention-days: 14
 
   # A check that cannot fail proves nothing: each one listed is run with its fix taken out, and must fail.
-  # The list is shared between three machines, since one alone takes most of an hour. For more machines,
+  # The list is shared between five machines, since three are too slow for it on a slow day. For more machines,
   # add to `part`: the rest follows.
   breaks-part:
     name: Fixes taken out, part ${{ matrix.part }}
@@ -79,7 +79,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [1, 2, 3]
+        part: [1, 2, 3, 4, 5]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:

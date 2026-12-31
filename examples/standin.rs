@@ -737,7 +737,16 @@ fn main() {
         "echo" => {
             print!("\x1b[?2004h");
             say("STANDIN READY echo");
-            echo(|_| {});
+            // As the stand-in Claude Code: "RUN <file>" starts a program from inside it. "REPORT <body>"
+            // sends a status report, as Codex sends its own.
+            echo(|message| {
+                let last = message.trim().rsplit(['\r', '\n']).next().unwrap_or_default();
+                if let Some(file) = last.strip_prefix("RUN ") {
+                    say(&format!("RAN {}", run_from(file.trim())));
+                } else if let Some(body) = last.strip_prefix("REPORT ") {
+                    codex_report(body.trim());
+                }
+            });
         }
         "echo-plain" => {
             say("STANDIN READY echo-plain");

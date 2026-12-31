@@ -696,6 +696,12 @@ impl<B: AgentBackend> Workspace<B> {
         mark.is_some_and(|m| self.seat_marks.get(seat).is_some_and(|mine| mine == m))
     }
 
+    /// Whether an agent can call Lillignode's tools and be known by it: it was
+    /// given the connector at its start, and its calls are tied to its seat.
+    pub fn can_answer(&self, label: &str) -> bool {
+        self.seat_marks.contains_key(label)
+    }
+
     pub fn attach_kit(&mut self, exe: PathBuf, kit: PathBuf) {
         self.kit = Some((exe, kit));
     }
@@ -992,6 +998,10 @@ impl<B: AgentBackend> Workspace<B> {
                     false
                 }
             };
+            // With no connector there is nothing the mark could tie.
+            if !attached {
+                self.seat_marks.remove(&seat);
+            }
             // Only a connector it was given, that can ask for its key, is waited on.
             if attached && key_from.is_some() && asks_told {
                 self.key_waits.insert(seat.clone(), None);

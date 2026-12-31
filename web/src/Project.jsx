@@ -6,6 +6,8 @@ import { ON_A_PHONE } from "./Phone.jsx";
 import { Node, progOf, stateOf, WORD } from "./signs.jsx";
 
 const MOST_BYTES = 10 * 1024 * 1024, MOST_WORDS = 4000, MOST_GOAL = 600;
+// How thorough a project's jobs are done, as the choice says it.
+const CARE = [["light", "Light: lighter models, a second look only if you ask"], ["normal", "Normal: a second look at big jobs"], ["thorough", "Thorough: the strongest models, a second look at every job"]];
 // A goal and instructions typed and not saved, by project, kept while its page is closed.
 const unsaved = new Map();
 const hasFiles = (e) => [...e.dataTransfer.types].includes("Files");
@@ -76,6 +78,10 @@ export const Project = memo(({ path, agents, talk, source, lost, open, add, setU
         <section>
           {talk && <><h2>Goal</h2>
             <Words value={goal} data-saved={was.goal} maxLength={MOST_GOAL} disabled={!can} aria-label="Goal" placeholder="What this project is for. Left empty, your next message says it" onChange={(e) => write({ goal: e.target.value })} /></>}
+          {talk && now && now.care && <label className="team">How thorough
+            <select value={now.care} disabled={!can} onChange={(e) => source.care(path, e.target.value).then((heard) => { setSaid(heard.outcome === "sent" ? "" : heard.words); return read(); })}>
+              {CARE.map(([care, says]) => <option key={care} value={care}>{says}</option>)}
+            </select></label>}
           <h2>Instructions</h2>
           <Words value={words} data-saved={was.words} maxLength={MOST_WORDS} disabled={!can} aria-label="Instructions" placeholder="What every agent here should know" onChange={(e) => write({ words: e.target.value })} />
           <div className="acts">{typed && can && <button type="button" className="btn pri" onClick={tell}>Save</button>}<span className="quiet" role="status">{said || (talk ? "New agents start with this. Those here get it with their next message." : "Each agent gets this at the start of a new conversation.")}</span></div>

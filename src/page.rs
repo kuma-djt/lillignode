@@ -2241,7 +2241,7 @@ fn project_named(reader: &Reader, state: &Path, named: &str) -> Option<PathBuf> 
 
 /// What the page's screen of one project sends, and nothing else: `open`
 /// reads it, `save` keeps its name, its instructions and, if sent, its goal,
-/// `team` its team size, and `note` changes the note that says `was` to
+/// `team` its team size, `care` how much care its jobs are done with, and `note` changes the note that says `was` to
 /// `words`, or takes it away when there are none.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -2257,6 +2257,8 @@ struct ProjectPageBody {
     goal: Option<String>,
     #[serde(default)]
     team: Option<usize>,
+    #[serde(default)]
+    care: String,
     #[serde(default)]
     rule: Option<usize>,
     #[serde(default)]
@@ -2298,6 +2300,7 @@ fn take_project(
         )),
         "team" if !can_start => became(Err("This page cannot start agents.".into())),
         "team" => became(crate::projects::set_team_size(state, &folder, sent.team)),
+        "care" => became(crate::projects::set_care(state, &folder, &sent.care)),
         "rule-remove" => became(crate::projects::change_rules(state, &folder, |rules| {
             let had = rules.rules.len();
             rules.rules.retain(|r| Some(r.number) != sent.rule);
@@ -2326,6 +2329,7 @@ fn take_project(
                 "goal": kept.and_then(|k| k.goal.clone()),
                 "instructions": kept.and_then(|k| k.instructions.clone()),
                 "team_size": kept.and_then(|k| k.team_size),
+                "care": kept.map(|k| k.care).unwrap_or_default().slug(),
                 "team_sizes": can_start.then(|| crate::projects::TEAM_SIZES.collect::<Vec<_>>()),
                 "rules": kept.into_iter().flat_map(|k| &k.rules.rules).map(|r| json!({
                     "rule": r.number, "question": r.question, "about": r.about, "answer": r.answer, "at": r.at, "used": r.used,
@@ -2634,6 +2638,19 @@ fn plan_json(p: &crate::steps::Job) -> Value {
             "seen": l.check.as_ref().map(|c| c.seen.clone()),
             "by": l.check.as_ref().and_then(|c| c.by.clone()),
         })).collect::<Vec<_>>(),
+        "look": look_json(p),
+    })
+}
+
+/// A job's second look, with what the last one that answered found.
+fn look_json(p: &crate::steps::Job) -> Value {
+    let rounds = p.look.as_ref().map(|l| l.rounds.as_slice()).unwrap_or_default();
+    let found = rounds.iter().rev().find_map(|r| r.found.as_ref());
+    json!({
+        "far": crate::second_look::far(p).slug(),
+        "by": rounds.last().map(|r| r.by.clone()),
+        "faults": found.map(|f| f.faults.iter().map(|x| json!({ "what": x.what, "shown": x.shown })).collect::<Vec<_>>()).unwrap_or_default(),
+        "remarks": found.map(|f| f.remarks.clone()).unwrap_or_default(),
     })
 }
 

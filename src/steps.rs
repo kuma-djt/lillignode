@@ -22,6 +22,8 @@ use std::path::{Path, PathBuf};
 pub const FILE: &str = "steps.json";
 /// The fewest and the most steps a list may have.
 pub const COUNT: std::ops::RangeInclusive<usize> = 2..=12;
+/// The highest number a step may have: a second look adds steps after a full list.
+const MOST_NUMBER: usize = 99;
 /// The most characters one step may hold.
 pub const MOST_WORDS: usize = 120;
 /// The most characters a job's title may hold.
@@ -80,6 +82,10 @@ pub struct Step {
     pub handed: Vec<Handed>,
     /// The card of the lead's own record that names this step.
     pub record: Option<String>,
+    /// The labels of the agents that did it, once it is done. Kept for the
+    /// second look, which none of them may give, whoever leads by then.
+    #[serde(default)]
+    pub did: Vec<String>,
     /// What a tool of the person's own answered, where one did it.
     #[serde(default)]
     pub answer: Option<String>,
@@ -185,7 +191,7 @@ impl Line {
 /// state after its last step, such as being checked by someone else.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum JobState {
-    /// It has steps to do, or a line that is not known to hold.
+    /// It has steps to do, a line that is not known to hold, or a second look to pass.
     Open,
     /// Nothing in it is left to do.
     Finished,
@@ -228,6 +234,9 @@ pub struct Job {
     /// How the person will know it worked.
     #[serde(default)]
     pub lines: Vec<Line>,
+    /// Its second look. None for a job listed before there were any.
+    #[serde(default)]
+    pub look: Option<crate::second_look::Look>,
 }
 
 impl Job {
@@ -241,6 +250,7 @@ impl Job {
             at,
             steps: Vec::new(),
             lines: Vec::new(),
+            look: Some(Default::default()),
         }
     }
 
@@ -265,12 +275,20 @@ impl Job {
             }
             let step = &mut before[i];
             step.number = None;
-            step.drop_unfinished();
+            // What a second look found is put right, whatever the list says.
+            if step.state != StepState::Open || !crate::second_look::is_fix(step) {
+                step.drop_unfinished();
+            }
             // Where it stood: after the step that was before it.
             let after = i
                 .checked_sub(1)
                 .and_then(|p| steps.iter().position(|s| s.words.eq_ignore_ascii_case(&before[p].words)));
             steps.insert(after.map_or(0, |p| p + 1), before[i].clone());
+        }
+        let mut last = steps.iter().filter_map(|s| s.number).max().unwrap_or(0);
+        for step in steps.iter_mut().filter(|s| s.number.is_none() && s.state == StepState::Open) {
+            last += 1;
+            step.number = Some(last);
         }
         (self.by, self.closed, self.steps) = (by.to_string(), false, steps);
     }
@@ -304,6 +322,7 @@ impl Job {
     pub fn close(&mut self) {
         self.closed = true;
         self.steps.iter_mut().for_each(Step::drop_unfinished);
+        crate::second_look::call_off(self);
     }
 
     pub fn state(&self) -> JobState {
@@ -311,7 +330,7 @@ impl Job {
             JobState::Open
         } else if self.closed {
             JobState::Closed
-        } else if self.unchecked().next().is_some() {
+        } else if self.unchecked().next().is_some() || !crate::second_look::far(self).over() {
             JobState::Open
         } else {
             JobState::Finished
@@ -333,7 +352,7 @@ impl Job {
 }
 
 impl Step {
-    fn drop_unfinished(&mut self) {
+    pub(crate) fn drop_unfinished(&mut self) {
         if self.state != StepState::Done {
             // Its hand-offs go on as steps of their own.
             self.state = StepState::Dropped;
@@ -464,6 +483,9 @@ pub fn told(jobs: &[Job], folder: &Path, over: bool) -> Vec<String> {
             };
             lines.push(format!("line {}. {} ({who}), {state}", i + 1, l.words));
         }
+        if let Some(look) = crate::second_look::line(j) {
+            lines.push(format!("Its second look: {look}."));
+        }
     }
     let ended: Vec<&&Job> = mine.iter().filter(|j| j.state() != JobState::Open).collect();
     for j in ended.iter().rev().take(if over { OVER_TOLD } else { 0 }) {
@@ -573,8 +595,8 @@ pub fn checked_number(number: &Value) -> Result<usize, String> {
     number
         .as_u64()
         .map(|n| n as usize)
-        .filter(|n| (1..=*COUNT.end()).contains(n))
-        .ok_or_else(|| "step is the number of one step in your list, from 1".to_string())
+        .filter(|n| (1..=MOST_NUMBER).contains(n))
+        .ok_or_else(|| "step is the number of one step in the job, from 1".to_string())
 }
 
 /// A job's number as it was sent, or what to fix. None when there is none.

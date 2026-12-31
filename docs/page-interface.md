@@ -202,6 +202,15 @@ A lead can list its steps before it starts. The page shows them as the plan. The
 | `prompt`, `may_rule` | what to give a tool of the user's own, when they do the step with one (`agent` is then null), and whether their choice can be kept as a rule |
 | `lines`, `yours`, `holds` | how the user will know the job worked, a line each with its `words`: whether only the user can check it, and whether it holds |
 | `how`, `seen` | how a line was checked (`used it`, `a test passed`, `read it only`, `could not check` or `failed`) and what was seen, with `by` and `at`; null before it is. `by` is null for the user |
+| `look` | the job's second look: the next rows |
+
+<!-- names: keys src/page.rs fn look_json -->
+
+| `look` | What it is |
+| --- | --- |
+| `far` | `off`, `to-come`, `nobody` (each agent there did some of the work), `with` (an agent is looking), `fixing`, `yours` (two looks in a row found something) or `passed` |
+| `by` | the agent that looks or looked last, or null |
+| `faults`, `what`, `shown`, `remarks` | what the last look that answered found: each fault with what shows it, and its remarks |
 
 ### Background sessions
 
@@ -478,6 +487,7 @@ Each is a POST of JSON with the page's own Origin and the token named above. An 
 | `job-close` | close a job on the plan: `to` is its project's folder as shown, `id` its number. Its open steps are dropped |
 | `pick`, `pick-rule` | who does a step nobody has yet: `to` and `id` as for `job-close`, `choice` its place in the job, from 0, `words` the agent's label, or empty for a tool of the user's own; and that choice kept as a rule. `check` is the step's words: the press is refused where the plan has changed since |
 | `pick-answer` | what the user's own tool answered, in `words`, and `check` as for `pick`: the step is done and the lead is given it |
+| `look-on`, `look-off`, `look-more` | a job is to have a second look, is taken without one, or is put right once more after two that found something: `to` and `id` as for `job-close` |
 | `line-holds`, `line-open` | the user's word on a job's line: `to` and `id` as for `job-close`, `choice` the line, from 0 |
 | `rename`, `instructions`, `lead`, `open` | an agent's name, its standing instructions, its crew's lead, and opening finished work |
 | `remove-ask`, `remove`, `stop` | ask what taking an agent out would do, do it, or stop it |
@@ -579,9 +589,10 @@ The actions of `alerts` are `look` and `off`, with the phone's own address at Ap
 | --- | --- |
 | `token` | the state's `typing` |
 | `folder` | the project's folder in full; one Lillignode does not know is refused |
-| `action` | `project-page`: `open` to read it, `save` to keep `name`, `goal` and `instructions`, `team` to keep the team size, `note` to change or remove a note, `rule-remove` to take a rule away |
+| `action` | `project-page`: `open` to read it, `save` to keep `name`, `goal` and `instructions`, `team` to keep the team size, `care` to keep how thorough its jobs are done, `note` to change or remove a note, `rule-remove` to take a rule away |
 | `name`, `instructions` | `project-page`: what to call it, and what each of its agents is told when it starts a new conversation; left empty, there is none. `project-file`: the file's `name` |
 | `goal` | `project-page`: what the project is for, told to its agents. Left out, it stays as it is; left empty, the user's next message becomes it |
+| `care` | `care`: `light`, `normal` or `thorough` |
 | `team` | `team`: how many agents may be running, the lead and helpers counted, for the lead to start another without a card, 2 to 12. Left out, each start is a card |
 | `was`, `words` | `note`: the note as it stands, and what it is to say. Left empty, it is removed |
 | `rule` | `rule-remove`: the rule's number |
@@ -594,6 +605,7 @@ The actions of `alerts` are `look` and `off`, with the phone's own address at Ap
 | `name`, `goal`, `instructions` | on `open`: what the user gave, or null. A goal not written on the page is the user's first message to the project |
 | `files`, `is_folder`, `more` | what is in the folder's top level, each with its `name`; `more` counts those left out of a long list |
 | `problem` | why the folder could not be read, or null |
+| `care` | how thorough its jobs are done: `light`, `normal` or `thorough` |
 | `team_size`, `team_sizes` | the team size, or null, and those that can be picked, or null while the page may not start agents |
 | `notes`, `words`, `from`, `at`, `job` | the project's notes, each with who wrote it (`you` for the user), when, and which job it came from; null where that is not known |
 | `rules`, `rule`, `question`, `about`, `answer` | the answers the user kept, each with its number, and what the card said under its question, or an empty text |
@@ -681,7 +693,7 @@ Lillignode's window attaches to its background host over a named pipe or a socke
 
 ## The connector
 
-The connector gives an agent seven tools over MCP (JSON-RPC, a line at a time, on standard input and output). It types into no agent and starts none itself: `list_crew` and `read_plan` read, `lay_out_steps` shows the lead's steps as a job on the plan, `add_note` keeps a note, and each other tool asks Lillignode, which puts a card in front of the user unless the project's settings let it go at once.
+The connector gives an agent eight tools over MCP (JSON-RPC, a line at a time, on standard input and output). It types into no agent and starts none itself: `list_crew` and `read_plan` read, `lay_out_steps` shows the lead's steps as a job on the plan, `add_note` keeps a note, `second_look` answers a look Lillignode asked for, and each other tool asks Lillignode, which puts a card in front of the user unless the project's settings let it go at once.
 
 <!-- names: args src/connector.rs fn tools -->
 
@@ -698,6 +710,8 @@ The connector gives an agent seven tools over MCP (JSON-RPC, a line at a time, o
 | `lay_out_steps`, `steps`, `title` | the lead's steps for one job, 2 to 12, each one line of at most 120 characters, and what the job is called |
 | `job` | in `lay_out_steps`: the job the list is a newer one for; left out, it is a new job. Beside `step`: which job the step is in |
 | `picks`, `agent`, `work`, `of` | who does each step, the kind of work, why, and the earlier step the reason is about |
+| `goes_out` | the result will be sent, published or spent on, so even a small job gets a second look |
+| `second_look`, `faults`, `what`, `shown`, `remarks` | what an agent that was asked to look at a job found: each fault with what shows it, and what is sent back to nobody |
 | `known_by`, `line`, `check` | how the user will know the job worked, 1 to 5 lines, each for an `agent` or a `person` to check |
 | `lines`, `how`, `seen` | on finished work: the lines that were checked, by their numbers, how, and what was seen |
 | `rules` | on finished work: the numbers of the user's rules it went by |
