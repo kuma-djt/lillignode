@@ -1,6 +1,6 @@
 //! What Lillignode opens on the person's own desktop, and only because the
-//! person asked: the page in their browser, and the system's own folder
-//! dialog. Nothing here runs by itself.
+//! person asked: the page in their browser, a project in their Obsidian, and
+//! the system's own folder dialog. Nothing here runs by itself.
 //!
 //! The folder dialog is the system's own: on Windows the standard folder
 //! picker, through the system's own libraries (no other program is run); on
@@ -32,20 +32,42 @@ pub fn browser_command(url: &str, os: &str) -> Result<(String, Vec<String>), Str
     if !plain {
         return Err("only the page's own address is opened".to_string());
     }
-    Ok(match os {
+    Ok(address_command(url, os))
+}
+
+/// The program and arguments that hand an address to whatever the system
+/// opens its kind with. The caller has checked the address.
+fn address_command(address: &str, os: &str) -> (String, Vec<String>) {
+    match os {
         // No shell between: the address goes to the system's own URL handler as one argument.
         "windows" => {
-            ("rundll32".to_string(), vec!["url.dll,FileProtocolHandler".to_string(), url.to_string()])
+            ("rundll32".to_string(), vec!["url.dll,FileProtocolHandler".to_string(), address.to_string()])
         }
-        "macos" => ("open".to_string(), vec![url.to_string()]),
-        _ => ("xdg-open".to_string(), vec![url.to_string()]),
-    })
+        "macos" => ("open".to_string(), vec![address.to_string()]),
+        _ => ("xdg-open".to_string(), vec![address.to_string()]),
+    }
 }
 
 /// Opens the page's address in the default browser. Lillignode does not
 /// wait for the browser, and nothing the opener says reaches the screen.
 pub fn open_in_browser(url: &str) -> Result<(), String> {
-    let (program, args) = browser_command(url, std::env::consts::OS)?;
+    start(browser_command(url, std::env::consts::OS)?)
+}
+
+/// Opens one of Obsidian's own addresses, as `vault.rs` makes them, in the
+/// person's Obsidian. Any other is refused.
+pub fn open_in_obsidian(address: &str) -> Result<(), String> {
+    let plain = address.strip_prefix("obsidian://").is_some_and(|rest| {
+        !rest.is_empty() && rest.chars().all(|c| c.is_ascii_alphanumeric() || "?=%-_.~".contains(c))
+    });
+    if !plain {
+        return Err("only Obsidian's own addresses are opened".to_string());
+    }
+    start(address_command(address, std::env::consts::OS))
+}
+
+/// Starts an opener. Lillignode does not wait for it.
+fn start((program, args): (String, Vec<String>)) -> Result<(), String> {
     crate::private::not_from_here(&mut Command::new(&program))
         .args(&args)
         .stdin(Stdio::null())
@@ -568,6 +590,62 @@ mod tests {
         {
             assert!(browser_command(bad, "windows").is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn only_obsidians_own_addresses_are_opened_in_obsidian() {
+        for bad in [
+            "obsidian://",
+            "https://example.com",
+            "file:///C:/x",
+            "obsidian://open?path=C:\\x",
+            "obsidian://new?a=b&c=d",
+            "obsidian://open?path=\"x",
+            "obsidian://open?path=a b",
+        ] {
+            assert!(open_in_obsidian(bad).unwrap_err().contains("only Obsidian's own"), "{bad}");
+        }
+        let address = "obsidian://open?path=C%3A%5Cmy%20shop";
+        assert_eq!(address_command(address, "macos"), ("open".to_string(), vec![address.to_string()]));
+        assert_eq!(address_command(address, "linux").0, "xdg-open");
+    }
+
+    /// Windows hands an address with spelt-out letters on as it is, to the program that its
+    /// kind is registered for. The kind here is made up, and taken away again.
+    #[cfg(windows)]
+    #[test]
+    fn windows_hands_an_address_on_with_its_spelt_out_letters() {
+        use std::ffi::OsString;
+        let kind = format!("lillignode-check-{}", std::process::id());
+        let folder = std::env::temp_dir().join(&kind);
+        std::fs::create_dir_all(&folder).unwrap();
+        // The script host has no window, so nothing shows and nothing takes the keyboard.
+        let script = folder.join("heard.js");
+        std::fs::write(
+            &script,
+            "var f = new ActiveXObject('Scripting.FileSystemObject').CreateTextFile(WScript.ScriptFullName + '.txt'); \
+             f.Write(WScript.Arguments(0)); f.Close();",
+        )
+        .unwrap();
+        let reg = |args: &[&str]| {
+            let args: Vec<OsString> = args.iter().map(OsString::from).collect();
+            crate::private::system_tool("reg.exe", &args).unwrap();
+        };
+        let key = format!(r"HKCU\Software\Classes\{kind}");
+        let opens = format!("wscript.exe //B \"{}\" \"%1\"", script.display());
+        reg(&["add", &key, "/v", "URL Protocol", "/d", "", "/f"]);
+        reg(&["add", &format!(r"{key}\shell\open\command"), "/ve", "/d", &opens, "/f"]);
+        let address = format!("{kind}://open?path=C%3A%5Cmy%20shop%5CA%20%26%20B.md");
+        let went = start(address_command(&address, "windows"));
+        let heard = folder.join("heard.js.txt");
+        let until = Instant::now() + Duration::from_secs(30);
+        let read = || std::fs::read_to_string(&heard).unwrap_or_default();
+        while read().is_empty() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        reg(&["delete", &key, "/f"]);
+        assert_eq!((went, read()), (Ok(()), address));
+        let _ = std::fs::remove_dir_all(folder);
     }
 
     /// A file is opened by the system's own opener, with no shell between, and a
