@@ -1282,5 +1282,21 @@
     "with": "",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib a_draft_moved_in_after_a_look_is_looked_at_too"
+  },
+  {
+    "proves": "Codex's model is shown the crew tools by name from the start",
+    "file": "src/connector.rs",
+    "find": "        text.push_str(\"omit_tools_from = [\\\"deferred\\\"]\\n\");\n",
+    "with": "",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib each_agent_is_attached_for_its_run_and_a_persons_file_is_never_overwritten"
+  },
+  {
+    "proves": "a new lead is told how a step it does is marked done",
+    "file": "src/engine.rs",
+    "find": "            lines.push(STEP_DONE.to_string());\n",
+    "with": "            let _ = STEP_DONE;\n",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_changed_setting_is_told_to_the_lead_and_to_no_other"
   }
 ]

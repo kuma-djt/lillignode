@@ -1077,8 +1077,10 @@ pub const ALLOWED_PER_LAUNCH: [&str; 10] = [
 ];
 
 /// A project file of Lillignode's: its header, then the connector. Codex's
-/// also lets each tool on `ALLOWED_PER_LAUNCH` run without asking.
-fn project_file(exe: &str, connector: &[String], approve: bool) -> String {
+/// also lets each tool on `ALLOWED_PER_LAUNCH` run without asking, and shows
+/// its model the tools from the start: without that, Codex names none of them,
+/// and its model is told only that there is a crew.
+fn project_file(exe: &str, connector: &[String], codex: bool) -> String {
     let mut text = format!(
         "# Written by Lillignode so the agent in this folder can reach its crew.\n\
          # Lillignode reads nothing from this file; delete it to stop that.\n\
@@ -1086,7 +1088,8 @@ fn project_file(exe: &str, connector: &[String], approve: bool) -> String {
         toml_string(exe),
         toml_list(connector)
     );
-    if approve {
+    if codex {
+        text.push_str("omit_tools_from = [\"deferred\"]\n");
         for tool in ALLOWED_PER_LAUNCH {
             text.push_str(&format!("tools.{tool}.approval_mode = \"approve\"\n"));
         }
@@ -1387,9 +1390,9 @@ pub fn attach(
         let seats = share(kit, file.parent().unwrap_or(folder), seat, key_from)?;
         Ok(["connector", "--seats", &seats.display().to_string(), "--state", &state].map(String::from))
     };
-    let in_project = |own: &str, approve: bool| {
+    let in_project = |own: &str, codex: bool| {
         let path = folder.join(own).join("config.toml");
-        let text = project_file(&exe_s, &shared(&path)?, approve);
+        let text = project_file(&exe_s, &shared(&path)?, codex);
         Ok(Attach::ProjectFile { path, text })
     };
     match kind {
@@ -1969,6 +1972,7 @@ Report: y"
             let server = &read["mcp_servers"]["lillignode"];
             assert_eq!(server["command"].as_str(), Some("C:/Program Files/Lillignode/lillignode.exe"));
             assert_eq!(server["args"][1].as_str(), Some("--seats"));
+            assert_eq!(server["omit_tools_from"][0].as_str(), Some("deferred"), "its model sees the tools");
             assert!(
                 !text.contains("(x)"),
                 "every agent of the folder reads this file, so it names no seat: {text}"

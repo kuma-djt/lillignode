@@ -565,6 +565,11 @@ struct Hub {
 }
 
 const FOR_INFORMATION: &str = "[From Lillignode, for your information; this note asks nothing of you] ";
+/// How a lead's own work moves the plan, told with the open jobs: a step done
+/// and only said to be done in the conversation stays open.
+const STEP_DONE: &str =
+    "A step you do yourself is marked done by raise_card: a result, with its job and step in \
+     finished, and in lines what you checked and how.";
 /// Set between Lillignode's held notes and the person's message, so a note
 /// cannot be read as covering what the person asks.
 const PERSON_FOLLOWS: &str = "[End of Lillignode's note. The person's own message follows.]";
@@ -1437,6 +1442,9 @@ impl<B: AgentBackend> Engine<B> {
         let goal: String = goal.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
         let mut lines = vec![format!("{FOR_INFORMATION}{lead}Where the project stands.{goal}")];
         lines.extend(rules);
+        if !lead.is_empty() && !jobs.is_empty() {
+            lines.push(STEP_DONE.to_string());
+        }
         lines.extend(jobs);
         if !notes.is_empty() {
             let earlier = notes.len().saturating_sub(NOTES_TOLD);
@@ -11253,6 +11261,7 @@ mod crew_tests {
         let _ = e.type_from_page(other, "Go on".into(), vec![], true).unwrap();
         let told = typed_to(&sent, 4).join("");
         assert!(told.contains("You lead this project now") && told.contains("on Thorough"), "{told}");
+        assert!(told.contains("marked done by raise_card"), "{told}");
         let _ = std::fs::remove_dir_all(root);
     }
 
