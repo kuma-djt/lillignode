@@ -149,6 +149,13 @@ impl Line {
     pub fn holds(&self) -> bool {
         self.check.as_ref().is_some_and(|c| c.how.holds())
     }
+
+    /// Whether an agent's check of it counts. What the person said holds
+    /// stays so, and what they said does not needs more than being read.
+    pub fn takes(&self, how: How) -> bool {
+        let theirs = self.check.as_ref().filter(|c| c.by.is_none());
+        !self.yours && theirs.is_none_or(|c| !c.how.holds() && matches!(how, How::Used | How::Test))
+    }
 }
 
 /// How far a job is. One of several on purpose: a job may come to have a
@@ -677,5 +684,18 @@ mod tests {
             assert!(said.contains(why), "{steps}: {said}");
         }
         assert!(checked_number(&json!(0)).is_err() && checked_number(&json!("2")).is_err());
+    }
+
+    #[test]
+    fn what_the_person_said_of_a_line_is_not_undone_by_an_agent() {
+        let said = |how, by: Option<&str>| Line {
+            words: "It prints".into(),
+            yours: false,
+            check: Some(Check { how, seen: String::new(), by: by.map(str::to_string), at: 1, card: None }),
+        };
+        let takes = |line: Line| [How::Used, How::Read, How::Failed].map(|how| line.takes(how));
+        assert_eq!(takes(said(How::Used, Some("codex"))), [true, true, true]);
+        assert_eq!(takes(said(How::Used, None)), [false, false, false], "ticked");
+        assert_eq!(takes(said(How::Failed, None)), [true, false, false], "unticked");
     }
 }

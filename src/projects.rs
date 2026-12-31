@@ -133,6 +133,13 @@ fn note_at(state: Option<&Path>, folder: &Path, at: u64) -> Result<(), String> {
 fn change(state: Option<&Path>, folder: &Path, with: impl FnOnce(&mut Known)) -> Result<(), String> {
     let Some(dir) = state else { return Ok(()) };
     let _alone = changing();
+    // One that cannot be read is about to be written over: it is kept beside it.
+    let path = dir.join(FILE);
+    if std::fs::read(&path).is_ok_and(|text| serde_json::from_slice::<Record>(&text).is_err()) {
+        let aside = dir.join(format!("{FILE}.unreadable"));
+        std::fs::copy(&path, &aside)
+            .map_err(|e| format!("{} could not be written ({e})", aside.display()))?;
+    }
     let mut list = read(Some(dir));
     let at = list.iter().position(|k| same(&k.folder, folder)).unwrap_or_else(|| {
         list.push(Known::new(folder, now_ms()));
@@ -403,6 +410,17 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn a_record_that_cannot_be_read_is_kept_beside_the_new_one() {
+        let dir = tmp("unreadable");
+        let old = r#"{ "projects": [{ "folder": 5 }] }"#;
+        std::fs::write(dir.join(FILE), old).unwrap();
+        set_goal(Some(&dir), Path::new("shop"), "Sell shoes").unwrap();
+        assert_eq!(goal(Some(&dir), Path::new("shop")).as_deref(), Some("Sell shoes"));
+        assert_eq!(std::fs::read_to_string(dir.join(format!("{FILE}.unreadable"))).unwrap(), old);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

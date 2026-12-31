@@ -2912,13 +2912,20 @@ impl<B: AgentBackend> Engine<B> {
     ) -> Result<(), String> {
         let folder = self.ruled_project(card)?;
         let state = self.state_folder().ok_or("Lillignode has no folder to keep it in")?;
-        let question = crate::rules::question(&card.words);
+        let extra = card.extra.as_ref();
+        let options: Vec<&str> = extra
+            .and_then(|x| x["options"].as_array())
+            .into_iter()
+            .flatten()
+            .filter_map(|o| o.as_str())
+            .collect();
+        let asked = crate::rules::Asked::of(&card.words, &options);
         let at = crate::steps::millis(SystemTime::now());
         crate::projects::change_rules(&state, &folder, |rules| {
             if as_rule {
-                return rules.keep(&question, chosen, at).map(|_| ());
+                return rules.keep(&asked, chosen, at).map(|_| ());
             }
-            rules.answer(&question, chosen);
+            rules.answer(&asked.question, chosen);
             Ok(())
         })
     }
@@ -2948,7 +2955,7 @@ impl<B: AgentBackend> Engine<B> {
         let state = self.state_folder()?;
         // Read anew: the person may have taken the rule away since the last look.
         let rules = crate::projects::rules(Some(&state), &folder);
-        let rule = rules.answering(&crate::rules::question(&card.words), &options)?;
+        let rule = rules.answering(&crate::rules::Asked::of(&card.words, &options))?;
         let (number, answer) = (rule.number, rule.answer.clone());
         self.rule_used(&folder, number, card, None, now);
         card.state = crate::handoff::CardState::Dismissed;
@@ -3578,7 +3585,7 @@ impl<B: AgentBackend> Engine<B> {
         }
         let Some(job) = crate::steps::meant(&mut self.plans, &folder, job_of(&finished)) else { return };
         for (n, how, seen) in checks {
-            if let Some(line) = job.lines.get_mut(n - 1).filter(|l| !l.yours) {
+            if let Some(line) = job.lines.get_mut(n - 1).filter(|l| l.takes(how)) {
                 let (by, card, at) = (Some(by.clone()), Some(card.id.clone()), crate::steps::millis(now));
                 line.check = Some(crate::steps::Check { how, seen, by, at, card });
             }
@@ -9987,12 +9994,16 @@ mod crew_tests {
         start(&mut e);
         let told = typed_to(&sent, 3).join("");
         assert!(
-            told.contains("rule 1. Which colour? Blue") && told.contains("No rule lets you spend"),
+            told.contains("rule 1. Which colour? (For the header.) Blue")
+                && told.contains("No rule lets you spend"),
             "{told}"
         );
         // One that is at work is told of a new one with its next message.
         let at_work = start(&mut e);
-        crate::projects::change_rules(&root, &work, |r| r.keep("Tabs or spaces?", "Tabs", 1)).unwrap();
+        crate::projects::change_rules(&root, &work, |r| {
+            r.keep(&crate::rules::Asked::of("Tabs or spaces?", &["Tabs", "Spaces"]), "Tabs", 1)
+        })
+        .unwrap();
         e.tend_projects();
         let held = e.copy(SystemTime::now()).agent(at_work).unwrap().held.join("");
         assert!(
@@ -10017,7 +10028,10 @@ mod crew_tests {
         assert!(said.starts_with("Chose \"Yes\".") && said.contains("Not kept as a rule"), "{said}");
         assert!(crate::projects::rules(Some(&root), &work).is_empty());
         // And a rule under the same name does not answer one.
-        crate::projects::change_rules(&root, &work, |r| r.keep("Go on?", "Yes", 1)).unwrap();
+        crate::projects::change_rules(&root, &work, |r| {
+            r.keep(&crate::rules::Asked::of("Go on?\nThe tests pass.", &["Yes", "No"]), "Yes", 1)
+        })
+        .unwrap();
         let said = calls(&mut e, &root, "codex (work)", "raise_card", ask("I would delete the old table."));
         assert!(
             said.starts_with("Raised:") && last(&e).state == crate::handoff::CardState::Waiting,
@@ -10025,6 +10039,9 @@ mod crew_tests {
         );
         let said = calls(&mut e, &root, "codex (work)", "raise_card", ask("The tests pass."));
         assert!(said.starts_with("The person's rule 1"), "{said}");
+        // Nor does it answer the same name over other words, which the person never read.
+        let said = calls(&mut e, &root, "codex (work)", "raise_card", ask("I will rewrite the parser."));
+        assert!(said.starts_with("Raised:"), "{said}");
         // Nor does one that no seat's key proves.
         let card = serde_json::json!({ "options": ["Yes", "No"] });
         carry_as(&mut e, &root, "codex", "key-claude", "you", card);

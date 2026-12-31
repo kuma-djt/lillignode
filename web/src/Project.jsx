@@ -99,9 +99,9 @@ function Rules({ path, now, read, source, can }) {
       <h2>Rules</h2>
       <p className="quiet">Questions you answered once for every agent here. What spends, sends, publishes or deletes still asks you.</p>
       <ul className="notes">{now.rules.map((r) => (
-        <li key={r.rule}><div><p>{r.question} <b>{r.answer}</b></p>
+        <li key={r.rule}><div><p>{r.question} <b>{r.answer}</b></p>{r.about && <p className="quiet">{r.about}</p>}
           {r.used ? <details className="quiet"><summary>Used {r.used === 1 ? "once" : r.used + " times"}</summary>{r.uses.map((u) => <p key={u.at + u.by}>{[u.by.replace(/ \(.*\)$/, ""), u.on, day(u.at)].filter(Boolean).join(", ")}</p>)}</details>
-            : <p className="quiet">{r.idle ? "Not used for a month. You may not need it." : "Not used yet"}</p>}</div>
+            : !r.idle && <p className="quiet">Not used yet</p>}{r.idle && <p className="quiet">Not used for a month. You may not need it.</p>}</div>
           {can && (r.idle ? <button type="button" className="btn sec" onClick={() => remove(r.rule)}>Remove it</button> : <span className="tools"><Tool label="Remove this rule" d={BIN} onClick={() => remove(r.rule)} /></span>)}
         </li>))}</ul>
       {said && <p role="alert">{said}</p>}

@@ -50,8 +50,8 @@
   {
     "proves": "samepic",
     "file": "src/next.js",
-    "find": "const node = el || build();",
-    "with": "const node = build();",
+    "find": "    refreshForm(); drawGoLine();",
+    "with": "    setTimeout(refreshForm, 0); setTimeout(drawGoLine, 0);",
     "build": "cargo build --release --locked",
     "run": "node checks/page/next-check.mjs target/break samepic"
   },
@@ -82,16 +82,16 @@
   {
     "proves": "what_a_hand_off_forbids_does_not_wait_for_the_person",
     "file": "src/crew_talk.rs",
-    "find": "    let lower = without_forbidden(&asked_for(words).to_lowercase());",
-    "with": "    let lower = words.to_lowercase();",
-    "build": "cargo build --release --locked",
-    "run": "cargo test --release --locked --lib what_a_hand_off_forbids_does_not_wait_for_the_person"
+    "find": "format!(\"{}{}\", &words[..start], &rest[end..])",
+    "with": "format!(\"{}{}\", &words[..start], &rest[rest.find(\"\\nDone when: \").unwrap_or(rest.len())..])",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib what_a_hand_off_forbids_does_not_wait_for_the_person"
   },
   {
     "proves": "two_agents_of_a_kind_in_one_folder_keep_their_own_seats",
     "file": "src/connector.rs",
-    "find": "for (ticket, seat) in &seats {",
-    "with": "for (ticket, seat) in seats.iter().rev().take(1) {",
+    "find": "let was = if ended { \"\" } else { &was };",
+    "with": "let was = if ended && false { \"\" } else { &was };",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib two_agents_of_a_kind_in_one_folder_keep_their_own_seats"
   },
@@ -114,8 +114,8 @@
   {
     "proves": "standing_instructions_are_not_sent_again_to_one_still_running_nor_into_a_line_being_typed",
     "file": "src/engine.rs",
-    "find": "let words = if self.ws.gave_back(id) {",
-    "with": "let words = if false {",
+    "find": "|| self.starting_tools(agent)\n            || self.ws.has_draft(agent);",
+    "with": "|| self.starting_tools(agent);",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib standing_instructions_are_not_sent_again_to_one_still_running_nor_into_a_line_being_typed"
   },
@@ -138,8 +138,8 @@
   {
     "proves": "ask_me_first_outlives_a_quit_and_holds_what_was_held_before_it",
     "file": "src/engine.rs",
-    "find": "        if self.ws.asks_first(folder) {\n            return;\n        }\n",
-    "with": "",
+    "find": ".chain(asked.iter().map(|folder| (folder, &unsaid)))",
+    "with": ".chain(asked.iter().take(0).map(|folder| (folder, &unsaid)))",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib ask_me_first_outlives_a_quit_and_holds_what_was_held_before_it"
   },
@@ -178,7 +178,7 @@
   {
     "proves": "hubacts",
     "file": "src/hub.js",
-    "find": " acts.dataset.for = pick;",
+    "find": " b.dataset.for = one.key;",
     "with": "",
     "build": "cargo build --release --locked",
     "run": "node checks/page/next-check.mjs target/break hubacts"
@@ -186,7 +186,7 @@
   {
     "proves": "hubacts",
     "file": "src/hub.js",
-    "find": " b.dataset.check = q.check;",
+    "find": " b.dataset.for = one.key;",
     "with": "",
     "build": "cargo build --release --locked",
     "run": "node checks/page/next-check.mjs target/break hubacts"
@@ -363,8 +363,8 @@
   {
     "proves": "slowpage",
     "file": "checks/page/next-check.mjs",
-    "find": "await ev(PAGE_DRAWN); await sleep(3500);",
-    "with": "await sleep(3500);",
+    "find": "document.body?.classList.contains('home') ||",
+    "with": "document.body.classList.contains('home') ||",
     "build": "cargo build --release --locked",
     "run": "node checks/page/next-check.mjs target/break slowpage"
   },
@@ -636,8 +636,8 @@
   {
     "proves": "a_task_that_only_names_such_words_goes_at_once",
     "file": "src/crew_talk.rs",
-    "find": "(verbs.contains(&word) && !named && !finding_out && !thing)",
-    "with": "(verbs.contains(&word) && !named && !finding_out)",
+    "find": "without_forbidden(&asked_for(words).to_lowercase())",
+    "with": "asked_for(words).to_lowercase()",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib a_task_that_only_names_such_words_goes_at_once"
   },
@@ -749,8 +749,8 @@
   {
     "proves": "a_copy_is_of_one_named_version_and_never_goes_over_what_is_there",
     "file": "src/found.rs",
-    "find": "if at.symlink_metadata().is_ok() {",
-    "with": "if false {",
+    "find": "line.strip_prefix(\"fatal: \")",
+    "with": "line.strip_prefix(\"nothing: \")",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib a_copy_is_of_one_named_version_and_never_goes_over_what_is_there"
   },
@@ -878,8 +878,8 @@
   {
     "proves": "a rule answers the same question from another maker's agent",
     "file": "src/rules.rs",
-    "find": ".find(|r| plain(&r.question) == plain(question))\n            .filter(|r| options",
-    "with": ".find(|r| plain(&r.question) != plain(question))\n            .filter(|r| options",
+    "find": "plain(&self.question) == plain(&asked.question)",
+    "with": "plain(&self.question) != plain(&asked.question)",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib a_rule_from_one_answer_decides_the_same_question_for_another_maker"
   },
@@ -890,5 +890,61 @@
     "with": "let Some((job, step)) = left.filter(|_| false) else { return };",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib an_agent_that_stops_with_work_left_leaves_a_note_that_says_so"
+  },
+  {
+    "proves": "a rule answers no question with the same name and other words below it",
+    "file": "src/rules.rs",
+    "find": "            && plain(&self.about) == plain(&asked.about)\n",
+    "with": "",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_rule_answers_the_same_question_whoever_asks_it"
+  },
+  {
+    "proves": "a rule answers no question with other options",
+    "file": "src/rules.rs",
+    "find": "            && set(&self.options) == set(&asked.options)\n",
+    "with": "",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_rule_answers_the_same_question_whoever_asks_it"
+  },
+  {
+    "proves": "a question in letters the lists cannot read is always asked",
+    "file": "src/rules.rs",
+    "find": "(c.is_alphabetic() && !c.is_ascii()) || crate::handoff::hidden(c)",
+    "with": "crate::handoff::hidden(c)",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib spending_sending_publishing_and_deleting_are_asked_each_time"
+  },
+  {
+    "proves": "a rule unused for a month is offered for removal",
+    "file": "src/rules.rs",
+    "find": "self.uses.last().map_or(self.at, |u| u.at)",
+    "with": "self.at",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_rule_never_used_is_offered_for_removal_after_a_month"
+  },
+  {
+    "proves": "a line the person ticked is not unticked by an agent",
+    "file": "src/steps.rs",
+    "find": "!self.yours && theirs.is_none_or(|c| !c.how.holds() && matches!(how, How::Used | How::Test))",
+    "with": "!self.yours && (theirs.is_none() || how != How::Failed)",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib what_the_person_said_of_a_line_is_not_undone_by_an_agent"
+  },
+  {
+    "proves": "a record of projects that cannot be read is not lost",
+    "file": "src/projects.rs",
+    "find": "std::fs::copy(&path, &aside)",
+    "with": "std::fs::metadata(&path)",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_record_that_cannot_be_read_is_kept_beside_the_new_one"
+  },
+  {
+    "proves": "a question that says format the disk is always asked",
+    "file": "src/rules.rs",
+    "find": "\n            || PHRASES.iter().any(|p| lower.contains(p))",
+    "with": "",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib spending_sending_publishing_and_deleting_are_asked_each_time"
   }
 ]
