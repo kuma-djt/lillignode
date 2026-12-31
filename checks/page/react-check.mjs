@@ -1251,7 +1251,7 @@ const checks = {
     const state = async () => (await (await fetch(url.replace(/\/?$/, "/state"))).json()).state.plans.find((j) => j.title === "The tide leaflet");
     await page(); got.first = await how.inputValue(); await how.selectOption("light"); await until(async () => await how.inputValue() === "light"); await settled(p); await shot(p, "care");
     await p.reload(); await ready(p); await page(); got.kept = await how.inputValue();
-    const said = await tool("lay_out_steps", { title: "The tide leaflet", steps: ["Find the tides", "Write them up", "Lay it out", "Read it through"] }); got.told = /This project is on Light: pick the lightest model/.test(said); const job = +/job (\d+)/.exec(said)[1];
+    const said = await tool("lay_out_steps", { title: "The tide leaflet", steps: ["Look up the tides", "Write them up", "Lay it out", "Read it through"] }); got.told = /This project is on Light: pick the lightest model/.test(said); const job = +/job (\d+)/.exec(said)[1];
     for (const step of [1, 2, 3, 4]) await tool("raise_card", { kind: "result", title: "Step " + step, words: "Done.", finished: { step, job, waits: false } });
     await until(async () => (await state()).state === "finished"); const over = await state(); got.over = [over.state, over.look.far].join();
     await how.selectOption("normal"); await until(async () => await how.inputValue() === "normal"); await p.context().close();
@@ -1265,8 +1265,8 @@ const checks = {
     await ask(); const card = p.locator(".pane .ask, .pane .need-card, .pane .card").filter({ hasText: "High water or low water first?" }).first(); await row(p, "claude").click(); await card.waitFor();
     await card.locator(".as-rule input").check(); await settled(p); await shot(p, "rules-card"); await until(async () => { await card.getByRole("button", { name: "Low water" }).click({ timeout: 500 }).catch(() => {}); return !await card.count(); }); // a press just after a card comes is not taken
     got.again = await ask(); got.cards = await card.count();
-    await p.click('.rail [aria-label="Open tide-table-2"]'); const list = p.locator('section[aria-label="Rules"] li'); await list.first().waitFor(); got.rule = (await list.first().innerText()).replace(/\s+/g, " "); await list.first().locator("summary").click(); got.where = await list.first().locator("details").innerText(); await settled(p); await shot(p, "rules");
-    await list.first().getByRole("button", { name: "Remove this rule" }).click(); await until(async () => await p.locator('section[aria-label="Rules"]').count() === 0); got.after = await ask(); await p.context().close();
+    await p.click('.rail [aria-label="Open tide-table-2"]'); const list = p.locator('section[aria-label="Rules"] li', { hasText: "High water or low water first?" }); await list.waitFor(); got.rule = (await list.innerText()).replace(/\s+/g, " "); await list.locator("summary").click(); got.where = await list.locator("details").innerText(); await settled(p); await shot(p, "rules");
+    await list.getByRole("button", { name: "Remove this rule" }).click(); await list.waitFor({ state: "detached" }); got.after = await ask(); await p.context().close();
     return [/rule \d+ answers this: Low water/.test(got.again) && !got.cards && /High water or low water first\? Low water In each row. Used once/.test(got.rule) && /^Used once\s+claude/.test(got.where) && !/rule/.test(got.after), JSON.stringify(got)];
   },
   // From a project's tile an agent is added to it, under its lead when asked. The words wait in its message box:
@@ -1414,7 +1414,7 @@ const checks = {
     const tab = await p.locator('[role=tab][aria-selected=true]').innerText();
     await p.waitForSelector(".window:has-text('install-it')"); await sleep(900);
     const before = asked.length;
-    await p.click("text=Run it here"); await p.waitForSelector("text=Finished", { timeout: 8000 });
+    await p.click("text=Run it here"); await p.waitForSelector('text="Finished"', { timeout: 8000 });
     const printed = await p.locator(".window pre").innerText();
     await settled(p); await shot(p, "install");
     await p.click("text=Check it");
