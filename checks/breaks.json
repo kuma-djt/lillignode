@@ -1354,5 +1354,13 @@
     "with": "other[\"method\"] == \"notifications/given-up\"",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib a_client_that_goes_while_it_waits_takes_no_job_with_it"
+  },
+  {
+    "proves": "a page that may start no agent adds no bot that Lillignode would start",
+    "file": "src/app.rs",
+    "find": "\"bot-add\" if !self.config.page_can_start && crate::bots::runs_here(handed.from.trim()) => {",
+    "with": "\"bot-add\" if false && crate::bots::runs_here(handed.from.trim()) => {",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_bot_is_added_and_given_a_job_from_the_page"
   }
 ]

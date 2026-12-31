@@ -1244,6 +1244,14 @@ impl<B: AgentBackend> App<B> {
                 let holds = handed.action == "line-holds";
                 self.engine.check_line(handed.to.trim(), &handed.id, handed.choice, holds)
             }
+            // A bot that Lillignode runs itself is a program started here, as an agent is.
+            "bot-add" if !self.config.page_can_start && crate::bots::runs_here(handed.from.trim()) => {
+                return (
+                    TypedOutcome::Refused,
+                    "This page cannot start agents, and Lillignode would start this bot. Nothing was added."
+                        .into(),
+                );
+            }
             // A bot of a project: its number in `id`, and the job in `check`.
             "bot-add" | "bot-connect" | "bot-job" | "bot-copied" | "bot-answer" | "bot-drop"
             | "bot-remove" => {
@@ -6068,8 +6076,19 @@ mod tests {
             })
         };
         let here = crate::agent_settings::shown_path(&app.engine.ws.entries()[0].saved.folder);
+        // Where the page may start nothing, it adds no bot that Lillignode would start.
+        app.config.page_can_start = false;
+        for kind in crate::bots::KINDS.iter().filter(|k| !k.starts.is_empty()) {
+            let (o, w) = act(&mut app, "bot-add", "", kind.name, &here, "Runner");
+            assert!(o == TypedOutcome::Refused && w.contains("cannot start agents"), "{}: {w}", kind.name);
+        }
         let (o, w) = act(&mut app, "bot-add", "", "Grok Bot", &here, "Scout");
         assert_eq!(o, TypedOutcome::Sent, "{w}");
+        app.config.page_can_start = true;
+        let (o, w) = act(&mut app, "bot-add", "", "Hermes", &here, "Runner");
+        assert_eq!(o, TypedOutcome::Sent, "{w}");
+        let runner = app.engine.copy(std::time::SystemTime::now()).bots.unwrap()[1].bot.number.to_string();
+        act(&mut app, "bot-remove", &runner, "", "", "");
         let id = app.engine.copy(std::time::SystemTime::now()).bots.unwrap()[0].bot.number.to_string();
         let (_, how) = act(&mut app, "bot-connect", &id, "", "", "");
         let how: serde_json::Value = serde_json::from_str(&how).unwrap();

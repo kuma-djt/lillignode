@@ -13,7 +13,7 @@ export const ready = (b) => b.starts || !!b.seen;
 export const shapeOf = (kind) => ({ "Grok Bot": "grok" }[kind] || "spark");
 
 // The bots as the plan reads whoever does a step.
-export const botAgents = (bots) => (bots ? bots.all.map((bot) => ({ bot, key: "bot-" + bot.id, name: bot.name, label: bot.label, folder_path: bot.folder_path, shape: shapeOf(bot.kind) })) : NONE);
+export const botAgents = (bots) => (bots ? bots.all.map((bot) => ({ bot, key: "bot-" + bot.id, name: bot.name, label: bot.label, lead: false, folder_path: bot.folder_path, shape: shapeOf(bot.kind) })) : NONE);
 
 // What a bot is told to begin with. It fits the 1,000 characters a Grok Bot's link takes.
 const BEGIN = "Use the work tool from Lillignode now. It gives you a job, or waits for one. Do the job, then call work again with your full result. Keep calling it until I tell you to stop.";

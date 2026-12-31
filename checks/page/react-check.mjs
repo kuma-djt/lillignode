@@ -1397,7 +1397,11 @@ const checks = {
     await p.getByRole("button", { name: "Done", exact: true }).click(); got.laid = await tool("lay_out_steps", { title: "Ferry", steps: ["Ask about the ferry", "Write it down"] }); got.told = await tool("propose_hand_off", { to: "Scout", words: "When does the ferry go?", step: 1, job: +/as job (\d+)/.exec(got.laid)[1] });
     got.next = (await next).includes("When does the ferry go?"); got.lit = await until(async () => await step.getAttribute("data-step") === "work"); await settled(p); await shot(p, "bot-works");
     const last = work({ result: "Every hour." }); got.done = await until(async () => await step.getAttribute("data-step") === "done"); got.read = (await tool("read_plan", {})).includes("Every hour.");
-    got.row = await bar.locator('[data-bot="Scout"]').getAttribute("aria-label"); bot.kill(); await last;
+    // Work from an agent that is not the lead is on the plan too.
+    await (await tools("codex"))("propose_hand_off", { to: "Scout", words: "Count the gulls." }); await last;
+    got.other = await until(async () => await here.locator(".step", { hasText: "Count the gulls" }).count() === 1); const idle = work({ result: "Nine." });
+    await until(async () => /Listening/.test(await bar.locator('[data-bot="Scout"]').getAttribute("aria-label")));
+    got.row = await bar.locator('[data-bot="Scout"]').getAttribute("aria-label"); bot.kill(); await idle;
     got.away = await until(async () => /Away/.test(await bar.locator('[data-bot="Scout"]').getAttribute("aria-label"))); await settled(p); await shot(p, "bot-away");
     // One that takes no connector.
     await join("Another bot", "Carrier"); await p.getByRole("button", { name: "Add it" }).click(); await p.getByRole("button", { name: "It takes no connector" }).click();

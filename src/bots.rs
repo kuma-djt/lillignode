@@ -67,6 +67,11 @@ pub fn kind(name: &str) -> Option<&'static BotKind> {
     KINDS.iter().find(|k| k.name == name)
 }
 
+/// Whether Lillignode starts bots of this kind itself.
+pub fn runs_here(name: &str) -> bool {
+    kind(name).is_some_and(|k| !k.starts.is_empty())
+}
+
 /// Something for a bot to do, waiting on its seat until it is handed in.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Job {
