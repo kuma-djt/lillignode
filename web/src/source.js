@@ -32,7 +32,7 @@ const base64 = (file) => new Promise((done, failed) => {
 // A phone on mobile data can take minutes to send the largest file there may be.
 const FILE_WAIT = 5 * 60 * 1000;
 const post = (path, body, wait = 10000) => fetch(path, { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(wait) })
-  .then((r) => (r.ok ? r.json() : r.text().then((words) => ({ outcome: "refused", words }))))
+  .then((r) => (r.ok ? r.json() : r.text().then((words) => ({ outcome: "refused", words: words || NO_ANSWER }))))
   .catch(() => ({ outcome: "refused", words: NO_ANSWER }));
 
 // Reads from Lillignode. A browser now and then loses a request on its way, so one that got no connection is made
@@ -44,7 +44,7 @@ const reads = (path, wait) => {
 
 // Answers what was asked for, or {problem}: with a `body` it is sent, without one it is read.
 const ask = (path, body) => (body ? fetch(path, { method: "POST", cache: "no-store", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body), signal: AbortSignal.timeout(40000) }) : reads(path, 40000))
-  .then((r) => (r.ok ? r.json() : r.text().then((problem) => ({ problem }))))
+  .then((r) => (r.ok ? r.json() : r.text().then((problem) => ({ problem: problem || NO_ANSWER }))))
   .catch(() => ({ problem: body ? NO_ANSWER : "Lillignode did not answer." }));
 
 export function lillignode() {

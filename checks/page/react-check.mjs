@@ -121,7 +121,7 @@ const errors = [];
 // loss on the same page is an error like any other, and so is anything else the browser reports.
 const remade = [];
 let during = "the first page"; // the check that is running, said with each error
-let latest; // the page opened last, for the picture of a check that failed
+let latest, far; // the page opened last, and the phone's, for the pictures of a check that failed
 const open = (size = { width: 1280, height: 800 }, before, scale = 2, { first, ...more } = {}) => openIn({ viewport: size, deviceScaleFactor: scale, ...more }, before, first);
 const openOn = (device) => openIn(devices[device]);
 async function openIn(as, before, first) {
@@ -216,9 +216,15 @@ async function codexIs(p, words) {
 async function byPhone(door) {
   const host = "my-computer.tail1.ts.net", [key, cert] = [at("key.pem"), at("cert.pem")];
   execFileSync("openssl", ["req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1", "-subj", "/CN=" + host, "-keyout", key, "-out", cert], { stdio: "ignore" });
-  const front = secure({ key: readFileSync(key), cert: readFileSync(cert) }, (asked, answer) => {
-    const on = request(door + asked.url, { method: asked.method, headers: { ...asked.headers, "tailscale-user-login": "me@example.com" } }, (said) => { answer.writeHead(said.statusCode, said.headers); said.on("error", () => answer.destroy()); said.pipe(answer); });
-    on.on("error", () => (answer.headersSent ? answer.destroy() : answer.writeHead(502).end())); asked.pipe(on); answer.on("close", () => on.destroy());
+  const front = secure({ key: readFileSync(key), cert: readFileSync(cert) }, async (asked, answer) => {
+    const sent = []; try { for await (const part of asked) sent.push(part); } catch { return answer.destroy(); }
+    const pass = (again) => {
+      const on = request(door + asked.url, { method: asked.method, headers: { ...asked.headers, "tailscale-user-login": "me@example.com" } }, (said) => { answer.writeHead(said.statusCode, said.headers); said.on("error", () => answer.destroy()); said.pipe(answer); });
+      // A connection Windows refuses now and then (see `remade`) carried nothing, so it is made once more, and said.
+      on.on("error", (e) => (answer.headersSent ? answer.destroy() : again && e.code === "ECONNREFUSED" ? (remade.push(`${e.code} ${asked.url} (by phone)`), setTimeout(pass, 300)) : answer.writeHead(502).end()));
+      answer.on("close", () => on.destroy()); on.end(Buffer.concat(sent));
+    };
+    pass(true);
   });
   await new Promise((done) => front.listen(0, "127.0.0.1", done));
   // The name leads here whatever the browser is after, so nothing of this leaves the computer.
@@ -233,7 +239,7 @@ async function byPhone(door) {
     navigator.standalone = true;
     window.pushManager = { getSubscription: async () => kept(), subscribe: async ({ applicationServerKey }) => { localStorage.setItem("fake-key", applicationServerKey); return kept(); } };
   }, FAR);
-  page.setDefaultTimeout(15000); await page.goto("https://" + host + "/");
+  far = page; page.setDefaultTimeout(15000); await page.goto("https://" + host + "/");
   return { page, close: async () => { await phone.close(); front.closeAllConnections(); front.close(); way.close(); } };
 }
 // Puts a mod on the computer that counts its agents, and turns it on from the open Mods.
@@ -1719,7 +1725,10 @@ const checks = {
     const big = Buffer.alloc(9 * 1024 * 1024, "far away "), theirs = join(at("docs"), "kept as it is.md"); writeFileSync(theirs, "mine");
     await (await chosen).setFiles([{ name: "from a phone.bin", mimeType: "application/octet-stream", buffer: big }, { name: "kept as it is.md", mimeType: "text/plain", buffer: Buffer.from("other") }]);
     await far.waitForSelector(".files-of li.came:has-text('from a phone.bin')"); out.no = await far.locator(".files-of [role=alert]").innerText();
-    out.file = readFileSync(join(at("docs"), "from a phone.bin")).equals(big) && readFileSync(theirs, "utf8") === "mine"; await settled(far); await shot(far, "phone-project"); rmSync(theirs); rmSync(join(at("docs"), "from a phone.bin")); await far.fill('[aria-label="Instructions"]', ""); await far.locator(".project").getByRole("button", { name: "Save", exact: true }).click(); await far.waitForFunction(() => !document.querySelector(".project .btn.pri"));
+    out.file = readFileSync(join(at("docs"), "from a phone.bin")).equals(big) && readFileSync(theirs, "utf8") === "mine"; await settled(far); await shot(far, "phone-project"); rmSync(theirs); rmSync(join(at("docs"), "from a phone.bin")); await far.fill('[aria-label="Instructions"]', "");
+    // The way to the computer can answer for Lillignode, with no words: the page says that nothing answered, and Save is there to press again.
+    const keep = far.locator(".project").getByRole("button", { name: "Save", exact: true }); await far.route("**/project-page", (r) => r.fulfill({ status: 502 }), { times: 1 }); await keep.click(); out.lost = await far.waitForSelector(".project >> text=No answer from Lillignode").then(() => true);
+    await keep.click(); await far.waitForFunction(() => !document.querySelector(".project .btn.pri"));
     await p.waitForSelector("text=1 phone visit is open."); await p.waitForSelector("text=1 phone gets alerts."); await settled(p); await shot(p, "phone-in");
     await press("Close"); out.line = await p.waitForSelector(".bar:has-text('A phone is using this page.')").then(() => true);
     await press("See or end it"); await press("End every phone visit"); await p.waitForSelector("text=No phone is in now."); out.unasked = await p.getByText("1 phone gets alerts.").count();
@@ -2198,7 +2207,7 @@ try {
   for (const [name, check] of Object.entries(checks)) {
     if (only.length && !only.includes(name)) continue;
     let ok = false, words = ""; during = name;
-    try { [ok, words] = await check(); } catch (e) { words = String(e).split("\n").slice(0, 3).join(" "); await shot(latest.isClosed() ? page : latest, "failed-" + name); if (latest !== page) await latest.context().close(); }
+    try { [ok, words] = await check(); } catch (e) { words = String(e).split("\n").slice(0, 3).join(" "); await shot(latest.isClosed() ? page : latest, "failed-" + name); if (far && !far.isClosed()) await shot(far, "failed-" + name + "-phone"); if (latest !== page) await latest.context().close(); }
     if (!ok) failed++;
     console.log((ok ? "ok    " : "FAIL  ") + name + ": " + words);
   }
