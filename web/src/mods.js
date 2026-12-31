@@ -119,6 +119,7 @@ const WANTS = {
   "read agents": "See your agents: their names, what each is doing and what it asks",
   "read cards": "See the cards that wait for you",
   "read plan": "See each project's plan",
+  "read documents": "See the names of the Markdown files in a project's folder, and when each was changed. Not what is in them",
   "ask open": "Show an agent, when you press something in it",
   "ask draft": "Put words in an agent's message box, when you press something in it. You send them",
   "ask send": "Send an agent a message at once, when you press something in it. The agent starts on it right away",
@@ -127,6 +128,7 @@ const WANTS = {
   "ask helper": "Fill in the form for a new helper, when you press something in it. You add it",
   "ask download": "Save a file it made among your downloads, when you press something in it",
   "ask bring": "Ask to copy a public GitHub repository into a project. You are asked each time",
+  "ask obsidian": "Open a project's folder, or a note in it, in your own Obsidian, when you press something in it. Lillignode reads Obsidian's list of vaults to see if the folder is there",
   "ask answer": "Answer a card, when you press something in it",
 };
 const FEED = "feed ", SHOW = "show ";
@@ -134,6 +136,8 @@ export const wantWords = (want) => WANTS[want] || (want.startsWith(SHOW) && `Rea
 export const wantsFeeds = (mod) => mod.wants.some((w) => w.startsWith(FEED));
 export const showsPages = (mod) => mod.wants.some((w) => w.startsWith(SHOW));
 export const wantsKept = (mod) => mod.wants.includes("ask keep");
+// Whether it is told of a project's notes, or of what the project is to Obsidian: both are read along with the feeds.
+export const wantsNotes = (mod) => mod.wants.includes("read documents") || mod.wants.includes("ask obsidian");
 // The feeds a mod was allowed, by name or by how their names start. src/feeds.rs reads the names the same way.
 const feedsOf = (mod, feeds) => Object.fromEntries(Object.entries(feeds).filter(([name]) => mod.wants.some((w) => w === FEED + name || (w.startsWith(FEED) && w.endsWith("*") && name.startsWith(w.slice(FEED.length, -1))))));
 
@@ -231,6 +235,13 @@ export function shownTo(mod, state, cards, plan, feeds, front, part) {
     const pages = pagesFor(mod, feeds, front);
     out.front = front && { id: placeId(front.folder), name: front.name };
     out.pages = pages && { files: pages.files, problem: pages.problem || "" };
+  }
+  // The notes in the project in front, and whether Obsidian opens it. Each is null until it was read.
+  if (wantsNotes(mod)) {
+    const of = (what) => (front && feeds && feeds[what] && feeds[what][front.folder]) || null, notes = of("documents");
+    out.front = front && { id: placeId(front.folder), name: front.name };
+    if (may("documents")) out.documents = notes && { files: notes.files, problem: notes.problem || "" };
+    if (mod.wants.includes("ask obsidian")) out.obsidian = of("obsidian");
   }
   // Each project's by its id, as {name, n, value}. Null until it was read, or while it cannot be.
   if (wantsKept(mod)) {

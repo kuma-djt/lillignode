@@ -854,9 +854,57 @@
   {
     "proves": "a repository is not brought into a project whose last agent is closed",
     "file": "src/mods.rs",
-    "find": "!may || !open.iter().any(|folder| folder == project)",
-    "with": "!may",
+    "find": "\n            && open.iter().any(|folder| folder == project)",
+    "with": "",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib a_repository_goes_only_into_a_project_with_an_agent_open_and_by_a_mod_that_may"
+  },
+  {
+    "proves": "a folder Obsidian does not have is not opened there",
+    "file": "src/vault.rs",
+    "find": "if let Some(name) = known {",
+    "with": "if let Some(name) = known.or(names.first()) {",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib obsidian_opens_a_folder_only_once_the_person_added_it"
+  },
+  {
+    "proves": "only a note of the project is opened in Obsidian",
+    "file": "src/vault.rs",
+    "find": "if !is_one || !real.is_some_and(|project| crate::stage::own_file(&project, &names).is_some()) {",
+    "with": "if !is_one && real.is_none() {",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib only_a_note_of_the_project_is_opened"
+  },
+  {
+    "proves": "a mod opens Obsidian only where it may",
+    "file": "src/mods.rs",
+    "find": "return Err(\"It is not allowed to open this project in Obsidian. Nothing was opened.\".into());",
+    "with": "",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib obsidian_is_opened_only_on_a_project_with_an_agent_open_and_by_a_mod_that_may"
+  },
+  {
+    "proves": "the system is handed only Obsidian's own addresses",
+    "file": "src/desktop.rs",
+    "find": "return Err(\"only Obsidian's own addresses are opened\".to_string());",
+    "with": "return Ok(());",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib only_obsidians_own_addresses_are_opened_in_obsidian"
+  },
+  {
+    "proves": "a phone does not open Obsidian at the computer",
+    "file": "src/page.rs",
+    "find": "    ask[\"from_phone\"] = from_phone.into();\n",
+    "with": "    let _ = from_phone;\n    ask[\"seen\"] = true.into();\n",
+    "build": "cargo build --release --all-targets --locked",
+    "run": "node checks/page/react-check.mjs target/break phone"
+  },
+  {
+    "proves": "the steps to add a folder to Obsidian are shown",
+    "file": "src/vault.rs",
+    "find": "\"needs\": \"add\"",
+    "with": "\"needs\": \"get\"",
+    "build": "cargo build --release --all-targets --locked",
+    "run": "node checks/page/react-check.mjs target/break vault"
   }
 ]

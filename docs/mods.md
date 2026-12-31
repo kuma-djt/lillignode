@@ -37,6 +37,7 @@ Only `name` is needed, and one of `mod.js`, `look` and `layout`. A name not list
 | `reads` | What the state then has |
 |---|---|
 | `agents` | `agents`: `key`, `name`, `project`, `kind`, `state`, `words` (what the list says), `lead`, `helps` (the key of the agent it helps, or null), `question` |
+| `documents` | `documents`: the Markdown files in the project in front. See "Notes and Obsidian" |
 | `cards` | `cards`: what waits for the person. `id`, `agent` (a key, or null), `title` (one line), `words` (all of it), `answers` |
 | `plan` | `plan`: one for each project. `project`, `goal`, `done`, `of`, `steps` with `words`, `state`, `agent`: those of every open job, or of the newest one when none is open |
 
@@ -52,9 +53,10 @@ An agent's `state` is `need`, `work`, `done`, `idle`, `stop`, `unknown`, `start`
 | `pane` | `lillignode.pane(part)` opens a small pane of this mod for `part`, a name of small letters, digits and hyphens, or shows the one there is. The mod runs in it too, and its state has that `part` |
 | `download` | `lillignode.download(name, bytes)` saves a file the mod made among the person's downloads: `.wav`, `.mid`, `.json`, `.png` or `.txt`, from an `ArrayBuffer` |
 | `bring` | `lillignode.bring({ repo, commit })` asks the person to let a public GitHub repository be copied into the project: see "Bringing a repository in". It needs `shows` too |
+| `obsidian` | `lillignode.obsidian({ note })` opens the project, or one note of it, in the person's own Obsidian: see "Notes and Obsidian" |
 | `helper` | `lillignode.helper({ of, name, instructions })` opens the form for a new helper of the agent `of`, filled in. The person adds it |
 
-`send`, `keep`, `helper`, `download` and `bring` give a promise of how it went: `{ outcome, words }`, where `outcome` is `"sent"`, or `"refused"` with the reason in `words`. Show the reason. Do not say that something was sent before you know.
+`send`, `keep`, `helper`, `download`, `bring` and `obsidian` give a promise of how it went: `{ outcome, words }`, where `outcome` is `"sent"`, or `"refused"` with the reason in `words`. Show the reason. Do not say that something was sent before you know.
 
 Each works only just after the person clicked or pressed a key in the mod's pane. A mod never acts by itself. It cannot answer an agent's own permission question: open the agent instead.
 
@@ -209,6 +211,23 @@ Files are read only, up to 32 MB each. Names that start with a dot, and links, a
 With `"asks": ["bring"]` and `shows`, `lillignode.bring({ repo: "owner/name", commit })` asks for one fixed version of a public GitHub repository, by its whole commit. The page asks the person each time, in its own words. On a yes, Lillignode copies it into `found/name` in the project, and the promise also has its `name` and its `licence`: the file that says what may be done with it, or null where there is none.
 
 Nothing in the copy is run or installed. A name that starts with a dot gets `dot-` in its place, and a file that agents read as orders, such as `CLAUDE.md`, ends in `.held`, so that no agent loads one by itself. `found/name.from.txt` says where it came from. A copy that is there already is never written over, and one over 200 MB is refused. Whether an agent then uses it is for the person to say.
+
+## Notes and Obsidian
+
+With `"reads": ["documents"]` the state has `documents`: `{ files, problem }` for the project in front, or `null` until they were read once. Each of `files` is a Markdown file in the project's folder, with its `path` there and when it was `changed`, in milliseconds. The one changed last comes first. What is in a file is not told. At most 300 are listed, six folders deep, without links, names that start with a dot, and folders that programs fill, such as `node_modules`. `problem` says when some were left out.
+
+With `"asks": ["obsidian"]` a press can open the person's own Obsidian:
+
+```js
+const { outcome, words } = await lillignode.obsidian({ note: "notes/prices.md" });
+```
+
+Without `note` it opens the project. Obsidian opens only a folder that the person added to it. Where they have not, the page shows them how, once, in its own words, and the promise waits until they did or closed that. Nothing in Obsidian is changed for them. The state then has:
+
+- `front`: the project, with its `id` and its `name`, or null.
+- `obsidian`: `{ knows, plugins }`, or `null` until it was read. `knows` is `"yes"`, `"not-yet"`, `"no-obsidian"` where Obsidian was not found, or `"unsure"` where its list could not be read. `plugins` is true where the folder brings plugins for Obsidian. A plugin is a program that can do what the person can, and an agent can write one there, so say so.
+
+Obsidian opens on the computer Lillignode runs on. From a phone it is refused, with the reason in `words`.
 
 ## Feeds: numbers from somewhere else
 

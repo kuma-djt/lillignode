@@ -81,6 +81,9 @@ const lillignode = (() => {
     // Asks the person to let one version of a public repository, {repo: "owner/name", commit}, be copied into the
     // project. Gives a promise of {outcome, words, name, licence}.
     bring: ({ repo, commit }) => hear({ ask: "bring", repo: String(repo), commit: String(commit) }),
+    // Opens the project in front in the person's own Obsidian, or with `note` one of `state.documents.files`, by its
+    // `path`. Gives a promise of how it went.
+    obsidian: ({ note = "" } = {}) => hear({ ask: "obsidian", note: String(note) }),
     // Shows a page of the project in front, by its `path` in `state.pages.files`, over the element `at`, as if on a
     // screen `width` wide. `on` hears {ready}, {broke, file, line}, {missing}, {outside}, {part}, {let_go} and {moment}.
     // With `pointer`, a game may hold the pointer after a press in it, until Esc.

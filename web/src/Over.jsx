@@ -6,7 +6,7 @@ import { member } from "./home.js";
 import { draftFor } from "./Message.jsx";
 import { Mod } from "./Mod.jsx";
 import { Mods, Notice } from "./Mods.jsx";
-import { lookOf, showsPages, wantsFeeds, wantsKept } from "./mods.js";
+import { lookOf, showsPages, wantsFeeds, wantsKept, wantsNotes } from "./mods.js";
 import { tell } from "./notify.js";
 import { Tool } from "./Pane.jsx";
 import { ON_A_PHONE, Phone } from "./Phone.jsx";
@@ -116,10 +116,10 @@ export function useLook(own, modsOn) {
 // for the others at once. `popUp` gives an agent a pane of its own, on a screen that has room for more than one, and
 // `showPart` opens a small pane of a mod, or says why not.
 export function useModWork({ source, modsOn, show, popUp = show, showPart, setOver, add, setUp }) {
-  const [feeds, store] = useFeeds(source, useMemo(() => modsOn.some((m) => wantsFeeds(m) || wantsKept(m) || showsPages(m)), [modsOn]), modsOn.some(showsPages));
+  const [feeds, store] = useFeeds(source, useMemo(() => modsOn.some((m) => wantsFeeds(m) || wantsKept(m) || wantsNotes(m) || showsPages(m)), [modsOn]), modsOn.some(showsPages));
   const does = useMemo(() => ({
     open: (a, own) => (own ? popUp(a) : show(a)), draft: (a, words) => { draftFor(a.key, words); show(a); }, answer: source.hand,
-    send: (a, text, agreed) => source.send(a.key, { text, agreed, by_mod: true }), bring: (what) => source.mod({ action: "bring", ...what }), store, pane: showPart, connect: (mod) => setOver(connectOf(mod)), add, source, setUp,
+    send: (a, text, agreed) => source.send(a.key, { text, agreed, by_mod: true }), bring: (what) => source.mod({ action: "bring", ...what }), obsidian: (what) => source.mod({ action: "obsidian", ...what }), store, pane: showPart, connect: (mod) => setOver(connectOf(mod)), add, source, setUp,
   }), [show, popUp, source, store, showPart, setOver, add, setUp]);
   return { feeds, does };
 }

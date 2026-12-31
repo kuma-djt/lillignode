@@ -3,6 +3,7 @@ import { Adder } from "./Adder.jsx";
 import { answerTo, broughtOf, buttonOf, downloadOf, fileAt, isPart, pageAt, pagesFor, placeOf, saidOnStage, shownTo, stagesAfter, wantsFeeds } from "./mods.js";
 import { Grip } from "./Pane.jsx";
 import { line } from "./Plan.jsx";
+import { Vault } from "./Vault.jsx";
 
 // A press gives a mod one thing to ask for, not several.
 const ONE_PRESS = 1000;
@@ -139,7 +140,7 @@ function Frame({ src, shown, tell, hidden, name, pages }) {
 
 // A mod's pane. A draft's next version comes in behind the one shown and takes its place once it works.
 export const Mod = memo(({ mod, box, state, cards, plan, feeds, look, handle, back, tools, does, heard, allow, front, part }) => {
-  const [shows, setShows] = useState(mod.check), [asks, setAsks] = useState(null), [said, setSaid] = useState(""), [helper, setHelper] = useState(null);
+  const [shows, setShows] = useState(mod.check), [asks, setAsks] = useState(null), [said, setSaid] = useState(""), [helper, setHelper] = useState(null), [adding, setAdding] = useState(null);
   const took = useRef(0);
   const pages = pagesFor(mod, feeds, front);
   const shown = { state: shownTo(mod, state, cards, plan, feeds, front, part), look };
@@ -176,6 +177,15 @@ export const Mod = memo(({ mod, box, state, cards, plan, feeds, look, handle, ba
     setSaid(words);
     return { outcome, words, more: { name, licence } };
   };
+  // Obsidian opens in a window of its own, so the page says that it did. A folder it does not have yet is added first.
+  const obsidian = async (file) => {
+    const { folder: project, name } = front, { outcome, words, needs, folder } = await does.obsidian({ id: mod.id, project, file });
+    setSaid(words);
+    if (outcome !== "sent" || !needs) return { outcome, words };
+    if (adding) adding.done(false);
+    return new Promise((done) => setAdding({ needs, folder, name, project, done: (is) => { setAdding(null); if (is) setSaid(`Obsidian has ${name} now.`); done({ outcome: is ? "sent" : "refused", words: is ? "" : "Nothing was opened." }); } }));
+  };
+  const showVaults = async () => { const { words } = await does.obsidian({ id: mod.id, project: adding.project, vaults: true }); setSaid(words); };
   const tell = (check) => (what, pressed) => {
     if (what.ready) { setShows(check); heard(mod.id, check, ""); return undefined; }
     if (typeof what.problem === "string") { heard(mod.id, check, "mod.js: " + what.problem.slice(0, 500)); return undefined; }
@@ -194,6 +204,7 @@ export const Mod = memo(({ mod, box, state, cards, plan, feeds, look, handle, ba
     if (what.ask === "send" && agent && typeof what.words === "string" && what.words.trim()) return send(agent, what.words.slice(0, 20000));
     if (what.ask === "download") { const file = downloadOf(what); return file ? save(file) : { outcome: "refused", words: "That is not a file it can save." }; }
     if (what.ask === "bring" && front && broughtOf(what)) return bring(broughtOf(what));
+    if (what.ask === "obsidian" && front && typeof what.note === "string") return obsidian(what.note);
     if (what.ask === "pane" && isPart(what.part)) setSaid(does.pane(mod.id, what.part));
     if (what.ask === "helper" && agent && typeof what.name === "string" && typeof what.instructions === "string") {
       return new Promise((done) => setHelper({ of: agent, begin: { name: what.name.slice(0, 40), words: what.instructions.slice(0, 4000) }, done: (is) => { setHelper(null); done(is ? { outcome: "sent", words: "" } : { outcome: "refused", words: "No helper was added." }); } }));
@@ -220,6 +231,7 @@ export const Mod = memo(({ mod, box, state, cards, plan, feeds, look, handle, ba
       {feeds && feeds.problem && wantsFeeds(mod) && <p className="quiet said" role="status">{feeds.problem}</p>}
       {asks && <div className="ask" role="alert"><div><p className="asked">{asks.words}</p><div className="acts"><button type="button" className="btn pri" onClick={() => asks.done(true)}>{asks.yes}</button><button type="button" className="btn sec" onClick={() => asks.done(false)}>No</button></div></div></div>}
       {helper && <div><Adder key={helper.of.key} of={helper.of} begin={helper.begin} ended={helper.done} add={(token, kind, h) => does.add(helper.of.folder_path, token, kind, h)} source={does.source} setUp={does.setUp} /></div>}
+      {adding && <Vault of={adding} knows={feeds && feeds.obsidian && feeds.obsidian[adding.project] && feeds.obsidian[adding.project].knows} show={showVaults} done={adding.done} />}
       {said && <p className="quiet said" role="status">{said}</p>}
       <div className="mod">{frames.map((check) => <Frame key={check} name={mod.name} src={"../" + box + "/" + mod.id + "?" + check} shown={kept.current.shown} tell={tell(check)} hidden={check !== shows} pages={pages} />)}</div>
     </>

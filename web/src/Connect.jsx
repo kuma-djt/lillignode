@@ -55,8 +55,8 @@ export function Connect({ mod, state, source, folder, windows, draft, close }) {
   );
 }
 
-// A line to run in a terminal, whole, with a button that copies it.
-function Line({ text }) {
+// A line to run in a terminal, or a folder, whole, with a button that copies it.
+export function Line({ text }) {
   const [said, setSaid] = useState("");
   const copy = () => navigator.clipboard.writeText(text).then(() => setSaid("Copied"), () => setSaid("Select the line to copy it"));
   return <div className="run-line"><code>{text}</code><button type="button" className="btn sec" aria-live="polite" onClick={copy}>{said || "Copy"}</button></div>;

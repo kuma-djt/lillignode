@@ -10,7 +10,7 @@
 import { execFile, execFileSync, spawn } from "node:child_process";
 import { createDecipheriv, createECDH, createPublicKey, hkdfSync, randomBytes, verify } from "node:crypto";
 import { once } from "node:events";
-import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { createSocket } from "node:dgram";
 import { createServer as web, request } from "node:http";
@@ -96,7 +96,7 @@ const apple = web(async (q, r) => {
 });
 await new Promise((done) => { apple.listen(0, "127.0.0.1", done); });
 // The agents' real programs are left off PATH, and their settings folder is a throwaway one.
-const env = { ...process.env, CLAUDE_CONFIG_DIR: at("claude"), LILLIGNODE_ALERTS_AT: `http://127.0.0.1:${apple.address().port}`, LILLIGNODE_MOD_SHELF: `http://127.0.0.1:${shelf.address().port}/`, LILLIGNODE_REPOSITORIES: pathToFileURL(at("theirs")).href + "/", PATH: [at("bin"), "/usr/bin", "/bin", ...(EXT ? process.env.PATH.split(delimiter) : [])].join(delimiter) };
+const env = { ...process.env, CLAUDE_CONFIG_DIR: at("claude"), LILLIGNODE_ALERTS_AT: `http://127.0.0.1:${apple.address().port}`, LILLIGNODE_MOD_SHELF: `http://127.0.0.1:${shelf.address().port}/`, LILLIGNODE_REPOSITORIES: pathToFileURL(at("theirs")).href + "/", LILLIGNODE_OBSIDIAN: at("obsidian"), PATH: [at("bin"), "/usr/bin", "/bin", ...(EXT ? process.env.PATH.split(delimiter) : [])].join(delimiter) };
 const holder = spawn(join(built, "examples", "page_hold" + EXT), [at("bin", "lillignode" + EXT), root], { env, stdio: ["pipe", "pipe", "inherit"] });
 let printed = "";
 holder.stdout.on("data", (d) => { printed += d; });
@@ -1550,6 +1550,8 @@ const checks = {
     out.page = await until(() => held.locator("body").evaluate((e) => [getComputedStyle(e).backgroundColor, document.querySelector("output").textContent, document.querySelector("img").naturalWidth].join() === "rgb(1, 2, 3),seven,9").catch(() => false));
     await until(async () => await held.locator("html[data-lg-pick]").count() === 1); await settled(far); await shot(far, "phone-page"); const seat = await far.locator(".shown iframe").boundingBox(), part = await held.locator("h1").evaluate((e) => { const r = e.getBoundingClientRect(); return [(r.x + 20) / innerWidth, (r.y + r.height / 2) / innerHeight]; });
     await far.touchscreen.tap(seat.x + part[0] * seat.width, seat.y + part[1] * seat.height); out.tapped = await until(async () => (await far.frameLocator(".mod > iframe").locator("#said").innerText()).includes('"tag":"h1"'));
+    // Obsidian opens a window at the computer, so a phone does not open it, whatever it says of itself.
+    out.window = /on the computer/.test(await far.evaluate(async (project) => { const typing = await new Promise((done) => { const s = new EventSource("stream?after=0"); s.addEventListener("state", (e) => { const { state } = JSON.parse(e.data); if (state) { s.close(); done(state.typing); } }); }); return (await (await fetch("mod", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ token: typing, action: "obsidian", id: "pocket", project, from_phone: false }) })).json()).words; }, at("docs")));
     await far.click(".tabs button:nth-child(2)"); await far.getByRole("button", { name: "Settings" }).click(); await far.waitForSelector("text=This is done at the computer"); out.offers = await far.getByRole("button", { name: "Turn off" }).count();
     // Alerts on the phone: not on while Apple does not take the first, and then one for what waits, that says only how much.
     const tells = far.getByRole("switch", { name: "Tell me when something waits" }); device.takes = 500; await tells.click(); out.untaken = await far.locator(".choice [role=alert]").innerText(); out.still = await tells.getAttribute("aria-checked");
@@ -1575,7 +1577,7 @@ const checks = {
     await phone.close(); await p.click('.foot [aria-label="Mods"]'); for (const id of ["pocket", "viewer"]) { await p.click(`[data-mod=${id}] >> text=Take out`); await p.locator(`[data-mod=${id}]`).waitFor({ state: "detached" }); } for (const to of pages) rmSync(to, { recursive: true }); await p.context().close();
     // The refusals, of the easy PIN and the made-up token, are not faults.
     for (const code of ["409", "403"]) { const no = errors.findIndex((e) => e.includes(code)); if (no >= 0) errors.splice(no, 1); }
-    return [out.signIn.startsWith("https://login.tailscale.com/") && out.list && /too easy/.test(out.easy) && out.allow.startsWith("https://login.tailscale.com/") && out.untold === 403 && out.wrong === 0 && out.agents === out.here && out.own === 0 && out.signs && out.browsed && out.works && !out.thumbs && !out.wide && out.shelf && out.make === 1 && out.mod && out.page && out.tapped && out.offers === 0 && out.told && out.file && /already/.test(out.no) && out.line && out.ended && /^Alerts are not on. Apple did not take it/.test(out.untaken) && out.still === "false" && out.alerts === true && out.around.join() === "409,403" && out.unasked === 0 && out.asked === 1 && out.off === 403, JSON.stringify(out)];
+    return [out.signIn.startsWith("https://login.tailscale.com/") && out.list && /too easy/.test(out.easy) && out.allow.startsWith("https://login.tailscale.com/") && out.untold === 403 && out.wrong === 0 && out.agents === out.here && out.own === 0 && out.signs && out.browsed && out.works && !out.thumbs && !out.wide && out.shelf && out.make === 1 && out.mod && out.page && out.tapped && out.window && out.offers === 0 && out.told && out.file && /already/.test(out.no) && out.line && out.ended && /^Alerts are not on. Apple did not take it/.test(out.untaken) && out.still === "false" && out.alerts === true && out.around.join() === "409,403" && out.unasked === 0 && out.asked === 1 && out.off === 403, JSON.stringify(out)];
   },
   // One is got only when asked for, arrives off, and turns on only once what it wants was read.
   async mods() {
@@ -1926,6 +1928,32 @@ const checks = {
     await p.click('.foot [aria-label="Mods"]'); await mine.getByText("Take out").click(); await mine.waitFor({ state: "detached" }); await p.evaluate(() => localStorage.removeItem("lillignode.panes")); await p.context().close(); for (const f of ["shop/game", "shop/found", "theirs"]) rmSync(at(f), { recursive: true });
     errors.length = quiet; // the browser says what the game ran into
     return [Object.values(out).every(Boolean), JSON.stringify(out)];
+  },
+  // A mod lists a project's notes and opens one in the person's own Obsidian. A folder Obsidian does not have is added
+  // by the person first, in steps the page shows, which close once it is there. By itself the mod opens nothing.
+  async vault() {
+    const put = (f, words) => { mkdirSync(dirname(at(f)), { recursive: true }); writeFileSync(at(f), words); }, opened = () => { try { return readFileSync(at("obsidian", "opened.txt"), "utf8").trim().split("\n"); } catch { return []; } };
+    const has = (...folders) => { put("obsidian/new.json", JSON.stringify({ vaults: Object.fromEntries(folders.map((path, i) => ["v" + i, { path, ts: 1 }])) })); renameSync(at("obsidian", "new.json"), at("obsidian", "obsidian.json")); };
+    rmSync(at("obsidian"), { recursive: true, force: true }); put("shop/notes/Prices & tax.md", "SECRET WORDS"); put("shop/node_modules/x/README.md", "x");
+    put("state/mods/binder/mod.json", JSON.stringify({ name: "Binder", reads: ["documents"], asks: ["obsidian"] }));
+    put("state/mods/binder/mod.js", `const { on, el, obsidian } = lillignode, now = el("pre", { id: "now" }), said = el("p", { id: "said" }), tell = (what) => (went) => { said.textContent += what + " " + JSON.stringify(went) + "\\n"; };
+      document.getElementById("mod").append(el("button", { onclick: () => obsidian().then(tell("project")) }, "Project"), el("button", { onclick: () => obsidian({ note: "notes/Prices & tax.md" }).then(tell("note")) }, "Note"), el("button", { onclick: () => obsidian({ note: "../state/config.json" }).then(tell("out")) }, "Out"), now, said);
+      on((s) => { now.textContent = JSON.stringify(s); }); setTimeout(() => obsidian().then(tell("alone")), 300);`);
+    const p = await open({ width: 1280, height: 900 }, null, 1), out = {}; await ready(p); await row(p, "planner").click();
+    await p.click('.foot [aria-label="Mods"]'); const mine = p.locator('[data-mod="binder"]'); await mine.locator("[role=switch]").click(); out.told = await mine.getByText("in your own Obsidian").count() === 1 && await mine.getByText("Not what is in them").count() === 1; await mine.locator("text=Turn it on").click(); await p.click("text=Done");
+    const box = p.frameLocator(".mod > iframe"), go = (name) => press(p, box.getByRole("button", { name, exact: true })), now = () => box.locator("#now").innerText(), hears = (what) => until(async () => what.test(await box.locator("#said").innerText())), ask = p.locator(".ask", { hasText: "Obsidian" });
+    out.alone = await hears(/alone \{"outcome":"refused"/) && opened().length === 0;
+    out.listed = await until(async () => /"path":"notes\/Prices & tax.md"/.test(await now())) && !/SECRET|node_modules/.test(await now()) && !(await now()).includes(basename(root)); out.none = /"knows":"no-obsidian"/.test(await now());
+    await until(async () => { await go("Project"); return ask.waitFor({ timeout: 1500 }).then(() => true, () => false); }); out.get = await ask.getByRole("link", { name: "Open obsidian.md" }).getAttribute("href") === "https://obsidian.md/download"; await ask.getByRole("button", { name: "Close" }).click(); out.closed = await hears(/project \{"outcome":"refused"/);
+    // There, but without this folder: the steps, with the folder to copy. Nothing is opened until the list is asked for.
+    has(at("docs")); await until(async () => /"knows":"not-yet"/.test(await now())); await until(async () => { await go("Note"); return ask.waitFor({ timeout: 1500 }).then(() => true, () => false); });
+    out.steps = (await ask.locator("code").innerText()).endsWith("shop") && await ask.locator("li").count() === 3 && opened().length === 0; await settled(p); await shot(p, "vault-add");
+    await ask.getByRole("button", { name: "Show them" }).click(); out.shown = await until(() => opened().join() === "obsidian://choose-vault");
+    has(at("docs"), at("shop")); out.added = await until(async () => await ask.count() === 0) && await hears(/note \{"outcome":"sent"/);
+    out.opens = await until(async () => { await go("Note"); return opened().length > 1; }) && /^obsidian:\/\/open\?path=[\w.~%-]+shop%(2F|5C)notes%(2F|5C)Prices%20%26%20tax\.md$/.test(opened().at(-1)); await p.getByText("Opened in Obsidian.").waitFor();
+    const count = opened().length; out.inside = await until(async () => { await go("Out"); return /out \{"outcome":"refused","words":"That note/.test(await box.locator("#said").innerText()); }) && opened().length === count; await shot(p, "vault");
+    await p.click('.foot [aria-label="Mods"]'); await mine.getByText("Take out").click(); await mine.waitFor({ state: "detached" }); await p.evaluate(() => localStorage.removeItem("lillignode.panes")); await p.context().close(); for (const f of ["shop/notes", "shop/node_modules", "obsidian"]) rmSync(at(f), { recursive: true });
+    return [Object.values(out).every(Boolean), JSON.stringify({ ...out, opened: out.opens ? undefined : opened() })];
   },
   // An agent writes a draft and the page takes its shape at each save. A save that does not work changes nothing and
   // is said to the agent; locked, the panes stay; turned off, all is as it was.
