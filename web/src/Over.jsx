@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { Away } from "./Away.jsx";
+import { Bot, NewBot } from "./Bot.jsx";
 import { Connect } from "./Connect.jsx";
 import { fresh, Home } from "./Home.jsx";
 import { member } from "./home.js";
@@ -7,6 +8,7 @@ import { draftFor } from "./Message.jsx";
 import { Mod } from "./Mod.jsx";
 import { Mods, Notice } from "./Mods.jsx";
 import { lookOf, showsPages, wantsFeeds, wantsKept, wantsNotes } from "./mods.js";
+import { botsIn } from "./bots.js";
 import { tell } from "./notify.js";
 import { Tool } from "./Pane.jsx";
 import { ON_A_PHONE, Phone } from "./Phone.jsx";
@@ -24,6 +26,8 @@ export const HOME = { home: true }, BY_PHONE = { phone: true }, SETTINGS = { set
 export const connectOf = (mod) => ({ connect: mod.id });
 export const settingsOf = (mod, guide) => ({ settings: true, mod, guide });
 export const setupOf = (kind) => ({ setup: true, kind }), projectOf = (path) => ({ project: path });
+// One bot, by its id, and adding one to the project at `path`.
+export const botOf = (id) => ({ bot: id }), newBotIn = (path) => ({ newBot: path });
 // Home with its box ready for a new project, whatever it was set to before.
 export const freshHome = () => { fresh(); return { home: true, n: Date.now() }; };
 
@@ -85,10 +89,11 @@ export function useStarts(source, show, sent) {
   }, [source, started]);
   // One more agent of a kind, in a project that has agents or had them, at that project's `path`: as a `helper`,
   // where Adder gives one.
-  const add = useCallback((path, token, kind, helper) => {
+  // With `duet`, a name, it is started for the user's Duet to reach by that name.
+  const add = useCallback((path, token, kind, helper, duet) => {
     const { state: s } = source.get(), beside = helper ? { key: helper.of } : s.agents.filter((a) => a.folder_path === path && a.running).sort((a, b) => b.lead - a.lead)[0];
-    const { name } = member(kind, [], s, helper && helper.name), model = helper ? helper.model : "";
-    return startIn(token, { ...(beside ? { beside: beside.key, helper: !!helper, ...(helper && { instructions: helper.instructions }) } : { folder: path, join: true }), members: [{ kind, name, model }] });
+    const name = duet || member(kind, [], s, helper && helper.name).name, model = helper ? helper.model : "";
+    return startIn(token, { ...(beside ? { beside: beside.key, helper: !!helper, ...(helper && { instructions: helper.instructions }) } : { folder: path, join: true }), members: [{ kind, name, model, ...(duet && { duet: true }) }] });
   }, [source, startIn]);
   return useMemo(() => ({ started, startIn, add }), [started, startIn, add]);
 }
@@ -146,12 +151,21 @@ export function Over({ layer, source, state, agents, lost, show, setOver, leave,
   const setUp = useCallback((kind) => setOver(setupOf(kind)), [setOver]);
   const openProject = useCallback((path) => setOver(projectOf(path)), [setOver]);
   const connect = useCallback((mod) => setOver(connectOf(mod)), [setOver]);
+  const openBot = useCallback((id) => setOver(botOf(id)), [setOver]);
   const byPhone = useCallback(() => setOver(BY_PHONE), [setOver]);
   if (!layer) return null;
   if (layer.mods) return <Mods source={source} state={state} lost={lost} mods={mods} go={starts.startIn} close={leave} show={showMod} settings={(mod, guide) => setOver(settingsOf(mod, guide))} connect={connect} look={worn} wear={wear} />;
   if (layer.home) return <Home key={layer.n} source={source} state={state} lost={lost} open={openProject} add={starts.add} started={starts.started} back={state.agents.length ? leave : null} setUp={setUp} byPhone={state.phone && !ON_A_PHONE ? byPhone : null} />;
   if (layer.settings) return <Settings source={source} state={state} lost={lost} close={leave} off={turnOff} sides={sides} mods={mods} at={layer.mod} guide={layer.guide} connect={connect} />;
-  if (layer.project) return <Project key={layer.project} path={layer.project} talk={!!state.crew_talk} agents={agents.filter((a) => a.folder_path === layer.project)} source={source} lost={lost} open={show} add={starts.add} setUp={setUp} named={readNames} close={leave} />;
+  if (layer.newBot) {
+    const here = agents.find((a) => a.folder_path === layer.newBot);
+    return here ? <NewBot key={layer.newBot} path={layer.newBot} folder={here.folder_shown} name={here.folder} source={source} state={state} lost={lost} add={starts.add} made={openBot} close={leave} /> : null;
+  }
+  if (layer.bot) {
+    const bot = state.bots && state.bots.all.find((b) => b.id === layer.bot);
+    return bot ? <Bot key={bot.id} bot={bot} source={source} lost={lost} close={leave} openProject={openProject} /> : <div className="home"><div className="mid"><p>That bot is not here any more.</p><button type="button" className="btn sec" onClick={leave}>Close</button></div></div>;
+  }
+  if (layer.project) return <Project key={layer.project} path={layer.project} bots={botsIn(state, layer.project)} openBot={openBot} newBot={state.bots ? () => setOver(newBotIn(layer.project)) : null} talk={!!state.crew_talk} agents={agents.filter((a) => a.folder_path === layer.project)} source={source} lost={lost} open={show} add={starts.add} setUp={setUp} named={readNames} close={leave} />;
   if (layer.phone) return <Phone source={source} close={leave} />;
   const joins = layer.connect && mods.list.find((m) => m.id === layer.connect);
   if (layer.connect) return joins ? <Connect mod={joins} state={{ ...state, agents }} source={source} folder={mods.folder || ""} windows={mods.windows} draft={(a, words) => { draftFor(a.key, words); show(a); }} close={leave} /> : null;

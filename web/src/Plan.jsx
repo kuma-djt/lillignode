@@ -2,6 +2,7 @@ import { Fragment, memo, useEffect, useRef, useState } from "react";
 import { Card, plain, useHand } from "./Card.jsx";
 import { land, still } from "./feel.js";
 import { Grip, Tool } from "./Pane.jsx";
+import { botsIn } from "./bots.js";
 import { checkLine, forYou, isDone, lookAt, needing, onDraft, toStep } from "./progress.js";
 import { Node, progOf } from "./signs.jsx";
 
@@ -11,7 +12,7 @@ const passed = (s) => s.state === "done" || s.state === "dropped";
 function Sign({ step: s }) {
   const at = useRef(null), was = useRef(s.state);
   useEffect(() => { if (was.current !== s.state) { was.current = s.state; land(at.current); } }, [s.state]);
-  return <span className="lands" ref={at}><Node state={s.state} shape={s.agent ? progOf(s.agent) : null} small lead={false} /></span>;
+  return <span className="lands" ref={at}><Node state={s.state} shape={s.agent ? s.agent.shape || progOf(s.agent) : null} small lead={false} /></span>;
 }
 // Where a project's steps lead: a flag, filled once none is left.
 const Flag = ({ left }) => <span className={"flag" + (left ? "" : " there")}><svg width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 11V1.500M3 2h6.500L7.800 4.300 9.500 6.600H3" /></svg></span>;
@@ -27,15 +28,16 @@ function Job({ job, act, busy, can, folder }) {
   );
 }
 // Who does a step nobody has yet: the agent picked for it, which the user may change, or a tool of their own.
-function Who({ step: s, agents, act, busy, can }) {
+function Who({ step: s, agents, bots, act, busy, can }) {
   const { agent, prompt, because } = s.pick, name = agent && agent.replace(/ \(.*\)$/, "");
   const here = agents.filter((a) => a.folder_path === s.job.folder_path), lead = here.find((a) => a.lead), able = here.filter((a) => !a.helper_of || (lead && a.helper_of === lead.name));
   if (!can) return agent || prompt ? <span className="who">{prompt ? "You" : name}</span> : null;
   return (
     <select className="who" aria-label={`Who does "${line(s.words)}"`} title={because} value={prompt ? "own" : agent || ""} disabled={busy} onChange={(e) => act(toStep(s, "pick", e.target.value === "own" ? "" : e.target.value))}>
       {!agent && !prompt && <option value="">Not picked</option>}
-      {agent && !able.some((a) => a.label === agent) && <option value={agent} disabled>{name}</option>}
+      {agent && ![...able, ...bots].some((a) => a.label === agent) && <option value={agent} disabled>{name}</option>}
       {able.map((a) => <option key={a.key} value={a.label}>{a.name}</option>)}
+      {bots.map((b) => <option key={b.id} value={b.label}>{b.name}, a bot</option>)}
       <option value="own">My own tool</option>
     </select>
   );
@@ -129,7 +131,7 @@ function Talk({ talk: t, bounds, act, busy, can }) {
 // finished, and ends at what was asked, which stays in view at the foot. Folded, the plan is the steps' signs alone.
 // The button at the end of a project's line opens its page. `beside` has the agent of each card that an open pane shows: here such a card has only the way to that pane, so
 // nothing is asked twice.
-export const Plan = memo(({ state, agents, plan, front, hidden, shut, close, beside, choose, openProject, hand, handle, folded, fold, tools, lost }) => {
+export const Plan = memo(({ state, agents, plan, front, hidden, shut, close, beside, choose, openProject, openBot, hand, handle, folded, fold, tools, lost }) => {
   const [shown, setShown] = useState(null); // the finished step whose record is open
   const body = useRef(null);
   const steps = plan.flatMap((p) => p.steps), needs = needing(plan), done = steps.filter((s) => s.state === "done").length, of = steps.filter((s) => s.state !== "dropped").length;
@@ -196,7 +198,7 @@ export const Plan = memo(({ state, agents, plan, front, hidden, shut, close, bes
                 <li className={"step " + s.state + (passed(s) ? " passed" : "")} data-step={s.state} title={s.word}>
                   <Sign step={s} />
                   <div>
-                    <p className="what"><span>{s.card && s.card.id === s.id && !forYou(s.card) && !beside.has(s.card.id) ? `Send this to ${s.card.to_label || s.card.to}?` : line(s.words)}</span>{s.agent && <button type="button" className="who" onClick={() => choose(s.agent)} title={`${s.agent.name}: ${s.word}`}>{s.agent.name}</button>}{s.pick && <Who step={s} agents={agents} act={act} busy={busy} can={can} />}</p>
+                    <p className="what"><span>{s.card && s.card.id === s.id && !forYou(s.card) && !beside.has(s.card.id) ? `Send this to ${s.card.to_label || s.card.to}?` : line(s.words)}</span>{s.agent && <button type="button" className="who" onClick={() => (s.agent.bot ? openBot(s.agent.bot.id) : choose(s.agent))} title={`${s.agent.name}: ${s.word}`}>{s.agent.name}</button>}{s.pick && <Who step={s} agents={agents} bots={botsIn(state, p.key)} act={act} busy={busy} can={can} />}</p>
                     {s.pick && s.pick.because && <p className="quiet">{s.pick.because}</p>}
                     {s.pick && s.pick.may_rule && can && <button type="button" className="btn qui more" disabled={busy} onClick={() => act(toStep(s, "pick-rule"))}>Always {s.pick.agent.replace(/ \(.*\)$/, "")} for {s.pick.work}</button>}
                     {s.own && <Own step={s} act={act} busy={busy} can={can} />}

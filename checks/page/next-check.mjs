@@ -95,7 +95,7 @@ writeFileSync(join(STATE, "teams.json"), JSON.stringify({ teams: [{ name: "Trio"
 // Lillignode asks each agent it finds whether it is signed in: a folder holding a real one is left off PATH.
 const folders = process.env.PATH.split(delimiter).filter(Boolean);
 const holds = (dir, name) => ["", ".exe", ".cmd", ".bat"].some((end) => existsSync(join(dir, name + end)));
-const env = { ...process.env, PATH: folders.filter((dir) => !["claude", "codex", "grok", "pi", "agy", "opencode", "copilot", "qwen", "kimi"].some((name) => holds(dir, name))).join(delimiter) };
+const env = { ...process.env, PATH: folders.filter((dir) => !["claude", "codex", "grok", "pi", "agy", "opencode", "copilot", "qwen", "kimi", "muse"].some((name) => holds(dir, name))).join(delimiter) };
 const holder = spawn(join(BUILT, "examples", "page_hold" + EXT), [PROGRAM, ROOT], { env, stdio: ["pipe", "pipe", "inherit"] });
 let said = "";
 holder.stdout.on("data", (d) => { said += d; });
@@ -1137,14 +1137,10 @@ await test("q: options with one recommended, finished work as a card or a row, a
     // One agent: one Add to crew and Not now, not "Add all 1".
     const one = card(/Start 1 more agent/);
     out.one = one ? [...one.querySelectorAll('.acts button')].map((b) => b.textContent) : null;
-    // Open it: the record, where Send back opens a box for what to change.
+    // Open it: the record. Not from an agent's own connector, no agent can be told, so Send back is not offered.
     const rv = document.getElementById('review');
     [...fin.querySelectorAll('.acts button')].find((b) => b.textContent === 'Open it').click(); await wait(300);
-    [...rv.querySelectorAll('.acts button')].find((b) => b.textContent === 'Send back').click(); await wait(200);
-    out.sendBackBox = !!rv.querySelector('textarea');
-    [...rv.querySelectorAll('button')].find((b) => b.textContent === 'Send back').click(); await wait(1500);
-    // Not from an agent's own connector: no agent can be told, so it is not said to be sent back.
-    out.sendBackRefused = /no agent can be told/.test(document.getElementById('board').textContent);
+    out.acts = [...rv.querySelectorAll('.acts button')].map((b) => b.textContent); rv.hidden = true; await wait(1500);
     // Seen, it still waits: a row on the Board with its Needs-you sign, which opens the record with Accept.
     const waitRow = [...document.querySelectorAll('#board .rec-line')].find((x) => /Cart total/.test(x.textContent));
     out.waitRow = waitRow ? { need: !!waitRow.querySelector('.sg[title="Needs you"]'), loud: !!card(/Cart total/) } : null;
@@ -1162,7 +1158,7 @@ await test("q: options with one recommended, finished work as a card or a row, a
     return out;
   })()`);
   await picture("q-cards.png");
-  const good = !r.error && JSON.stringify(r.options) === JSON.stringify(["Keep it recommended*", "Drop it"]) && r.quietOnBoard && r.finished && r.finished.where && r.finished.acts.join() === "Open it" && r.start && r.start.rows === 2 && /^Joins \S*w1\. a stays the lead\.$/.test(r.start.joins || "") && r.after === 0 && r.optionGone && JSON.stringify(r.one) === JSON.stringify(["Add to crew", "Not now"]) && r.sendBackBox && r.sendBackRefused && r.waitRow && r.waitRow.need && !r.waitRow.loud && /Cart total/.test(r.doneLine || "") && r.record;
+  const good = !r.error && JSON.stringify(r.options) === JSON.stringify(["Keep it recommended*", "Drop it"]) && r.quietOnBoard && r.finished && r.finished.where && r.finished.acts.join() === "Open it" && r.start && r.start.rows === 2 && /^Joins \S*w1\. a stays the lead\.$/.test(r.start.joins || "") && r.after === 0 && r.optionGone && JSON.stringify(r.one) === JSON.stringify(["Add to crew", "Not now"]) && r.acts.includes("Accept") && !r.acts.includes("Send back") && r.waitRow && r.waitRow.need && !r.waitRow.loud && /Cart total/.test(r.doneLine || "") && r.record;
   return [good, JSON.stringify({ ...r, tools: (said.match(/"text":"[^"]{0,60}/g) || []).length })];
 });
 
@@ -1185,12 +1181,11 @@ await test("t: with typing in the pane on, a card's box and the message box neve
   // The card's box.
   let t = await centre(`document.getElementById('term')`); await mouse(t.x, t.y); await sleep(300);
   out.onAtFirst = await typingOn();
-  // The record's box: Open it on its card, then Send back in the record.
+  // The record's box, as it has one where words can go back to its agent. This check is no agent, so it is put there.
   const card = `[...document.querySelectorAll('#board .card')].find((c) => /Pane keys/.test(c.textContent))`;
   let o = await centre(`(() => { const c = ${card}; return c && [...c.querySelectorAll('.acts button')].find((x) => x.textContent === 'Open it'); })()`);
   if (o) { await mouse(o.x, o.y); await sleep(300); }
-  let b = await centre(`[...document.querySelectorAll('#review .acts button')].find((x) => x.textContent === 'Send back')`);
-  if (b) { await mouse(b.x, b.y); await sleep(300); }
+  await ev(`document.querySelector('#review .acts').append(document.createElement('textarea'))`);
   const box = await centre(`document.querySelector('#review textarea')`);
   out.cardBox = !!box;
   if (box) { await mouse(box.x, box.y); await sleep(200); out.offInCard = !(await typingOn()); await typeKeys("1"); await key("Enter", "Enter", 13); await sleep(1200); }
@@ -2605,7 +2600,7 @@ await test("setup: a Set up tile names its agent, says how to set it up, and Che
   const off = (first.tiles || []).find((k) => k.setup);
   if (!off) return [first.button && !first.error ? null : false, "no Set up tile: every agent Lillignode knows was found on this machine, so this cannot be checked here. " + JSON.stringify(first)];
   const name = off.text.replace(/Set up$/, "");
-  const command = { "Codex": "codex", "Grok Build": "grok", "Claude Code": "claude", "Pi": "pi", "Antigravity": "agy", "OpenCode": "opencode", "Copilot CLI": "copilot", "Qwen Code": "qwen", "Kimi Code": "kimi" }[name];
+  const command = { "Codex": "codex", "Grok Build": "grok", "Claude Code": "claude", "Pi": "pi", "Antigravity": "agy", "OpenCode": "opencode", "Copilot CLI": "copilot", "Qwen Code": "qwen", "Kimi Code": "kimi", "Muse Code": "muse" }[name];
   if (!command) return [false, name + "'s command is missing from the list above"];
   // Check again reads this machine's own PATH afresh, so it would find, and ask, the real one.
   if (folders.some((dir) => holds(dir, command))) return [null, name + " is installed on this machine, so Check again would find the real one"];
@@ -3532,12 +3527,13 @@ await test("nostart: a card that asks for agents offers only Not now where the p
   const seen = {};
   for (const no_start of [false, true]) {
     await patched({ no_start, handoffs: { cards: [card] } });
+    await openProj(keyOf("w1"));
     seen[no_start] = await ev(`(() => { document.body.classList.remove('view-agent'); document.body.classList.add('view-board');
       const c = document.querySelector('#board .card[data-id="h-start"]');
       return c && { acts: [...c.querySelectorAll('.acts button')].map((b) => b.textContent), why: (c.querySelector('.bad') || {}).textContent || '' }; })()`);
   }
   await patched({});
-  const good = seen[false] && seen[false].acts.join() === "Add all 2 to crew,Add 1 now,Not now" && !seen[false].why
+  const good = !!seen[false] && seen[false].acts.join() === "Add all 2 to crew,Add 1 now,Not now" && !seen[false].why
     && seen[true] && seen[true].acts.join() === "Not now" && /page_can_start/.test(seen[true].why);
   return [good, JSON.stringify(seen)];
 });

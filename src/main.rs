@@ -267,6 +267,11 @@ fn connector_command(state_dir: &Result<std::path::PathBuf, String>) -> ExitCode
         eprintln!("Lillignode has no workspace folder, so the connector has nothing to read.");
         return ExitCode::FAILURE;
     };
+    // A bot of a project: one tool, and its own jobs only.
+    if let Some(code) = given("--bot") {
+        lillignode::bot_connector::serve_here(dir, code);
+        return ExitCode::SUCCESS;
+    }
     if let Some(file) = key_file.filter(|f| f.is_file()) {
         std::thread::spawn(move || {
             lillignode::connector::wait_for_the_end(&file, std::time::Duration::from_secs(2));
@@ -381,6 +386,9 @@ fn crew_command(state_dir: &Result<std::path::PathBuf, String>) -> ExitCode {
         let is_lead = leads.iter().any(|(name, f)| *name == agent.name && *f == agent.folder);
         let mark = if is_lead { "   (its crew's lead)" } else { "" };
         println!("{} ({folder}){mark}", agent.name);
+    }
+    for bot in lillignode::bots::Bots::open(dir).all() {
+        println!("{}   (a bot)", lillignode::engine::bot_label(bot));
     }
     if !leads.is_empty() {
         println!("--to lead names the lead of the sender's crew.");
@@ -722,6 +730,7 @@ fn main() -> ExitCode {
     if let Some(warning) = host_warning {
         app.say_once(warning);
     }
+    app.engine.may_run_bots();
     // Claude Code's own background sessions, if the settings ask: its own
     // list, read every few seconds on a thread of its own. Only those
     // Lillignode started are shown, unless the settings ask for all.
@@ -1060,6 +1069,7 @@ fn main() -> ExitCode {
                 Msg::Started(started) if started.asked.elapsed() > page::ANSWER_WITHIN => {}
                 Msg::Started(started) => {
                     app.launch_models = started.models.clone();
+                    app.launch_duet = started.duet.clone();
                     app.launch_saved =
                         started.saved.iter().any(Option::is_some).then(|| lillignode::app::SavedCrew {
                             name: started.name.clone(),
@@ -1108,6 +1118,7 @@ fn main() -> ExitCode {
                         )
                     };
                     app.launch_models.clear();
+                    app.launch_duet.clear();
                     app.launch_saved = None;
                     let _ = started.answer.send(page::TypedAnswer { outcome, words });
                 }

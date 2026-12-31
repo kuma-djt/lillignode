@@ -385,6 +385,20 @@ pub fn with_model(
     Ok(out)
 }
 
+/// The options that let the person's Duet reach an agent by the name it has
+/// here. Only Claude Code has them: its own Remote Control, which Duet goes
+/// through.
+pub fn reached_by_duet(kind_name: &str, name: &str) -> Result<Vec<String>, String> {
+    if kind_name != "Claude Code" {
+        return Err(format!("Duet reaches Claude Code agents, not {kind_name}. Nothing was started."));
+    }
+    // A name that begins like an option would be read as one.
+    if name.starts_with('-') {
+        return Err("Give it a name that does not begin with \"-\". Nothing was started.".into());
+    }
+    Ok(["--name", name, "--remote-control", name].map(String::from).to_vec())
+}
+
 /// The options an agent is started with, without the model they name.
 pub fn without_model(args: &[String]) -> Vec<String> {
     let mut out = Vec::new();

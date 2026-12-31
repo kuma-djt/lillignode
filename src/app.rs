@@ -92,6 +92,7 @@ fn menu_tries(view: Option<&str>) -> [String; 3] {
         ("j", "next that needs you"),
         ("x", "remove"),
         ("l", "lead"),
+        ("b", "bots"),
         ("g", "set up"),
         ("w", "new page address"),
         ("Q", "quit and stop all"),
@@ -122,6 +123,21 @@ pub enum Mode {
     Guide(Guide),
     /// Editing one agent: its name, its standing instructions, or removing it.
     Seat(Seat),
+    /// The projects' bots, one of them chosen.
+    Bots(BotList),
+}
+
+/// As much of a bot's words as its list shows, so that the other bots stay in view.
+const BOT_WORDS_SHOWN: usize = 600;
+const BOT_LINES_SHOWN: usize = 8;
+
+/// The list of bots as it stands: the one chosen, the job being typed for it,
+/// and whether removing it was asked about.
+#[derive(Default)]
+pub struct BotList {
+    pub chosen: u64,
+    pub job: Option<String>,
+    pub sure: bool,
 }
 
 /// The agent being edited, which part, and what is typed there.
@@ -329,6 +345,9 @@ pub struct App<B: AgentBackend> {
     /// order ("" for its default): for that launch only, set and cleared
     /// around it. Never written into the agent's own settings.
     pub launch_models: Vec<String>,
+    /// Which members of the start in hand Duet is to reach, set and cleared
+    /// with `launch_models`.
+    pub launch_duet: Vec<bool>,
     /// The saved team that members of the start in hand come from, set and
     /// cleared with `launch_models`.
     pub launch_saved: Option<SavedCrew>,
@@ -764,6 +783,7 @@ impl<B: AgentBackend> App<B> {
             home_count,
             started_first: None,
             launch_models: Vec::new(),
+            launch_duet: Vec::new(),
             launch_saved: None,
             engine,
             mode: Mode::Normal,
@@ -1005,6 +1025,7 @@ impl<B: AgentBackend> App<B> {
                     format!("An approved hand-off for {to} was not sent: {why}. It waits on the page to be approved again.")
                 }
                 Event::HandoffRefused { why } => format!("{why}. Nothing was sent."),
+                Event::BotNews { words } => format!("{words}."),
                 Event::LeadStarted { by, said } => format!("{by}, within the team size you set: {said}"),
                 Event::TrustedNewFolder { label, folder, .. } => format!(
                     "{label} asked whether to trust {folder}. Lillignode made that folder empty for it in this start, so it answered yes. Nothing was written into {label}'s settings."
@@ -1223,6 +1244,22 @@ impl<B: AgentBackend> App<B> {
                 let holds = handed.action == "line-holds";
                 self.engine.check_line(handed.to.trim(), &handed.id, handed.choice, holds)
             }
+            // A bot that Lillignode runs itself is a program started here, as an agent is.
+            "bot-add" if !self.config.page_can_start && crate::bots::runs_here(handed.from.trim()) => {
+                return (
+                    TypedOutcome::Refused,
+                    "This page cannot start agents, and Lillignode would start this bot. Nothing was added."
+                        .into(),
+                );
+            }
+            // A bot of a project: its number in `id`, and the job in `check`.
+            "bot-add" | "bot-connect" | "bot-job" | "bot-copied" | "bot-answer" | "bot-drop"
+            | "bot-remove" => {
+                return match self.bot_from_page(handed) {
+                    Ok(words) => (TypedOutcome::Sent, words),
+                    Err(why) => (TypedOutcome::Refused, format!("Nothing was changed: {why}.")),
+                }
+            }
             "approve-all" | "start-one" if !self.config.page_can_start => {
                 return (TypedOutcome::Refused, "This page cannot start agents. Nothing was started.".into());
             }
@@ -1242,6 +1279,23 @@ impl<B: AgentBackend> App<B> {
             Ok(words) => (TypedOutcome::Sent, words),
             Err(why) if handed.action == "open" => (TypedOutcome::Refused, format!("Not opened: {why}.")),
             Err(why) => (TypedOutcome::Refused, format!("Nothing was sent: {why}.")),
+        }
+    }
+
+    /// What the person did with a bot on the page: `id` is the bot's number,
+    /// and `check` the job's where it is about one.
+    fn bot_from_page(&mut self, handed: &crate::page::Handed) -> Result<String, String> {
+        let now = std::time::SystemTime::now();
+        let (id, job, words) = (handed.id.as_str(), handed.check.as_str(), handed.words.as_str());
+        match handed.action.as_str() {
+            "bot-add" => self.engine.bot_add(handed.to.trim(), words, handed.from.trim()),
+            "bot-connect" => self.engine.bot_connect(id).map(|how| how.to_string()),
+            "bot-job" => self.engine.bot_job(id, words, now),
+            "bot-copied" => self.engine.bot_copied(id, job, now),
+            "bot-answer" => self.engine.bot_answer(id, words, now),
+            "bot-drop" => self.engine.bot_drop(id, job),
+            "bot-remove" => self.engine.bot_remove(id),
+            _ => Err("that cannot be done with a bot".into()),
         }
     }
 
@@ -2113,6 +2167,7 @@ impl<B: AgentBackend> App<B> {
             Mode::NewAgent(_) => self.new_agent_key(key),
             Mode::TeamName(_) => self.team_name_key(key),
             Mode::Seat(_) => self.seat_key(key),
+            Mode::Bots(_) => self.bots_key(key),
             Mode::Confirm(what) => {
                 self.mode = Mode::Normal;
                 let yes = key.code == KeyCode::Char('y');
@@ -2243,6 +2298,10 @@ impl<B: AgentBackend> App<B> {
             }
             return;
         }
+        if let Mode::Bots(BotList { job: Some(job), .. }) = &mut self.mode {
+            job.extend(text.chars().filter(|c| !c.is_control() || *c == '\n'));
+            return;
+        }
         // A pasted name is its first line; pasted instructions keep their
         // line breaks (shown as spaces in the bar, saved as they were).
         if let Mode::Seat(seat) = &mut self.mode {
@@ -2338,6 +2397,20 @@ impl<B: AgentBackend> App<B> {
             },
             // The guided setup, for each agent Lillignode knows by name.
             KeyCode::Char('g') => self.mode = Mode::Guide(Guide { agent: 0, checked: None }),
+            KeyCode::Char('b') => match self.engine.bots_shown() {
+                None => self.refuse(
+                    "Bots need hand-offs and the connector, and one of them is off in the settings.".to_string(),
+                ),
+                Some(all) => match all.first() {
+                    Some(first) => {
+                        self.mode = Mode::Bots(BotList { chosen: first.bot.number, ..BotList::default() })
+                    }
+                    None => self.refuse(
+                        "There is no bot yet. Add one on the page: the plus beside a project, then A bot you have."
+                            .to_string(),
+                    ),
+                },
+            },
             // A bookmark and every open page stop working: asked first.
             KeyCode::Char('w') if self.page.is_some() => self.mode = Mode::Confirm(Confirm::NewAddress),
             KeyCode::Char('w') => self.new_page_address(),
@@ -2990,6 +3063,9 @@ impl<B: AgentBackend> App<B> {
                 }
             };
             agent.args = self.launch_args(i, known.name, &agent.args)?;
+            if self.launch_duet.get(i) == Some(&true) {
+                agent.args.extend(crate::agent_settings::reached_by_duet(known.name, name)?);
+            }
             agent.name = name.to_string();
             agent.folder = folder.to_path_buf();
             // The one it helps, by the name that one has here.
@@ -3195,8 +3271,9 @@ impl<B: AgentBackend> App<B> {
         let Mode::Guide(guide) = &mut self.mode else { return };
         match key.code {
             KeyCode::Esc | KeyCode::Char('q') => self.mode = Mode::Normal,
-            KeyCode::Char(c @ '1'..='9') => {
-                guide.agent = (c as usize - '1' as usize).min(crate::guide::AGENTS.len() - 1);
+            // As the keys stand: 0 comes after 9.
+            KeyCode::Char(c @ '0'..='9') => {
+                guide.agent = ((c as usize - '0' as usize + 9) % 10).min(crate::guide::AGENTS.len() - 1);
                 guide.checked = None;
             }
             KeyCode::Right | KeyCode::Tab => {
@@ -3225,6 +3302,103 @@ impl<B: AgentBackend> App<B> {
         }
     }
 
+    /// A key in the list of bots. A job being typed takes the keys first.
+    fn bots_key(&mut self, key: KeyEvent) {
+        let all = self.engine.bots_shown().unwrap_or_default();
+        let Mode::Bots(list) = &mut self.mode else { return };
+        let Some(at) = all.iter().position(|b| b.bot.number == list.chosen) else {
+            // Removed on the page meanwhile.
+            self.mode = Mode::Normal;
+            return self.refuse("That bot is not there any more. Nothing was changed.".to_string());
+        };
+        let sure = std::mem::take(&mut list.sure);
+        let id = list.chosen.to_string();
+        let plain = !key.modifiers.intersects(KeyModifiers::CONTROL | KeyModifiers::ALT);
+        if let Some(job) = &mut list.job {
+            match key.code {
+                KeyCode::Esc => list.job = None,
+                KeyCode::Backspace => {
+                    job.pop();
+                }
+                KeyCode::Char(c) if plain => job.push(c),
+                // Refused, the words stay where they were typed.
+                KeyCode::Enter if !job.trim().is_empty() => {
+                    match self.engine.bot_job(&id, job, SystemTime::now()) {
+                        Ok(said) => {
+                            list.job = None;
+                            self.notice = Some(said);
+                        }
+                        Err(why) => self.refuse(format!("Not given: {why}. Nothing was changed.")),
+                    }
+                }
+                _ => {}
+            }
+            return;
+        }
+        match key.code {
+            KeyCode::Esc | KeyCode::Char('q') => self.mode = Mode::Normal,
+            KeyCode::Down | KeyCode::Tab => list.chosen = all[(at + 1) % all.len()].bot.number,
+            KeyCode::Up | KeyCode::BackTab => list.chosen = all[(at + all.len() - 1) % all.len()].bot.number,
+            KeyCode::Enter => list.job = Some(String::new()),
+            KeyCode::Char('x') if !sure => list.sure = true,
+            KeyCode::Char('x') => {
+                self.mode = Mode::Normal;
+                match self.engine.bot_remove(&id) {
+                    Ok(said) => self.notice = Some(said),
+                    Err(why) => self.refuse(format!("Not removed: {why}. Nothing was changed.")),
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// The bots as their list shows them: each with its project and how it
+    /// stands, and under the one chosen, its job and what it handed in last.
+    pub fn bots_text(&self) -> Vec<String> {
+        let Mode::Bots(list) = &self.mode else { return Vec::new() };
+        let mut out = Vec::new();
+        for b in self.engine.bots_shown().unwrap_or_default() {
+            let chosen = b.bot.number == list.chosen;
+            out.push(format!(
+                "{} {}  {}  {}",
+                if chosen { ">" } else { " " },
+                b.label,
+                b.bot.kind,
+                b.words()
+            ));
+            if !chosen {
+                continue;
+            }
+            let mut say = |what: &str, words: &str| {
+                out.push(String::new());
+                out.push(format!("    {what}"));
+                let part: String = words.chars().take(BOT_WORDS_SHOWN).collect();
+                let plain = |l: &str| l.chars().filter(|c| !c.is_control()).collect::<String>();
+                out.extend(part.lines().take(BOT_LINES_SHOWN).map(|l| format!("    {}", plain(l))));
+                if part.len() < words.len() || part.lines().count() > BOT_LINES_SHOWN {
+                    out.push("    (The rest is on the page.)".to_string());
+                }
+            };
+            if let Some(why) = &b.trouble {
+                say("It did not start:", why);
+            }
+            for job in &b.bot.jobs {
+                say(if job.given.is_some() { "Its job:" } else { "Waits for it:" }, &job.words);
+            }
+            if let Some(last) = b.bot.reports.last() {
+                say(
+                    if last.failed { "It could not do its last job:" } else { "Handed in last:" },
+                    &last.words,
+                );
+            }
+            if b.words() == "Not set up" {
+                say("Connect it on the page:", "choose it in the list there, and follow the steps.");
+            }
+            out.push(String::new());
+        }
+        out
+    }
+
     /// The guided setup's text, for the agent chosen, in the order to do it.
     pub fn guide_text(&self) -> Vec<String> {
         let Mode::Guide(guide) = &self.mode else { return Vec::new() };
@@ -3238,7 +3412,7 @@ impl<B: AgentBackend> App<B> {
             agents
                 .iter()
                 .enumerate()
-                .map(|(i, x)| if i == guide.agent { format!("[{} {}]", i + 1, x.name) } else { format!(" {} {} ", i + 1, x.name) })
+                .map(|(i, x)| if i == guide.agent { format!("[{} {}]", (i + 1) % 10, x.name) } else { format!(" {} {} ", (i + 1) % 10, x.name) })
                 .collect::<Vec<_>>()
                 .join("  "),
             String::new(),
@@ -3838,7 +4012,7 @@ impl<B: AgentBackend> App<B> {
                 mode("SETUP"),
                 key("Esc"),
                 key("1"),
-                key(&crate::guide::AGENTS.len().to_string()),
+                key(&(crate::guide::AGENTS.len() % 10).to_string()),
                 key("c"),
                 key("n"),
             ),
@@ -3954,6 +4128,29 @@ impl<B: AgentBackend> App<B> {
                     SeatPart::Remove => {
                         format!("Remove {name}?   Enter: asks first   Esc: back   Tab: its name   The other agents go on.")
                     }
+                }
+            }
+            Mode::Bots(list) => {
+                let all = self.engine.bots_shown().unwrap_or_default();
+                let name = all.iter().find(|b| b.bot.number == list.chosen).map_or("", |b| &b.bot.name);
+                match &list.job {
+                    Some(job) => {
+                        format!("A job for {name}: {}   Enter: give it   Esc: back", job.replace('\n', " "))
+                    }
+                    None if list.sure => {
+                        format!(
+                            "Remove {name}, and take back its jobs?   {}: remove   Any other key: back",
+                            key("x")
+                        )
+                    }
+                    None => format!(
+                        "{}  {} back  {} choose  {} give {name} a job  {} remove it",
+                        mode("BOTS"),
+                        key("Esc"),
+                        key("Up Down"),
+                        key("Enter"),
+                        key("x"),
+                    ),
                 }
             }
             Mode::TeamName(input) => {
@@ -4837,6 +5034,11 @@ impl<B: AgentBackend> App<B> {
                     Step::Check => return None,
                 };
                 Some(fit::width(&prompt) + fit::width(&form.input))
+            }
+            Mode::Bots(BotList { chosen, job: Some(job), .. }) => {
+                let all = self.engine.bots_shown()?;
+                let name = &all.iter().find(|b| b.bot.number == *chosen)?.bot.name;
+                Some(fit::width(&format!("A job for {name}: ")) + fit::width(&job.replace('\n', " ")))
             }
             Mode::Seat(seat) if seat.part != SeatPart::Remove => {
                 let name = self.engine.ws.by_key(seat.agent).map(Entry::name).unwrap_or_default();
@@ -5827,6 +6029,138 @@ mod tests {
         let added = vec![("Claude Code".to_string(), "added".to_string())];
         app.add_to_crew(beside, &added, false, "").unwrap();
         assert_eq!(args_of(&app, "added"), Some(vec!["--model".to_string(), "haiku".to_string()]));
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// An agent Duet is to reach is started with the options for it, by the
+    /// name it has here. Only Claude Code has them.
+    #[test]
+    fn an_agent_duet_is_to_reach_is_started_by_its_name_here() {
+        let base = std::env::temp_dir().join(format!("lillignode-app-duet-{}", std::process::id()));
+        std::fs::create_dir_all(&base).unwrap();
+        let mut app = app_with_claude_agents(0);
+        app.config.page_can_start = true;
+        let (run, folder) = (app.engine.run().to_string(), base.display().to_string());
+        let one = |kind: &str| vec![(kind.to_string(), "scout".to_string())];
+        app.launch_duet = vec![true];
+        let (o, w) = app.start_new_crew_from_page(&run, &folder, &one("Codex"), false);
+        assert_eq!(o, TypedOutcome::Refused, "{w}");
+        let (o, w) = app.start_new_crew_from_page(&run, &folder, &one("Claude Code"), false);
+        assert_eq!(o, TypedOutcome::Sent, "{w}");
+        let args = app.engine.ws.entries()[0].saved.args.clone();
+        assert_eq!(args, ["--name", "scout", "--remote-control", "scout"]);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// What the page does with a bot, and what it is told where it cannot.
+    #[test]
+    fn a_bot_is_added_and_given_a_job_from_the_page() {
+        let base = std::env::temp_dir().join(format!("lillignode-app-bot-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let mut app = app_with_claude_agents(1);
+        app.engine.allow_handoffs(base.clone());
+        app.engine.use_connector(base.clone(), "/opt/lillignode".into());
+        let act = |app: &mut App<Fake>, action: &str, id: &str, from: &str, to: &str, words: &str| {
+            let (answer, _) = std::sync::mpsc::channel();
+            app.handed_from_page(&crate::page::Handed {
+                action: action.into(),
+                id: id.into(),
+                check: String::new(),
+                to: to.into(),
+                from: from.into(),
+                words: words.into(),
+                choice: None,
+                asked: std::time::Instant::now(),
+                answer,
+            })
+        };
+        let here = crate::agent_settings::shown_path(&app.engine.ws.entries()[0].saved.folder);
+        // Where the page may start nothing, it adds no bot that Lillignode would start.
+        app.config.page_can_start = false;
+        for kind in crate::bots::KINDS.iter().filter(|k| !k.starts.is_empty()) {
+            let (o, w) = act(&mut app, "bot-add", "", kind.name, &here, "Runner");
+            assert!(o == TypedOutcome::Refused && w.contains("cannot start agents"), "{}: {w}", kind.name);
+        }
+        let (o, w) = act(&mut app, "bot-add", "", "Grok Bot", &here, "Scout");
+        assert_eq!(o, TypedOutcome::Sent, "{w}");
+        app.config.page_can_start = true;
+        let (o, w) = act(&mut app, "bot-add", "", "Hermes", &here, "Runner");
+        assert_eq!(o, TypedOutcome::Sent, "{w}");
+        let runner = app.engine.copy(std::time::SystemTime::now()).bots.unwrap()[1].bot.number.to_string();
+        act(&mut app, "bot-remove", &runner, "", "", "");
+        let id = app.engine.copy(std::time::SystemTime::now()).bots.unwrap()[0].bot.number.to_string();
+        let (_, how) = act(&mut app, "bot-connect", &id, "", "", "");
+        let how: serde_json::Value = serde_json::from_str(&how).unwrap();
+        assert_eq!(how["command"], "/opt/lillignode");
+        assert_eq!(act(&mut app, "bot-job", &id, "", "", "Find three venues.").0, TypedOutcome::Sent);
+        let (o, w) = act(&mut app, "bot-job", "7", "", "", "Find three venues.");
+        assert!(o == TypedOutcome::Refused && w.starts_with("Nothing was changed: "), "{w}");
+        assert_eq!(act(&mut app, "bot-remove", &id, "", "", "").0, TypedOutcome::Sent);
+        assert!(app.engine.copy(std::time::SystemTime::now()).bots.unwrap().is_empty());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// In the window, a bot stands under the agents, and its list gives it a job, shows what it handed in, and removes
+    /// it only when asked twice.
+    #[test]
+    fn a_bot_is_seen_given_a_job_and_removed_in_the_window() {
+        let base = std::env::temp_dir().join(format!("lillignode-app-bots-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).unwrap();
+        let mut app = app_with_claude_agents(1);
+        let menu_b = |app: &mut App<Fake>| {
+            app.on_key(press(KeyCode::F(12)));
+            app.on_key(press(KeyCode::Char('b')));
+        };
+        menu_b(&mut app);
+        assert!(
+            app.notice.as_deref().is_some_and(|n| n.contains("Bots need hand-offs and the connector")),
+            "{:?}",
+            app.notice
+        );
+        app.engine.allow_handoffs(base.clone());
+        app.engine.use_connector(base.clone(), "/opt/lillignode".into());
+        menu_b(&mut app);
+        assert!(app.notice.as_deref().is_some_and(|n| n.contains("There is no bot yet")), "{:?}", app.notice);
+        let here = crate::agent_settings::shown_path(&app.engine.ws.entries()[0].saved.folder);
+        app.engine.bot_add(&here, "Scout", "Grok Bot").unwrap();
+        app.engine.bot_add(&here, "Echo", "Another bot").unwrap();
+        let screen = |app: &App<Fake>| {
+            let mut term = ratatui::Terminal::new(ratatui::backend::TestBackend::new(100, 24)).unwrap();
+            term.draw(|f| crate::ui::draw(f, app)).unwrap();
+            let buf = term.backend().buffer();
+            (0..24)
+                .map(|y| (0..100).map(|x| buf[(x, y)].symbol()).collect::<String>() + "\n")
+                .collect::<String>()
+        };
+        let seen = screen(&app);
+        assert!(seen.contains(" Bots") && seen.contains("Scout  Not set up"), "{seen}");
+        menu_b(&mut app);
+        assert_names_the_way_out(&app);
+        app.on_key(press(KeyCode::Down));
+        app.on_key(press(KeyCode::Up));
+        app.on_key(press(KeyCode::Enter));
+        for c in "Find three venues.".chars() {
+            app.on_key(press(KeyCode::Char(c)));
+        }
+        assert!(app.bar().contains("A job for Scout: Find three venues."), "{}", app.bar());
+        assert_names_the_way_out(&app);
+        app.on_key(press(KeyCode::Enter));
+        let seen = screen(&app);
+        assert!(seen.contains("Waits for it:") && seen.contains("Find three venues."), "{seen}");
+        let id = app.engine.bots_shown().unwrap()[0].bot.number.to_string();
+        app.engine.bot_answer(&id, "Ash Hall\nOak Hall", SystemTime::now()).unwrap();
+        let seen = screen(&app);
+        assert!(seen.contains("Handed in last:") && seen.contains("Oak Hall"), "{seen}");
+        app.on_key(press(KeyCode::Char('x')));
+        app.on_key(press(KeyCode::Char('n')));
+        assert_eq!(app.engine.bots_shown().unwrap().len(), 2, "one press removes nothing");
+        app.on_key(press(KeyCode::Char('x')));
+        app.on_key(press(KeyCode::Char('x')));
+        let left = app.engine.bots_shown().unwrap();
+        assert!(left.len() == 1 && left[0].bot.name == "Echo", "{left:?}");
+        assert!(app.notice.as_deref().is_some_and(|n| n.contains("Removed Scout")), "{:?}", app.notice);
         let _ = std::fs::remove_dir_all(&base);
     }
 
@@ -8014,7 +8348,7 @@ Cost",
         assert_eq!(app.bar_parts()[0], (BarPart::Mode, "MENU".to_string()));
         assert_eq!(
             keys(&app),
-            ["Esc", "q", "Tab", "n", "e", "r", "s", "PgUp", "t", "j", "x", "l", "g", "w", "Q"]
+            ["Esc", "q", "Tab", "n", "e", "r", "s", "PgUp", "t", "j", "x", "l", "b", "g", "w", "Q"]
         );
         // No mark is ever shown.
         assert!(app.bar().chars().all(|c| !c.is_control()), "{:?}", app.bar());

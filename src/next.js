@@ -1173,6 +1173,10 @@
     if (f) {
       // What the record gives, each labelled; what it leaves out, named once in one line.
       const list = h("dl", "quote parts whole"), missing = [];
+      // Its own words first: they are the answer itself, and end with the facts listed here.
+      const all = shownWords(c.words), facts = RECORD_FIELDS.filter(([, k]) => f[k]).map(([label, k]) => "\n" + label + ": " + shownWords(String(f[k]).trim())).join("");
+      const said = (facts && all.endsWith(facts) ? all.slice(0, -facts.length) : all).split("\n").slice(1).join("\n").trim();
+      if (said) sheet.append(h("div", "quote", said));
       for (const [label, k] of RECORD_FIELDS) {
         if (!f[k]) { missing.push(label); continue; }
         const dd = h("dd", "", f[k]);
@@ -1204,7 +1208,7 @@
         });
         acts.append(ok);
       }
-      acts.append(btn("Send back", "sec", () => {
+      if (c.tied) acts.append(btn("Send back", "sec", () => {
         const box = h("textarea"); box.placeholder = "What to change (optional)"; box.maxLength = 2000;
         const go = btn("Send back", "pri", () => hand({ action: "send-back", id: c.id, check: c.check, words: box.value }, true).then(closeReview));
         const row = h("div", "acts"); row.append(go, btn("Cancel", "qui", closeReview));

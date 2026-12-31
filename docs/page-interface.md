@@ -64,6 +64,7 @@ A mod's own frame is not beside the page. It is read at `/<box>/<id>`, where `bo
 | `token`, `cards` | the token hand-off buttons carry, and the cards; see "Hand-offs" |
 | `crew`, `lead` | each agent's label and whether it is its crew's lead |
 | `plans` | each project's jobs with their steps, as its lead listed them, one entry a job |
+| `bots` | the bots of the projects, or null where hand-offs or the connector are off; see "Bots" |
 | `background` | Claude Code's background sessions, or null |
 | `crew_talk` | messages between agents, or null where it is off: `bounds` and `talks` |
 | `bounds`, `messages`, `turns`, `no_progress` | how many messages, turns in a row and turns with no progress are let through |
@@ -149,6 +150,25 @@ Its `state`. Orange belongs to `needs-you` alone.
 | `trusted-new-folder`, `trust-not-answered`, `choice-not-pressed` | a start-up question Lillignode did or did not answer |
 | `first-message-sent`, `first-message-not-sent` | a new project's first message |
 | `no-crew-tools` | an agent runs without the crew's tools |
+| `bot-news` | something about a bot, in the words with it |
+
+### Bots
+
+<!-- names: keys src/page.rs fn bots_json + keys src/page.rs fn bot_json -->
+
+| `bots` | What it is |
+| --- | --- |
+| `all`, `kinds` | one entry a bot, and the kinds that can be added |
+| `name`, `starts` | in `kinds`: a kind's name, and the command Lillignode starts it with, or empty |
+| `id`, `name`, `label`, `kind` | a bot's number as text, its name, how agents name it, and its kind |
+| `folder_path`, `folder_shown` | its project's folder, in full and as shown |
+| `under` | the bot whose connection it came through, or null |
+| `stand`, `words` | how it stands: `listening`, `has-job`, `job-waits` or `away`, and that in words |
+| `starts`, `trouble` | whether Lillignode starts it itself, and what went wrong the last time, or null |
+| `connected`, `seen` | when its program last opened its connection, and when it last asked for work, or null |
+| `jobs` | what waits on it: `id`, `words`, `from` whom (null: the user), `at`, and when it was `given`, or null |
+| `reports` | what it handed in: `id`, the `job` it is for, `words`, `at`, whether it `failed`, and whether the user `pasted` it |
+| `from`, `at`, `given`, `job`, `failed`, `pasted` | as in the two rows above |
 
 ### A screen
 
@@ -260,6 +280,7 @@ A hand-off is words one agent proposes for another. Nothing is typed until the u
 | `checklist` | its words as parts, when it was given as parts |
 | `extra`, `answer` | what a card for the user carries besides words (`options`, `finished` or `start`), and what the user answered |
 | `openable` | whether the finished work's file can be opened |
+| `tied` | whether Lillignode knows which agent sent it, and so can give words back to it |
 | `rule`, `before` | on a card with options whose answer can be kept as a rule: the answer the user gave the same question last time, or null. `rule` is null where it cannot be kept |
 
 <!-- names: says src/handoff.rs fn slug -->
@@ -495,6 +516,12 @@ Each is a POST of JSON with the page's own Origin and the token named above. An 
 | `rename`, `instructions`, `lead`, `open` | an agent's name, its standing instructions, its crew's lead, and opening finished work |
 | `remove-ask`, `remove`, `stop` | ask what taking an agent out would do, do it, or stop it |
 | `crew-pause`, `crew-resume`, `keep-going` | pause and resume a project's messages, or let them go on past a bound |
+| `bot-add` | a bot joins a project: `to` is the project's folder, `from` the bot's kind, `words` its name |
+| `bot-connect` | the `command` and `arguments` that connect the bot `id`, as JSON in the answer's words |
+| `bot-job` | a job for the bot `id`, in `words` |
+| `bot-copied`, `bot-drop` | the user carried the bot's job `check` over by hand, or takes it back |
+| `bot-answer` | what the bot `id` answered, in `words`, for its first job |
+| `bot-remove` | take the bot `id` out of its project, with its jobs |
 | `crew-ask`, `crew-pass` | have each of a project's hand-offs wait for the user, or go at once within the bounds |
 
 <!-- names: fields src/page.rs struct HandoffBody -->
@@ -528,6 +555,7 @@ Each is a POST of JSON with the page's own Origin and the token named above. An 
 | `folder`, `members`, `kind`, `model` | a folder and the agents to start there |
 | `saved` | in a member, which agent of the saved team `name` it is, counted from 0: it starts with the options, instructions and helper link saved there |
 | `beside`, `helper`, `instructions`, `join` | the agent to start beside, whether as its helper, what that one agent is told first, and whether to join the crew there |
+| `duet` | in a member: start this Claude Code agent under its name with its Remote Control on, so that Duet finds it |
 | `create`, `project`, `first_message` | make a new project, and what to say to its lead |
 | `setup`, `projects_folder`, `trust_new_folders` | save as a team; where new projects go; whether to trust their folders |
 
@@ -722,7 +750,7 @@ The connector gives an agent ten tools over MCP (JSON-RPC, a line at a time, on 
 | `rules` | on finished work: the numbers of the user's rules it went by |
 | `step` | on a hand-off or finished work: the number of the lead's step it is for |
 
-<!-- names: asks src/connector.rs fn answer -->
+<!-- names: asks src/connector.rs fn answer + asks src/connector.rs fn protocol -->
 
 | The connector reads | What it is |
 | --- | --- |
@@ -737,6 +765,7 @@ The connector gives an agent ten tools over MCP (JSON-RPC, a line at a time, on 
 | `version`, `handoffs`, `cards_waiting` | its version, whether hand-offs are on, and how many cards wait |
 | `agents`, `label`, `kind`, `words`, `lead`, `reported_at_s` | each agent, its status, and when it reported, in seconds |
 | `project`, `helper_of`, `does`, `crew_talk`, `goals` | with crew talk on: each agent's project and parent, how a helper's instructions begin, and each project's goal |
+| `bot` | true on a bot's row; `words` then says how it stands |
 | `was`, `folder` | what an agent was called before in this run, and the folder it works in |
 
 <!-- names: keys src/handoff.rs fn propose_with -->

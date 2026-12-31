@@ -77,7 +77,7 @@ export function Card({ card: c, act, busy, can, titled }) {
   const body = listed && all.endsWith(listed) ? all.slice(0, -listed.length) : all;
   const said = talk ? [lines[2], lines.find((l) => l.startsWith("Last: "))].filter(Boolean).join("\n") : x.start ? lines.slice(1).join("\n").split("\n- ")[0].trim() : titled ? body.split("\n").slice(1).join("\n").trim() : body;
   const acts = !can ? null : done ? [waits && done.waits && button("Accept it", "pri", () => reply("accept")), c.openable && button("Open the file", "sec", () => reply("open")),
-    button("Send it back", waits ? "sec" : "qui", () => write("Send it back", "What to change (optional)", (words) => reply("send-back", { words })))]
+    c.tied && button("Send it back", waits ? "sec" : "qui", () => write("Send it back", "What to change (optional)", (words) => reply("send-back", { words })))]
     : !waits ? null
       : talk ? [button("Tell them something", "pri", () => write("Send and go on", "What to tell both of them", (words) => reply("tell", { words }), { needed: true })), button("Keep going", "sec", () => reply("keep-going")), button("Stop", "sec", () => reply("stop"))]
         : x.start ? [mayStart && button(x.start.length === 1 ? "Start it" : `Start all ${x.start.length}`, "pri", () => reply("approve-all")), mayStart && x.start.length > 1 && button("Start one", "sec", () => reply("start-one")), button("Not now", "qui", () => reply("not-now"))]
