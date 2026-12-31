@@ -8,6 +8,7 @@
 //! the instructions the person gave it. A record that cannot be read is
 //! treated as empty and is replaced on the next write.
 
+use crate::rules::Rules;
 use serde::{Deserialize, Serialize};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -52,6 +53,9 @@ pub struct Known {
     /// person for one more. None: it asks each time.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub team_size: Option<usize>,
+    /// The person's rules for its agents, and their last answers.
+    #[serde(default, skip_serializing_if = "Rules::is_empty")]
+    pub rules: Rules,
 }
 
 impl Known {
@@ -63,6 +67,7 @@ impl Known {
             name: None,
             instructions: None,
             team_size: None,
+            rules: Rules::default(),
         }
     }
 }
@@ -128,6 +133,13 @@ fn note_at(state: Option<&Path>, folder: &Path, at: u64) -> Result<(), String> {
 fn change(state: Option<&Path>, folder: &Path, with: impl FnOnce(&mut Known)) -> Result<(), String> {
     let Some(dir) = state else { return Ok(()) };
     let _alone = changing();
+    // One that cannot be read is about to be written over: it is kept beside it.
+    let path = dir.join(FILE);
+    if std::fs::read(&path).is_ok_and(|text| serde_json::from_slice::<Record>(&text).is_err()) {
+        let aside = dir.join(format!("{FILE}.unreadable"));
+        std::fs::copy(&path, &aside)
+            .map_err(|e| format!("{} could not be written ({e})", aside.display()))?;
+    }
     let mut list = read(Some(dir));
     let at = list.iter().position(|k| same(&k.folder, folder)).unwrap_or_else(|| {
         list.push(Known::new(folder, now_ms()));
@@ -203,6 +215,22 @@ pub fn set_team_size(state: &Path, folder: &Path, size: Option<usize>) -> Result
         return Err(format!("A team is {} to {} agents.", TEAM_SIZES.start(), TEAM_SIZES.end()));
     }
     change(Some(state), folder, |k| k.team_size = size)
+}
+
+/// A project's rules, as the record keeps them.
+pub fn rules(state: Option<&Path>, folder: &Path) -> Rules {
+    read(state).into_iter().find(|k| same(&k.folder, folder)).map(|k| k.rules).unwrap_or_default()
+}
+
+/// Changes a project's rules, and says what that came to.
+pub fn change_rules<T>(
+    state: &Path,
+    folder: &Path,
+    with: impl FnOnce(&mut Rules) -> Result<T, String>,
+) -> Result<T, String> {
+    let mut out = None;
+    change(Some(state), folder, |k| out = Some(with(&mut k.rules)))?;
+    out.unwrap_or_else(|| Err("the project's rules were not changed".into()))
 }
 
 /// What is in a project's folder, one level deep: its folders first, then
@@ -382,6 +410,17 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn a_record_that_cannot_be_read_is_kept_beside_the_new_one() {
+        let dir = tmp("unreadable");
+        let old = r#"{ "projects": [{ "folder": 5 }] }"#;
+        std::fs::write(dir.join(FILE), old).unwrap();
+        set_goal(Some(&dir), Path::new("shop"), "Sell shoes").unwrap();
+        assert_eq!(goal(Some(&dir), Path::new("shop")).as_deref(), Some("Sell shoes"));
+        assert_eq!(std::fs::read_to_string(dir.join(format!("{FILE}.unreadable"))).unwrap(), old);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

@@ -527,6 +527,7 @@ pub(crate) mod tests {
             asks: None,
             checklist: None,
             openable: None,
+            rule: None,
         }
     }
 

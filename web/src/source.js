@@ -113,6 +113,7 @@ export function lillignode() {
     describe: (folder, name, instructions, goal) => post("project-page", { token: now.state.typing, folder, action: "save", name, instructions, goal }),
     // Keeps how many agents its lead may have running; none, it asks for each.
     team: (folder, team) => post("project-page", { token: now.state.typing, folder, action: "team", team }),
+    dropRule: (folder, rule) => post("project-page", { token: now.state.typing, folder, action: "rule-remove", rule }),
     // Changes the note that says `was`; with no `words` it is removed.
     note: (folder, was, words) => post("project-page", { token: now.state.typing, folder, action: "note", was, words }),
     // Puts a copy of a file in its folder, never over one that is there.

@@ -387,13 +387,20 @@ pub const MOST_TO_START: usize = 6;
 /// `steps` is no card but the lead's list for a job, with the job's number
 /// and title (see `steps`), and `note` none but a note for the project (see
 /// `notes`). A hand-off between agents may carry `step` and its `job`, and
-/// finished work too: which of the lead's steps it is for.
+/// finished work too: which of the lead's steps it is for. Finished work may
+/// also carry `lines`, checks of its job's lines, and `rules`, the numbers
+/// of the person's rules it went by.
 pub fn checked_extra(extra: &Value) -> Result<Value, String> {
     if !extra["steps"].is_null() {
+        crate::steps::checked_lines(&extra["known_by"])?;
+        let steps = crate::steps::checked(&extra["steps"])?;
+        crate::picks::checked(&extra["picks"], steps.len())?;
         return Ok(json!({
-            "steps": crate::steps::checked(&extra["steps"])?,
+            "steps": steps,
+            "picks": extra["picks"].as_array().map(|_| extra["picks"].clone()),
             "job": crate::steps::checked_job(&extra["job"])?,
             "title": crate::steps::checked_title(&extra["title"])?,
+            "known_by": extra["known_by"].as_array().map(|_| extra["known_by"].clone()),
         }));
     }
     if !extra["step"].is_null() {
@@ -427,7 +434,19 @@ pub fn checked_extra(extra: &Value) -> Result<Value, String> {
         }
         if !f["step"].is_null() {
             out.insert("step".into(), json!(crate::steps::checked_number(&f["step"])?));
+        }
+        let checks = crate::steps::checked_checks(&f["lines"])?;
+        if !checks.is_empty() {
+            let checks =
+                checks.iter().map(|(n, how, seen)| json!({ "line": n, "how": how.words(), "seen": seen }));
+            out.insert("lines".into(), checks.collect());
+        }
+        if out.contains_key("step") || out.contains_key("lines") {
             out.insert("job".into(), json!(crate::steps::checked_job(&f["job"])?));
+        }
+        let rules: Vec<u64> = f["rules"].as_array().into_iter().flatten().filter_map(Value::as_u64).collect();
+        if !rules.is_empty() {
+            out.insert("rules".into(), json!(rules.into_iter().take(crate::rules::MOST).collect::<Vec<_>>()));
         }
         out.insert("waits".into(), Value::Bool(f["waits"].as_bool().unwrap_or(true)));
         return Ok(json!({ "finished": out }));
@@ -666,14 +685,17 @@ pub struct Cards {
 impl Cards {
     pub fn add(&mut self, card: Card) -> Result<(), String> {
         // Cards raised for the person have a small limit of their own, so no
-        // agent can fill the Board and keep hand-offs out.
+        // agent can fill the Board and keep hand-offs out. One that waits
+        // for nobody takes no place, such as a question a rule has answered.
         let for_you = |c: &Card| c.to.trim().eq_ignore_ascii_case("you");
-        if for_you(&card)
+        let waits = card.state.open();
+        if waits
+            && for_you(&card)
             && self.cards.iter().filter(|c| for_you(c) && c.state.open()).count() >= MOST_FOR_YOU
         {
             return Err(format!("{MOST_FOR_YOU} cards for you are already waiting; this one was not added"));
         }
-        if self.waiting() >= MOST_WAITING {
+        if waits && self.waiting() >= MOST_WAITING {
             return Err(format!("{MOST_WAITING} hand-offs are already waiting; this one was not added"));
         }
         self.cards.push(card);

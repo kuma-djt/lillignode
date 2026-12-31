@@ -72,8 +72,8 @@ export function progress({ agents, handoffs, plans = [], crew_talk: talk }) {
   };
   const named = new Set();
   for (const p of [...plans].sort((a, b) => a.job - b.job)) {
-    projects.set(p.folder_path, [...(projects.get(p.folder_path) || []), ...p.steps.map((s) => {
-      const it = { id: p.folder_path + ":" + p.job + ":" + s.words, words: s.words, at: p.at, agent: null, job: p };
+    projects.set(p.folder_path, [...(projects.get(p.folder_path) || []), ...p.steps.map((s, nth) => {
+      const it = { id: p.folder_path + ":" + p.job + ":" + s.words, words: s.words, at: p.at, agent: null, job: p, nth };
       const card = (id) => { const c = cards.find((o) => o.id === id); if (c) { named.add(c); used.add(c); } return c; };
       const record = card(s.record);
       let told = record;
@@ -86,7 +86,10 @@ export function progress({ agents, handoffs, plans = [], crew_talk: talk }) {
       if (s.state === "done") return { ...it, agent: each.length ? each.at(-1).agent : by.get(record) || null, state: "done", word: "Done", record: told };
       if (record && open(record)) return { ...it, agent: by.get(record), state: "need", word: "Check it", card: record };
       const one = first.map((state) => each.find((e) => e.state === state)).find(Boolean) || each.find((e) => e.state !== "done") || each[0];
-      return one ? { ...one, ...it, agent: one.agent } : { ...it, state: "idle", word: "Still to come" };
+      if (one) return { ...one, ...it, agent: one.agent };
+      // Nobody has it yet, so who does it can still be changed. One the user does themselves waits for them at its turn.
+      const own = s.pick && s.pick.prompt && !p.steps.slice(0, nth).some((b) => b.state === "open");
+      return { ...it, pick: s.pick || {}, folder: (agents.find((a) => a.folder_path === p.folder_path) || {}).folder_shown, ...(own ? { state: "need", word: "Yours to do", own: true } : { state: "idle", word: "Still to come" }) };
     })]);
   }
   for (const c of handed) if (!named.has(c)) add(by.get(c), step(c));
@@ -112,7 +115,10 @@ export function progress({ agents, handoffs, plans = [], crew_talk: talk }) {
     const asked = ((lead && lead.asked) || []).filter((q) => !cards.some((c) => c.words.startsWith(q.words)));
     const goal = asked.filter((q) => (list ? q.at <= list.at : steps.some((s) => s.at >= q.at && s.at !== Infinity))).at(-1);
     const now = goal ? steps.filter((s) => s.job || s.at >= goal.at || s.state !== "done") : steps;
+    // What only the user can check waits for them once nothing else in its job is left to do.
+    const due = shown.filter((p) => p.state === "open" && !p.steps.some((s) => s.state === "open")).flatMap((p) => (p.lines || []).flatMap((l, line) => (l.yours && !l.holds ? [{ id: `${key}:${p.job}:line ${line}`, job: p, line, words: l.words, folder: here.length ? here[0].folder_shown : key, at: p.at }] : [])));
     return {
+      due, unchecked: shown.reduce((n, p) => n + (p.lines || []).filter((l) => !l.holds).length, 0),
       over: jobs.filter((p) => !shown.includes(p)).reverse(),
       key, name: here.length ? here[0].folder : "Sender not known", goal: goal ? goal.words : null, steps: now,
       done: now.filter((s) => s.state === "done").length, of: now.filter((s) => s.state !== "dropped").length,
@@ -125,6 +131,12 @@ export function progress({ agents, handoffs, plans = [], crew_talk: talk }) {
 export const allWaiting = (agents, plan) => {
   const cards = plan.flatMap((p) => p.steps).filter((s) => s.state === "need" && s.card);
   return [...agents.filter((a) => stateOf(a) === "need").map((agent) => ({ id: "ask-" + agent.key, agent, at: agent.needs_you_since || Infinity })),
+    ...plan.flatMap((p) => p.steps).filter((s) => s.own).map((own) => ({ id: own.id, own, at: own.at })),
+    ...plan.flatMap((p) => p.due).map((due) => ({ id: due.id, due, at: due.at })),
     ...new Map(cards.map((s) => [s.card.id, { id: s.card.id, agent: s.agent, card: s.card, at: s.card.made_at }])).values()].sort((a, b) => b.at - a.at);
 };
-export const needing = (plan) => plan.flatMap((p) => p.steps).filter((s) => s.state === "need").length;
+export const needing = (plan) => plan.flatMap((p) => p.steps).filter((s) => s.state === "need").length + plan.flatMap((p) => p.due).length;
+// What is done to a step on the plan: who does it, that kept as a rule, or the answer of the user's own tool.
+export const toStep = (s, action, words) => ({ action, to: s.folder, id: String(s.job.job), choice: s.nth, check: s.words, ...(words && { words }) });
+// What a press on a job's line says of it: that it holds, or no longer does.
+export const checkLine = ({ job, line, folder }, holds) => ({ action: holds ? "line-holds" : "line-open", to: folder, id: String(job.job), choice: line });

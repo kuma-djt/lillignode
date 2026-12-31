@@ -111,6 +111,11 @@ pub struct AgentCopy {
 }
 
 impl AgentCopy {
+    /// The model it runs, as people read it.
+    pub fn model_shown(&self) -> Option<String> {
+        self.model_name.clone().or_else(|| self.model.as_ref().map(|(m, _)| m.clone()))
+    }
+
     pub fn is_running(&self) -> bool {
         self.program == Status::Running
     }
@@ -192,6 +197,9 @@ pub struct HandoffCopy {
     pub asks: Option<&'static str>,
     /// The hand-off gnome's checklist for this card, when there is one.
     pub checklist: Option<String>,
+    /// For a question whose answer may be kept as a rule: what the person answered to it
+    /// before, if they did. None where it may not.
+    pub rule: Option<Option<String>>,
     /// For a finished record that names a place: whether Open can open it now (a file or a
     /// folder inside the agent's folder, there now). None where it names none.
     pub openable: Option<bool>,

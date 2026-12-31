@@ -2,7 +2,7 @@ import { Fragment, memo, useEffect, useRef, useState } from "react";
 import { Card, plain, useHand } from "./Card.jsx";
 import { land, still } from "./feel.js";
 import { Grip, Tool } from "./Pane.jsx";
-import { forYou, needing } from "./progress.js";
+import { checkLine, forYou, needing, toStep } from "./progress.js";
 import { Node, progOf } from "./signs.jsx";
 
 export const line = (words) => plain(words).split("\n")[0].replace(/^(Do|Result): /, "");
@@ -22,7 +22,45 @@ function Job({ job, act, busy, can, folder }) {
   const [sure, setSure] = useState(false), left = job.steps.filter((s) => s.state === "open").length;
   return (
     <li className="job"><h3>{called(job)}</h3>
-      {can && left > 0 && <button type="button" className="btn qui" disabled={busy} onBlur={() => setSure(false)} aria-label={`Close ${called(job)}`} onClick={() => (sure ? act({ action: "job-close", to: folder, id: String(job.job) }) : setSure(true))}>{sure ? `Drop ${left} step${left === 1 ? "" : "s"}?` : "Close"}</button>}
+      {can && job.state === "open" && <button type="button" className="btn qui" disabled={busy} onBlur={() => setSure(false)} aria-label={`Close ${called(job)}`} onClick={() => (sure ? act({ action: "job-close", to: folder, id: String(job.job) }) : setSure(true))}>{!sure ? "Close" : left ? `Drop ${left} step${left === 1 ? "" : "s"}?` : "Close it as it is?"}</button>}
+    </li>
+  );
+}
+// Who does a step nobody has yet: the agent picked for it, which the user may change, or a tool of their own.
+function Who({ step: s, agents, act, busy, can }) {
+  const { agent, prompt, because } = s.pick, name = agent && agent.replace(/ \(.*\)$/, "");
+  const here = agents.filter((a) => a.folder_path === s.job.folder_path), lead = here.find((a) => a.lead), able = here.filter((a) => !a.helper_of || (lead && a.helper_of === lead.name));
+  if (!can) return agent || prompt ? <span className="who">{prompt ? "You" : name}</span> : null;
+  return (
+    <select className="who" aria-label={`Who does "${line(s.words)}"`} title={because} value={prompt ? "own" : agent || ""} disabled={busy} onChange={(e) => act(toStep(s, "pick", e.target.value === "own" ? "" : e.target.value))}>
+      {!agent && !prompt && <option value="">Not picked</option>}
+      {agent && !able.some((a) => a.label === agent) && <option value={agent} disabled>{name}</option>}
+      {able.map((a) => <option key={a.key} value={a.label}>{a.name}</option>)}
+      <option value="own">My own tool</option>
+    </select>
+  );
+}
+// A step the user does with a tool of their own: what to give it, and a place for what it answers.
+export function Own({ step: s, act, busy, can }) {
+  const [copied, setCopied] = useState("Copy the prompt"), [answer, setAnswer] = useState("");
+  const copy = () => navigator.clipboard.writeText(s.pick.prompt).then(() => setCopied("Copied"), () => setCopied("Select it to copy"));
+  return (
+    <form className="own" onSubmit={(e) => { e.preventDefault(); act(toStep(s, "pick-answer", answer)); }}>
+      <details><summary>The prompt</summary><p className="words">{plain(s.pick.prompt)}</p></details>
+      <button type="button" className="btn sec" onClick={copy}>{copied}</button>
+      {can && <><textarea rows={3} maxLength={4000} value={answer} aria-label="What it answered" placeholder="Paste what it answered" onChange={(e) => setAnswer(e.target.value)} />
+        <button type="submit" className="btn pri" disabled={busy || !answer.trim()}>Give it to the lead</button></>}
+    </form>
+  );
+}
+// How the user will know a job worked, a line each with who checked it and how. A tick is the user's word, on any line.
+function Known({ job, due, act, busy, can, folder }) {
+  const who = (l) => (!l.how ? (l.yours ? "Only you can check this" : "An agent checks this") : l.by ? `${l.by.replace(/ \(.*\)$/, "")}: ${l.how}${l.seen ? ". " + l.seen : ""}` : l.holds ? "You checked it" : "You said not yet");
+  return (
+    <li className="known"><h4>It worked when</h4>
+      <ul>{job.lines.map((l, i) => (
+        <li key={l.words} className={due.some((d) => d.job === job && d.line === i) ? "need" : ""}><label><input type="checkbox" checked={l.holds} disabled={!can || busy} onChange={(e) => act(checkLine({ job, line: i, folder }, e.target.checked))} /><span>{l.words}</span></label><p className="quiet">{who(l)}</p></li>
+      ))}</ul>
     </li>
   );
 }
@@ -65,14 +103,14 @@ export const Plan = memo(({ state, agents, plan, front, hidden, shut, close, bes
   const body = useRef(null);
   const steps = plan.flatMap((p) => p.steps), needs = needing(plan), done = steps.filter((s) => s.state === "done").length, of = steps.filter((s) => s.state !== "dropped").length;
 
-  const { act, busy, said } = useHand(hand, steps.filter((s) => s.state === "need").map((s) => s.id).join());
+  const { act, busy, said } = useHand(hand, [...steps.filter((s) => s.state === "need"), ...plan.flatMap((p) => p.due)].map((s) => s.id).join());
   const can = !!(state.handoffs && state.handoffs.token) && !lost;
   const next = () => {
     for (const p of plan) if (shut[p.key] && needing([p])) close(p.key, false);
-    requestAnimationFrame(() => body.current.querySelector(".step.need").scrollIntoView({ block: "center", behavior: "smooth" }));
+    requestAnimationFrame(() => body.current.querySelector(".step.need, .known .need").scrollIntoView({ block: "center", behavior: "smooth" }));
   };
   // Every project in the list has its place here, also before it has a plan.
-  const all = [...plan, ...[...new Map(agents.map((a) => [a.folder_path, a.folder]))].filter(([key]) => !hidden.includes(key) && !plan.some((p) => p.key === key)).map(([key, name]) => ({ key, name, steps: [], over: [], done: 0, of: 0 }))];
+  const all = [...plan, ...[...new Map(agents.map((a) => [a.folder_path, a.folder]))].filter(([key]) => !hidden.includes(key) && !plan.some((p) => p.key === key)).map(([key, name]) => ({ key, name, steps: [], over: [], due: [], unchecked: 0, done: 0, of: 0 }))];
   useEffect(() => {
     const box = body.current, at = box && [...box.children].find((n) => n.dataset.path === front);
     if (at && (at.offsetTop < box.scrollTop || at.offsetTop > box.scrollTop + box.clientHeight - 80)) box.scrollTo({ top: at.offsetTop, behavior: still.matches ? "auto" : "smooth" });
@@ -88,7 +126,7 @@ export const Plan = memo(({ state, agents, plan, front, hidden, shut, close, bes
         <button type="button" className="signs" onClick={fold} aria-label={"Open the plan: " + far} title={"Open the plan: " + far}>
           <b>{done}/{of}</b>
           {needs > 0 && <b className="count">{needs}</b>}
-          {plan.map((p) => <span key={p.key}>{p.steps.filter((s) => s.state !== "dropped").map((s) => <span key={s.id} className={"stop" + (passed(s) ? " passed" : "")}><Sign step={s} /></span>)}<Flag left={p.of - p.done} /></span>)}
+          {plan.map((p) => <span key={p.key}>{p.steps.filter((s) => s.state !== "dropped").map((s) => <span key={s.id} className={"stop" + (passed(s) ? " passed" : "")}><Sign step={s} /></span>)}<Flag left={p.of - p.done + p.unchecked} /></span>)}
         </button>
       </header>
     );
@@ -111,7 +149,7 @@ export const Plan = memo(({ state, agents, plan, front, hidden, shut, close, bes
         {said && <p className="quiet" role="status">{said}</p>}
         {!steps.length && <p className="quiet">{state.handoffs ? "No plan yet. When an agent hands work to another, it shows here." : "Hand-offs are off in Lillignode's settings, so there is no plan to show."}</p>}
         {all.map((p) => {
-          const next = p.steps.find((s) => s.state === "idle" && !s.agent), left = p.of - p.done, talk = talkIn(p.key), waits = needing([p]);
+          const next = p.steps.find((s) => (s.state === "idle" || s.own) && !s.agent), left = p.of - p.done, talk = talkIn(p.key), waits = needing([p]);
           const jobs = new Set(p.steps.map((s) => s.job).filter(Boolean)).size, folder = (agents.find((a) => a.folder_path === p.key) || {}).folder_shown;
           const open = !(shut[p.key] ?? !(p.steps.length || (talk && talk.held)));
           return (
@@ -127,17 +165,21 @@ export const Plan = memo(({ state, agents, plan, front, hidden, shut, close, bes
                 <li className={"step " + s.state + (passed(s) ? " passed" : "")} data-step={s.state} title={s.word}>
                   <Sign step={s} />
                   <div>
-                    <p className="what"><span>{s.card && s.card.id === s.id && !forYou(s.card) && !beside.has(s.card.id) ? `Send this to ${s.card.to_label || s.card.to}?` : line(s.words)}</span>{s.agent && <button type="button" className="who" onClick={() => choose(s.agent)} title={`${s.agent.name}: ${s.word}`}>{s.agent.name}</button>}</p>
-                    <span className={s.state === "dropped" ? "quiet" : s.state === "work" || s === next ? "doing " + s.state : "gone"}>{s === next ? "Next" : s.word}</span>
-                    {s.state === "need" && (s.card && !beside.has(s.card.id) ? <Card card={s.card} act={act} busy={busy} can={can} titled={s.card.id === s.id && forYou(s.card)} />
+                    <p className="what"><span>{s.card && s.card.id === s.id && !forYou(s.card) && !beside.has(s.card.id) ? `Send this to ${s.card.to_label || s.card.to}?` : line(s.words)}</span>{s.agent && <button type="button" className="who" onClick={() => choose(s.agent)} title={`${s.agent.name}: ${s.word}`}>{s.agent.name}</button>}{s.pick && <Who step={s} agents={agents} act={act} busy={busy} can={can} />}</p>
+                    {s.pick && s.pick.because && <p className="quiet">{s.pick.because}</p>}
+                    {s.pick && s.pick.may_rule && can && <button type="button" className="btn qui more" disabled={busy} onClick={() => act(toStep(s, "pick-rule"))}>Always {s.pick.agent.replace(/ \(.*\)$/, "")} for {s.pick.work}</button>}
+                    {s.own && <Own step={s} act={act} busy={busy} can={can} />}
+                    <span className={s.state === "dropped" ? "quiet" : s.state === "work" || s === next ? "doing " + s.state : "gone"}>{s === next && !s.own ? "Next" : s.word}</span>
+                    {s.state === "need" && !s.own && (s.card && !beside.has(s.card.id) ? <Card card={s.card} act={act} busy={busy} can={can} titled={s.card.id === s.id && forYou(s.card)} />
                       : <div className="acts"><button type="button" className="btn sec" onClick={() => choose(s.card ? beside.get(s.card.id) : s.asks)}>Show {(s.card ? beside.get(s.card.id) : s.asks).name}</button></div>)}
                     {s.record && <button type="button" className="btn qui more" aria-expanded={shown === s.id} onClick={() => setShown(shown === s.id ? null : s.id)}>{shown === s.id ? "Close its result" : "Show its result"}</button>}
                     {s.record && shown === s.id && <Card card={s.record} act={act} busy={busy} can={can} titled />}
                   </div>
                 </li>
+                {s.job && s.job !== (p.steps[i + 1] || {}).job && (s.job.lines || []).length > 0 && <Known job={s.job} due={p.due} act={act} busy={busy} can={can} folder={folder} />}
                 </Fragment>
               ))}
-              <li className="end"><Flag left={left} /><div>{p.goal && <p className="goal">{line(p.goal)}</p>}<p className="quiet">{left ? `${left} ${left === 1 ? "step" : "steps"} to go` : "Every step is done"}</p></div></li>
+              <li className="end"><Flag left={left + p.unchecked} /><div>{p.goal && <p className="goal">{line(p.goal)}</p>}<p className="quiet">{left ? `${left} ${left === 1 ? "step" : "steps"} to go` : p.unchecked ? `Every step is done, ${p.unchecked} still to check` : "Every step is done"}</p></div></li>
             </ol>}
             {p.over.length > 0 && <Over jobs={p.over} />}
             {talk && <Talk talk={talk} bounds={crew.bounds} act={act} busy={busy} can={can} />}

@@ -2258,13 +2258,15 @@ struct ProjectPageBody {
     #[serde(default)]
     team: Option<usize>,
     #[serde(default)]
+    rule: Option<usize>,
+    #[serde(default)]
     was: String,
     #[serde(default)]
     words: String,
 }
 
 /// One project: its name, its goal, what its agents are told first, its team
-/// size, its notes, and its files.
+/// size, the person's rules, its notes, and its files.
 fn take_project(
     stream: &TcpStream,
     body: &[u8],
@@ -2296,6 +2298,14 @@ fn take_project(
         )),
         "team" if !can_start => became(Err("This page cannot start agents.".into())),
         "team" => became(crate::projects::set_team_size(state, &folder, sent.team)),
+        "rule-remove" => became(crate::projects::change_rules(state, &folder, |rules| {
+            let had = rules.rules.len();
+            rules.rules.retain(|r| Some(r.number) != sent.rule);
+            match rules.rules.len() < had {
+                true => Ok(()),
+                false => Err("That rule is not there any more. Open the project's page again.".into()),
+            }
+        })),
         "note" => became(
             crate::notes::change(state, &folder, &sent.was, &sent.words, SystemTime::now())
                 .map_err(|why| format!("Not changed: {why}.")),
@@ -2317,6 +2327,11 @@ fn take_project(
                 "instructions": kept.and_then(|k| k.instructions.clone()),
                 "team_size": kept.and_then(|k| k.team_size),
                 "team_sizes": can_start.then(|| crate::projects::TEAM_SIZES.collect::<Vec<_>>()),
+                "rules": kept.into_iter().flat_map(|k| &k.rules.rules).map(|r| json!({
+                    "rule": r.number, "question": r.question, "about": r.about, "answer": r.answer, "at": r.at, "used": r.used,
+                    "idle": r.idle(millis(SystemTime::now())),
+                    "uses": r.uses.iter().rev().map(|u| json!({ "by": u.by, "at": u.at, "on": u.on })).collect::<Vec<_>>(),
+                })).collect::<Vec<_>>(),
                 "notes": notes.iter().map(|n| json!({
                     "words": n.words, "from": n.from, "at": n.at, "job": n.job,
                 })).collect::<Vec<_>>(),
@@ -2588,6 +2603,8 @@ fn handoff_json(h: &crate::snapshot::HandoffCopy) -> Value {
         // What the person answered on it, kept by Lillignode.
         "answer": c.answer,
         "openable": h.openable,
+        // Whether the answer may be kept as a rule, and what was answered before.
+        "rule": h.rule.as_ref().map(|before| json!({ "before": before })),
     })
 }
 
@@ -2605,6 +2622,17 @@ fn plan_json(p: &crate::steps::Job) -> Value {
             "state": s.state.slug(),
             "handed": s.handed.iter().map(|h| json!({ "card": h.card, "to": h.to, "done": h.done, "record": h.record })).collect::<Vec<_>>(),
             "record": s.record,
+            "pick": s.pick.as_ref().map(|k| json!({
+                "agent": k.agent, "work": k.work, "because": k.because, "yours": k.yours, "prompt": k.prompt, "may_rule": k.yours && k.may_rule(),
+            })),
+        })).collect::<Vec<_>>(),
+        "lines": p.lines.iter().map(|l| json!({
+            "words": l.words,
+            "yours": l.yours,
+            "holds": l.holds(),
+            "how": l.check.as_ref().map(|c| c.how.words()),
+            "seen": l.check.as_ref().map(|c| c.seen.clone()),
+            "by": l.check.as_ref().and_then(|c| c.by.clone()),
         })).collect::<Vec<_>>(),
     })
 }
@@ -2806,6 +2834,7 @@ mod tests {
             waiting_for: None,
             asks: None,
             checklist: None,
+            rule: None,
             openable: None,
         };
         assert_eq!(handoff_json(&copy)["answer"], "send-back");

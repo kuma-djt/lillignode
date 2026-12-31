@@ -80,6 +80,7 @@ export const Project = memo(({ path, agents, talk, source, lost, open, add, setU
           <Words value={words} data-saved={was.words} maxLength={MOST_WORDS} disabled={!can} aria-label="Instructions" placeholder="What every agent here should know" onChange={(e) => write({ words: e.target.value })} />
           <div className="acts">{typed && can && <button type="button" className="btn pri" onClick={tell}>Save</button>}<span className="quiet" role="status">{said || (talk ? "New agents start with this. Those here get it with their next message." : "Each agent gets this at the start of a new conversation.")}</span></div>
         </section>
+        {now && (now.rules || []).length > 0 && <Rules path={path} now={now} read={read} source={source} can={can} />}
         {now && (now.notes || []).length + (now.notes_problem ? 1 : 0) > 0 && <Notes path={path} now={now} read={read} source={source} can={can} />}
         {now && !now.problem && <Files path={path} now={now} read={read} source={source} can={can} />}
       </div>
@@ -88,6 +89,25 @@ export const Project = memo(({ path, agents, talk, source, lost, open, add, setU
 });
 
 const PEN = "M11 2.500l2.500 2.500L6 12.500l-3 .5.5-3z", BIN = "M3 4.500h10M6.500 4.500v-2h3v2M4.500 4.500l.5 9h6l.5-9";
+const day = (at) => new Date(at).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
+// The answers the user kept: each question, its answer, and where agents went by it.
+function Rules({ path, now, read, source, can }) {
+  const [said, setSaid] = useState("");
+  const remove = async (rule) => { const heard = await source.dropRule(path, rule); setSaid(heard.outcome === "sent" ? "" : heard.words); await read(); };
+  return (
+    <section aria-label="Rules">
+      <h2>Rules</h2>
+      <p className="quiet">Questions you answered once for every agent here. What spends, sends, publishes or deletes still asks you.</p>
+      <ul className="notes">{now.rules.map((r) => (
+        <li key={r.rule}><div><p>{r.question} <b>{r.answer}</b></p>{r.about && <p className="quiet">{r.about}</p>}
+          {r.used ? <details className="quiet"><summary>Used {r.used === 1 ? "once" : r.used + " times"}</summary>{r.uses.map((u) => <p key={u.at + u.by}>{[u.by.replace(/ \(.*\)$/, ""), u.on, day(u.at)].filter(Boolean).join(", ")}</p>)}</details>
+            : !r.idle && <p className="quiet">Not used yet</p>}{r.idle && <p className="quiet">Not used for a month. You may not need it.</p>}</div>
+          {can && (r.idle ? <button type="button" className="btn sec" onClick={() => remove(r.rule)}>Remove it</button> : <span className="tools"><Tool label="Remove this rule" d={BIN} onClick={() => remove(r.rule)} /></span>)}
+        </li>))}</ul>
+      {said && <p role="alert">{said}</p>}
+    </section>
+  );
+}
 // What agents left for whoever works here next, each with who wrote it. The user can change or remove any.
 function Notes({ path, now, read, source, can }) {
   const [edit, setEdit] = useState(null), [said, setSaid] = useState("");

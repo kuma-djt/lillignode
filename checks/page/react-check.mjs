@@ -159,6 +159,9 @@ async function openIn(as, before, first) {
   return page;
 }
 const ready = (page) => page.waitForSelector(".pane .line");
+// The saved teams, as where the page may not start agents. A read that is refused is refused to the page too, which makes
+// it once more, as above.
+const noStart = async (r) => { const was = await r.fetch().catch(() => null); await (was ? r.fulfill({ json: { ...(await was.json()), starting: null } }) : r.abort("connectionrefused")); };
 // Turns one of the switches in Settings, and goes back to the panes.
 const turn = async (page, name) => { await page.click('.foot [aria-label="Settings"]'); await page.getByRole("switch", { name }).click(); await page.click(".home >> text=Done"); await settled(page); };
 const row = (page, name) => page.locator(`[data-agent="${name}"]`);
@@ -563,8 +566,7 @@ const checks = {
     const two = await panes(page);
     const of = (n) => page.locator(".pane", { has: page.locator(`h1:text-is("${n}")`) }).locator(".screen pre");
     await page.waitForFunction(() => [...document.querySelectorAll(".pane .screen pre")].every((e) => e.querySelector(".line")), null, { timeout: 8000 });
-    const was = await of("checkout").innerText(); await sleep(700);
-    const moves = was !== await of("checkout").innerText();
+    const was = await of("checkout").innerText(), moves = await until(async () => was !== await of("checkout").innerText());
     await page.locator(".pane", { has: page.locator('h1:text-is("planner")') }).locator(".message textarea").fill("said beside");
     await page.keyboard.press("Enter");
     await page.waitForFunction(() => [...document.querySelectorAll(".pane")].find((e) => e.querySelector("h1").textContent === "planner").querySelector("pre").textContent.includes("said beside"), null, { timeout: 8000 });
@@ -1073,7 +1075,7 @@ const checks = {
     propose("log (docs)", [{ kind: "Codex" }]);
     await shows("Codex"); got.start = await ask.getByRole("button", { name: "Start it" }).count();
     // Where the page may not start any, the card says so and only puts it off.
-    const q = await open(undefined, (w) => w.route("**/teams*", async (r) => { const was = await r.fetch(); await r.fulfill({ json: { ...(await was.json()), starting: null } }); })); await ready(q); await row(q, "log").click();
+    const q = await open(undefined, (w) => w.route("**/teams*", noStart)); await ready(q); await row(q, "log").click();
     await q.locator(".pane.front .ask").getByText('This page may not start agents: "page_can_start" is off in Lillignode\'s settings.').waitFor({ timeout: 8000 }); got.noStart = (await q.locator(".pane.front .ask .acts button").allInnerTexts()).join(); await shot(q, "cards-no-start"); await q.context().close();
     await press("Not now"); await ask.waitFor({ state: "detached", timeout: 8000 });
     raise("log (docs)", { kind: "result", title: "Lines sorted", words: "All of them.", finished: { asked: "sort the lines", checked: "read twice", waits: true } });
@@ -1163,6 +1165,57 @@ const checks = {
     await p.reload(); await ready(p); await page_(); got.after = await read(); await until(async () => await size.inputValue() === "4"); got.size = await size.inputValue();
     got.file = readdirSync(at("state", "notes")).map((f) => readFileSync(at("state", "notes", f), "utf8")).join().includes("fifty minutes later"); await p.context().close();
     return [got.first === "High water is an hour later each day.|The old table is wrong." && /^claude/.test(got.by) && got.asks === "" && /^You/.test(got.mine) && got.after === "High water is fifty minutes later each day." && got.size === "4" && got.file, JSON.stringify(got)];
+  },
+  // A job's lines on how it is known to have worked: an agent's word closes the one it can check, not the one only the
+  // user can. That one waits for them, on the plan and on a phone, and the job is over once they tick it.
+  async known() {
+    const p = await open(), got = {}; await ready(p); await row(p, "claude").click();
+    const tool = await tools("claude"), here = p.locator('.plan section[aria-label="tide-table-2"]'), lines = here.locator(".known li"), tick = (n) => lines.nth(n).locator("input");
+    const state = async () => (await (await fetch(url.replace(/\/?$/, "/state"))).json()).state.plans.find((j) => j.title === "The table on a wall").state;
+    got.said = await tool("lay_out_steps", { title: "The table on a wall", steps: ["Draw it", "Hang it"], known_by: [{ line: "The times match the harbour's", check: "agent" }, { line: "It reads well from the door", check: "person" }] });
+    await until(async () => await lines.count() === 2); const job = +/job (\d+)/i.exec(await tool("read_plan", {}).then((t) => t.slice(0, t.indexOf("The table on a wall")).split("\n").at(-1) + "job 1"))[1];
+    const finished = (step, more) => tool("raise_card", { kind: "result", title: "Step " + step, words: "Done.", finished: { step, job, waits: false, ...more } });
+    await finished(1); await finished(2, { lines: [{ line: 1, how: "could not check", seen: "The harbour's page did not open." }] });
+    await until(async () => /could not check/.test(await lines.first().innerText())); got.not = await tick(0).isChecked(); got.quiet = await here.locator(".known .need").count() === 1;
+    got.open = await state(); await finished(2, { lines: [{ line: 1, how: "used it", seen: "All 62 times are the same." }] });
+    await until(() => tick(0).isChecked()); got.how = await lines.first().locator(".quiet").innerText(); got.left = await state(); await settled(p); await shot(p, "known");
+    const close = here.getByRole("button", { name: "Close The table on a wall" }); await close.click(); got.asks = await close.innerText(); await close.blur(); // every step is done, and it can still be closed
+    const small = await open({ width: 390, height: 844 }); await small.locator(".tabs button", { hasText: "Waiting" }).click(); const due = small.locator('li:has-text("It reads well from the door")'); await due.waitFor(); await settled(small); await shot(small, "known-small");
+    await due.getByRole("button", { name: "Yes, it is so" }).click(); await due.waitFor({ state: "detached" }); await small.context().close();
+    await until(async () => await state() === "finished"); got.over = await state(); await p.context().close();
+    return [!got.not && got.quiet && got.open === "open" && /used it\. All 62 times/.test(got.how) && got.asks === "Close it as it is?" && got.left === "open" && got.over === "finished", JSON.stringify(got)];
+  },
+  // Each step to come says who is picked for it and why. The user gives one to another agent and keeps that as a rule,
+  // and does one with a tool of their own: its prompt to copy, and its answer, which finishes the step.
+  async picks() {
+    const p = await open(), got = {}; await ready(p); await row(p, "claude").click();
+    const tool = await tools("claude"), here = p.locator('.plan section[aria-label="tide-table-2"]'), step = (words) => here.locator(".step").filter({ hasText: words }), who = (words) => step(words).locator("select.who");
+    const picks = [{ step: 1, agent: "claude", work: "drawing", why: "free now" }, { step: 2, agent: "codex", work: "checking", why: "another maker", of: 1 }];
+    got.false_ = await tool("lay_out_steps", { title: "A poster", steps: ["Draw the poster", "Check the poster"], picks: [picks[0], { ...picks[1], agent: "claude" }] });
+    got.said = await tool("lay_out_steps", { title: "A poster", steps: ["Draw the poster", "Check the poster", "Ask what paper costs"], picks });
+    await who("Check the poster").waitFor(); got.why = await step("Check the poster").locator("p.quiet").first().innerText(); await settled(p); await shot(p, "picks");
+    const choose = (words, one) => who(words).selectOption(one).then(() => until(async () => await who(words).inputValue() === one));
+    await choose("Check the poster", "claude (tide-table-2)"); const always = here.getByRole("button", { name: "Always claude for checking" }); await until(async () => { await always.click({ timeout: 500 }).catch(() => {}); return !await always.count(); });
+    got.kept = await step("Check the poster").locator("p.quiet").first().innerText(); got.refused = await tool("propose_hand_off", { to: "codex", do: "Check the poster", step: 2, job: +/job (\d+)/.exec(got.said)[1] });
+    // The first two are the lead's, which finishes them; then the last is the user's own.
+    await choose("Ask what paper costs", "own"); got.early = await step("Ask what paper costs").locator(".own").count();
+    for (const n of [1, 2]) await tool("raise_card", { kind: "result", title: "Step " + n, words: "Done.", finished: { step: n, job: +/job (\d+)/.exec(got.said)[1], waits: false } });
+    const own = step("Ask what paper costs").locator(".own"); await own.waitFor(); await own.locator("summary").click(); got.prompt = await own.locator(".words").innerText(); await settled(p); await shot(p, "picks-own");
+    await own.getByLabel("What it answered").fill("Four a sheet."); await until(async () => { await own.getByRole("button", { name: "Give it to the lead" }).click({ timeout: 500 }).catch(() => {}); return !await own.count(); });
+    got.told = await until(async () => (await p.locator(".screen pre").first().textContent()).includes("Four a sheet.")); await p.context().close();
+    return [/both run Claude Code/.test(got.false_) && got.why === "It checks what claude did, which is Claude Code" && got.kept === "Your rule for checking" && /the person chose claude/.test(got.refused) && !got.early && /Do only this step: Ask what paper costs/.test(got.prompt) && got.told, JSON.stringify(got)];
+  },
+  // An answer kept as a rule, from the card it answers: the same question asked again raises no card, the project's page
+  // says where the rule was used, and one that is taken away answers nothing more.
+  async rules() {
+    const p = await open(), got = {}, tool = await tools("claude"); await ready(p);
+    const ask = () => tool("raise_card", { kind: "question", title: "High water or low water first?", words: "In each row.", options: ["High water", "Low water"] });
+    await ask(); const card = p.locator(".pane .ask, .pane .need-card, .pane .card").filter({ hasText: "High water or low water first?" }).first(); await row(p, "claude").click(); await card.waitFor();
+    await card.locator(".as-rule input").check(); await settled(p); await shot(p, "rules-card"); await until(async () => { await card.getByRole("button", { name: "Low water" }).click({ timeout: 500 }).catch(() => {}); return !await card.count(); }); // a press just after a card comes is not taken
+    got.again = await ask(); got.cards = await card.count();
+    await p.click('.rail [aria-label="Open tide-table-2"]'); const list = p.locator('section[aria-label="Rules"] li', { hasText: "High water or low water first?" }); await list.waitFor(); got.rule = (await list.innerText()).replace(/\s+/g, " "); await list.locator("summary").click(); got.where = await list.locator("details").innerText(); await settled(p); await shot(p, "rules");
+    await list.getByRole("button", { name: "Remove this rule" }).click(); await list.waitFor({ state: "detached" }); got.after = await ask(); await p.context().close();
+    return [/rule \d+ answers this: Low water/.test(got.again) && !got.cards && /High water or low water first\? Low water In each row. Used once/.test(got.rule) && /^Used once\s+claude/.test(got.where) && !/rule/.test(got.after), JSON.stringify(got)];
   },
   // From a project's tile an agent is added to it, under its lead when asked. The words wait in its message box:
   // they are not sent.
@@ -1309,7 +1362,7 @@ const checks = {
     const tab = await p.locator('[role=tab][aria-selected=true]').innerText();
     await p.waitForSelector(".window:has-text('install-it')"); await sleep(900);
     const before = asked.length;
-    await p.click("text=Run it here"); await p.waitForSelector("text=Finished", { timeout: 8000 });
+    await p.click("text=Run it here"); await p.waitForSelector('text="Finished"', { timeout: 8000 });
     const printed = await p.locator(".window pre").innerText();
     await settled(p); await shot(p, "install");
     await p.click("text=Check it");
@@ -1497,7 +1550,7 @@ const checks = {
   async none() {
     const p = await open(undefined, async (q) => {
       await q.addInitScript(() => { const read = JSON.parse; JSON.parse = (t) => { const v = read(t); if (v && v.state && v.state.agents) v.state.agents = []; return v; }; });
-      await q.route("**/teams*", async (r) => { const was = await r.fetch(); await r.fulfill({ json: { ...(await was.json()), starting: null } }); });
+      await q.route("**/teams*", noStart);
     });
     await p.waitForSelector(".note:has-text('page_can_start')", { timeout: 8000 });
     const back = await p.locator("text=Back to your agents").count(), off = await p.locator('.maker [type="submit"]').isDisabled();
