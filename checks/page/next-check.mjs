@@ -1137,14 +1137,10 @@ await test("q: options with one recommended, finished work as a card or a row, a
     // One agent: one Add to crew and Not now, not "Add all 1".
     const one = card(/Start 1 more agent/);
     out.one = one ? [...one.querySelectorAll('.acts button')].map((b) => b.textContent) : null;
-    // Open it: the record, where Send back opens a box for what to change.
+    // Open it: the record. Not from an agent's own connector, no agent can be told, so Send back is not offered.
     const rv = document.getElementById('review');
     [...fin.querySelectorAll('.acts button')].find((b) => b.textContent === 'Open it').click(); await wait(300);
-    [...rv.querySelectorAll('.acts button')].find((b) => b.textContent === 'Send back').click(); await wait(200);
-    out.sendBackBox = !!rv.querySelector('textarea');
-    [...rv.querySelectorAll('button')].find((b) => b.textContent === 'Send back').click(); await wait(1500);
-    // Not from an agent's own connector: no agent can be told, so it is not said to be sent back.
-    out.sendBackRefused = /no agent can be told/.test(document.getElementById('board').textContent);
+    out.acts = [...rv.querySelectorAll('.acts button')].map((b) => b.textContent); rv.hidden = true; await wait(1500);
     // Seen, it still waits: a row on the Board with its Needs-you sign, which opens the record with Accept.
     const waitRow = [...document.querySelectorAll('#board .rec-line')].find((x) => /Cart total/.test(x.textContent));
     out.waitRow = waitRow ? { need: !!waitRow.querySelector('.sg[title="Needs you"]'), loud: !!card(/Cart total/) } : null;
@@ -1162,7 +1158,7 @@ await test("q: options with one recommended, finished work as a card or a row, a
     return out;
   })()`);
   await picture("q-cards.png");
-  const good = !r.error && JSON.stringify(r.options) === JSON.stringify(["Keep it recommended*", "Drop it"]) && r.quietOnBoard && r.finished && r.finished.where && r.finished.acts.join() === "Open it" && r.start && r.start.rows === 2 && /^Joins \S*w1\. a stays the lead\.$/.test(r.start.joins || "") && r.after === 0 && r.optionGone && JSON.stringify(r.one) === JSON.stringify(["Add to crew", "Not now"]) && r.sendBackBox && r.sendBackRefused && r.waitRow && r.waitRow.need && !r.waitRow.loud && /Cart total/.test(r.doneLine || "") && r.record;
+  const good = !r.error && JSON.stringify(r.options) === JSON.stringify(["Keep it recommended*", "Drop it"]) && r.quietOnBoard && r.finished && r.finished.where && r.finished.acts.join() === "Open it" && r.start && r.start.rows === 2 && /^Joins \S*w1\. a stays the lead\.$/.test(r.start.joins || "") && r.after === 0 && r.optionGone && JSON.stringify(r.one) === JSON.stringify(["Add to crew", "Not now"]) && r.acts.includes("Accept") && !r.acts.includes("Send back") && r.waitRow && r.waitRow.need && !r.waitRow.loud && /Cart total/.test(r.doneLine || "") && r.record;
   return [good, JSON.stringify({ ...r, tools: (said.match(/"text":"[^"]{0,60}/g) || []).length })];
 });
 
@@ -1185,12 +1181,11 @@ await test("t: with typing in the pane on, a card's box and the message box neve
   // The card's box.
   let t = await centre(`document.getElementById('term')`); await mouse(t.x, t.y); await sleep(300);
   out.onAtFirst = await typingOn();
-  // The record's box: Open it on its card, then Send back in the record.
+  // The record's box, as it has one where words can go back to its agent. This check is no agent, so it is put there.
   const card = `[...document.querySelectorAll('#board .card')].find((c) => /Pane keys/.test(c.textContent))`;
   let o = await centre(`(() => { const c = ${card}; return c && [...c.querySelectorAll('.acts button')].find((x) => x.textContent === 'Open it'); })()`);
   if (o) { await mouse(o.x, o.y); await sleep(300); }
-  let b = await centre(`[...document.querySelectorAll('#review .acts button')].find((x) => x.textContent === 'Send back')`);
-  if (b) { await mouse(b.x, b.y); await sleep(300); }
+  await ev(`document.querySelector('#review .acts').append(document.createElement('textarea'))`);
   const box = await centre(`document.querySelector('#review textarea')`);
   out.cardBox = !!box;
   if (box) { await mouse(box.x, box.y); await sleep(200); out.offInCard = !(await typingOn()); await typeKeys("1"); await key("Enter", "Enter", 13); await sleep(1200); }

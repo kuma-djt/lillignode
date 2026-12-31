@@ -2,6 +2,7 @@
 // it, and which of that is finished. The jobs its lead listed come first, each with its steps in order. A step is
 // crossed off only when its agent said so: a record of finished work, or an answer to whoever gave it the step.
 // An agent that only stopped working has not finished it.
+import { botAgents } from "./bots.js";
 import { stateOf, WORD } from "./signs.jsx";
 
 export const forYou = (c) => c.to.trim().toLowerCase() === "you";
@@ -26,11 +27,12 @@ export function waiting({ agents, handoffs, crew_talk: talk }) {
 // Which of several hand-offs for one step says most about where it stands.
 const first = ["need", "start", "work", "idle"];
 
-export function progress({ agents, handoffs, plans = [], crew_talk: talk }) {
+export function progress({ agents, bots, handoffs, plans = [], crew_talk: talk }) {
+  const members = [...agents, ...botAgents(bots)]; // whoever can be handed something
   const cards = [...(handoffs ? handoffs.cards : [])].sort((a, b) => a.made_at - b.made_at);
   const behind = talkHolds(talk);
   const by = new Map(cards.map((c) => [c, agentIn(agents, c.from)]));
-  const to = new Map(cards.map((c) => [c, forYou(c) ? null : agentIn(agents, c.sent_to || c.to_label) || agentIn(agents, c.to)]));
+  const to = new Map(cards.map((c) => [c, forYou(c) ? null : agentIn(members, c.sent_to || c.to_label) || agentIn(members, c.to)]));
   const records = cards.filter((c) => c.extra && c.extra.finished && c.answer !== "send-back");
   // Between two agents one gives the work: the lead, or else whoever wrote first. Words the other way are its answer.
   const gives = (x, y) => (x.lead !== y.lead ? x.lead : by.get(cards.find((c) => c.state === "sent" && ((by.get(c) === x && to.get(c) === y) || (by.get(c) === y && to.get(c) === x)))) === x);
@@ -45,12 +47,19 @@ export function progress({ agents, handoffs, plans = [], crew_talk: talk }) {
     if (state === "need") return { agent, state, word: WORD.need, asks: agent };
     return state === "done" || state === "idle" ? { agent, state: "idle", word: "Stopped, and has not said it is finished" } : { agent, state, word: WORD[state] };
   };
+  // A bot's job is on its seat until it hands it in, so where it stands is known.
+  const withBot = ({ jobs, reports }, id) => {
+    const job = jobs.find((j) => j.id === id), report = reports.find((r) => r.id === id);
+    if (job) return job.given ? { state: "work", word: "Has it" } : { state: "start", word: "Waits for it to come" };
+    return report ? { state: "done", word: report.failed ? "Could not do it" : "Handed in" } : { state: "dropped", word: "No longer with it" };
+  };
   const step = (c) => {
     const agent = to.get(c), it = { id: c.id, words: c.words, agent, at: c.made_at };
     if (behind.has(c.id)) return { ...it, state: "start", word: "Held with the other messages" };
     if (open(c)) return { ...it, state: "need", word: "Waits for you", card: c };
     if (c.state !== "sent") return { ...it, state: "start", word: "Going" };
     if (!agent) return { ...it, ...standing(agent) };
+    if (agent.bot) return { ...it, ...withBot(agent.bot, c.id) };
     // Up to the next step the same agent was given, a record is about this one.
     const next = handed.find((n) => n !== c && to.get(n) === agent && n.state === "sent" && n.sent_at > c.sent_at);
     const record = records.find((r) => by.get(r) === agent && r.made_at >= c.sent_at && !(next && r.made_at >= next.sent_at));
@@ -80,7 +89,7 @@ export function progress({ agents, handoffs, plans = [], crew_talk: talk }) {
       const each = s.handed.map((h) => {
         told = card(h.record) || told;
         const c = card(h.card);
-        return h.done ? { agent: agentIn(agents, h.to), state: "done" } : c ? step(c) : standing(agentIn(agents, h.to));
+        return h.done ? { agent: agentIn(members, h.to), state: "done" } : c ? step(c) : standing(agentIn(members, h.to));
       });
       if (s.state === "dropped") return { ...it, state: "dropped", word: "Dropped" };
       if (s.state === "done") return { ...it, agent: each.length ? each.at(-1).agent : by.get(record) || null, state: "done", word: "Done", record: told };

@@ -1,5 +1,6 @@
 import { memo, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Adder } from "./Adder.jsx";
+import { shapeOf, signOf } from "./bots.js";
 import { Save } from "./Crew.jsx";
 import { Tool } from "./Pane.jsx";
 import { ON_A_PHONE } from "./Phone.jsx";
@@ -23,7 +24,7 @@ function Words({ value, ...rest }) {
 
 // One project: its name, its goal, its agents, what each of them is told first, and the files in its folder. The goal
 // is told to them only where agents may talk to each other (`talk`), so without that it is not shown.
-export const Project = memo(({ path, agents, talk, source, lost, open, add, setUp, named, close }) => {
+export const Project = memo(({ path, agents, bots, openBot, newBot, talk, source, lost, open, add, setUp, named, close }) => {
   const [now, setNow] = useState(null), [name, setName] = useState(""), [typed, setTyped] = useState(unsaved.get(path) || null);
   const [saving, setSaving] = useState(false), [said, setSaid] = useState("");
   const folder = agents.length ? agents[0].folder_shown : path, plain = folder.split(/[\\/]/).filter(Boolean).pop() || folder;
@@ -66,8 +67,10 @@ export const Project = memo(({ path, agents, talk, source, lost, open, add, setU
         {now && now.problem && <p className="note" role="status">{now.problem}</p>}
         <section aria-label="Agents">
           <h2>Agents</h2>
-          <ul>{agents.map((a) => <li key={a.key}><button type="button" className="pick" onClick={() => open(a)}><Node state={stateOf(a)} shape={progOf(a)} small lead={a.lead} /><b>{a.name}</b><span className={"doing " + stateOf(a)}>{WORD[stateOf(a)]}</span></button></li>)}</ul>
+          <ul>{agents.map((a) => <li key={a.key}><button type="button" className="pick" onClick={() => open(a)}><Node state={stateOf(a)} shape={progOf(a)} small lead={a.lead} /><b>{a.name}</b><span className={"doing " + stateOf(a)}>{WORD[stateOf(a)]}</span></button></li>)}
+            {bots.map((b) => <li key={b.id} className={b.under ? "under" : ""}><button type="button" className="pick" onClick={() => openBot(b.id)}><Node state={signOf(b)} shape={shapeOf(b.kind)} small /><b>{b.name}</b><span className={"doing " + signOf(b)}>{b.words}</span></button></li>)}</ul>
           <div className="acts"><Adder project={title} agents={agents} add={(...what) => add(path, ...what)} source={source} setUp={setUp} word="+ Agent" />
+            {newBot && agents.length > 0 && <button type="button" className="btn sec" onClick={newBot}>+ Bot</button>}
             {agents.some((a) => a.running) && !saving && <button type="button" className="btn qui" title="To start the same agents again later" onClick={() => setSaving(true)}>Save as a setup</button>}</div>
           {now && now.team_sizes && agents.length > 0 && <label className="team">The lead may start agents
             <select value={now.team_size || ""} disabled={!can} onChange={(e) => source.team(path, Number(e.target.value) || null).then((heard) => { setSaid(heard.outcome === "sent" ? "" : heard.words); return read(); })}>

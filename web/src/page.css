@@ -581,6 +581,27 @@ button.thing-of:hover b,button.thing-of:hover .path{color:var(--copper)}
 .phone a.btn{display:inline-flex;align-items:center;text-decoration:none}
 .phone .line{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s3)}
 .phone code,.phone .path{font:var(--t-sm)/var(--lh-md) var(--mono);overflow-wrap:anywhere}
+.bots .top-line{justify-content:space-between}
+.bots .top-line h1{margin:0}
+.bots .stands{display:flex;align-items:center;gap:var(--s2);margin:var(--s2) 0 var(--s4)}
+.bots .stands .node{margin:0}
+.bots .kinds{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:var(--s2);margin-top:var(--s3)}
+.bots .kinds label{display:grid;grid-template-columns:20px 1fr;align-items:center;align-content:start;gap:0 var(--s2);max-width:none;margin:0;padding:var(--s3);border-radius:var(--r-md);background:var(--surface-2);color:var(--text)}
+.bots .kinds label:hover{background:var(--hover)}
+.bots .kinds label.on{background:var(--sel);box-shadow:inset 0 0 0 1.5px var(--copper)}
+.bots .kinds label:focus-within{outline:2px solid var(--focus);outline-offset:2px}
+.bots .kinds input{position:absolute;opacity:0;min-height:0}
+.bots .kinds .quiet{grid-column:2}
+.bots .given{margin-top:var(--s3)}
+.bots .given .line{margin:0;justify-content:space-between;flex-wrap:nowrap}
+.bots .words{white-space:pre-wrap;overflow-wrap:anywhere}
+.bots li>.words{padding:var(--s3);border-radius:var(--r-md);background:var(--surface-2)}
+.bots textarea{width:100%;padding:var(--s3);border-radius:var(--r-md);background:var(--deep);color:var(--text);box-shadow:inset 0 0 0 1px var(--line2);resize:vertical}
+.bots .wake{margin:0 0 var(--s4);padding:var(--s4);border-radius:var(--r-md);background:var(--surface-2)}
+.bots .wake p{margin:0}
+.bots section{padding:0;background:none}
+.bots ul{margin:var(--s2) 0 0;padding:0;list-style:none}
+.bots li form{margin-top:var(--s3)}
 .phone section{margin-top:var(--s4);padding:var(--s4);border-radius:var(--r-md);background:var(--surface-2)}
 .scan{margin-top:var(--s3);display:flex;flex-wrap:wrap;align-items:center;gap:var(--s5)}
 .scan>div{flex:1;min-width:240px}

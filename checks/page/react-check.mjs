@@ -1360,6 +1360,53 @@ const checks = {
     await p.context().close();
     return [got.covers && got.named && got.both && /theirs\.md in the project already/.test(got.no) && got.files === "tides,mine" && got.told && got.kept && got.goal === "A handbook for a small boat." && got.fits && got.fromPlan && !!got.back, JSON.stringify(got)];
   },
+  // A bot joins a project in three steps, each ticked by itself. It is given a job here and by the lead, hands them in
+  // through its own connector, and has its row in the list. Without a connector its answer is pasted.
+  async bots() {
+    const p = await open(), got = {}; p.setDefaultTimeout(8000); await ready(p); await row(p, "planner").click();
+    const kept = () => JSON.parse(readFileSync(at("state", "bots.json"), "utf8")).bots, bar = p.locator('.rail section[aria-label="tide-table-2"]');
+    const join = async (kind, name) => {
+      await bar.locator("h2 .plus").click(); await p.getByRole("button", { name: /A bot you have/ }).click();
+      await p.getByRole("radio", { name: new RegExp(kind) }).check({ force: true }); await p.getByLabel(/^Its name here|^Name the agent/).fill(name);
+    };
+    await join("Grok Bot", "Scout"); await settled(p); await shot(p, "bot-new"); await p.getByRole("button", { name: "Add it" }).click();
+    const now = () => p.locator('.bots li[aria-current="step"] h2').innerText().then((t) => t.replace(/^\d+\s*/, ""));
+    const fields = p.locator(".given code"); await fields.first().waitFor(); got.step = await now(); await settled(p); await shot(p, "bot-connect");
+    const [name, command, args] = await fields.allInnerTexts(); got.name = name;
+    // The command as the page gives it, run as the Grok app would.
+    const mcp = (id, method, params) => JSON.stringify({ jsonrpc: "2.0", id, method, params }) + "\n", words = args.match(/"[^"]*"|\S+/g).map((w) => w.replace(/^"|"$/g, ""));
+    const bot = spawn(command, words, { env, stdio: ["pipe", "pipe", "ignore"] }); let out = "", n = 0;
+    bot.stdout.on("data", (d) => { out += d; });
+    const work = async (what = {}) => { const id = ++n; bot.stdin.write(mcp(id, "tools/call", { name: "work", arguments: what })); let said = ""; await until(() => { const l = out.split("\n").find((x) => x.includes(`"id":${id},`) || x.includes(`"id":${id}}`)); said = l ? JSON.parse(l).result.content[0].text : ""; return said; }); return said; };
+    bot.stdin.write(mcp(0, "initialize", { protocolVersion: "2025-06-18" }));
+    got.hello = await until(async () => await now().catch(() => "") === "Say the first words"); await settled(p); await shot(p, "bot-first-words");
+    const link = await p.getByRole("link", { name: "Open Grok with these words" }).getAttribute("href"); got.link = link.startsWith("grokbot://app/v1/prompt?text=") && decodeURIComponent(link.split("text=")[1]).length <= 1000;
+    const first = work(), box = p.getByLabel("A job for Scout"); await box.waitFor();
+    got.listening = await until(async () => await p.locator(".stands").getAttribute("data-stand") === "listening"); await settled(p); await shot(p, "bot-listening");
+    await box.fill("Find three quiet beaches."); await p.getByRole("button", { name: "Give it", exact: true }).click(); got.job = (await first).includes("Find three quiet beaches.");
+    got.has = await until(async () => await p.locator(".stands").getAttribute("data-stand") === "has-job");
+    // The lead's step, on the plan, done when the bot hands it in.
+    const tool = await tools("claude"), here = p.locator('.plan section[aria-label="tide-table-2"]'), step = here.locator(".step", { hasText: "Ask about the ferry" });
+    const next = work({ result: "Sand, Pebble and Cove." }); await p.getByText("Handed in", { exact: true }).waitFor();
+    await p.getByRole("button", { name: "Done", exact: true }).click(); got.laid = await tool("lay_out_steps", { title: "Ferry", steps: ["Ask about the ferry", "Write it down"] }); got.told = await tool("propose_hand_off", { to: "Scout", words: "When does the ferry go?", step: 1, job: +/as job (\d+)/.exec(got.laid)[1] });
+    got.next = (await next).includes("When does the ferry go?"); got.lit = await until(async () => await step.getAttribute("data-step") === "work"); await settled(p); await shot(p, "bot-works");
+    const last = work({ result: "Every hour." }); got.done = await until(async () => await step.getAttribute("data-step") === "done"); got.read = (await tool("read_plan", {})).includes("Every hour.");
+    got.row = await bar.locator('[data-bot="Scout"]').getAttribute("aria-label"); bot.kill(); await last;
+    got.away = await until(async () => /Away/.test(await bar.locator('[data-bot="Scout"]').getAttribute("aria-label"))); await settled(p); await shot(p, "bot-away");
+    // One that takes no connector.
+    await join("Another bot", "Carrier"); await p.getByRole("button", { name: "Add it" }).click(); await p.getByRole("button", { name: "It takes no connector" }).click();
+    await p.getByLabel("A job for Carrier").fill("Name a colour."); await p.getByRole("button", { name: "Give it", exact: true }).click(); await p.getByRole("button", { name: "Copy the job" }).click();
+    await p.getByLabel("What Carrier answered").fill("Teal."); await settled(p); await shot(p, "bot-by-hand"); await p.getByRole("button", { name: "Hand it in" }).click();
+    got.pasted = await until(() => kept().some((b) => b.name === "Carrier" && b.reports.some((r) => r.words === "Teal." && r.pasted)));
+    // The same on a phone: its row, its page, and a new one, with nothing too small to press or wider than the screen.
+    const s = await openOn("iPhone 13"), look = async (name) => { await settled(s); await shot(s, name); got.small += await thumbs(s) + await wide(s); }; got.small = ""; s.setDefaultTimeout(8000);
+    await s.locator(".tabs button", { hasText: "Agents" }).click(); await s.locator('[data-bot="Scout"]').waitFor(); await look("small-bots"); await s.locator('[data-bot="Scout"]').click(); await s.getByLabel("A job for Scout").waitFor(); await look("small-bot");
+    await s.getByRole("button", { name: "Done", exact: true }).click(); await s.locator(".tabs button", { hasText: "Agents" }).click(); await s.click('[aria-label="Add an agent to tide-table-2"]'); await s.getByRole("button", { name: /A bot you have/ }).click();
+    await s.getByRole("radio", { name: /Grok Bot/ }).check({ force: true }); await s.getByLabel("Its name here").fill("Pocket"); await look("small-bot-new"); await s.getByRole("button", { name: "Add it" }).click(); await s.locator(".given code").first().waitFor(); await look("small-bot-connect"); await s.context().close(); got.fits = !got.small || got.small; delete got.small;
+    for (const one of ["Pocket", "Carrier", "Scout"]) { await bar.locator(`[data-bot="${one}"]`).click(); await p.getByRole("button", { name: "Remove " + one }).click(); await p.getByRole("button", { name: /^Remove it/ }).click(); await bar.locator(`[data-bot="${one}"]`).waitFor({ state: "detached" }); }
+    got.gone = kept().length === 0; await p.context().close();
+    return [got.step === "Add Lillignode to it" && got.name === "Lillignode" && got.row === "Scout, a bot: Listening" && got.fits === true && Object.entries(got).every(([, v]) => v), JSON.stringify(got)];
+  },
   // A saved setup lends its agents to a new project, or starts as saved, its command lines shown first. Where new
   // projects go is changed here, and a refusal says why and keeps what was typed.
   async saved() {
