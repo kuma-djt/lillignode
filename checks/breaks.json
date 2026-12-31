@@ -946,5 +946,13 @@
     "with": "",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib spending_sending_publishing_and_deleting_are_asked_each_time"
+  },
+  {
+    "proves": "a rule answers while as many cards as may wait are waiting",
+    "file": "src/handoff.rs",
+    "find": "let waits = card.state.open();",
+    "with": "let waits = true;",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_rule_from_one_answer_decides_the_same_question_for_another_maker"
   }
 ]

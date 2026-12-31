@@ -9975,6 +9975,14 @@ mod crew_tests {
         assert_eq!((last(&e).state, offered(&e, &last(&e).id)), (crate::handoff::CardState::Dismissed, None));
         let rules = || crate::projects::rules(Some(&root), &work).rules;
         assert_eq!((rules()[0].used, rules()[0].uses[0].by.as_str()), (1, "codex (work)"));
+        // As many cards as may wait are waiting already: a rule still answers.
+        for n in 0..crate::handoff::MOST_FOR_YOU {
+            calls(&mut e, &root, "claude (work)", "raise_card", ask(&format!("Which size for page {n}?")));
+        }
+        let full = calls(&mut e, &root, "codex (work)", "raise_card", ask("Which font?"));
+        assert!(full.contains("already waiting"), "{full}");
+        let said = calls(&mut e, &root, "codex (work)", "raise_card", ask("Which colour?"));
+        assert!(said.starts_with("The person's rule 1 answers this: Blue."), "{said}");
         let plan = calls(&mut e, &root, "codex (work)", "read_plan", serde_json::json!({}));
         assert!(plan.starts_with("Rules the person set"), "{plan}");
         // One it went by without asking is noted with the work.
@@ -9982,7 +9990,7 @@ mod crew_tests {
             "finished": { "waits": false, "rules": [1] } });
         calls(&mut e, &root, "codex (work)", "raise_card", done);
         look(&mut e);
-        assert_eq!((rules()[0].used, rules()[0].uses[1].on.as_deref()), (2, Some("Result: The header")));
+        assert_eq!((rules()[0].used, rules()[0].uses[2].on.as_deref()), (3, Some("Result: The header")));
         // One started later is given it.
         let start = |e: &mut Engine<Fake>| {
             e.ws.start_new("codex", Vec::new(), AgentKind::Codex, work.clone()).unwrap();
