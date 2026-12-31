@@ -1,7 +1,7 @@
 // What Pi and OpenCode are made to ask about: the add-ons Lillignode starts
 // each of them with (src/risk.js, then src/pi-add-on.js or
 // src/opencode-add-on.js), given commands and answers. No agent, no build and
-// no browser: `node checks/add-ons.mjs`.
+// no browser: `node checks/add-ons.mjs`. The mod a new one starts as is tried here too.
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -123,6 +123,18 @@ is("OpenCode: figures again", (await file()).tokens.input, 2);
 end();
 rmSync(kept, { recursive: true });
 
+// The mod every new one starts as counts one agent and more in their own words.
+const counted = (...states) => {
+  let tell;
+  const said = [], el = (tag, more, inside) => typeof inside === "string" && said.push(inside);
+  const page = { getElementById: () => ({ replaceChildren() {} }) };
+  new Function("lillignode", "document", source("mod-first.js"))({ on: (f) => (tell = f), el }, page);
+  tell({ agents: states.map((state) => ({ state })) });
+  return said;
+};
+is("one that needs you", counted("need"), ["1 agent", "1 needs you"]);
+is("two that need you", counted("need", "need", "done"), ["3 agents", "2 need you", "1 done"]);
+
 const count = Object.values(ASKED).flat().length + NOT_ASKED.length;
-console.log(wrong ? `${wrong} wrong` : `${count} commands and 17 answers, 0 wrong`);
+console.log(wrong ? `${wrong} wrong` : `${count} commands and 19 answers, 0 wrong`);
 process.exit(wrong ? 1 : 0);

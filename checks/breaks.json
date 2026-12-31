@@ -1322,5 +1322,13 @@
     "with": "[\"deploy something\", /\\b(none|",
     "build": "node --check src/risk.js",
     "run": "node checks/add-ons.mjs"
+  },
+  {
+    "proves": "a new mod says of one agent that it needs you",
+    "file": "src/mod-first.js",
+    "find": "count(state) === 1 ? \"needs you\"",
+    "with": "count(state) === 0 ? \"needs you\"",
+    "build": "node --check src/mod-first.js",
+    "run": "node checks/add-ons.mjs"
   }
 ]
