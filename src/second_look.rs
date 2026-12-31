@@ -171,8 +171,25 @@ pub fn due(job: &Job) -> bool {
         && matches!(far(job), Far::ToCome | Far::Nobody)
 }
 
-/// Who did a step: those it was handed to, or else the one that leads the job.
+/// Whether a step is one a look added.
+pub fn is_fix(step: &Step) -> bool {
+    step.words.starts_with(FIX)
+}
+
+/// Calls off a look that nobody has answered, with what the last one found
+/// that is not put right yet. Whom it was asked of.
+pub fn call_off(job: &mut Job) -> Option<String> {
+    job.steps.iter_mut().filter(|s| is_fix(s) && s.state == StepState::Open).for_each(Step::drop_unfinished);
+    let rounds = &mut job.look.as_mut()?.rounds;
+    rounds.pop_if(|r| r.found.is_none()).map(|r| r.by)
+}
+
+/// Who did a step: as it was noted when it was done, or else those it was
+/// handed to, or the one that leads the job.
 fn did<'a>(job: &'a Job, step: &'a Step) -> Vec<&'a str> {
+    if !step.did.is_empty() {
+        return step.did.iter().map(String::as_str).collect();
+    }
     let handed: Vec<&str> = step.handed.iter().map(|h| h.to.as_str()).collect();
     match step.pick.as_ref().filter(|p| p.agent.is_none()) {
         // The person did it with a tool of their own.
@@ -216,6 +233,16 @@ pub fn asks(goal: Option<&str>, job: &Job, results: &[String]) -> String {
                 " Check only whether this was put right, and that putting it right broke nothing: {}.",
                 faults.join("; ")
             ));
+            // What was done since for another reason has not been looked at.
+            let seen = &last.map(|r| r.steps.as_slice()).unwrap_or_default();
+            let new: Vec<&str> = done(job)
+                .into_iter()
+                .filter(|s| !is_fix(s) && !seen.contains(&s.words))
+                .map(|s| s.words.as_str())
+                .collect();
+            if !new.is_empty() {
+                words.push_str(&format!(" And look at what was done since: {}.", new.join("; ")));
+            }
         }
         None => {
             let steps: Vec<&str> = done(job).iter().map(|s| s.words.as_str()).collect();
@@ -322,8 +349,9 @@ pub fn line(job: &Job) -> Option<String> {
     let by = look.rounds.last().map_or("", |r| name(&r.by));
     Some(match far(job) {
         Far::Off => return None,
+        Far::ToCome if due(job) => "waits for an agent to be free".into(),
         Far::ToCome => "to come, once the steps are done".into(),
-        Far::Nobody => "nobody here can do it: each did some of the work".into(),
+        Far::Nobody => "nobody here can be asked: each did some of the work, or cannot answer".into(),
         Far::With => format!("{by} is looking"),
         Far::Fixing => format!("{by} found something, which is being put right"),
         Far::Yours => format!("{by} found it wrong again; the person says what happens next"),
@@ -445,6 +473,28 @@ mod tests {
         assert!(!due(&j), "no third look by itself");
         let look = j.look.clone().unwrap();
         assert!(told(&j, "codex (shop)", look.rounds[1].found.as_ref().unwrap()).contains("Stop changing it"));
+    }
+
+    #[test]
+    fn a_step_added_after_a_fault_is_named_in_the_next_look() {
+        let mut j = job(&[("Find it", ""), ("Fix it", ""), ("Test it", ""), ("Tell them", "")]);
+        answered(&mut j, json!([{ "what": "The price is 5, not 4", "shown": "price.txt says 5" }]));
+        j.steps[4].state = StepState::Done;
+        j.steps.push(Step { words: "Print the list".into(), state: StepState::Done, ..Step::default() });
+        let words = asks(None, &j, &[]);
+        assert!(words.contains("done since: Print the list."), "{words}");
+    }
+
+    #[test]
+    fn a_full_list_sent_again_keeps_the_step_that_puts_a_fault_right() {
+        let words: Vec<String> = (1..=12).map(|n| format!("Step {n}")).collect();
+        let mut j = job(&[]);
+        j.list("claude (shop)", words.clone());
+        j.steps.iter_mut().for_each(|s| s.state = StepState::Done);
+        answered(&mut j, json!([{ "what": "The price is 5, not 4", "shown": "price.txt says 5" }]));
+        j.list("claude (shop)", words);
+        let fix = j.steps.iter().find(|s| is_fix(s)).unwrap();
+        assert_eq!((fix.state, fix.number, far(&j)), (StepState::Open, Some(13), Far::Fixing));
     }
 
     #[test]

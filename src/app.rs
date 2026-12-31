@@ -1203,11 +1203,15 @@ impl<B: AgentBackend> App<B> {
             "job-close" => self.engine.close_job(handed.to.trim(), &handed.id),
             "pick" => {
                 let agent = Some(handed.words.trim()).filter(|a| !a.is_empty());
-                self.engine.pick_step(handed.to.trim(), &handed.id, handed.choice, agent)
+                let step = (handed.choice, handed.check.as_str());
+                self.engine.pick_step(handed.to.trim(), &handed.id, step, agent)
             }
-            "pick-rule" => self.engine.pick_as_rule(handed.to.trim(), &handed.id, handed.choice),
+            "pick-rule" => {
+                self.engine.pick_as_rule(handed.to.trim(), &handed.id, (handed.choice, handed.check.as_str()))
+            }
             "pick-answer" => {
-                self.engine.step_answer(handed.to.trim(), &handed.id, handed.choice, &handed.words)
+                let step = (handed.choice, handed.check.as_str());
+                self.engine.step_answer(handed.to.trim(), &handed.id, step, &handed.words)
             }
             "look-on" | "look-off" | "look-more" => {
                 self.engine.look_at_job(handed.to.trim(), &handed.id, &handed.action)

@@ -122,7 +122,7 @@ export function progress({ agents, handoffs, plans = [], crew_talk: talk }) {
     // And a draft the project changed under, or one left behind once every step is done.
     due.push(...shown.filter((p) => p.state === "open").flatMap((p) => (p.drafts || []).filter((d) => d.state === "stopped" || (d.state === "open" && isDone(p))).map((draft) => ({ id: `${key}:${p.job}:draft ${draft.draft}`, job: p, draft, folder: here.length ? here[0].folder_shown : key, at: p.at }))));
     return {
-      due, unchecked: shown.reduce((n, p) => n + (p.lines || []).filter((l) => !l.holds).length + (p.look && !["off", "passed"].includes(p.look.far) ? 1 : 0) + (p.drafts || []).length, 0),
+      due, unchecked: shown.reduce((n, p) => n + (p.lines || []).filter((l) => !l.holds).length + (p.look && p.state === "open" && !["off", "passed"].includes(p.look.far) ? 1 : 0) + (p.drafts || []).length, 0),
       over: jobs.filter((p) => !shown.includes(p)).reverse(),
       key, name: here.length ? here[0].folder : "Sender not known", goal: goal ? goal.words : null, steps: now,
       done: now.filter((s) => s.state === "done").length, of: now.filter((s) => s.state !== "dropped").length,
@@ -141,7 +141,7 @@ export const allWaiting = (agents, plan) => {
 };
 export const needing = (plan) => plan.flatMap((p) => p.steps).filter((s) => s.state === "need").length + plan.flatMap((p) => p.due).length;
 // What is done to a step on the plan: who does it, that kept as a rule, or the answer of the user's own tool.
-export const toStep = (s, action, words) => ({ action, to: s.folder, id: String(s.job.job), choice: s.nth, ...(words && { words }) });
+export const toStep = (s, action, words) => ({ action, to: s.folder, id: String(s.job.job), choice: s.nth, check: s.words, ...(words && { words }) });
 // What is done about a job's second look: "look-on", "look-off" or "look-more".
 export const lookAt = ({ job, folder }, action) => ({ action, to: folder, id: String(job.job) });
 // What the user says of a draft: "draft-in", "draft-use", "draft-both" or "draft-drop".
