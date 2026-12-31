@@ -120,7 +120,7 @@ export function progress({ agents, handoffs, plans = [], crew_talk: talk }) {
     // So does a job a second look keeps finding wrong, or one nobody else here can look at.
     due.push(...shown.filter((p) => p.look && (p.look.far === "yours" || p.look.far === "nobody") && p.state === "open").map((p) => ({ id: `${key}:${p.job}:look`, job: p, look: p.look, folder: here.length ? here[0].folder_shown : key, at: p.at })));
     return {
-      due, unchecked: shown.reduce((n, p) => n + (p.lines || []).filter((l) => !l.holds).length + (p.look && !["off", "passed"].includes(p.look.far) ? 1 : 0), 0),
+      due, unchecked: shown.reduce((n, p) => n + (p.lines || []).filter((l) => !l.holds).length + (p.look && p.state === "open" && !["off", "passed"].includes(p.look.far) ? 1 : 0), 0),
       over: jobs.filter((p) => !shown.includes(p)).reverse(),
       key, name: here.length ? here[0].folder : "Sender not known", goal: goal ? goal.words : null, steps: now,
       done: now.filter((s) => s.state === "done").length, of: now.filter((s) => s.state !== "dropped").length,
@@ -139,7 +139,7 @@ export const allWaiting = (agents, plan) => {
 };
 export const needing = (plan) => plan.flatMap((p) => p.steps).filter((s) => s.state === "need").length + plan.flatMap((p) => p.due).length;
 // What is done to a step on the plan: who does it, that kept as a rule, or the answer of the user's own tool.
-export const toStep = (s, action, words) => ({ action, to: s.folder, id: String(s.job.job), choice: s.nth, ...(words && { words }) });
+export const toStep = (s, action, words) => ({ action, to: s.folder, id: String(s.job.job), choice: s.nth, check: s.words, ...(words && { words }) });
 // What is done about a job's second look: "look-on", "look-off" or "look-more".
 export const lookAt = ({ job, folder }, action) => ({ action, to: folder, id: String(job.job) });
 // What a press on a job's line says of it: that it holds, or no longer does.

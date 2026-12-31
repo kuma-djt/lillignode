@@ -1250,7 +1250,7 @@ const checks = {
     got.again = await ask(); got.cards = await card.count();
     await p.click('.rail [aria-label="Open tide-table-2"]'); const list = p.locator('section[aria-label="Rules"] li'); await list.first().waitFor(); got.rule = (await list.first().innerText()).replace(/\s+/g, " "); await list.first().locator("summary").click(); got.where = await list.first().locator("details").innerText(); await settled(p); await shot(p, "rules");
     await list.first().getByRole("button", { name: "Remove this rule" }).click(); await until(async () => await p.locator('section[aria-label="Rules"]').count() === 0); got.after = await ask(); await p.context().close();
-    return [/rule \d+ answers this: Low water/.test(got.again) && !got.cards && /High water or low water first\? Low water Used once/.test(got.rule) && /^Used once\s+claude/.test(got.where) && !/rule/.test(got.after), JSON.stringify(got)];
+    return [/rule \d+ answers this: Low water/.test(got.again) && !got.cards && /High water or low water first\? Low water In each row. Used once/.test(got.rule) && /^Used once\s+claude/.test(got.where) && !/rule/.test(got.after), JSON.stringify(got)];
   },
   // From a project's tile an agent is added to it, under its lead when asked. The words wait in its message box:
   // they are not sent.

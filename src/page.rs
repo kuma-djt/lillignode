@@ -2328,7 +2328,7 @@ fn take_project(
                 "care": kept.map(|k| k.care).unwrap_or_default().slug(),
                 "team_sizes": can_start.then(|| crate::projects::TEAM_SIZES.collect::<Vec<_>>()),
                 "rules": kept.into_iter().flat_map(|k| &k.rules.rules).map(|r| json!({
-                    "rule": r.number, "question": r.question, "answer": r.answer, "at": r.at, "used": r.used,
+                    "rule": r.number, "question": r.question, "about": r.about, "answer": r.answer, "at": r.at, "used": r.used,
                     "idle": r.idle(millis(SystemTime::now())),
                     "uses": r.uses.iter().rev().map(|u| json!({ "by": u.by, "at": u.at, "on": u.on })).collect::<Vec<_>>(),
                 })).collect::<Vec<_>>(),
