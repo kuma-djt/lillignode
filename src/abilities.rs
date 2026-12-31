@@ -406,6 +406,31 @@ pub const KIMI_CODE: Kind = Kind {
     banner: false,
 };
 
+pub const MUSE_CODE: Kind = Kind {
+    name: "Muse Code",
+    saved_as: None,
+    command: "muse",
+    shape: "spark",
+    vendor: Some("Meta"),
+    logs_turns: false,
+    questions: false,
+    model_at_start: Some("--model"),
+    model_names: &[],
+    model_live: Some("/model"),
+    // `muse resume` goes on with one, but which one a seat was on is not read yet.
+    resume: Resume::Never,
+    windows: None,
+    model_runs: None,
+    tokens: None,
+    per_use: &[],
+    home: None,
+    inventory: &[],
+    skill_mark: None,
+    settles_before_enter: false,
+    login: Some("/login"),
+    banner: false,
+};
+
 /// Any program Lillignode has no row for: nothing offered.
 pub const PROGRAM: Kind = Kind {
     name: "program",
@@ -432,8 +457,18 @@ pub const PROGRAM: Kind = Kind {
 };
 
 /// Every kind Lillignode has a row for.
-pub const KINDS: &[Kind] =
-    &[CLAUDE_CODE, CODEX, GROK_BUILD, PI, ANTIGRAVITY, OPENCODE, COPILOT_CLI, QWEN_CODE, KIMI_CODE];
+pub const KINDS: &[Kind] = &[
+    CLAUDE_CODE,
+    CODEX,
+    GROK_BUILD,
+    PI,
+    ANTIGRAVITY,
+    OPENCODE,
+    COPILOT_CLI,
+    QWEN_CODE,
+    KIMI_CODE,
+    MUSE_CODE,
+];
 
 /// A kind of thing a program has none of its own of, and why: drawn as
 /// that, never as a gap in what Lillignode reads.
@@ -790,7 +825,9 @@ pub mod tests {
         let marks = include_str!("../TRADEMARKS.md");
         for kind in KINDS {
             assert!(signs.contains(&format!("\n    {}: '<svg ", kind.shape)), "{}", kind.name);
-            assert!(marks.contains(&format!("\n| {} | ", kind.name)), "{}", kind.name);
+            // One drawn with the plain shape shows no maker's mark.
+            let plain = kind.shape == PROGRAM.shape;
+            assert!(plain || marks.contains(&format!("\n| {} | ", kind.name)), "{}", kind.name);
         }
         assert!(signs.contains("\n    spark: '<svg "), "any other program's");
     }

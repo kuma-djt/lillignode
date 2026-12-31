@@ -1,6 +1,7 @@
 import { useDraggable, useDroppable } from "@dnd-kit/core";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Adder } from "./Adder.jsx";
+import { shapeOf, signOf } from "./bots.js";
 import { idOf, projectId } from "./layout.js";
 import { crews, Drawn, isHelper, MARK, Node, progOf, stateOf, WORD, wordsOf } from "./signs.jsx";
 
@@ -30,6 +31,17 @@ const Row = memo(({ agent, waits, helper, on, seen, choose, tip, add, source, se
   );
 });
 
+// A bot of the project, after its agents. It has a place of its own and no pane, so it is not dragged.
+const BotRow = memo(({ bot, on, open, tip }) => {
+  const state = signOf(bot), words = bot.words, show = (e) => tip(e.currentTarget, bot.name, words);
+  return (
+    <div className="one"><button type="button" className={"row" + (on ? " on" : "") + (bot.under ? " helper" : "")} aria-current={on || undefined} data-bot={bot.name} aria-label={bot.name + ", a bot: " + words} onClick={() => { tip(null); open(bot.id); }} onPointerEnter={show} onPointerLeave={() => tip(null)} onFocus={show} onBlur={() => tip(null)}>
+      <Node state={state} shape={shapeOf(bot.kind)} small={!!bot.under} />
+      <span className="names"><span className="name">{bot.name}</span><span className={"doing " + state}>{words}</span></span>
+    </button></div>
+  );
+});
+
 // A button under the agents: a sign and its word, and what it is for said beside it when pointed at.
 function Press({ word, label = word, says, on = false, pressed, opened, press, tip, children }) {
   const show = (e) => tip(e.currentTarget, says);
@@ -42,14 +54,14 @@ function Press({ word, label = word, says, on = false, pressed, opened, press, t
 
 // One project's agents, under its name. The name opens the project, and dragged it moves the whole project in the
 // list. The plus adds an agent to it.
-function Project({ project: p, still, taken, on, open, add, source, setUp, children }) {
+function Project({ project: p, still, taken, on, open, add, newBot, source, setUp, children }) {
   const id = projectId(p.path), at = useDroppable({ id }), { setNodeRef, listeners, attributes } = useDraggable({ id, disabled: still });
   // Enter opens it, so Space alone picks it up.
   const keys = still ? {} : { ...listeners, ...attributes, onKeyDown: (e) => { if (e.key !== "Enter" || taken) listeners.onKeyDown(e); } };
   return (
     <section ref={at.setNodeRef} data-path={p.path} aria-label={p.name} className={taken ? "taken" : ""}>
       <h2><button type="button" className={"hold" + (still ? " still" : "") + (on ? " on" : "")} ref={setNodeRef} {...keys} aria-label={"Open " + p.name} title={p.path + (still ? "" : "\nDrag to move it")} onClick={() => open(p.path)}><span className="names">{p.name}</span></button>
-        <Adder project={p.name} agents={p.all} add={(...what) => add(p.path, ...what)} source={source} setUp={setUp} /></h2>
+        <Adder project={p.name} agents={p.all} add={(...what) => add(p.path, ...what)} source={source} setUp={setUp} newBot={newBot && (() => newBot(p.path))} /></h2>
       {children}
     </section>
   );
@@ -89,7 +101,7 @@ function Which({ projects, hidden, hide, needs, folded, fresh }) {
 
 // The agents, on the left side or as tabs along the top. Folded or not, on the side each node stands in the
 // same place: only the names come and go.
-export const Rail = memo(({ source, agents, hidden, hide, taken, cards, layer, goHome, fresh, setUp, settings, openMods, openProject, add, locked, lock, front, shown, choose, folded, fold, top, plan, planned, waits }) => {
+export const Rail = memo(({ source, agents, bots, openBot, newBot, hidden, hide, taken, cards, layer, goHome, fresh, setUp, settings, openMods, openProject, add, locked, lock, front, shown, choose, folded, fold, top, plan, planned, waits }) => {
   const projects = useMemo(() => crews(agents), [agents]);
   const [said, setSaid] = useState(null);
   const tip = useCallback((el, name, words) => {
@@ -109,8 +121,9 @@ export const Rail = memo(({ source, agents, hidden, hide, taken, cards, layer, g
       </div>
       <div className="list" onScroll={() => setSaid(null)} onWheel={(e) => { if (top) e.currentTarget.scrollLeft += e.deltaY; }}>
         {listed.map((p) => (
-          <Project key={p.path} project={p} still={locked || listed.length < 2} taken={p.path === taken} on={!!layer && layer.project === p.path} open={openProject} add={add} source={source} setUp={setUp}>
+          <Project key={p.path} project={p} still={locked || listed.length < 2} taken={p.path === taken} on={!!layer && layer.project === p.path} open={openProject} add={add} newBot={newBot} source={source} setUp={setUp}>
             {p.rows.map((a) => <Row key={a.key} agent={a} add={add} source={source} setUp={setUp} waits={cards[a.key] ? cards[a.key].length : 0} helper={isHelper(a, p.all)} on={idOf(a) === front} seen={seen.includes(String(a.key))} choose={choose} tip={tip} />)}
+            {bots.filter((b) => b.folder_path === p.path).map((b) => <BotRow key={b.id} bot={b} on={!!layer && layer.bot === b.id} open={openBot} tip={tip} />)}
           </Project>
         ))}
         {!projects.length && <button type="button" className="unlock" aria-label="Start a project" onClick={fresh}><Icon><path d="M8 3.500v9M3.500 8h9" /></Icon><span className="names">New project</span></button>}

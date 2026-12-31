@@ -154,11 +154,39 @@ pub struct StateCopy {
     pub background: Option<crate::background::BgList>,
     /// The hand-offs, oldest first, when the settings allow them.
     pub handoffs: Option<Vec<HandoffCopy>>,
+    /// The projects' bots, while hand-offs and the connector are on.
+    pub bots: Option<Vec<BotCopy>>,
     /// The leads' step lists, one for each project that has one.
     pub plans: Vec<crate::steps::Job>,
     /// Each project's crew talk, and the bounds, when the settings turn it on.
     pub crew_talk: Option<Vec<TalkCopy>>,
     pub crew_bounds: Option<crate::crew_talk::Bounds>,
+}
+
+/// A bot of a project, as it stands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BotCopy {
+    pub bot: crate::bots::Bot,
+    pub label: String,
+    /// Its project's folder, as sentences show it.
+    pub folder_shown: String,
+    pub stand: crate::bots::Stand,
+    /// Lillignode starts it, so there is nothing for the person to connect.
+    pub starts: bool,
+    /// Why Lillignode cannot run it, where it is to.
+    pub trouble: Option<String>,
+}
+
+impl BotCopy {
+    /// How it stands, in a word or two. What stops it says more than that it
+    /// is away, and so does that nobody has connected it yet.
+    pub fn words(&self) -> &'static str {
+        match () {
+            () if self.trouble.is_some() => "Did not start",
+            () if !self.starts && self.bot.seen.is_none() => "Not set up",
+            () => self.stand.words(),
+        }
+    }
 }
 
 /// One project's crew talk, as the page shows it.
@@ -203,6 +231,8 @@ pub struct HandoffCopy {
     /// For a finished record that names a place: whether Open can open it now (a file or a
     /// folder inside the agent's folder, there now). None where it names none.
     pub openable: Option<bool>,
+    /// Whether it came through an agent's own connector, so that the agent can be told of an answer.
+    pub tied: bool,
 }
 
 impl StateCopy {
@@ -393,6 +423,7 @@ pub(crate) mod tests {
                 helper: None,
                 background: None,
                 handoffs: None,
+                bots: None,
                 plans: Vec::new(),
                 crew_talk: None,
                 crew_bounds: None,

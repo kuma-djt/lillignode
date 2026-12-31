@@ -508,6 +508,7 @@ pub(crate) mod tests {
 
     pub(crate) fn card(id: &str, state: CardState, extra: Option<Value>) -> HandoffCopy {
         HandoffCopy {
+            tied: true,
             card: Card {
                 id: id.into(),
                 from: None,

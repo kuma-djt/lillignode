@@ -15,11 +15,11 @@ The name is said "Lilli-node": the g is silent, as in gnome.
 - **Make the page your own.** Move its panes by dragging, choose a look, or have an agent make a mod while you watch. See [Mods and looks](#mods-and-looks).
 - **Use it from your phone or tablet.** Through Tailscale and a PIN, once you set it up. See [From your phone](#from-your-phone-you-set-it-up-page_phone-false-takes-the-button-away).
 - **Your setup, on one page.** What is left on each plan, each agent's model, and its skills, hooks and tool servers. See [Your setup](#your-setup-the-hub).
-- **Several agents in one window.** Claude Code, Codex, Grok Build, Pi, Antigravity, OpenCode, Copilot CLI, Qwen Code, Kimi Code or any other command-line agent. Each has its own folder and its own screen. One agent is in front and takes your typing; the sidebar lists the rest.
+- **Several agents in one window.** Claude Code, Codex, Grok Build, Pi, Antigravity, OpenCode, Copilot CLI, Qwen Code, Kimi Code, Muse Code or any other command-line agent. Each has its own folder and its own screen. One agent is in front and takes your typing; the sidebar lists the rest.
 - **Hop between them.** Press the menu key (Ctrl+Q or F12), then Tab.
 - **See what each one is doing.** The sidebar shows Starting, Working, Needs you, Done, Idle or Error, as the agent itself reports it. Claude Code and Codex CLI report; so can any other program (see [Status](#status)). When Lillignode cannot tell, it says Unknown. It never guesses at a status itself; a helper you name may offer a guess, shown as one (see [A helper's guess](#a-helpers-guess-off-unless-you-name-one)).
 - **Two side by side, when you want.** Menu key, then `v`: the agent in front on the left, the next one beside it, each half the width. `v` again goes back to one. See [Two side by side](#two-side-by-side).
-- **Come back to where you were.** Quit and start again: the same agents reopen in the same folders, and each of those nine continues its conversation where Lillignode can tell which it was. Any other agent is started again and begins a new one; Lillignode says which.
+- **Come back to where you were.** Quit and start again: the same agents reopen in the same folders, and each of those but Muse Code continues its conversation where Lillignode can tell which it was. Any other agent is started again and begins a new one; Lillignode says which.
 - **Read back what scrolled away.** The last 5,000 lines per agent, with Shift+PgUp.
 - **Paste safely.** A multi-line paste reaches the agent as one paste, never as a string of Enter presses. Control characters are left out, and you are told when they were (in Windows Terminal the terminal removes them first, so you are not told: see Known limits). Where a paste has to be sent as typed keys, its tabs are sent as spaces.
 - **Saved teams.** Save the agents open now under a name and start them again by it (menu key, then `t`), or from the page, which calls them setups.
@@ -100,7 +100,7 @@ To use Lillignode as a terminal program only, as in 0.3, put `{ "page": false }`
 
 ## New to coding agents: the guided setup
 
-On the first screen (or the menu key, then `g`), **g** opens a guided setup for Claude Code, Codex, Grok Build, Pi, Antigravity, OpenCode, Copilot CLI, Qwen Code or Kimi Code (`1` to `9`): what to type to install it, where to sign in, and a check Lillignode runs itself (`c`), which looks for the program and asks its own version and, where it can say, whether it is signed in (`claude auth status`, `codex login status`). `n` then starts it. You sign in inside the agent's own program, on your own plan or key; Lillignode never asks for, keeps or sees a key or password. After installing, open a new terminal: one opened before the install does not see the new program.
+On the first screen (or the menu key, then `g`), **g** opens a guided setup for Claude Code, Codex, Grok Build, Pi, Antigravity, OpenCode, Copilot CLI, Qwen Code, Kimi Code or Muse Code (`1` to `9`, then `0`): what to type to install it, where to sign in, and a check Lillignode runs itself (`c`), which looks for the program and asks its own version and, where it can say, whether it is signed in (`claude auth status`, `codex login status`). `n` then starts it. You sign in inside the agent's own program, on your own plan or key; Lillignode never asks for, keeps or sees a key or password. After installing, open a new terminal: one opened before the install does not see the new program.
 
 On the page, **Set up** in the bar on the left lists the agents that are not on this computer. Each shows what the agent is, its maker's install line and a link to its instructions, and **Check again**, which looks for it again the way a new terminal would, so Lillignode need not be restarted.
 
@@ -375,6 +375,21 @@ A team is a named set of agents: each one's program, kind, options and folder. T
 - **Kept in `teams.json`** beside your workspace (`lillignode --where` says where), written whole and private. A file that cannot be read, or holds what Lillignode would not write (a folder that is not a full path, a hidden character, more than 50 teams or 20 agents a team), is said, never started from and never written over. So is one that others on this machine could change, by the same rule as `board.json`: a team is a list of commands to run.
 - **On the page** the saved teams are listed as setups on Home. Each has a Start button (on with the page; `"page_can_start": false` turns it off), on the same terms as typing and acting: under the word, from this machine, with the page's token, for this run of Lillignode. The page shows what each agent runs before you press Start; the agent in front stays in front; a start is refused while Lillignode's window is asking you something. While the page can start teams, its address is new each time Lillignode starts. "Save as a setup" on a project's page saves that project's agents. "Use its agents" on a setup brings the same crew to a new project: each agent with its options, model, instructions and the agent it helps.
 
+### Bots in a project
+
+A bot is a program that runs somewhere else and is a member of a project here: a Grok Bot, Hermes, OpenClaw, DeepSeek, or anything that takes a connector. In a project on the page, press **Add a bot**, pick it and name it. In the window, the menu key, then **b**, lists the bots, gives one a job and removes one.
+
+- **The lead can give it steps**, as it gives them to an agent, and so can you. What it hands in goes to its step in the plan and is kept on the bot's page.
+- **It has one tool, `work`,** which hands in what it did and gets its next job. It is shown the words of its own jobs. Through that tool it cannot read your files, your screens or your other projects.
+- **You allow it once.** Adding it is the yes. A job whose words ask to spend, send, publish or delete still waits for you on a card.
+- **Grok Bot** is told of Lillignode in the Grok app on this computer. The page gives you the three things to copy, goes on by itself when the bot connects, and then gives you the words to say to it.
+- **Without that app,** or with a bot that takes no connector, you copy the job over and paste the answer back.
+- **Hermes, OpenClaw and DeepSeek** are started by Lillignode, when they are installed on this computer.
+- **Duet,** in the same list, talks to a Claude Code agent. Lillignode starts that agent under the name you give, with its Remote Control on.
+- **"Away" means it is not asking for work now.** Lillignode does not see what a bot does between two calls and does not guess. Its jobs wait until it is back, and one it did not hand in is given to it again.
+
+**Checked by a scripted run** with stand-ins for Grok Bot. Not checked: a real bot in its place in a project, and the plans each bot's maker asks for.
+
 ## Settings
 
 One JSON file; `lillignode --where` says where it is.
@@ -470,7 +485,7 @@ Any program that speaks those lines can be the helper, including a small languag
 
 **Hand-offs** pass work from one agent to another: on your yes, or at once between the agents of one project while crew talk is on (see "Crew talk is held at its bounds"). They are on while the page can type; `"handoffs": false` turns them off.
 
-- **An agent proposes one by running a command**, the same for Claude Code, Codex, Grok Build, Pi, Antigravity, OpenCode, Copilot CLI, Qwen Code, Kimi Code or anything else that can run one:
+- **An agent proposes one by running a command**, the same for Claude Code, Codex, Grok Build, Pi, Antigravity, OpenCode, Copilot CLI, Qwen Code, Kimi Code, Muse Code or anything else that can run one:
   `lillignode handoff --to "Codex (api)" --from "Claude Code (web)" --text "Write the tests for parse.rs"`
   (`--text -` reads the words from standard input; `--to lead` names the lead; `lillignode crew` lists the names.) The command writes one file into `handoffs` beside the workspace and ends. It types into no agent. While hand-offs are on, every agent is started with `LILLIGNODE_EXE`, `LILLIGNODE_STATE_DIR` and Lillignode's folder first on its `PATH`, so the command is found.
 - **Inside one project it goes at once,** while crew talk is on, and the plan shows it. It waits for you as a card when its words are ones that ask, when a bound is reached, when Lillignode cannot tell which agent sent it, when it is for an agent in another project, or when you chose "Ask me first".
@@ -714,6 +729,12 @@ What to watch for:
 
 **Checked by a scripted run** of the real Kimi Code 2.11.0 on Linux with a made-up model. Not checked: a real account, a real model, Windows, macOS.
 
+## Muse Code
+
+Start Meta's Muse Code like any agent: press `n`, type `muse`, then the folder. A program whose file is named `muse` is taken for Muse Code. Sign in on its own screen, with `/login`.
+
+Lillignode knows how to install it and how it is given a model. It starts a new conversation each time, and has no crew tools yet. **Not checked** with the real program: this follows Meta's documentation.
+
 ## Known limits in 0.6
 
 These are known and not yet fixed. Please do not report them as security problems.
@@ -755,7 +776,7 @@ These are known and not yet fixed. Please do not report them as security problem
 ## Keys worth knowing
 
 - The menu key, then **j**: the next agent that needs you, coming round after the last.
-- The menu key, then **g**: the guided setup. **l**: make the agent in front the lead. **q**: quit; if agents would keep running, it asks whether to leave them or turn everything off. **Shift+Q**: turn everything off.
+- The menu key, then **g**: the guided setup. **l**: make the agent in front the lead. **b**: the projects' bots, to give one a job, read what it handed in, or remove it. **q**: quit; if agents would keep running, it asks whether to leave them or turn everything off. **Shift+Q**: turn everything off.
 
 ## What it touches on your machine
 
@@ -771,6 +792,7 @@ These are known and not yet fixed. Please do not report them as security problem
 - It keeps `teams.json` beside the workspace once you save a team; with acting on, the Board's outbox (`board-outbox.jsonl`) and what waits (`board-sent.json`), both readable by you alone.
 - A project's name, goal, instructions, team size, Light, Normal or Thorough, and rules, given on its page in the React look, are kept in `projects.json` beside the workspace. The instructions are typed to each agent Lillignode knows there when it starts a new conversation. A file you add on that page is copied into the project's folder, never over one that is there.
 - Notes that agents leave are kept in a `notes` folder beside the workspace, one plain Markdown file for each project, at most 50 notes in each. They are given to the project's agents as information, never as orders.
+- The bots of your projects, with their jobs and what they handed in, are kept in `bots.json` beside the workspace, and a bot asks for work through files in `bot-calls` there.
 - While `handoffs` is on, it reads proposals from a `handoffs` folder beside the workspace, and types the words of a card you approved, or of a hand-off crew talk passed, into the agent it names.
 - Only if you switch `keep_running` on, it starts a background Lillignode that keeps your agents running after the window closes, reached through a pipe or socket of your account alone (no network port), with a key kept in `host.json`, readable by you alone; it ends itself when no agent runs and no window is open.
 - Only if you switch `claude_background` on, it runs `claude agents --json --all` every 3 seconds and reads what it prints.

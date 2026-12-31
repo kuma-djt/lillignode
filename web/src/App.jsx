@@ -6,7 +6,7 @@ import { withNames } from "./home.js";
 import { added, agentPanes, boxes, half, held, idOf, inOrder, isAgent, isMod, isProject, keepLayout, LEAST, leaves, makeRoom, MOST, MOST_PANES, movedTo, PLAN, projectId, projectIn, put, readLayout, renamed, setShare, showIn, sideAt, SIDES, withPane, withPlan, without } from "./layout.js";
 import { LOOK, lookBy } from "./looks.js";
 import { modIn, paneOf, settle, withPart } from "./mods.js";
-import { Bars, freshHome, HOME, ModPane, MODS, Over, projectOf, SETTINGS, settingsOf, setupOf, useCards, useLook, useModWork, useNames, useOff, useStarts, useUnsent } from "./Over.jsx";
+import { Bars, botOf, freshHome, HOME, ModPane, MODS, newBotIn, Over, projectOf, SETTINGS, settingsOf, setupOf, useCards, useLook, useModWork, useNames, useOff, useStarts, useUnsent } from "./Over.jsx";
 import { Pane, Places, Tool } from "./Pane.jsx";
 import { Plan } from "./Plan.jsx";
 import { needing, progress } from "./progress.js";
@@ -248,6 +248,7 @@ function Panes({ source, touch }) {
   const setUp = useCallback((kind) => lay(setupOf(kind)), [lay]);
   const settings = useCallback((mod, guide) => lay(typeof mod === "string" ? settingsOf(mod, guide) : SETTINGS), [lay]);
   const openProject = useCallback((path) => lay(projectOf(path)), [lay]);
+  const openBot = useCallback((id) => lay(botOf(id)), [lay]), newBot = useCallback((path) => lay(newBotIn(path)), [lay]);
   const newProject = useCallback(() => lay(freshHome()), [lay]);
   const [off, turnOff] = useOff(source), cards = useCards(state, show), unsent = useUnsent(agents, told), starts = useStarts(source, show, unsent.sent);
   // The card each open pane asks about, with its agent.
@@ -427,7 +428,7 @@ function Panes({ source, touch }) {
       onDragStart={(e) => { const what = dragged(e.active.id); if (what.project) lanes.current = lanesOf(layout.top ? 0 : 1); setDrag(what); }} onDragOver={(e) => go(e.over ? e.over.id : null)}
       onDragEnd={(e) => drop(e, landing(e))} onDragCancel={(e) => drop(e, null)}>
       <div className={"app" + (layout.folded ? " folded" : "") + (layout.top ? " top" : "") + (layout.locked ? " locked" : "") + (own.id && " look-" + own.id) + (touch ? " touch" : "")}>
-        <Rail source={source} agents={drag && drag.project && to ? inOrder(agents, movedTo(agents, layout.order, drag.project, projectIn(to))) : agents} hidden={layout.hidden || NONE} hide={hide} taken={project ? drag.project : null} cards={cards} layer={layer} goHome={goHome} fresh={newProject} setUp={setUp} settings={settings} openMods={openMods} openProject={openProject} add={starts.add} locked={!!layout.locked} lock={lock} front={layer ? null : at.agent} shown={shown} choose={choose} folded={layout.folded} fold={fold} top={layout.top} plan={plan} planned={planned} waits={needing(steps)} />
+        <Rail source={source} agents={drag && drag.project && to ? inOrder(agents, movedTo(agents, layout.order, drag.project, projectIn(to))) : agents} bots={(state && state.bots && state.bots.all) || NONE} openBot={openBot} newBot={state && state.bots ? newBot : null} hidden={layout.hidden || NONE} hide={hide} taken={project ? drag.project : null} cards={cards} layer={layer} goHome={goHome} fresh={newProject} setUp={setUp} settings={settings} openMods={openMods} openProject={openProject} add={starts.add} locked={!!layout.locked} lock={lock} front={layer ? null : at.agent} shown={shown} choose={choose} folded={layout.folded} fold={fold} top={layout.top} plan={plan} planned={planned} waits={needing(steps)} />
         <main>
           <Bars state={state} agents={agents} lost={lostAt !== null} off={off} layer={layer} show={show} setOver={lay} mods={mods}
             draftActs={() => <button type="button" className="btn sec" onClick={lock}>{layout.locked ? "Unlock the layout" : "Lock the layout"}</button>} />
@@ -442,7 +443,7 @@ function Panes({ source, touch }) {
               if (id === PLAN) {
                 return (
                   <Held key={pane} pane={pane} box={box} front={pane === at.pane} keep={keep} focus={focus} locked={layout.locked}>
-                    {(handle) => state && <Plan state={state} agents={agents} plan={steps} front={working.current} hidden={layout.hidden || NONE} shut={layout.planShut || NOTHING} close={shutPlan} beside={beside} choose={show} openProject={openProject} hand={source.hand} handle={handle} lost={lostAt !== null} folded={strip} fold={foldPlan}
+                    {(handle) => state && <Plan state={state} agents={agents} plan={steps} front={working.current} hidden={layout.hidden || NONE} shut={layout.planShut || NOTHING} close={shutPlan} beside={beside} choose={show} openBot={openBot} openProject={openProject} hand={source.hand} handle={handle} lost={lostAt !== null} folded={strip} fold={foldPlan}
                       tools={<><Tool label="Fold the plan" d="M4 8h8" onClick={foldPlan} /><Tool label="Close the plan" d="M4 4l8 8M12 4l-8 8" onClick={closePlan} /></>} />}
                   </Held>
                 );

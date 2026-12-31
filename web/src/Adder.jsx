@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { member } from "./home.js";
-import { isHelper, kindNamed, Shape, signedOut } from "./signs.jsx";
+import { Drawn, isHelper, kindNamed, PROG, Shape, signedOut } from "./signs.jsx";
 
 // A thumb's buttons make it taller; .sheet.adder in page.css has the same two heights.
 const WIDE = 320, HIGH = matchMedia("(pointer:coarse)").matches ? 560 : 480, NONE = [], MOST_WORDS = 4000;
@@ -13,12 +13,12 @@ const STARTS = [
 ];
 
 // A plus beside a project's name: it opens the programs that are here, and one press starts one in that project.
-// With a `word` it is a button that says it. Of the project's `agents`, any that runs and is no helper itself can be
+// `newBot` opens the steps for a bot, where one can join. With a `word` it is a button that says it. Of the project's `agents`, any that runs and is no helper itself can be
 // given a helper instead. Beside an agent the plus is that agent's (`of`), and starts on a helper for it.
 // `add(token, kind, helper)` starts it, a `helper` being {of, name, model, instructions}, and answers with why it did
 // not, or "". One that is not signed in opens in Set up. With `begin`, {name, words}, it has no button: it is open from
 // the start, on a helper with those, and `ended` hears whether one was added.
-export function Adder({ project, agents = NONE, of = null, add, source, setUp, word, begin = null, ended }) {
+export function Adder({ project, agents = NONE, of = null, add, source, setUp, newBot, word, begin = null, ended }) {
   const id = useId(), sheet = useRef(null), [open, setOpen] = useState(false), [place, setPlace] = useState({});
   const [teams, setTeams] = useState(undefined), [busy, setBusy] = useState(""), [said, setSaid] = useState("");
   const parents = agents.filter((a) => a.running && !isHelper(a, agents)), [helping, setHelping] = useState(!!of), [chosen, setChosen] = useState(null);
@@ -77,6 +77,7 @@ export function Adder({ project, agents = NONE, of = null, add, source, setUp, w
               {kind ? <button type="button" className="btn pri" disabled={!!busy} onClick={() => start(kind, { of: parent.key, name: (form.start || "helper").toLowerCase().replace(" ", "-"), model: form.model, instructions: form.words.trim() })}>{busy ? "Starting" : signedOut(kind) ? "Sign in to " + kind.name : "Add helper"}</button>
                 : teams && <button type="button" className="btn sec" onClick={() => away()}>Set up an agent</button>}
             </> : <ul>{here.map((k) => <li key={k.name}><button type="button" className="pick" disabled={!!busy} onClick={() => start(k)}><Shape kind={k.name} /><b>{k.name}</b><span className="quiet">{busy === k.name ? "Starting" : signedOut(k) ? "Sign in" : ""}</span></button></li>)}
+              {newBot && <li><button type="button" className="pick" onClick={() => { sheet.current.hidePopover(); newBot(); }}><Drawn className="shape" svg={PROG.spark} /><b>A bot you have</b><span className="quiet">Grok Bot, Duet</span></button></li>}
               <li><button type="button" className="pick quiet" onClick={() => away((teams?.agents.find((k) => !k.found) || {}).name)}>Set up another</button></li></ul>}
           {said && <p role="alert">{said}</p>}
         </>}

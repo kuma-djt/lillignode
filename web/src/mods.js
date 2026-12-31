@@ -143,7 +143,7 @@ function answersOf(c) {
   const x = c.extra || {};
   if (x.start) return {};
   if (x.crew_talk) return { "keep-going": {}, stop: {} };
-  if (x.finished) return { accept: {}, "send-back": {} };
+  if (x.finished) return { accept: {}, ...(c.tied && { "send-back": {} }) };
   if (!forYou(c)) return { approve: {}, dismiss: {} };
   return x.options ? Object.fromEntries(x.options.map((o, i) => [o, { action: "choose", choice: i }])) : { dismiss: {} };
 }
