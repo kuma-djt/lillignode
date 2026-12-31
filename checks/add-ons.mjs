@@ -22,6 +22,15 @@ const ASKED = {
     "git push", "git push --force origin main", "git -C ../site push", "git add . && git commit -m x && git push",
     "GIT_SSH_COMMAND='ssh -i k' git push origin HEAD", "docker push me/app", "cd web\ngit push",
   ],
+  "publish something": [
+    "npm publish", "npm publish --access public", "pnpm -r publish", "yarn npm publish", "npm --prefix web run publish", "npx jsr publish",
+    "cargo publish -p core", "uv publish", "twine upload dist/*", "gem push a.gem", "gh release create v1.0", "npm test && npm publish",
+  ],
+  "deploy something": [
+    "vercel", "vercel --yes", "npx vercel --prod", "vercel --token x --prod", "cd web && vercel", "vercel deploy", "netlify deploy --prod",
+    "npx wrangler deploy", "fly deploy", "firebase deploy --only hosting", "gcloud app deploy", "npm run deploy", "npm run deploy:prod",
+    "make deploy", "kubectl apply -f a.yaml", "terraform apply", "railway up",
+  ],
   "delete something": [
     "rm old.txt", "rm -rf build", "sudo rm -r /srv", "/bin/rm x", "ls; rm x", "ls | xargs rm", "$(rm x)", "true &&rm x",
     "find . -name '*.log' -delete", "rsync -a --delete a/ b/", "rmdir out", "unlink a", "shred -u key", "bash -c 'rm x'",
@@ -37,6 +46,8 @@ const NOT_ASKED = [
   "ls -la", "cat rm.txt", "npm run build", "cargo test", "git status", "git pull", "git log --oneline", "git commit -m 'tidy'",
   "git checkout -b push-notes", "git checkout main", "git reset HEAD a.txt", "git stash", "git stash push", "git branch", "echo form", "ls norm/",
   "grep -rn delete_user src", "node scripts/push.js", "curl https://x.test/deleted", "npm run format", "python -m pytest -k alarm",
+  "npm run build:publisher", "npm install deploy-tools", "cat deploy.md", "grep -rn publish src", "git commit -m 'publish'", "gh release list",
+  "vercel ls", "vercel --version", "vercel env pull", "cat vercel.json", "cd vercel", "terraform plan", "kubectl get pods", "docker compose up",
 ];
 for (const [does, commands] of Object.entries(ASKED)) for (const c of commands) is(c, risk(c)?.does ?? null, does);
 for (const c of NOT_ASKED) is(c, risk(c), null);

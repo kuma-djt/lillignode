@@ -599,13 +599,15 @@ Start Pi like any agent: press `n`, type `pi`, then the folder. A program whose 
 - pushes (`git push`, `docker push`)
 - deletes (`rm`, `Remove-Item`, `find … -delete`, `gh repo delete`)
 - throws changes away (`git reset --hard`, `git clean`, `git checkout -- …`, `git stash drop`)
+- publishes (`npm publish`, `cargo publish`, `twine upload`, `gh release create`)
+- deploys (`vercel`, `fly deploy`, `npm run deploy`, `kubectl apply`, `terraform apply`)
 
 The question shows the command. It is a Needs you like any other, and you answer it with No or Yes on the page or in Pi's pane. No comes first, so a stray Enter refuses.
 
 What it does not catch:
 
 - **What a script does once it runs.** It goes by the words of the command, so `npm run clean` is not asked about. For the same reason it sometimes asks about a harmless command that holds one of those words.
-- **Publishing and deploying,** such as `npm publish`.
+- **A publishing or deploying tool it does not know by name.**
 - **Pi's own file tools,** which can overwrite a file.
 - **A command you type yourself** with `!`.
 - **A Pi started without the add-on.** Where Lillignode cannot write it, a notice says so.
@@ -636,7 +638,7 @@ What to watch for:
 
 Start [OpenCode](https://opencode.ai/docs) like any agent: press `n`, type `opencode`, then the folder. A program whose file is named `opencode` is taken for OpenCode. **It must be OpenCode 2.** OpenCode 1, the npm package `opencode-ai`, shows its help and ends; Lillignode then says which version it needs. OpenCode runs models from many services: connect one with `/connect` on its own screen.
 
-**OpenCode runs commands without asking you, unless its settings say otherwise.** So Lillignode gives it a small add-on for that run, and OpenCode then asks before a command that deletes, throws changes away or pushes. These are the same commands as [Pi's](#pi), with the same gaps. What your own settings refuse or ask about stays that way.
+**OpenCode runs commands without asking you, unless its settings say otherwise.** So Lillignode gives it a small add-on for that run, and OpenCode then asks before a command that deletes, throws changes away, pushes, publishes or deploys. These are the same commands as [Pi's](#pi), with the same gaps. What your own settings refuse or ask about stays that way.
 
 What else OpenCode gets:
 

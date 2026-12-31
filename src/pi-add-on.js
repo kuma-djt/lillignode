@@ -1,9 +1,9 @@
 // Lillignode's add-on for Pi, given to each Pi it starts, for that run only.
 //
 // Pi runs every command its model asks for. With this it asks you first when
-// a command deletes, throws changes away or pushes, and it refuses such a
-// command where there is no screen to ask on. A command you type yourself is
-// not asked about.
+// a command deletes, throws changes away, pushes, publishes or deploys, and it
+// refuses such a command where there is no screen to ask on. A command you type
+// yourself is not asked about.
 //
 // Lillignode writes two things above this: risk.js, which says what a command
 // would do, and CREW, its connector for this seat, or null.
