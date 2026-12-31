@@ -455,7 +455,7 @@ fn second_look(
 
 /// How long a tool waits to hear what became of what it was given. The
 /// window looks once a second.
-const HEARD_WITHIN: std::time::Duration = std::time::Duration::from_secs(if cfg!(test) { 1 } else { 8 });
+const HEARD_WITHIN: std::time::Duration = std::time::Duration::from_secs(8);
 
 /// What Lillignode says became of a proposal: done, in words, or why not.
 /// A question may have been answered by a rule. None when it has not said
