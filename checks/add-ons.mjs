@@ -27,7 +27,7 @@ const ASKED = {
     "cargo publish -p core", "uv publish", "twine upload dist/*", "gem push a.gem", "gh release create v1.0", "npm test && npm publish",
   ],
   "deploy something": [
-    "vercel", "vercel --yes", "npx vercel --prod", "vercel --token x --prod", "cd web && vercel", "vercel deploy", "netlify deploy --prod",
+    "vercel", "vercel --yes", "vercel --cwd web --yes", "vercel --token x", "vercel ./out", "npx vercel --prod", "vercel --token x --prod", "cd web && vercel", "vercel deploy", "netlify deploy --prod",
     "npx wrangler deploy", "fly deploy", "firebase deploy --only hosting", "gcloud app deploy", "npm run deploy", "npm run deploy:prod",
     "make deploy", "kubectl apply -f a.yaml", "terraform apply", "railway up",
   ],
@@ -47,7 +47,7 @@ const NOT_ASKED = [
   "git checkout -b push-notes", "git checkout main", "git reset HEAD a.txt", "git stash", "git stash push", "git branch", "echo form", "ls norm/",
   "grep -rn delete_user src", "node scripts/push.js", "curl https://x.test/deleted", "npm run format", "python -m pytest -k alarm",
   "npm run build:publisher", "npm install deploy-tools", "cat deploy.md", "grep -rn publish src", "git commit -m 'publish'", "gh release list",
-  "vercel ls", "vercel --version", "vercel env pull", "cat vercel.json", "cd vercel", "terraform plan", "kubectl get pods", "docker compose up",
+  "vercel ls", "vercel --cwd web ls", "vercel --version", "vercel env pull", "cat vercel.json", "cd vercel", "terraform plan", "kubectl get pods", "docker compose up",
 ];
 for (const [does, commands] of Object.entries(ASKED)) for (const c of commands) is(c, risk(c)?.does ?? null, does);
 for (const c of NOT_ASKED) is(c, risk(c), null);

@@ -11,8 +11,8 @@ const SIGNS = [
   ["publish something", /\b(twine\s+upload|gem\s+push|gh\s+release\s+create)\b/i],
   ["deploy something", /\b(npm|npx|pnpm|yarn|bunx?|make|just|mvn|vercel|netlify|wrangler|fly|flyctl|firebase|gcloud|serverless|sls|cdk|sam|eb|supabase|convex)\b[^;&|\n]*\sdeploy(?=$|[\s;&|)"'`:])/i],
   ["deploy something", /\b(kubectl|terraform|tofu)\b[^;&|\n]*\sapply\b|\b(pulumi|railway)\s+up\b/i],
-  // With no sub-command, it deploys.
-  ["deploy something", /(?<=^|[;&|(\n]|\b(npx|bunx|dlx)\s)\s*vercel(?!\s+(-v|-h|--version|--help)\b)(\s+-[^\s;&|)]+)*\s*(?=$|[;&|)\n])/i],
+  // With no sub-command, only options, their values or a folder, it deploys.
+  ["deploy something", /(?<=^|[;&|(\n]|\b(npx|bunx|dlx)\s)\s*vercel(?!\s+(-v|-h|--version|--help)\b)(\s+-[^\s;&|)]+(\s+[^\s;&|)-][^\s;&|)]*)?)*(\s+[./][^\s;&|)]*)?\s*(?=$|[;&|)\n])/i],
   ["deploy something", /\bvercel\b[^;&|\n]*\s--prod\b/i],
   ["delete something", word("rm|rmdir|unlink|shred|del|erase|rd|ri|remove-item")],
   ["delete something", /\s--?delete\b/i],
