@@ -1026,5 +1026,13 @@
     "with": "let waits = true;",
     "build": "cargo test --locked --lib --no-run",
     "run": "cargo test --locked --lib a_rule_from_one_answer_decides_the_same_question_for_another_maker"
+  },
+  {
+    "proves": "a hand-off on its way goes to nobody the person did not choose",
+    "file": "src/engine.rs",
+    "find": "if let Some(why) = step.as_ref().and_then(|s| self.chosen_since(s, &card, now)) {",
+    "with": "if let Some(why) = step.as_ref().filter(|_| false).and_then(|s| self.chosen_since(s, &card, now)) {",
+    "build": "cargo test --locked --lib --no-run",
+    "run": "cargo test --locked --lib a_step_goes_to_the_agent_the_person_chose_and_a_rule_keeps_it"
   }
 ]
